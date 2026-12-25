@@ -35,6 +35,37 @@ void main() {
     expect(listenedTracker.wsSendRateKbps, greaterThan(0));
   });
 
+  test('a packet burst does not notify or arm the UI sampler', () {
+    fakeAsync((async) {
+      var notifyCount = 0;
+      final tracker = CaptureMetricsTracker(onNotify: () => notifyCount++);
+      for (var i = 0; i < 100; i++) {
+        tracker.addBleBytes(40);
+      }
+
+      expect(notifyCount, 0);
+      expect(tracker.isSampling, isFalse);
+      expect(async.pendingTimers, isEmpty);
+      expect(tracker.lifetimeBleBytesReceived, 4000);
+    });
+  });
+
+  test('the coarse sampler stays one timer across an idle interval', () {
+    fakeAsync((async) {
+      final tracker = CaptureMetricsTracker(onNotify: () {});
+      tracker.addMetricsListener();
+      tracker.start();
+
+      expect(async.pendingTimers, hasLength(1));
+      async.elapse(const Duration(seconds: 30));
+      expect(tracker.isSampling, isTrue);
+      expect(async.pendingTimers, hasLength(1));
+
+      tracker.dispose();
+      expect(async.pendingTimers, isEmpty);
+    });
+  });
+
   test('pauses the UI sampler in background while lifetime byte counters continue', () {
     fakeAsync((async) {
       var notifyCount = 0;

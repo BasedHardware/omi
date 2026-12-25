@@ -24,14 +24,19 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/episode_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/services/capture/capture_seams.dart';
 
 import 'package:omi/services/capture/local_segment_store.dart';
+import 'package:omi/services/sockets/local_stt_failure.dart';
 import 'package:omi/services/live_preview/live_preview_controller.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/widgets/transcript.dart';
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   @override
   BtDevice? get connectedDevice => null;
 
@@ -183,19 +188,26 @@ Episode _liveEpisode({List<EpisodeItem>? items}) => Episode(
     );
 
 class _PausableCapture extends _LiveCapture {
+  @override
+  LocalSttFailure? localSttFailure;
   bool paused = false;
   int pauses = 0;
   int resumes = 0;
+  final sources = <CaptureMuteSource>[];
 
   @override
   bool get isPaused => paused;
 
   @override
-  Future<void> pauseCapture() async => pauses++;
+  Future<void> pauseCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {
+    pauses++;
+    sources.add(source);
+  }
 
   @override
-  Future<void> resumeCapture() async {
+  Future<void> resumeCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {
     resumes++;
+    sources.add(source);
     paused = false;
     notifyListeners();
   }
@@ -565,12 +577,18 @@ void main() {
     });
 
     testWidgets('while paused the page leads with one-tap Resume, Wrap up beneath it', (tester) async {
-      final capture = _PausableCapture()..paused = true;
+      final capture = _PausableCapture()
+        ..paused = true
+        ..localSttFailure = const LocalSttFailure('model_unavailable');
       addTearDown(capture.dispose);
       final episodes = _episodes(live: _liveEpisode());
       addTearDown(episodes.dispose);
       await _pump(tester, const LiveEpisodePage(), capture: capture, episodes: episodes);
 
+      final status = find.byKey(const Key('live_episode_status'));
+      expect(tester.widget<Text>(status).data, 'Paused');
+      await tester.pump(const Duration(seconds: 2));
+      expect(tester.widget<Text>(status).data, 'Paused');
       final resume = find.byKey(const Key('episode_resume_button'));
       expect(resume, findsOneWidget);
       expect(find.byKey(const Key('episode_wrap_up_button')), findsOneWidget);
@@ -581,6 +599,8 @@ void main() {
       await tester.tap(resume);
       await tester.pump();
       expect(capture.resumes, 1);
+      expect(tester.widget<Text>(status).data, startsWith('Listening · '));
+      expect(capture.sources, [CaptureMuteSource.livePage]);
       expect(find.byKey(const Key('episode_resume_button')), findsNothing);
       await _unmount(tester);
     });

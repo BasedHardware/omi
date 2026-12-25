@@ -34,7 +34,7 @@ class NotionSecuritySanitizationTests(unittest.TestCase):
         import asyncio
 
         with self.assertRaises(HTTPException) as cm:
-            asyncio.run(main.notion_auth(uid='"><script>alert(1)</script>'))
+            asyncio.run(main.notion_auth(None, uid='"><script>alert(1)</script>'))
         self.assertEqual(cm.exception.status_code, 400)
         self.assertEqual(cm.exception.detail, "Invalid user ID format")
 
@@ -47,21 +47,33 @@ class NotionSecuritySanitizationTests(unittest.TestCase):
     def test_disconnect_handles_malformed_uid_gracefully(self):
         import asyncio
 
-        res = asyncio.run(main.disconnect(uid='"><script>alert(1)</script>'))
-        self.assertEqual(res.status_code, 307)
+        with patch.object(main, "require_session", return_value=None):
+            res = asyncio.run(main.disconnect(None, uid='"><script>alert(1)</script>'))
+        self.assertEqual(res.status_code, 303)
         self.assertEqual(res.headers["location"], "/")
+
+    def test_root_requires_a_signed_in_session(self):
+        import asyncio
+
+        with patch.object(main, "page_account", return_value=None):
+            res = asyncio.run(main.root(None, uid="valid-user-123"))
+        self.assertEqual(res.status_code, 401)
 
     def test_root_escapes_uid_and_neutralizes_xss(self):
         import asyncio
 
         # Valid UID renders escaped link
-        with patch.object(main, "get_notion_tokens", return_value=None):
-            res = asyncio.run(main.root(uid="valid-user-123"))
+        with (
+            patch.object(main, "get_notion_tokens", return_value=None),
+            patch.object(main, "page_account", side_effect=lambda request, uid, token: uid),
+            patch.object(main, "start_session", side_effect=lambda response, uid: response),
+        ):
+            res = asyncio.run(main.root(None, uid="valid-user-123"))
             self.assertIsInstance(res, HTMLResponse)
             self.assertIn("/auth/notion?uid=valid-user-123", res.body.decode("utf-8"))
 
         # Malformed / XSS payload UID returns default metadata JSON without rendering HTML
-        res_xss = asyncio.run(main.root(uid='"><script>alert(1)</script>'))
+        res_xss = asyncio.run(main.root(None, uid='"><script>alert(1)</script>'))
         self.assertIsInstance(res_xss, dict)
         self.assertEqual(res_xss["app"], "Notion Omi Integration")
 

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import PostHog
 
 /// Closed reason a presented notification left the screen. Auto-hide and explicit
 /// close must not share a single "dismissed" bucket — that made engagement
@@ -1144,6 +1145,7 @@ class AnalyticsManager {
     guard !Self.isDevBuild else { return }
     var props = properties
     props["health_event"] = name
+    if !PostHogSDK.shared.isOptOut() { ClientTelemetryShadow.captureDesktopHealth() }
     PostHogManager.shared.track("desktop_health_event", properties: props)
   }
 
@@ -1629,6 +1631,22 @@ class AnalyticsManager {
       "Upgrade Plan Selected",
       properties: SubscriptionFunnelWire.planSelectedProperties(
         plan: plan, billingInterval: billingInterval, source: source))
+  }
+
+  enum CheckoutSource: String {
+    case settings = "macos_settings_view"
+    case chat = "macos_chat"
+  }
+
+  func checkoutOpened(plan: String, billingInterval: String, source: CheckoutSource) {
+    PostHogManager.shared.track(
+      "Checkout Opened",
+      properties: [
+        "plan": SubscriptionFunnelWire.plan(plan),
+        "billing_interval": SubscriptionFunnelWire.interval(billingInterval),
+        "source": source.rawValue,
+        "provider": "stripe",
+      ])
   }
 
   func upgradeSucceeded(plan: String, billingInterval: String) {

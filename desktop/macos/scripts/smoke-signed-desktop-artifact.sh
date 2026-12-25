@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# A pipeline whose last stage stops early (grep -q, head -1, `awk ... exit`)
+# closes the pipe on a producer that is still writing, and `set -o pipefail`
+# then turns that SIGPIPE into a 141 that `set -e` turns into a silent abort —
+# one launcher run died in the result JSON's `codesign -dv | awk` exactly that
+# way (SCA-9019). Read the producer out first, or let the last stage drain it:
+# no pipe, no SIGPIPE, same assertion.
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MACOS_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
@@ -36,6 +43,7 @@ ZIP_EXTRACT_DIR=""
 DMG_MOUNTPOINT=""
 SMOKE_CHECKS=()
 SMOKE_ARTIFACTS=()
+TEMP_FILES=()
 NOTIFICATION_CALLBACK_MARKER=""
 NOTIFICATION_CALLBACK_MARKER_IS_TEMP=false
 NOTIFICATION_CALLBACK_PROOF=""
@@ -113,8 +121,10 @@ Smoke paths covered:
 USAGE
 }
 
+REPORTED_FAILURE=false
 fail() {
   echo "FAIL: $*" >&2
+  REPORTED_FAILURE=true
   exit 1
 }
 
@@ -210,7 +220,7 @@ extract_zip_if_needed() {
   ditto -x -k "$SPARKLE_ZIP" "$ZIP_EXTRACT_DIR"
 
   local found
-  found="$(find "$ZIP_EXTRACT_DIR" -maxdepth 2 -type d -name "*.app" | head -1)"
+  found="$(find "$ZIP_EXTRACT_DIR" -maxdepth 2 -type d -name "*.app" | awk 'NR==1')"
   [[ -n "$found" ]] || fail "no .app bundle found inside $SPARKLE_ZIP"
 
   if [[ -n "$APP_BUNDLE" ]]; then
@@ -238,6 +248,15 @@ maybe_copy_for_launch() {
 }
 
 cleanup() {
+  local status=$?
+  if [[ "$status" -ne 0 && "$REPORTED_FAILURE" != true ]]; then
+    # A non-zero exit that never reached fail() has no message of its own — a
+    # `set -e` abort inside a command, or a step killed from outside. Name the
+    # command, so the run reports where it died instead of leaving a log that
+    # only holds an unrelated warning (SCA-9019: a launcher run failed with a
+    # single WARN line and nothing else).
+    echo "FAIL: signed artifact smoke exited $status without reporting a check; last command: ${BASH_COMMAND}" >&2
+  fi
   if [[ -n "${SMOKE_PID:-}" ]]; then
     if kill -0 "$SMOKE_PID" >/dev/null 2>&1; then
       kill "$SMOKE_PID" >/dev/null 2>&1 || true
@@ -245,8 +264,14 @@ cleanup() {
     fi
   fi
   if [[ -n "$DMG_MOUNTPOINT" && -d "$DMG_MOUNTPOINT" ]]; then
-    hdiutil detach "$DMG_MOUNTPOINT" -quiet >/dev/null 2>&1 || true
-    rmdir "$DMG_MOUNTPOINT" >/dev/null 2>&1 || true
+    # Delete only after a successful detach: a busy image stays mounted there,
+    # and a recursive remove inside a mounted volume would fail under `set -e`
+    # and truncate the rest of this trap. Never let either step abort cleanup.
+    if hdiutil detach "$DMG_MOUNTPOINT" -quiet >/dev/null 2>&1; then
+      rm -rf "$DMG_MOUNTPOINT" >/dev/null 2>&1 || true
+    else
+      echo "WARN: could not detach $DMG_MOUNTPOINT; leaving the mountpoint in place" >&2
+    fi
   fi
   if [[ -n "$ZIP_EXTRACT_DIR" && -d "$ZIP_EXTRACT_DIR" ]]; then
     rm -rf "$ZIP_EXTRACT_DIR"
@@ -257,6 +282,9 @@ cleanup() {
   if [[ "$NOTIFICATION_CALLBACK_MARKER_IS_TEMP" == true && -n "$NOTIFICATION_CALLBACK_MARKER" ]]; then
     rm -f "$NOTIFICATION_CALLBACK_MARKER"
   fi
+  for temp_file in "${TEMP_FILES[@]+"${TEMP_FILES[@]}"}"; do
+    rm -f "$temp_file"
+  done
 }
 trap cleanup EXIT
 
@@ -312,7 +340,7 @@ write_result_json() {
   build="$(plist_read CFBundleVersion)"
   executable="$(plist_read CFBundleExecutable)"
   app_sha="$(sha256_file "$APP_BUNDLE/Contents/MacOS/$executable")"
-  team_id="$(codesign -dv "$APP_BUNDLE" 2>&1 | awk -F= '/^TeamIdentifier=/{print $2; exit}')"
+  team_id="$(codesign -dv "$APP_BUNDLE" 2>&1 | awk -F= '/^TeamIdentifier=/ && !seen++ {print $2}')"
 
   CHECKS_JOINED="$(printf '%s\n' "${SMOKE_CHECKS[@]}")" \
     ARTIFACTS_JOINED="$(printf '%s\n' "${SMOKE_ARTIFACTS[@]}")" \
@@ -425,8 +453,8 @@ assert_signing_and_entitlements() {
   codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE" >/dev/null 2>&1 || fail "app bundle failed deep codesign verification"
   local signing_details team runtime
   signing_details="$(codesign -dv "$APP_BUNDLE" 2>&1 || true)"
-  team="$(printf '%s\n' "$signing_details" | awk -F= '/^TeamIdentifier=/{print $2; exit}')"
-  runtime="$(printf '%s\n' "$signing_details" | awk -F= '/^Runtime Version=/{print $2; exit}')"
+  team="$(printf '%s\n' "$signing_details" | awk -F= '/^TeamIdentifier=/ && !seen++ {print $2}')"
+  runtime="$(printf '%s\n' "$signing_details" | awk -F= '/^Runtime Version=/{print $2}')"
   [[ "$team" == "$EXPECTED_TEAM_ID" ]] || fail "TeamIdentifier mismatch: expected $EXPECTED_TEAM_ID, got ${team:-missing}"
   [[ -n "$runtime" ]] || fail "signed app is missing hardened runtime metadata"
 
@@ -435,6 +463,7 @@ assert_signing_and_entitlements() {
   # template file then collides when the smoke runs twice in one build
   # (stable + Omi Beta). Templates must end with XXXXXX.
   entitlements="$(mktemp "${TMPDIR:-/tmp}/omi-entitlements.XXXXXX")"
+  TEMP_FILES+=("$entitlements")
   codesign -d --entitlements :- "$APP_BUNDLE" >"$entitlements" 2>/dev/null || fail "could not read app entitlements"
 
   if /usr/libexec/PlistBuddy -c "Print :com.apple.security.get-task-allow" "$entitlements" >/dev/null 2>&1; then
@@ -448,7 +477,8 @@ assert_signing_and_entitlements() {
       || fail "application identifier entitlement mismatch: expected $EXPECTED_TEAM_ID.$EXPECTED_BUNDLE_ID, got $app_identifier"
   fi
   if /usr/libexec/PlistBuddy -c "Print :keychain-access-groups" "$entitlements" >/dev/null 2>&1; then
-    /usr/libexec/PlistBuddy -c "Print :keychain-access-groups" "$entitlements" | grep -q "$EXPECTED_TEAM_ID.$EXPECTED_BUNDLE_ID" \
+    [[ "$(/usr/libexec/PlistBuddy -c "Print :keychain-access-groups" "$entitlements" 2>/dev/null)" \
+      == *"$EXPECTED_TEAM_ID.$EXPECTED_BUNDLE_ID"* ]] \
       || fail "keychain-access-groups must include $EXPECTED_TEAM_ID.$EXPECTED_BUNDLE_ID when present"
   fi
 
@@ -551,7 +581,7 @@ expected_bundled_node_version() {
   fi
   local prepare_script="$MACOS_DIR/scripts/prepare-agent-runtime.sh"
   [[ -f "$prepare_script" ]] || return 1
-  sed -n 's/^NODE_VERSION="\${OMI_AGENT_NODE_VERSION:-\(v[0-9.]*\)}"$/\1/p' "$prepare_script" | head -1
+  sed -n 's/^NODE_VERSION="\${OMI_AGENT_NODE_VERSION:-\(v[0-9.]*\)}"$/\1/p' "$prepare_script" | awk 'NR==1'
 }
 
 assert_helper_runtime_integrity() {
@@ -578,7 +608,7 @@ assert_helper_runtime_integrity() {
     || fail "bundled node version mismatch: expected $expected_node_version, got ${actual_node_version:-missing}"
   BUNDLED_NODE_VERSION="$actual_node_version"
   for node_arch in arm64 x86_64; do
-    file "$bundled_node" | grep -q "$node_arch" \
+    [[ "$(file "$bundled_node")" == *"$node_arch"* ]] \
       || fail "bundled node binary is missing $node_arch architecture"
   done
   local resource_bundle="$resources/Omi Computer_Omi Computer.bundle"
@@ -592,12 +622,12 @@ assert_helper_runtime_integrity() {
     libvips_native="$resources/agent/node_modules/@img/sharp-libvips-darwin-$sharp_arch/lib/libvips-cpp.42.dylib"
     [[ -f "$sharp_native" && -f "$libvips_native" ]] \
       || fail "agent runtime missing Sharp/libvips darwin-$sharp_arch pair"
-    file "$sharp_native" | grep -q "$expected_arch" \
+    [[ "$(file "$sharp_native")" == *"$expected_arch"* ]] \
       || fail "Sharp darwin-$sharp_arch binary has the wrong architecture"
-    file "$libvips_native" | grep -q "$expected_arch" \
+    [[ "$(file "$libvips_native")" == *"$expected_arch"* ]] \
       || fail "libvips darwin-$sharp_arch binary has the wrong architecture"
   done
-  strings "$APP_BUNDLE/Contents/MacOS/$(plist_read CFBundleExecutable)" 2>/dev/null | grep -q "LocalAgentAPIServer" \
+  [[ "$(strings "$APP_BUNDLE/Contents/MacOS/$(plist_read CFBundleExecutable)" 2>/dev/null)" == *LocalAgentAPIServer* ]] \
     || warn "could not find LocalAgentAPIServer marker in executable; release builds may strip Swift symbols"
 
   pass "Native helper/runtime bundle integrity passed"
@@ -606,7 +636,7 @@ assert_helper_runtime_integrity() {
 assert_local_storage_resources() {
   local resources="$APP_BUNDLE/Contents/Resources"
   find "$resources" -maxdepth 3 \( -name "*.momd" -o -name "*.sqlite" -o -name "*.db" \) >/dev/null 2>&1 || true
-  strings "$APP_BUNDLE/Contents/MacOS/$(plist_read CFBundleExecutable)" 2>/dev/null | grep -q "RewindDatabase" \
+  [[ "$(strings "$APP_BUNDLE/Contents/MacOS/$(plist_read CFBundleExecutable)" 2>/dev/null)" == *RewindDatabase* ]] \
     || warn "could not find RewindDatabase symbol marker in executable"
 
   pass "Local storage/database package surface is present"

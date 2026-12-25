@@ -7,7 +7,11 @@ struct DeviceHealthStoreTest {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         let first = OmiDeviceHealthStore(defaults: defaults)
+        precondition(!first.enabled && first.epoch == 0)
         first.setPolicy(enabled: true, epoch: 7, retire: true)
+        precondition(first.enabled && first.epoch == 7)
+        let reloaded = OmiDeviceHealthStore(defaults: defaults)
+        precondition(reloaded.enabled && reloaded.epoch == 7)
         precondition(!first.connectedBefore("device"))
         first.recordConnected("device")
         precondition(OmiDeviceHealthStore(defaults: defaults).connectedBefore("device"))
@@ -17,9 +21,11 @@ struct DeviceHealthStoreTest {
         precondition(restarted.openSince("device") == 1000)
         restarted.start("device", at: 12000)
         precondition(restarted.openSince("device") == 1000)
+        let revisionBeforeEnd = restarted.outageRevision
         defaults.removeObject(forKey: "ble_audio_outage_device")
         precondition(restarted.openSince("device") == nil)
         restarted.end("device", at: 15000)
+        precondition(restarted.outageRevision != revisionBeforeEnd)
         restarted.recordDisconnect("device", at: 15000)
         precondition(OmiDeviceHealthStore(defaults: defaults).reconnectEvent("device") == 15000)
         // Audio outage accounting may retain a different, older start.
@@ -42,6 +48,7 @@ struct DeviceHealthStoreTest {
         defaults.set([["ts": 1]], forKey: "battery_history_device")
         defaults.set([["timestamp": 1]], forKey: "ble_diagnostics_disconnect_history_device")
         restarted.setPolicy(enabled: false, epoch: 8, retire: true)
+        precondition(!restarted.enabled && restarted.epoch == 8)
         precondition(defaults.object(forKey: "battery_history_device") == nil)
         precondition(defaults.object(forKey: "ble_diagnostics_disconnect_history_device") == nil)
         precondition(defaults.object(forKey: "ble_audio_outage_device") == nil)
@@ -51,6 +58,6 @@ struct DeviceHealthStoreTest {
         restarted.end("device", at: 17000)
         precondition(defaults.object(forKey: "ble_session_device") == nil)
         precondition(defaults.object(forKey: "ble_audio_outage_device") == nil)
-        print("Device health store: 14 assertions passed")
+        print("Device health store: 19 assertions passed")
     }
 }

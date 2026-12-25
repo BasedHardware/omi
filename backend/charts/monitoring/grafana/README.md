@@ -41,15 +41,17 @@ its own "Data through"/`cacheStale` freshness. Only a path that has never answer
 blocks a panel, and its failure is shared for five seconds.
 
 The sidecar also serves GET `/api/omi/stats/uptime` itself, for the Health
-column's Uptime number (David, 2026-11-06). It runs fixed PromQL against the
-in-cluster Prometheus (`OMI_UPTIME_PROMETHEUS_URL`, default the prod
-`prod-omi-kube-prometheus-s-prometheus` service). No query text, label or range
-comes from the request, so the Business org still holds no Prometheus datasource.
+column's Uptime number (David, 2026-11-06). It runs fixed PromQL against Google
+Managed Service for Prometheus (GMP) through the `prod-omi-gmp-query-frontend`
+service by default. `OMI_UPTIME_PROMETHEUS_URL` overrides the endpoint.
+The sidecar fixes the query text, labels and range, so the Business org needs no
+Prometheus datasource.
 It returns aggregates only (7-day attempt-weighted success over live capture,
-conversation saved, chat answer and cloud push-to-talk, per journey and per day),
-caches 15 minutes and serves the last good body for up to six hours while
-Prometheus is unreachable. Deploying it is the same ConfigMap + SHA annotation
-roll as any `stats_proxy.py` change.
+conversation saved, chat answer and cloud push-to-talk, with 120 days of daily
+history per journey). It caches results for 15 minutes and serves the last good
+body for up to six hours while GMP is unreachable. Apply the updated `grafana-stats-proxy` ConfigMap first,
+then roll the Grafana StatefulSet via the pod-template SHA annotation so
+the sidecar starts with the new script.
 The metadata access token is used only for IAM Credentials `generateIdToken`
 on `omi-stats-reader`, audience `https://admin.omi.me/api/omi/stats`, includeEmail.
 The ID token stays in memory and refreshes five minutes early, or once on 401.

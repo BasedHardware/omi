@@ -5,9 +5,14 @@ from typing import Any, TypeVar, cast
 from fastapi import HTTPException, Request
 from fastapi.routing import APIRoute
 from python_multipart.exceptions import MultipartParseError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
-from starlette.datastructures import FormData
+from starlette.datastructures import FormData, UploadFile
 from starlette.formparsers import FormParser, MultiPartException, MultiPartParser
+
+from utils.sync import capture_receipt_telemetry as receipt_telemetry
+from utils.sync import upload_response_attribution as attribution
+from utils.sync import upload_retry_mark
 
 MULTIPART_MAX_PART_SIZE_ATTR = '_multipart_max_part_size'
 MULTIPART_LIMITS_ATTR = '_multipart_limits'
@@ -77,6 +82,28 @@ class MultipartMaxPartSizeRoute(APIRoute):
     def get_route_handler(self) -> Callable:
         original_route_handler = super().get_route_handler()
 
+        async def attributed_route_handler(request: Request):
+            # SCA-3376: every final POST answer on the sync upload routes is counted once,
+            # with its reason and the Firestore reads it cost. The answer itself is unchanged.
+            if request.method != 'POST' or self.path not in attribution.ROUTES:
+                return await custom_route_handler(request)
+            observation = attribution.begin(self.path) if attribution.enabled() else None
+
+            def finish(answer: Any) -> None:
+                if observation is not None:
+                    observation.finish(answer, headers=request.scope.get('headers', ()))
+                elif self.path == receipt_telemetry.ROUTE:
+                    # The original receipt record is independent of the attribution switch.
+                    attribution.record_legacy_receipt(answer)
+
+            try:
+                response = await custom_route_handler(request)
+            except BaseException as error:
+                finish(error)
+                raise
+            finish(response)
+            return response
+
         async def custom_route_handler(request: Request):
             if self.path == '/v1/import/transcripts':
                 scheme, _, token = request.headers.get('authorization', '').partition(' ')
@@ -107,9 +134,24 @@ class MultipartMaxPartSizeRoute(APIRoute):
                     return JSONResponse(
                         status_code=400, content={'code': code, 'detail': 'Invalid sync multipart upload'}
                     )
-            return await original_route_handler(request)
+            try:
+                response = await original_route_handler(request)
+            except StarletteHTTPException as error:
+                if self.path in attribution.ROUTES and error.status_code == 503:
+                    error.headers = dict(error.headers or {})
+                    if not any(key.lower() == 'retry-after' for key in error.headers):
+                        error.headers['Retry-After'] = '30'
+                    answer = settle_upload_refusal(request, self.path, error)
+                    if answer is not error:
+                        return answer
+                raise
+            # Includes dependency and wrapper exits even with attribution off.
+            if self.path in attribution.ROUTES and response.status_code == 503:
+                response.headers.setdefault('Retry-After', '30')
+                response = settle_upload_refusal(request, self.path, response)
+            return response
 
-        return custom_route_handler
+        return attributed_route_handler
 
 
 class FileSizeLimitedMultiPartParser(MultiPartParser):
@@ -174,6 +216,16 @@ async def parse_multipart_form(
 
 def _get_cached_form(request: Request) -> FormData | None:
     return cast(FormData | None, getattr(request, '_form', None))
+
+
+def settle_upload_refusal(request: Request, path: str, answer: Any) -> Any:
+    """Give an upload POST's temporary 503 the form released phones keep retrying (SCA-10562)."""
+    if request.method != 'POST' or path not in attribution.ROUTES or answer.status_code != 503:
+        return answer
+    form = _get_cached_form(request)
+    parts = form.multi_items() if form is not None else []
+    names = [part.filename or '' for _, part in parts if isinstance(part, UploadFile)]
+    return upload_retry_mark.settle(answer, request.headers, names)
 
 
 def _set_cached_form(request: Request, form: FormData) -> None:

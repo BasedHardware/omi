@@ -542,7 +542,7 @@ HomeStep? homeStepOf(ServerConversation c) {
   if (c.status == ConversationStatus.failed) return HomeStep.failed;
   if (c.status == ConversationStatus.processing || c.status == ConversationStatus.merging) {
     // A server-batch capture still waiting for speech; otherwise the notes are being written.
-    return c.structured.title == _serverTranscribingTitle || c.structured.title.trim().isEmpty
+    return c.structured.title == serverTranscribingTitle || c.structured.title.trim().isEmpty
         ? HomeStep.transcribing
         : HomeStep.writingNotes;
   }
@@ -587,7 +587,7 @@ HomeStep _episodeStepOf(ServerConversation c) {
 }
 
 /// backend `transcribing_hold.transcription_presentation`; read only when `home_step` is absent.
-const _serverTranscribingTitle = 'Transcribing…';
+const serverTranscribingTitle = 'Transcribing…';
 
 HomeRow _processingRun(List<ServerConversation> members, String title,
     {Episode? episode,

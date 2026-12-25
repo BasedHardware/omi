@@ -17,7 +17,10 @@ import 'package:omi/backend/preferences.dart';
 ///                   wait. Not a capacity problem: uploads resume on their own
 ///                   when the fence lifts, so its copy must not say the
 ///                   servers are busy.
-enum RateLimitReason { fairUse, backendBusy, dispatchHold, edgeThrottle }
+/// - [planRefused] : this free plan has no cloud transcription and this phone cannot transcribe the
+///                   recording itself. Waiting does not help; a plan that can take the audio ends
+///                   it at once ([SyncRateLimiter.clearPlanRefusal]).
+enum RateLimitReason { fairUse, backendBusy, dispatchHold, edgeThrottle, planRefused }
 
 /// Account-global cooldown for rate limiting (HTTP 429) on sync uploads.
 ///
@@ -68,6 +71,9 @@ class SyncRateLimiter extends ChangeNotifier {
   // app restart re-probes the backend state instead of trusting a stale
   // local timer.
   int _backendBusyUntilMs = 0;
+  // Display only. A successful upload clears this along with the cooldown.
+  int _serverPauses = 0;
+  bool get repeatedlyPaused => isBackendBusyLimited && _serverPauses >= 2;
   RateLimitReason _inMemoryReason = RateLimitReason.backendBusy;
   int _dispatchHoldBackoffLevel = 0;
   int _dispatchHoldUntilMs = 0;
@@ -126,6 +132,7 @@ class SyncRateLimiter extends ChangeNotifier {
   /// also picks the persistence mode (fairUse persists, backendBusy is
   /// in-memory only).
   void markLimited({int? retryAfterSeconds, RateLimitReason reason = RateLimitReason.fairUse}) {
+    if (reason == RateLimitReason.backendBusy && !isBackendBusyLimited) _serverPauses++;
     final requested =
         (retryAfterSeconds != null && retryAfterSeconds > 0) ? retryAfterSeconds : _defaultCooldownSeconds;
     final maxCooldown = reason == RateLimitReason.fairUse ? _maxFairUseCooldownSeconds : _maxBackendBusyCooldownSeconds;
@@ -186,6 +193,7 @@ class SyncRateLimiter extends ChangeNotifier {
 
   /// Clear the cooldown after any successful upload.
   void clear() {
+    _serverPauses = 0;
     _backendBusyUntilMs = 0;
     _dispatchHoldBackoffLevel = 0;
     _dispatchHoldUntilMs = 0;
@@ -203,6 +211,15 @@ class SyncRateLimiter extends ChangeNotifier {
   void clearRateLimit() {
     SharedPreferencesUtil().saveInt(_prefKeyUntil, 0);
     SharedPreferencesUtil().saveString(_prefKeyReason, '');
+    _scheduleExpiryNotification();
+    notifyListeners();
+  }
+
+  /// Ends a [RateLimitReason.planRefused] pause and nothing else: the plan can take uploads now, this
+  /// phone became able to keep them, or the account changed. Listeners start the waiting uploads.
+  void clearPlanRefusal() {
+    if (reason != RateLimitReason.planRefused) return;
+    _backendBusyUntilMs = 0;
     _scheduleExpiryNotification();
     notifyListeners();
   }

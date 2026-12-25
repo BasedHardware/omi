@@ -11,22 +11,23 @@ With the experiment on, the builder pass the End wakes writes that conversation 
   under ``live_words_cascade``) and the row attributes of the listening session's recording
   (``end_recording``, kept by the End request: ``note_recording``), and
 * no conversation holds speech for that End: none carries its instant, none is still open before it,
-  none overlaps the time of its words.
+  none overlaps the time of its words. That is judged against the rows the pass loaded and planned
+  (``rows``) and then against the store (``free``): a pass woken for other work loads nothing near the
+  End, and the Ends of the last ``WINDOW`` are read by every pass.
 
-The row is an ordinary user-ended conversation: the End instant (``planner.CUT_FIELD``), the time range
-of the live words, no transcript, its summary owed. Nothing else is new: the summary stage already adds an
-End's live words to the notes prompt (``live_tail.for_conversation``), a user-ended row is kept whatever
-its transcript holds (``policy.manual_intent``), and stored speech from before an End already joins the
-row that End closed (``planner.Ownership``). Two rules complete it, both keyed on ``policy.END_RECORD``:
+The row is a user-ended conversation waiting for transcription. It keeps the End instant
+(``planner.CUT_FIELD``) and the time range of the live words.
 
-* ``planner.Ownership`` lets such a row own unclaimed speech from its own start, not only after its last
-  stored line (it has none);
-* the first stored words to land owe one more summary pass that does not count as the row's one late
-  rewrite (``first_stored_words``), so notes, memories and tasks rest on the stored transcript. Until
-  then the row owes no conversation-created delivery (``policy.created_eligible``).
+* ``planner.Ownership`` lets every row closed by a stored End claim the unclaimed speech in that End's
+  stretch, even when it lands out of order. The stretch starts just before the row's start to account
+  for recogniser timing differences, bounded by the previous End or the end of an earlier conversation;
+* ``planner.build`` lets the row's start and audio claim grow to the stored speech it is given;
+* the first stored words clear ``policy.END_RECORD`` and schedule notes on the same row
+  (``first_stored_words``), including replacement notes for older rows that published from the live tail.
+  The landing that covers the End's expected speech schedules the final summary pass (``caught_up``).
+  Neither pass spends the row's one late rewrite.
 
-No word is written to a transcript, a recording row or anywhere but the stored End. A record whose stored
-text never lands stays as it is: a conversation with notes and no transcript.
+The live words stay with the stored End. Notes wait for a transcript on the conversation itself.
 
 Off, nothing here runs: no attribute is kept with an End, no End is read by the pass, and an End with no
 stored text waits for it. On without ``live_words_cascade`` no End carries live words, so the pass reads
@@ -37,8 +38,11 @@ import logging
 from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 
+from database import conversations_v3 as store
+from database.go_conversation_purge import stored_cloud_sync
 from database import conversations_v3_manual_cuts as cuts_db
 from utils.conversations.v3 import live_tail, manual_cuts, planner, policy
+from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +51,16 @@ WINDOW = timedelta(minutes=10)
 # Fewer live words than this make no conversation of their own.
 MIN_WORDS = 5
 # What a conversation row takes from the recording it was captured on (planner.build): no content.
-COPIED = ('language', 'source', 'data_protection_level', 'private_cloud_sync_enabled', 'uses_custom_stt', 'is_locked')
+COPIED = (
+    'language',
+    'source',
+    'data_protection_level',
+    'private_cloud_sync_enabled',
+    'uses_custom_stt',
+    'is_locked',
+    'capture_time_trust',
+    'sync_clock_run',
+)
 # A recording in one of these states is never the source of a record.
 REFUSED = ('deleted', 'discarded', 'is_locked', 'uses_custom_stt')
 
@@ -161,8 +174,18 @@ def rows(uid, ends, planned, existing, *, silence_gap=timedelta(minutes=5)) -> l
             'language': recording.get('language'),
             'data_protection_level': recording.get('data_protection_level') or 'standard',
             'uses_custom_stt': bool(recording.get('uses_custom_stt')),
-            'private_cloud_sync_enabled': bool(recording.get('private_cloud_sync_enabled')),
+            **stored_cloud_sync(recording),
             'is_locked': bool(recording.get('is_locked')),
+            **(
+                {'capture_time_trust': 'untrusted', 'clock': 'imported'}
+                if recording.get('capture_time_trust') == 'untrusted'
+                else {}
+            ),
+            **(
+                {'sync_clock_run': recording['sync_clock_run']}
+                if isinstance(recording.get('sync_clock_run'), str) and recording.get('sync_clock_run')
+                else {}
+            ),
             'status': 'processing',
             'discarded': False,
             'kind': 'conversation',
@@ -170,17 +193,21 @@ def rows(uid, ends, planned, existing, *, silence_gap=timedelta(minutes=5)) -> l
             'home_hidden_reason': 'manual_end',
             'home_hidden': False,
             'title_locked': False,
-            'tile_state': 'writing',
+            'tile_state': 'transcribing',
             'v3_recording_ids': [],
             'transcript_segments': [],
             'recording_pieces': [],
             'audio_files': [],
             'structured': {'title': '', 'overview': '', 'emoji': '💬', 'sections': [], 'participants': []},
             'sync_content_revision': 1,
-            'v3_process_pending': True,
+            'v3_process_pending': False,
             'v3_rewrites': 0,
             planner.CUT_FIELD: at,
             policy.END_RECORD: True,
+            policy.END_WORDS_UNTIL: finish,
+            policy.END_WORD_TIMES: sorted(
+                {min((entry[1] + entry[2]) / 2, finish.timestamp()) for line in lines for entry in line}
+            ),
             '_v3_claims': {},
         }
         # Counts only: the words themselves are never logged.
@@ -190,10 +217,67 @@ def rows(uid, ends, planned, existing, *, silence_gap=timedelta(minutes=5)) -> l
     return out
 
 
+def free(uid, row, seen, *, silence_gap=timedelta(minutes=5)) -> bool:
+    """Whether the store, too, holds no conversation for the End that ``row`` (one of ``rows``) is for. Blocking.
+
+    ``rows`` judged the End against what the pass loaded, and a pass loads only what its own work is
+    near. So the store is asked for the conversations around the End (one query, no transcript; ``seen``
+    are the ids the pass already judged), and then for the id itself, which a row the user has since
+    deleted may still hold: writing over it would park the owner (target_exists, target_deleted).
+
+    Unknown is not free: on a failed or incomplete read nothing is written and the End waits for a later
+    pass or for its stored text, as it does without the record.
+    """
+    at, start = _utc(row[planner.CUT_FIELD]), _utc(row['started_at'])
+    try:
+        stored = store.overlapping(uid, start - silence_gap, at)
+        if stored is not None:
+            reason = _taken([other for other in stored if other['id'] not in seen], at, start, silence_gap)
+            if reason:
+                logger.info('event=v3_end_record outcome=skipped reason=stored_%s', reason)
+                return False
+            if store.has_stored_end(uid, at):
+                logger.info('event=v3_end_record outcome=skipped reason=stored_has_conversation')
+                return False
+            return store.id_free(uid, row['id'])
+        logger.warning('event=v3_end_record outcome=store_read_incomplete')
+    except Exception as error:
+        logger.warning('event=v3_end_record outcome=store_read_error exception_type=%s', type(error).__name__)
+    record_fallback(component='other', from_mode='none', to_mode='none', reason='other', outcome='degraded')
+    return False
+
+
 def first_stored_words(prior, stored_before: int, new_words: int) -> bool:
     """Whether this landing is the first stored speech of a record written from live words alone.
 
-    Its notes read no stored text, so the landing is new to them whatever the live words said: it owes
-    one summary pass, outside the row's one late rewrite.
+    This landing schedules notes outside the row's one late rewrite.
     """
     return bool(prior and prior.get(policy.END_RECORD) and stored_before == 0 and new_words > 0)
+
+
+# Stored text and live words are timed by different recognisers: the last stored line may end this much
+# before the last live word and still be that word.
+CAUGHT_UP_SLACK = timedelta(seconds=2)
+
+
+def caught_up(prior, row) -> bool:
+    """Whether this landing brings the stored speech of a record up to its End's last live word.
+
+    Stored text lands in pieces (10 s batch units). The first piece owes a pass (``first_stored_words``)
+    and the ordinary rule allows one late rewrite, so a longer conversation would keep notes, memories
+    and tasks from its first pieces only. The landing that reaches the last word the phone showed at End
+    and covers the expected live-word times owes one more pass, outside the row's one late rewrite.
+    ``prior`` is the stored conversation and ``row`` the same conversation as this pass builds it; the
+    service clears ``policy.END_WORDS_UNTIL`` on that landing, so the pass is owed once.
+    """
+    until = (prior or {}).get(policy.END_WORDS_UNTIL)
+    segments = row.get('transcript_segments') or []
+    if not isinstance(until, datetime) or not segments or not isinstance(row.get('started_at'), datetime):
+        return False
+    stored_until = _utc(row['started_at']) + timedelta(seconds=max(float(s.get('end') or 0) for s in segments))
+    if stored_until < _utc(until) - CAUGHT_UP_SLACK:
+        return False
+    # The last chunk may arrive first. Check the live words' capture times individually, allowing
+    # real pauses in the talk. Earlier records with just the end instant retain their original rule.
+    expected = prior.get(policy.END_WORD_TIMES)
+    return not expected or all(map(live_tail.stored_word_coverage(row), expected))

@@ -37,6 +37,7 @@ class _FirestoreLikeDB:
     """Records the filter it was asked for and raises past the real Firestore `in` limit."""
 
     def __init__(self):
+        self.last_list_fields_only = None
         self.last_statuses = None
         self.last_sources = None
         self.last_include_discarded = None
@@ -52,6 +53,7 @@ class _FirestoreLikeDB:
         self.last_end_date = kwargs.get('end_date')
 
     def get_conversations_without_photos(self, uid, limit, offset, *, statuses=(), **kwargs):
+        self.last_list_fields_only = kwargs.get('list_fields_only')
         self.last_statuses = list(statuses)
         self.last_sources = list(kwargs.get('sources') or [])
         self.last_include_discarded = kwargs.get('include_discarded')
@@ -71,6 +73,7 @@ class _FirestoreLikeDB:
 
 @pytest.fixture
 def db(monkeypatch):
+    conv._count_cache.clear()
     fake = _FirestoreLikeDB()
     monkeypatch.setattr(conv, "conversations_db", fake)
     monkeypatch.setattr(conv, "redact_conversations_for_list", lambda conversations: None)
@@ -363,3 +366,139 @@ def test_wire_list_single_source_multi_status_with_folder_starred_false_and_date
     assert db.last_starred is False
     assert db.last_start_date == _START
     assert db.last_end_date == _END
+
+
+@pytest.mark.parametrize('capability,expected', [(None, False), ('0', False), ('2', False), ('1', True)])
+def test_home_list_negotiates_explicit_capability(db, capability, expected):
+    app = FastAPI()
+    app.include_router(conv.router)
+    app.dependency_overrides[conv.auth.get_current_user_uid] = lambda: 'u1'
+    headers = {} if capability is None else {'X-Omi-Home-List-Transcript': capability}
+    response = TestClient(app).get('/v1/conversations', headers=headers)
+    assert response.status_code == 200
+    assert db.last_list_fields_only is expected
+
+
+def test_home_list_wire_omits_segments_only_with_evidence():
+    base = dict(id='c', created_at=_START, started_at=_START, finished_at=_END, structured={'title': 'title'})
+    legacy = conv.ConversationListRow(**base).model_dump(mode='json')
+    assert legacy['transcript_segments'] == []
+    assert 'home_list_transcript_evidence' not in legacy
+    evidence = {'has_owner_speech': True, 'duration_seconds': 2, 'preview_prefix': 'Owner spoke.'}
+    slim = conv.ConversationListRow(**base, home_list_transcript_evidence=evidence).model_dump(mode='json')
+    assert 'transcript_segments' not in slim
+    assert slim['home_list_transcript_evidence'] == evidence
+    locked = conv.ConversationListRow(**base, home_list_transcript_evidence=evidence, is_locked=True).model_dump(
+        mode='json'
+    )
+    assert locked['transcript_segments'] == []
+    assert 'home_list_transcript_evidence' not in locked
+
+
+@pytest.mark.parametrize(
+    'enabled,capability,segments,expect_omitted',
+    [
+        ('true', '1', None, True),
+        ('true', '1', [], False),
+        ('false', '1', None, False),
+        ('true', '2', None, False),
+    ],
+)
+def test_negotiated_wire_preserves_missing_older_transcript(
+    db, monkeypatch, enabled, capability, segments, expect_omitted
+):
+    monkeypatch.setenv('OMI_INDEXED_LIST_READS_ENABLED', enabled)
+    row = dict(id='c', created_at=_START, started_at=_START, finished_at=_END, structured={'title': 'title'})
+    if segments is not None:
+        row['transcript_segments'] = segments
+
+    def read_page(*args, cursor_page, **kwargs):
+        cursor_page.update(storage_rows=3, has_more=True, next_cursor='next-page')
+        return [row]
+
+    monkeypatch.setattr(db, 'get_conversations_without_photos', read_page)
+    app = FastAPI()
+    app.include_router(conv.router)
+    app.dependency_overrides[conv.auth.get_current_user_uid] = lambda: 'u1'
+    headers = {'X-Omi-Home-List-Transcript': capability}
+    with TestClient(app) as client:
+        assert client.get('/v1/conversations', headers=headers).status_code == 503
+        response = client.get('/v1/conversations?limit=50', headers=headers)
+    assert response.status_code == 200
+    assert response.headers['X-Omi-Conversation-Page-Size'] == '3'
+    assert response.headers['X-Omi-Has-More'] == 'true'
+    assert response.headers['X-Omi-Next-Cursor'] == 'next-page'
+    wire = response.json()[0]
+    assert ('transcript_segments' not in wire) is expect_omitted
+    assert 'omit_unloaded_transcript' not in wire
+    assert 'home_list_transcript_evidence' not in wire
+
+
+_WIN_SWEEP = "limit=200&offset=0"
+_WIN_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.1 omi-windows/1.0.0 Electron/33.2.0"
+
+
+@pytest.mark.parametrize("version", ["1.0.0", "1.0.1", "1.0.33", "1.0.35"])
+@pytest.mark.parametrize("query", [_WIN_SWEEP, "offset=0&limit=200"])
+def test_windows_cleanup_cannot_receive_cloud_delete_candidates(client, db, version, query):
+    from utils.home_feed.windows_retention import OMI_WINDOWS_RETENTION_GUARD_TOTAL
+
+    before = OMI_WINDOWS_RETENTION_GUARD_TOTAL._value.get()
+    headers = {"User-Agent": _WIN_UA.replace("1.0.0 ", version + " "), "X-App-Platform": "windows"}
+    if version == "1.0.0":
+        headers.pop("X-App-Platform")
+    response = client.get("/v1/conversations?" + query, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == []
+    assert response.headers["X-Omi-List-Truncated"] == "true"
+    assert db.last_statuses is None
+    assert OMI_WINDOWS_RETENTION_GUARD_TOTAL._value.get() == before + 1
+
+
+@pytest.mark.parametrize(
+    "query,agent,platform",
+    [
+        (_WIN_SWEEP + "&statuses=completed,processing", _WIN_UA, "windows"),
+        (_WIN_SWEEP + "&statuses=", _WIN_UA, "windows"),
+        (_WIN_SWEEP + "&other=1", _WIN_UA, "windows"),
+        (_WIN_SWEEP + "&offset=0", _WIN_UA, "windows"),
+        ("limit=200", _WIN_UA, "windows"),
+        ("limit=200&offset=1", _WIN_UA, "windows"),
+        ("limit=100&offset=0", _WIN_UA, "windows"),
+        ("limit=50&offset=0", _WIN_UA, "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.100 "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.37 "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("Windows NT", "Linux"), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("Electron/33.2.0", "Electron/"), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("1.0.0 ", "1.0.0-dev "), "windows"),
+        (_WIN_SWEEP, _WIN_UA.replace("omi-windows", "other-omi-windows"), "windows"),
+        (_WIN_SWEEP, _WIN_UA.split(" Electron")[0], "windows"),
+        (_WIN_SWEEP, "Electron/33.2.0", "windows"),
+        (_WIN_SWEEP, _WIN_UA, "macos"),
+        (_WIN_SWEEP, "Omi/0.12.592", "macos"),
+        (_WIN_SWEEP, "Dart/3.11", "ios"),
+        (_WIN_SWEEP, "Dart/3.11", "android"),
+        (_WIN_SWEEP, "curl/8.7", None),
+    ],
+)
+def test_other_conversation_readers_still_reach_storage(client, db, query, agent, platform):
+    headers = {"User-Agent": agent}
+    if platform:
+        headers["X-App-Platform"] = platform
+    response = client.get("/v1/conversations?" + query, headers=headers)
+    assert response.status_code == 200
+    assert db.last_statuses is not None
+    assert "X-Omi-List-Truncated" not in response.headers
+
+
+@pytest.mark.parametrize("code", [401, 429])
+def test_windows_cleanup_still_requires_admission(client, db, code):
+    def deny():
+        raise HTTPException(status_code=code)
+
+    client.app.dependency_overrides[conv.auth.get_current_user_uid] = deny
+    response = client.get(
+        "/v1/conversations?" + _WIN_SWEEP, headers={"User-Agent": _WIN_UA, "X-App-Platform": "windows"}
+    )
+    assert response.status_code == code
+    assert db.last_statuses is None

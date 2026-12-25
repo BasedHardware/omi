@@ -18,9 +18,10 @@ import os
 from dataclasses import dataclass, replace
 from typing import Optional
 
+from config.finalization_notes import NOTES_AGENT_ENABLED, notes_agent_enabled as enabled
 from utils.other.request_deadline import capped_deadline_seconds
 
-FLAG = 'CONVERSATION_NOTES_AGENT_ENABLED'
+FLAG = NOTES_AGENT_ENABLED
 LOOKUP_EFFICIENCY = 'CONVERSATION_NOTES_AGENT_LOOKUP_EFFICIENCY_ENABLED'
 
 # A conversation this long is worth an agent on words alone.
@@ -61,10 +62,6 @@ class NotesAgentDecision:
     run: bool
     reason: str
     budget: Optional[NotesAgentBudget] = None
-
-
-def enabled() -> bool:
-    return os.getenv(FLAG, 'true').strip().lower() not in {'false', 'off', '0', 'no'}
 
 
 def lookup_efficiency_enabled() -> bool:

@@ -20,6 +20,7 @@ enum omi_sim_event_kind {
     OMI_SIM_EV_SD = 6,        /* value: omi_sim_sd_state */
     OMI_SIM_EV_APP_MUTE = 7,  /* capture_mute_set(value): the app's mute GATT write */
     OMI_SIM_EV_DFU = 8,       /* value: enum omi_sim_dfu_op, delivered to the mcumgr callback */
+    OMI_SIM_EV_VIN = 9,       /* value: 1 dock 5V present (P1.06 high), 0 absent */
 };
 
 /* Image-management events an SMP client can cause (no SMP or radio is simulated). */
@@ -61,6 +62,10 @@ struct omi_sim_plan {
     uint32_t reset_reason; /* raw RESETREAS for this boot (0 = power-on) */
     int32_t button_pressed;
     int32_t charging;
+    int32_t vin_high;
+    int32_t button_latched;
+    int32_t vin_latched;
+    int32_t prev_vin_arm;
     int32_t battery_mv;
     int32_t connected;
     int32_t sd_state;

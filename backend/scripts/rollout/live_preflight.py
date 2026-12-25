@@ -12,6 +12,7 @@ import base64
 import http.client
 import json
 import math
+import os
 import re
 import subprocess
 import time
@@ -48,7 +49,95 @@ RAMP_NAMES = frozenset(
         'batch-vendor-routing',
         'new-owner-cell1',
         'go-finalization',
+        'go-finalization-bucket-percent',
+        'go-batch-bucket-percent',
     }
+)
+
+
+# Import reachability overestimates which services evaluate a given key.
+# A key may name runtimes that
+# provably never evaluate it and whose serving builds handle everything it writes.
+# Each exclusion needs reviewed call-path evidence and is bound to the reviewed set
+# of reading files: a reader added or removed voids it, restoring the full roster
+# until it is re-reviewed. Runtimes not listed stay in the roster; an exclusion
+# naming a runtime the roster no longer has fails closed. Delete an entry once the
+# key is default-on or every excluded runtime is current.
+ROSTER_EXCLUSIONS: dict[str, dict[str, Any]] = {
+    # Readers: record_language.speech_windows_only (admission drain) and
+    # QuarantineRecovery, both run only by the batch serving loop
+    # (utils/batch_pipeline/serving.py), enabled only on backend-integration.
+    # The floor writes outcome no_recoverable_speech, which every excluded build
+    # already handles; its floor fields are read only by
+    # database/batch_pipeline_quarantine_recovery.py on that loop (SCA-6889).
+    'speech_first_lid': {
+        'readers': frozenset(
+            {
+                'backend/config/batch_language_recovery.py',
+                'backend/config/reliability_experiments.py',
+                'backend/utils/batch_pipeline/quarantine_recovery.py',
+                'backend/utils/batch_pipeline/record_language.py',
+                'backend/utils/batch_pipeline/recovery_disposition.py',
+            }
+        ),
+        'runtimes': {
+            'llm-gateway': (
+                'uvicorn llm_gateway.main:app mounts gateway routers only; '
+                'serving and recovery are outside its import closure'
+            ),
+            'pusher': (
+                'pusher.main mounts routers.pusher only; a floor close projects '
+                'transcript_segments [], so final_pass_batch never loads it'
+            ),
+            'record-seal-worker': (
+                'record_seal_worker -> record_seal_repair_job repair_one seals before admission; '
+                'never admits or recovers'
+            ),
+            'messaging-maintenance': (
+                'python -m utils.messaging.maintenance; serving and recovery are outside its import closure'
+            ),
+        },
+    },
+}
+
+
+def runtime_readers(reading_sites: list[str]) -> frozenset[str]:
+    """The reading files runtime_roster maps (runtime .py, not tests or rollout tooling)."""
+    return frozenset(
+        site
+        for site in reading_sites
+        if site.endswith('.py') and not site.removeprefix('backend/').startswith(('tests/', 'scripts/rollout/'))
+    )
+
+
+def narrow_roster(key: str, roster: list[dict], reading_sites: list[str]) -> list[dict]:
+    """Drop the key's reviewed non-evaluating runtimes.
+
+    A changed reader set voids the exclusion (full roster); a stale runtime name fails closed.
+    """
+    exclusion = ROSTER_EXCLUSIONS.get(key)
+    if not exclusion:
+        return roster
+    excluded = exclusion['runtimes']
+    if runtime_readers(reading_sites) != exclusion['readers']:
+        print(f'RAMP_PREFLIGHT NOTE roster_exclusion_void key={key} reason=readers_changed')
+        return roster
+    stale = sorted(set(excluded) - {runtime['name'] for runtime in roster})
+    if stale:
+        raise Unread('roster_exclusion', 'stale:' + ','.join(stale))
+    for name in sorted(excluded):
+        print(f'RAMP_PREFLIGHT NOTE roster_excluded key={key} runtime={name}')
+    return [runtime for runtime in roster if runtime['name'] not in excluded]
+
+
+# The introducing-commit search must find the reader change, not the gate's own
+# files: a key name in the gate, its tests, its docs or the pipeline-lab harness would make a later gate
+# commit the "reader" and refuse every runtime that does not serve it yet.
+GATE_SEARCH_EXCLUDES = (
+    ':(exclude)backend/scripts/rollout',
+    ':(exclude)backend/tests',
+    ':(exclude)backend/docs',
+    ':(exclude)backend/testing/pipeline_lab',
 )
 
 
@@ -67,8 +156,83 @@ def read_json(request: urllib.request.Request, *, timeout: float = 60) -> dict:
         return json.load(response)
 
 
-def runtime_roster(reading_sites: list[str], inventory: dict) -> list[dict]:
-    """Section 2 containment mapping, independent of Git, credentials and runtime IO."""
+def runtime_roster(
+    reading_sites: list[str], inventory: dict, *, legacy: bool = False, image_paths: bool = False
+) -> list[dict]:
+    """Map flag readers (or a merge's image inputs) to installed consumers.
+
+    Flow loads just this function and image_family from the merge. Keep the
+    matcher pure and self-contained, including support for older inventories.
+    """
+    services = dict(inventory['services'])
+    parent = 'batch-pipeline-worker'
+    child = 'record-seal-worker'
+    scoped = 'derived_services' in inventory or any(
+        'source_paths' in spec or 'deploy_policy' in spec for spec in services.values()
+    )
+    if scoped and (parent not in services or child in services or set(inventory['derived_services']) != {child}):
+        raise ValueError('missing or ambiguous record-seal owner')
+    if parent in services and child not in services:
+        seal = dict(services[parent])
+        seal.pop('deployed_as', None)
+        if scoped:
+            derived = inventory['derived_services'][child]
+            if (
+                set(derived) != {'parent', 'deploy_policy', 'installed', 'source_paths'}
+                or derived['parent'] != parent
+                or derived['deploy_policy'] != seal['deploy_policy']
+            ):
+                raise ValueError('invalid record-seal parent')
+            seal.update(derived)
+        services[child] = seal
+
+    if scoped and not legacy:
+        readers = set()
+        for name, spec in services.items():
+            prefixes = spec['source_paths']
+            if (
+                not isinstance(prefixes, list)
+                or not prefixes
+                or any(not isinstance(p, str) or {'', '.', '..'}.intersection(p.split('/')) for p in prefixes)
+                or not isinstance(spec.get('installed', True), bool)
+                or not spec['deploy_policy']
+                or spec['deploy_policy'] != spec['current_image']
+            ):
+                raise ValueError(f'invalid runtime scope for {name}')
+        for site in reading_sites:
+            if site.startswith(('backend/tests/', 'backend/scripts/rollout/')):
+                continue
+            if not image_paths and not site.endswith('.py'):
+                continue
+            matches = {
+                name
+                for name, spec in services.items()
+                if any(site == p or site.startswith(p + '/') for p in spec['source_paths'])
+            }
+            # Only exact, reviewed tooling paths may skip fallback. A new import
+            # of one still wins because the closure check requires a positive match.
+            if not matches and site in inventory.get('non_runtime_files', []):
+                continue
+            # An unknown input (including a deletion no longer in the closure)
+            # cannot establish that any sibling is unaffected.
+            if not matches and site.startswith('backend/'):
+                families = {
+                    image['name']
+                    for image in inventory.get('images', [])
+                    if image.get('source_root') and site.startswith(image['source_root'] + '/')
+                }
+                matches = {
+                    name for name, spec in services.items() if {spec.get('image'), spec['current_image']} & families
+                } or set(services)
+            readers.update(matches)
+        return [
+            {'name': name, **spec}
+            for name, spec in sorted(services.items())
+            if name in readers
+            and spec.get('installed', True)
+            and 'No pilot is installed' not in spec.get('image_built_elsewhere', '')
+        ]
+
     families: set[str] = set()
     for site in reading_sites:
         path = site.removeprefix('backend/')
@@ -84,15 +248,6 @@ def runtime_roster(reading_sites: list[str], inventory: dict) -> list[dict]:
                 families.add('pusher')
             elif path.startswith('scripts/record_seal') or path == 'omi_logging.py':
                 families.add('batch-pipeline-worker')
-    services = dict(inventory['services'])
-    # runtime_images.services also drives direct deploy admission. Record-seal
-    # is a child in charts/batch-pipeline-worker/templates/record-seal-worker.yaml,
-    # not a standalone deploy target: derive its identical image from the parent
-    # rather than changing that registry's admission semantics.
-    if 'batch-pipeline-worker' in services and 'record-seal-worker' not in services:
-        seal = dict(services['batch-pipeline-worker'])
-        seal.pop('deployed_as', None)
-        services['record-seal-worker'] = seal
     return [
         {'name': name, **spec}
         for name, spec in sorted(services.items())
@@ -111,7 +266,6 @@ def image_family(image: str | None) -> str | None:
         'backend-workers',
         'backend-realtime',
         'backend-gateway',
-        'backend-sync-backfill-worker',
     }:
         return 'backend'
     if image in {'pusher', 'backend-pusher'}:
@@ -632,19 +786,22 @@ class Prover:
         sites = self.git('grep', '-l', '-w', '-F', needle, self.ref, '--', 'backend/', empty_ok=True)
         paths = [line.split(':', 1)[1] for line in sites.splitlines()]
         inventory = self.source('backend/runtime_images.json')
-        roster = runtime_roster(paths, inventory)
+        legacy = os.environ.get('SHIP_SCOPE_MODE') == 'legacy'
+        roster = narrow_roster(key, runtime_roster(paths, inventory, legacy=legacy), paths)
         if not roster:
             return False, 'key_unread', {'key': key}
         commits = []
+        schema_name = 'GO_BATCH_BUCKET_PERCENT' if key == 'go-batch-bucket-percent' else key
         for args in (
             (
                 'log',
                 '-1',
                 '--format=%H',
-                '-S' + key,
+                '-S' + schema_name,
                 self.ref,
                 '--',
                 'backend/database/rollout_cohorts.py' if ramp else 'backend/',
+                *(() if ramp else GATE_SEARCH_EXCLUDES),
             ),
             ('log', '-1', '--format=%H', '-S"key":"' + key + '"', self.ref, '--', 'config/feature-flags.yaml'),
         ):
@@ -832,17 +989,15 @@ class Prover:
         if ramp:
             metric = 'omi_runtime_percent'
             selector = metric + '{name=' + json.dumps(key) + '}'
+            series = sum(sample['age'] <= SCRAPE_STALE_SECONDS for sample in self.metric_latest(selector))
         elif metrics:
-            metric = selector = metrics[0]
-        else:
-            selector = None
-            if 'ramp' in row:
-                print(f'RAMP_PREFLIGHT NOTE metric_unparsed key={key}')
-        if selector:
-            samples = self.metric(selector)
-            series = sum(any(v != 0 for v in points) for points in samples)
-            if not series:
-                return False, 'metric_dead', {'key': key, 'metric': metric, 'window': '30m'}
+            metric = metrics[0]
+            series = sum(any(v != 0 for v in points) for points in self.metric(metric))
+        elif 'ramp' in row:
+            print(f'RAMP_PREFLIGHT NOTE metric_unparsed key={key}')
+        if (ramp or metrics) and not series:
+            window = {'max_sample_age_seconds': SCRAPE_STALE_SECONDS} if ramp else {'window': '30m'}
+            return False, 'metric_dead', {'key': key, 'metric': metric, **window}
         oldest = serving[0]
         for commit in serving[1:]:
             if self.ancestor(commit, oldest):

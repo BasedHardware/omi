@@ -224,7 +224,7 @@
                     return response.json();
                 })
                 .then(data => {
-                    let finalRedirectUrl = data.redirect_url + "?uid=" + data.uid;
+                    let finalRedirectUrl = data.redirect_url + (data.redirect_url.includes("?") ? "&" : "?") + "uid=" + encodeURIComponent(data.uid);
                     if (data.state) {
                         finalRedirectUrl += "&state=" + data.state;
                     }

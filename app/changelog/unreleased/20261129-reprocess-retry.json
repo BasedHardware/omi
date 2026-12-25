@@ -1,3 +1,0 @@
-{
-  "change": "If reprocessing hits a temporary processing delay, Omi now retries once automatically."
-}

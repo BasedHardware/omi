@@ -6,6 +6,7 @@ import os
 import secrets
 from collections import defaultdict
 from datetime import datetime, timezone
+from functools import partial
 from typing import List, Tuple, Dict, Any, Optional, Set, cast
 
 import httpx
@@ -14,10 +15,13 @@ from pydantic import ValidationError
 from database.cache import get_memory_cache, get_pubsub_manager
 from database.redis_db import delete_generic_cache
 from database.apps import (
+    get_app_reviews_from_db,
+    username_owner_db,
     PUBLIC_APPROVED_APPS_CACHE_KEY,
     get_private_apps_db,
     get_public_unapproved_apps_db,
-    get_public_approved_apps_db,
+    get_public_approved_apps_cached_db,
+    invalidate_public_approved_apps_cache,
     get_app_by_id_db,
     get_app_usage_history_db,
     set_app_review_in_db,
@@ -35,19 +39,25 @@ from database.apps import (
     update_app_in_db,
     get_audio_apps_count,
     get_persona_by_uid_db,
-    update_persona_in_db,
     get_omi_personas_by_uid_db,
     get_api_key_by_hash_db,
     get_popular_apps_db,
+    is_listable_popular_app,
 )
 from database.auth import get_user_name
+from database.persona_sources import save_persona_build
+from models.persona_sources import omi_writes_prompt, short_persona_description
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from config.pusher_creator_filter import creator_filter_first_enabled
 from database.conversations import get_conversations
 from database._client import db as firestore_db
 from utils.memory.memory_service import MemoryService
 from database.redis_db import (
+    POPULAR_APPS_CACHE_KEY,
     get_enabled_apps,
-    get_app_reviews,
+    get_app_reviews_or_none,
+    get_apps_reviews_or_none,
+    fill_app_reviews_cache,
     get_generic_cache,
     set_generic_cache,
     set_app_usage_history_cache,
@@ -55,7 +65,6 @@ from database.redis_db import (
     get_app_money_made_cache,
     set_app_money_made_cache,
     get_apps_installs_count,
-    get_apps_reviews,
     get_app_cache_by_id,
     set_app_cache_by_id,
     set_app_review_cache,
@@ -67,13 +76,23 @@ from database.redis_db import (
     get_user_paid_app,
     delete_app_cache_by_id,
     is_username_taken,
+    refill_username_latch,
     get_user_app_subscription_customer_id,
     set_user_app_subscription_customer_id,
     can_update_persona,
+    clear_persona_update_timestamp,
     set_persona_update_timestamp,
 )
 from database.users import get_stripe_connect_account_id
-from models.app import App, UsageHistoryItem, UsageHistoryType
+from models.app import (
+    GENERATED_PROMPT_MARK,
+    App,
+    UsageHistoryItem,
+    UsageHistoryType,
+    has_mcp_integration,
+    is_persona,
+    redact_app_credentials,
+)
 from utils.conversations.factory import deserialize_conversations
 from utils.conversations.render import conversations_to_string
 from utils import stripe
@@ -363,7 +382,7 @@ def invalidate_popular_apps_cache() -> None:
     memory_cache = get_memory_cache()
     pubsub_manager = get_pubsub_manager()
 
-    cache_key = 'get_popular_apps_data'
+    cache_key = POPULAR_APPS_CACHE_KEY
 
     # Clear local memory cache
     memory_cache.delete(cache_key)
@@ -376,7 +395,7 @@ def invalidate_popular_apps_cache() -> None:
 
 
 def get_popular_apps() -> List[App]:
-    cache_key = 'get_popular_apps_data'
+    cache_key = POPULAR_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
 
     def fetch_and_process() -> List[App]:
@@ -385,7 +404,7 @@ def get_popular_apps() -> List[App]:
         popular_apps: List[Dict[str, Any]]
         if cached_apps := get_generic_cache(cache_key):
             logger.info('get_popular_apps from Redis cache')
-            popular_apps = cast(List[Dict[str, Any]], cached_apps)
+            popular_apps = [redact_app_credentials(app) for app in cast(List[Dict[str, Any]], cached_apps)]
         else:
             # Database query
             logger.info('get_popular_apps from db')
@@ -395,7 +414,12 @@ def get_popular_apps() -> List[App]:
             set_generic_cache(cache_key, reduced_apps, 60 * 30)  # 30 minutes cached
             popular_apps = reduced_apps
 
-        usable_apps = _records_with_ids(popular_apps)
+        usable_apps = [
+            app
+            for app in _records_with_ids(popular_apps)
+            # Cached entries predate later visibility changes, so recheck them here.
+            if is_listable_popular_app(app) and app.get('approved')
+        ]
 
         # Process apps (add installs, reviews, ratings)
         app_ids = [app['id'] for app in usable_apps]
@@ -425,36 +449,31 @@ def get_popular_apps() -> List[App]:
     return active_app_creator_records(memory_cache.get_or_fetch(cache_key, fetch_and_process, ttl=30) or [])
 
 
-def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
-    cache_key = PUBLIC_APPROVED_APPS_CACHE_KEY
+def get_available_apps(uid: str, include_reviews: bool = False, *, enabled_only: bool = False) -> List[App]:
+    """Apps this user may see. ``enabled_only`` returns only the apps the user enabled.
+
+    With ``enabled_only`` the result equals ``[app for app in get_available_apps(uid) if app.enabled]``.
+    Under the ``PUSHER_CREATOR_FILTER_FIRST`` kill switch the enabled filter runs before the creator
+    deletion check, so a realtime frame checks only the creators of its enabled apps (SCA-3508).
+    """
     memory_cache = get_memory_cache()
 
     # Cache tester flag per user (30s TTL) to avoid Firestore lookup every 1s (#5439 sub-task 3)
     tester = memory_cache.get_or_fetch(f"is_tester:{uid}", lambda: is_tester(uid), ttl=30)
 
-    def fetch_public_approved() -> List[Dict[str, Any]]:
-        """Fetch from Redis or DB (called only once with singleflight)."""
-        if cached := get_generic_cache(cache_key):
-            logger.info('get_public_approved_apps_data from Redis cache')
-            return cast(List[Dict[str, Any]], cached)
-        logger.info('get_public_approved_apps_data from db')
-        data = get_public_approved_apps_db()
-        # Reduce cache size by excluding large fields
-        reduced_data = [App.reduce_dict(app) for app in data]
-        set_generic_cache(cache_key, reduced_data, 60 * 10)  # 10 minutes cached
-        return reduced_data
-
-    # Singleflight: only ONE request fetches, others wait
-    public_approved_data: List[Dict[str, Any]] = (
-        cast(List[Dict[str, Any]], memory_cache.get_or_fetch(cache_key, fetch_public_approved, ttl=30)) or []
-    )
+    # Shared process copy of the catalog; records are copied below before any per-user field is set.
+    public_approved_data: List[Dict[str, Any]] = get_public_approved_apps_cached_db()
 
     # Cache per-user app slice (private + unapproved + tester apps) with 30s TTL (#5439 sub-task 3)
     def fetch_user_apps_slice() -> Dict[str, Any]:
         return {
-            'private_data': get_private_apps(uid),
-            'public_unapproved_data': get_public_unapproved_apps(uid),
-            'tester_apps': get_apps_for_tester_db(uid) if tester else [],
+            'private_data': [redact_app_credentials(app) for app in get_private_apps(uid)],
+            'public_unapproved_data': [redact_app_credentials(app) for app in get_public_unapproved_apps(uid)],
+            'tester_apps': (
+                [redact_app_credentials(app) for app in get_apps_for_tester_db(uid) if not has_mcp_integration(app)]
+                if tester
+                else []
+            ),
         }
 
     user_slice_raw = memory_cache.get_or_fetch(f"user_apps_slice:{uid}:{int(tester)}", fetch_user_apps_slice, ttl=30)
@@ -480,7 +499,12 @@ def get_available_apps(uid: str, include_reviews: bool = False) -> List[App]:
         if app_id not in seen_ids:
             seen_ids.add(app_id)
             all_apps.append(record)
+    if enabled_only and creator_filter_first_enabled():
+        # Per-record filters commute: the creator check only removes records.
+        all_apps = [record for record in all_apps if record['id'] in user_enabled]
     all_apps = active_app_creator_records(all_apps)
+    if enabled_only:
+        all_apps = [record for record in all_apps if record['id'] in user_enabled]
     apps: List[App] = []
 
     app_ids = [app['id'] for app in all_apps]
@@ -526,37 +550,38 @@ def get_available_app_model_by_id(app_id: str, uid: str | None) -> Optional[App]
     return _safe_build_app(dict(raw_app)) if raw_app else None
 
 
-def get_available_app_by_id(app_id: str, uid: str | None) -> Dict[str, Any] | None:
-    cached_app = get_app_cache_by_id(app_id)
-    if cached_app:
-        logger.info('get_app_cache_by_id from cache')
-        creator_uid = cached_app.get('uid')
-        if isinstance(creator_uid, str) and account_deletion_blocks_user_work(creator_uid):
-            return None
-        if cached_app['private'] and cached_app.get('uid') != uid and not (uid and is_tester(uid)):
-            return None
-        return cached_app
-    app = get_app_by_id_db(app_id)
-    if not app:
-        return None
+def _app_is_available(app: Dict[str, Any], uid: str | None) -> bool:
     creator_uid = app.get('uid')
     if isinstance(creator_uid, str) and account_deletion_blocks_user_work(creator_uid):
+        return False
+    if creator_uid == uid:
+        return True
+    if has_mcp_integration(app):
+        return bool(app.get('approved') and not app['private'])
+    return not app['private'] or bool(uid and is_tester(uid))
+
+
+def get_available_app_by_id(app_id: str, uid: str | None, *, fresh: bool = False) -> Dict[str, Any] | None:
+    app = None if fresh else get_app_cache_by_id(app_id)
+    # Personas are always read from the database, so an owner's latest choice applies at once.
+    from_cache = bool(app) and not is_persona(app)
+    if from_cache:
+        logger.info('get_app_cache_by_id from cache')
+    else:
+        app = get_app_by_id_db(app_id)
+    if not app or not _app_is_available(app, uid):
         return None
-    if app['private'] and app.get('uid') != uid and not (uid and is_tester(uid)):
-        return None
-    set_app_cache_by_id(app_id, app)
+    app = redact_app_credentials(app)
+    if not fresh and not from_cache and not is_persona(app):
+        set_app_cache_by_id(app_id, app)
     return app
 
 
 def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[str, Any] | None:
     app = get_app_by_id_db(app_id)
-    if not app:
+    if not app or not _app_is_available(app, uid):
         return None
-    creator_uid = app.get('uid')
-    if isinstance(creator_uid, str) and account_deletion_blocks_user_work(creator_uid):
-        return None
-    if app['private'] and app.get('uid') != uid and not (uid and is_tester(uid)):
-        return None
+    app = redact_app_credentials(app)
     app['money_made'] = get_app_money_made_amount(app['id']) if not app['private'] else None
     app['usage_count'] = get_app_usage_count(app['id']) if not app['private'] else None
     reviews = get_app_reviews(app['id'])
@@ -589,38 +614,21 @@ def get_private_apps(uid: str) -> List[Dict[str, Any]]:
 
 def invalidate_approved_apps_cache() -> None:
     """Invalidate the approved apps cache across all backend instances (local memory, Redis, and pub/sub)."""
-    memory_cache = get_memory_cache()
-    pubsub_manager = get_pubsub_manager()
-    cache_keys = [PUBLIC_APPROVED_APPS_CACHE_KEY, *(f'{PUBLIC_APPROVED_APPS_CACHE_KEY}:reviews={n}' for n in (0, 1))]
-    for key in cache_keys:
-        memory_cache.delete(key)
-    delete_generic_cache(PUBLIC_APPROVED_APPS_CACHE_KEY)
-    pubsub_manager.publish_invalidation(cache_keys)
+    invalidate_public_approved_apps_cache()
 
 
 def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
     # Use separate cache keys for with/without reviews
     cache_key = f'{PUBLIC_APPROVED_APPS_CACHE_KEY}:reviews={int(include_reviews)}'
-    redis_cache_key = PUBLIC_APPROVED_APPS_CACHE_KEY
     memory_cache = get_memory_cache()
 
     def fetch_and_process() -> List[App]:
-        """Fetch from Redis/DB and process apps (called only once with singleflight)."""
-        # Check Redis cache
-        all_apps: List[Dict[str, Any]]
-        if cached_apps := get_generic_cache(redis_cache_key):
-            logger.info('get_public_approved_apps_data from Redis cache')
-            all_apps = cast(List[Dict[str, Any]], cached_apps)
-        else:
-            # Database query
-            logger.info('get_public_approved_apps_data from db')
-            all_apps = get_public_approved_apps_db()
-            # Reduce cache size by excluding large fields
-            reduced_apps = [App.reduce_dict(app) for app in all_apps]
-            set_generic_cache(redis_cache_key, reduced_apps, 60 * 10)  # 10 minutes cached
-            all_apps = reduced_apps
+        """Build the listing from the shared catalog (called only once with singleflight).
 
-        usable_apps = _records_with_ids(all_apps)
+        The catalog itself stays cached for minutes; this view keeps a 30s TTL so installs and
+        ratings stay as fresh as before.
+        """
+        usable_apps = _records_with_ids(get_public_approved_apps_cached_db())
 
         # Process apps (add installs, reviews, etc.)
         app_ids = [app['id'] for app in usable_apps]
@@ -631,7 +639,7 @@ def get_approved_available_apps(include_reviews: bool = False) -> list[App]:
         for app in usable_apps:
             if app.get('disabled'):
                 continue
-            app_dict = app
+            app_dict = dict(app)  # the catalog records are shared; never annotate them in place
             app_dict['installs'] = apps_installs.get(app['id'], 0)
             if include_reviews:
                 reviews = apps_reviews.get(app['id'], {})
@@ -659,8 +667,35 @@ def set_app_review(app_id: str, uid: str, review: Dict[str, Any]) -> Dict[str, s
     if 'score' in review:
         review['score'] = _clamp_review_score(review['score'])
     set_app_review_in_db(app_id, uid, review)
-    set_app_review_cache(app_id, uid, review)
+    if not set_app_review_cache(app_id, uid, review):
+        # No cached set to merge into: rebuild it from Firestore, which already holds this row.
+        # Another writer may fill it first; then merge into theirs.
+        if not fill_app_reviews_cache(app_id, get_app_reviews_from_db(app_id)):
+            set_app_review_cache(app_id, uid, review)
     return {'status': 'ok'}
+
+
+# Review reads. Redis holds a TTL'd copy of plugins_data/{app_id}/reviews; a missing key
+# is unknown, not empty, so it is rebuilt from Firestore. An app with no reviews is cached
+# as {} too, so catalog builds do not re-read every review-less app.
+def _load_app_reviews(app_id: str) -> Dict[str, Any]:
+    reviews: Dict[str, Any] = get_app_reviews_from_db(app_id)
+    fill_app_reviews_cache(app_id, reviews)
+    return reviews
+
+
+def get_app_reviews(app_id: str) -> Dict[str, Any]:
+    cached = get_app_reviews_or_none(app_id)
+    return cached if cached is not None else _load_app_reviews(app_id)
+
+
+def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
+    cached = get_apps_reviews_or_none(app_ids)
+    return {app_id: reviews if reviews is not None else _load_app_reviews(app_id) for app_id, reviews in cached.items()}
+
+
+def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
+    return get_app_reviews(app_id).get(uid, {})
 
 
 def get_app_usage_count(app_id: str) -> int:
@@ -808,8 +843,15 @@ def upsert_app_payment_link(
         app.payment_link_id = payment_link.id
         app.payment_link = payment_link.url
 
-    # updates
-    update_app_in_db(app.model_dump())
+    update_app_in_db(
+        {
+            'id': app_id,
+            'payment_product_id': app.payment_product_id,
+            'payment_price_id': app.payment_price_id,
+            'payment_link_id': app.payment_link_id,
+            'payment_link': app.payment_link,
+        }
+    )
     return app
 
 
@@ -896,17 +938,18 @@ def get_persona_by_uid(uid: str):
     return None
 
 
-def get_omi_personas_by_uid(uid: str):
-    personas = get_omi_personas_by_uid_db(uid)
-    if personas:
-        return personas
-    return None
+_NOTHING_SHARED = 'None shared. Never guess or make any up.'
 
 
-async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
-    """Generate a persona prompt based on user memories and conversations."""
+async def _persona_sources(
+    uid: str, persona: Dict[str, Any], *, refresh: bool = False
+) -> Tuple[List[Dict[str, Any]], str]:
+    """The memories and condensed recent conversations this persona may be built from.
 
-    # Get latest memories and user info — exclude locked content
+    Use the stored source choice. When no choice or default is recorded, the daily refresh
+    selects public memories and all recent conversations.
+    """
+    choice = persona.get('private_sources')
     universal_memories = await run_blocking(
         db_executor,
         MemoryService(db_client=firestore_db).read,
@@ -914,28 +957,48 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
         limit=250,
         offset=0,
     )
-    memories = [m.dict() for m in universal_memories if not m.is_locked]
-    user_name = await run_blocking(db_executor, get_user_name, uid)
+    if choice == 'public_only':
+        return [m.dict() for m in universal_memories if m.visibility == 'public' and not m.is_locked], _NOTHING_SHARED
+    unanswered_refresh = refresh and choice is None
+    if unanswered_refresh:
+        memories = [m.dict() for m in universal_memories if m.visibility == 'public']
+    else:
+        memories = [m.dict() for m in universal_memories if not m.is_locked]
 
-    # Get and condense recent conversations — exclude locked content
+    # Get and condense recent conversations
     all_conversations = await run_blocking(db_executor, get_conversations, uid, limit=10)
-    conversations = deserialize_conversations([c for c in all_conversations if not c.get('is_locked')])
+    conversations = deserialize_conversations(
+        [c for c in all_conversations if unanswered_refresh or not c.get('is_locked')]
+    )
     conversation_history = conversations_to_string(conversations)
     with track_usage(uid, Features.PERSONA):
         conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])
+    return memories, conversation_history
+
+
+async def _condensed_memories(uid: str, persona: Dict[str, Any], memories: List[Dict[str, Any]], user_name: str) -> str:
+    if persona.get('private_sources') == 'public_only' and not memories:
+        return _NOTHING_SHARED
+    with track_usage(uid, Features.PERSONA):
+        return await run_blocking(
+            llm_executor, condense_memories, [memory['content'] for memory in memories], user_name
+        )
+
+
+async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
+    """Generate a persona prompt from the sources the persona's owner allows."""
+
+    memories, conversation_history = await _persona_sources(uid, persona)
+    user_name = await run_blocking(db_executor, get_user_name, uid)
 
     tweets = None
-    if "twitter" in persona['connected_accounts']:
+    if "twitter" in (persona.get('connected_accounts') or []):
         logger.info("twitter is in connected accounts")
         # Get latest tweets
         timeline = await get_twitter_timeline(persona['twitter']['username'])
         tweets = [{'tweet': tweet.text, 'posted_at': tweet.created_at} for tweet in timeline.timeline]
 
-    # Condense memories
-    with track_usage(uid, Features.PERSONA):
-        memories_text = await run_blocking(
-            llm_executor, condense_memories, [memory['content'] for memory in memories], user_name or ""
-        )
+    memories_text = await _condensed_memories(uid, persona, memories, user_name or "")
 
     # Generate updated chat prompt
     persona_prompt = f"""
@@ -983,7 +1046,7 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
 
     You have all the necessary condensed facts and contextual knowledge. Begin personifying {user_name} now.
 
-    Personal Facts and Context:
+    {GENERATED_PROMPT_MARK}
     {memories_text}
 
     Recent Conversations:
@@ -996,9 +1059,15 @@ async def generate_persona_prompt(uid: str, persona: Dict[str, Any]):
     return persona_prompt
 
 
-def generate_persona_desc(uid: str, persona_name: str):
-    """Generate a persona description based on user memories."""
+def generate_persona_desc(uid: str, persona_name: str, private_sources: Optional[str] = None):
+    """Generate a persona description from the memories the owner's answer allows."""
     universal_memories = MemoryService(db_client=firestore_db).read(uid, limit=250, offset=0)
+    if private_sources == 'public_only':
+        universal_memories = [m for m in universal_memories if m.visibility == 'public' and not m.is_locked]
+        if not universal_memories:
+            return short_persona_description(persona_name)
+    elif private_sources == 'allowed':
+        universal_memories = [m for m in universal_memories if not m.is_locked]
     memories = [m.dict() for m in universal_memories]
 
     with track_usage(uid, Features.PERSONA):
@@ -1045,44 +1114,31 @@ def update_personas_async(uid: str):
         logger.info(f"[PERSONAS] No personas found for uid={uid}")
 
 
-async def update_persona_prompt(persona: Dict[str, Any]):
-    """Update a persona's chat prompt with latest memories and conversations."""
-    if generated_compute_configured() and not await run_blocking(
-        db_executor, generated_compute_allowed, persona['uid'], 'persona_clone', allow_byok=False
-    ):
-        return
+async def _refreshed_prompt(persona: Dict[str, Any]) -> Tuple[str, bool]:
+    """The persona's new prompt, and whether it was built without the posts it should have."""
     uid = persona['uid']
-    universal_memories = await run_blocking(
-        db_executor,
-        MemoryService(db_client=firestore_db).read,
-        uid,
-        limit=250,
-        offset=0,
-    )
-    memories = [memory.dict() for memory in universal_memories if memory.visibility == 'public']
+    memories, conversation_history = await _persona_sources(uid, persona, refresh=True)
     user_name = await run_blocking(db_executor, get_user_name, uid)
 
-    # Get and condense recent conversations
-    all_conversations = await run_blocking(db_executor, get_conversations, uid, limit=10)
-    conversations = deserialize_conversations(all_conversations)
-    conversation_history = conversations_to_string(conversations)
-    with track_usage(uid, Features.PERSONA):
-        conversation_history = await run_blocking(llm_executor, condense_conversations, [conversation_history])
-
     condensed_tweets = None
+    posts_missing = False
     # Condense tweets
-    if "twitter" in persona['connected_accounts'] and 'twitter' in persona:
+    if "twitter" in (persona.get('connected_accounts') or []) and 'twitter' in persona:
         # Get latest tweets
-        timeline = await get_twitter_timeline(persona['twitter']['username'])
-        tweets = [tweet.text for tweet in timeline.timeline]
-        with track_usage(uid, Features.PERSONA):
-            condensed_tweets = await run_blocking(llm_executor, condense_tweets, tweets, persona['name'])
+        try:
+            timeline = await get_twitter_timeline(persona['twitter']['username'])
+        except Exception as e:
+            # A finished prompt keeps its posts. One still waiting is better off with public facts than none.
+            if 'persona_prompt' not in (persona.get('persona_rebuild') or []):
+                raise
+            logger.warning('Persona rebuilt without posts persona=%s type=%s', persona.get('id'), type(e).__name__)
+            posts_missing = True
+        else:
+            tweets = [tweet.text for tweet in timeline.timeline]
+            with track_usage(uid, Features.PERSONA):
+                condensed_tweets = await run_blocking(llm_executor, condense_tweets, tweets, persona['name'])
 
-    # Condense memories
-    with track_usage(uid, Features.PERSONA):
-        memories_text = await run_blocking(
-            llm_executor, condense_memories, [memory['content'] for memory in memories], user_name or ""
-        )
+    memories_text = await _condensed_memories(uid, persona, memories, user_name or "")
 
     # Generate updated chat prompt
     persona_prompt = f"""
@@ -1130,7 +1186,7 @@ You have:
 
 You have all the necessary condensed facts and contextual knowledge. Begin personifying {user_name} now.
 
-Personal Facts and Context:
+{GENERATED_PROMPT_MARK}
 {memories_text}
 
 Recent Conversations:
@@ -1141,17 +1197,68 @@ Recent Tweets:
 
 Use these facts, conversations and tweets to shape your personality. Responses should help the conversation go deeper. You have strong opinions, slightly controversial."""
 
-    persona['persona_prompt'] = persona_prompt
-    persona['updated_at'] = datetime.now(timezone.utc)
+    return persona_prompt, posts_missing
 
-    await run_blocking(db_executor, update_persona_in_db, persona)
+
+async def update_persona_prompt(persona: Dict[str, Any]) -> bool:
+    """Rebuild a persona's prompt, and any generated field still waiting, from its allowed sources.
+
+    Returns whether it was saved: False without compute allowance, or when the owner's answer changed
+    meanwhile (the newer answer starts its own rebuild).
+    """
+    uid = persona['uid']
+    if generated_compute_configured() and not await run_blocking(
+        db_executor, generated_compute_allowed, uid, 'persona_clone', allow_byok=False
+    ):
+        return False
+    describe = 'description' in (persona.get('persona_rebuild') or [])
+    fields: Dict[str, Any] = {'updated_at': datetime.now(timezone.utc)}
+    posts_missing = False
+    # Only the description waits when the owner typed the prompt or it came from posts.
+    if omi_writes_prompt(persona) or not describe:
+        fields['persona_prompt'], posts_missing = await _refreshed_prompt(persona)
+    if describe:
+        fields['description'] = await run_blocking(
+            llm_executor, generate_persona_desc, uid, persona['name'], persona.get('private_sources')
+        )
+    if not await run_blocking(db_executor, partial(save_persona_build, persona, fields, retry_prompt=posts_missing)):
+        return False
     await run_blocking(db_executor, delete_app_cache_by_id, persona['id'])
+    if 'description' in fields:
+        await run_blocking(db_executor, invalidate_approved_apps_cache)
+    return True
+
+
+def rebuild_persona(persona: Dict[str, Any]) -> None:
+    """Rebuild right after the owner's answer changed what a persona may use. Runs in the background.
+
+    The answer is already stored and in force. If this fails or is lost, the persona keeps its short
+    stand-in text and the next refresh tries again: clearing the once-a-day mark first allows that today.
+    """
+    uid = persona['uid']
+    try:
+        clear_persona_update_timestamp(uid)
+        if asyncio.run(update_persona_prompt(persona)):
+            set_persona_update_timestamp(uid, _persona_gate_zone(uid))
+    except Exception as e:
+        logger.error('Persona rebuild failed persona=%s type=%s', persona.get('id'), type(e).__name__)
+
+
+def _username_taken(username: str) -> bool:
+    if is_username_taken(username):
+        return True
+    # A missing latch is unknown, not free: the persona docs are the record.
+    owner = username_owner_db(username)
+    if owner is None:
+        return False
+    refill_username_latch(username, owner)
+    return True
 
 
 def increment_username(username: str) -> str:
-    if is_username_taken(username):
+    if _username_taken(username):
         i = 1
-        while is_username_taken(f"{username}{i}"):
+        while _username_taken(f"{username}{i}"):
             i += 1
         return f"{username}{i}"
     else:

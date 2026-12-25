@@ -21,15 +21,16 @@ The contract the backend requires (do not break these):
 | Body | must contain a `<!-- KEY_VALUE_START … KEY_VALUE_END -->` block with `release_firmware_version` |
 
 The firmware version is read from `CONFIG_BT_DIS_FW_REV_STR` in
-[`omi/firmware/omi/omi.conf`](../../omi/omi.conf) (the build copies `omi.conf`
-→ `prj.conf`, so this string is also baked into the binary's BLE DIS).
+[`omi/firmware/omi/omi.conf`](../../omi/omi.conf); `cv1_release.py prepare`
+syncs both `CONFIG_BT_DIS_FW_REV_STR` and `CONFIG_MCUBOOT_IMGTOOL_SIGN_VERSION`,
+and `build-cv1.sh` passes `-Domi_CONF_FILE=omi.conf` directly (no `prj.conf` copy).
 
 ## Releasing a new CV1 version
 
 Follow the [tested-byte release runbook](../../docs/cv1-release-safety.md).
 Build-only runs produce `cv1-qa-release` and a separate bench-symbols artifact.
-Publishing requires `qa_run_id` from this workflow at the exact main SHA and
-never rebuilds. OTA packages omit the network image unless explicitly opted in.
+Publishing requires `qa_run_id` from this workflow at a main commit whose
+`omi/firmware` tree and release workflow are unchanged on main, and never rebuilds. OTA packages omit the network image unless explicitly opted in.
 New releases start at 1%; David expands the rollout by editing the release body.
 The runbook covers missing client identifiers, the kill switch, cache latency,
 and reserved emergency-revert versions.

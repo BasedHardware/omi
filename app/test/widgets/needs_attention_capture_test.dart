@@ -9,15 +9,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
-import 'package:omi/pages/activity/activity_bell_button.dart';
-import 'package:omi/pages/activity/activity_page.dart';
-import 'package:omi/pages/activity/activity_seen.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/activity/needs_attention_section.dart';
+import 'package:omi/pages/conversation_capturing/capture_recovery_status.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
@@ -96,7 +94,7 @@ Widget _app(Widget child, {CaptureWedgeMonitor? monitor, NavigatorObserver? obse
         navigatorObservers: observer == null ? const [] : [observer],
         home: Scaffold(
           body: SingleChildScrollView(
-            child: NeedsAttentionSection(store: _emptyStore(), captureMonitor: monitor),
+            child: Column(children: [child, NeedsAttentionSection(store: _emptyStore(), captureMonitor: monitor)]),
           ),
         ),
       ),
@@ -120,8 +118,6 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
-  final yesterday = DateTime.now().subtract(const Duration(days: 1));
-
   Widget pageApp(Widget home) => MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
@@ -129,6 +125,47 @@ void main() {
       );
 
   group('NeedsAttentionSection capture rows', () {
+    testWidgets('low space warns in Activity and live capture without pausing recording or retrying', (tester) async {
+      final monitor = _monitor();
+      addTearDown(monitor.dispose);
+      final pushes = _PushCounter();
+      final since = DateTime.now().subtract(const Duration(minutes: 1));
+      monitor.observeLowPhoneStorage(since);
+      expect(monitor.hasUnseenCaptureAttention.value, isTrue);
+      expect(monitor.visiblePrompt, isNull);
+      await tester.pumpWidget(_app(CaptureRecoveryStatus(monitor: monitor), monitor: monitor, observer: pushes));
+      expect(find.text('Storage almost full'), findsNWidgets(2));
+      expect(find.text('Phone Storage'), findsOneWidget);
+      expect(find.text('Recordings paused'), findsNothing);
+      expect(find.text('Phone storage full'), findsNothing);
+      monitor.markCaptureAttentionSeen();
+      monitor.observeLowPhoneStorage(since);
+      expect(monitor.hasUnseenCaptureAttention.value, isFalse);
+      final baseline = pushes.count;
+      await tester.tap(find.text('Offline Sync'));
+      expect(pushes.count, baseline + 1);
+    });
+
+    testWidgets('a real disk refusal takes precedence and the advisory clears on recovery', (tester) async {
+      final monitor = _monitor();
+      addTearDown(monitor.dispose);
+      monitor.observeLowPhoneStorage(DateTime.now().subtract(const Duration(hours: 1)));
+      await tester.pumpWidget(_app(const SizedBox(), monitor: monitor));
+      expect(find.text('Storage almost full'), findsOneWidget);
+      _seedStorage(monitor);
+      await tester.pump();
+      expect(find.text('Recordings paused'), findsOneWidget);
+      expect(find.text('Storage almost full'), findsNothing);
+      monitor.observeLowPhoneStorage(DateTime.now());
+      await tester.pump();
+      expect(find.text('Storage almost full'), findsOneWidget);
+      expect(find.text('Recordings paused'), findsNothing);
+      expect(monitor.visiblePrompt, isNull);
+      monitor.clearStorageAtRisk();
+      await tester.pump();
+      expect(find.byKey(const Key('activity_attention_storage')), findsNothing);
+    });
+
     testWidgets('storage at risk renders its row without an attempt count', (tester) async {
       final monitor = _monitor();
       addTearDown(monitor.dispose);
@@ -393,75 +430,19 @@ void main() {
     });
   });
 
-  group('bell', () {
-    testWidgets('unseen capture attention lights the warning dot and the semantics label', (tester) async {
-      final store = await _noWork();
-      final monitor = _monitor();
-      addTearDown(monitor.dispose);
-      var stored = yesterday.millisecondsSinceEpoch;
-      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
-
-      _seedStorage(monitor);
-      await tester.pumpWidget(pageApp(Scaffold(
-        body: Center(child: ActivityBellButton(seen: seen, pendingWork: store, captureMonitor: monitor)),
-      )));
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget);
-      expect(find.bySemanticsLabel('Activity, needs attention'), findsOneWidget);
-
-      monitor.markCaptureAttentionSeen();
-      await tester.pump();
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
-    });
-
-    testWidgets('a stalled pendant link lights the warning dot until audio flows again', (tester) async {
-      final store = await _noWork();
-      final monitor = _monitor();
-      addTearDown(monitor.dispose);
-      var stored = yesterday.millisecondsSinceEpoch;
-      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
-
-      await tester.pumpWidget(pageApp(Scaffold(
-        body: Center(child: ActivityBellButton(seen: seen, pendingWork: store, captureMonitor: monitor)),
-      )));
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing);
-
-      for (var i = 0; i < 3; i++) {
-        final handle = monitor.onCaptureSessionConnected(deviceId: 'dev-a', source: 'omi');
-        monitor.onCaptureSessionEnded(handle, binaryBytesSent: 0);
-      }
-      await tester.pump();
-      await tester.pump();
-      expect(monitor.acuteEpisode, isNotNull);
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsOneWidget,
-          reason: 'Home has no banner, so the bell carries an acute stall');
-
-      final handle = monitor.onCaptureSessionConnected(deviceId: 'dev-a', source: 'omi');
-      monitor.onTranscriptObserved('dev-a');
-      monitor.onCaptureSessionEnded(handle, binaryBytesSent: 64);
-      await tester.pump();
-      expect(monitor.acuteEpisode, isNull);
-      expect(find.byKey(const ValueKey('home_activity_attention_dot')), findsNothing,
-          reason: 'a resolved stall is no longer attention');
-    });
-  });
-
-  group('ActivityPage', () {
+  group('ActivityLogPage', () {
     testWidgets('shows the capture rows and marks capture attention seen on load', (tester) async {
       final store = await _noWork();
       final monitor = _monitor();
       addTearDown(monitor.dispose);
-      var stored = yesterday.millisecondsSinceEpoch;
-      final seen = ActivitySeen(read: () => stored, write: (v) => stored = v, owner: () => 'u');
       _seedStorage(monitor);
       _seedUploadStall(monitor);
       expect(monitor.hasUnseenCaptureAttention.value, isTrue);
 
-      await tester.pumpWidget(pageApp(ActivityPage(
+      await tester.pumpWidget(pageApp(ActivityLogPage(
         pendingWork: store,
-        seen: seen,
         captureWedgeMonitor: monitor,
         probeDreamReport: () async => false,
-        loadRecaps: () async => (items: <DailySummary>[], ok: true),
         loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])),
       )));
       await tester.pumpAndSettle();
@@ -469,7 +450,7 @@ void main() {
       expect(find.byKey(const Key('activity_attention_storage')), findsOneWidget);
       expect(find.byKey(const Key('activity_attention_upload_stalled')), findsOneWidget);
       expect(monitor.hasUnseenCaptureAttention.value, isFalse,
-          reason: 'opening Activity marks the capture rows seen; a new episode re-lights the bell');
+          reason: 'opening the Activity log marks the capture rows seen');
     });
   });
 

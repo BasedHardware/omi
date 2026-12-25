@@ -1,0 +1,166 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-15T12:00:00Z",
+    "firestore": {
+      "rollout_cohorts/uid-test-payments": {
+        "fields": {
+          "cohorts": {
+            "mapValue": {
+              "fields": {
+                "local": {
+                  "mapValue": {
+                    "fields": {
+                      "android-play-billing": {
+                        "booleanValue": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "users/uid-test-payments": {
+        "fields": {
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1769083200"
+                },
+                "plan": {
+                  "stringValue": "unlimited_v2"
+                },
+                "status": {
+                  "stringValue": "active"
+                },
+                "stripe_subscription_id": {
+                  "stringValue": "sub_fixture"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "id_seed": 1,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "payments-yearly-android-play",
+  "normalize": [],
+  "python": {
+    "commit": "b2f48124e86f7a1e248a677bdd601574bd2c1682",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "payments.yearly"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "amount_due_today": null,
+      "currency": null,
+      "eligible": false,
+      "experiment_arm": null,
+      "first_billing_period": null,
+      "first_year_amount": null,
+      "monthly_amount": null,
+      "plan_id": null,
+      "price_id": null,
+      "proration_date": null,
+      "reason": "use_google_play",
+      "renews_at": null,
+      "savings_amount": null,
+      "yearly_amount": null
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 4,
+      "firestore_writes": 1,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {
+      "users/uid-test-payments": {
+        "fields": {
+          "last_active_at": {
+            "timestampValue": "2026-01-15T12:00:00Z"
+          },
+          "last_active_at_mobile": {
+            "timestampValue": "2026-01-15T12:00:00Z"
+          },
+          "last_active_os": {
+            "stringValue": "android"
+          },
+          "last_active_platform": {
+            "stringValue": "mobile"
+          },
+          "platforms_used": {
+            "arrayValue": {
+              "values": [
+                {
+                  "stringValue": "mobile"
+                }
+              ]
+            }
+          },
+          "signup_os": {
+            "stringValue": "android"
+          },
+          "signup_platform": {
+            "stringValue": "mobile"
+          },
+          "signup_platform_at": {
+            "timestampValue": "2026-01-15T12:00:00Z"
+          },
+          "subscription": {
+            "mapValue": {
+              "fields": {
+                "current_period_end": {
+                  "integerValue": "1769083200"
+                },
+                "plan": {
+                  "stringValue": "unlimited_v2"
+                },
+                "status": {
+                  "stringValue": "active"
+                },
+                "stripe_subscription_id": {
+                  "stringValue": "sub_fixture"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 200
+  },
+  "unit": "payments",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-payments"
+      ],
+      [
+        "X-App-Platform",
+        "android"
+      ],
+      [
+        "X-App-Build",
+        "100"
+      ]
+    ],
+    "method": "GET",
+    "path": "/v1/payments/yearly-switch",
+    "query": []
+  }
+}

@@ -103,7 +103,7 @@ class StormAlertsTest(unittest.TestCase):
         self.assertEqual(edge["duration"], "1800s")
         self.assertAlmostEqual(edge["thresholdValue"] * 60, 2000)
         self.assertIn('response_code="429"', edge["filter"])
-        self.assertEqual(edge["filter"].count('resource.labels.backend_target_name='), 3)
+        self.assertEqual(edge["filter"].count('resource.labels.backend_target_name='), 4)
         self.assertIn('project_id="based-hardware"', edge["filter"])
         self.assertEqual(edge["aggregations"][0]["groupByFields"], ["resource.label.backend_target_name"])
         ratio = b["conditions"][0]["conditionThreshold"]

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shimmer/shimmer.dart';
 
+import 'package:omi/widgets/ambient_motion.dart';
+
 /// A shimmer widget that automatically falls back to a static skeleton after a timeout.
 ///
 /// This prevents battery drain from continuous shimmer animations when loading takes
@@ -47,13 +49,16 @@ class ShimmerWithTimeout extends StatefulWidget {
   State<ShimmerWithTimeout> createState() => _ShimmerWithTimeoutState();
 }
 
-class _ShimmerWithTimeoutState extends State<ShimmerWithTimeout> {
+class _ShimmerWithTimeoutState extends State<ShimmerWithTimeout> with WidgetsBindingObserver {
   bool _showShimmer = true;
+  bool _foreground = true;
   Timer? _timer;
 
   @override
   void initState() {
     super.initState();
+    _foreground = ambientForeground();
+    WidgetsBinding.instance.addObserver(this);
     _timer = Timer(Duration(seconds: widget.timeoutSeconds), () {
       if (mounted) {
         setState(() {
@@ -64,14 +69,23 @@ class _ShimmerWithTimeoutState extends State<ShimmerWithTimeout> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final foreground = ambientForeground(state);
+    if (foreground == _foreground || !mounted) return;
+    setState(() => _foreground = foreground);
+  }
+
+  @override
   void dispose() {
     _timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_showShimmer) {
+    final tickers = TickerMode.valuesOf(context).enabled;
+    if (_showShimmer && tickers && _foreground) {
       return Shimmer.fromColors(
         baseColor: widget.baseColor,
         highlightColor: widget.highlightColor,

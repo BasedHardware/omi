@@ -6,7 +6,7 @@ the idle wait unless a selected parent row leaves `record_pending` for a
 non-dead state. Dead-letter expiry still records its metric without counting
 as admission progress.
 
-The [pacing contract](../../listen_pusher_pipeline.mdx#record-drain-pacing)
+The [pacing contract](../record-seal-and-scheduling.md#record-drain-pacing)
 documents the default-on `RECORD_DRAIN_IDLE_WITHOUT_PROGRESS` control and its
 `off` rollback value. Due rows remain eligible for subsequent pages, at one
 page per idle interval when no parent row progresses. Partial-record

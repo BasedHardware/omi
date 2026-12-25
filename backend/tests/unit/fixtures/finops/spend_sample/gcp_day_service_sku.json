@@ -1,0 +1,51 @@
+[
+  {
+    "usage_day": "2026-11-04",
+    "project_id": "based-hardware",
+    "service": "App Engine",
+    "sku": "Cloud Firestore Read Ops",
+    "net": "100.0"
+  },
+  {
+    "usage_day": "2026-11-04",
+    "project_id": "based-hardware",
+    "service": "App Engine",
+    "sku": "Cloud Firestore Entity Writes",
+    "net": "20.0"
+  },
+  {
+    "usage_day": "2026-11-04",
+    "project_id": "based-hardware",
+    "service": "Compute Engine",
+    "sku": "Synthetic remainder of non-Vertex services",
+    "net": "300.0"
+  },
+  {
+    "usage_day": "2026-11-04",
+    "project_id": "based-hardware",
+    "service": "Vertex AI",
+    "sku": "Vertex AI: Provisioned Throughput 1 Year",
+    "net": "50.0"
+  },
+  {
+    "usage_day": "2026-11-04",
+    "project_id": "based-hardware",
+    "service": "Vertex AI",
+    "sku": "Synthetic non-PT remainder",
+    "net": "15.0"
+  },
+  {
+    "usage_day": "2026-11-04",
+    "project_id": "based-hardware",
+    "service": "Gemini API",
+    "sku": "Synthetic Gemini API SKU",
+    "net": "5.0"
+  },
+  {
+    "usage_day": "2026-11-04",
+    "project_id": "based-hardware-dev",
+    "service": "Vertex AI",
+    "sku": "Synthetic dev SKU",
+    "net": "1.0"
+  }
+]

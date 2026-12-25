@@ -17,9 +17,6 @@ abstract interface class LiveWordsCapture implements Listenable {
   RecordingState get recordingState;
   bool get isPaused;
 
-  /// Whether capture permits the foreground phone recogniser, vendor stream and their display.
-  bool get allowsLiveWordsOverlay;
-
   /// Seal the phone file being written, so the audio up to now uploads in the normal order.
   void sealOpenPhoneFile();
 
@@ -47,7 +44,7 @@ extension LiveWordsCapturing on LiveWordsCapture {
 
 /// Reliability experiment `vendor_recognizer_on_opened_app`: decides when the live-words layer runs.
 ///
-/// While capture permits the overlay and is active (not paused, not stopped), and the app is in front
+/// While capture is active (not paused, not stopped) and the app is exactly in front
 /// (`AppLifecycleState.resumed`), the phone's own recogniser runs whether or not the server granted
 /// the on-phone preview, and the vendor stream is open. When the app leaves the front, or capture is
 /// paused or stopped, the vendor stream closes; the phone's recogniser keeps running only where the
@@ -126,7 +123,7 @@ class LiveWordsCoordinator {
     sync();
   }
 
-  bool get _capturing => capture.capturingForLiveWords && capture.allowsLiveWordsOverlay;
+  bool get _capturing => capture.capturingForLiveWords;
 
   /// Called on every capture change and lifecycle change. Cheap when nothing changed.
   void sync() {
@@ -164,15 +161,13 @@ class LiveWordsCoordinator {
   /// as that request sends them (`live_tail`), then cuts the live words there, so every screen of the
   /// next conversation shows only words spoken after it, and tells the display connection, so the
   /// vendor's line in progress breaks at the same place. Off (or without the base experiment): null,
-  /// and nothing is cut or sent. When capture disallows the overlay, End still marks the boundary
-  /// and omits the live tail.
+  /// and nothing is cut or sent.
   Map<String, Object?>? onEnd(DateTime endedAt) {
     if (!_started || !_enabled() || !_cascade()) return null;
     try {
       // Only the streaming recogniser's words leave the phone with the End: the server writes the ended
       // conversation and its first summary from them, so the phone's own draft is not part of it.
-      final tail =
-          capture.allowsLiveWordsOverlay ? LiveTail.payload(preview.vendorWordsUntil(endedAt), endedAt: endedAt) : null;
+      final tail = LiveTail.payload(preview.vendorWordsUntil(endedAt), endedAt: endedAt);
       // Experimental design: the words stay on screen until the server has accepted this End
       // ([onEndAccepted]); an End that fails or never answers hides nothing.
       if (!ExperimentalDesign.enabled) preview.cutAtEnd(endedAt);

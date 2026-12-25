@@ -8,6 +8,7 @@ import pytest
 from prometheus_client import CollectorRegistry, generate_latest
 
 from database import lifecycle_metrics_queries as queries
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from testing.hermetic_network import block_outbound_network
 from utils.lifecycle_metrics import COHORT_START, PhaseMetrics
 
@@ -60,7 +61,7 @@ class Query:
 
     def stream(self, **kwargs):
         assert self.cap <= 1000
-        assert kwargs == {'timeout': 10, 'retry': None}
+        assert kwargs == {'timeout': 10, 'retry': FIRESTORE_NO_RETRY}
         self.client.reads.append(self)
         return [
             SimpleNamespace(to_dict=lambda row=row: row, reference=SimpleNamespace(path=path))
@@ -68,7 +69,11 @@ class Query:
         ]
 
     def count(self):
-        return SimpleNamespace(get=lambda **kwargs: [[SimpleNamespace(value=len(self.rows()))]])
+        def get(**kwargs):
+            assert kwargs == {'timeout': 10, 'retry': FIRESTORE_NO_RETRY}
+            return [[SimpleNamespace(value=len(self.rows()))]]
+
+        return SimpleNamespace(get=get)
 
 
 class Client:
@@ -144,6 +149,23 @@ def test_completed_receipts_cannot_fill_enrichment_active_page():
     assert queries.enrichment(client, now)['fresh'] == (4000, 1, False)
 
 
+def test_enrichment_tolerates_malformed_nested_policy_metadata():
+    now = COHORT_START + 10_000
+    client = Client(
+        sync_reprocess_outbox=entries(
+            [
+                {
+                    'summary_lane': 'fresh',
+                    'first_pending_at': now - 4000,
+                    'due_at': now,
+                    'first_summary_policy': 'legacy-policy-shape',
+                }
+            ]
+        )
+    )
+    assert queries.enrichment(client, now)['fresh'] == (4000, 1, False)
+
+
 def test_enrichment_fresh_cohort_excludes_dormant_and_old_rows():
     now = COHORT_START + 20_000
     client = Client(
@@ -210,6 +232,19 @@ def test_sampler_retains_previous_values_and_freshness_on_error(caplog):
     assert 'private' not in generate_latest(registry).decode()
     metrics.refresh(1600, lambda: {'sealed': (0, 0, False)})
     assert registry.get_sample_value('synthetic_phase_observed_at_seconds') == 1600
+
+
+def test_sampler_logs_stage_and_bounded_missing_attribute_without_error_details(caplog):
+    registry = CollectorRegistry()
+    metrics = PhaseMetrics('synthetic_phase', ['state'], registry=registry)
+
+    def fail():
+        raise AttributeError('private-user@example.invalid', name='get')
+
+    metrics.refresh(1000, fail)
+    assert 'stage=synthetic_phase' in caplog.text
+    assert 'missing_attribute=get' in caplog.text
+    assert 'private-user' not in caplog.text
 
 
 def test_first_failed_sample_remains_never_observed_and_calls_are_throttled():

@@ -72,6 +72,8 @@ import type {
 } from '../shared/mcpExports'
 import { GPU_CONTEXT_LOST_CHANNEL } from '../shared/types'
 
+let checkoutRequestId = 0
+
 const omi: OmiBridgeApi = {
   getCaptureSources: () => ipcRenderer.invoke('capture:getSources'),
   remapConversationId: (fromId: string, toId: string) =>
@@ -80,6 +82,8 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('db:insertLocalConversation', c),
   getLocalConversation: (id: string) => ipcRenderer.invoke('db:getLocalConversation', id),
   listLocalConversations: () => ipcRenderer.invoke('db:listLocalConversations'),
+  pruneSyncedRecording: (id, cloudId, endedAt, transcript) =>
+    ipcRenderer.invoke('db:pruneSyncedRecording', id, cloudId, endedAt, transcript),
   deleteLocalConversation: (id: string) => ipcRenderer.invoke('db:deleteLocalConversation', id),
   updateLocalConversationTitle: (id: string, title: string) =>
     ipcRenderer.invoke('db:updateLocalConversationTitle', id, title),
@@ -94,6 +98,11 @@ const omi: OmiBridgeApi = {
   deleteConversationFolder: (id: string) => ipcRenderer.invoke('db:deleteConversationFolder', id),
   claimConversationForPosting: (id: string, resetAttempts?: boolean) =>
     ipcRenderer.invoke('db:claimConversationForPosting', id, resetAttempts),
+  beginUpload: () => ipcRenderer.invoke('uploads:begin'),
+  mayUpload: (ticket: number | null) => ipcRenderer.invoke('uploads:may', ticket),
+  endUpload: () => ipcRenderer.invoke('uploads:end'),
+  pauseUploads: () => ipcRenderer.invoke('uploads:pause'),
+  resumeUploads: () => ipcRenderer.invoke('uploads:resume'),
   // --- PR8: LiveNotes (local-only AI + manual notes during a live recording) ---
   createTranscriptionSession: (session: { id: string; startedAt: number; createdAt: number }) =>
     ipcRenderer.invoke('db:createTranscriptionSession', session),
@@ -168,7 +177,21 @@ const omi: OmiBridgeApi = {
   getChatScreenshotSharing: () => ipcRenderer.invoke('chat:getScreenshotSharing'),
   setChatScreenshotSharing: (enabled: boolean) =>
     ipcRenderer.invoke('chat:setScreenshotSharing', enabled),
-  openCheckout: (url: string) => ipcRenderer.invoke('billing:openCheckout', url),
+  openCheckout: async (url, onShown) => {
+    const requestId = ++checkoutRequestId
+    const detach = (): void => { ipcRenderer.removeListener('billing:checkoutShown', handleShown) }
+    const handleShown = (_event: Electron.IpcRendererEvent, shownId: number): void => {
+      if (shownId !== requestId) return
+      detach()
+      onShown()
+    }
+    ipcRenderer.on('billing:checkoutShown', handleShown)
+    try {
+      return await ipcRenderer.invoke('billing:openCheckout', url, requestId)
+    } finally {
+      detach()
+    }
+  },
   openExternalUrl: (url: string) => ipcRenderer.invoke('billing:openExternal', url),
   checkAppSetup: (args: { url: string; uid: string }) =>
     ipcRenderer.invoke('apps:checkSetup', args),

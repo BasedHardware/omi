@@ -1,4 +1,5 @@
 import base64
+import json
 import uuid
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Awaitable, Callable, List, Optional, Tuple
@@ -40,6 +41,7 @@ from utils.stt.outcomes import (
     failure_from_exception,
 )
 from utils.stt.vad import VADAudioDecodeError, VADProcessingError, linear16_pcm_is_silent, vad_is_empty_strict
+from utils.voice_inbox import LeadAgent, hand_off_voice_prompt
 from utils.llm.usage_tracker import track_usage, set_usage_context, reset_usage_context, Features
 import logging
 
@@ -364,7 +366,7 @@ def process_voice_message_segment(
     message = Message(
         id=str(uuid.uuid4()), text=text, created_at=datetime.now(timezone.utc), sender='human', type='text'
     )
-    chat_db.add_message(uid, message.model_dump())
+    chat_db.add_message(uid, message.model_dump(), voice_upload=True)
 
     # not support plugin
     app = None
@@ -438,9 +440,10 @@ def build_stream_error_reply(
     surfaced to the client.
     """
     ai_message = _new_stream_error_message(app_id, chat_session)
+    # Persist before linking: a failed write must not leave a dangling session id.
+    chat_db.add_message(uid, ai_message.model_dump())
     if chat_session:
         chat_db.add_message_to_chat_session(uid, chat_session.id, ai_message.id)
-    chat_db.add_message(uid, ai_message.model_dump())
     return ResponseMessage(**ai_message.model_dump(), ask_for_nps=False)
 
 
@@ -504,6 +507,7 @@ async def process_voice_message_segment_stream(
     platform: Optional[str] = None,
     *,
     register_answer: Callable[[str, Callable[[], Awaitable[int]]], None],
+    lead_agent: Optional[LeadAgent] = None,
 ) -> AsyncGenerator[str, None]:
     if not language:
         language = await run_blocking(db_executor, resolve_voice_message_language, uid, None)
@@ -525,6 +529,10 @@ async def process_voice_message_segment_stream(
     message = Message(
         id=str(uuid.uuid4()), text=text, created_at=datetime.now(timezone.utc), sender='human', type='text'
     )
+    if lead_agent:
+        message.routed_to_agent_key_id = lead_agent.key_id
+        message.routed_to_agent_name = lead_agent.name
+        message.delivery_status = 'pending'
 
     chat_session = await run_blocking(db_executor, chat_db.get_chat_session, uid)
     chat_session = ChatSession(**chat_session) if chat_session else None
@@ -533,11 +541,30 @@ async def process_voice_message_segment_stream(
         message.chat_session_id = chat_session.id
         await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, message.id)
 
-    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump())
+    # A routed prompt is acknowledged by message id, so its document carries that id.
+    document_id = {'document_id': message.id} if lead_agent else {}
+    await run_blocking(db_executor, chat_db.add_message, uid, message.model_dump(), voice_upload=True, **document_id)
+
+    from database.voice_chat_wake import publish_voice_message
+
+    await publish_voice_message(uid, message.id)
+    if lead_agent:
+        # Before the first yield: a client that hangs up must not cancel the hand-off.
+        await hand_off_voice_prompt(uid, lead_agent, message.id, message.text, message.created_at)
 
     # stream
     mdata = base64.b64encode(bytes(message.model_dump_json(), 'utf-8')).decode('utf-8')
     yield f"message: {mdata}\n\n"
+
+    if lead_agent:
+        routed = {
+            'agent_key_id': lead_agent.key_id,
+            'agent_name': lead_agent.name,
+            'message_id': message.id,
+            'delivery_status': 'pending',
+        }
+        yield f"routed: {base64.b64encode(json.dumps(routed).encode()).decode()}\n\n"
+        return
 
     # not support plugin
     app = None
@@ -569,9 +596,12 @@ async def process_voice_message_segment_stream(
 
         if chat_session:
             ai_message.chat_session_id = chat_session.id
-            await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, ai_message.id)
 
+        # Persist the message document before linking it into the session so a
+        # failed write never leaves a dangling id in the session's message_ids.
         await run_blocking(db_executor, chat_db.add_message, uid, ai_message.model_dump())
+        if chat_session:
+            await run_blocking(db_executor, chat_db.add_message_to_chat_session, uid, chat_session.id, ai_message.id)
         # Convert memories defensively — a non-mapping member or a doc missing
         # structured/created_at must not raise here: add_message already
         # persisted this id, and a throw abandons the write while a fresh
@@ -588,7 +618,13 @@ async def process_voice_message_segment_stream(
     messages = list(
         reversed(
             Message.deserialize_many_safe(
-                await run_blocking(db_executor, chat_db.get_messages, uid, limit=10),
+                await run_blocking(
+                    db_executor,
+                    chat_db.get_messages,
+                    uid,
+                    limit=10,
+                    chat_session_id=chat_session.id if chat_session else None,
+                ),
                 on_error=_log_skipped_message,
             )
         )
@@ -650,7 +686,13 @@ async def process_voice_message_segment_stream(
 
     try:
         async for chunk in execute_graph_chat_stream(
-            uid, messages, app, cited=False, callback_data=callback_data, platform=platform
+            uid,
+            messages,
+            app,
+            cited=False,
+            callback_data=callback_data,
+            platform=platform,
+            voice_message_id=message.id,
         ):
             if chunk:
                 if chunk.startswith('error: '):

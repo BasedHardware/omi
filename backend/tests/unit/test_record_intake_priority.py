@@ -109,7 +109,8 @@ def test_new_recording_pulls_ahead_of_bulk_repair_even_for_the_same_owner(monkey
         record_barrier={'finished_at': datetime.fromtimestamp(NOW - 120, timezone.utc)},
     )
     assert queue.pull(NOW, 1)[0].item.segment_id == 'just-ended'
-    assert store.rows['jobs', 'old-0']['priority'] == int(Priority.RECENT)
+    assert store.rows['jobs', 'old-0']['priority'] == int(Priority.DEEP)
+    assert store.rows['jobs', 'old-0']['admitted_priority'] == int(Priority.RECENT)
     # The independent merge/guard cohort keeps its existing capture-age
     # semantics; changing scheduling class must not relabel old results fresh.
     assert store.rows['jobs', 'old-0']['fresh_capture'] is False
@@ -129,3 +130,30 @@ def test_classification_never_promotes_already_lower_priority(monkeypatch):
         record_barrier={'finished_at': datetime.fromtimestamp(NOW - 120, timezone.utc)},
     )
     assert admit.call_args.args[1][0].priority == Priority.DEEP
+
+
+@pytest.mark.parametrize(
+    'age,enabled,expected',
+    [
+        (601, True, Priority.FRESH),
+        (1800, True, Priority.FRESH),
+        (1801, True, Priority.RECENT),
+        (601, False, Priority.RECENT),
+    ],
+)
+def test_delayed_native_gpu_admission_keeps_bounded_fresh_priority(age, enabled, expected, monkeypatch):
+    monkeypatch.setenv('RECORD_INTAKE_EXTENDED_FRESH_ENABLED', str(enabled).lower())
+    item, binding = native('delayed', NOW - age)
+    admit = Mock()
+    monkeypatch.setattr(record_provider, 'admit', admit)
+    finished_at = datetime.fromtimestamp(NOW - age, timezone.utc)
+    record_provider.admit_record_units(
+        object(),
+        [item],
+        binding,
+        NOW,
+        policy=resolve_batch_policy('synthetic'),
+        record_barrier={'finished_at': finished_at},
+    )
+    assert admit.call_args.args[1][0].priority == expected
+    assert record_intake_priority(finished_at, NOW) == Priority.RECENT  # Provider window.

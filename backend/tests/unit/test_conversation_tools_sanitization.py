@@ -165,6 +165,7 @@ def _ensure_optional_deps():
     except ImportError:
         _fa = _mod("fastapi")
         _fa.Response = MagicMock
+        _fa.HTTPException = type("HTTPException", (Exception,), {})
 
 
 _ensure_optional_deps()
@@ -288,6 +289,99 @@ class TestConversationToolsSanitization(unittest.TestCase):
             config = {"configurable": {"user_id": "test_user"}}
             result = conv_tools.get_conversations_tool.func(config=config)
             self.assertEqual("Formatted conversations", result)
+
+
+class TestSearchConversationsKeepsHits(unittest.TestCase):
+    """Vector/transcript/hydrate failures must not discard or mislabel hits already in hand."""
+
+    CONFIG = {"configurable": {"user_id": "test_user"}}
+
+    def _patches(self, *, keyword_ids, query_vectors, hydrate, index_available=True, deserialize=None):
+        vector_db = MagicMock()
+        vector_db.index = object() if index_available else None
+        vector_db.embeddings.embed_query.return_value = [0.1]
+        vector_db.query_vectors.side_effect = query_vectors
+        render = MagicMock(side_effect=lambda conversations, **kw: f"rendered {len(conversations)}")
+        patches = [
+            patch.object(conv_tools, "vector_db", vector_db),
+            patch.object(conv_tools, "pinecone_enabled", return_value=True),
+            patch.object(conv_tools, "keyword_search_conversation_ids", return_value=keyword_ids),
+            patch.object(
+                conv_tools,
+                "merge_chat_conversation_ids",
+                side_effect=lambda keyword, transcript, vector, limit: list(dict.fromkeys(keyword + vector))[:limit],
+            ),
+            patch.object(conv_tools.conversations_db, "get_conversations_by_id", create=True, side_effect=hydrate),
+            patch.object(conv_tools, "_render_addressable_conversations", render),
+        ]
+        if deserialize is not None:
+            patches.append(patch.object(conv_tools, "deserialize_conversation", side_effect=deserialize))
+        return patches, vector_db, render
+
+    def _run(self, patches):
+        for p in patches:
+            p.start()
+        try:
+            return conv_tools.search_conversations_tool.func(query="coffee", config=self.CONFIG)
+        finally:
+            for p in reversed(patches):
+                p.stop()
+
+    def test_vector_failure_after_keyword_hit_still_hydrates(self):
+        hydrate = MagicMock(return_value=[{"id": "c1", "transcript_segments": []}])
+        patches, _, render = self._patches(
+            keyword_ids=["c1"], query_vectors=RuntimeError("pinecone down"), hydrate=hydrate
+        )
+        result = self._run(patches)
+        hydrate.assert_called_once()
+        self.assertEqual(["c1"], hydrate.call_args.args[1])
+        self.assertIn("rendered 1", result)
+        self.assertNotIn("Found vector search results", result)
+        self.assertIn("Summary-vector search did not run", result)
+
+    def test_transcript_failure_after_vector_hit_keeps_hits_without_vector_note(self):
+        hydrate = MagicMock(return_value=[{"id": "c2", "transcript_segments": []}])
+        patches, _, _ = self._patches(keyword_ids=[], query_vectors=lambda **kw: ["c2"], hydrate=hydrate)
+        patches.append(
+            patch.object(conv_tools, "search_chat_transcript_chunks", side_effect=RuntimeError("transcript down"))
+        )
+        result = self._run(patches)
+        self.assertEqual(["c2"], hydrate.call_args.args[1])
+        self.assertIn("rendered 1", result)
+        self.assertNotIn("Summary-vector search did not run", result)
+
+    def test_hydrate_failure_returns_lookup_failed(self):
+        patches, _, _ = self._patches(
+            keyword_ids=["c1"], query_vectors=lambda **kw: ["c2"], hydrate=RuntimeError("firestore down")
+        )
+        result = self._run(patches)
+        self.assertTrue(result.startswith(conv_tools.lookup_failed("conversations")))
+        self.assertNotIn("Found vector search results", result)
+
+    def test_empty_search_without_vector_index_says_vector_search_did_not_run(self):
+        patches, vector_db, _ = self._patches(
+            keyword_ids=[], query_vectors=lambda **kw: [], hydrate=MagicMock(), index_available=False
+        )
+        result = self._run(patches)
+        self.assertIn(conv_tools.none_found("conversations", "matching query 'coffee'"), result)
+        self.assertIn("Summary-vector search did not run", result)
+
+    def test_per_row_deserialize_failure_skips_only_that_row(self):
+        rows = [{"id": "c1", "transcript_segments": []}, {"id": "c2", "transcript_segments": []}]
+
+        def deserialize(row):
+            if row["id"] == "c1":
+                raise ValueError("bad row")
+            return MagicMock(id=row["id"], transcript_segments=[])
+
+        patches, _, _ = self._patches(
+            keyword_ids=["c1", "c2"],
+            query_vectors=lambda **kw: [],
+            hydrate=MagicMock(return_value=rows),
+            deserialize=deserialize,
+        )
+        result = self._run(patches)
+        self.assertIn("rendered 1", result)
 
 
 if __name__ == "__main__":

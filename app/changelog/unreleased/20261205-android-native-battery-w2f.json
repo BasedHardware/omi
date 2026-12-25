@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "summary": "Skip repeated Android foreground notification posts and repeated BLE preference, UUID, and local-day work."
+}

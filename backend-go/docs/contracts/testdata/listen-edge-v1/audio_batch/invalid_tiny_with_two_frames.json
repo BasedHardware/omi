@@ -1,0 +1,5 @@
+{
+  "description": "A tiny batch carries exactly one frame.",
+  "hex": "4c4550310101000000000200803e0000000030718db17f180100000000000000000030718db17f1801000000000000000102",
+  "error": "flag_conflict"
+}

@@ -2,7 +2,7 @@
 
 Empty ``service_images`` (the default) resolves every service to exactly the
 image the stack ships today: the fat ``gcr.io/<project>/<service>:<short sha>``
-for the Cloud Run four and listen, and ``llm-gateway:<short sha>`` for the
+for the Cloud Run services and listen, and ``llm-gateway:<short sha>`` for the
 gateway. A deploy opts a service onto its role image by passing
 ``service=<ref>`` pairs, separated by spaces or commas, for example::
 
@@ -26,12 +26,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 REGISTRY_PATH = Path(__file__).resolve().parents[1] / "runtime_images.json"
-# Today all four Cloud Run services ship the one fat image built for the base service.
-CLOUD_RUN_SERVICES = ("backend", "backend-sync", "backend-sync-backfill", "backend-integration")
+# Today all three Cloud Run services ship the one fat image built for the base service.
+CLOUD_RUN_SERVICES = ("backend", "backend-sync", "backend-integration")
 SERVICES = (*CLOUD_RUN_SERVICES, "backend-listen", "llm-gateway")
-# SCA-3120: the dedicated projection pump ships the same fat image and never takes a
-# role-image opt-in; it is selectable only on its own (deploy-projection-pump).
-PROJECTION_PUMP = "backend-projection-pump"
 
 Inspector = Callable[[str], dict[str, Any]]
 
@@ -91,8 +88,6 @@ def resolve(
 
     scope = selected(cloud_run_service)
     pairs = parse_pairs(raw)
-    if cloud_run_service == PROJECTION_PUMP and pairs:
-        raise ServiceImageError("backend-projection-pump ships the admitted fat image; service_images must be empty")
     if cloud_run_service != "all" and (deploy_targets != "cloud-run-only" or deploy_gateway or set(pairs) - set(scope)):
         raise ServiceImageError("selected-service image scope mismatch")
     if "backend-listen" in pairs and deploy_targets != "all":
@@ -117,8 +112,6 @@ def resolve(
     outputs: dict[str, str] = {}
     for service in CLOUD_RUN_SERVICES:
         outputs[service.replace("-", "_")] = pairs.get(service, f"{fat}:{short_sha}")
-    if cloud_run_service == PROJECTION_PUMP:
-        outputs[PROJECTION_PUMP.replace("-", "_")] = f"{fat}:{short_sha}"
     listen = pairs.get("backend-listen")
     outputs["backend_listen"] = listen or f"{fat}:{short_sha}"
     # The chart renders repository@digest when image.digest is set, else repository:tag;
@@ -129,7 +122,7 @@ def resolve(
     outputs["llm_gateway"] = gateway or f"gcr.io/{project}/llm-gateway:{short_sha}"
     outputs["llm_gateway_repository"] = gateway.split("@")[0] if gateway else ""
     outputs["llm_gateway_digest"] = gateway.split("@")[1] if gateway else ""
-    # The release vector covers the Cloud Run four and listen; the gateway step checks
+    # The release vector covers the Cloud Run services and listen; the gateway step checks
     # its own Deployment image against the digest after rollout.
     outputs["release_vector_args"] = " ".join(
         f"--service-image {s}={r}" for s, r in sorted(pairs.items()) if s != "llm-gateway"
@@ -147,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--deploy-targets", required=True)
     parser.add_argument("--deploy-gateway", required=True, choices=("true", "false"))
     parser.add_argument("--base-service", default="backend")
-    parser.add_argument("--cloud-run-service", choices=("all", *CLOUD_RUN_SERVICES, PROJECTION_PUMP), default="all")
+    parser.add_argument("--cloud-run-service", choices=("all", *CLOUD_RUN_SERVICES), default="all")
     parser.add_argument("--github-output", type=Path)
     args = parser.parse_args(argv)
     try:

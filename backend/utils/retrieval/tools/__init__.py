@@ -9,6 +9,9 @@ from .conversation_tools import (
     get_conversations_tool,
     search_conversations_tool,
 )
+from .daily_recap_tools import (
+    get_daily_recaps_tool,
+)
 from .memory_tools import (
     get_memories_tool,
     search_memories_tool,
@@ -70,6 +73,7 @@ __all__ = [
     'delete_memory',
     'get_conversations_tool',
     'search_conversations_tool',
+    'get_daily_recaps_tool',
     'get_memories_tool',
     'search_memories_tool',
     'get_action_items_tool',

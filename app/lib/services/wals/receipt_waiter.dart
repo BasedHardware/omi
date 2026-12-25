@@ -15,13 +15,13 @@ class ReceiptWaiter {
   ReceiptWaiter({required this.jobs, required this.apply, ReceiptWaitFetcher? fetch, this.uploadTimes})
       : fetch = fetch ?? waitForSyncReceipts;
 
-  /// Experiment receipt_finished_note: a job the wait covers is also status-polled once it is this
+  /// A job the wait covers is also status-polled once it is this
   /// old, at most this often, because the server no longer reads a job it has not seen finish.
   static const backstop = Duration(minutes: 1);
 
   final Set<String> Function() jobs;
 
-  /// Upload time in seconds per job, for the newest-first selection of receipt_finished_note.
+  /// Upload time in seconds per job, for newest-first selection.
   final Map<String, int> Function()? uploadTimes;
   final Future<void> Function(Map<String, SyncJobFetch>) apply;
   final ReceiptWaitFetcher fetch;
@@ -69,10 +69,8 @@ class ReceiptWaiter {
               : _starts.first.add(const Duration(minutes: 1)).difference(now));
           break;
         }
-        // Experiment receipt_finished_note: waiting costs the server nothing per job, so old jobs
-        // would hold the request's slots for good. The newest uploads take them; the rest keep
-        // their paced status polls. Off: every job gets a turn in rotation.
-        final times = ReliabilityExperiments.enabled('receipt_finished_note') ? uploadTimes?.call() : null;
+        // New uploads get the wait slots; older jobs are covered by the paced status polls.
+        final times = uploadTimes?.call();
         if (times != null) {
           candidates.sort((a, b) {
             final newer = (times[b] ?? 0).compareTo(times[a] ?? 0);

@@ -8,7 +8,8 @@ from datetime import datetime, timezone
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from google.api_core.exceptions import DeadlineExceeded
 
 from database._client import db
 from database.memory_vector_repair_outbox import write_vector_repair_purge_outbox_records
@@ -33,6 +34,14 @@ from utils.memory.vector_search_service import (
     fetch_default_vector_memory_search,
 )
 from utils.other import endpoints as auth
+from utils.other.list_budget import (
+    LIST_READ_DEFAULT_BUDGET_SECONDS,
+    ListReadBudget,
+    ListReadBudgetExhausted,
+    finish_list_budget,
+    list_read_budget_for_request,
+    resolve_list_read_budget_seconds,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -98,8 +107,8 @@ def _global_read_gate_observability(gate) -> dict:
     }
 
 
-def _require_product_authorization(context: ProductAuthorizationContext):
-    decision = authorize_memory_product_memory_route(context, db_client=db)
+def _require_product_authorization(context: ProductAuthorizationContext, *, budget: Optional[ListReadBudget] = None):
+    decision = authorize_memory_product_memory_route(context, db_client=db, budget=budget)
     if not decision.allowed:
         raise HTTPException(status_code=decision.status_code, detail=decision.observability)
     return decision
@@ -113,6 +122,8 @@ def search_product_memory(
     view: Optional[str] = Query(None),
     as_of: Optional[datetime] = Query(None),
     uid: str = Depends(auth.get_current_user_uid),
+    request: Request = None,  # pyright: ignore[reportArgumentType]  # Direct callers can omit the request.
+    http_response: Response = None,  # type: ignore[assignment]
 ):
     """Search default-visible memory product memory for the authenticated user.
 
@@ -124,16 +135,24 @@ def search_product_memory(
     """
 
     _validate_search_pagination(limit, offset)
-    authz = _require_product_authorization(
-        ProductAuthorizationContext(uid=uid, consumer='omi_chat', surface='product_default_search')
+    budget = list_read_budget_for_request(
+        request,
+        route='/memory/search',
+        owner_uid=uid,
+        seconds=min(LIST_READ_DEFAULT_BUDGET_SECONDS, resolve_list_read_budget_seconds()),
     )
-    global_read_gate = _global_read_gate_observability(authz.global_gate)
-    rollout_observability = authz.observability
-    policy = authz.policy or _default_omi_chat_policy()
-    effective_view = 'released'
-    if as_of is not None and (as_of.tzinfo is None or as_of.utcoffset() is None):
-        raise HTTPException(status_code=400, detail='as_of must be timezone-aware')
+    phase = 'authorization'
     try:
+        authz = _require_product_authorization(
+            ProductAuthorizationContext(uid=uid, consumer='omi_chat', surface='product_default_search'),
+            budget=budget,
+        )
+        global_read_gate = _global_read_gate_observability(authz.global_gate)
+        rollout_observability = authz.observability
+        policy = authz.policy or _default_omi_chat_policy()
+        if as_of is not None and (as_of.tzinfo is None or as_of.utcoffset() is None):
+            raise HTTPException(status_code=400, detail='as_of must be timezone-aware')
+        phase = 'search'
         response = fetch_default_product_memory_search(
             uid=uid,
             query=query,
@@ -142,9 +161,37 @@ def search_product_memory(
             now=_current_time(),
             limit=limit,
             offset=offset,
-            view=effective_view,
-            as_of=as_of if effective_view != 'released' else None,
+            view='released',
+            budget=budget,
         )
+    except ListReadBudgetExhausted as exc:
+        if exc.reason != 'scan_cap':
+            budget.observe('exhausted')
+            remaining = budget.remaining_scan_rows
+            logger.warning(
+                'memory search failure route=/memory/search reason=%s phase=%s cap_enabled=%s cap_reached=%s '
+                'remaining_scan_rows=%s docs_scanned=%d elapsed_seconds=%.3f firestore_deadline=%s',
+                exc.reason if exc.reason in ('deadline', 'documents') else 'other',
+                phase,
+                budget.scan_cap_enabled,
+                budget.scan_cap_reached,
+                remaining if remaining is not None else 'unset',
+                budget.docs_scanned,
+                budget.elapsed_seconds,
+                isinstance(exc.__cause__, DeadlineExceeded),
+                extra={'omit_trace': True},
+            )
+            raise HTTPException(status_code=503, detail='memory_search_busy', headers={'Retry-After': '1'}) from exc
+        response = {
+            'uid': uid,
+            'query': query,
+            'items': [],
+            'total_count': 0,
+            'returned_count': 0,
+            'limit': limit,
+            'offset': offset,
+            'archive_default_visible': False,
+        }
     except ValueError as exc:
         raise _sanitize_search_error(exc, "Product memory search") from exc
 
@@ -152,6 +199,12 @@ def search_product_memory(
     response['global_read_gate'] = global_read_gate
     response['rollout'] = rollout_observability
     response['archive_default_visible'] = False
+    if http_response is not None:
+        finish_list_budget(http_response, budget)
+    else:
+        budget.observe('truncated' if budget.truncated else 'complete')
+    outcome = 'truncated' if budget.truncated else 'complete'
+    logger.info('memory search outcome route=/memory/search outcome=%s', outcome)
     return response
 
 

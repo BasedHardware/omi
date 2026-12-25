@@ -38,11 +38,18 @@ import uuid
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1]))
+from database.firestore_target import PROD_DATABASE, PROD_PROJECT, resolve_database_id  # noqa: E402
+
 AUTH_MODE = os.environ.get("FINOPS_AUTH", "local")  # 'local' (laptop cron) | 'cloudrun'
 if AUTH_MODE == "cloudrun":
     import cloudrun as gcpauth  # noqa: E402
+
+    FIRESTORE_PROJECT = gcpauth.firestore_project()
 else:
     import gcpauth  # noqa: E402
+
+    FIRESTORE_PROJECT = gcpauth.PROJECT
 import pull_vendor_balance  # noqa: E402
 
 RUN_ROOT = pathlib.Path(
@@ -53,7 +60,10 @@ SETTLEMENT_LAG_DAYS = 2
 
 def firestore_database() -> str:
     """The Firestore database every pull in this run reads; recorded in the run manifest."""
-    return os.environ.get("FIRESTORE_DATABASE_ID") or "(default)"
+    database = resolve_database_id(FIRESTORE_PROJECT)
+    if FIRESTORE_PROJECT == PROD_PROJECT and database != PROD_DATABASE:
+        raise SystemExit(f"FinOps requires Firestore database {PROD_DATABASE}")
+    return database
 
 
 def pull_log_tail(log: pathlib.Path, n: int = 80) -> str:
@@ -134,6 +144,8 @@ def sh(argv: list[str], log: pathlib.Path, label: str, required: bool = True) ->
 # `stt` is pull_hourly_usage.py, a Firestore collection-group scan; measured STT dollars come
 # from pull_providers.py (stt_vendor_cost_daily.json).
 SPEND_ONLY_SKIP = {"ledger", "users", "stt", "balance", "posthog"}
+# --book-only pulls the Stripe book and nothing else.
+BOOK_ONLY_SKIP = {"gcp", "ledger", "users", "stt", "prom", "modulate", "providers", "mercury", "balance", "posthog"}
 SPEND_ONLY_RUN_PREFIX = "spend-only_"
 # The fixed 90-day Mercury and Stripe windows ending at --date must cover 30 posted days
 # before the first date, so one spend-only run prices at most 60 days (cloudrun_entry too).
@@ -187,6 +199,7 @@ def validate(derived: pathlib.Path, raw: pathlib.Path, tol_pct: float, dates: li
     recon = list(csv.DictReader(open(derived / "unit_cost_reconciliation.csv")))
     variable = {
         "shared_gcp",
+        "shared_gcp_activity",
         "audio_pipeline_gcp",
         "vertex_paygo",
         "desktop_pools",
@@ -223,6 +236,7 @@ def validate(derived: pathlib.Path, raw: pathlib.Path, tol_pct: float, dates: li
             raw / "ledger_user_daily.csv",
             raw / "users_active_30d.csv",
             raw / "stt_usage_daily.csv",
+            raw / "stripe_trial_windows.json",
         ]
     )
     return recon
@@ -268,9 +282,19 @@ def main() -> None:
         "assemble and load spend_daily and its source tables; no users snapshot, gateway ledger, Firestore, "
         "PostHog, unit-cost allocation or plan-revenue rows",
     )
+    ap.add_argument(
+        "--book-only",
+        action="store_true",
+        help="Stripe plan book only: pull stripe and (with --load) write that date's plan_revenue_daily "
+        "rows under today's snapshot_date. The daily job runs it first, so a later failure keeps the snapshot",
+    )
     ap.add_argument("--recon-tolerance-pct", type=float, default=0.5)
     ap.add_argument("--allow-unsettled", action="store_true")
     a = ap.parse_args()
+    try:
+        firestore_database()
+    except ValueError as error:
+        ap.error(str(error))
 
     start = a.backfill_from or a.date
     end = a.date
@@ -283,12 +307,17 @@ def main() -> None:
             % (end, frontier, SETTLEMENT_LAG_DAYS)
         )
     dates = daterange(start, end)
-    run_id = ("spend-only_" if a.spend_only else "") + "%s_%s_%s" % (start, end, uuid.uuid4().hex[:8])
+    if a.book_only and (a.spend_only or start != end):
+        raise SystemExit("--book-only takes one --date and no --spend-only/--backfill-from")
+    prefix = "spend-only_" if a.spend_only else "book-only_" if a.book_only else ""
+    run_id = prefix + "%s_%s_%s" % (start, end, uuid.uuid4().hex[:8])
     run = pathlib.Path(a.run_dir) if a.run_dir else RUN_ROOT / ("%s_%s" % (start, end))
     raw, derived = run / "raw", run / "derived"
     raw.mkdir(parents=True, exist_ok=True)
     log = run / "pull.log"
     skip = {s.strip() for s in a.skip.split(",") if s.strip()}
+    if a.book_only:
+        skip |= BOOK_ONLY_SKIP
     if a.spend_only:
         skip |= SPEND_ONLY_SKIP
         if len(dates) > SPEND_ONLY_MAX_DAYS:
@@ -309,7 +338,11 @@ def main() -> None:
         if "ledger" not in skip:
             for f in ("ledger_agg_daily.csv", "ledger_user_daily.csv", "ledger_daily_totals.csv"):
                 (raw / f).unlink(missing_ok=True)  # pull_ledger appends; never double-count a rerun
-            sh([str(HERE / "pull_ledger.py"), "--out", str(raw), "--dates"] + dates, log, "ledger")
+            sh(
+                [str(HERE / "pull_ledger.py"), "--project", FIRESTORE_PROJECT, "--out", str(raw), "--dates"] + dates,
+                log,
+                "ledger",
+            )
         if "users" not in skip:
             sh([str(HERE / "pull_users.py"), "--raw", str(raw)], log, "users")
         if "stt" not in skip:
@@ -330,7 +363,9 @@ def main() -> None:
             sh([str(HERE / "pull_mercury.py"), "--end", end, "--raw", str(raw)], log, "mercury")
         if "stripe" not in skip:
             sh(
-                [str(HERE / "pull_stripe.py"), "--raw", str(raw), "--end", end],
+                [str(HERE / "pull_stripe.py"), "--raw", str(raw), "--end", end, "--trial-start", start]
+                # Spend-only never rewrites mrr_usd, so no paying sub is double-counted (F1/F2).
+                + (["--no-exclude-paying-book"] if a.spend_only else []),
                 log,
                 "stripe",
                 required=False,
@@ -373,12 +408,18 @@ def main() -> None:
     if stripe_fees.exists() and json.loads(stripe_fees.read_text()).get("status") == "skipped":
         sys.stderr.write("WARNING: Stripe fee line unavailable; see pull.log\n")
 
+    stripe_trials = raw / "trial_conversion_daily.json"
+    if stripe_trials.exists() and json.loads(stripe_trials.read_text()).get("status") == "skipped":
+        sys.stderr.write("WARNING: Stripe trial conversion unavailable; see pull.log\n")
+
     log_vendor_balance_skip(raw, skip)
 
     modulate_modelled = raw / "stt_modulate_modelled_daily.json"
     if modulate_modelled.exists() and json.loads(modulate_modelled.read_text()).get("status") == "skipped":
         sys.stderr.write("WARNING: Modulate modelled STT line unavailable; see pull.log\n")
 
+    if a.book_only:
+        return book_only(a, raw, run_id, end)
     if a.spend_only:
         return spend_only(a, raw, derived, run, run_id, start, end, frontier, t0)
 
@@ -501,6 +542,24 @@ def main() -> None:
         + ", ".join("%s %.2f" % (k, v[0] / v[1]) for k, v in sorted(by_plan.items(), key=lambda kv: -kv[1][0])[:8])
     )
     print("  run dir: %s" % run)
+
+
+def book_only(a, raw, run_id, date) -> None:
+    """Write (with --load) only `date`'s Stripe plan book rows; fail when the book was not pulled."""
+    if not (raw / "stripe_plan_mrr.json").exists():
+        raise SystemExit("Stripe book unavailable; see pull.log")
+    if not a.load:
+        print("Omi plan book %s  (run %s)  not loaded" % (date, run_id))
+        return
+    p = subprocess.run(
+        [sys.executable, str(HERE / "load_bigquery.py"), "--raw", str(raw), "--run-id", run_id, "--book-only", date],
+        capture_output=True,
+        text=True,
+    )
+    sys.stderr.write(p.stderr)
+    if p.returncode != 0:
+        raise SystemExit("BigQuery book load failed")
+    print("Omi plan book %s  (run %s)  LOADED %s" % (date, run_id, json.loads(p.stdout)["rows_loaded"]))
 
 
 def spend_only(a, raw, derived, run, run_id, start, end, frontier, t0) -> None:

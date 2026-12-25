@@ -38,6 +38,7 @@ from models.chat import Message, ChatSession, PageContext
 from utils.retrieval.tools import (
     get_conversations_tool,
     search_conversations_tool,
+    get_daily_recaps_tool,
     get_memories_tool,
     search_memories_tool,
     get_action_items_tool,
@@ -69,7 +70,12 @@ from utils.retrieval.tools import (
     process_recent_conversations,
 )
 from utils.retrieval.tools.app_tools import load_app_tools, get_tool_status_message
-from utils.device_tools import DEVICE_TOOL_NAMES, build_device_tools, device_tool_timeout_for_stream_budget
+from utils.device_tools import (
+    DEVICE_TOOL_NAMES,
+    DeviceToolGate,
+    build_device_tools,
+    device_tool_timeout_for_stream_budget,
+)
 from utils.retrieval.tool_result_boundaries import preserve_chat_memory_tool_result_boundary
 from utils.retrieval.turn_refs import initialize_turn_refs
 from utils.retrieval.safety import (
@@ -251,6 +257,7 @@ AGENT_EMPTY_ANSWER_MESSAGE = "I wasn't able to put a response together for that.
 CORE_TOOLS = [
     get_conversations_tool,
     search_conversations_tool,
+    get_daily_recaps_tool,
     get_memories_tool,
     search_memories_tool,
     get_action_items_tool,
@@ -308,6 +315,7 @@ def get_tool_display_name(tool_name: str, tool_obj: Optional[Any] = None) -> str
         'web_search': 'Searching the web',
         'get_conversations_tool': 'Searching conversations',
         'search_conversations_tool': 'Searching conversations',
+        'get_daily_recaps_tool': 'Reading daily recaps',
         'get_memories_tool': 'Searching memories',
         'search_memories_tool': 'Searching memories',
         'traverse_knowledge_graph_tool': 'Traversing knowledge graph',
@@ -1492,6 +1500,8 @@ async def execute_agentic_chat_stream(
     setup_deadline_at: Optional[float] = None,
     device_tool_names: Optional[set] = None,
     shaped_invocation: bool = False,
+    voice_message_id: Optional[str] = None,
+    typed_message_id: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """Execute an agentic chat interaction with streaming.
 
@@ -1563,9 +1573,11 @@ async def execute_agentic_chat_stream(
             # mutate the shared prompt-cache prefix.
             core_tools = list(CORE_TOOLS)
             from config.demand_processing import tool_enabled
+            from config.chat_daily_recaps import tool_enabled as recaps_tool_enabled
 
-            if not tool_enabled():
-                core_tools = [tool for tool in core_tools if tool.name != 'process_recent_conversations']
+            withheld = {'process_recent_conversations'} if not tool_enabled() else set()
+            withheld |= set() if recaps_tool_enabled() else {'get_daily_recaps_tool'}
+            core_tools = [tool for tool in core_tools if tool.name not in withheld]
 
             # Dynamic app tools — exposed directly on the OpenAI/Luna chat-agent lane
             app_tools = []
@@ -1596,7 +1608,7 @@ async def execute_agentic_chat_stream(
             type(error).__name__,
         )
         if callback_data is not None:
-            callback_data['error'] = type(error).__name__
+            callback_data['error'] = f'setup_{type(error).__name__}'
             callback_data['answer'] = AGENT_STREAM_FAILURE_MESSAGE
         yield f'error: {AGENT_STREAM_FAILURE_MESSAGE}'
         yield None
@@ -1670,11 +1682,14 @@ You have fetch_url_tool available. When the user shares any URL (starting with h
     # list so the cached tools prefix stays byte-stable for clients that declare
     # none, and stable per-client for those that do. Unlike app tools these are
     # immediately visible — the model cannot discover them via tool search.
+    # Closed by a voice_origin app that returns a receipt for this exact turn.
+    device_tool_gate = DeviceToolGate()
     device_tools = build_device_tools(
         uid,
         set(device_tool_names or ()),
         callback,
         timeout_seconds=device_tool_timeout,
+        gate=device_tool_gate,
     )
     if device_tools:
         device_tool_list = ', '.join(sorted(t.name for t in device_tools))
@@ -1730,6 +1745,9 @@ user chose not to send; acknowledge that rather than retrying.
         client_kind=client_kind,
         tools=core_tools + device_tools + app_tools,
         projection=projection,
+        voice_message_id=voice_message_id,
+        typed_message_id=typed_message_id,
+        device_tool_gate=device_tool_gate,
     )
 
     # Store config in context variable for tools that use agent_config_context
@@ -1919,7 +1937,7 @@ user chose not to send; acknowledge that rather than retrying.
         )
         await cancel_stream_task(task)
         if callback_data is not None:
-            callback_data['error'] = type(error).__name__
+            callback_data['error'] = f'stream_{type(error).__name__}'
         if keep_streamed_answer():
             yield None
             return

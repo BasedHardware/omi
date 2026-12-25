@@ -1,0 +1,42 @@
+{
+  "display": "ActionsTable",
+  "tableSettings": {
+    "columns": [
+      {
+        "column": "Checkpoint"
+      },
+      {
+        "column": "Path"
+      },
+      {
+        "column": "Today eligible"
+      },
+      {
+        "column": "On time today"
+      },
+      {
+        "column": "Unknown today"
+      },
+      {
+        "column": "Today rate",
+        "settings": {
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "7 day rate",
+        "settings": {
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ]
+  }
+}

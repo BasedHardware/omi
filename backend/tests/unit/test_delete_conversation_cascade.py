@@ -16,7 +16,11 @@ from __future__ import annotations
 import pytest
 
 from database import conversations as conversations_db
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
+from tests.unit.fixtures.strict_firestore_transaction import (
+    StrictFirestore,
+    StrictFirestoreDocument,
+    StrictFirestoreTransaction,
+)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -85,10 +89,15 @@ class _FakeDocumentReference(StrictFirestoreDocument):
         return self.subcollections[name]
 
     def collections(self):
-        # Firestore only lists subcollections that still hold documents.
-        return [sub for sub in self.subcollections.values() if any(d.exists for d in sub.documents.values())]
+        # Firestore only lists subcollections that still hold documents (existing or phantom parents).
+        return [
+            sub
+            for sub in self.subcollections.values()
+            if any(d.exists or bool(d.collections()) for d in sub.documents.values())
+        ]
 
-    def get(self, transaction=None):
+    def get(self, transaction=None, *, field_paths=None):
+        assert field_paths in (None, ['sync_batch_session_id'])
         if transaction is not None:
             transaction._assert_reference_belongs(self)
             transaction._assert_read_allowed()
@@ -135,6 +144,15 @@ class _FakeCollectionReference:
     def stream(self):
         return _FakeQuery(self).stream()
 
+    def list_documents(self, page_size: int | None = None):
+        return (doc for doc in list(self.documents.values()) if doc.exists or bool(doc.collections()))
+
+
+class _CascadeTransaction(StrictFirestoreTransaction):
+    def delete(self, ref):
+        super().delete(ref)
+        ref.delete()
+
 
 class _FakeFirestore(StrictFirestore):
     def __init__(self):
@@ -148,6 +166,12 @@ class _FakeFirestore(StrictFirestore):
         if name not in self.root:
             self.root[name] = _FakeCollectionReference(name, self)
         return self.root[name]
+
+    def transaction(self, max_attempts=None):
+        assert max_attempts is None
+        transaction = _CascadeTransaction(self)
+        self.transactions.append(transaction)
+        return transaction
 
     def batch(self) -> _FakeBatch:
         return _FakeBatch(self)
@@ -206,6 +230,32 @@ def test_delete_conversation_descends_into_nested_subcollections(store):
     assert store.deleted.index(nested.path) < store.deleted.index('users/uid-1/conversations/conv-1/photos/photo-1')
 
 
+def test_delete_conversation_removes_go_written_transcript_parts(store):
+    """The Go session writer stores a long transcript as parts under the conversation: live
+    parts, parts queued for retirement and the retirement marker. A delete leaves none."""
+    import json
+    from pathlib import Path
+
+    from database import transcript_multipart
+
+    vector = json.loads(
+        (
+            Path(__file__).resolve().parents[3]
+            / 'backend-go/internal/platform/transcriptparts/testdata/go_written_vectors.json'
+        ).read_text()
+    )
+    conversation = store.collection('users').document('uid-1').collection('conversations').document('conv-1')
+    conversation.data = {'transcript_parts_present': True, 'sync_batch_session_id': 'session'}
+    parts = conversation.collection(transcript_multipart.COLLECTION)
+    for key in [*vector['manifest']['parts'], 'f' * 64, '_retirement']:
+        parts.document(key)
+
+    conversations_db.delete_conversation('uid-1', 'conv-1')
+
+    assert not conversation.exists
+    assert [doc.path for doc in parts.documents.values() if doc.exists] == []
+
+
 def test_delete_conversation_without_children_still_deletes_the_document(store):
     conversation = store.collection('users').document('uid-1').collection('conversations').document('conv-1')
 
@@ -216,6 +266,7 @@ def test_delete_conversation_without_children_still_deletes_the_document(store):
     assert store.deleted == [
         'users/uid-1/conversations/conv-1',
         'users/uid-1/transcript_corrections/conv-1',
+        'users/uid-1/summary_auto_retry/conv-1',
         'users/uid-1/pipeline_ledger/conv-1',
     ]
 

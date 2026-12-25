@@ -7,9 +7,16 @@ Tracking: [#20482](https://github.com/BasedHardware/omi/issues/20482).
 `ConnectivityService` subscribes before reading the initial interface snapshot.
 Interface changes advance a network revision; each reachability attempt also
 has a probe revision. Only the latest probe on the current interface generation
-may publish connectivity. The service owns a ten-second
-probe cadence instead of consuming unowned checker status events. This also
-recovers when the checker would not emit another status change.
+may publish connectivity. Reachability is checked at startup, on OS interface
+events, and on foreground resume if the last interface snapshot is stale or
+reachability is offline. Transport failures from the active HTTP pool request
+a `recheck()` while the service is online, even if the OS still reports the
+same interface. Repeated events for the same interface and transport rechecks
+share a pending probe, with a three-second minimum between their probe starts.
+While offline with an interface, the service retries after 15, 30, 60, 120 and
+then 300 seconds. Recovery or loss of the interface cancels the retry.
+Steady online operation has no periodic probes. Builds with
+`OMI_EVENT_DRIVEN_CONNECTIVITY=false` restore ten-second polling.
 VPN, tethering and other interfaces still require successful reachability.
 The independent production probes and private development profile routing are
 unchanged. Probes do not test whether a particular STT WebSocket is reachable.
@@ -31,7 +38,7 @@ recordings, modify WAL retention or alter subscription entitlements.
 ## Implementation and verification checklist
 
 - [x] Fence startup snapshots, interface handovers and out-of-order probes.
-- [x] Own periodic reachability checks; cover VPN and probe errors without real network I/O.
+- [x] Cover transport-triggered reachability, same-interface events, VPN and offline retries without public network I/O.
 - [x] Rotate/clear generated Deepgram headers while preserving explicit overrides.
 - [x] Preserve custom settings when Advanced is collapsed; reconnect on parser edits.
 - [x] Permit saving Omi/Parakeet with an inactive missing Whisper model.

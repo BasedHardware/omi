@@ -1,4 +1,7 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/wals/sync_upload_gate.dart';
 
 import 'package:awesome_notifications/awesome_notifications.dart';
 
@@ -8,6 +11,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
@@ -31,10 +35,12 @@ class UserProvider with ChangeNotifier {
   /// Fetches the server's private-cloud-sync flag. Returns `null` on a failed
   /// fetch so the loader can preserve the last known state. Injectable for tests.
   final Future<bool?> Function() _privateCloudSyncFetcher;
+  final PendantJournal _pendantJournal;
 
   /// Persists the private-cloud-sync flag. Returns `false` when the write did
   /// not take effect (no response / non-200 / status != ok). Injectable for tests.
-  final Future<bool> Function(bool value) _privateCloudSyncSetter;
+  final Future<bool> Function(bool value, {bool Function()? canSend}) _privateCloudSyncSetter;
+  final AuthService? Function() _privateCloudSyncAuthority;
 
   /// Fetches the training-data opt-in record. Returns `null` on a failed fetch
   /// so the loader can preserve the last known state. Injectable for tests.
@@ -49,13 +55,20 @@ class UserProvider with ChangeNotifier {
   final Future<bool> Function(List<String> vocabulary) _vocabularySetter;
 
   UserProvider({
+    PendantJournal? pendantJournal,
     Future<bool?> Function()? privateCloudSyncFetcher,
     Future<bool> Function(bool value)? privateCloudSyncSetter,
+    AuthService? privateCloudSyncAuth,
     Future<Map<String, dynamic>?> Function()? trainingDataFetcher,
     Future<Map<String, dynamic>?> Function()? transcriptionPreferencesFetcher,
     Future<bool> Function(List<String> vocabulary)? vocabularySetter,
-  })  : _privateCloudSyncFetcher = privateCloudSyncFetcher ?? getPrivateCloudSyncEnabled,
-        _privateCloudSyncSetter = privateCloudSyncSetter ?? setPrivateCloudSyncEnabled,
+  })  : _pendantJournal = pendantJournal ?? PendantJournal.instance,
+        _privateCloudSyncFetcher = privateCloudSyncFetcher ?? getPrivateCloudSyncEnabled,
+        _privateCloudSyncSetter = privateCloudSyncSetter == null
+            ? setPrivateCloudSyncEnabled
+            : ((value, {canSend}) => privateCloudSyncSetter(value)),
+        _privateCloudSyncAuthority =
+            (() => privateCloudSyncAuth ?? (privateCloudSyncSetter == null ? AuthService.instance : null)),
         _trainingDataFetcher = trainingDataFetcher ?? getTrainingDataOptIn,
         _transcriptionPreferencesFetcher = transcriptionPreferencesFetcher ?? getTranscriptionPreferences,
         _vocabularySetter = vocabularySetter ?? ((vocabulary) => setTranscriptionPreferences(vocabulary: vocabulary));
@@ -67,6 +80,7 @@ class UserProvider with ChangeNotifier {
   /// True once the server has answered for [privateCloudSyncEnabled] this session; until then the
   /// value is a default, and nothing may tell the user that cloud audio is off.
   bool _privateCloudSyncKnown = false;
+  bool _privateCloudSyncSaving = false;
   bool _trainingDataOptedIn = false;
   String? _trainingDataStatus;
 
@@ -96,6 +110,17 @@ class UserProvider with ChangeNotifier {
   bool _isUpdatingSingleLanguageMode = false;
   bool _isUpdatingVocabulary = false;
   int _sessionGeneration = 0;
+  int _privateCloudSyncRevision = 0;
+
+  Timer? _journalRetry;
+  int _journalDelayMinutes = 1;
+
+  @override
+  void dispose() {
+    _sessionGeneration++;
+    _journalRetry?.cancel();
+    super.dispose();
+  }
 
   // Transcription preferences getters
   bool get singleLanguageMode => _singleLanguageMode;
@@ -107,6 +132,7 @@ class UserProvider with ChangeNotifier {
   bool get isLoading => _isLoading;
   bool get privateCloudSyncEnabled => _privateCloudSyncEnabled;
   bool get privateCloudSyncKnown => _privateCloudSyncKnown;
+  bool get privateCloudSyncSaving => _privateCloudSyncSaving;
   bool get trainingDataOptedIn => _trainingDataOptedIn;
   String? get trainingDataStatus => _trainingDataStatus;
   bool get isMigrating => _isMigrating;
@@ -118,11 +144,15 @@ class UserProvider with ChangeNotifier {
   String get targetLevel => _targetLevel;
 
   void clearUserData() {
+    SyncUploadGate.confirmAccountSync(SharedPreferencesUtil().uid, false);
+    _journalRetry?.cancel();
+    _journalDelayMinutes = 1;
     _sessionGeneration++;
     _dataProtectionLevel = 'standard';
     _isLoading = false;
     _privateCloudSyncEnabled = false;
     _privateCloudSyncKnown = false;
+    _privateCloudSyncSaving = false;
     _trainingDataOptedIn = false;
     _trainingDataStatus = null;
     _isMigrating = false;
@@ -240,19 +270,28 @@ class UserProvider with ChangeNotifier {
   /// Reads the cloud audio setting from the server and tells listeners. People and the tag outcome
   /// card call it so they can say why a voice was not learned.
   Future<void> loadPrivateCloudSyncStatus() async {
-    await _loadPrivateCloudSyncStatus(_sessionGeneration);
-    notifyListeners();
+    final generation = _sessionGeneration;
+    await _loadPrivateCloudSyncStatus(generation);
+    if (generation == _sessionGeneration) notifyListeners();
   }
 
   Future<void> _loadPrivateCloudSyncStatus(int generation) async {
+    final owner = SharedPreferencesUtil().uid;
+    final session = SharedPreferencesUtil().accountSession;
+    final revision = ++_privateCloudSyncRevision;
     try {
       final enabled = await _privateCloudSyncFetcher();
-      if (generation != _sessionGeneration) return;
+      if (generation != _sessionGeneration ||
+          revision != _privateCloudSyncRevision ||
+          session != SharedPreferencesUtil().accountSession) {
+        return;
+      }
       // A failed fetch returns null — keep the last known state instead of
       // flipping the toggle off, which would misreport cloud sync as disabled
       // (and lose recordings the user meant to keep) on a transient error.
       if (enabled != null) {
         _privateCloudSyncEnabled = enabled;
+        SyncUploadGate.confirmAccountSync(owner, enabled);
         _privateCloudSyncKnown = true;
       }
     } catch (e) {
@@ -260,14 +299,52 @@ class UserProvider with ChangeNotifier {
       Logger.error('Failed to load private cloud sync status: $e');
       // Keep the cached value on error, don't reset.
     }
+    if (generation == _sessionGeneration) unawaited(_resumePendantJournal(generation));
   }
 
+  Future<void> _resumePendantJournal(int generation) async {
+    _journalRetry?.cancel();
+    if (_privateCloudSyncKnown && !_privateCloudSyncEnabled) return;
+    final owner = SharedPreferencesUtil().uid;
+    if (owner.isEmpty) return;
+    bool current() => generation == _sessionGeneration && SharedPreferencesUtil().uid == owner;
+    void retry() {
+      if (!current()) return;
+      _journalRetry?.cancel();
+      _journalRetry = Timer(Duration(minutes: _journalDelayMinutes), () {
+        if (!current()) return;
+        if (_privateCloudSyncKnown) {
+          unawaited(_resumePendantJournal(generation));
+        } else {
+          unawaited(_loadPrivateCloudSyncStatus(generation));
+        }
+      });
+      _journalDelayMinutes = (_journalDelayMinutes * 2).clamp(1, 15);
+    }
+
+    try {
+      bool allowed() => current() && _privateCloudSyncKnown && _privateCloudSyncEnabled;
+      final journal = _pendantJournal;
+      if (!await journal.hasReplayWork(owner) || !current()) return;
+      if (allowed()) await journal.recover(owner, allowed);
+      if (current() && await journal.hasReplayWork(owner)) retry();
+    } catch (error) {
+      Logger.debug('Pendant journal retry after ${error.runtimeType}');
+      retry();
+    }
+  }
+
+  int _singleLanguageModeRevision = 0;
+
   Future<void> _loadTranscriptionPreferences(int generation) async {
+    final modeRevision = _singleLanguageModeRevision;
     try {
       final prefs = await _transcriptionPreferencesFetcher();
       if (generation != _sessionGeneration) return;
       if (prefs != null) {
-        _singleLanguageMode = prefs['single_language_mode'] ?? false;
+        if (modeRevision == _singleLanguageModeRevision) {
+          _singleLanguageMode = prefs['single_language_mode'] ?? false;
+        }
         _transcriptionVocabulary = List<String>.from(prefs['vocabulary'] ?? []);
         _transcriptionVocabularyLoaded = true;
         _syncToCache();
@@ -302,8 +379,10 @@ class UserProvider with ChangeNotifier {
   }
 
   Future<void> optInForTrainingData() async {
+    final generation = _sessionGeneration;
     try {
       final success = await setTrainingDataOptIn();
+      if (generation != _sessionGeneration) return;
       if (success) {
         _trainingDataOptedIn = true;
         _trainingDataStatus = 'pending_review';
@@ -318,6 +397,7 @@ class UserProvider with ChangeNotifier {
   /// Update local cached state without making an API call.
   /// Used when the backend has already set the value (e.g., after language change).
   void updateSingleLanguageModeLocally(bool value) {
+    _singleLanguageModeRevision++;
     _singleLanguageMode = value;
     _syncToCache();
     notifyListeners();
@@ -329,8 +409,10 @@ class UserProvider with ChangeNotifier {
     _isUpdatingSingleLanguageMode = true;
     notifyListeners();
 
+    final generation = _sessionGeneration;
     try {
       final success = await setTranscriptionPreferences(singleLanguageMode: value);
+      if (generation != _sessionGeneration) return false;
       if (success) {
         _singleLanguageMode = value;
         _syncToCache();
@@ -340,8 +422,10 @@ class UserProvider with ChangeNotifier {
       Logger.error('Failed to set single language mode: $e\n$stackTrace');
       return false;
     } finally {
-      _isUpdatingSingleLanguageMode = false;
-      notifyListeners();
+      if (generation == _sessionGeneration) {
+        _isUpdatingSingleLanguageMode = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -351,8 +435,10 @@ class UserProvider with ChangeNotifier {
     _isUpdatingVocabulary = true;
     notifyListeners();
 
+    final generation = _sessionGeneration;
     try {
       final success = await _vocabularySetter(vocabulary);
+      if (generation != _sessionGeneration) return false;
       if (success) {
         _transcriptionVocabulary = vocabulary;
         _syncToCache();
@@ -362,8 +448,10 @@ class UserProvider with ChangeNotifier {
       Logger.error('Failed to update transcription vocabulary: $e\n$stackTrace');
       return false;
     } finally {
-      _isUpdatingVocabulary = false;
-      notifyListeners();
+      if (generation == _sessionGeneration) {
+        _isUpdatingVocabulary = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -377,13 +465,16 @@ class UserProvider with ChangeNotifier {
     _isUpdatingVocabulary = true;
     notifyListeners();
 
+    final generation = _sessionGeneration;
     try {
-      await _loadTranscriptionPreferences(_sessionGeneration);
+      await _loadTranscriptionPreferences(generation);
     } finally {
-      _isUpdatingVocabulary = false;
-      notifyListeners();
+      if (generation == _sessionGeneration) {
+        _isUpdatingVocabulary = false;
+        notifyListeners();
+      }
     }
-    return _transcriptionVocabularyLoaded;
+    return generation == _sessionGeneration && _transcriptionVocabularyLoaded;
   }
 
   Future<bool> addVocabularyWords(List<String> words) async {
@@ -410,25 +501,51 @@ class UserProvider with ChangeNotifier {
     return updateTranscriptionVocabulary(newVocabulary);
   }
 
-  Future<void> setPrivateCloudSync(bool value) async {
+  /// Bind a confirmation to the account that was visible when it opened.
+  bool Function() capturePrivateCloudSyncOwner() {
     final generation = _sessionGeneration;
+    final auth = _privateCloudSyncAuthority();
+    final session = auth?.captureSessionSnapshot();
+    return () =>
+        generation == _sessionGeneration &&
+        (auth == null || (session != null && auth.isSessionSnapshotCurrent(session)));
+  }
+
+  Future<bool> setPrivateCloudSync(bool value, {bool Function()? ownerIsCurrent}) async {
+    final generation = _sessionGeneration;
+    final owner = SharedPreferencesUtil().uid;
+    final session = SharedPreferencesUtil().accountSession;
+    final ownerCurrent = ownerIsCurrent ?? capturePrivateCloudSyncOwner();
+    bool current() => session == SharedPreferencesUtil().accountSession && ownerCurrent();
+    if (_privateCloudSyncSaving || !current()) return false;
+    _privateCloudSyncSaving = true;
+    notifyListeners();
     try {
-      final success = await _privateCloudSyncSetter(value);
-      // Signed out meanwhile: the result belongs to the previous account.
-      if (generation != _sessionGeneration) return;
-      // A rejected write (no response / non-200 / status != ok) must surface as
-      // an error, not be swallowed. Otherwise the caller shows a success message
-      // while the toggle snaps back to its old state — the user believes cloud
-      // storage is on and loses the recordings they meant to keep (#9466).
-      if (!success) {
-        throw Exception('Server rejected private cloud sync update');
-      }
+      if (!current()) return false;
+      final success = await _privateCloudSyncSetter(value, canSend: current);
+      if (!current()) return false;
+      // A refused or unconfirmed write leaves the last confirmed value visible.
+      if (!success) throw Exception('Server did not confirm private cloud sync update');
+      // Outstanding reads may have captured the setting before the write.
+      _privateCloudSyncRevision++;
       _privateCloudSyncEnabled = value;
+      SyncUploadGate.confirmAccountSync(owner, value);
       _privateCloudSyncKnown = true;
-      notifyListeners();
+      if (value) {
+        unawaited(_resumePendantJournal(generation));
+      } else {
+        _journalRetry?.cancel();
+      }
+      return true;
     } catch (e, stackTrace) {
+      if (!current()) return false;
       Logger.error('Failed to set private cloud sync: $e\n$stackTrace');
       rethrow;
+    } finally {
+      if (generation == _sessionGeneration) {
+        _privateCloudSyncSaving = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -481,6 +598,7 @@ class UserProvider with ChangeNotifier {
   }
 
   Future<void> updateDataProtectionLevel(String targetLevel) async {
+    final generation = _sessionGeneration;
     if (_isMigrating) return;
 
     final ctx = globalNavigatorKey.currentContext;
@@ -494,6 +612,7 @@ class UserProvider with ChangeNotifier {
 
     try {
       await PrivacyApi.startMigration(targetLevel);
+      if (generation != _sessionGeneration) return;
 
       final l10n = ctx?.l10n;
       NotificationService.instance.showNotification(
@@ -507,6 +626,7 @@ class UserProvider with ChangeNotifier {
       );
 
       _migrationQueue = await PrivacyApi.checkMigration(targetLevel);
+      if (generation != _sessionGeneration) return;
       _processedCount = 0;
 
       if (_migrationQueue.isEmpty) {
@@ -523,6 +643,7 @@ class UserProvider with ChangeNotifier {
         final itemType = _getMigrationItemName(batch.first.type);
 
         await PrivacyApi.migrateObjectsBatch(batch);
+        if (generation != _sessionGeneration) return;
 
         _processedCount += batch.length;
         final percentage = ((_processedCount / migrationTotalCount) * 100).toInt();
@@ -536,6 +657,7 @@ class UserProvider with ChangeNotifier {
       notifyListeners();
       await _finalize(targetLevel);
     } catch (e, stackTrace) {
+      if (generation != _sessionGeneration) return;
       Logger.error('Failed to update data protection level: $e\n$stackTrace');
       _isMigrating = false;
       _migrationFailed = true;
@@ -556,7 +678,9 @@ class UserProvider with ChangeNotifier {
 
   Future<void> _finalize(String targetLevel) async {
     final ctx = globalNavigatorKey.currentContext;
+    final generation = _sessionGeneration;
     await PrivacyApi.finalizeMigration(targetLevel);
+    if (generation != _sessionGeneration) return;
     _dataProtectionLevel = targetLevel;
     _isMigrating = false;
     _migrationFailed = false;

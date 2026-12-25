@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
+from itertools import islice
 import logging
 import random
 import re
@@ -18,6 +19,7 @@ from database.firestore_transaction_retry import (
     FirestoreAborted,
     FirestoreContentionExhausted,
     equal_jitter_delay,
+    run_with_transaction_contention_retry,
 )
 from database.google_credentials import (
     customer_data_service_account,
@@ -37,11 +39,14 @@ __all__ = [
     "get_customer_firestore_client",
     "get_data_plane_firestore_client",
     "get_firestore_client",
+    "get_mcp_auth_firestore_client",
     "get_pinned_data_plane_firestore_client",
     "get_users_uid",
     "is_document_size_limit_error",
     "is_expired_transaction_error",
     "is_retryable_firestore_transaction_error",
+    "recycle_mcp_auth_firestore_client",
+    "run_in_transaction",
     "run_transactional",
 ]
 
@@ -77,9 +82,10 @@ def _retry_query_after_exception(self: Any, exc: BaseException, retry: Any, tran
         return False
     if retry is gapic_v1.method.DEFAULT:
         retry = _run_query_retry(self._client._firestore_api._transport)
-        if retry is None:
-            # No policy to consult: let the original provider error surface intact.
-            return False
+    # Explicit retry=None disables retries. Preserve the original RPC error
+    # both in that case and when the default policy could not be resolved.
+    if retry is None:
+        return False
     return bool(retry._predicate(exc))
 
 
@@ -171,9 +177,18 @@ _firestore_client_lock = Lock()
 _customer_firestore_client = None
 _customer_firestore_client_lock = Lock()
 
+# Database for clients pinned to the production project only (dev's prod data plane; SCA-6184).
+DATA_PLANE_DATABASE_ENV = "OMI_FIRESTORE_DATA_PLANE_DATABASE_ID"
+
+
+def _selected_database(name: str) -> str | None:
+    """The named database in ``name``; empty and ``(default)`` both mean the default database."""
+    database = (os.getenv(name) or "").strip()
+    return None if not database or database == "(default)" else database
+
 
 def _firestore_database_id(project: str | None = None) -> str | None:
-    """Reject named database overrides outside the emulator, except the listed ones.
+    """Require a listed named database for production and constrain other overrides.
 
     The staging deployment (contract (i)) reads and writes the named database
     ``staging`` in ``based-hardware-dev``. That is allowed only when
@@ -185,6 +200,14 @@ def _firestore_database_id(project: str | None = None) -> str | None:
     client's project is the production project and the process is not staging. Every
     other name is refused, so a stray or misspelled value fails at client build
     instead of reading an empty database.
+
+    ``OMI_FIRESTORE_DATA_PLANE_DATABASE_ID`` selects the database for clients pinned to
+    the production project only. Dev uses it: its data plane is prod (INV-DATA-1), while
+    its bare-ADC clients stay on the dev project's own database, which
+    ``FIRESTORE_DATABASE_ID`` would also retarget. It admits only a listed production
+    database, outside staging. Dev must not set ``FIRESTORE_DATABASE_ID`` at all: it
+    still governs every other client, so a dev-local client refuses a production
+    database even when the two values agree. Two values that disagree are refused.
     """
     from utils.staging_fence import (
         PROD_FIRESTORE_PROJECT,
@@ -196,8 +219,23 @@ def _firestore_database_id(project: str | None = None) -> str | None:
     )
 
     assert_staging_isolation()
-    database = (os.getenv("FIRESTORE_DATABASE_ID") or "").strip()
-    if not database or database == "(default)":
+    database = _selected_database("FIRESTORE_DATABASE_ID")
+    data_plane_database = _selected_database(DATA_PLANE_DATABASE_ENV)
+    if data_plane_database:
+        if data_plane_database not in PROD_NAMED_DATABASES or is_staging():
+            raise RuntimeError(
+                f"{DATA_PLANE_DATABASE_ENV} is restricted to {sorted(PROD_NAMED_DATABASES)} outside staging"
+            )
+        if database and database != data_plane_database:
+            raise RuntimeError(f"FIRESTORE_DATABASE_ID and {DATA_PLANE_DATABASE_ENV} name different databases")
+        if project == PROD_FIRESTORE_PROJECT:
+            return data_plane_database
+    if not database:
+        if project == PROD_FIRESTORE_PROJECT and not os.environ.get("FIRESTORE_EMULATOR_HOST"):
+            raise RuntimeError(
+                f"{PROD_FIRESTORE_PROJECT} requires FIRESTORE_DATABASE_ID or {DATA_PLANE_DATABASE_ENV} "
+                f"set to one of {sorted(PROD_NAMED_DATABASES)}"
+            )
         return None
     if database == STAGING_DATABASE and is_staging() and project == STAGING_PROJECT:
         return database
@@ -243,10 +281,18 @@ def _build_firestore_client() -> Any:
         return firestore.Client(**customer_kwargs)
 
     prepare_google_credentials()
-    database = _firestore_database_id("based-hardware-dev")
+    # Resolve the same project as the SDK's bare-ADC client before choosing its database.
+    project = os.getenv("GOOGLE_CLOUD_PROJECT", os.getenv("GCLOUD_PROJECT"))
+    if project is None:
+        import google.auth
+
+        _, project = google.auth.default()
+        if project is None:
+            raise RuntimeError("Firestore project could not be determined from application default credentials")
+    database = _firestore_database_id(project)
     if database:
-        return firestore.Client(project="based-hardware-dev", database=database)
-    return firestore.Client()
+        return firestore.Client(project=project, database=database)
+    return firestore.Client(project=project)
 
 
 def get_firestore_client() -> Any:
@@ -376,6 +422,61 @@ def get_data_plane_firestore_client() -> Any:
             if _data_plane_firestore_client is None:
                 _data_plane_firestore_client = _build_data_plane_firestore_client()
     return _data_plane_firestore_client
+
+
+# One entry per process singleton (default and, only when pinned, data plane).
+_mcp_auth_clients: dict[Any, Any] = {}
+
+
+def _build_mcp_auth_firestore_client(source: Any) -> Any:
+    """Mirror Firestore 2.20's _firestore_api_helper with a channel-local subchannel pool.
+
+    A new Client alone can reuse the stalled HTTP/2 connection via gRPC's global
+    pool. Keep the SDK's endpoint, identity and keepalive on every generation.
+    """
+    import grpc
+    from google.cloud.firestore_v1.services.firestore import FirestoreClient
+    from google.cloud.firestore_v1.services.firestore.transports.grpc import FirestoreGrpcTransport
+
+    client: Any = firestore.Client(
+        project=source.project,
+        database=source._database,
+        credentials=source._credentials,
+        client_options=source._client_options,
+    )
+    options = [('grpc.use_local_subchannel_pool', 1)]
+    if client._emulator_host is not None:
+        token = getattr(client._credentials, 'id_token', None) or 'owner'
+        channel = grpc.insecure_channel(client._target, options=[*options, ('Authorization', f'Bearer {token}')])
+    else:
+        channel = FirestoreGrpcTransport.create_channel(
+            client._target, credentials=client._credentials, options=[*options, ('grpc.keepalive_time_ms', 30000)]
+        )
+    client._transport = FirestoreGrpcTransport(host=client._target, channel=channel)
+    client._firestore_api_internal = FirestoreClient(transport=client._transport, client_options=client._client_options)
+    return client
+
+
+def get_mcp_auth_firestore_client(*, data_plane: bool = True) -> Any:
+    """Use the existing project resolvers without borrowing their transports."""
+    source = get_data_plane_firestore_client() if data_plane else get_firestore_client()
+    client = _mcp_auth_clients.get(source)
+    if client is None:
+        with _firestore_client_lock:
+            client = _mcp_auth_clients.get(source)
+            if client is None:
+                client = _build_mcp_auth_firestore_client(source)
+                _mcp_auth_clients[source] = client
+    return client
+
+
+def recycle_mcp_auth_firestore_client(failed: Any) -> None:
+    """Retire only the failed generation. In-flight users keep their channel."""
+    with _firestore_client_lock:
+        for source, client in _mcp_auth_clients.items():
+            if client is failed:
+                del _mcp_auth_clients[source]
+                return
 
 
 _EXPIRED_TRANSACTION_MARKER = "transaction has expired"
@@ -626,6 +727,21 @@ def run_transactional(
             (sleep or time.sleep)(delay)
 
 
+def run_in_transaction(client: Any, body: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """Run ``body(transaction, *args)`` atomically; callers own no transaction or retry code.
+
+    Contention and expired ids are retried on a fresh transaction, under one bounded
+    budget. Both mean nothing was written, but ``body`` runs again: it may only read
+    and write through ``transaction``. Keep other side effects after this returns.
+    """
+    attempt = firestore.transactional(body)
+    return run_with_transaction_contention_retry(
+        lambda: client.transaction(max_attempts=1),
+        lambda tx: run_transactional(client, attempt, *args, attempts=1, initial_transaction=tx, **kwargs),
+        operation_name=body.__name__,
+    )
+
+
 class _LazyFirestoreClient:
     # google-cloud-firestore ships no type stubs; attribute access proxies onto
     # the real client. Returning Any here is the SDK boundary; call sites narrow
@@ -653,30 +769,40 @@ def delete_collection_recursive(collection_ref: Any, *, client: Any, batch_size:
     """Delete every document under a collection, descending into nested subcollections first.
 
     Firestore does not cascade: deleting a document leaves its subcollections in
-    place as data no query can reach (the parent no longer exists, so it is not
-    returned by a collection query either). Any caller that deletes a parent
-    document must purge its children through this helper.
+    place under a missing parent reference that ``.stream()`` queries silently
+    skip. Enumerating with ``list_documents(page_size=batch_size)`` (``showMissing=True``)
+    surfaces both existing documents and missing/phantom parent references that
+    still carry nested subcollections, so every descendant is purged.
+
+    Each batch issues a fresh ``list_documents(page_size=batch_size)`` call instead
+    of holding a single pager across mutations, so ``rpc_deadline`` is enforced
+    before every batch and no ``page_token`` is held across deep subcollection
+    walks. Callers erasing top-level ``users/{uid}`` subcollections are expected
+    to run inside account-erasure suppression (``user_data_deletion.purge_user_subtree``).
     """
+    if batch_size <= 0:
+        raise ValueError('batch_size must be positive')
+
     while True:
-        docs = list(collection_ref.limit(batch_size).stream())
-        if not docs:
+        doc_refs = list(islice(collection_ref.list_documents(page_size=batch_size), batch_size))
+        if not doc_refs:
             return
 
-        for doc in docs:
-            for sub in doc.reference.collections():
+        for doc_ref in doc_refs:
+            for sub in doc_ref.collections():
                 delete_collection_recursive(sub, client=client, batch_size=batch_size)
 
         batch = client.batch()
-        for doc in docs:
-            batch.delete(doc.reference)
+        for doc_ref in doc_refs:
+            batch.delete(doc_ref)
         if (
             getattr(collection_ref, 'id', None) == 'people'
             and getattr(getattr(getattr(collection_ref, 'parent', None), 'parent', None), 'id', None) == 'users'
         ):
-            bump_people_generation(batch, docs[0].reference)
+            bump_people_generation(batch, doc_refs[0])
         batch.commit()
 
-        if len(docs) < batch_size:
+        if len(doc_refs) < batch_size:
             return
 
 

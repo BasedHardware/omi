@@ -7,10 +7,8 @@ import pytest
 from utils.sync import cap_hold_redrive
 
 _EMPTY_FLEET = {
-    'pending_count': 0,
-    'pending_seconds': 0.0,
     'oldest_listed_at': None,
-    'undated_pending': 0,
+    'has_pending': False,
     'backlog_items': 0,
 }
 

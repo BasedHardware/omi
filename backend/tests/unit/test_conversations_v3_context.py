@@ -72,7 +72,7 @@ def test_summary_reuses_composer_gather_and_bounds_rendered_tokens(monkeypatch):
 
 def test_short_and_covered_rows_do_not_retrieve_context(context_notes_seam, monkeypatch):
     monkeypatch.setattr(context, 'summary', lambda *a: pytest.fail('no summary, no context'))
-    monkeypatch.setattr(service.models, 'short_tasks', lambda *a: Structured())
+    monkeypatch.setattr(service.models, 'short_tasks', lambda *a, **kw: Structured())
     short = conversation().model_copy(update={'transcript_segments': conversation().transcript_segments[:1]})
     short.transcript_segments[0].text = 'useful speech ' * 40
     process._get_structured('u', 'en', short)
@@ -99,7 +99,10 @@ def test_outline_context_is_stretch_bound_today_earlier_and_small():
 
 
 @pytest.mark.asyncio
-async def test_effective_outline_cache_invalidates_prompt_and_context(builder, monkeypatch):
+@pytest.mark.parametrize('policy, after_context', [('key', 2), ('off', 3)])
+async def test_effective_outline_cache_invalidates_prompt_and_context(builder, monkeypatch, policy, after_context):
+    # OMI_V3_OUTLINE_POLICY=key: the account background is not part of the key, so it alone asks nothing.
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', policy)
     committed, calls = builder
     cache = []
     monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': source()}, {}, cache))
@@ -113,11 +116,11 @@ async def test_effective_outline_cache_invalidates_prompt_and_context(builder, m
     cache[:] = committed[-1][5]
     monkeypatch.setattr(context, 'outline_sources', lambda *a: ({'profile_text': 'Changed context'}, [], []))
     await service.reconcile('u')
-    assert len(calls) == 3
+    assert len(calls) == after_context
     cache[:] = committed[-1][5]
     monkeypatch.setattr(context, 'CONTEXT_VERSION', 'next-context-version')
     await service.reconcile('u')
-    assert len(calls) == 4
+    assert len(calls) == after_context + 1
 
 
 def test_outline_kill_switch_and_fail_empty(monkeypatch):
@@ -128,6 +131,34 @@ def test_outline_kill_switch_and_fail_empty(monkeypatch):
     monkeypatch.setattr(context, 'submit_with_context', lambda pool, fn: fn())
     monkeypatch.setattr(sources, 'profile', lambda *a: (_ for _ in ()).throw(ValueError('synthetic')))
     assert context.outline_sources('u', [{}]) == ({}, [], [])
+
+
+def test_outline_context_keeps_sources_read_before_budget_runs_out(monkeypatch):
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    groups = [{'lines': [{'start': AT, 'segment': {'person_id': 'alice'}}]}]
+    fallbacks = []
+    monkeypatch.setattr(context, 'record_fallback', lambda **kw: fallbacks.append(kw['to_mode']))
+    monkeypatch.setattr(context, 'submit_with_context', lambda pool, fn: fn())
+    monkeypatch.setattr(sources, 'profile', lambda *a: {'profile_text': 'Owner', '_timezone': 'UTC'})
+    monkeypatch.setattr(sources, 'bound_people', lambda *a: [{'id': 'alice', 'name': 'Alice'}])
+
+    def exhausted(*a):
+        raise ListReadBudgetExhausted('deadline')
+
+    monkeypatch.setattr(sources, 'earlier_titles', exhausted)
+    assert context.outline_sources('u', groups) == (
+        {'profile_text': 'Owner', '_timezone': 'UTC'},
+        [{'id': 'alice', 'name': 'Alice'}],
+        [],
+    )
+    monkeypatch.setattr(sources, 'bound_people', exhausted)
+    assert context.outline_sources('u', groups) == ({'profile_text': 'Owner', '_timezone': 'UTC'}, [], [])
+    assert fallbacks == ['partial_context', 'partial_context']
+    monkeypatch.setattr(sources, 'earlier_titles', lambda *a: [{'started_at': AT, 'title': 'Earlier'}])
+    monkeypatch.setattr(sources, 'bound_people', lambda *a: [])
+    assert context.outline_sources('u', groups)[2] == [{'started_at': AT, 'title': 'Earlier'}]
+    assert fallbacks == ['partial_context', 'partial_context']
 
 
 def test_earlier_titles_are_same_local_day():
@@ -168,6 +199,9 @@ def test_outline_title_read_is_owner_scoped_bounded_and_hides_capture_rows(monke
         ('keep', {}),
         ('capture', {'recording': True}),
         ('hidden', {'home_hidden': True}),
+        # Listed under the word minimum (CONVERSATIONS_V3_HOME_LIST_SHORT): still not outline context.
+        ('short', {'home_hidden': False, 'home_hidden_reason': 'below_word_minimum'}),
+        ('short-background', {'home_hidden': False, 'home_hidden_reason': 'uncertain_background_below_word_minimum'}),
         ('deleted', {'deleted': True}),
         ('locked', {'is_locked': True}),
         ('private', {'data_protection_level': 'private'}),
@@ -192,7 +226,9 @@ def test_outline_title_read_is_owner_scoped_bounded_and_hides_capture_rows(monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('text', ['greenhouse plan ' * 160, '温室計画' * 80], ids=['latin', 'cjk'])
-async def test_context_change_alone_never_schedules_summary_rewrite(builder, monkeypatch, text):
+@pytest.mark.parametrize('policy, asked', [('key', 1), ('off', 2)])
+async def test_context_change_alone_never_schedules_summary_rewrite(builder, monkeypatch, text, policy, asked):
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', policy)
     committed, calls = builder
     existing, cache = {}, []
     recording = source(transcript_segments=[{'text': text, 'start': 0, 'end': 10}])
@@ -206,7 +242,7 @@ async def test_context_change_alone_never_schedules_summary_rewrite(builder, mon
     cache[:] = committed[-1][5]
     monkeypatch.setattr(context, 'outline_sources', lambda *a: ({'profile_text': 'Updated life context'}, [], []))
     await service.reconcile('u')
-    assert len(calls) == 2  # a changed outline context is evaluated
+    assert len(calls) == asked  # off: a changed outline context is evaluated; key: it is not in the key
     rebuilt = committed[-1][4][0]
     assert rebuilt['v3_process_pending'] is False and rebuilt['tile_state'] == 'done'
     assert rebuilt.get('v3_rewrites', 0) == 0
@@ -279,6 +315,37 @@ async def test_late_audio_metadata_gives_a_finished_conversation_its_pieces(buil
     assert rebuilt['recording_pieces'] == [{'recording_id': 'r', 'audio_file_id': 'f', 'start': 0.0, 'end': 10.0}]
 
 
+@pytest.mark.asyncio
+async def test_a_regrouped_audio_file_replaces_the_finished_conversations_old_piece(builder, monkeypatch):
+    # A batch sync recording's chunk group grows with a later upload part, so its audio file id changes.
+    # The finished card must play the span once, from the current file, not twice.
+    from datetime import datetime
+
+    committed, _calls = builder
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return AT + timedelta(minutes=10)
+
+    monkeypatch.setattr(service, 'datetime', Clock)
+    existing, cache = {}, []
+    recording = source(transcript_segments=[{'text': 'greenhouse plan ' * 160, 'start': 0, 'end': 10}])
+    recording['audio_files'] = [{'id': 'f1', 'duration': 6, 'chunk_timestamps': [AT.timestamp()]}]
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, existing, cache))
+    await service.reconcile('u')
+    row = committed[-1][4][0]
+    assert [p['audio_file_id'] for p in row['recording_pieces']] == ['f1']
+    row.update(status='completed', tile_state='done', v3_process_pending=False)
+    existing[row['id']] = row
+    cache[:] = committed[-1][5]
+    recording['audio_files'] = [{'id': 'f2', 'duration': 10, 'chunk_timestamps': [AT.timestamp()]}]
+    await service.reconcile('u')
+    rebuilt = committed[-1][4][0]
+    assert rebuilt['recording_pieces'] == [{'recording_id': 'r', 'audio_file_id': 'f2', 'start': 0.0, 'end': 10.0}]
+    assert [af['recording_file_id'] for af in rebuilt['audio_files']] == ['f2']
+
+
 def test_short_tasks_requests_no_response_format_and_parses_fenced_json(monkeypatch):
     # 2026-11-18: the conv_action_items gateway lane rejects response_format json_object (400
     # capability_not_supported), which failed every short v3 tile.
@@ -326,3 +393,34 @@ def test_short_tasks_action_items_reject_retries(reply):
 
     with pytest.raises(ValueError):
         v3_models._action_items(reply)
+
+
+@pytest.mark.asyncio
+async def test_legacy_end_first_landing_reopens_notes_on_same_row(builder, monkeypatch):
+    from utils.conversations.v3 import end_record, policy, summary
+
+    committed, _ = builder
+    recording = source()
+    end = recording['finished_at']
+    start = AT.timestamp()
+    cut = {
+        'at': end,
+        'lines': [[['live words for this synthetic recording', start, start + 9]]],
+        'recording': recording,
+    }
+    (prior,) = end_record.rows('u', [cut], [], {})
+    prior.update(
+        status='completed',
+        tile_state='done',
+        v3_notes_written=True,
+        summary_covers_through=end,
+        structured={'title': 'Old', 'overview': 'Live only'},
+    )
+    monkeypatch.setattr(store, 'load', lambda *a, **kw: ({'r': recording}, {prior['id']: prior}, []))
+    await service.reconcile('u')
+    (rebuilt,) = committed[-1][4]
+    assert rebuilt['id'] == prior['id']
+    assert rebuilt['transcript_segments'] and not rebuilt[policy.END_RECORD]
+    assert rebuilt['v3_process_pending'] and not rebuilt['v3_notes_written']
+    assert not rebuilt['structured']['overview']
+    assert summary.summary_eligible(rebuilt) and not summary.fresh(rebuilt)

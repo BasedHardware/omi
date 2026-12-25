@@ -191,8 +191,8 @@ def test_ready_provider_row_commits_past_an_unready_head_after_the_head_wait(wor
     admit(monkeypatch, store, [item('p2', 20)], 'content-2', JA)
     settle(store, 'p2', now=200.0)
     merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=16)
-    assert merge.commit_next(OWNER, 230.0) is None  # p1 still heads the owner; p2 has waited 30 s
-    entry = merge.commit_next(OWNER, 261.0)
+    assert merge.commit_next(OWNER, 209.0) is None  # p1 still heads the owner; p2 has waited 9 s
+    entry = merge.commit_next(OWNER, 210.0)
     assert entry['segment_id'] == 'p2' and entry['head_wait_bypass'] is True and entry['recovery_version'] == 1
     assert job(store, 'p1')['merge_pending'] is True
     # The bypassed head appends later, marked late.
@@ -238,8 +238,8 @@ def test_unstamped_ready_row_passes_an_unready_head_once_its_settle_is_a_head_wa
     merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=16)
     assert merge.commit_next(OWNER, 10_000.0) is None  # switch off: stuck behind the unready head
     monkeypatch.delenv(SWITCH)
-    assert merge.commit_next(OWNER, 230.0) is None  # settled 30 s ago
-    entry = merge.commit_next(OWNER, 261.0)
+    assert merge.commit_next(OWNER, 209.0) is None  # settled 9 s ago
+    entry = merge.commit_next(OWNER, 210.0)
     assert entry['segment_id'] == 'old' and entry['head_wait_bypass'] is True
     assert job(store, 'head')['merge_pending'] is True and merge.commit_next(OWNER, 262.0) is None
 
@@ -260,8 +260,8 @@ def test_ready_fresh_rows_without_ready_at_pass_an_unready_fresh_row_behind_a_he
         job(store, n)['fresh_capture'] is True and 'ready_at' not in job(store, n) for n in ('ready-a', 'ready-b')
     )
     merge = OrderedMerge(store, head_wait_seconds=60, catch_up_depth=16)
-    assert merge.commit_next(OWNER, 230.0) is None  # settled 30 s ago: inside the wait
-    entries = drain(merge, 261.0)
+    assert merge.commit_next(OWNER, 209.0) is None  # settled 9 s ago: inside the wait
+    entries = drain(merge, 210.0)
     assert [e['segment_id'] for e in entries] == ['ready-a', 'ready-b']
     assert all(e['fresh_first'] is True for e in entries)
     # The held unit and the backlog stay pending; nothing non-fresh committed.
@@ -650,12 +650,15 @@ async def _inline(fn, *args, **kwargs):
         (provider_stt.UnitOutcome('done', 'processed', provider_reason='provider_failed'), True),
         (provider_stt.UnitOutcome('done', 'superseded'), False),
         (provider_stt.UnitOutcome('deferred', 'not_due', 260.0), False),
-        (provider_stt.UnitOutcome('discarded', 'privacy_blocked'), False),
+        # So does a deleted one, and a unit that starts to wait on deleted time.
+        (provider_stt.UnitOutcome('discarded', 'privacy_blocked'), True),
+        (provider_stt.UnitOutcome('deferred', 'not_due', 260.0, defer_cause='dispatch_span_overlap_1'), True),
+        (provider_stt.UnitOutcome('deferred', 'not_due', 260.0, defer_cause='dispatch_unavailable_1'), False),
         (provider_stt.UnitOutcome('retry', 'dependency_warming'), False),
     ],
 )
 @pytest.mark.asyncio
-async def test_only_a_processed_delivery_wakes_the_owner_merge(unit, woken):
+async def test_only_a_delivery_that_frees_later_audio_wakes_the_owner_merge(unit, woken):
     seen = []
     consumer = provider_stt.ProviderSttConsumer(lambda: AsyncStubStage(unit), clock=lambda: 100.0, settled=seen.append)
     await consumer.process_async(_claim(), lambda: True, _inline)
@@ -731,3 +734,27 @@ async def test_settled_owner_drain_commits_in_capture_order_and_never_skips_the_
     # p1 commits; p3 is ready behind the unsettled p2 and has not waited out the head wait.
     assert job(store, 'p1')['state'] == 'committed'
     assert job(store, 'p3')['state'] == 'result_ready' and job(store, 'p2')['merge_pending'] is True
+
+
+@pytest.mark.asyncio
+async def test_new_settle_interrupts_long_wait_and_gets_an_accelerated_retry():
+    calls = []
+
+    async def drain(owner):
+        calls.append(owner)
+        return len(calls) == 2
+
+    slept = []
+    drainer = coalescer(drain, slept=slept, retry_delays=(10.0,), wake_on_settle=True)
+    drainer.request(OWNER)
+    for _ in range(50):
+        if calls:
+            break
+        await asyncio.sleep(0)
+    assert calls == [OWNER]
+    drainer.request(OWNER)
+    drainer._head_wait = lambda: 0
+    await _idle(drainer)
+    assert calls == [OWNER] * 3
+    assert slept == [2.0, 2.0, 10.0]
+    assert not drainer._sleeping

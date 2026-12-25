@@ -87,7 +87,7 @@ def _assert_dispatch_current(item, *, db_client, deadline):
     from utils.memory.canonical_memory_adapter import read_canonical_memory_item
 
     result_guard(deadline)
-    if item.captured_at < policy.BACKLOG_CUTOFF and not policy.backlog_enabled(item.uid):
+    if item.captured_at < policy.BACKLOG_CUTOFF:
         raise required.RequiredProcessingDeferred('required_intake_backlog_disabled')
     assert_account_active(item.uid, None, db_client)
     current = read_canonical_memory_item(item.uid, item.memory_id, db_client=db_client, include_inactive=True)

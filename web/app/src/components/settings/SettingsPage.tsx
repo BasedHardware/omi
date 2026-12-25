@@ -1,5 +1,6 @@
 'use client';
 
+import { useCheckoutCode } from '@/components/settings/useCheckoutCode';
 import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
 
 import { useState, useEffect, useRef } from 'react';
@@ -61,13 +62,17 @@ import {
   getCustomVocabulary,
   updateCustomVocabulary,
   getAvailablePlans,
-  createCheckoutSession,
   upgradeSubscription,
   cancelSubscription,
   getCustomerPortal,
 } from '@/lib/api';
 import { SUPPORTED_LANGUAGES } from '@/types/user';
-import { decodePlan, planDisplayName, planGrantsPaidCapability } from '@/types/user';
+import {
+  decodePlan,
+  hasRecurringStripeSubscription,
+  planDisplayName,
+  planGrantsPaidCapability,
+} from '@/types/user';
 import {
   RESUBSCRIBE_FIRST,
   purchaseErrorMessage,
@@ -84,6 +89,7 @@ import type {
 } from '@/types/user';
 import {
   trackPaywallOpened,
+  trackCheckoutOpened,
   trackUpgradePlanSelected,
   trackUpgradeSucceeded,
 } from '@/lib/analytics/subscriptionFunnel';
@@ -860,7 +866,7 @@ export function UsageSectionContent({
 }: {
   allUsage: AllUsageData | null;
   subscription: UserSubscription | null;
-  onSubscriptionUpdate: () => void;
+  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
   cachedPlans: PricingOption[] | null;
 }) {
   const [activeTab, setActiveTab] = useState<PlanUsageTab>('plan');
@@ -931,6 +937,8 @@ export function UsageSectionContent({
     : null;
   // Paid status chooses billing actions, never the size of the listening allowance.
   const isPaid = planIdentity ? planGrantsPaidCapability(planIdentity) : false;
+  const hasStripeSubscription = hasRecurringStripeSubscription(subscription);
+  const checkout = useCheckoutCode(isLoading);
   const isUnknownPlan = planIdentity?.kind === 'unknown';
   const currentPlanName = planIdentity
     ? planDisplayName(planIdentity)
@@ -982,7 +990,7 @@ export function UsageSectionContent({
       const tier = selectedOption?.plan_id ?? 'unknown';
       const interval = selectedOption?.interval ?? selectedOption?.title ?? 'unknown';
       trackUpgradePlanSelected(tier, interval, 'usage_page');
-      if (isPaid && !isCancelingSubscription && !isCurrentPlan) {
+      if (isPaid && hasStripeSubscription && !isCancelingSubscription && !isCurrentPlan) {
         purchaseRoute = 'upgrade';
         const result = await upgradeSubscription(selectedPriceId);
         if (result?.status === 'success' || result?.scheduled_start) {
@@ -993,12 +1001,13 @@ export function UsageSectionContent({
         }
       } else {
         purchaseRoute = 'checkout';
-        const result = await createCheckoutSession(selectedPriceId);
+        const result = await checkout.startCheckout(selectedPriceId);
         if (result?.url) {
           if (!openCheckoutWindow(result.url)) {
             setError(CHECKOUT_POPUP_BLOCKED);
             return;
           }
+          trackCheckoutOpened(tier, interval, 'usage_page');
           const handleFocus = () => {
             onSubscriptionUpdate();
             window.removeEventListener('focus', handleFocus);
@@ -1055,9 +1064,10 @@ export function UsageSectionContent({
       const result = await cancelSubscription();
       // The endpoint answers a recorded cancellation with status "ok".
       if (result?.status === 'ok') {
-        onSubscriptionUpdate();
+        onSubscriptionUpdate(true);
         setShowCancelConfirm(false);
       } else {
+        if (result?.status === 'conflict') onSubscriptionUpdate();
         setError(result?.message || 'Failed to cancel subscription');
       }
     } catch (err) {
@@ -1251,6 +1261,8 @@ export function UsageSectionContent({
                     </div>
                   )}
 
+                  <div className="mb-4">{checkout.field}</div>
+
                   {/* Error Message */}
                   {error && (
                     <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-500/20 bg-red-500/10 p-3">
@@ -1350,7 +1362,9 @@ export function UsageSectionContent({
                             currentPlanName,
                             formatDate(subscription.current_period_end),
                           )
-                        : `Renews ${formatDate(subscription.current_period_end)}`}
+                        : hasStripeSubscription
+                        ? `Renews ${formatDate(subscription.current_period_end)}`
+                        : `Active until ${formatDate(subscription.current_period_end)}`}
                     </p>
                   ) : null}
                 </div>
@@ -1440,6 +1454,8 @@ export function UsageSectionContent({
                 </div>
               )}
 
+              {!hasStripeSubscription && !isCancelingSubscription && checkout.field}
+
               {/* Primary Action Button */}
               <button
                 onClick={handleSubscribe}
@@ -1467,35 +1483,39 @@ export function UsageSectionContent({
                 ) : selectedOption?.is_active ||
                   selectedOption?.id === subscription?.current_price_id ? (
                   'Current Plan'
-                ) : (
+                ) : hasStripeSubscription ? (
                   'Change Plan'
+                ) : (
+                  'Continue to Payment'
                 )}
               </button>
 
               {/* Secondary Actions */}
-              <div className="space-y-3 border-t border-bg-tertiary pt-4">
-                <button
-                  onClick={handleManagePayment}
-                  disabled={isLoading}
-                  className="flex w-full items-center justify-center gap-2 py-2.5 text-text-secondary transition-colors hover:text-text-primary"
-                >
-                  <CreditCard className="h-4 w-4" />
-                  <span className="text-sm">Manage Billing &amp; Invoices</span>
-                </button>
-
-                {!isCancelingSubscription && (
+              {hasStripeSubscription && (
+                <div className="space-y-3 border-t border-bg-tertiary pt-4">
                   <button
-                    onClick={() => setShowCancelConfirm(true)}
+                    onClick={handleManagePayment}
                     disabled={isLoading}
-                    className="w-full py-2.5 text-sm text-red-400/70 transition-colors hover:text-red-400"
+                    className="flex w-full items-center justify-center gap-2 py-2.5 text-text-secondary transition-colors hover:text-text-primary"
                   >
-                    Cancel Subscription
+                    <CreditCard className="h-4 w-4" />
+                    <span className="text-sm">Manage Billing &amp; Invoices</span>
                   </button>
-                )}
-              </div>
+
+                  {!isCancelingSubscription && (
+                    <button
+                      onClick={() => setShowCancelConfirm(true)}
+                      disabled={isLoading}
+                      className="w-full py-2.5 text-sm text-red-400/70 transition-colors hover:text-red-400"
+                    >
+                      Cancel Subscription
+                    </button>
+                  )}
+                </div>
+              )}
             </>
           )}
-          {subscription?.stripe_subscription_id && !isCancelingSubscription && (
+          {hasStripeSubscription && !isCancelingSubscription && (
             <RedeemCodeCard onRedeemed={onSubscriptionUpdate} />
           )}
         </div>
@@ -1603,7 +1623,7 @@ function AccountSection({
   allUsage: AllUsageData | null;
   subscription: UserSubscription | null;
   cachedPlans: PricingOption[] | null;
-  onSubscriptionUpdate: () => void;
+  onSubscriptionUpdate: (cancellationConfirmed?: boolean) => void;
   onSignOut: () => void;
   onDeleteAccount: () => void;
 }) {
@@ -1743,6 +1763,7 @@ export function SettingsPage() {
   const [trainingDataOptIn, setTrainingDataOptInState] = useState(false);
   const [allUsage, setAllUsage] = useState<AllUsageData | null>(null);
   const [subscription, setSubscription] = useState<UserSubscription | null>(null);
+  const subscriptionRead = useRef(0);
   const [cachedPlans, setCachedPlans] = useState<PricingOption[] | null>(null);
 
   // Dialog states
@@ -1773,7 +1794,8 @@ export function SettingsPage() {
             setRecordingPermissionState(recording.enabled);
             setTrainingDataOptInState(training.opted_in);
             break;
-          case 'account':
+          case 'account': {
+            const read = ++subscriptionRead.current;
             // The merged Account section renders the former Profile and Account
             // groups together, so it loads both sets in one pass.
             const [lang, vocab, summary, usageData, sub, plansData] = await Promise.all([
@@ -1787,12 +1809,15 @@ export function SettingsPage() {
             setLanguage(lang);
             setVocabulary(vocab);
             setDailySummary(summary);
-            setAllUsage(usageData);
-            setSubscription(sub);
+            if (read === subscriptionRead.current) {
+              setAllUsage(usageData);
+              setSubscription(sub);
+            }
             if (plansData?.plans) {
               setCachedPlans(plansData.plans);
             }
             break;
+          }
           // sections not listed here don't need API calls
         }
         loadedSectionsRef.current.add(section);
@@ -1882,14 +1907,20 @@ export function SettingsPage() {
     }
   };
 
-  const refreshSubscription = async () => {
+  const refreshSubscription = async (cancellationConfirmed = false) => {
+    const read = ++subscriptionRead.current;
+    if (cancellationConfirmed) {
+      setSubscription((current) => current && { ...current, cancel_at_period_end: true });
+    }
     try {
       const [usageData, sub] = await Promise.all([
         getAllUsageData().catch(() => null),
         getUserSubscription().catch(() => null),
       ]);
-      setAllUsage(usageData);
-      setSubscription(sub);
+      if (read === subscriptionRead.current) {
+        if (usageData) setAllUsage(usageData);
+        if (sub) setSubscription(sub);
+      }
     } catch (error) {
       console.error('Failed to refresh subscription:', error);
     }

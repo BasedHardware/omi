@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'package:omi/backend/schema/person.dart';
 import 'package:omi/pages/settings/widgets/voice_readiness.dart';
+import 'package:omi/providers/user_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -63,6 +65,7 @@ class _VoiceSetupCardState extends State<VoiceSetupCard> {
 
   Widget _card(BuildContext context, VoiceReadiness readiness) {
     final l10n = context.l10n;
+    final cloudAudioSaving = context.watch<UserProvider?>()?.privateCloudSyncSaving ?? false;
     final ready = readiness.ready;
     final total = VoiceSetupStep.values.length;
     final recognized = widget.people.where((p) => p.voiceReadiness == 'ready').length;
@@ -124,9 +127,9 @@ class _VoiceSetupCardState extends State<VoiceSetupCard> {
                   step: step,
                   done: readiness.isDone(step),
                   primary: step == firstOpen,
-                  busy: _busy == step,
+                  busy: _busy == step || (step == VoiceSetupStep.cloudAudio && cloudAudioSaving),
                   // Synchronous on purpose: the button spins for the write only, not behind the question.
-                  onComplete: _busy == null
+                  onComplete: _busy == null && !(step == VoiceSetupStep.cloudAudio && cloudAudioSaving)
                       ? () {
                           _complete(step);
                         }

@@ -17,6 +17,43 @@ gesture deliberate:
   so the next wake boots normally. The normal long-press power-off waits for
   release before arming the wake interrupt, so a still-held button cannot
   immediately wake the pendant.
+- Orderly System OFF (normal and SAFE) also arms `VIN_DETECT` (`P1.06`) when
+  the button is not jammed: physical high when off the dock, physical low when
+  already docked. A pure `RESETREAS.OFF` wake where only `P1.06` latched
+  bypasses SAFE trial/boot-count mutation, shows a single brief dim green
+  acknowledgment (~300 ms at 10% PWM) on insertion (or stays dark on undock),
+  cuts SD/SPI3 power (`P1.10`/`P1.11`/`spi3`), and returns to System OFF. Any
+  button latch, button press during the indicator, crash/pin/POR reset, or
+  pending recovery/DFU state promotes immediately to normal boot arbitration.
+
+**From 3.0.28** normal mode serves user data and updates only over an encrypted
+link to the owner's phone ([gatt-map.md](gatt-map.md), "One owner"). SAFE keeps
+the earlier decision: a pendant in SAFE takes a signed image from any phone, with
+or without a bond.
+
+- **Update channel.** The image is built with encrypted SMP, which normal mode
+  serves. `transport_start_safe()` lifts that requirement on the SMP service only
+  (`open_recovery_update_channel()`). The SMP attributes are registered at run
+  time (`CONFIG_MCUMGR_TRANSPORT_BT_DYNAMIC_SVC_REGISTRATION`, build-asserted), so
+  the change lives in RAM and ends with the boot. MCUboot still checks the
+  signature of whatever is staged, and SAFE refuses network-core uploads.
+- **No pairing in SAFE.** Every new pairing is refused, no link is dropped over a
+  bond, and no bond is written or cleared.
+- **The owner's phone.** A phone that holds a bond encrypts when it reconnects and
+  fails when the pendant has no key for it. SAFE therefore mounts the settings
+  partition and loads the Bluetooth subtree (identity and the one bond). A
+  retained guard (`GUARD_BT_SETTINGS`, `safe_mode_bt_settings_begin()`) is armed
+  before the mount and released only when mount and load both came back, so a boot
+  after one that hung or failed runs Bluetooth on the RAM store in
+  `src/settings_fallback.c` instead. SAFE then has no bond: any other phone can
+  still update the pendant, and the owner's phone can after it forgets the pendant
+  in its Bluetooth settings.
+- **An update being resolved** owns the settings retry budget, so SAFE uses the
+  RAM store for that boot.
+
+After the update the pendant boots normally with its stored bond, and the owner's
+phone reconnects. If that phone had to forget the pendant, use the reset gesture
+and pair again.
 
 The scenario suite in `omi/sim` (README "Scenario suite") encodes each of
 these, with the 3.0.23 behavior recorded as `baseline_bug` and reproduced on
@@ -47,9 +84,10 @@ hang therefore counts until the fourth boot selects SAFE and bypasses that
 init. Recovery still depends on the eager kernel/devices and network core.
 
 Main decides from CRC-validated retained RAM **before** `app_settings_init()`.
-A valid latch enters SAFE without loading application settings, identities or
-bonds. Unencrypted SMP is intentional (David's decision); recovery can create
-an ephemeral BLE identity and accept a fresh unbonded central. A cold
+A valid latch enters SAFE without loading application settings (from 3.0.28 it
+loads the Bluetooth subtree, see above). Unencrypted SMP is intentional (David's
+decision); recovery can create an ephemeral BLE identity and accept a fresh
+unbonded central. A cold
 boot never restores SAFE from `omi/bootstate` (3.0.24). An interrupted DFU
 transaction has the narrow TRIAL check described below. A 10-second P0.26
 hold at power-on while charging also latches recovery (reason 2).
@@ -91,9 +129,16 @@ SDK. `include/zephyr/device.h` places marked entries in `.z_deferred_init`, and
 | --- | --- |
 | `i2c2` | nrfx I2C, before its sensor children (when enabled) |
 | `pdm0`, `i2s0` | nrfx DMIC and I2S (enabled instances only) |
-| `adc` | nrfx SAADC, before battery application startup |
+| `adc` | nrfx SAADC, initialized separately for the normal-boot 3.50 V cutoff before the other deferred devices |
+| `lsm6dsl_en_pin` | IMU rail, before its sensor and only on normal boot |
 | `lsm6ds3tr_c` | LSM6DSL IMU/sensor (when enabled) |
 | `sdhc0`, `sdhc0/mmc` | SPI SD host (including the CMD12 replacement), then SDMMC disk registration |
+
+After recovery arbitration, three off-dock terminal readings below 3.50 V
+return the normal boot to System OFF before haptic, SD initialization or BLE.
+Critical shutdown disconnects the IMU bus and drives its rail low. User
+power-off keeps the existing IMU clock for elapsed time. SAFE continues to
+operate independently of the ADC so a failing ADC cannot prevent recovery.
 
 The software Opus codec has no Zephyr device init; it already starts only in
 normal application code. T5838, haptic and battery application initialization
@@ -107,7 +152,7 @@ PWM is kept for the recovery LED, and SPI3/NOR must remain ready for DFU; no
 required driver was deferred. NVS/backend access can also hang: cold/invalid
 RAM needs one restore attempt; a warm valid latch skips it. After advertising, a separate CRC-covered telemetry
 access guard permits one isolated telemetry load/save per boot; if it hangs,
-subsequent warm SAFE boots skip it. It never loads application or bond settings.
+subsequent warm SAFE boots skip it. It never loads application settings.
 See [gatt-map.md](gatt-map.md) for the record, persistence cadence and limits.
 3.0.24 writes no SAFE state to `omi/bootstate`; after advertising, SAFE only
 opens boot telemetry under the CRC-covered attempt bit above. Completion may
@@ -151,6 +196,15 @@ clear the latch; STOPPED, rejected/failed chunks, unknown completions and
 image-1 completions cannot clear it. An interrupted/failed upload doesn't
 clear it. A new firmware string also starts a fresh version trial. The next
 bad image can latch again. Network-core uploads are forbidden in SAFE.
+
+A recovered image can crash back into SAFE before reaching GOOD. At the next
+completed application upload, while still latched, the callback cancels any
+deferred resolve and replaces `omi/bootstate` with a TRIAL with an empty
+firmware string. This marker cannot match a running version. The callback
+requires exact readback before sealing a new intent. Duplicate values for the
+key invalidate both the marker check and boot-time recovery. If preparation fails
+the latch stays set. This costs one extra write and read only when recovering
+from SAFE. Ordinary SAFE boots do no extra I/O.
 
 Before writing TRIAL, completion seals a retained `dfu_pending` intent. If reset
 lands after the NVS commit but before clearing the RAM latch, the next boot
@@ -262,6 +316,7 @@ They also corrupt each retained byte with magic intact, check ranges independent
 of CRC, reject image-1 and resumed network-slot chunks, ignore unknown/stopped
 completions, and reproduce reset after committing same-version TRIAL while RAM
 still says latched. A later crash loop with that old TRIAL must still latch.
+A reset before the next TRIAL commit must preserve SAFE even on a repeat upload.
 Resolve tests cover transient read failure followed by TRIAL, three-attempt
 exhaustion for read/init errors, watchdog resets inside read/init with a mandatory
 SAFE boot after each hang, successful non-TRIAL cancellation, deferred SAFE
@@ -337,8 +392,8 @@ procedure. Never substitute release HEX into the archived two-core flasher.
    using a temporary local breakpoint/spin in that driver, keeping it deferred.
    The settings variant spins unconditionally inside `app_settings_init()`:
    `FAULT_INJECT: app settings init hang`. The fourth boot must select SAFE
-   without that line, application settings loading or bond loading. Test a
-   fresh unbonded central for both variants. The starvation
+   without that line or application settings loading. Test the owner's phone
+   and a fresh unbonded central for both variants. The starvation
    variant prints `FAULT_INJECT: watchdog starvation` at uptime 30 seconds,
    then resets by the watchdog about 30 seconds later. After three failed
    boots, require the recovery banner/feed-loop line and `omi/bootstate=SAFE`.
@@ -427,7 +482,7 @@ its behavior is preserved, with a separate successful-advertising witness for
 GOOD. The approved text's DFU-finished event is named DFU_PENDING in NCS 2.9.0.
 Recovery needs an explicit TRIAL NVS write (in addition to SAFE/GOOD) for
 same-version cold-reset escape. Latch persistence is unavailable if backend initialization/writing fails;
-recovery advertises without loading bonds. No firmware or map claim in
+recovery still advertises (it loads only the Bluetooth subtree). No firmware or map claim in
 this document substitutes for the remaining real-board qualification.
 
 The RTT claim also differs from code: `startup_replay.decode_snapshot()` checks
@@ -444,8 +499,7 @@ No RTT backend, sizing or address configuration is changed here.
 
 The scoping claim about default authenticated SMP also needs correction: the
 pinned Nordic sample supplies a `MCUMGR_TRANSPORT_BT_PERM_RW` choice default,
-whereas Zephyr's transport supplies an authenticated default. This change
-preserves the existing permission choice; inspect the final generated config
-rather than promising authentication from the upstream default alone. Bonds
-are loaded only in normal mode. Notification hooks and image status hooks are both explicitly
+whereas Zephyr's transport supplies an authenticated default. 3.0.28 selects
+`CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_ENCRYPT` explicitly; inspect the final
+generated config rather than trusting either default. Notification hooks and image status hooks are both explicitly
 enabled for the completed-upload callback; the build checks those dependencies.

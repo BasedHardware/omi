@@ -14,10 +14,11 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 import database.action_items as action_items_db
-from database._client import db
+from database._client import db, get_firestore_client
 from database.action_items_cache import bump_action_items_list_version
 from database.firestore_index_registry import CANDIDATES_COMPATIBILITY_QUERY
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from database.read_boundary import parse_snapshot_or_none, parse_snapshot_strict, parse_snapshots
 from database.summary_task_links import read_summary_task_row, SummaryTaskConflictError, SummaryTaskNotFoundError
 from utils.other.list_budget import ListReadBudget, budgeted_document_get
@@ -739,6 +740,56 @@ def get_candidate(uid: str, candidate_id: str, *, budget: Optional[ListReadBudge
     return parse_snapshot_or_none(CandidateRecord, snapshot)
 
 
+def is_staged_compatibility_candidate(candidate: CandidateRecord) -> bool:
+    return (
+        candidate.subject_kind == CandidateSubjectKind.task
+        and candidate.proposed_action == CandidateAction.create
+        and (
+            candidate.source_surface == 'legacy_staged'
+            or any(
+                evidence.kind.value == 'external' and evidence.id.startswith('legacy-staged-')
+                for evidence in candidate.evidence_refs
+            )
+        )
+    )
+
+
+@invalidate_after_write
+def update_staged_scores(
+    uid: str, scores: dict[str, int], *, account_generation: int, firestore_client=None
+) -> set[str]:
+    """Return recognized public IDs, including immutable terminal Candidates.
+
+    BatchGet has no ordering guarantee. Read control and records in the same
+    transaction and consume the stream before issuing any writes.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    user = client.collection('users').document(uid)
+    control = user.collection(TASK_INTELLIGENCE_CONTROL_COLLECTION).document(TASK_INTELLIGENCE_CONTROL_DOCUMENT)
+    collection = user.collection(CANDIDATES_COLLECTION)
+    refs = [control, *(collection.document(key) for key in scores)]
+
+    @firestore.transactional
+    def apply(transaction):
+        snapshots = {snap.reference.path: snap for snap in client.get_all(refs, transaction=transaction)}
+        _validate_write_control(snapshots[control.path], uid=uid, account_generation=account_generation)
+        matched = set()
+        for ref in refs[1:]:
+            candidate = parse_snapshot_or_none(CandidateRecord, snapshots[ref.path])
+            if candidate is None or candidate.account_generation != account_generation:
+                continue
+            if not is_staged_compatibility_candidate(candidate):
+                continue
+            matched.add(ref.id)
+            if candidate.status == CandidateStatus.pending:
+                metadata = candidate.compatibility or CandidateCompatibilityMetadata()
+                updated = metadata.model_copy(update={'relevance_score': scores[ref.id]})
+                transaction.update(ref, {'compatibility': updated.model_dump(mode='python')})
+        return matched
+
+    return apply(client.transaction())
+
+
 @invalidate_after_write
 def update_candidate_compatibility_score(
     uid: str,
@@ -763,18 +814,7 @@ def update_candidate_compatibility_score(
         candidate = parse_snapshot_strict(CandidateRecord, snapshot)
         if candidate.account_generation != account_generation:
             raise CandidateGenerationMismatchError(candidate_id)
-        is_staged_compatibility_candidate = (
-            candidate.subject_kind == CandidateSubjectKind.task
-            and candidate.proposed_action == CandidateAction.create
-            and (
-                candidate.source_surface == 'legacy_staged'
-                or any(
-                    evidence.kind.value == 'external' and evidence.id.startswith('legacy-staged-')
-                    for evidence in candidate.evidence_refs
-                )
-            )
-        )
-        if candidate.status != CandidateStatus.pending or not is_staged_compatibility_candidate:
+        if candidate.status != CandidateStatus.pending or not is_staged_compatibility_candidate(candidate):
             raise CandidateConflictError('Candidate is not an active staged-task compatibility proposal')
         existing = candidate.compatibility or CandidateCompatibilityMetadata()
         compatibility = existing.model_copy(update={'relevance_score': relevance_score})
@@ -919,7 +959,7 @@ def resolve_task_candidate(
 
     candidate_ref = _candidate_ref(uid, candidate_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(write_transaction):
         tasks = action_items_db.FirestoreActionItems(uid, firestore_client=db, transaction=write_transaction)
         control_snapshot = _task_control_ref(uid).get(transaction=write_transaction)
@@ -1030,6 +1070,10 @@ def resolve_task_candidate(
             current_task_generation = int(current_task.get('account_generation', 0))
             if current_task_generation not in {0, account_generation}:
                 raise CandidateGenerationMismatchError('task account generation mismatch')
+            if current_task.get('deleted', False):
+                raise CandidateNotFoundError(f'task:{task_id}')
+            if current_task.get('is_locked', False):
+                raise CandidateConflictError('Action item is locked')
             if expected_task_links is not None:
                 current_links = (current_task.get('goal_id'), current_task.get('workstream_id'))
                 if current_links != expected_task_links:
@@ -1084,6 +1128,7 @@ def resolve_task_candidate(
             candidate_patch['creation_receipt'] = creation_receipt
         write_transaction.update(candidate_ref, candidate_patch)
         if candidate.proposed_action == CandidateAction.create:
+            stage_queue_rows(write_transaction, 'candidate_integration_outbox', 'in')
             write_transaction.set(
                 _integration_outbox_ref(uid, candidate_id),
                 {

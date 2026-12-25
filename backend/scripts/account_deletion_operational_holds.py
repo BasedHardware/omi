@@ -22,6 +22,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from google.auth import default as default_credentials
 from google.auth.transport.requests import AuthorizedSession
 
+from database.operator_firestore import operator_firestore_database
 from database.legal_holds import (
     destructive_operation_gate,
     assert_destructive_operation_transaction,
@@ -221,7 +222,7 @@ def main() -> None:
             raise ValueError('queue wake needs approved registration')
         credentials, _ = default_credentials(scopes=['https://www.googleapis.com/auth/cloud-platform'])
         handler_url = verified_handler_url(AuthorizedSession(credentials), args.handler_url)
-    client = firestore.Client(project=PROJECT)
+    client = firestore.Client(project=PROJECT, database=operator_firestore_database(PROJECT))
     job_filter = (
         FieldFilter('wipe_job_id', '==', args.job_id)
         if args.job_id is not None

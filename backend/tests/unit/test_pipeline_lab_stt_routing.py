@@ -74,7 +74,7 @@ def test_pinned_en_goes_straight_to_parakeet_without_a_probe():
     assert probe.calls == []
 
 
-USER = {**MULTI_USER, 'live_stt_language_sessions': PROFILE}
+USER = {**MULTI_USER, 'live_stt_language_sessions_v2': PROFILE}
 LEGACY = {'STT_PRERECORDED_MODEL': 'parakeet,modulate-velma-2'}
 
 
@@ -378,7 +378,7 @@ def test_a_single_language_legacy_upload_is_selected_without_a_probe():
 JAPANESE_USER = {
     'language': 'ja',
     'transcription_preferences': {'single_language_mode': False},
-    'live_stt_language_sessions': [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}],
+    'live_stt_language_sessions_v2': [{'en': 4, 'ja': 21}, {'ja': 33}, {'en': 17, 'ja': 30}],
 }
 DECLARED_ROUTE = {'OMI_RELIABILITY_EXPERIMENTS': 'declared_unsupported_language_route'}
 
@@ -414,7 +414,7 @@ def test_without_legacy_every_other_upload_routes_the_same_with_and_without_the_
     assert (spoke_english.route, spoke_english.reason) == ('parakeet', 'gpu:probed')
     assert spoke_english.gpu_refused is False and spoke_english.language == 'en'
     # No profile hits: the declaration was never dropped, so the vendor already had this upload.
-    plain = {**JAPANESE_USER, 'live_stt_language_sessions': []}
+    plain = {**JAPANESE_USER, 'live_stt_language_sessions_v2': []}
     probe = lid('ja')
     assert without_legacy(plain, {}, env, probe).reason == 'vendor:unsupported_language' and probe.calls == []
     # An English speaker with an English pin keeps Parakeet without a probe.
@@ -530,3 +530,23 @@ def test_a_scenario_route_expectation_names_one_of_the_routing_values():
     for bad in ('', 3):
         with pytest.raises(ScenarioError, match=r'expect\[0\]\.route_reason: a route reason'):
             parse_scenario(_route_scenario(route_reason=bad))
+
+
+def test_modulate_prices_default_configured_missing_and_invalid(monkeypatch, tmp_path):
+    from testing.pipeline_lab.cassette import adapters
+
+    monkeypatch.delenv('FINOPS_CONFIG_DIR', raising=False)
+    assert adapters._load_modulate_prices() == adapters._DEFAULT_MODULATE_PRICES
+
+    monkeypatch.setenv('FINOPS_CONFIG_DIR', str(tmp_path))
+    with pytest.raises(FileNotFoundError):
+        adapters._load_modulate_prices()
+
+    prices = {'batch_stt': {'micro_usd_per_hour': 20000}, 'lid': {'micro_usd_per_hour': 5000}}
+    (tmp_path / 'modulate_prices.json').write_text(json.dumps(prices))
+    assert adapters._load_modulate_prices() == prices
+
+    for bad in ({'batch_stt': {'micro_usd_per_hour': 0}, 'lid': {'micro_usd_per_hour': 1}}, {'lid': {}}, []):
+        (tmp_path / 'modulate_prices.json').write_text(json.dumps(bad))
+        with pytest.raises(ValueError):
+            adapters._load_modulate_prices()

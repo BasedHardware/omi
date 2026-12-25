@@ -36,6 +36,7 @@ type speakerTrace struct {
 }
 
 type observation struct {
+	AssignmentIndexCheckpoint map[string]any             `json:"assignment_index_checkpoint,omitempty"`
 	ObservedNotesOutput       string                     `json:"observed_notes_output,omitempty"`
 	SpeakerTrace              *speakerTrace              `json:"speaker_trace,omitempty"`
 	BeforeErasure             *beforeErasure             `json:"before_erasure,omitempty"`
@@ -173,6 +174,7 @@ type difference struct {
 
 type caseReport struct {
 	replayCase
+	OutcomeEquivalence    bool                      `json:"outcome_equivalence,omitempty"`
 	PythonStatus          string                    `json:"python_status,omitempty"`
 	GoStatus              string                    `json:"go_status,omitempty"`
 	Differences           []difference              `json:"differences"`
@@ -262,6 +264,10 @@ func compare(cases []replayCase) (report, error) {
 		default:
 			entry.Differences = compareObservationsForRun(c.Python, c.Go, pythonTokenCounts, goTokenCounts)
 			markUnreadableTerminalConsequences(&entry, c.Python, c.Go)
+			entry.OutcomeEquivalence = ordinarySyncDiagnosticPair(c.Python, c.Go)
+			if entry.OutcomeEquivalence {
+				applyOutcomeGate(&entry, c.Python, c.Go)
+			}
 			matched := true
 			for _, diff := range entry.Differences {
 				if diff.Reason == "" {

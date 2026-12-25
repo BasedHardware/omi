@@ -133,6 +133,8 @@ def test_real_resolver_emits_one_primary_exit(env, monkeypatch, pass_name, case,
     if pass_name == 'first':
         expected.update({('entry', 'candidate'): 1, ('eligible', 'candidate'): 1})
     assert delta(pass_name, before) == expected
+    if case == 'disabled':
+        assert conversation.owner_recognition_diagnostics['current_resolver']['gate'] == 'global_disabled'
     if case in ('zero', 'invalid'):
         assert conversation.speaker_resolution.status == ('unavailable' if case == 'invalid' else 'resolved')
         assert not conversation.transcript_segments[1].is_user
@@ -304,6 +306,11 @@ def baseline_module(monkeypatch):
     source = source.replace(
         'from config.audio_timeline import live_speaker_span_resolution_enabled',
         'def live_speaker_span_resolution_enabled(): return True',
+    )
+    # The grouping shadow is deleted; it was served off, where it returned the resolution unchanged.
+    source = source.replace(
+        'from utils.conversations.speaker_grouping_shadow import compare_and_select',
+        'def compare_and_select(uid, conversation, resolution, *args, **kwargs): return resolution',
     )
     module = types.ModuleType('owner_retry_funnel_baseline')
     monkeypatch.setitem(sys.modules, module.__name__, module)

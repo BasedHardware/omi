@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from fastapi.responses import StreamingResponse
 from tests.unit.test_chat_quota_counting_router import _make_chat_client, _cleanup
 
 
@@ -21,6 +22,9 @@ def environment():
     source = Path(__file__).parents[1] / 'fixtures/messaging/mobile_turn_before.py.txt'
     namespace = dict(vars(service))
     namespace["re"] = re  # The frozen pre-extraction route owns its original regex dependency.
+    namespace["StreamingResponse"] = (
+        StreamingResponse  # The frozen pre-extraction route owns its original response class.
+    )
     namespace["_safe_file_chats"] = service.safe_file_chats
     exec(compile(ast.parse(source.read_text()), str(source), 'exec'), namespace)
     yield router, service, namespace['send_message'], namespace
@@ -41,8 +45,11 @@ def test_mobile_stored_documents_stream_bytes_and_prompt_inputs_match(environmen
     headers = {'X-Omi-Chat-Failure-Protocol': '1'} if typed else {}
     request = SimpleNamespace(headers=headers)
     captures = []
+    origin_ids = []
 
     async def provider(*args, **kwargs):
+        # Only the extracted route binds the stored human message to the turn (backend/docs/plugin-transport.md).
+        origin_ids.append(kwargs.pop('typed_message_id', None))
         captures.append((args, {k: v for k, v in kwargs.items() if k != 'callback_data'}))
         if scenario == 'typed_error':
             kwargs['callback_data'].update(error='timeout', answer='Try again')
@@ -75,11 +82,15 @@ def test_mobile_stored_documents_stream_bytes_and_prompt_inputs_match(environmen
         return ''.join([chunk async for chunk in response.body_iterator])
 
     outcomes = []
+    origins = []
     for send in (old_send, router.send_message):
         docs.clear()
         captures.clear()
+        origin_ids.clear()
         with patch.object(service.uuid, 'uuid4', side_effect=['human', 'assistant']):
             response = send(data, request, uid='test-uid', chat_session_id='s', x_app_platform='ios')
             wire = asyncio.run(collect(response))
         outcomes.append((wire, list(docs), list(captures)))
+        origins.append(list(origin_ids))
     assert outcomes[0] == outcomes[1]
+    assert origins == [[None] * len(origins[0]), ['human'] * len(origins[0])]

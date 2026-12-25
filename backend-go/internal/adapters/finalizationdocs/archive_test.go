@@ -16,7 +16,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/finalization/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 
-	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func archiveFixture(t *testing.T, serve http.HandlerFunc) GCSArchive {
@@ -60,12 +60,12 @@ func TestF19GCSInventoryRefusesRetainedOrIncompletePages(t *testing.T) {
 				writeFixtureResponse(t, w, tt.page)
 			})
 			ref := finalization.Ref{Owner: "owner", ID: "conversation"}
-			empty, err := archive.Empty(t.Context(), queue.AdmittingForTest(t, ref.Owner), ref, "session")
+			empty, err := archive.Empty(t.Context(), queuetest.Admitting(t, ref.Owner), ref, "session")
 			if empty != tt.empty || (err != nil) != (tt.code != http.StatusOK || tt.name == "unbounded") || calls.Load() < 9 {
 				t.Fatalf("empty=%v err=%v requests=%d", empty, err, calls.Load())
 			}
 			before := calls.Load()
-			if empty, err := archive.Empty(t.Context(), queue.AdmittingForTest(t, "other"), ref, "session"); empty || err == nil || calls.Load() != before {
+			if empty, err := archive.Empty(t.Context(), queuetest.Admitting(t, "other"), ref, "session"); empty || err == nil || calls.Load() != before {
 				t.Fatal("a mismatched tenant reached storage")
 			}
 		})
@@ -91,7 +91,7 @@ func TestF19ArchiveReadFencesRecordingCustodyChanges(t *testing.T) {
 	row["private_cloud_sync_enabled"] = true
 	put(t, bench, "users/"+ref.Owner, document{"private_cloud_sync_enabled": true})
 	put(t, bench, conversationPath, row)
-	a := queue.AdmittingForTest(t, ref.Owner)
+	a := queuetest.Admitting(t, ref.Owner)
 	check, err := store.ArmQuiet(t.Context(), a, ref, 1, false)
 	if err != nil {
 		t.Fatal(err)

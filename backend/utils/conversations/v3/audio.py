@@ -8,7 +8,10 @@ from typing import Any
 from fastapi import HTTPException
 
 from database import conversations as conversations_db
+from utils.conversations.media_disclosure import audio_allowed
 from utils.conversations.v3.outline import utc, playback_origin
+from models.pre_pairing_quarantine import utc_datetime
+from utils.other.gcs_read_reuse import ReadMemo
 
 
 class V3PieceNotReady(RuntimeError):
@@ -27,12 +30,12 @@ def playback_piece_scope(conversation: dict[str, Any]) -> str:
 
 def resolve(uid, conversation, audio_file):
     owner = conversations_db.get_conversation(uid, conversation['id'])
-    if not owner or owner.get('deleted') or owner.get('is_locked'):
+    if not owner or owner.get('is_locked') or not audio_allowed(uid, conversation['id'], owner):
         raise HTTPException(404, 'Conversation not found')
     return _resolve(uid, owner, audio_file)
 
 
-def _resolve(uid, conversation, audio_file):
+def _resolve(uid, conversation, audio_file, *, trim_source=False):
     rid = audio_file.get('recording_id')
     if not rid:
         return conversation['id'], audio_file, conversation
@@ -41,9 +44,12 @@ def _resolve(uid, conversation, audio_file):
     if (
         not recording
         or not recording.get('recording')
-        or recording.get('deleted')
         or recording.get('is_locked')
-        or not any(c['conversation_id'] == conversation['id'] for c in recording.get('claims') or [])
+        or not audio_allowed(uid, rid, recording, trim_source=trim_source)
+        or not any(
+            isinstance(c, dict) and c.get('conversation_id') == conversation['id']
+            for c in recording.get('claims') or []
+        )
     ):
         raise HTTPException(404, 'Audio file not found in conversation')
     source_id = audio_file.get('recording_file_id') or audio_file['id']
@@ -60,7 +66,7 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
     an absent marker to the fingerprint, so their arrival self-heals the cache.
     """
     owner = conversations_db.get_conversation(uid, conversation['id'])
-    if not owner or owner.get('deleted') or owner.get('is_locked'):
+    if not owner or owner.get('is_locked') or not audio_allowed(uid, conversation['id'], owner):
         raise HTTPException(404, 'Conversation not found')
     parts = []
     for piece in owner.get('recording_pieces') or []:
@@ -79,14 +85,21 @@ def playback_snapshot(uid, conversation) -> dict[str, Any]:
         try:
             if alias is None:
                 raise HTTPException(404)
-            rid, original, recording = _resolve(uid, owner, alias)
+            rid, original, recording = _resolve(uid, owner, alias, trim_source=True)
             stamps = original.get('chunk_timestamps') or []
             origin = playback_origin(original, recording)
             if origin is not None and stamps:
-                deleted = [
-                    ((utc(s['start']) - origin).total_seconds(), (utc(s['end']) - origin).total_seconds())
-                    for s in recording.get('deleted_spans') or []
-                ]
+                deleted = []
+                spans = recording.get('deleted_spans', [])
+                if not isinstance(spans, list):
+                    raise HTTPException(404)
+                for span in spans:
+                    if not isinstance(span, dict):
+                        raise HTTPException(404)
+                    start, end = utc_datetime(span.get('start')), utc_datetime(span.get('end'))
+                    if start is None or end is None or end <= start:
+                        raise HTTPException(404)
+                    deleted.append(((start - origin).total_seconds(), (end - origin).total_seconds()))
                 part.update(
                     recording_id=rid,
                     source=original,
@@ -114,6 +127,7 @@ def build_artifact(uid, conversation):
 
     pcm_buf = bytearray()
     spans = []
+    listing_memo = ReadMemo()
     origin = utc(conversation['started_at'])
     parts = sorted(
         conversation['_v3_playback_parts'],
@@ -129,14 +143,23 @@ def build_artifact(uid, conversation):
             selected = None
             if af.get('source_fingerprint'):
                 selected = playback.resolve_sources(
-                    af, playback.list_audio_chunks(uid, part['recording_id'], source_identity=True)
+                    af,
+                    playback.list_audio_chunks(
+                        uid,
+                        part['recording_id'],
+                        source_identity=True,
+                        playback_sources=[af],
+                        listing_memo=listing_memo,
+                        raw_memo=listing_memo,
+                    ),
                 )
             pcm = playback._merge_playback_sources(  # pyright: ignore[reportPrivateUsage] -- shared source identity/PCM assembly
-                uid, part['recording_id'], sorted(af['chunk_timestamps']), selected
+                uid, part['recording_id'], sorted(af['chunk_timestamps']), selected, raw_memo=listing_memo
             )
             if selected is not None:
                 playback.validate_sources(
-                    [af], playback.list_audio_chunks(uid, part['recording_id'], source_identity=True)
+                    [af],
+                    playback.list_audio_chunks(uid, part['recording_id'], source_identity=True, strict_refresh=True),
                 )
         except FileNotFoundError as exc:
             raise V3PieceNotReady() from exc

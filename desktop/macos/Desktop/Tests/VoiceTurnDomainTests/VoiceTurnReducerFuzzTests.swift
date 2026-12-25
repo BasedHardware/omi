@@ -516,8 +516,12 @@ private struct FuzzSequenceHarness {
       return turn.phase == .awaitingTools
     case .screenEvidenceProtocol:
       return turn.phase == .awaitingTools && turn.screenEvidenceProtocol != nil
-    case .deferredCommit, .bargeInReplacement:
+    case .deferredCommit:
       return turn.phase == .awaitingResponse && turn.hubCommitPending
+    case .bargeInReplacement:
+      if turn.phase == .awaitingResponse && turn.hubCommitPending { return true }
+      guard case .replacing = turn.providerConnection else { return false }
+      return turn.phase.isRecording || turn.phase == .finalizing
     case .playbackDrain:
       if case .playing = turn.phase { return true }
       return false

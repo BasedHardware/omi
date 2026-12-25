@@ -42,15 +42,18 @@ def _context(uid: str, filters: Dict[str, Any]) -> bytes:
 def encode_detail_cursor(
     *, uid: str, filters: Dict[str, Any], position: Dict[str, int], revision: str | None = None
 ) -> str:
-    nonce = os.urandom(12)
     content = {'v': 1, **position} if revision is None else {'v': 2, **position, 'revision': revision}
+    return seal_mcp_cursor(uid=uid, filters=filters, content=content)
+
+
+def seal_mcp_cursor(*, uid: str, filters: Dict[str, Any], content: Dict[str, Any]) -> str:
+    nonce = os.urandom(12)
     payload = json.dumps(content, separators=(',', ':')).encode('utf-8')
     encrypted = _cipher().encrypt(nonce, payload, _context(uid, filters))
     return base64.urlsafe_b64encode(nonce + encrypted).decode('ascii').rstrip('=')
 
 
-def decode_detail_cursor(token: Any, *, uid: str, filters: Dict[str, Any]) -> Dict[str, Any]:
-    invalid = ToolExecutionError('Invalid transcript cursor. Restart without cursor.', code=-32602)
+def open_mcp_cursor(token: Any, *, uid: str, filters: Dict[str, Any], invalid: ToolExecutionError) -> Dict[str, Any]:
     if not isinstance(token, str) or not token or len(token) > CURSOR_MAX_TOKEN_CHARS:
         raise invalid
     try:
@@ -59,7 +62,18 @@ def decode_detail_cursor(token: Any, *, uid: str, filters: Dict[str, Any]) -> Di
         if base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=') != token or len(raw) < 28:
             raise invalid
         payload = json.loads(_cipher().decrypt(raw[:12], raw[12:], _context(uid, filters)))
-        if not isinstance(payload, dict) or payload.get('v') not in (1, 2):
+    except (ValueError, TypeError, binascii.Error, InvalidTag):
+        raise invalid from None
+    if not isinstance(payload, dict):
+        raise invalid
+    return payload
+
+
+def decode_detail_cursor(token: Any, *, uid: str, filters: Dict[str, Any]) -> Dict[str, Any]:
+    invalid = ToolExecutionError('Invalid transcript cursor. Restart without cursor.', code=-32602)
+    payload = open_mcp_cursor(token, uid=uid, filters=filters, invalid=invalid)
+    try:
+        if payload.get('v') not in (1, 2):
             raise invalid
         revision = payload.get('revision') if payload['v'] == 2 else None
         if payload['v'] == 2 and (not isinstance(revision, str) or not 0 < len(revision) <= 64):
@@ -68,6 +82,6 @@ def decode_detail_cursor(token: Any, *, uid: str, filters: Dict[str, Any]) -> Di
         # cursor's arbitrary 100k-position ceiling for long imported transcripts.
         offset = offset_position(payload, maximum=2**63 - 1)
         char_offset = offset_position({'offset': payload.get('char_offset')}, maximum=2**63 - 1)
-    except (ValueError, TypeError, binascii.Error, InvalidTag):
+    except (ValueError, TypeError):
         raise invalid from None
     return {'offset': offset, 'char_offset': char_offset, **({'revision': revision} if revision is not None else {})}

@@ -10,6 +10,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/crypt"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/queue/queuetest"
 )
 
 func TestF22EnhancedAbsorbFlattensLineageAndContinuesSurvivor(t *testing.T) {
@@ -36,6 +37,20 @@ func TestF22EnhancedAbsorbFlattensLineageAndContinuesSurvivor(t *testing.T) {
 		t.Fatalf("foreign ancestry accepted: %v", err)
 	}
 	hop["sync_merged_into"] = donor.ID
+	hop["is_deleted"] = true
+	put(t, bench, path, hop)
+	if _, err := store.Absorb(t.Context(), g, claim, plan); !errors.Is(err, finalization.ErrStale) {
+		t.Fatalf("repointed deleted ancestor: %v", err)
+	}
+	delete(hop, "is_deleted")
+	for _, mark := range []string{"record_wal_original_v1", "record_wal_device_original_v1"} {
+		hop[mark] = int64(1)
+		put(t, bench, path, hop)
+		if _, err := store.Absorb(t.Context(), g, claim, plan); !errors.Is(err, finalization.ErrStale) {
+			t.Fatalf("repointed an ancestor marked %s: %v", mark, err)
+		}
+		delete(hop, mark)
+	}
 	put(t, bench, path, hop)
 	first, err := store.Absorb(t.Context(), g, claim, plan)
 	if err != nil || first.Revision != 1 || first.AlreadyApplied {
@@ -98,11 +113,11 @@ func admitEnhancedFollower(t *testing.T, store Store, bench docstoretest.Bench, 
 	path := benchPath(ref)
 	put(t, bench, path, document{"status": "in_progress", "has_content": true})
 	req := finalization.AdmissionRequest{Ref: ref, Trigger: prior.Intent.Trigger}
-	intent, err := store.Admit(t.Context(), queue.AdmittingForTest(t, ref.Owner), req, decide)
+	intent, err := store.Admit(t.Context(), queuetest.Admitting(t, ref.Owner), req, decide)
 	if err != nil || intent.JobID == "" {
 		t.Fatalf("follower admit: %+v %v", intent, err)
 	}
-	g := queue.GuardedForTest(t, ref.Owner, intent.JobID)
+	g := queuetest.Guarded(t, ref.Owner, intent.JobID)
 	claim := finalization.Claim{Intent: intent, Epoch: 8}
 	beginClaim(t, store, g, claim)
 	row := read(t, bench, path)

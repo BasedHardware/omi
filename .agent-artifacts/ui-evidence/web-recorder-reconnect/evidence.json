@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-web-record-reconnecting-dark.png",
+      "platform": "web",
+      "description": "Recording page while the connection is down: Reconnecting, microphone still on. Real /record page, recorder and socket in Chromium with a fake microphone and a fake server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-web-record-reconnecting-menu-dark.png",
+      "platform": "web",
+      "description": "Recording menu open while reconnecting. Real /record page, recorder and socket in Chromium with a fake microphone and a fake server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-web-record-reconnecting-light.png",
+      "platform": "web",
+      "description": "Recording page while the connection is down. Real /record page, recorder and socket in Chromium with a fake microphone and a fake server. Browser set to prefer light; the web app has only a dark theme, so it looks the same.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-web-record-reconnecting-menu-light.png",
+      "platform": "web",
+      "description": "Recording menu open while reconnecting. Real /record page, recorder and socket in Chromium with a fake microphone and a fake server. Browser set to prefer light; the web app has only a dark theme, so it looks the same.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-web-record-stopped-dark.png",
+      "platform": "web",
+      "description": "After the five-minute limit: recording stopped, with how much was not saved. The limit was shortened to 9 seconds for this shot, so the amount is short. Real /record page, recorder and socket in Chromium with a fake microphone and a fake server.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-web-record-stopped-light.png",
+      "platform": "web",
+      "description": "After the five-minute limit. The limit was shortened to 9 seconds for this shot, so the amount is short. Real /record page, recorder and socket in Chromium with a fake microphone and a fake server. Browser set to prefer light; the web app has only a dark theme, so it looks the same.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

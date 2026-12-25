@@ -1,6 +1,5 @@
 """Durable claim and encrypted result for one keyed, non-streaming completion."""
 
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import hashlib
@@ -21,6 +20,7 @@ from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from llm_gateway.gateway.auth import ServiceCaller
 from llm_gateway.gateway.credentials import CredentialContext
+from llm_gateway.idempotency_request import canonical_request
 
 CLAIMS = 'llm_gateway_idempotency_claims'
 RESULTS = 'llm_gateway_idempotency_results'
@@ -43,56 +43,6 @@ class IdempotencyError(Exception):
         self.retry_after = retry_after
 
 
-def _property_orders(schema: object, path: tuple[str | int, ...]) -> Iterator[tuple[tuple[str | int, ...], list[str]]]:
-    if not isinstance(schema, dict):
-        return
-    properties = schema.get('properties')
-    if isinstance(properties, dict):
-        yield path, list(properties)
-
-    # Follow schema-valued keywords only. Objects in examples, enum values
-    # and defaults are ordinary JSON values, even if they contain "properties".
-    for keyword in ('properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas', 'dependencies'):
-        children = schema.get(keyword)
-        if isinstance(children, dict):
-            for name in sorted(children):
-                yield from _property_orders(children[name], (*path, keyword, name))
-    for keyword in ('allOf', 'anyOf', 'oneOf', 'prefixItems', 'items'):
-        children = schema.get(keyword)
-        if isinstance(children, list):
-            for position, child in enumerate(children):
-                yield from _property_orders(child, (*path, keyword, position))
-    for keyword in (
-        'additionalItems',
-        'additionalProperties',
-        'contains',
-        'contentSchema',
-        'else',
-        'if',
-        'items',
-        'not',
-        'propertyNames',
-        'then',
-        'unevaluatedItems',
-        'unevaluatedProperties',
-    ):
-        yield from _property_orders(schema.get(keyword), (*path, keyword))
-
-
-def _structured_property_orders(body: dict[str, Any]) -> Iterator[tuple[tuple[str | int, ...], list[str]]]:
-    response_format = body.get('response_format')
-    if isinstance(response_format, dict) and response_format.get('type') == 'json_schema':
-        definition = response_format.get('json_schema')
-        if isinstance(definition, dict):
-            yield from _property_orders(definition.get('schema'), ('response_format', 'json_schema', 'schema'))
-    tools = body.get('tools')
-    if isinstance(tools, list):
-        for position, tool in enumerate(tools):
-            function = tool.get('function') if isinstance(tool, dict) else None
-            if isinstance(function, dict):
-                yield from _property_orders(function.get('parameters'), ('tools', position, 'function', 'parameters'))
-
-
 @dataclass(frozen=True)
 class Operation:
     owner: str
@@ -112,16 +62,7 @@ class Operation:
         # The provider keys and request body live only in memory. A keyed digest
         # keeps anyone reading the claim from testing candidate prompt text.
         try:
-            canonical: list[object] = [body, credentials.source.value, credentials.forwarded_provider_keys]
-            property_orders = list(_structured_property_orders(body))
-            if property_orders:
-                canonical.append(property_orders)
-            return json.dumps(
-                canonical,
-                sort_keys=True,
-                separators=(',', ':'),
-                allow_nan=False,
-            ).encode()
+            return canonical_request(body, credentials.source.value, credentials.forwarded_provider_keys)
         except (ValueError, RecursionError) as exc:
             raise IdempotencyError(400, 'idempotency_invalid_body') from exc
 
@@ -130,9 +71,10 @@ class Operation:
 class StoredResponse:
     status: int
     body: bytes
+    gateway_daily_usage: bool = False
 
 
-def _customer_firestore_client() -> Any:
+def idempotency_firestore_client() -> Any:
     project = os.getenv(DATA_PLANE_ENV, '').strip()
     if not project:
         raise IdempotencyError(503, 'idempotency_store_unavailable')
@@ -177,7 +119,7 @@ class Store:
     def __init__(self, operation: Operation, *, client: Any = None):
         self.operation = operation
         self.claim_token = uuid4().hex
-        self.client = client if client is not None else _customer_firestore_client()
+        self.client = client if client is not None else idempotency_firestore_client()
         self.keys = _KeyRing(operation.owner)
         user = self.client.collection('users').document(operation.owner)
         self.claim = user.collection(CLAIMS).document(operation.document_id)
@@ -192,26 +134,31 @@ class Store:
         if account_deletion_blocks_access(status):
             raise IdempotencyError(403, 'idempotency_owner_unavailable')
 
-    def _read(self, transaction: Any, canonical: bytes | None, *, create: bool = False) -> StoredResponse | None:
+    def _create_claim(self, transaction: Any, canonical: bytes) -> None:
+        # Do not read the claim in the create transaction: concurrent fresh
+        # claims would both hold a read lock on the missing document and abort
+        # each other's commit until the retry budget is exhausted.
+        self._fence(transaction)
+        now = datetime.now(timezone.utc)
+        transaction.create(
+            self.claim,
+            {
+                'fingerprint': self.keys.fingerprint(self.keys.active_version, canonical),
+                'key_version': self.keys.active_version,
+                'claim_token': self.claim_token,
+                'state': 'pending',
+                'environment': self.operation.environment,
+                'started_at': now,
+                'expires_at': now + CLAIM_TTL,
+            },
+        )
+
+    def _read(self, transaction: Any, canonical: bytes | None) -> StoredResponse | None:
         self._fence(transaction)
         snapshot = self.claim.get(transaction=transaction, timeout=5)
         now = datetime.now(timezone.utc)
         if not snapshot.exists:
-            if not create or canonical is None:
-                raise IdempotencyError(404, 'idempotency_not_found')
-            transaction.create(
-                self.claim,
-                {
-                    'fingerprint': self.keys.fingerprint(self.keys.active_version, canonical),
-                    'key_version': self.keys.active_version,
-                    'claim_token': self.claim_token,
-                    'state': 'pending',
-                    'environment': self.operation.environment,
-                    'started_at': now,
-                    'expires_at': now + CLAIM_TTL,
-                },
-            )
-            return None
+            raise IdempotencyError(404, 'idempotency_not_found')
 
         claim = snapshot.to_dict() or {}
         if claim.get('environment') != self.operation.environment:
@@ -240,9 +187,11 @@ class Store:
         return StoredResponse(int.from_bytes(plaintext[:2], 'big'), plaintext[2:])
 
     def claim_or_replay(self, canonical: bytes) -> StoredResponse | None:
+        create = firestore.transactional(self._create_claim)
         run = firestore.transactional(self._read)
         try:
-            return run(self.client.transaction(), canonical, create=True)
+            create(self.client.transaction(), canonical)
+            return None
         except AlreadyExists:
             # A concurrently created claim can surface as a failed create precondition.
             return run(self.client.transaction(read_only=True), canonical)

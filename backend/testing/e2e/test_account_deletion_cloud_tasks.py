@@ -210,14 +210,14 @@ def _stub_external_deletion_boundaries(monkeypatch) -> None:
     monkeypatch.setattr(account_deletion.auth, "delete_account", lambda _uid: None)
     monkeypatch.setattr(account_deletion.firebase_auth, "revoke_refresh_tokens", lambda _uid: None)
     monkeypatch.setattr(account_deletion.users_db, "get_user_subscription", lambda _uid: None)
-    monkeypatch.setattr(account_deletion.stripe_utils, "find_billable_app_subscription_ids", lambda _uid: [])
+    monkeypatch.setattr(account_deletion.stripe_utils, "find_billable_subscription_ids", lambda _uid: [])
     # The harness disables Typesense globally. The account-deletion service
     # requires a verified owner purge before completion, so keep this external
     # boundary hermetic just like Stripe, Firebase, and storage.
     monkeypatch.setattr(account_deletion, "purge_user_conversation_index", lambda _uid: None)
     # This E2E focuses on the durable wipe lifecycle, not marketplace query
     # semantics; creator-app erasure is covered by the focused unit test.
-    monkeypatch.setattr(user_data_deletion, "search_apps_db", lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, "_creator_owned_apps", lambda _uid, _client: [])
     monkeypatch.setattr(account_deletion, "delete_user_caller_ids", lambda _uid: None)
     monkeypatch.setattr(account_deletion, "delete_agent_vm_for_account", lambda _uid: None)
     monkeypatch.setattr(account_deletion, "delete_account_credentials", lambda _uid: None)

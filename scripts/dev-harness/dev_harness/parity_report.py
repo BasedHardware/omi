@@ -178,14 +178,6 @@ def build(cfg: config.HarnessConfig) -> tuple[str, int]:
             )
         )
     else:
-        pump = snapshot.services.get("backend-projection-pump")
-        if pump is not None:
-            active = pump.values.get("BATCH_PIPELINE_PROJECTION_PUMP_ENABLED", "").lower() == "true"
-            lines.append(
-                f"  backend-projection-pump: {'ACTIVE in production' if active else 'deployed but switched off'}; "
-                "no local counterpart"
-            )
-            findings += int(active)
         seal = snapshot.services.get("record-seal-worker")
         if seal is not None:
             repairing = seal.values.get("RECORD_SEAL_REPAIR_ENABLED", "").lower() == "true"

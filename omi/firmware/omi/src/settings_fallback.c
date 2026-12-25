@@ -1,4 +1,21 @@
-/* In SAFE, Bluetooth keys live only for this boot. */
+/* SAFE recovery must advertise even when the settings partition is unusable.
+ *
+ * With CONFIG_BT_SETTINGS, bt_enable() initializes the settings subsystem and
+ * fails when its NVS backend cannot mount, and a mount or load that hangs would
+ * stop SAFE before it advertises. The build wraps settings_backend_init()
+ * (CMakeLists.txt). SAFE mounts the partition for the owner's stored bond under
+ * a retained guard that stays armed until transport_start_safe() has loaded the
+ * Bluetooth subtree, so a boot after a mount or load that hung or failed runs
+ * Bluetooth on the RAM store below.
+ *
+ * Normal mode keeps the real backend and its error: application settings fail
+ * closed (capture stays muted), never read an empty store as "not muted".
+ *
+ * The RAM store loads nothing. It accepts Bluetooth records ("bt/...") and drops
+ * them, because the host already holds them in RAM, and rejects every other
+ * write, so boot state and telemetry report the failure instead of claiming a
+ * write that never reached flash.
+ */
 #include "settings_fallback.h"
 
 #include <errno.h>
@@ -41,10 +58,18 @@ int __wrap_settings_backend_init(void)
     if (!safe_mode_active()) {
         return __real_settings_backend_init();
     }
+    if (safe_mode_bt_settings_begin()) {
+        int err = __real_settings_backend_init();
+        if (!err) {
+            return 0;
+        }
+        /* The guard stays armed: later boots of this session skip the mount. */
+        printk("SAFE settings mount failed (err %d)\n", err);
+    }
     settings_src_register(&ram_store);
     settings_dst_register(&ram_store);
     fallback_active = true;
-    printk("SAFE Bluetooth settings use session-only keys\n");
+    printk("SAFE Bluetooth settings use RAM only\n");
     return 0;
 }
 

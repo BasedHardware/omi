@@ -142,7 +142,7 @@ def test_delete_conversation_removes_the_sibling_ledger_row(client, monkeypatch)
 
 @pytest.mark.parametrize('root_missing', [False, True], ids=['live-root', 'missing-root'])
 @pytest.mark.parametrize('late_wipe_status', ['running', 'completed'])
-def test_pl786_account_erasure_removes_pipeline_ledger_and_finalization_jobs(
+def test_pl786_account_erasure_removes_pipeline_ledger_jobs_and_parked_enrichment(
     client, monkeypatch, root_missing, late_wipe_status
 ):
     from types import SimpleNamespace
@@ -158,7 +158,6 @@ def test_pl786_account_erasure_removes_pipeline_ledger_and_finalization_jobs(
 
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: client)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
     monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *_a, **_kw: None)
     monkeypatch.setattr(user_data_deletion, 'generation_ref', lambda _ref: SimpleNamespace(delete=lambda: None))
 
@@ -168,6 +167,19 @@ def test_pl786_account_erasure_removes_pipeline_ledger_and_finalization_jobs(
     jobs.document('merge').set({'uid': uid, 'kind': 'conversation_merge'})
     unrelated = {'uid': 'another-account', 'status': 'pending'}
     jobs.document('unrelated').set(unrelated)
+    from utils.enrichment import outbox
+
+    queue = client.collection(outbox.COLLECTION)
+    parked = {
+        'uid': uid,
+        'conversation_id': capture_id,
+        'dormant': True,
+        'finalization_owner_parked': True,
+        'deferred_reason': 'finalization_owned_elsewhere',
+    }
+    queue.document(outbox.key(uid, capture_id)).set(parked)
+    other_parked = {**parked, 'uid': 'another-account'}
+    queue.document('unrelated').set(other_parked)
     marker = client.collection('account_deletions').document(uid)
     marker.set({'wipe_status': 'running'})
     if root_missing:
@@ -182,6 +194,7 @@ def test_pl786_account_erasure_removes_pipeline_ledger_and_finalization_jobs(
     assert _ledger(client, uid, capture_id) is None
 
     assert {job.id: job.to_dict() for job in jobs.stream()} == {'unrelated': unrelated}
+    assert {row.id: row.to_dict() for row in queue.stream()} == {'unrelated': other_parked}
 
     # Seed a stale conversation as input to the finalization writer fences.
     marker.set({'wipe_status': late_wipe_status})

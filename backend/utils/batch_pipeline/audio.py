@@ -62,3 +62,17 @@ def read_context(wav: bytes) -> dict:
     if offset != len(wav) or not isinstance(result, dict) or result.get('version') != INTAKE_CONTEXT_VERSION:
         raise ValueError('authenticated intake context is required')
     return result
+
+
+def mask_pcm(pcm, ranges):
+    """Replace only proven samples in the STT view, preserving the source clock."""
+    if not ranges:
+        return pcm
+    data = bytearray(pcm)
+    previous_end = 0
+    for start, end in zip(ranges[::2], ranges[1::2], strict=True):
+        if not previous_end <= start < end <= len(data) // 2:
+            raise ValueError('overlap mask outside canonical PCM')
+        data[2 * start : 2 * end] = bytes(2 * (end - start))
+        previous_end = end
+    return bytes(data)

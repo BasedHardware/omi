@@ -1,0 +1,184 @@
+{
+  "name": "end_stored_text_in_pieces_waits",
+  "description": "The same story as end_stored_text_in_pieces_live_words for an End whose live words do not reach the server (end_open_conversation alone, live_words_cascade off, so live_tail is dropped unread): the baseline. Nothing is written at the End; the conversation appears when the first piece of stored text lands, ended by that End, and the later pieces join it by the rule an ended conversation always had (speech after its last line, before its End). The pair shows what the live words change (the conversation exists before any stored text) and what they must not change: one conversation for the End, holding every line.",
+  "env": {
+    "OMI_RELIABILITY_EXPERIMENTS": "end_open_conversation"
+  },
+  "origins": [
+    {
+      "id": "O",
+      "source": "omi"
+    }
+  ],
+  "recordings": [
+    {
+      "id": "L",
+      "origin": "O",
+      "session": "S1",
+      "audio": [
+        0,
+        140
+      ],
+      "transcript_at": null,
+      "speech": []
+    }
+  ],
+  "sync": [
+    {
+      "id": "F1",
+      "origin": "O",
+      "audio": [
+        0.4,
+        2.3
+      ],
+      "arrives_at": 26,
+      "speech": [
+        {
+          "fill": [
+            0.4,
+            2.2
+          ],
+          "every": 1.8,
+          "words": 6,
+          "speakers": [
+            "SPEAKER_00"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F2",
+      "origin": "O",
+      "audio": [
+        2.3,
+        13.6
+      ],
+      "arrives_at": 66,
+      "appends_to": "F1",
+      "speech": [
+        {
+          "fill": [
+            2.4,
+            13.5
+          ],
+          "every": 2,
+          "words": 6,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F3",
+      "origin": "O",
+      "audio": [
+        13.6,
+        18.4
+      ],
+      "arrives_at": 126,
+      "appends_to": "F1",
+      "speech": [
+        {
+          "fill": [
+            13.7,
+            18.3
+          ],
+          "every": 2,
+          "words": 6,
+          "speakers": [
+            "SPEAKER_00",
+            "SPEAKER_01"
+          ]
+        }
+      ]
+    }
+  ],
+  "end": {
+    "at": 19,
+    "live_words": {
+      "from": 1.05,
+      "to": 17.5,
+      "words": 40
+    }
+  },
+  "expect": [
+    {
+      "at": 22,
+      "label": "nothing_before_stored_text",
+      "conversation_of": "@end",
+      "holders": 0
+    },
+    {
+      "at": 30,
+      "label": "first_piece_made_the_conversation",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "F1"
+      ],
+      "visible": true,
+      "manual_end": true,
+      "lines": 1
+    },
+    {
+      "at": 70,
+      "label": "second_piece_joined_it",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "F1"
+      ],
+      "visible": true,
+      "manual_end": true,
+      "lines": 7
+    },
+    {
+      "at": 130,
+      "label": "third_piece_joined_it",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "F1"
+      ],
+      "visible": true,
+      "manual_end": true,
+      "lines": 10
+    },
+    {
+      "label": "one_conversation_carries_the_end",
+      "conversation_of": "@end",
+      "holders": 1,
+      "recordings": [
+        "F1"
+      ],
+      "visible": true,
+      "on_home": true,
+      "manual_end": true,
+      "titled": true,
+      "has_notes": true,
+      "summary_owed": false,
+      "lines": 10
+    },
+    {
+      "label": "one_conversation_holds_the_recording",
+      "conversation_of": "F1",
+      "holders": 1
+    },
+    {
+      "no_hidden_with": "F1"
+    }
+  ],
+  "budget": {
+    "reads": 333,
+    "writes": 99,
+    "deletes": 2,
+    "noop_writes": 7,
+    "vendor_calls": {
+      "stt": 0,
+      "llm": 11
+    },
+    "note": "Measured 2026-12-02 at the head that added it, two repeats alike (303 reads, 90 writes, 2 deletes, 7 no-op, 0 STT, 10 LLM; caps about +10%). All 7 no-op writes are renewals of the v3 lease at the same frozen lab-clock instant."
+  }
+}

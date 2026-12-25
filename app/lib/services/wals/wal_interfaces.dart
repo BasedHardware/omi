@@ -79,7 +79,7 @@ abstract class LocalWalSync implements IWalSync {
 
   /// Bump the session fence and stop publishing retired-account WALs.
   /// Durable bytes stay on disk; [getAllWals] returns the current session only.
-  void clearUserData();
+  void clearUserData({String? ownerUid});
   Future<void> deleteAllSyncedWals();
   Future<void> deleteAllPendingWals();
   Future<void> deleteAllCorruptedWals();
@@ -119,6 +119,9 @@ abstract class LocalWalSync implements IWalSync {
   Future<bool> ensureStorageAdmission({required int bytes, required int admittedGeneration});
 
   Future<bool> hasDurableWal(Wal wal, {required int admittedGeneration});
+
+  /// Reserve scratch bytes until the caller closes and removes its spool.
+  Future<void Function()?> reserveStorageSpool(int bytes, {required int admittedGeneration});
 
   void releaseStorageAdmission(int bytes) {}
 }

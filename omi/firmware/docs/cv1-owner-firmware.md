@@ -1,24 +1,83 @@
-# CV1 owner firmware
+# CV1 owner and developer firmware
 
-On a CV1 running 3.0.26, use a bonded connection for firmware updates. Open mode is optional. An owner can install a compatible application over encrypted SMP independently of the Omi update catalog.
+From 3.0.28 a CV1 pendant belongs to one phone at a time and talks to it over an
+encrypted link ([gatt-map.md](gatt-map.md), "One owner"). Building your own
+firmware or reading live audio from your own tool still works, and none of it
+needs approval from Omi. There are three ways in; use the first one that does the
+job.
 
-## Image compatibility and return to stock
-
-Use the CV1 board target and the partition layout for the installed loader. Preserve the application-core primary and secondary slot geometry, external flash allocation, settings partition and recording storage. Use a signed application image compatible with that loader. CV1 loaders use the upstream MCUboot sample-key signature. Keep the matching stock application and its signed header information available before installing a custom build.
-
-Check the signed header version of the running application, custom image and intended stock return image. For a round trip, the installed header must be less than or equal to the custom header, and the custom header must be less than or equal to the return header under the loader's downgrade comparison. Reusing the running stock header version permits return to that same stock version. Some earlier images report a zero header version. Read the actual header before choosing one. The Bluetooth firmware revision is a separate string.
-
-Use a compatible encrypted SMP client on the bonded connection and select the signed application image. After restart, read the running application identity. Charger-hold SAFE can stage a compatible application using a session-only bond when persistent settings are unavailable. An image that cannot boot far enough to enter SAFE requires wired service. See the [CV1 release safety guide](cv1-release-safety.md) for loader qualification and image identity checks.
-
-## Developer service
-
-The service UUID is `19b1d000-e8f2-537e-4f6c-d104768a1214`. The characteristics below share its suffix. With the owner phone bonded and connected over an encrypted link, write the single byte 1 to D001 and then tap the pendant within 15 seconds. Keep that connection open until the tap completes. A connected pendant blinks purple while open mode is enabled.
-
-| Characteristic prefix | Operation |
+| You want to | Use |
 | --- | --- |
-| 19b1d001 | Encrypted owner write. Request enable with 1 or immediately disable with 0. |
-| 19b1d002 | Read the live audio codec identifier while enabled. |
-| 19b1d003 | Subscribe to live audio while enabled. |
-| 19b1d004 | Subscribe to button events while enabled. |
+| Talk to every service from your own app or script | Pair your device as the owner |
+| Read live audio or button events from a tool that cannot pair | Developer access |
+| Change what the pendant does | A custom image |
 
-The setting survives reboot. The ownership reset also disables it. Open mode exports live data only. Stored recordings, device control and SMP keep their normal encrypted permissions. Changing the owner still needs Unpair from the owner's phone or the reset gesture.
+## Pair your device as the owner
+
+Release the pendant (Unpair in the Omi app, or double tap then hold for 3 seconds),
+then connect and pair from your phone or computer. The first device to pair is the
+owner and gets every service, firmware update included. The pendant holds one
+connection, so close other apps and phones that may reconnect first.
+
+## Developer access
+
+Developer access is a switch the owner turns on. It adds a separate service that
+needs no pairing and carries live audio and button events only. Recordings on the
+card, settings and firmware updates stay on the owner's encrypted link.
+
+The service is `19b1d000-e8f2-537e-4f6c-d104768a1214`; the characteristics share
+its suffix.
+
+| Characteristic | Operation |
+| --- | --- |
+| `19b1d001` | Owner only, encrypted write. `01` asks to turn it on, `00` turns it off. |
+| `19b1d002` | Read the live audio codec identifier while it is on. |
+| `19b1d003` | Subscribe to live audio while it is on. |
+| `19b1d004` | Subscribe to button events while it is on. |
+
+To turn it on:
+
+1. Connect the owner's phone or computer. On a phone, any Bluetooth tool (nRF
+   Connect, for example) uses the bond the phone already has.
+2. Write `01` to `19b1d001`.
+3. Tap the pendant once within 15 seconds, on the same connection. The LED blinks
+   purple while a device is connected and developer access is on.
+4. Disconnect the owner's device, then connect your tool and subscribe.
+
+It survives a reboot. Writing `00`, Unpair and the reset gesture each turn it off.
+
+## Run a custom image
+
+1. Build and package it, keeping the version number of the firmware on the
+   pendant and adding a tag:
+
+   ```bash
+   python3 omi/firmware/scripts/dev_ota.py --tag exp1 --out /tmp/cv1-dev-ota
+   ```
+
+   The setup is in [BUILD.md](../omi/BUILD.md). The bootloader refuses an image
+   whose `X.Y.Z` is lower than the running one, so raising the number would stop
+   you from going back to stock.
+2. Install `Omi_CV1_OTA_v<X.Y.Z>+exp1.zip` from the owner's phone: Omi app,
+   **Settings → Developer Settings → Firmware → Flash Custom Firmware**. An MCUmgr
+   client such as nRF Connect Device Manager works too. The update service needs
+   the encrypted link.
+3. Read the firmware revision after the restart: `X.Y.Z+exp1`.
+
+Keep the board target, partition layout, settings partition and recording storage
+of the stock build. CV1 loaders accept images signed with the upstream MCUboot
+sample key, which the build uses. `CONFIG_OMI_REQUIRE_BLE_ENCRYPTION=n` builds an
+image that asks for no pairing at all.
+
+## Return to stock
+
+Install the stock OTA ZIP of the same or a higher `X.Y.Z` the same way. The
+owner, settings and recordings stay. If you turned developer access on, turn it
+off first or use the reset gesture afterwards.
+
+If a custom image crashes at boot, the fourth attempt enters SAFE recovery, which
+takes a signed image from any phone without pairing. So does holding the button
+for 10 seconds while the pendant powers on on its charger
+([safe-mode.md](safe-mode.md)). An image that cannot get far enough to enter SAFE
+needs the wired jig. Loader qualification and image identity checks are in
+[cv1-release-safety.md](cv1-release-safety.md).

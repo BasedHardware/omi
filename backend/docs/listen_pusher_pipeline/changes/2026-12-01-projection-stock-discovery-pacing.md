@@ -38,10 +38,10 @@ Details of the sweep's pace:
   instead. A paced pass never reads nothing because of the pace.
 - The pace is kept per process without a lock. One process runs its sweeps one after another; if two ever
   overlapped, both could read the stock once, which costs the reads the pace saves and nothing else.
-- The main cursor keeps its place across paced passes. Its 30-minute restart rule is unchanged, so a
-  paced process reads about six stock pages between restarts where it read about ninety: where the stock
-  is larger than that (as today), old stock is sampled from random points, not walked end to end, and the
-  sampling rate falls by the pace over the pass period.
+- The main cursor keeps its place across paced passes. A paced process reads about six stock pages
+  between 30-minute restarts where it read about ninety. Random starting points remain spread across
+  the stock. Each process also resumes its own oldest-first cursor when that scan is selected again,
+  so it can scan past a prefix wider than one pass. Process restarts reset these cursors.
 - Counter `omi_batch_projection_stock_passes_total{outcome="read"|"paced"}` moves only while the rule is on.
 - A serving pass runs on a worker thread and reads the rule directly; the follow-up scheduler runs on the
   event loop and answers from what was last learned (refreshed every 15 s on a worker thread), so a change

@@ -342,6 +342,16 @@ describe("Firestore admin read ledger", () => {
     });
   });
 
+  it("labels affiliate payout claim reads by their collection", async () => {
+    const spy = log();
+    await withFirestoreReadLedger("route:affiliate_payouts", () =>
+      countFirestoreReads(new Db()).collection("affiliate_payout_claims").get()
+    );
+    expect(rows(spy).at(-1)).toMatchObject({
+      reads_by_collection: { affiliate_payout_claims: 2 },
+    });
+  });
+
   it("bounds origins and dynamic collections", async () => {
     const spy = log();
     for (let i = 0; i < 405; i++) {

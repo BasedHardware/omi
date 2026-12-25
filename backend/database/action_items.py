@@ -42,6 +42,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 from database.action_items_cache import bump_action_items_list_version
 from database.conversations_v3_undo_removals import removal_ref
+from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.action_item_codec import (
     prepare_action_item_for_read,
     prepare_action_item_for_write as _prepare_action_item_for_write,
@@ -200,6 +201,15 @@ def get_action_item_ids(
     return [doc.id for doc in _iter_query_pages(query, budget=budget)]
 
 
+def _is_hidden_action_item(data: Dict[str, Any]) -> bool:
+    return (
+        bool(data.get('deleted'))
+        or is_pre_pairing_quarantined(data)
+        or data.get('hidden') is True
+        or data.get('suppressed') is True
+    )
+
+
 def iter_all_action_items(uid: str, *, firestore_client: Any = None) -> Iterable[Dict[str, Any]]:
     """Stream every non-deleted action item, including fields the list reader omits.
 
@@ -210,7 +220,7 @@ def iter_all_action_items(uid: str, *, firestore_client: Any = None) -> Iterable
     query = client.collection('users').document(uid).collection(action_items_collection).order_by('__name__')
     for doc in _iter_query_pages(query):
         data = typed_doc(doc)
-        if data.get('deleted'):
+        if _is_hidden_action_item(data):
             continue
         data['id'] = doc.id
         yield prepare_action_item_for_read(data)
@@ -363,6 +373,8 @@ def get_action_item(
         return None
 
     data: Dict[str, Any] = typed_doc(doc)
+    if _is_hidden_action_item(data):
+        return None
     data['id'] = doc.id
     return prepare_action_item_for_read(data)
 
@@ -403,6 +415,10 @@ ACTION_ITEMS_LIST_SELECT_FIELDS = (
     'export_platform',
     'apple_reminder_id',
     'sync_requested',
+    'pre_pairing_quarantined',
+    'home_hidden_reason',
+    'hidden',
+    'suppressed',
 )
 
 
@@ -453,6 +469,7 @@ def _stream_action_items_bounded(
     max_docs: int,
     budget: Optional[ListReadBudget] = None,
     extra_fields: tuple[str, ...] = (),
+    preserve_missing_owner: bool = False,
 ) -> tuple[List[Dict[str, Any]], int]:
     """Stream at most max_docs Firestore documents; skip soft-deleted rows.
 
@@ -472,13 +489,19 @@ def _stream_action_items_bounded(
         for doc in budgeted_stream_iter(query, budget):
             document_count += 1
             data: Dict[str, Any] = typed_doc(doc)
-            if data.get('deleted'):
-                if budget is not None and getattr(budget, 'route', '') == 'developer-action-items':
+            if _is_hidden_action_item(data):
+                if (
+                    data.get('deleted')
+                    and budget is not None
+                    and getattr(budget, 'route', '') == 'developer-action-items'
+                ):
                     observe_action_items_rows('deleted')
                 if document_count >= max_docs:
                     break
                 continue
             data['id'] = doc.id
+            if preserve_missing_owner:
+                data.setdefault("owner", None)
             action_items.append(prepare_action_item_for_read(data))
             if document_count >= max_docs:
                 break
@@ -594,7 +617,9 @@ def _probe_legacy_completion_rows(
     )
 
 
-def _harvest_legacy_docs(base_query_fn, budget, need, seen, active, can_probe_legacy, probe_query_fn=None):
+def _harvest_legacy_docs(
+    base_query_fn, budget, need, seen, active, can_probe_legacy, probe_query_fn=None, preserve_missing_owner=False
+):
     should_scan_legacy = True
     total_docs = 0
 
@@ -635,12 +660,11 @@ def _harvest_legacy_docs(base_query_fn, budget, need, seen, active, can_probe_le
             total_docs += probe_ledger.billed_reads
 
     if should_scan_legacy and (budget is None or not budget.truncated):
-        legacy_scan = min(
-            _ACTION_ITEMS_LIST_HARD_MAX,
-            max(need * 8, 128),
-        )
+        legacy_scan = min(_ACTION_ITEMS_LIST_HARD_MAX, max(need * 8, 128))
         with read_component(ReadComponent.LEGACY):
-            raw_legacy, docs = _stream_action_items_bounded(base_query_fn(), max_docs=legacy_scan, budget=budget)
+            raw_legacy, docs = _stream_action_items_bounded(
+                base_query_fn(), max_docs=legacy_scan, budget=budget, preserve_missing_owner=preserve_missing_owner
+            )
         total_docs += docs
         for item in raw_legacy:
             if item['id'] in seen:
@@ -668,25 +692,14 @@ def get_action_items(
     budget: Optional[ListReadBudget] = None,
     extra_fields: tuple[str, ...] = (),
     probe_filtered_legacy: bool = False,
+    preserve_missing_owner: bool = False,
 ) -> List[Dict[str, Any]]:
     """
-    Get action items for a user with optional filters.
-
-    Default (completed=None) lists preserve active-first product order by reading the
-    incomplete bucket first, then the completed bucket — never a full-collection stream.
-    Legacy documents with missing/null ``completed`` are harvested via a separate bounded
-    unfiltered scan and treated as active after ``prepare_action_item_for_read``.
-    All paths are hard-capped so GET /v1/action-items cannot unbounded-scan under
-    HTTP_GET_TIMEOUT. Pagination is applied after the product sort. When
-    ``completed`` is set, the scan budget is the page plus deleted slack
-    (not 2× the page). Offset is a live-item slice after that sort so it stays
-    aligned with Windows ``offset += items.length`` — Firestore ``offset``
-    counts deleted documents and would skip/duplicate across pages.
-    With a request ``budget`` the active, legacy, and completed queries share
-    that one budget — every fetched document charges it and every stream runs
-    under its per-RPC timeout — so the aggregate read cannot outlive the
-    request (#11831). Budget exhaustion stops at a bucket boundary and the
-    route reports ``truncated``/``has_more`` honestly.
+    Page live rows in product order, active before completed. The bounded
+    legacy scan includes missing/null completed rows. Apply offset after
+    filtering deleted rows so Windows can advance by the returned count.
+    All buckets share the request budget and per-RPC timeout (#11831).
+    MCP preserves missing owners as null instead of the app default.
     """
     offset = max(0, int(offset or 0))
     if limit is None or limit <= 0:
@@ -724,7 +737,11 @@ def get_action_items(
         component = ReadComponent.COMPLETED if completed_filter else ReadComponent.INCOMPLETE
         with read_component(component):
             items, docs = _stream_action_items_bounded(
-                q, max_docs=_list_scan_budget(row_budget), budget=budget, extra_fields=extra_fields
+                q,
+                max_docs=_list_scan_budget(row_budget),
+                budget=budget,
+                extra_fields=extra_fields,
+                preserve_missing_owner=preserve_missing_owner,
             )
         total_docs += docs
         if completed_filter is False:
@@ -768,6 +785,7 @@ def get_action_items(
                 # The historical scan also refills canonical active rows when
                 # >32 deleted rows saturate the first prefix. Keep that path.
                 unfiltered or (probe_filtered_legacy and active_bucket_exhausted),
+                preserve_missing_owner=preserve_missing_owner,
                 probe_query_fn=_owner_query if probe_filtered_legacy and not unfiltered else None,
             )
             total_docs += docs_billed
@@ -859,6 +877,12 @@ def get_action_items_by_conversation(
     return get_action_items(uid, conversation_id=conversation_id, extra_fields=extra_fields)
 
 
+def has_completed_action_item(uid: str) -> bool:
+    """Whether the owner ever completed a task: one limit-1 read on the single-field ``completed`` index."""
+    query = db.collection('users').document(uid).collection(action_items_collection)
+    return bool(query.where(filter=FieldFilter('completed', '==', True)).select([]).limit(1).get())
+
+
 def get_action_items_count_by_conversation(uid: str, conversation_id: str) -> Dict[str, int]:
     """Return total / completed / incomplete action-item counts for one conversation.
 
@@ -922,6 +946,8 @@ def get_action_items_by_ids(uid: str, action_item_ids: List[str]) -> List[Dict[s
     for doc in docs:
         if doc.exists:
             data: Dict[str, Any] = typed_doc(doc)
+            if _is_hidden_action_item(data):
+                continue
             data['id'] = doc.id
             action_item = prepare_action_item_for_read(data)
             action_items_map[doc.id] = action_item
@@ -982,6 +1008,28 @@ def update_action_item(
     return FirestoreActionItems(uid, firestore_client=db).update_document(
         action_item_id, update_data, expected_chat_state=expected_chat_state
     )
+
+
+def mirror_completion_to_conversation(
+    uid: str, action_item_id: str, completed: Any, task: Optional[Dict[str, Any]] = None
+) -> None:
+    """A task ticked anywhere (the Tasks page, chat, a reminder sync) is the same commitment its
+    conversation lists in its own copy: keep that copy in step, or the conversation goes on showing
+    it open. Called after a write that changed the task (the store's writes, a chat edit's undo), with
+    the row already read where there is one. The task's own write has landed and never fails because of this."""
+    if type(completed) is not bool:
+        return
+    try:
+        from database import conversations as conversations_db
+
+        task = task or get_action_item(uid, action_item_id) or {}
+        conversation_id = task.get('conversation_id')
+        if conversation_id:
+            conversations_db.set_task_completion_on_action_items(
+                uid, conversation_id, action_item_id, task.get('description'), completed
+            )
+    except Exception as exc:
+        logger.error(f'Failed to mirror task completion to its conversation: {exc}')
 
 
 @after_write('action_items')
@@ -1597,6 +1645,9 @@ class FirestoreActionItems:
             if updated:
                 if changed:
                     self._post_commit(lambda: bump_action_items_list_version(uid))
+                    self._post_commit(
+                        lambda: mirror_completion_to_conversation(uid, action_item_id, update_data.get('completed'))
+                    )
                 if update_data.get('completed') is True:
                     self._post_commit(lambda: _record_followup_completion(uid, action_item_id))
             return updated
@@ -1622,6 +1673,11 @@ class FirestoreActionItems:
         if update_data.get('completed') is True:
             self._post_commit(lambda: _record_followup_completion(uid, action_item_id))
         self._post_commit(lambda: bump_action_items_list_version(uid))
+        self._post_commit(
+            lambda: mirror_completion_to_conversation(
+                uid, action_item_id, update_data.get('completed'), {**existing_data, 'id': action_item_id}
+            )
+        )
         return True
 
     def restore_channel_document(
@@ -1863,6 +1919,11 @@ class FirestoreActionItems:
             result.updated_ids.append(entry['id'])
             if update_data.get('completed') is True:
                 self._post_commit(lambda item_id=entry['id']: _record_followup_completion(uid, item_id))
+            self._post_commit(
+                lambda item_id=entry['id'], done=update_data.get('completed'): mirror_completion_to_conversation(
+                    uid, item_id, done
+                )
+            )
         if result.updated_ids:
             self._post_commit(lambda: bump_action_items_list_version(uid))
         return result
@@ -2045,6 +2106,11 @@ class FirestoreActionItems:
         self._transaction_write(self.transaction, 'update', ref, payload)
         self._save_receipt(owner, mutation_id, digest, True)
         self._post_commit(lambda: bump_action_items_list_version(self.space_id))
+        self._post_commit(
+            lambda: mirror_completion_to_conversation(
+                self.space_id, action_item_id, payload.get('completed'), {**current, 'id': action_item_id}
+            )
+        )
         if payload.get('completed') is True:
             self._post_commit(lambda: _record_followup_completion(self.space_id, action_item_id))
         return True

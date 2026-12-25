@@ -8,3 +8,4 @@ from requests.exceptions import ConnectionError, SSLError, Timeout
 
 TRANSIENT_ERRORS = (ConnectionError, Timeout)
 TLS_ERRORS = (SSLError,)
+TIMEOUT_ERRORS = (Timeout,)

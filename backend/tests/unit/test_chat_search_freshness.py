@@ -139,3 +139,4 @@ def test_recency_contract_in_inline_and_langsmith_fallback_prompts():
         assert 'with a small limit and NO dates (newest-first)' in prompt
         assert 'Never claim recency from **search_conversations_tool** alone.' in prompt
         assert 'describe them as similarity matches, not a complete recent history.' in prompt
+        assert 'Call get_daily_recaps_tool first (when offered) for one recap per day in the range' in prompt

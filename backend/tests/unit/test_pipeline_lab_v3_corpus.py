@@ -1,6 +1,7 @@
 """v3 corpus ingest, contract export, pairing by recording and pipeline selection (synthetic only)."""
 
 import json
+from typing import Any
 
 import pytest
 
@@ -9,7 +10,12 @@ from testing.pipeline_lab.contracts import ConversationRecord
 from testing.pipeline_lab.seed.corpus import add_day
 from testing.pipeline_lab.seed.synthetic import SYNTHETIC_SOURCE_UID, write_synthetic_snapshot
 from testing.pipeline_lab.store import Store
-from testing.pipeline_lab.v3.corpus import day_has_v3, read_day_recordings
+from testing.pipeline_lab.v3.corpus import (
+    apply_stored_speaker_labels,
+    day_has_v3,
+    read_day_derived,
+    read_day_recordings,
+)
 from testing.pipeline_lab.v3.export import home_visible, normalize_v3_conversation, pair_by_recordings
 from testing.pipeline_lab.v3.select import PipelineRefused, entry_module, select_pipeline
 
@@ -151,3 +157,41 @@ def test_select_pipeline_rules():
     with pytest.raises(PipelineRefused):
         select_pipeline({'model_config': {'pipeline': 'v2'}}, day_has_v3=True)
     assert entry_module('v3').endswith('v3.entry') and entry_module('classic').endswith('chain.entry')
+
+
+def _segment(sid: str, **labels: Any) -> dict[str, Any]:
+    return {'id': sid, 'text': 'words', 'is_user': False, 'speaker_identity_status': 'unknown', **labels}
+
+
+def test_stored_speaker_labels_go_on_recording_segments_by_id():
+    recordings: list[dict[str, Any]] = [
+        {'id': 'r1', 'transcript_segments': [_segment('s1'), _segment('s2'), {'text': 'no id'}]},
+        {'id': 'r2', 'transcript_segments': [_segment('s3')]},
+    ]
+    owner: dict[str, Any] = {
+        'is_user': True,
+        'speaker_identity_status': 'user',
+        'speaker_label_source': 'auto',
+        'person_id': None,
+    }
+    derived = [
+        {'id': 'c1', 'transcript_segments': [{'id': 's1', 'text': 'x', **owner}]},
+        {'id': 'gone', 'deleted': True, 'transcript_segments': [{'id': 's3', 'text': 'x', **owner}]},
+        {'id': 'c2', 'transcript_segments': [{'id': 's3', 'text': 'x', 'is_user': False, 'person_id': 'p1'}]},
+    ]
+    counts = apply_stored_speaker_labels(recordings, derived)
+    assert counts == {'segments': 4, 'labelled': 2, 'owner': 1, 'person': 1}
+    s1, s2, bare = recordings[0]['transcript_segments']
+    assert s1['is_user'] is True and s1['speaker_identity_status'] == 'user' and s1['speaker_label_source'] == 'auto'
+    assert s1['text'] == 'words'  # only the label fields move
+    assert s2 == _segment('s2') and bare == {'text': 'no id'}
+    # A live conversation's label wins over a deleted one's, whatever the file order.
+    assert recordings[1]['transcript_segments'][0]['person_id'] == 'p1'
+    assert recordings[1]['transcript_segments'][0]['is_user'] is False
+
+
+def test_recordings_without_stored_labels_are_unchanged(tmp_path, store):
+    recordings = [{'id': 'r1', 'transcript_segments': [_segment('s1')]}]
+    assert read_day_derived(store, DAY) == []
+    assert apply_stored_speaker_labels(recordings, [])['labelled'] == 0
+    assert recordings == [{'id': 'r1', 'transcript_segments': [_segment('s1')]}]

@@ -46,13 +46,17 @@ def _row(world, job):
 
 
 def _redrive(monkeypatch, old, world):
-    # Run ordinary dispatch with the pre-PR jobs API while delayed execution
-    # is closed. Only Cloud Tasks transport and probing are replaced.
+    # Run ordinary dispatch with the pre-PR jobs API, which has no delayed queue
+    # to read. Only Cloud Tasks transport and probing are replaced.
     from utils.conversations import deletion_batch_purge as reconcile
 
     queued = []
+    ordinary_due = old.jobs.due_jobs
     with monkeypatch.context() as scoped:
         scoped.setattr(reconcile, 'purge_jobs', old.jobs)
+        scoped.setattr(
+            old.jobs, 'due_jobs', lambda *, post_window=False, **kwargs: [] if post_window else ordinary_due(**kwargs)
+        )
         scoped.setattr(reconcile, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
         scoped.setattr(reconcile, 'conversation_batch_purge_consumer_ready', lambda: True)
         scoped.setattr(reconcile, 'conversation_batch_purge_task_pending', lambda *a, **k: False)
@@ -235,8 +239,8 @@ def test_switch_off_mid_group_hands_journals_back_before_legacy(monkeypatch, wor
     query = purge.queries.owner_documents
     before = {}
 
-    def interrupt(client, ns, table, key, **kwargs):
-        rows = query(client, ns, table, key, **kwargs)
+    def interrupt(client, ns, table, key, page=None, **kwargs):
+        rows = query(client, ns, table, key, **kwargs) if page is None else page
         if table == 'artifacts' and not before:
             for job in (leader, follower):
                 before[job] = (
@@ -247,8 +251,16 @@ def test_switch_off_mid_group_hands_journals_back_before_legacy(monkeypatch, wor
             monkeypatch.setenv(scans.SWITCH, 'false')
         return rows
 
+    union_query = purge.queries.owner_artifacts
+
+    def interrupt_union(client, ns, key, uid, **kwargs):
+        rows = union_query(client, ns, key, uid, **kwargs)
+        interrupt(client, ns, 'artifacts', key, page=rows)
+        return rows
+
     with monkeypatch.context() as scoped:
         scoped.setattr(purge.queries, 'owner_documents', interrupt)
+        scoped.setattr(purge.queries, 'owner_artifacts', interrupt_union)
         assert _run(world, leader, generation) == 'superseded'
     for job, (position, segments) in before.items():
         row = _row(world, job)
@@ -346,8 +358,102 @@ def test_new_legacy_rearm_behind_cursor_is_redriven_without_early_completion(mon
     assert row['lease_until'] is None and row['run_token'] is None
     assert rearmed[0].get().to_dict()['conversation_id'] == 'one'
     next_generation = _dispatch(world, leader)
-    assert next_generation == generation + 1
+    assert next_generation > generation
     assert _run(world, leader, next_generation) == 'purged'
     assert not _row(world, leader)
     assert rearmed[0].get().to_dict()['projection_state'] == 'erased'
     _assert_erased(world, ['one'])
+
+
+@pytest.mark.parametrize('consumer', ['direct', 'accepted-old', 'old', 'coalesced'])
+def test_go_notice_survives_mixed_consumers_and_lost_ack(monkeypatch, world, old, consumer):
+    from database import batch_go_privacy, conversation_tombstones, go_conversation_purge
+
+    cid = 'go-published'
+    ref = world.client.document(f'users/{world.uid}/conversations/{cid}')
+    ref.set({go_conversation_purge.GO_SESSION_BINDING: 'synthetic-session'})
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'fixture')
+    accepted = set()
+    deliveries = []
+
+    def send(_target, payload, *, read_timeout):
+        identity = (payload['uid'], payload['conversation_id'])
+        deliveries.append(identity)
+        accepted.add(identity)
+        if len(deliveries) == 1:
+            raise TimeoutError('response lost after workerd committed')
+
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+    if consumer == 'direct':
+        go_conversation_purge.delete_document(world.client, ref, world.uid, cid)
+        assert not ref.get().exists
+    elif consumer == 'accepted-old':
+        conversation_tombstones.accept_deletion(uid=world.uid, conversation_id=cid, firestore_client=world.client)
+        obligation = jobs.erasure_job_ref(world.client, world.uid, cid)
+        generation, _ = jobs.claim_dispatch(
+            obligation.id, collection=jobs.ERASURE_COLLECTION, firestore_client=world.client
+        )
+        assert (
+            old.jobs.run_erasure_job(
+                obligation.id, generation, erase=lambda *_: ref.delete(), firestore_client=world.client
+            )
+            == 'erased'
+        )
+    else:
+        with conversation_tombstones.defer_batch_purges(world.uid):
+            conversation_tombstones.record_deletion(world.uid, cid, expected_exists=True)
+        job = jobs.job_id(world.uid, cid)
+        if consumer == 'old':
+            [(dispatched, generation)] = _redrive(monkeypatch, old, world)
+            assert dispatched == job
+            assert _old_run(old, world, job, generation) == 'purged'
+        else:
+            sibling = world.arm('sibling')
+            assert _run(world, job, _dispatch(world, job)) == 'purged'
+            assert _row(world, sibling) is None
+
+    [notice] = [row for row in world.client.collection(jobs.COLLECTION).stream() if 'go_notice_due_at' in row.to_dict()]
+    assert not {'uid', 'due_at', 'post_window_due_at'} & notice.to_dict().keys()
+    assert go_conversation_purge.reconcile() == 0
+    assert notice.reference.get().exists
+    notice.reference.update({'go_notice_due_at': jobs._now()})
+    assert go_conversation_purge.reconcile() == 1
+    assert go_conversation_purge.reconcile() == 0
+    assert deliveries == [(world.uid, cid)] * 2
+    assert accepted == {(world.uid, cid)}
+
+
+def test_go_merge_redirect_owes_no_notice_until_its_survivor_is_deleted(world):
+    from database import conversation_tombstones, go_conversation_purge
+
+    rows = world.client.collection(f'users/{world.uid}/conversations')
+    source, survivor = rows.document('source'), rows.document('survivor')
+    source.set({go_conversation_purge.GO_SESSION_BINDING: 'synthetic-session', 'transcript_segments': ['words']})
+    survivor.set({'status': 'completed'})
+
+    def notices():
+        jobs_ref = world.client.collection(jobs.COLLECTION).stream()
+        return [row.get('conversation_id') for row in jobs_ref if 'go_notice_due_at' in row.to_dict()]
+
+    go_conversation_purge.delete_document(world.client, source, world.uid, 'source', 'survivor')
+    assert notices() == []
+    redirect = source.get().to_dict()
+    redirect.pop('home_source_version', None)  # the commit hook stamps every conversation write
+    assert redirect == {
+        'id': 'source',
+        'deleted': True,
+        'discarded': True,
+        'sync_merged_into': 'survivor',
+        'sync_content_revision': 1,
+        go_conversation_purge.GO_SESSION_BINDING: 'synthetic-session',
+    }
+    merged = survivor.get().to_dict()
+    merged.pop('home_source_version', None)
+    assert merged == {'status': 'completed', 'sync_merged_from': ['source']}
+
+    conversation_tombstones.accept_deletion(uid=world.uid, conversation_id='survivor', firestore_client=world.client)
+    for donor in survivor.get().get('sync_merged_from'):
+        go_conversation_purge.delete_document(world.client, rows.document(donor), world.uid, donor)
+    assert notices() == ['source']
+    assert not source.get().exists

@@ -14,7 +14,8 @@ from typing import Any
 import pytest
 
 from database import conversations as conversations_db
-from database import recording_sessions
+from database import record_projection_rebuild, recording_sessions
+from database.live_producer import LiveProducer
 from routers.listen.conversations import LiveConversationController
 from routers.listen.receiver import ListenReceiver
 from utils.conversations import lifecycle as lifecycle_service
@@ -37,6 +38,7 @@ def _stored_conversation(segments: list[dict[str, Any]], *, level: str = 'standa
 @dataclass
 class _Snapshot:
     data: dict[str, Any] | None
+    update_time: object = None
 
     @property
     def exists(self) -> bool:
@@ -53,7 +55,8 @@ class _DocumentRef:
 
     def get(self, transaction: object = None) -> _Snapshot:
         del transaction
-        return _Snapshot(self.firestore.documents.get(self.path))
+        data = self.firestore.documents.get(self.path)
+        return _Snapshot(data, (data or {}).get('requested_at'))
 
     def collection(self, name: str) -> '_CollectionRef':
         return _CollectionRef(self.firestore, self.path + (name,))
@@ -92,7 +95,8 @@ class _FakeFirestore:
     def collection(self, name: str) -> _CollectionRef:
         return _CollectionRef(self, (name,))
 
-    def transaction(self) -> _Transaction:
+    def transaction(self, **kwargs: Any) -> _Transaction:
+        del kwargs
         return _Transaction(self)
 
 
@@ -142,6 +146,52 @@ def test_session_open_atomically_marks_the_conversation_before_a_recovery_sweep(
         'recording_session_id': 'session',
     }
     assert ('users', 'uid', 'recording_sessions', 'session') in recording_store.documents
+
+
+def test_live_producer_takeover_is_explicit_and_final(recording_store):
+    row = ('users', 'uid', 'conversations', 'c')
+    session = ('users', 'uid', 'recording_sessions', 'r')
+    recording_store.documents[row] = dict(
+        id='c', status='in_progress', data_protection_level='enhanced', live_producer_version=1
+    )
+
+    def claim(producer):
+        return recording_sessions.create_or_get_recording_session(
+            'uid', 'r', 'c', firestore_client=recording_store, live_producer=producer
+        )
+
+    first = LiveProducer('uid', 'c', 'r')
+    assert 'live_producer_token' not in claim(first)
+    successor = LiveProducer('uid', 'c', 'r', predecessor=first.token)
+    rival = LiveProducer('uid', 'c', 'r', predecessor=first.token)
+    assert claim(successor) == claim(successor)
+    recording_store.documents[session]['lease_expires_at'] = datetime.now(timezone.utc) - timedelta(days=1)
+    for stale in (first, rival, None, LiveProducer('uid', 'c', 'r')):
+        with pytest.raises(ValueError, match='live producer'):
+            claim(stale)
+        assert not recording_sessions.renew_recording_session_lease(
+            'uid', 'r', 'c', firestore_client=recording_store, live_producer=stale
+        )
+    assert recording_store.documents[session]['live_producer_token'] == successor.token
+    assert recording_sessions.renew_recording_session_lease(
+        'uid', 'r', 'c', firestore_client=recording_store, live_producer=successor
+    )
+    with pytest.raises(ValueError, match='live producer'):
+        recording_sessions.create_or_get_recording_session('uid', 'other', 'c', firestore_client=recording_store)
+    assert recording_store.documents[row]['external_data'] == {'recording_session_id': 'r'}
+
+
+def test_live_claim_never_enrolls_legacy_or_malformed_rows(recording_store):
+    row = ('users', 'uid', 'conversations', 'c')
+    producer = LiveProducer('uid', 'c', 'r')
+    for extra in ({}, {'live_producer_version': True}, {'live_producer_version': 2}, {'live_producer_version': None}):
+        recording_store.documents[row] = dict(id='c', status='in_progress', data_protection_level='enhanced', **extra)
+        with pytest.raises(ValueError, match='live producer'):
+            recording_sessions.create_or_get_recording_session(
+                'uid', 'r', 'c', firestore_client=recording_store, live_producer=producer
+            )
+        assert len(recording_store.documents) == 1
+        assert 'external_data' not in recording_store.documents[row]
 
 
 def test_a_second_recording_joining_a_conversation_restamps_its_session_marker(recording_store):
@@ -342,6 +392,24 @@ def test_empty_cleanup_atomically_tombstones_its_session(recording_store, level)
     assert conversation_path not in recording_store.documents
     assert binding is not None
     assert binding['lifecycle_phase'] == 'discarded'
+
+
+@pytest.mark.parametrize('restamp', [False, True])
+def test_empty_cleanup_preserves_projection_marker_restamped_after_observation(recording_store, restamp):
+    conversation = ('users', 'uid', 'conversations', 'conversation')
+    marker = (record_projection_rebuild.COLLECTION, record_projection_rebuild.marker_id('uid', 'conversation'))
+    recording_store.documents[conversation] = _stored_conversation([])
+    recording_store.documents[marker] = {'requested_at': 'observed'}
+
+    def guard(_transaction, _row):
+        if restamp:
+            recording_store.documents[marker] = {'requested_at': 'newer'}
+
+    assert recording_sessions.tombstone_and_delete_empty_conversation(
+        'uid', 'conversation', None, firestore_client=recording_store, transaction_guard=guard
+    )
+    assert conversation not in recording_store.documents
+    assert recording_store.documents.get(marker) == ({'requested_at': 'newer'} if restamp else None)
 
 
 @pytest.mark.parametrize('level', ['standard', 'enhanced'])
@@ -731,3 +799,36 @@ def test_empty_cleanup_preserves_protected_or_sync_owned_rows(recording_store, f
         'uid', 'conversation', 'recording', firestore_client=recording_store
     )
     assert recording_store.documents[path] == row
+
+
+@pytest.mark.parametrize('evidence', ['preview', 'pending', 'uploading', 'archived'])
+def test_empty_exit_waits_for_mobile_capture(recording_store, monkeypatch, evidence):
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(recording_sessions, '_now', lambda: now)
+    path = ('users', 'uid', 'conversations', 'conversation')
+    recording_store.documents[path] = _stored_conversation([])
+    recording_sessions.create_or_get_recording_session(
+        'uid', 'recording', 'conversation', firestore_client=recording_store
+    )
+    binding = recording_store.documents[('users', 'uid', 'recording_sessions', 'recording')]
+    row = recording_store.documents[path]
+    if evidence == 'preview':
+        row['mobile_batch_wait_until'] = now + timedelta(hours=1)
+    elif evidence == 'pending':
+        binding['capture_end'] = {'pending_wals': 1}
+    elif evidence == 'uploading':
+        row['record_upload_sessions'] = {'custody:upload': {}}
+    else:
+        row['mobile_batch_archived'] = True
+
+    def cleanup():
+        return recording_sessions.tombstone_and_delete_empty_conversation(
+            'uid', 'conversation', 'recording', firestore_client=recording_store
+        )
+
+    assert not cleanup()
+    assert binding['lifecycle_phase'] == 'in_progress'
+    assert path in recording_store.documents
+    assert 'has_content' not in row or not row['has_content']
+    now += timedelta(hours=2)
+    assert cleanup() is (evidence == 'preview')

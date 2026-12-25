@@ -177,7 +177,7 @@ Future<String> getAuthHeader({
         if (expiry.isBefore(DateTime.now())) {
           // Preserve a still-valid token during transient refresh trouble, but
           // never reuse one whose expiration has already passed.
-          SharedPreferencesUtil().authToken = '';
+          SharedPreferencesUtil().dropExpiredAuthToken();
         }
         break;
       case AuthTokenMissingUser():
@@ -534,6 +534,7 @@ Future<void> _expireSessionIfAccountDeleted(int statusCode, String body,
 Future<void> _handleAuthUnavailable(
   AuthTokenUnavailableException exception, {
   required bool expireTerminalSession,
+  AuthService? authService,
 }) async {
   if (!expireTerminalSession) return;
   final event = switch (exception.result) {
@@ -545,7 +546,7 @@ Future<void> _handleAuthUnavailable(
       ),
     _ => null,
   };
-  if (event != null) await AuthService.instance.expireSession(event);
+  if (event != null) await (authService ?? AuthService.instance).expireSession(event);
 }
 
 @visibleForTesting
@@ -737,6 +738,10 @@ Future<http.Response> sendUncaughtApiCall({
   return response;
 }
 
+/// A caller that owns bounded diagnostics can distinguish null responses
+/// without receiving an exception containing a URL or a response body.
+enum ApiNoResponse { authUnavailable, timeout, connection, unexpected }
+
 Future<http.Response?> makeApiCall({
   required String url,
   required Map<String, String> headers,
@@ -746,7 +751,9 @@ Future<http.Response?> makeApiCall({
   int? retries,
   bool retryServerErrors = true,
   bool signOutOn401 = true,
+  ApiExecutionSeams? execution,
   bool Function()? canSend,
+  void Function(ApiNoResponse)? onNoResponse,
 }) async {
   try {
     return await sendUncaughtApiCall(
@@ -758,16 +765,25 @@ Future<http.Response?> makeApiCall({
       retries: retries,
       retryServerErrors: retryServerErrors,
       signOutOn401: signOutOn401,
+      execution: execution,
       canSend: canSend,
     );
   } on AuthTokenUnavailableException catch (e) {
-    await _handleAuthUnavailable(e, expireTerminalSession: signOutOn401 && (canSend?.call() ?? true));
+    await _handleAuthUnavailable(e,
+        expireTerminalSession: signOutOn401 && (canSend?.call() ?? true), authService: execution?.auth);
+    onNoResponse?.call(ApiNoResponse.authUnavailable);
     Logger.debug('Authenticated HTTP request blocked before send: ${e.result.runtimeType}');
     return null;
   } catch (e, stackTrace) {
-    Logger.debug('HTTP request failed: $e, $stackTrace');
-    if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': method});
+    Logger.debug('HTTP request failed: ${e.runtimeType}, $stackTrace');
+    if (onNoResponse != null) {
+      onNoResponse(e is TimeoutException
+          ? ApiNoResponse.timeout
+          : isTransientNetworkError(e) || e is http.ClientException
+              ? ApiNoResponse.connection
+              : ApiNoResponse.unexpected);
+    } else if (!isTransientNetworkError(e)) {
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
     return null;
   }
@@ -822,7 +838,10 @@ Future<http.StreamedResponse> _sendMultipartWithProgress(
     ),
   );
 
-  final streamedRequest = http.StreamedRequest(request.method, request.url);
+  final abortTrigger = request is http.Abortable ? (request as http.Abortable).abortTrigger : null;
+  final streamedRequest = abortTrigger == null
+      ? http.StreamedRequest(request.method, request.url)
+      : http.AbortableStreamedRequest(request.method, request.url, abortTrigger: abortTrigger);
   streamedRequest.headers.addAll(request.headers);
   streamedRequest.contentLength = totalBytes;
 
@@ -854,6 +873,7 @@ Future<http.MultipartRequest> _buildMultipartRequest({
   required String method,
   Future<void>? abortTrigger,
   Map<String, File> namedFiles = const {},
+  Map<String, List<int>> wireBytes = const {},
 }) async {
   // Abortable when a trigger is supplied: an abandoned POST (setup deadline
   // expired) must not keep running server-side, or a user retry submits the
@@ -865,6 +885,11 @@ Future<http.MultipartRequest> _buildMultipartRequest({
   request.fields.addAll(fields);
 
   for (var file in files) {
+    final replacement = wireBytes[file.path];
+    if (replacement != null) {
+      request.files.add(http.MultipartFile.fromBytes(fileFieldName, replacement, filename: basename(file.path)));
+      continue;
+    }
     var stream = http.ByteStream(file.openRead());
     var length = await file.length();
     var multipartFile = http.MultipartFile(fileFieldName, stream, length, filename: basename(file.path));
@@ -898,11 +923,19 @@ Future<http.Response> makeMultipartApiCall({
   String fileFieldName = 'files',
   String method = 'POST',
   UploadProgressCallback? onUploadProgress,
+  Future<void>? abortTrigger,
   Map<String, File> namedFiles = const {},
+  Map<String, List<int>> wireBytes = const {},
+  void Function() Function(int bytes)? onAttemptBody,
 }) async {
-  Future<http.StreamedResponse> send(http.MultipartRequest request) {
+  Future<http.Response> send(http.MultipartRequest request) async {
     if (headersAtSend != null) request.headers.addAll(headersAtSend());
-    return _sendMultipartWithProgress(request, onUploadProgress);
+    final finish = onAttemptBody?.call(request.contentLength);
+    try {
+      return await _readMultipartBody(await _sendMultipartWithProgress(request, onUploadProgress));
+    } finally {
+      finish?.call();
+    }
   }
 
   try {
@@ -921,11 +954,12 @@ Future<http.Response> makeMultipartApiCall({
       fields: fields,
       fileFieldName: fileFieldName,
       method: method,
+      abortTrigger: abortTrigger,
       namedFiles: namedFiles,
+      wireBytes: wireBytes,
     );
 
-    var streamedResponse = await send(request);
-    var response = await _readMultipartBody(streamedResponse);
+    var response = await send(request);
 
     if (requireAuthCheck && response.statusCode == 401) {
       response = await refreshAndReplayAfter401(
@@ -941,10 +975,11 @@ Future<http.Response> makeMultipartApiCall({
             fields: fields,
             fileFieldName: fileFieldName,
             method: method,
+            abortTrigger: abortTrigger,
             namedFiles: namedFiles,
+            wireBytes: wireBytes,
           );
-          streamedResponse = await send(request);
-          return _readMultipartBody(streamedResponse);
+          return send(request);
         },
       );
     }
@@ -957,9 +992,9 @@ Future<http.Response> makeMultipartApiCall({
     Logger.debug('Authenticated multipart request blocked before send: ${e.result.runtimeType}');
     return http.Response('', 401, reasonPhrase: 'Authentication unavailable');
   } catch (e, stackTrace) {
-    Logger.debug('Multipart HTTP request failed: $e, $stackTrace');
+    Logger.debug('Multipart HTTP request failed: ${e.runtimeType}, $stackTrace');
     if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': method});
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
     rethrow;
   }
@@ -1031,9 +1066,9 @@ Future<http.Response> makeMultipartApiCallUnpooled({
     Logger.debug('Authenticated unpooled multipart request blocked before send: ${e.result.runtimeType}');
     return http.Response('', 401, reasonPhrase: 'Authentication unavailable');
   } catch (e, stackTrace) {
-    Logger.debug('Unpooled multipart HTTP request failed: $e, $stackTrace');
+    Logger.debug('Unpooled multipart HTTP request failed: ${e.runtimeType}, $stackTrace');
     if (!isTransientNetworkError(e)) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': method});
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
     rethrow;
   } finally {
@@ -1236,7 +1271,7 @@ Stream<String> makeStreamingApiCall({
     final failure = _classifyStreamError(e);
     Logger.error('Streaming request error: ${failure.kind} status=${failure.statusCode}');
     if (!isTransientNetworkError(e) && e is! ChatStreamException && e is! TimeoutException) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': method});
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
     throw failure;
   }
@@ -1335,7 +1370,7 @@ Stream<String> makeMultipartStreamingApiCall({
     final failure = _classifyStreamError(e);
     Logger.error('Multipart streaming request error: ${failure.kind} status=${failure.statusCode}');
     if (!isTransientNetworkError(e) && e is! ChatStreamException && e is! TimeoutException) {
-      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'url': url, 'method': 'POST'});
+      PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': 'POST'});
     }
     throw failure;
   }
@@ -1361,15 +1396,13 @@ dynamic extractContentFromResponse(
     }
     return data['choices'][0]['message']['content'];
   } else {
-    var errorBody = response?.body;
-    Logger.debug('Error fetching data: ${response?.statusCode} Body: $errorBody');
+    Logger.debug('Error fetching data: ${response?.statusCode}');
     PlatformManager.instance.crashReporter.reportCrash(
       Exception('Error fetching data: ${response?.statusCode}'),
       StackTrace.current,
       userAttributes: {
         'response_null': (response == null).toString(),
         'response_status_code': response?.statusCode.toString() ?? '',
-        'response_body': errorBody ?? '',
         'is_embedding': isEmbedding.toString(),
         'is_function_calling': isFunctionCalling.toString(),
       },

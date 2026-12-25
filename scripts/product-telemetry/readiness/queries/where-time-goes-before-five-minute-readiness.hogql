@@ -1,0 +1,13 @@
+SELECT
+    checkpoint AS `Checkpoint`,
+    scope_name AS `Path`,
+    maxIf(scope_size, window_name = 'today') AS `Today eligible`,
+    max(if(window_name = 'today', confirmed_count, NULL)) AS `On time today`,
+    maxIf(unknown_count, window_name = 'today') AS `Unknown today`,
+    round(max(if(window_name = 'today', 100.0 * confirmed_count / nullIf(scope_size, 0), NULL)), 1) AS `Today rate`,
+    round(max(if(window_name = 'last7d', 100.0 * confirmed_count / nullIf(scope_size, 0), NULL)), 1) AS `7 day rate`
+FROM conversation_readiness_checkpoints
+WHERE window_name IN ('today', 'last7d')
+GROUP BY stage_order, checkpoint, scope_name
+ORDER BY stage_order
+LIMIT 20

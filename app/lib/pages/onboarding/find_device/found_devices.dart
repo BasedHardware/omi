@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'package:collection/collection.dart';
@@ -13,6 +14,7 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/pages/onboarding/apple_watch_permission_page.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
+import 'package:omi/services/devices/bee_key_store.dart';
 import 'package:omi/services/devices/connectors/apple_watch_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/discovery/rayban_meta_discoverer.dart';
@@ -56,9 +58,17 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (mounted) {
-        context.read<DeviceProvider>().initiateConnection('FoundDevices');
+      if (!mounted) return;
+      // Android: no search before Nearby devices is allowed. A search started while Android's dialog
+      // is up raised the shared "Permissions Required" prompt behind it; the page asks first and
+      // starts the search itself once allowed.
+      final pairing = context.read<OnboardingProvider>();
+      if (defaultTargetPlatform == TargetPlatform.android &&
+          !pairing.hasBluetoothPermission &&
+          !await pairing.readBluetoothPermission()) {
+        return;
       }
+      if (mounted) context.read<DeviceProvider>().initiateConnection('FoundDevices');
     });
   }
 
@@ -237,7 +247,12 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
   }
 
   Future<void> _showFirmwareWarningIfNeeded(BtDevice device) async {
-    final warningMessage = device.getFirmwareWarningMessage();
+    // The Bee firmware gate reads this bracelet's cached "key imported" flag; make sure it is loaded.
+    if (device.type == DeviceType.bee) await BeeKeyStore.warmUp(device.id);
+    if (!mounted) return;
+    final warningMessage = device.type == DeviceType.bee && device.isBeeFirmwareUnsupported
+        ? context.l10n.beeFirmwareNeedsKey(device.name, device.firmwareRevision)
+        : device.getFirmwareWarningMessage();
     if (warningMessage.isEmpty) {
       return; // No warning needed for this device type
     }

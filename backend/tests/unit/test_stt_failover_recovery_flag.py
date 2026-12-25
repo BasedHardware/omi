@@ -802,6 +802,7 @@ async def test_run_pins_missing_mode_from_receiver_and_resets(monkeypatch, pinne
     monkeypatch.setenv(ENV, 'false' if pinned else 'true')
     runtime = object.__new__(ListenSessionRuntime)
     runtime.receiver = SimpleNamespace(recovery_enabled=pinned)
+    runtime.request = SimpleNamespace(uid='uid')  # run() unregisters the session on every exit.
     seen: list[bool | None] = []
 
     async def stub(self):

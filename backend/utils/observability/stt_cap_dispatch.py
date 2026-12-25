@@ -3,9 +3,67 @@
 from enum import StrEnum
 
 from prometheus_client import Counter, Gauge, Histogram
+from config.plan_catalog import allocation_limit
 from config.stt_cap_dispatch import execution_admission_configured as enabled
 from config.stt_cap_dispatch import recovery_cohort_state
 import logging
+
+from utils.observability.reasons import CloudAdmissionReason, ReasonFamily, reason_label
+
+CLOUD_ADMISSION_SHADOW = Counter(
+    'omi_cloud_admission_shadow_total',
+    'Shadow transcription allowance decisions before cloud admission enforcement',
+    ['reason'],
+)
+
+
+def record_cloud_admission_shadow(reason: str) -> None:
+    try:
+        CLOUD_ADMISSION_SHADOW.labels(
+            reason=reason_label(ReasonFamily.CLOUD_ADMISSION, reason, CloudAdmissionReason)
+        ).inc()
+    except Exception:
+        logger.warning('event=cloud_admission_shadow outcome=metric_unavailable')
+
+
+CLOUD_ADMISSION_REFUSALS = Counter(
+    'omi_cloud_admission_enrolled_refusals_total',
+    'Refusals of users enrolled in cloud admission, by reason and the answer they received',
+    ['reason', 'answer', 'scope'],
+)
+_REFUSAL_ANSWERS = frozenset({'kept_on_device', '429', 'listen_refused'})
+
+
+def record_cloud_admission_refusal(reason: str, answer: str, scope: str) -> None:
+    try:
+        CLOUD_ADMISSION_REFUSALS.labels(
+            reason=reason_label(ReasonFamily.CLOUD_ADMISSION, reason, CloudAdmissionReason),
+            answer=answer if answer in _REFUSAL_ANSWERS else 'unknown',
+            scope=scope if scope in ('named', 'percent') else 'unknown',
+        ).inc()
+    except Exception:
+        logger.warning('event=cloud_admission_refusal outcome=metric_unavailable')
+
+
+PHONE_FIRST_UPLOADS = Counter(
+    'omi_sync_phone_first_uploads_total',
+    'Sync uploads that reached the allowance decision, by plan and X-Omi-Phone-First header; retries count again',
+    ['plan', 'header'],
+)
+
+
+def record_phone_first_upload(allowance, phone_first: bool) -> None:
+    """Fleet phone-first adoption from the allowance already resolved; counts with the gate off, reads nothing.
+
+    Only Basic carries Basic's finite limit. No resolved limit (a lookup failure) is ``unknown``.
+    """
+    try:
+        limit = 0 if allowance is None else allowance.limit_seconds
+        plan = 'unknown' if limit == 0 else 'basic' if limit == allocation_limit('basic', 'transcription') else 'other'
+        PHONE_FIRST_UPLOADS.labels(plan=plan, header='present' if phone_first else 'absent').inc()
+    except Exception:
+        logger.warning('event=sync_phone_first_upload outcome=metric_unavailable')
+
 
 AUDIO_SECONDS = Counter(
     'omi_stt_cap_provider_audio_seconds',
@@ -97,7 +155,6 @@ def allowance_decision_reason(allowance) -> DispatchReason:
         if allowance.managed
         else {
             'plan_allowance_exhausted': DispatchReason.ALLOWANCE_EXHAUSTED,
-            'usage_budget_exhausted': DispatchReason.BUDGET_EXHAUSTED,
             'unlimited_v2_backfill_day_tx_hours_cap': DispatchReason.ALLOWANCE_EXHAUSTED,
             'allowance_unavailable': DispatchReason.ALLOWANCE_UNAVAILABLE,
             'usage_invalid': DispatchReason.ALLOWANCE_UNAVAILABLE,

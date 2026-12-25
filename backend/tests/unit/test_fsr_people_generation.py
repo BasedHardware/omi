@@ -7,10 +7,17 @@ import pytest
 from database import chat_edits, people, person_aliases, speaker_learning, users
 from database.people_generation import bump_people_generation
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from database import owner_data_registry
 
 PERSON = ('users', 'owner', 'people', 'p')
 GENERATION = ('users', 'owner', 'people_meta', 'generation')
 NOW = datetime(2026, 10, 26, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _no_declared_root_stores(monkeypatch):
+    # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
 
 
 @pytest.fixture
@@ -108,8 +115,10 @@ def test_account_purge_erases_generation_head_after_source_batches(monkeypatch):
     meta = owner.collection.return_value.document.return_value
     meta.delete.side_effect = lambda: events.append('head_delete')
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: MagicMock())
+    monkeypatch.setattr(user_data_deletion, 'read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
+    monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_args: None)
     monkeypatch.setattr(user_data_deletion, 'purge_finalization_jobs', lambda *args, **kwargs: None)
     # Test the erasure function independently of its unrelated staged-cache decorator.
     result = user_data_deletion.purge_user_subtree.__wrapped__(

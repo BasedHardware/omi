@@ -18,6 +18,8 @@ from fastapi.websockets import WebSocket, WebSocketDisconnect
 from firebase_admin.auth import InvalidIdTokenError
 
 from models.geolocation import Geolocation, geolocation_from_private_header
+from starlette.responses import Response
+from routers.listen.edge import admits_audio, trusted_peer
 from routers.listen.contracts import CustomSttMode, ListenRequest
 from routers.listen.live_words import run_live_words
 from routers.listen.runtime import run_listen_session
@@ -103,6 +105,7 @@ async def _stream_handler(
     speech_profile_redo: bool = False,
     screen_evidence_pass: bool = False,
     local_preview: bool = False,
+    listen_edge: bool = False,
 ) -> None:
     """Compatibility facade for the accepted-socket listen session."""
     await _run_listen_session_with_deletion_fence(
@@ -130,6 +133,7 @@ async def _stream_handler(
             speech_profile_redo=speech_profile_redo,
             screen_evidence_pass=screen_evidence_pass and conversation_role == 'meeting',
             local_preview=local_preview,
+            listen_edge=listen_edge,
         )
     )
 
@@ -157,6 +161,7 @@ async def _listen(
     speech_profile_redo: bool = False,
     screen_evidence_pass: bool = False,
     local_preview: bool = False,
+    listen_edge: bool = False,
 ) -> None:
     try:
         await websocket.accept()
@@ -186,6 +191,7 @@ async def _listen(
         speech_profile_redo=speech_profile_redo,
         screen_evidence_pass=screen_evidence_pass,
         local_preview=local_preview,
+        listen_edge=listen_edge,
     )
 
 
@@ -213,6 +219,13 @@ async def listen_handler(
     screen_evidence: str = 'disabled',
     local_preview: str = 'disabled',
 ) -> None:
+    listen_edge = 'x-omi-edge' in websocket.headers
+    if listen_edge and (not trusted_peer(websocket) or not admits_audio(codec, sample_rate, channels, custom_stt)):
+        if 'websocket.http.response' in websocket.scope.get('extensions', {}):
+            await websocket.send_denial_response(Response(status_code=403, headers={'X-Omi-Edge-Refused': 'lep1'}))
+        else:
+            await websocket.close(code=1008)
+        return
     geolocation = geolocation_from_private_header(websocket.headers.get('x-omi-conversation-geolocation'))
     await _listen(
         websocket,
@@ -241,6 +254,7 @@ async def listen_handler(
         # The client renders its own on-device live transcript preview, so it
         # tolerates a session with no cloud streaming STT (CLOUD_LIVE_STT_MODE).
         local_preview=local_preview == 'enabled',
+        listen_edge=listen_edge,
     )
 
 

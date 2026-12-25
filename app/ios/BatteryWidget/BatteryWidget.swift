@@ -41,8 +41,8 @@ struct BatteryTimelineProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<BatteryEntry>) -> Void) {
         let entry = current()
-        // 5-minute fallback refresh; the app pushes instant updates via
-        // WidgetCenter.shared.reloadAllTimelines on battery or mute state changes.
+        // 5-minute fallback refresh. The app reloads this widget's timeline only
+        // when the battery, charge, or mute value actually changes.
         let now = Date()
         let nextUpdate = Calendar.current.date(byAdding: .minute, value: 5, to: now) ?? now
         completion(Timeline(entries: [entry], policy: .after(nextUpdate)))

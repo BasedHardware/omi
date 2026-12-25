@@ -63,7 +63,7 @@ def return_sites(function):
             'minimum, decision.discard': 'minimum_length',
             'Structured(), False': 'recovery_undecoded',
             'Structured(), True': 'recovery_rule_discard',
-            "Structured(emoji=random.choice(['🧠', '🎉'])), True": 'relevance',
+            'Structured(emoji=relevance_discard_emoji()), True': 'relevance',
             'stored': 'funded_budget',
             'deferred': 'desktop_deferred',
             'cast(Conversation, conversation)': 'custom_stt_budget',

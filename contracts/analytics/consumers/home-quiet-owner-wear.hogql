@@ -1,0 +1,47 @@
+-- Rows with no_link_evidence = true (0 h days with no pendant link) count as reporting days, so on
+-- builds that send them accounts_without_a_daily_report means rows lost, not days unworn.
+WITH exposure AS (
+  SELECT
+    person_id AS participant,
+    min(timestamp) AS exposed_at,
+    argMin(toString(properties.$feature_flag_response), timestamp) AS arm
+  FROM events
+  WHERE event = '$experiment_exposure'
+    AND timestamp >= toDateTime('2026-12-13 00:00:00')
+    AND toString(properties.$feature_flag) = 'mobile-home-quiet-owner-row-v2'
+    AND toString(properties.$feature_flag_response) IN ('control', 'test')
+  GROUP BY participant
+  HAVING uniqExact(toString(properties.$feature_flag_response)) = 1
+    AND toDate(exposed_at) + 16 <= today()
+), device_days AS (
+  SELECT
+    person_id AS participant,
+    toDateOrNull(toString(properties.day)) AS device_day,
+    argMax(toFloat(properties.connected_hours), timestamp) AS hours
+  FROM events
+  WHERE event = 'Mobile Device Health Daily'
+    AND timestamp >= toDateTime('2026-12-13 00:00:00')
+    AND properties.connected_hours IS NOT NULL
+  GROUP BY participant, device_day
+), account_outcomes AS (
+  SELECT
+    e.participant AS participant,
+    e.arm AS arm,
+    coalesce(sumIf(d.hours, d.device_day > toDate(e.exposed_at) AND d.device_day <= toDate(e.exposed_at) + 14), 0) AS observed_hours,
+    coalesce(sumIf(d.hours, d.device_day > toDate(e.exposed_at) AND d.device_day <= toDate(e.exposed_at) + 7), 0) AS observed_hours_7d,
+    countIf(d.device_day > toDate(e.exposed_at) AND d.device_day <= toDate(e.exposed_at) + 14) AS reporting_days
+  FROM exposure e
+  LEFT JOIN device_days d ON d.participant = e.participant
+  GROUP BY e.participant, e.arm
+)
+SELECT
+  arm,
+  count() AS exposed_accounts,
+  avg(observed_hours) AS mean_observed_hours_per_exposed_account,
+  countIf(observed_hours_7d > 0) / count() AS share_with_connected_hours_in_7_days,
+  countIf(reporting_days > 0 AND observed_hours = 0) AS reporting_accounts_with_zero_hours,
+  countIf(reporting_days = 0) AS accounts_without_a_daily_report,
+  avg(reporting_days) AS mean_days_reported
+FROM account_outcomes
+GROUP BY arm
+ORDER BY arm

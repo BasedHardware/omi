@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Check the CV1 GATT permission and bonding configuration."""
+"""Check the CV1 GATT permissions, the bonding configuration and SAFE's open update channel.
+
+A merge or a one-line config change can undo any of these without failing a
+build or a host test: the firmware has no host harness for GATT or pairing.
+"""
 import re
 import sys
 from pathlib import Path
@@ -24,11 +28,13 @@ REQUIRED_CONF = {
     "CONFIG_BT_KEYS_OVERWRITE_OLDEST": "n",
     "CONFIG_BT_SMP_SC_PAIR_ONLY": "y",
     "CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW_ENCRYPT": "y",
+    # SAFE opens the SMP service's permissions in place: its attributes must be RAM.
+    "CONFIG_MCUMGR_TRANSPORT_BT_DYNAMIC_SVC_REGISTRATION": "y",
     "CONFIG_MCUMGR_GRP_ZBASIC": "n",
 }
 
 FORBIDDEN_CONF = {
-    "CONFIG_BT_SMP_ALLOW_UNAUTH_OVERWRITE": "bond replacement requires owner consent",
+    "CONFIG_BT_SMP_ALLOW_UNAUTH_OVERWRITE": "the owner releases the pendant before another phone pairs",
     "CONFIG_BT_SMP_SC_ONLY": "requires Level 4, which NoInputNoOutput hardware can never reach",
     "CONFIG_MCUMGR_TRANSPORT_BT_PERM_RW": "SMP requires encryption",
     "CONFIG_BT_DEVICE_NAME_GATT_WRITABLE": "device name changes require encryption",
@@ -44,6 +50,8 @@ PERM_RE = re.compile(r"\bBT_GATT_PERM_(?:READ|WRITE)\b")
 UUID_RE = re.compile(r"&(\w+)\.uuid")
 CONF_RE = re.compile(r"^(CONFIG_\w+)=(\S+)")
 NOT_SET_RE = re.compile(r"^# (CONFIG_\w+) is not set")
+
+
 def permission_violations(src: Path):
     found = []
     for path in sorted(src.rglob("*.c")):
@@ -94,12 +102,47 @@ def conf_violations(conf: Path, effective: bool = False):
     return found
 
 
+def function_body(text: str, signature: str) -> str:
+    start = text.find(signature)
+    return text[start : text.find("\n}\n", start)] if start >= 0 else ""
+
+
+def recovery_violations(src: Path):
+    """SAFE keeps an open update channel. Nothing else may open an attribute, and SAFE opens SMP alone."""
+    transport = src / "lib/core/transport.c"
+    text = transport.read_text(encoding="utf-8")
+    safe = function_body(text, "int transport_start_safe(void)\n{")
+    if not safe:
+        return [f"{transport}: transport_start_safe() is missing"]
+    found = []
+    for call in ("ble_pairing_start_safe();", "open_recovery_update_channel();"):
+        if text.count(call) != 1 or call not in safe:
+            found.append(f"{transport}: {call[:-1]} must be called exactly once, from transport_start_safe()")
+        elif safe.find(call) > safe.find("bt_le_adv_start("):
+            found.append(f"{transport}: {call[:-1]} must run before SAFE advertises")
+    opener = function_body(text, "static uint8_t recovery_open_smp_attr(")
+    for path in sorted(src.rglob("*.c")):
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if re.search(r"->perm\s*=[^=]", line) and line not in opener.splitlines():
+                found.append(f"{path}: only recovery_open_smp_attr() may change an attribute's permissions")
+    for needed in ("&smp_service_uuid.uuid) == 0", "if (scan->in_service) {"):
+        if needed not in opener:
+            found.append(f"{transport}: recovery_open_smp_attr() must open the SMP service only: missing {needed}")
+    if "0x8d53dc1d, 0x1db7, 0x4cd3, 0x868b, 0x8a527460aa84" not in text.lower():
+        found.append(f"{transport}: smp_service_uuid must be the MCUmgr SMP service")
+    return found
+
+
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[2] / FIRMWARE
     if len(sys.argv) == 3 and sys.argv[1] == "--effective-config":
         errors = conf_violations(Path(sys.argv[2]), effective=True)
     elif len(sys.argv) == 1:
-        errors = permission_violations(root / "src") + conf_violations(root / "omi.conf")
+        errors = (
+            permission_violations(root / "src")
+            + conf_violations(root / "omi.conf")
+            + recovery_violations(root / "src")
+        )
     else:
         sys.exit("expected no arguments or --effective-config CONFIG")
     for error in errors:

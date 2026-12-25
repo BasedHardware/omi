@@ -128,9 +128,9 @@ def take_census(env: str, since: datetime, until: Optional[datetime], now: datet
     from google.cloud.firestore_v1.base_query import FieldFilter
 
     from database.sync_ledger import is_valid_completed_sync_content_result, is_valid_held_sync_content_result
-    from scripts.legacy_dark.drain_census import ENVIRONMENTS
+    from scripts.legacy_dark.drain_census import firestore_target
 
-    project, database, _location = ENVIRONMENTS[env]
+    project, database = firestore_target(env)
     client = firestore.Client(project=project, database=database)
     end = min(until or now, now - timedelta(seconds=GRACE_SECONDS))
     if end < since:

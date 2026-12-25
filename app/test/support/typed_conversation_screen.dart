@@ -23,6 +23,7 @@ import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/services/wals/wal.dart' show Wal;
 import 'package:omi/services/capture/capture_external_actions.dart';
+import 'package:omi/services/capture/capture_seams.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -132,6 +133,7 @@ Future<Widget> buildTypedConversationScreen(
   );
   final capture = captureProvider ??
       CaptureProvider(
+        authBoundary: CaptureAuthBoundary(isSignedIn: () => false, refreshIdToken: () async => null),
         externalActions: const NoopCaptureExternalActions(),
         inProgressConversationLoader: () async {},
         localSegmentStore: LocalSegmentStore.disabled(),

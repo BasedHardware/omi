@@ -1,8 +1,9 @@
 name: Desktop Release Doctor
 
 on:
-  schedule:
-    - cron: '23 * * * *'
+  # TEMPORARY_BETA_SCHEDULE_PAUSE: re-enable the schedule when stale-candidate alarm #26838 resolves.
+  # Hourly monitoring is paused while that Beta candidate is recovered.
+  # Manual dispatch remains available for a freshness check.
   workflow_dispatch:
 
 permissions:

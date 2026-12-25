@@ -15,9 +15,11 @@ import time
 from datetime import timedelta
 from pathlib import Path
 from types import ModuleType
+from unittest.mock import Mock
 
 import google.api_core.retry  # noqa: F401 — land the real module in sys.modules before the firestore stub
 import pytest
+from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from testing.import_isolation import load_module_fresh, stub_modules
 
@@ -639,6 +641,17 @@ def test_cimd_grant_document_id_is_sanitized_but_preregistered_id_unchanged(_fak
 
 
 # --- Outage semantics --------------------------------------------------------
+
+
+def test_redis_read_timeout_bypasses_token_cache_without_retry(_fake_redis, monkeypatch):
+    grant, pair = _issue_token("timeout-user")
+    token = pair["access_token"]
+    get = Mock(side_effect=RedisTimeoutError("read timed out"))
+    monkeypatch.setattr(_fake_redis, "get", get)
+    identity = mcp_oauth.validate_access_token(token, mcp_oauth.MCP_RESOURCE_URL)
+    assert identity["grant_id"] == grant["id"]
+    get.assert_called_once_with(_at_key(token))
+    assert _at_key(token) not in _fake_redis.strings
 
 
 def test_redis_outage_validates_against_firestore_only(_fake_redis):

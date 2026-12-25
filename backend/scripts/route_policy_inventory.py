@@ -196,7 +196,7 @@ def _normalized_path_shape(path: str) -> str:
 
 
 def _timeout_class_for_path(path: str, paths_timeout: dict[str, Any]) -> str:
-    if path == '/v2/sync-jobs/run':
+    if path in {'/v2/sync-jobs/run', '/v2/batch-census/run'}:
         return 'sync_job'
     if path == '/v2/audio-merge-jobs/run':
         return 'audio_merge'

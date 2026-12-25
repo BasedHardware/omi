@@ -1,0 +1,8 @@
+# Scope this overlay to the projection jobs packet. The chart renderer is
+# filtered to jobs and monitoring before the operator receives manifests.
+autoscaling:
+  minReplicas: 6
+  maxReplicas: 12
+recordProjectionRebuild:
+  enabled: true
+  sweepEnabled: false

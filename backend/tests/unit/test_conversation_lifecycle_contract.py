@@ -7,6 +7,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
+from unittest.mock import Mock
 
 import anthropic
 import httpx
@@ -143,6 +144,17 @@ def test_ingest_sync_conversation_records_created_versus_merged(monkeypatch):
     )
     assert merged_result == ({'id': 'merged-row'}, False, [])
     assert recorded == [{'created': False, 'projected_size_bucket': None}]
+
+
+def test_ordinary_sync_creation_never_offers_a_go_pin(monkeypatch):
+    row = {'id': 'new', 'status': 'completed', 'source': 'omi', 'data_protection_level': 'standard'}
+    assign = Mock(return_value=(row, True, []))
+    monkeypatch.setattr(conversations_db, 'assign_sync_conversation', assign)
+
+    lifecycle_service.ingest_sync_conversation('uid', {'status': 'completed'})
+
+    assert 'can_pin_go_source' not in assign.call_args.kwargs
+    assert not hasattr(lifecycle_service, 'go_finalization')
 
 
 def test_lifecycle_service_allows_only_declared_transitions(lifecycle_store):

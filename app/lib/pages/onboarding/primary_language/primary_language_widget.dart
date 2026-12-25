@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -57,7 +56,6 @@ class _LanguageSelectorWidgetState extends State<LanguageSelectorWidget> {
   }
 
   void filterLanguages(String query) {
-    Logger.debug(query);
     setState(() {
       searchQuery = query.toLowerCase();
       if (query.isEmpty) {
@@ -69,7 +67,7 @@ class _LanguageSelectorWidgetState extends State<LanguageSelectorWidget> {
       }
 
       // Debug print to verify filtering
-      Logger.debug('Search query: $searchQuery, Found ${filteredLanguages.length} languages');
+      Logger.debug('Found ${filteredLanguages.length} languages');
       for (var lang in filteredLanguages) {
         Logger.debug('Filtered language: ${lang.key} (${lang.value})');
       }
@@ -209,18 +207,8 @@ class _PrimaryLanguageWidgetState extends State<PrimaryLanguageWidget> {
     FocusManager.instance.primaryFocus?.unfocus();
     final homeProvider = Provider.of<HomeProvider>(context, listen: false);
     final userProvider = Provider.of<UserProvider>(context, listen: false);
-    final success = await homeProvider.updateUserPrimaryLanguage(selectedLanguage!, userProvider: userProvider);
-    if (!mounted) return;
-    if (!success) {
-      OmiHaptics.error();
-      OmiFeedback.error(
-        context,
-        context.l10n.failedToSetLanguage,
-        actionLabel: context.l10n.tryAgain,
-        onAction: () => unawaited(_continue()),
-      );
-      return;
-    }
+    final saved = await homeProvider.saveOnboardingPrimaryLanguage(selectedLanguage!, userProvider: userProvider);
+    if (!mounted || !saved) return;
     OmiHaptics.selection();
     widget.goNext();
   }

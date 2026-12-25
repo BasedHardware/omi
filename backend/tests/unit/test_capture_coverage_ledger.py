@@ -198,7 +198,7 @@ def test_endpoint_is_authenticated_bounded_and_read_only(ledger, identity, monke
     uid, key = identity
     coverage.record(uid, key, rec('committed', 'live', (0, 10)))
     calls = []
-    monkeypatch.setattr(endpoint, '_limit', lambda subject: calls.append(subject))
+    monkeypatch.setattr(endpoint, 'limit_capture_query', lambda subject: calls.append(subject))
     app = FastAPI()
     app.include_router(endpoint.router)
     app.dependency_overrides[endpoint.auth.get_current_user_uid] = lambda: uid
@@ -217,7 +217,7 @@ def test_endpoint_rate_limit_uses_authenticated_subject(monkeypatch, identity):
     calls = []
     monkeypatch.setattr(redis_db, 'check_rate_limit', lambda *args: calls.append(args) or (False, 0, 5))
     with pytest.raises(Exception) as caught:
-        endpoint._limit(identity[0])
+        endpoint.limit_capture_query(identity[0])
     assert caught.value.status_code == 429
     assert calls == [(identity[0], 'capture_coverage:query', 60, 60)]
 

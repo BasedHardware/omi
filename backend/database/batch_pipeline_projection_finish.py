@@ -50,6 +50,21 @@ def projection_finish_entry_fields(state: str | None, now: float, *, async_proje
     }
 
 
+def stored_matches(stored: dict, patch: dict) -> bool:
+    """Whether ``transaction.update(ref, patch)`` would leave ``stored`` (read in the same transaction) unchanged.
+
+    DELETE_FIELD matches an absent field. Any other value must be present with the same type and value, so
+    an int/float or bool/int pair and every other sentinel count as a change and keep the write.
+    """
+    for field, value in patch.items():
+        if value is firestore.DELETE_FIELD:
+            if field in stored:
+                return False
+        elif field not in stored or type(stored[field]) is not type(value) or stored[field] != value:
+            return False
+    return True
+
+
 def count_hold_field_changes(field_diffs: dict[str, int], before: dict, fields: dict) -> None:
     """Add, per field, whether a staged hold update differs from its transaction preimage."""
     for field, value in fields.items():

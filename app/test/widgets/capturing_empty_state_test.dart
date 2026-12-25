@@ -32,6 +32,9 @@ import 'package:omi/utils/constants.dart';
 
 class _StubDeviceProvider extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   BtDevice? get connectedDevice => null;
 
   @override
@@ -323,9 +326,7 @@ void main() {
               transcriptionSecondsUsed: 300,
               transcriptionSecondsLimit: 300,
               wordsTranscribedUsed: 0,
-              wordsTranscribedLimit: 0,
               insightsGainedUsed: 0,
-              insightsGainedLimit: 0,
             ));
     addTearDown(usage.dispose);
     await usage.fetchSubscription();

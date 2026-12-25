@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "FC-maven-central-throttle-outsizes-gradle-retry-budget",
+  "family": "retry-classification",
+  "violated_contract": "A cold Android build in Mobile App Checks must resolve its Gradle plugin classpath even when Maven Central briefly throttles the shared runner egress; a transient HTTP 429 must stay retryable instead of becoming a terminal build failure. Mobile PR Checks run 47433285034 attempt 1 (job 145393685834) configured the Flutter tools included build and resolved org.jetbrains.kotlin artifacts from repo.maven.apache.org, which answered 429; Gradle's five attempts over 75 s were shorter than the throttle, Flutter's own retry waits only ~100 ms and failed the same way, and the job died before any test ran. Attempt 2 of the same commit passed once the throttle expired, so the failure was environmental, not a regression.",
+  "canonical_prevention": "Keep Gradle's per-repository exponential-backoff window longer than the old 75 s budget: six total attempts from a 10 s initial backoff (10/20/40/80/160 s, 310 s) in app/android/gradle.properties. Flutter retries the throttled command once, so a throttle of about ten minutes is ridden out. The settings must use the systemProp.* form because JVM system properties are what reach the Flutter tools included build, whose plugin classpath was the failing resolution. Because the properties are shared by every Android Gradle job, all of those jobs carry the emulator job's 35-minute ceiling: the measured 11-minute runner/Flutter setup plus an 11-12 minute cold Gradle build plus two retry windows is 33.3 minutes. A contract test derives its upper bound from the shortest Android Gradle job ceiling in mobile-app-checks.yml and fails when that full cold path plus two windows no longer fits, so the window cannot silently grow into a timeout.",
+  "canonical_prevention_artifact": [
+    "app/android/gradle.properties",
+    ".github/scripts/test_android_gradle_repository_retry.py",
+    ".github/workflows/mobile-app-checks.yml"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/android/gradle.properties",
+    ".github/scripts/test_android_gradle_repository_retry.py",
+    ".github/workflows/mobile-app-checks.yml"
+  ],
+  "status": "open"
+}

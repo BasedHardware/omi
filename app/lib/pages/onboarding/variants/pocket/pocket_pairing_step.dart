@@ -20,10 +20,13 @@ import 'package:omi/utils/platform/platform_manager.dart';
 /// device list, tap-to-connect path and help, plus "Not now". Not now leaves the step; back steps back
 /// to the wake screen, and from there leaves.
 class PocketPairingStep extends StatefulWidget {
-  const PocketPairingStep({super.key, required this.onDone});
+  const PocketPairingStep({super.key, required this.onDone, this.advanceOnReconnect = true});
 
   /// `true` when an Omi was connected, `false` when the reader left without one.
   final void Function(bool connected) onDone;
+
+  /// False keeps the step open while an Omi is connected; the reader leaves it with a button or Back.
+  final bool advanceOnReconnect;
 
   @override
   State<PocketPairingStep> createState() => _PocketPairingStepState();
@@ -58,7 +61,7 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
   /// [OnboardingProvider.handleTap], which calls goNext itself after its settle and persistence. A
   /// tap that finished after the reader left (Not now) advances here when they come back.
   void _maybeAdvanceOnReconnect() {
-    if (_done || _advanceScheduled) return;
+    if (_done || _advanceScheduled || !widget.advanceOnReconnect) return;
     final devices = context.read<DeviceProvider>();
     final onboarding = context.read<OnboardingProvider>();
     if (!devices.isConnected || devices.connectedDevice == null) return;

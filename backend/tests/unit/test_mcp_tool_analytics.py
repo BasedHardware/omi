@@ -46,6 +46,7 @@ def test_memory_retrieval_event_has_only_bounded_allowlisted_properties(monkeypa
                 "tool": "search_memories",
                 "operation": "memory_search",
                 "client": "chatgpt",
+                "agent": "unknown",
                 "transport": "hosted_oauth",
                 "outcome": "success",
                 "authorization_outcome": "allowed",
@@ -99,6 +100,7 @@ def test_conversation_retrieval_records_only_cardinality_at_tool_boundary(monkey
             "client_name": "unknown",
             "in_batch": False,
             "write_operation": "none",
+            "agent": "unknown",
         }
     ]
     assert 0 <= events[0]["duration_ms"] <= 60_000

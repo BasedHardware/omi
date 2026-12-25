@@ -11,6 +11,7 @@ from typing import Any, cast
 from google.cloud.firestore import transactional
 
 from database._client import get_firestore_client
+from database.desktop_update_cache import fence_beta_pointer
 from database.desktop_update_channels import (
     BETA_ADMISSION_COLLECTION,
     BETA_ADMISSION_DOCUMENT,
@@ -90,14 +91,24 @@ def _commit(
     pointer_snapshot = pointer_ref.get(transaction=transaction)
     audit_snapshot = audit_ref.get(transaction=transaction)
     target_snapshot = target_ref.get(transaction=transaction)
-    if getattr(audit_snapshot, "exists", False):
-        raise ValueError("request was already used")
-
     control = validate_beta_admission_control(
         control_snapshot.to_dict() if getattr(control_snapshot, "exists", False) else {}
     )
     raw_pointer = pointer_snapshot.to_dict() if getattr(pointer_snapshot, "exists", False) else {}
     current = cast(dict[str, Any], raw_pointer) if isinstance(raw_pointer, dict) else {}
+    if getattr(audit_snapshot, "exists", False):
+        audit = audit_snapshot.to_dict() or {}
+        if (
+            operation == "rollback"
+            and audit.get("operation") == "rollback"
+            and all(audit.get(key) == value for key, value in request.items())
+            and audit.get("resulting_generation") == current.get("generation") == request["expected_generation"] + 1
+            and current.get("release_id") == request["target_release_id"]
+        ):
+            target = _manifest(target_snapshot, "rollback target manifest does not exist")
+            if _digest(target) == audit.get("target_manifest_sha256"):
+                return {"pointer": current, "manifest": target, "audit": audit, "admission": control}
+        raise ValueError("request was already used")
     if current.get("release_id") != request["current_release_id"]:
         raise ValueError("current release mismatch")
     if parse_pointer_generation(current.get("generation", 0)) != request["expected_generation"]:
@@ -150,12 +161,14 @@ def _commit(
         "control_generation": control["control_generation"] + 1,
         "admission_updated_at": now,
     }
+    if operation == "rollback":
+        fence_beta_pointer(pointer["generation"])
     transaction.create(audit_ref, audit)
     if operation == "rollout" and not target_exists:
         transaction.create(target_ref, target)
     transaction.set(control_ref, paused)
     transaction.set(pointer_ref, pointer)
-    return {"pointer": pointer, "audit": audit, "admission": paused}
+    return {"pointer": pointer, "manifest": target, "audit": audit, "admission": paused}
 
 
 def _execute(

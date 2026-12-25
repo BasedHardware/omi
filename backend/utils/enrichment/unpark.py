@@ -9,6 +9,7 @@ import time
 from typing import Any
 import uuid
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
@@ -112,7 +113,7 @@ def prepare(
         raise ValueError('invalid outbox scope')
     ref = client.collection(outbox.COLLECTION).document(document_id)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(transaction):
         old = ref.get(transaction=transaction).to_dict() or {}
         uid, cid = old.get('uid'), old.get('conversation_id')
@@ -157,6 +158,8 @@ def prepare(
             owner=None,
             wake_check_after=0,
         )
+        pending.pop('expires_at', None)
+        stage_queue_rows(transaction, 'enrichment_outbox', 'released')
         transaction.set(ref, pending)
         return 'prepared', pending
 

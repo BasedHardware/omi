@@ -1,0 +1,63 @@
+//go:build omi_r7_replay_meter
+
+// This file is overlaid into docstore only when building the R7 Workerd test.
+package docstore
+
+import (
+	"context"
+	"math"
+	"runtime"
+	"strings"
+
+	"cloud.google.com/go/firestore"
+	"google.golang.org/api/option"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
+)
+
+// OpenR7ReplayMeter opens the emulator connection already validated by the
+// Workerd replay test and attaches the caller's read site to each test RPC.
+func OpenR7ReplayMeter(ctx context.Context, project, emulator string) (*Store, error) {
+	conn, err := grpc.NewClient("passthrough:///"+emulator,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(math.MaxInt32), grpc.MaxCallSendMsgSize(math.MaxInt32)),
+		grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn,
+			invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+			return invoke(r7ReplayRPCContext(ctx), method, req, reply, cc, opts...)
+		}),
+		grpc.WithStreamInterceptor(func(ctx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string,
+			stream grpc.Streamer, opts ...grpc.CallOption) (grpc.ClientStream, error) {
+			return stream(r7ReplayRPCContext(ctx), desc, cc, method, opts...)
+		}),
+	)
+	if err != nil {
+		return nil, err
+	}
+	client, err := firestore.NewClientWithDatabase(ctx, project, firestore.DefaultDatabaseID, option.WithGRPCConn(conn))
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return &Store{client: client}, nil
+}
+
+func r7ReplayRPCContext(ctx context.Context) context.Context {
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer owner")
+	var pc [64]uintptr
+	frames := runtime.CallersFrames(pc[:runtime.Callers(3, pc[:])])
+	const prefix = "github.com/BasedHardware/omi/backend-go/"
+	for {
+		frame, more := frames.Next()
+		if name, ok := strings.CutPrefix(frame.Function, prefix); ok && !strings.HasPrefix(name, "internal/platform/docstore.") {
+			start := strings.LastIndexByte(name, '/') + 1
+			if dot := strings.IndexByte(name[start:], '.'); dot >= 0 {
+				split := start + dot
+				return metadata.AppendToOutgoingContext(ctx, "x-omi-replay-read-site", name[:split]+"::"+name[split+1:])
+			}
+		}
+		if !more {
+			return ctx
+		}
+	}
+}

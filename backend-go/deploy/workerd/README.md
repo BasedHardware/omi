@@ -1,5 +1,94 @@
 # Workerd deployment
 
+## Session log privacy and staging retention
+
+The Python privacy writers send one best-effort HTTPS notice after commit.
+Set `GO_BATCH_WORKERD_URL` to the private workerd origin and
+`GO_BATCH_WORKERD_AUDIENCE` to the same audience as workerd's
+`GO_BATCH_COMPUTE_AUDIENCE`. Set `GO_BATCH_PRIVACY_SUBJECT` to the numeric
+Google service-account subject of the Python privacy writer. Keep the compute
+worker's subject separate because the privacy endpoint can queue deletions.
+`BATCH_GO_PRIVACY_PUSH_ENABLED=false` disables the notices. Workerd still
+refreshes owners with active or unpublished chunks every 10 minutes, using one
+hashed `batch_pipeline_privacy` document per owner. Keep the
+`go_owner_key` single-field index enabled. Run the workerd migration before
+turning on the session listener.
+
+Purge processing targets completion within one hour. In Managed Prometheus,
+alert when the oldest pending purge reaches 24 hours:
+
+```promql
+max(omi_session_privacy_oldest_pending_purge_age_seconds) >= 86400
+```
+
+A legal hold or an account deletion that can still be cancelled is a correct
+wait and does not raise this age. `omi_session_privacy_waiting_rows` counts it.
+Workerd reads the hold from Firestore `legal_holds` and does not erase if that
+read fails.
+
+In `GO_BATCH_SESSION_BUCKET`, set a GCS lifecycle **Delete** rule with
+**Age = 7 days** and
+`matchesPrefix = ["batch-pipeline/<GO_BATCH_SESSION_NAMESPACE>/session-staging/"]`.
+This prefix contains only session audio and results. Apply the rule to all
+object versions. Verify bucket soft delete and retention settings with the
+storage owner so they do not extend the staging deletion deadline. Check the
+effective lifecycle configuration before enabling intake. This rule is the hard
+stop for staged objects, including results written by a late external worker.
+
+For [#29267](https://github.com/BasedHardware/omi/issues/29267), apid upload
+startup and workerd preflight also accept a 14-day or 21-day Delete rule from December 22,
+2026 through January 26, 2027 UTC. It must cover only
+`batch-pipeline/batch_pipeline_prod/session-staging/` in
+`based-hardware-batch-pipeline-staging` with no other condition. This covers
+all staged generations under the prefix, including results. Deploy compatible
+binaries before replacing the rule. Verify the effective policy separately,
+including the absence of a shorter overlapping Delete. The rule does not
+change SQL deadlines, entitlements or explicit erasure.
+
+Restore seven days only through SCA-10711, no earlier than January 5 at 18:00 UTC.
+First verify lasting copies of Go audio and check for dependent inputs older than
+seven days. Seven days remains valid throughout. The exception ends January 27
+at 00:00 UTC, when apid upload startup and workerd preflight accept only seven days.
+It does not itself modify GCS.
+`expiredFence` in `sessionstore/cover.go` returns to the seven-day limit by itself at
+January 5, 14:00 UTC. If this window moves, move it too. Restoring seven days earlier
+deletes expired audio a paying owner could still get back, so deploy the earlier date in
+`expiredFence` first.
+`TestStagingIncidentWindow` covers both boundaries and early rollback.
+
+**Do not restore seven days until the Go audio backfill has finished.** Until
+Python saves a recording under `chunks/`, which has no delete rule, the staged
+copy is the only one. The backfill must also finish before the first kept copy
+is 14 days old. Finished means both of these:
+
+1. `max(omi_go_batch_session_audio_unsaved)` is near 0: it counts the sessions
+   that owe a save now.
+2. This query returns no row for `not saved` that has not been explained:
+
+```sql
+SELECT COALESCE(c.audio_state, 'not saved') AS state, count(*) AS pieces, count(DISTINCT s.session_id) AS recordings,
+       min(c.received_at) + interval '14 days' AS first_expiry
+FROM sessions s JOIN session_chunks c USING (uid, session_id)
+WHERE s.kind='external_upload' AND s.deleted_at IS NULL AND s.conversation_id IS NOT NULL
+  AND c.state='complete' AND c.result IS NOT NULL AND NOT COALESCE(c.metadata ? 'phone_retry_blocked', false)
+GROUP BY 1;
+```
+
+`conflict` (other audio has the piece's name), `no_retained_text` (its text
+is not in the conversation), `row_sync_off` (the conversation's row has cloud
+sync off) and `unlisted_card` (a merged v3 card, which would not list the audio)
+also have no saved copy. Keep the staged files of
+those pieces: exclude them from any earlier deletion by `audio_state`.
+
+Dry-run `backend/scripts/backfill_go_session_audio.py` first. With `--apply` it
+starts 25 sessions a minute and stops once 100 of them ended owed or in error.
+Start it only after every Python service that can hold the conversation purge
+lease (`backend`, `backend-sync`, `backend-listen`) serves the `session_audio`
+task kind and both `omi-go-session-audio-*` alerts are live.
+
+If the backfill cannot finish in time, extend the 14-day exception in code and
+in the bucket first. Startup refuses a 14-day rule after the exception ends.
+
 ## Development
 
 The chart follows the backend GKE Helm pattern with a digest-pinned image, pod probes
@@ -89,8 +178,8 @@ backend-go/deploy/workerd/release-identity.sh --digest "$WORKERD_DIGEST" --ref <
 ```
 
 The object is `{backend_go_tree, digest, helm_version, rendered_sha256}`. Pass exactly the `-f` files
-that the matching `helm upgrade --install` passes after `values-prod.yaml`. That means none for
-the baseline install below and any Release values file. Each install
+that the matching `helm upgrade --install` passes after `values-prod.yaml`. The baseline install
+uses no additional values. Each install
 then has its own identity. `--verify-image` refuses a digest whose `omi.workerd.backend-go-tree`
 label is not `backend_go_tree`. An image published before tree labels passes only when its revision
 label is the exact `--ref` commit. `--check-worktree` refuses unless this checkout's `backend-go/`
@@ -107,7 +196,19 @@ image label, or render the chart. Treat that as a refusal, never as a match.
 
 ### Migrate, install and verify
 
-Run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
+On an existing release, `workerd-install` checks the queue and sessionstore ledgers with
+the runtime login after claim admission. Only a pending additive plan starts the migrator
+Job. It rechecks checksums under both advisory locks and adds only nullable
+built-in columns without defaults. Index creation requires manual approval
+because a transactional index build blocks writes. A failed plan, Job or runtime preflight
+blocks the roll. Rolling back the image leaves committed additive schema in place.
+
+For bootstrap, privacy SQL (no ledger), or unsupported statements, use the separately
+approved `migrate-only:<rendered_sha256>` dispatch. Add the exact filename to
+`manualOnly` in `cmd/workerd/install_schema.go` for a reviewed exception to the Go lint.
+That entry always blocks automatic application while pending.
+
+For manual rendering, run from the repository root with `PROD_GKE_CONTEXT` set to the verified prod context.
 Render and run only the migration Job before installing or updating the Deployment.
 
 ```sh
@@ -151,6 +252,47 @@ producers and consumers, and a bounded drain plus fenced handback. To revert tha
 close Go admission, drain or reconcile in-flight work and paid effects, then atomically
 return outstanding conversations to Python under the same fence. Python resumes those
 conversations only after handback. Keep the remainder of traffic on Python throughout.
+
+### Protected queue-erase listener
+
+Keep finalization admission at zero during setup. Release provisions the reserved internal
+IPv4 address and private DNS reachable from the Cloud Run VPC. The DNS name must match a
+certificate trusted by the executor. Mount its `tls.crt` and `tls.key` from a TLS Secret in
+`prod-omi-backend`. Set the protected GitHub Environment variables
+`WORKERD_ERASE_INTERNAL_IP`, `WORKERD_ERASE_TLS_SECRET`, `WORKERD_ERASE_AUDIENCE`,
+and `WORKERD_ERASE_CALLER_SUBJECT` (the executor service account's numeric subject). Enable
+the listener for `workerd-install` with `WORKERD_ERASE_ENABLED=true`. Include this exact
+mapping as the additional release values when computing the identity:
+
+```yaml
+erase:
+  enabled: true
+  loadBalancerIP: "<reserved internal IPv4>"
+  tlsSecret: "<TLS Secret name>"
+  audience: "<approved OIDC audience>"
+  callerSubject: "<executor service-account numeric subject>"
+```
+
+The Service exposes TLS on port 443 through the internal load balancer. Verification must
+read both `FIRESTORE_DATABASE_ID` and `ERASE_FIRESTORE_DATABASE` as `omi-uc1`. Confirm the
+private HTTPS route and the authenticated synthetic erase before applying the separate Python
+activation. The production overlay prepares recovery DSN secret version 2 with the erase flag
+off. For activation, bind the reviewed endpoint `/internal/v1/tenant-erase`, audience,
+recovery schema and queue fingerprint on the Python executor. Then set the environment-level
+`go_queue_erase_required: true`, regenerate the runtime manifest, deploy and verify every
+deletion runtime as described in [the account-deletion runbook](../../docs/account-deletion-erase.md).
+
+For rollback after arming, close and drain Go admission and finish armed deletions before
+deploying `go_queue_erase_required: false`. Verify the flag on all deletion runtimes and drain
+in-flight work from their older revisions. Release can then clear `WORKERD_ERASE_ENABLED`
+and set `WORKERD_ERASE_ROLLBACK_DISARMED=true` for the protected rollback to the recorded
+pre-listener Helm revision. While the listener is enabled, install and rollback must
+preserve its IP, TLS Secret, audience and caller subject. To change any of them, use
+the same executor disarm and listener-off rollback, then install and verify the new
+listener before arming the executor again. Clear the rollback variable after the
+rollback. If no prior
+revision exists, Release uses the reviewed first-install removal procedure after the same
+disarm checks.
 
 ## Chart render tests
 

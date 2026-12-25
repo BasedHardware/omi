@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "name": "c-b08-expired-hold-and-rollover",
+  "tier": "C",
+  "rules": [
+    "B08"
+  ],
+  "clock": {
+    "epoch": "2026-01-02T12:00:00Z",
+    "mode": "virtual"
+  },
+  "policy": {
+    "batch_unit_policy": {
+      "schema_version": 1,
+      "batch_enabled": true,
+      "batch_percent": 100.0,
+      "live_admission_enabled": true,
+      "live_record_enabled": true
+    },
+    "flags": {
+      "max_unit_seconds": 35,
+      "BATCH_SHARD_SPREAD_ENABLED": false,
+      "lease_seconds": 120
+    }
+  },
+  "owners": [
+    {
+      "ref": "o1",
+      "id": "replay-c-b08-expired-hold-and-rollover-o1",
+      "privacy_generation": 1,
+      "funding": {
+        "generation": 3,
+        "exhausted": true,
+        "own_key": false
+      }
+    }
+  ],
+  "audio": [
+    {
+      "ref": "a-u1",
+      "generator": "public_libri",
+      "seconds": 35,
+      "seed": 0,
+      "sha256": "d556fb4755433205499fe48c4dc03e69703aad7cb9b8385d2e41be7e536b3701"
+    },
+    {
+      "ref": "a-u2",
+      "generator": "public_libri",
+      "seconds": 35,
+      "seed": 1,
+      "sha256": "f2b4c685fa4145d875384fd29198c869eb14619a4a002b2b71b009e0c5ef9b09"
+    }
+  ],
+  "uploads": [
+    {
+      "ref": "u1",
+      "owner": "o1",
+      "audio": [
+        "a-u1"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+0s",
+      "conversation": "replay-c-b08-expired-hold-and-rollover-c-u1",
+      "device": "d1",
+      "language": "ja"
+    },
+    {
+      "ref": "u2",
+      "owner": "o1",
+      "audio": [
+        "a-u2"
+      ],
+      "mode": "sync_v2",
+      "capture_at": "+5184000s",
+      "conversation": "replay-c-b08-expired-hold-and-rollover-c-u2",
+      "device": "d1",
+      "language": "en"
+    }
+  ],
+  "recognizer": {
+    "timeline": "public-libri-v1",
+    "faults": {}
+  },
+  "script": [
+    {
+      "do": "upload",
+      "upload": "u1"
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "advance",
+      "at": "+5184000s"
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "upload",
+      "upload": "u2"
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "entitlement",
+      "owner": "o1",
+      "generation": 4,
+      "exhausted": false
+    },
+    {
+      "do": "drain"
+    },
+    {
+      "do": "checkpoint"
+    }
+  ]
+}

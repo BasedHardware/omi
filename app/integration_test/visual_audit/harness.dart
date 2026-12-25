@@ -25,6 +25,7 @@ import 'package:omi/l10n/app_localizations.dart';
 
 import '../journeys/support/fixture_backend.dart';
 import '../journeys/support/hermetic_boot.dart';
+import 'image_precache.dart';
 
 /// The scenarios for one family of app revisions, with the theme and default providers they pump
 /// into. `registry.dart` is the suite for current main; `compat/<name>/registry.dart` holds the
@@ -322,6 +323,7 @@ class AuditRun {
     final name = step == null ? scenario.id : '${scenario.id}-$step';
     expect(_shots.any((s) => s['file'] == '$name.png'), isFalse, reason: 'duplicate capture name $name');
     if (_write) {
+      await precacheRenderImages(tester);
       final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(_surface));
       await tester.runAsync(() async {
         final image = await boundary.toImage(pixelRatio: 2);

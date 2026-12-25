@@ -1,0 +1,20 @@
+SELECT * FROM (SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS period,
+    round(admitted_seconds / 60.0, 4) AS admitted_minutes,
+    round(recognized_seconds / 60.0, 4) AS recognized_minutes,
+    round(ordered_seconds / 60.0, 4) AS ordered_minutes,
+    round(written_seconds / 60.0, 4) AS written_minutes,
+    round(record_tail_seconds / 60.0, 4) AS record_tail_minutes
+FROM conversation_batch_stage_medians_by_audio
+WHERE @@timeline_grain@@ = 'day' AND audio_kind = (
+    SELECT multiIf(count() = 0, '', count() = 1, lower(replaceOne(any(label), ' audio', '')), 'all')
+    FROM (SELECT arrayJoin(['All audio', 'Fresh audio', 'Old audio']) AS label)
+    WHERE {filters(null AS timestamp, label AS 'age_bucket')}
+)
+AND {filters(toDateTime(start_epoch) AS timestamp, null AS 'age_bucket')}
+UNION ALL
+SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS period, round(v1/60.0,4) AS admitted_minutes, round(v2/60.0,4) AS recognized_minutes, round(v3/60.0,4) AS ordered_minutes, round(v4/60.0,4) AS written_minutes, round(v5/60.0,4) AS record_tail_minutes FROM conversation_readiness_calendar
+WHERE grain = @@timeline_grain@@ AND metric = 'interval_p50' AND audio_kind = (
+    SELECT multiIf(count() = 0, '', count() = 1, lower(replaceOne(any(label), ' audio', '')), 'all')
+    FROM (SELECT arrayJoin(['All audio', 'Fresh audio', 'Old audio']) AS label)
+    WHERE {filters(null AS timestamp, label AS 'age_bucket')}
+) AND {filters(toDateTime(start_epoch) AS timestamp, null AS 'age_bucket')}) ORDER BY period LIMIT 1000

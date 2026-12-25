@@ -1,0 +1,142 @@
+{
+  "_comment": "Wave 3 reads (SCA-9201): the lanes merged into lane/apid-wave3-reads and the exact routes each must make mountable read-only in apid. Shares are of backend requests, 24 h to 2026-12-15T03:51Z. Lane briefs: KB projects/backend-target-architecture/flip-readiness-2026-12-15/apid.md section 4.",
+  "lanes": [
+    {
+      "lane": "apid-w3-desktop-prompts",
+      "unit": "desktop-prompts",
+      "share": 0.0069,
+      "routes": [
+        [
+          "GET",
+          "/v2/desktop/prompts"
+        ]
+      ]
+    },
+    {
+      "lane": "apid-w3-mcp-metadata",
+      "unit": "mcp-metadata",
+      "share": 0.0051,
+      "routes": [
+        [
+          "GET",
+          "/.well-known/oauth-authorization-server"
+        ],
+        [
+          "GET",
+          "/.well-known/oauth-protected-resource"
+        ],
+        [
+          "GET",
+          "/.well-known/oauth-protected-resource/v1/mcp"
+        ],
+        [
+          "GET",
+          "/.well-known/oauth-protected-resource/v1/mcp/sse"
+        ],
+        [
+          "HEAD",
+          "/.well-known/oauth-authorization-server"
+        ],
+        [
+          "HEAD",
+          "/.well-known/oauth-protected-resource"
+        ],
+        [
+          "HEAD",
+          "/.well-known/oauth-protected-resource/v1/mcp"
+        ],
+        [
+          "HEAD",
+          "/.well-known/oauth-protected-resource/v1/mcp/sse"
+        ]
+      ]
+    },
+    {
+      "lane": "apid-w3-account-reads",
+      "unit": "account-reads",
+      "share": 0.0043,
+      "routes": [
+        [
+          "GET",
+          "/v1/account/cutover/control"
+        ],
+        [
+          "GET",
+          "/v1/users/deletion-status"
+        ]
+      ]
+    },
+    {
+      "lane": "apid-w3-small-units",
+      "unit": "speech-stt-availability, task-integrations-reads",
+      "share": 0.001,
+      "routes": [
+        [
+          "GET",
+          "/v3/speech-profile/stt-availability"
+        ],
+        [
+          "GET",
+          "/v1/task-integrations"
+        ],
+        [
+          "GET",
+          "/v1/task-integrations/default"
+        ]
+      ]
+    }
+  ],
+  "moved_to_write_wave": [
+    {
+      "lane": "apid-w3-developer",
+      "share": 0.0204,
+      "why": "API-key auth writes last_used_at on a Redis miss (backend/database/dev_api_key.py:313-321); write wave SCA-9189"
+    },
+    {
+      "lane": "apid-w3-review-reads",
+      "share": 0.0028,
+      "why": "review item GETs write review_answers state offered; pending-work writes resolved_at; entities GET can enqueue speaker_learning"
+    },
+    {
+      "lane": "apid-w3-small-units",
+      "routes": [
+        [
+          "GET",
+          "/v2/messages"
+        ]
+      ],
+      "share": 0.0012,
+      "why": "signs thumbnail URLs through IAM signBlob and writes a 6-day Redis cache; write-wave candidate"
+    }
+  ],
+  "left_on_python": [
+    {
+      "routes": [
+        [
+          "GET",
+          "/v3/speech-profile"
+        ]
+      ],
+      "share": 0.001,
+      "why": "checks a Cloud Storage object; apid has no storage permission"
+    },
+    {
+      "routes": [
+        [
+          "GET",
+          "/v1/dream/runs"
+        ]
+      ],
+      "why": "no Go adapter; lead dropped it from wave 3"
+    },
+    {
+      "routes": [
+        [
+          "GET",
+          "/v1/users/me/usage-quota"
+        ]
+      ],
+      "why": "waits on #28649's tenant scan; Go must not bill more reads than Python"
+    }
+  ]
+}

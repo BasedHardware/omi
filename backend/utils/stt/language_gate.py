@@ -2,15 +2,13 @@
 
 Shadow: runs beside the vendor probe and records agreement. On the prerecorded surface a
 confident shadow verdict also stands in for the vendor probe
-(STT_PRERECORDED_LANGUAGE_GATE_CONFIDENT_SKIP); otherwise routing is unchanged.
-Enforced (cohort under STT_PRERECORDED_LANGUAGE_GATE_PERCENT): replaces the vendor
-probe on the prerecorded or batch intake surface. The gate never sees recognizer
-text. Any gate failure returns None and the caller keeps the vendor path, so an
-unavailable gate can only cost money.
+(STT_PRERECORDED_LANGUAGE_GATE_CONFIDENT_SKIP); otherwise routing is unchanged. The
+verdict also backs the vendor-outage fallback and post-admission continuity checks.
+The gate never sees recognizer text. Any gate failure returns None and the caller
+keeps the vendor path, so an unavailable gate can only cost money.
 """
 
 from dataclasses import dataclass
-import hashlib
 import logging
 import math
 import os
@@ -19,7 +17,7 @@ import httpx
 from prometheus_client import Counter
 
 from config.live_stt_gpu_fleet import gpu_fleet_off
-from config.prerecorded_language import language_class, language_gate_percent, self_lid_confidence_floor
+from config.prerecorded_language import language_class, self_lid_confidence_floor
 from utils.stt.prerecorded_deadline import probe_timeout
 
 logger = logging.getLogger(__name__)
@@ -32,11 +30,6 @@ SHADOW = Counter(
     'omi_stt_language_gate_shadow_total',
     'Self gate vs vendor probe on the same audio (routing unchanged)',
     ['surface', 'self_route', 'vendor_route', 'self_bucket', 'vendor_bucket', 'vendor_conf', 'dur_bucket'],
-)
-ENFORCED = Counter(
-    'omi_stt_language_gate_enforced_total',
-    'Prerecorded and batch routes decided by the self gate; vendor_fallback = gate unavailable, vendor probe used',
-    ['surface', 'route', 'bucket'],
 )
 CONFIDENT_SKIPS = Counter(
     'omi_stt_language_gate_confident_skip_total',
@@ -138,18 +131,6 @@ def self_detect(probe: bytes, *, surface: str) -> SelfVerdict | None:
             pass
 
 
-def enforced_for(cohort_key: str | bytes | None, probe: bytes) -> bool:
-    """Stable cohort: the caller's key (uid) when supplied, else the audio itself."""
-    percent = language_gate_percent()
-    if percent <= 0:
-        return False
-    if percent >= 100:
-        return True
-    key = cohort_key if cohort_key is not None else probe
-    digest = hashlib.sha256(key.encode() if isinstance(key, str) else key).digest()
-    return int.from_bytes(digest[:8], 'big') % 100 < percent
-
-
 def record_shadow(surface: str, verdict: SelfVerdict | None, vendor) -> None:
     """`vendor` is the batch_language.LanguageDecision the route actually used."""
     try:
@@ -190,16 +171,5 @@ def record_shadow(surface: str, verdict: SelfVerdict | None, vendor) -> None:
 def record_confident_skip(surface: str, route: str) -> None:
     try:
         CONFIDENT_SKIPS.labels(surface, route).inc()
-    except Exception:
-        pass
-
-
-def record_enforced(surface: str, verdict: SelfVerdict | None) -> None:
-    try:
-        if verdict is None:
-            ENFORCED.labels(surface, 'vendor_fallback', 'und').inc()
-        else:
-            route = 'parakeet' if verdict.parakeet else 'multilingual'
-            ENFORCED.labels(surface, route, language_bucket(verdict.language)).inc()
     except Exception:
         pass

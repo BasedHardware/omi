@@ -40,6 +40,7 @@ class DailySummaryDayStatsPayload(BaseModel):
     watching_minutes_basis: Optional[str] = None
     watching_coverage: Optional[str] = None
     reported_device_watching_minutes: Optional[int] = None
+    watching_by_hour: list[dict] = Field(default_factory=list)
 
 
 class DailySummaryPayload(BaseModel):

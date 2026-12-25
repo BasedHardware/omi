@@ -49,7 +49,7 @@ def protocol_value(value):
 
 
 @pytest.fixture
-def query_protocol(monkeypatch):
+def query_protocol():
     """Real SDK + loopback gRPC, isolated from all actual customer databases."""
     documents, requests = {}, []
 
@@ -105,9 +105,11 @@ def query_protocol(monkeypatch):
     )
     port = server.add_insecure_port('127.0.0.1:0')
     assert port
-    monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', f'127.0.0.1:{port}')
     server.start()
     client = firestore.Client(project='demo-processing-backlog-review', credentials=AnonymousCredentials())
+    # Not FIRESTORE_EMULATOR_HOST: a background refresh could build the shared client from it, and that
+    # client would outlive this server and stall later tests in the process for 300 s per read.
+    client._emulator_host = f'127.0.0.1:{port}'
     try:
         yield client, documents, requests
     finally:
@@ -298,6 +300,65 @@ async def test_worker_merges_multiple_equal_timestamp_pages_without_drops_or_dou
     assert isinstance(harness.job['cursor_audio']['at'], datetime if audio_timestamp else float)
     assert isinstance(harness.job['cursor_text']['at'], float)
     assert harness.scheduled == []  # Repeated durable sweeps drive the pages.
+
+
+async def test_worker_observes_the_oldest_held_audio_it_examined(monkeypatch, job_harness):
+    """The scheduler's paid-only age comes from the rows the worker already read."""
+
+    def page(uid, kind, cursor):
+        if kind == 'audio':
+            return [
+                ('audio', snapshot('newest', listed_at=900, state='held', seconds=10)),
+                ('audio', snapshot('oldest', listed_at=100, state='held', seconds=10)),
+            ]
+        return [('text', snapshot('text', started_at=1, state='processing', units=1))]
+
+    monkeypatch.setattr(worker, '_page', page)
+    seen = []
+    await worker.run('synthetic', observe=seen.append)
+    # Text rows carry a started_at, not a hold clock, so they never set the paid age.
+    assert seen == [100.0]
+
+
+@pytest.mark.parametrize('naive', [False, True])
+async def test_paid_age_reads_firestore_timestamp_holds_without_deferring_the_turn(monkeypatch, job_harness, naive):
+    """Legacy manifests store listed_at as a timestamp; Firestore sorts those ahead of numbers."""
+    legacy = datetime(2026, 11, 1, tzinfo=None if naive else timezone.utc)
+
+    def page(uid, kind, cursor):
+        if kind == 'audio':
+            return [
+                ('audio', snapshot('legacy', listed_at=legacy, state='held', seconds=10)),
+                (
+                    'audio',
+                    snapshot(
+                        'numeric',
+                        listed_at=legacy.replace(tzinfo=timezone.utc).timestamp() + 60,
+                        state='held',
+                        seconds=10,
+                    ),
+                ),
+            ]
+        return []
+
+    monkeypatch.setattr(worker, '_page', page)
+    seen = []
+    await worker.run('synthetic', observe=seen.append)
+    assert seen == [legacy.replace(tzinfo=timezone.utc).timestamp()]
+
+
+async def test_a_failing_paid_age_observer_never_costs_the_owner_their_turn(monkeypatch, job_harness):
+    def page(uid, kind, cursor):
+        if kind == 'audio':
+            return [('audio', snapshot('held', listed_at=100, state='held', seconds=10))]
+        return []
+
+    def observe(_age):
+        raise RuntimeError('synthetic gauge failure')
+
+    monkeypatch.setattr(worker, '_page', page)
+    await worker.run('synthetic', observe=observe)
+    assert [item['id'] for item in job_harness.processed] == ['held']
 
 
 async def test_flags_off_worker_does_not_read_or_schedule(monkeypatch):

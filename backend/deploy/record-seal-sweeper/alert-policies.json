@@ -74,7 +74,7 @@
     },
     "documentation": {
       "mimeType": "text/markdown",
-      "content": "Unsealed record_pending sample is nonempty for two hours, an observed unsealed finish is over four hours old, or no successful hourly sweep for two hours. Sample counts/ages are lower bounds at the configured discovery cap. Inspect aggregate dispositions and CronJob status; never clear upload_failed or attest producers stopped. Lead owns worker-image/chart deploy and kill switch. See backend/deploy/record-seal-sweeper/README.md."
+      "content": "The actionable unsealed record_pending sample (parked upload_failed/no_tokens/privacy_refused rows excluded) is nonempty for two hours, an actionable unsealed finish is over four hours old, or no successful hourly sweep for two hours. Sample counts/ages are lower bounds at the configured discovery cap. Inspect aggregate dispositions and CronJob status; never clear upload_failed or attest producers stopped. Lead owns worker-image/chart deploy and kill switch. See backend/deploy/record-seal-sweeper/README.md."
     }
   },
   {

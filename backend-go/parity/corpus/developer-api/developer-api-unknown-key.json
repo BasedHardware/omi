@@ -1,0 +1,54 @@
+{
+  "expect_go": null,
+  "given": {
+    "clock": "2026-01-02T03:04:05Z",
+    "firestore": {},
+    "id_seed": 34,
+    "providers": [],
+    "redis": {}
+  },
+  "id": "developer-api-unknown-key",
+  "normalize": [],
+  "python": {
+    "commit": "428ff7a588aaa7ec03f9255dfdb43cd52c6ed636",
+    "recorder": "port-goldens/1"
+  },
+  "rules": [
+    "developer-api.key-introspection",
+    "developer-api.lookup-cache",
+    "developer-api.lookup-miss",
+    "developer-api.scopes"
+  ],
+  "schema": "parity-case/v1",
+  "then": {
+    "body": {
+      "detail": "Unknown or revoked Developer API key. Check the full secret or create a new key."
+    },
+    "cost": {
+      "firestore_deletes": 0,
+      "firestore_reads": 1,
+      "firestore_writes": 0,
+      "llm_calls": {},
+      "llm_prompt_bytes": 0
+    },
+    "effects": [],
+    "firestore_after": {},
+    "headers": {
+      "content-type": "application/json"
+    },
+    "status": 401
+  },
+  "unit": "developer-api",
+  "when": {
+    "headers": [
+      [
+        "Authorization",
+        "Bearer omi_dev_0123456789abcdef0123456789abcdef"
+      ]
+    ],
+    "json": null,
+    "method": "GET",
+    "path": "/v1/dev/key",
+    "query": []
+  }
+}

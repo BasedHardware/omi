@@ -8,7 +8,7 @@ from google.api_core.exceptions import PermissionDenied
 import pytest
 
 from tests.unit.test_sync_reprocess_coalesce import state, pipeline, sweep_query  # noqa: F401
-from utils.sync import reprocess
+from utils.sync import bridge_pending, reprocess
 
 
 @pytest.fixture
@@ -35,17 +35,18 @@ def test_real_deleted_callback_is_terminal_after_percent_rollback(admitted, pipe
 def test_open_live_callback_durably_defers_before_ack_and_then_completes(admitted, pipeline, monkeypatch):
     rows, tasks = admitted
     key = reprocess.key('u', 'c')
+    monkeypatch.setattr(bridge_pending, 'current_time', lambda: 120)
     process = callback(pipeline, monkeypatch, {'sync_live_target': True, 'status': 'in_progress'})
     token = tasks[0]['task_token']
     assert reprocess.run(key, token, process, now=120) == 'deferred'
     assert rows[key]['deferred_reason'] == 'open_live_target'
     assert rows[key]['summary_deadline_at'] == 120 and rows[key]['first_pending_at'] == 0
-    assert rows[key]['due_at'] == 240 and rows[key]['lease_until'] == 0
+    assert rows[key]['due_at'] == 720 and rows[key]['lease_until'] == 0
     assert not rows[key].get('summary_seen') and not rows[key].get('dormant')
     assert tasks[-1] == rows[key] and tasks[-1]['task_token'] != token
     assert reprocess.run(key, token, Mock(), now=121) == 'stale'
     output = SimpleNamespace(structured={'overview': 'Synthetic committed summary'})
-    assert reprocess.run(key, tasks[-1]['task_token'], lambda *_: output, now=240) == 'processed'
+    assert reprocess.run(key, tasks[-1]['task_token'], lambda *_: output, now=720) == 'processed'
     assert rows[key]['summary_seen']
 
 
@@ -153,7 +154,7 @@ def _defer_with(pipeline, **deferral):
     return process
 
 
-def test_unresolved_redirect_polls_hourly_only_after_the_grace(admitted, pipeline, monkeypatch):
+def test_unresolved_redirect_keeps_its_cadence_fresh_and_polls_hourly_at_the_grace(admitted, pipeline, monkeypatch):
     rows, tasks = admitted
     key, process = reprocess.key('u', 'c'), _stuck_redirect(pipeline, monkeypatch)
     assert reprocess.run(key, tasks[-1]['task_token'], process, now=120) == 'deferred'
@@ -189,39 +190,14 @@ def test_completed_callback_ends_the_deferral_episode(admitted, pipeline, monkey
     assert not rows[key].get('dormant') and 'deferred_since' not in rows[key]
 
 
-def test_stuck_redirect_deliveries_per_day_drop_from_719_to_198(admitted, pipeline, monkeypatch):
-    rows, tasks = admitted
-    key, process = reprocess.key('u', 'c'), _stuck_redirect(pipeline, monkeypatch)
-    initial = deepcopy(rows[key]), list(tasks)
-
-    def deliveries_over_a_day():
-        now, times = 120, []
-        while now < 86400:
-            assert reprocess.run(key, tasks[-1]['task_token'], process, now=now) == 'deferred'
-            times.append(now)
-            now = rows[key]['due_at']
-        return times
-
-    grace = reprocess.STUCK_DEFER_GRACE_SECONDS
-    monkeypatch.setattr(reprocess, 'STUCK_DEFER_GRACE_SECONDS', float('inf'))  # the pre-change cadence
-    before = deliveries_over_a_day()
-    rows[key], tasks[:] = deepcopy(initial[0]), initial[1]
-    monkeypatch.setattr(reprocess, 'STUCK_DEFER_GRACE_SECONDS', grace)
-    after = deliveries_over_a_day()
-    assert (len(before), len(after)) == (719, 198)
-    # Unchanged inside the grace; afterwards the worst added wait is one poll interval.
-    assert after[:181] == before[:181]
-    assert max(b - a for a, b in zip(after, after[1:])) == reprocess.STUCK_DEFER_POLL_SECONDS
-
-
 def test_custody_defer_until_extends_only_stuck_reasons_past_the_grace():
     late = reprocess.STUCK_DEFER_GRACE_SECONDS + 10
     poll, live = reprocess.STUCK_DEFER_POLL_SECONDS, reprocess.LIVE_DEFER_SECONDS
     defer_until = reprocess.custody_defer_until
     assert defer_until({'defer_reason': 'pending_live_bridge', 'defer_until': 40}, 0, 10) == 40
-    assert defer_until({'defer_reason': 'pending_live_bridge', 'defer_until': late + 30}, 0, late) == late + poll
+    assert defer_until({'defer_reason': 'pending_live_bridge', 'defer_until': late + 30}, 0, late) == late + 30
     assert defer_until({'defer_reason': 'conversation_missing'}, 0, late) == late + poll
-    assert defer_until({'defer_reason': 'open_live_target'}, late - 60, late) == late + live
+    assert defer_until({'defer_reason': 'open_live_target'}, 0, late) == late + live
     assert defer_until({'defer_reason': 'quiet_wait', 'defer_until': late + 30}, 0, late) == late + 30
     far = late + 2 * poll
     assert defer_until({'defer_reason': 'redirect_unresolved', 'defer_until': far}, 0, late) == far
@@ -271,3 +247,83 @@ def test_probe_racing_active_lease_cannot_rotate_its_token(admitted, sweep_query
     monkeypatch.setattr(reprocess, '_wake_exists', exhausted)
     assert reprocess.sweep(now=240) == {'repaired': 0, 'error': 0}
     assert rows[key]['task_token'] == original and len(tasks) == 1
+
+
+def _completed_go_notes_row():
+    return {
+        'status': 'completed',
+        'sync_content_revision': 4,
+        'finalization_job_id': 'go-job',
+        'finalization_revision': 1,
+        'finalization_engine': 'python',
+        'finalization_owner_epoch': 3,
+        'summary_output_present': True,
+        'structured': {'overview': 'Already delivered notes'},
+        'go_finalization_custody': {
+            'generation': 'conversation_v1',
+            'uid': 'u',
+            'conversation_id': 'c',
+            'job_id': 'go-job',
+            'finalization_engine': 'go',
+            'finalization_revision': 1,
+            'finalization_owner_epoch': 2,
+            'processing_trigger': 'sync_update',
+            'status': 'completed',
+            'terminal_outcome': 'success',
+            'fanout_status': 'completed',
+            'go_fanout_sync_revision': 4,
+            'handed_back_sync_revision': 4,
+        },
+    }
+
+
+def test_ordinary_callback_reuses_go_notes_after_completed_handback(admitted, monkeypatch):
+    from utils.enrichment import callback as enrichment
+
+    row = _completed_go_notes_row()
+    monkeypatch.setattr(enrichment.conversations_db, 'get_conversation', lambda *_, **_kwargs: deepcopy(row))
+    deserialize = Mock(return_value=SimpleNamespace(structured=row['structured'], discarded=False))
+    monkeypatch.setattr(enrichment, 'deserialize_conversation', deserialize)
+    provider = Mock(side_effect=AssertionError('the handed-back revision already has notes'))
+    monkeypatch.setattr(enrichment, 'process_conversation', provider)
+
+    rows, tasks = admitted
+    key = reprocess.key('u', 'c')
+    assert reprocess.run(key, tasks[0]['task_token'], enrichment.enrich_conversation, now=120) == 'processed'
+    assert rows[key]['summary_seen']
+    deserialize.assert_called_once_with(row)
+    provider.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'sync_content_revision': 5},
+        {'finalization_owner_epoch': 4},
+        {'finalization_job_id': 'another-job'},
+        {'transcript_correction_overlay': {'revision': 1}},
+        {'sync_processing_hold': {'held': True}},
+        {'structured': {'overview': ''}},
+        {'is_deleted': True},
+    ],
+)
+def test_go_notes_reuse_requires_current_settled_handback(change):
+    from utils.sync.go_finalization import completed_notes_for_current_revision
+
+    row = _completed_go_notes_row()
+    assert completed_notes_for_current_revision('u', 'c', row)
+    assert not completed_notes_for_current_revision('u', 'c', {**row, **change})
+    assert not completed_notes_for_current_revision('another-owner', 'c', row)
+
+
+def test_go_notes_reuse_does_not_short_circuit_forced_processing():
+    from utils.conversations.summary_delivery import REPAIR_CONTEXT
+    from utils.sync.go_finalization import completed_notes_for_current_revision
+
+    row = _completed_go_notes_row()
+    assert not completed_notes_for_current_revision('u', 'c', row, force=True)
+    token = REPAIR_CONTEXT.set({})
+    try:
+        assert not completed_notes_for_current_revision('u', 'c', row)
+    finally:
+        REPAIR_CONTEXT.reset(token)

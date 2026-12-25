@@ -13,7 +13,19 @@ generator that returned an empty overview, not the titles-only decline.
 
 from types import SimpleNamespace
 
+import pytest
+
 import utils.other.notifications as notif
+
+
+@pytest.fixture(autouse=True)
+def _stubbed_recap_inputs(monkeypatch):
+    # Input selection is covered by test_recap_window; these cases stub the conversation read.
+    def inputs(uid, date_str, start, now):
+        read = notif.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
+
+    monkeypatch.setattr(notif.recap_window, 'uncovered_inputs', inputs)
 
 
 class _FakeConvo:

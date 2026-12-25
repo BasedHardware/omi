@@ -458,6 +458,7 @@ def _get_agentic_module():
         "delete_memory",
         "get_conversations_tool",
         "search_conversations_tool",
+        "get_daily_recaps_tool",
         "get_memories_tool",
         "search_memories_tool",
         "get_action_items_tool",
@@ -719,10 +720,10 @@ def test_static_prefix_exceeds_minimum_cache_tokens():
 # ---------------------------------------------------------------------------
 
 
-def test_core_tools_has_31_tools():
+def test_core_tools_has_32_tools():
     """The stable core tool set excludes retired on-demand ledger and frame tools."""
     agentic_mod = _get_agentic_module()
-    assert len(agentic_mod.CORE_TOOLS) == 31, f"CORE_TOOLS has {len(agentic_mod.CORE_TOOLS)} tools, expected 31"
+    assert len(agentic_mod.CORE_TOOLS) == 32, f"CORE_TOOLS has {len(agentic_mod.CORE_TOOLS)} tools, expected 32"
 
 
 def test_core_tools_list_creates_independent_copy():
@@ -745,9 +746,9 @@ def test_core_tools_list_creates_independent_copy():
     mock_app_tool.name = "custom_app_tool"
     tools_a.append(mock_app_tool)
 
-    assert len(tools_a) == 32
-    assert len(tools_b) == 31
-    assert len(agentic_mod.CORE_TOOLS) == 31, "CORE_TOOLS was mutated!"
+    assert len(tools_a) == 33
+    assert len(tools_b) == 32
+    assert len(agentic_mod.CORE_TOOLS) == 32, "CORE_TOOLS was mutated!"
 
 
 def test_core_tools_order_matches_exports():
@@ -760,6 +761,7 @@ def test_core_tools_order_matches_exports():
     expected_names = [
         "get_conversations_tool",
         "search_conversations_tool",
+        "get_daily_recaps_tool",
         "get_memories_tool",
         "search_memories_tool",
         "get_action_items_tool",

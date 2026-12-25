@@ -40,6 +40,9 @@ class FirestoreReadSite(StrEnum):
 
     LISTEN_CLIENT_ID_PROBE = 'listen_client_id_probe'
     LISTEN_LIFECYCLE_POLL = 'listen_lifecycle_poll'
+    LISTEN_LIFECYCLE_EPOCH_REREAD = 'listen_lifecycle_epoch_reread'
+    LISTEN_LIFECYCLE_FALLBACK = 'listen_lifecycle_fallback'
+    LISTEN_LIFECYCLE_CONFIRM = 'listen_lifecycle_confirm'
     LISTEN_PROCESS_CONVERSATION = 'listen_process_conversation'
     LISTEN_POST_DELETE_REREAD = 'listen_post_delete_reread'
     LISTEN_RECORDING_LIFECYCLE_EVENT = 'listen_recording_lifecycle_event'

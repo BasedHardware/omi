@@ -5,7 +5,7 @@ The Omi App is a Flutter-based mobile application that serves as the companion a
 ## Home processing placement
 
 Processing rows appear on Home only on the user's current local day. Older pending
-recordings appear under Processing in Activity (the Home bell); tapping a row opens
+recordings appear under Processing in Activity (Settings → Notifications & Display); tapping a row opens
 its conversation. Finished recordings return to their recorded day on Home and leave
 the pending list. Search and folder results retain their exact matches.
 
@@ -120,6 +120,18 @@ selection fails instead of passing. CI runs the same command in the
 `journeys-hermetic` lane when app/journey inputs change. Receipts, selection
 rules, simulator smoke, and the separate physical-device path:
 [`scripts/dev-harness/MOBILE_VERIFY.md`](../scripts/dev-harness/MOBILE_VERIFY.md).
+
+For offline sync, run the [WAL replay](test/unit/offline_sync_replay_test.dart)
+from a bootstrapped `app/` checkout. It uses a virtual clock, temporary audio
+and a fake uploader to exercise retry waits, restart recovery and a one-frame
+gap in audio receipts. Change the seed to move the gap or reproduce a failure.
+
+```bash
+flutter test --no-pub --dart-define=REPLAY_SEED=28165 test/unit/offline_sync_replay_test.dart
+```
+
+For screenshots, [build a local review packet](../tools/ui_review/README.md)
+from a two-revision visual audit or paired mobile evidence directories.
 
 ### Building and Deploying to iPhone
 

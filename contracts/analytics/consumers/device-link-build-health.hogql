@@ -1,0 +1,52 @@
+-- Device link health by app build (pendant BLE). Substitute full UTC-day bounds [start_utc, end_utc)
+-- (both UTC midnights). `properties.day` is the emitter's device-local YYYY-MM-DD observation
+-- date; compare its calendar date with the UTC date bounds, not the event arrival timestamp.
+-- One row per platform and build. A row is a device-day from Mobile Device Health Daily that ran a
+-- single app build all day (day_app_build has one entry) with at least 10 connected minutes.
+-- Connected time is connected_seconds (schema 3: established links only). Schema-2 rows are left out:
+-- their connected_time_fraction also counts pending Android GATT attempts, so they are not comparable.
+-- Ratios are sums over device-days, so heavy users weigh more; bad_day_share (device-days above
+-- 6 disconnects per connected hour) is the heavy-user-robust companion. Old and new builds are live
+-- on the same days during a staged rollout, so compare builds inside one window rather than across
+-- windows. Reconnect buckets: '<600' is 120-600 s and '≥600' is 10 min or more (slow).
+-- Rows carry omi_sample_pct when sampled; the ratios need no reweighting, users and counts do.
+-- no_audio_fraction covers only device-days that report connected_no_audio_seconds (devices with
+-- audio in retained history); no_audio_coverage is that share of device-days, NULL fraction when none.
+-- Builds with fewer than 50 users are not returned.
+SELECT
+    platform,
+    build,
+    uniqExact(person_id) AS users,
+    count() AS device_days,
+    round(sum(conn_s) / 3600) AS connected_hours,
+    sum(disc) AS disconnects,
+    round(sum(disc) / (sum(conn_s) / 3600), 2) AS disconnects_per_hour,
+    round(sum(gatt) / greatest(sum(disc), 1), 3) AS gatt_error_share,
+    round(sum(slow) / greatest(sum(rec), 1), 3) AS slow_reconnect_share,
+    if(countIf(has_noaudio) = 0, NULL, round(sumIf(noaudio_s, has_noaudio) / greatest(sumIf(conn_s, has_noaudio), 1), 3)) AS no_audio_fraction,
+    round(countIf(has_noaudio) / count(), 3) AS no_audio_coverage,
+    round(countIf(disc / (conn_s / 3600) > 6) / count(), 3) AS bad_day_share
+FROM (
+    SELECT
+        person_id,
+        toString(properties.$os) AS platform,
+        JSONExtractString(toString(properties.day_app_build), 1) AS build,
+        toFloat(properties.connected_seconds) AS conn_s,
+        JSONExtractKeysAndValues(toString(properties.disconnects_by_reason), 'Int64') AS reasons,
+        JSONExtractKeysAndValues(toString(properties.reconnect_latency_buckets), 'Int64') AS rec_buckets,
+        arraySum(arrayMap(x -> x.2, reasons)) AS disc,
+        arraySum(arrayMap(x -> if(startsWith(x.1, 'gatt_error'), x.2, 0), reasons)) AS gatt,
+        arraySum(arrayMap(x -> x.2, rec_buckets)) AS rec,
+        arraySum(arrayMap(x -> if(x.1 IN ('<600', '≥600'), x.2, 0), rec_buckets)) AS slow,
+        coalesce(toFloat(properties.connected_no_audio_seconds), 0) AS noaudio_s,
+        properties.connected_no_audio_seconds IS NOT NULL AS has_noaudio
+    FROM events
+    WHERE event = 'Mobile Device Health Daily'
+        AND toDate(toString(properties.day)) >= toDate(toDateTime('{start_utc}', 'UTC'))
+        AND toDate(toString(properties.day)) < toDate(toDateTime('{end_utc}', 'UTC'))
+        AND JSONLength(toString(properties.day_app_build)) = 1
+        AND toFloat(properties.connected_seconds) >= 600
+)
+GROUP BY platform, build
+HAVING users >= 50
+ORDER BY platform, build

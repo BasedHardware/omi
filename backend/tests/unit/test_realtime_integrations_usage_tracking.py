@@ -137,6 +137,12 @@ def integration_harness() -> Iterator[SimpleNamespace]:
             'database.account_deletion_marker',
             account_deletion_blocks_user_work=lambda _uid: False,
         ),
+        'database.pushd_app_integration_claims': _module(
+            'database.pushd_app_integration_claims',
+            guarded_incr=MagicMock(),
+            guarded_set=MagicMock(),
+            publish_proactive_message=MagicMock(),
+        ),
         'models': _package('models', BACKEND_DIR / 'models'),
         'langchain_core': _package('langchain_core', BACKEND_DIR),
         'langchain_core.callbacks': _module(
@@ -231,7 +237,7 @@ def integration_harness() -> Iterator[SimpleNamespace]:
             postprocess_executor=object(),
             run_blocking=run_blocking,
         ),
-        'utils.async_tasks': _module('utils.async_tasks', gather_safe=gather_safe),
+        'utils.async_tasks': _module('utils.async_tasks', gather_safe=gather_safe, create_named_task=MagicMock()),
         'utils.dev_cache': _auto_module(
             'utils.dev_cache',
             get_cached_developer=MagicMock(return_value=None),
@@ -243,6 +249,10 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         'utils.conversations.factory': _module(
             'utils.conversations.factory',
             deserialize_conversations=MagicMock(return_value=[]),
+        ),
+        'utils.conversations.search': _module(
+            'utils.conversations.search',
+            keyword_search_conversation_ids=MagicMock(return_value=[]),
         ),
         'utils.conversations.render': _module(
             'utils.conversations.render',
@@ -266,10 +276,6 @@ def integration_harness() -> Iterator[SimpleNamespace]:
         ),
         'utils.llm.proactive_notification': _auto_module(
             'utils.llm.proactive_notification',
-            evaluate_relevance=MagicMock(),
-            generate_notification=MagicMock(),
-            validate_notification=MagicMock(),
-            FREQUENCY_TO_BASE_THRESHOLD={1: 0.5, 2: 0.4, 3: 0.3},
             MAX_DAILY_NOTIFICATIONS=10,
         ),
         'utils.llms.memory': _module(
@@ -335,8 +341,9 @@ async def test_audio_app_lookup_uses_db_executor_without_blocking_loop(integrati
     calls = []
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix='test-app-lookup')
 
-    def blocking_get_apps(uid):
+    def blocking_get_apps(uid, **kwargs):
         assert uid == 'user-audio'
+        assert kwargs == {'enabled_only': True}  # SCA-3508 L2: creator checks only for enabled apps.
         started.set()
         assert release.wait(timeout=2)
         return []

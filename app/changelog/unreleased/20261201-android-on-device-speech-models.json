@@ -1,1 +1,0 @@
-{"change": "On Android, on-device transcription now picks a speech model for your language: Parakeet for 25 European languages, SenseVoice for Chinese, Cantonese, Japanese and Korean, and Whisper for the rest. You can choose a model yourself, and only that model downloads, on Wi-Fi while charging"}

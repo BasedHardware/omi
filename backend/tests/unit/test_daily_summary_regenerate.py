@@ -45,6 +45,7 @@ class _BaseFilter:  # database.daily_summaries imports FieldFilter from this pat
 
 fbq_stub = _stub_module("google.cloud.firestore_v1.base_query")
 fbq_stub.FieldFilter = MagicMock()
+_stub_module("google.cloud.firestore_v1").FieldFilter = fbq_stub.FieldFilter
 
 database_pkg = sys.modules.get("database")
 if database_pkg is not None:
@@ -53,9 +54,6 @@ if database_pkg is not None:
 client_stub = sys.modules.get("database._client")
 if client_stub is not None:
     client_stub.db = MagicMock()
-
-redis_stub = _stub_module("redis")
-redis_stub.Redis = MagicMock(return_value=MagicMock())
 
 import database.daily_summaries as daily_summaries  # noqa: E402
 

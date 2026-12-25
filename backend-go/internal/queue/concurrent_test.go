@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/pg"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/pgtest"
 )
 
 // Wait for the competing backend to actually reach the lock we hold.
@@ -63,7 +64,7 @@ func TestScheduledResumeHandsBackClaimWhenStopWinsLaunch(t *testing.T) {
 	defer cancel()
 	// Leave the supervisor's unbuffered channel without a receiver. This
 	// holds launch at the actual handoff, after commit and before any handler.
-	w := &Workers{store: s, slots: make(chan struct{}, 1), spawn: make(chan func(context.Context)),
+	w := &Workers{store: s, can: everything(s), slots: make(chan struct{}, 1), spawn: make(chan func(context.Context)),
 		done: workerCtx.Done(), stop: cancel, report: func(err error) { t.Error(err) }}
 	w.wg.Go(func() { w.resumeNow(workerCtx, "job", "live-secret") })
 	defer w.Stop()
@@ -130,5 +131,76 @@ func TestTenantScopeTakesTwoClientStatements(t *testing.T) {
 	}
 	if trace.calls != 2 {
 		t.Fatalf("admission barrier and unlock took %d client statements, want 2", trace.calls)
+	}
+}
+
+func TestLostLeaseCannotPauseTenant(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	url := pgtest.New(t)
+	s := openStore(t, url, testConfig(), testKinds())
+	peer := openStore(t, url, testConfig(), testKinds())
+	enqueue(t, ctx, s, demo("job", "tenant"))
+	old := claim(t, ctx, s)
+	due(t, ctx, s, old.job.Key)
+	stolen, err := tryClaim(ctx, peer)
+	if err != nil || stolen.job.Key != old.job.Key || stolen.job.Token == old.lease.token {
+		t.Fatalf("steal: %+v %v", stolen, err)
+	}
+	if holdErr := old.hold(ctx, "accountdeleting", time.Hour); !errors.Is(holdErr, ErrLease) {
+		t.Fatalf("lost lease hold: %v", holdErr)
+	}
+	var paused bool
+	if scanErr := s.pool.QueryRow(ctx, "SELECT check_after > clock_timestamp() FROM queue_tenants WHERE uid=$1", "tenant").Scan(&paused); scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if paused {
+		t.Fatal("lost lease moved check_after into the future")
+	}
+	enqueue(t, ctx, s, demo("sibling", "tenant"))
+	next, err := tryClaim(ctx, peer)
+	if err != nil || next.job.Key != "sibling" {
+		t.Fatalf("sibling hidden by stale hold: %+v %v", next, err)
+	}
+}
+
+// Commit on the real connection, then cancel before pgx can acknowledge it.
+type lostCommitReply struct {
+	cancel context.CancelFunc
+	err    error
+}
+
+func (l *lostCommitReply) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if data.SQL == "commit" {
+		l.err = conn.PgConn().Exec(ctx, "commit").Close()
+		l.cancel()
+	}
+	return ctx
+}
+
+func (*lostCommitReply) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestClaimLostCommitReplyRefundsAttempt(t *testing.T) {
+	t.Parallel()
+	ctx, s := testStore(t)
+	enqueue(t, ctx, s, gated(demo("job", "tenant")))
+	claimCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	trace := &lostCommitReply{cancel: cancel}
+	cfg := s.pool.Config()
+	cfg.ConnConfig.Tracer = trace
+	pool, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	local := &Store{pool: pool, kinds: s.kinds, cfg: s.cfg, clock: s.clock}
+	_, err = local.claim(claimCtx, claimRequest{key: "job", secret: "live-secret", can: everything(s)})
+	if !errors.Is(err, context.Canceled) || trace.err != nil {
+		t.Fatalf("claim error = %v, server commit = %v", err, trace.err)
+	}
+	j, err := s.Get(ctx, "job")
+	if err != nil || j.State != StateBlocked || j.Attempts != 0 {
+		t.Fatalf("unlaunched claim was not refunded: %+v %v", j, err)
 	}
 }

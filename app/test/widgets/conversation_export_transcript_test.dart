@@ -137,24 +137,50 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
   }
 
-  Future<void> exportFromMenu(WidgetTester tester) async {
+  /// Runs [action] while real time advances, then waits until [done] holds.
+  ///
+  /// File system I/O and platform-channel replies only complete while real time
+  /// runs, and how long that takes depends on the machine. Waiting for a fixed
+  /// budget instead left a slow export unfinished on a loaded runner: its
+  /// progress indicator kept animating, so the next pumpAndSettle never settled
+  /// and the test failed as "pumpAndSettle timed out". Wait for the observable
+  /// outcome, still bounded so a genuinely stuck step fails rather than hangs.
+  Future<void> runRealTimeUntil(
+    WidgetTester tester,
+    Future<void> Function() action,
+    bool Function() done, {
+    required String because,
+    Duration limit = const Duration(seconds: 10),
+  }) async {
+    await tester.runAsync(() async {
+      await action();
+      final deadline = DateTime.now().add(limit);
+      while (!done() && DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+      expect(done(), isTrue, reason: because);
+    });
+    await tester.pump();
+  }
+
+  Future<void> exportFromMenu(WidgetTester tester, {required bool Function() done}) async {
     await tester.tap(find.byKey(const Key('conversation_more')));
     await tester.pumpAndSettle();
     expect(find.text('Export Transcript'), findsOneWidget);
     // The export does real file I/O, which only completes while real time runs.
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Export Transcript'));
-      for (var i = 0; i < 20; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-        await tester.pump();
-      }
-    });
+    await runRealTimeUntil(
+      tester,
+      () => tester.tap(find.text('Export Transcript')),
+      done,
+      because: 'the export never reported its outcome',
+    );
     await tester.pumpAndSettle();
   }
 
   testWidgets('Export Transcript writes the file, opens the share sheet and records the action', (tester) async {
     await pumpPage(tester, _conversation());
-    await exportFromMenu(tester);
+    await exportFromMenu(tester, done: () => shares.isNotEmpty);
 
     final written = Directory('${temp.path}/transcript_exports').listSync().whereType<File>().toList();
     expect(written.map((f) => f.path.split('/').last), ['2026-10-22 0831 Design review.txt']);
@@ -177,7 +203,10 @@ void main() {
     final blocked = File('${temp.path}/blocked')..writeAsStringSync('');
     PathProviderPlatform.instance = _Temp(blocked.path);
     await pumpPage(tester, _conversation());
-    await exportFromMenu(tester);
+    await exportFromMenu(
+      tester,
+      done: () => find.text('Export failed. Please try again.').evaluate().isNotEmpty,
+    );
 
     expect(find.text('Export failed. Please try again.'), findsOneWidget);
     expect(find.text('Try Again'), findsOneWidget);
@@ -185,20 +214,21 @@ void main() {
 
     // Once writing works again, Try Again completes the export.
     PathProviderPlatform.instance = _Temp(temp.path);
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Try Again'));
-      for (var i = 0; i < 20; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 25));
-        await tester.pump();
-      }
-    });
+    await runRealTimeUntil(
+      tester,
+      () => tester.tap(find.text('Try Again')),
+      () => shares.isNotEmpty,
+      because: 'Try Again never completed the export',
+    );
     await tester.pumpAndSettle();
     expect(shares, hasLength(1));
     // Let the toast's hide animation (started by the Try Again tap) finish before the page goes.
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
-    // Its completion callback was scheduled in real time (the tap ran under runAsync); flush it.
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    // The share reply, and the analytics it drains, resume in real time after the
+    // platform channel answers; flush that work instead of guessing a delay.
+    await tester.runAsync(() => AnalyticsManager.flushPending(force: true));
+    await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
   });
 

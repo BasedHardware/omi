@@ -10,6 +10,12 @@ from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 
 from utils.conversations.v3 import recap_telemetry
+from utils.llm.finalization_notes_operation import (
+    notes_operation_active,
+    route_notes_operation,
+    verify_notes_receipt,
+)
+from utils.llm.gateway_client import GatewayContextChatOpenAI
 
 if TYPE_CHECKING:
     from langchain_anthropic import ChatAnthropic
@@ -71,7 +77,9 @@ async def _recap_request(request: httpx.Request) -> None:
 
 
 @asynccontextmanager
-async def isolated_notes_model(model: BaseChatModel) -> AsyncIterator[BaseChatModel]:
+async def isolated_notes_model(
+    model: BaseChatModel, *, finalization_notes: bool = False, max_output_tokens: int | None = None
+) -> AsyncIterator[BaseChatModel]:
     """Copy model configuration, never reuse/mutate its cached async connection pool.
 
     Inline notes runs in a short-lived worker loop and continued notes runs in
@@ -84,9 +92,16 @@ async def isolated_notes_model(model: BaseChatModel) -> AsyncIterator[BaseChatMo
     """
     if not isinstance(model, (ChatOpenAI, ChatAnthropic)):
         raise TypeError('Shaped notes requires an OpenAI-compatible or Anthropic notes lane')
-    if recap_telemetry.active():
-        from utils.llm.gateway_client import GatewayContextChatOpenAI
-
+    # A bounded call (a held-backlog summary) is one managed provider dispatch with a hard output cap.
+    if max_output_tokens is not None and not isinstance(model, GatewayContextChatOpenAI):
+        raise RuntimeError('bounded notes requires the managed gateway')
+    keyed = finalization_notes and notes_operation_active()
+    if keyed:
+        if not isinstance(model, GatewayContextChatOpenAI):
+            raise RuntimeError('pinned notes requires the managed gateway')
+        request_hooks = [_recap_request, route_notes_operation] if recap_telemetry.active() else [route_notes_operation]
+        transport = httpx.AsyncClient(event_hooks={'request': request_hooks, 'response': [verify_notes_receipt]})
+    elif recap_telemetry.active():
         if not isinstance(model, GatewayContextChatOpenAI):
             raise TypeError('Live recap requires the accounted gateway notes lane')
         transport = httpx.AsyncClient(event_hooks={'request': [_recap_request]})
@@ -97,10 +112,15 @@ async def isolated_notes_model(model: BaseChatModel) -> AsyncIterator[BaseChatMo
             yield _isolated_anthropic(model, transport)
             return
         client = model.root_async_client.with_options(http_client=transport)
-        yield model.model_copy(
-            update={
-                'http_async_client': transport,
-                'root_async_client': client,
-                'async_client': client.chat.completions,
-            }
-        )
+        if keyed or max_output_tokens is not None:
+            client = client.with_options(max_retries=0)
+        updates: dict[str, Any] = {
+            'http_async_client': transport,
+            'root_async_client': client,
+            'async_client': client.chat.completions,
+        }
+        if keyed:
+            updates['include_response_headers'] = True
+        if max_output_tokens is not None:
+            updates.update(max_tokens=max_output_tokens, max_retries=0)
+        yield model.model_copy(update=updates)

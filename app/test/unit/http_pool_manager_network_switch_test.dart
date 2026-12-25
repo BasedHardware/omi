@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:omi/backend/http/http_pool_manager.dart';
+import '../test_helpers/loopback_http_overrides_scope.dart';
 
 /// Pooled keep-alive sockets outlive a Wi-Fi/cellular switch: uploads a few
 /// seconds apart never let one idle out, and iOS then fails the reused socket
@@ -12,18 +13,24 @@ import 'package:omi/backend/http/http_pool_manager.dart';
 /// dart:io pool against loopback servers and record which client socket
 /// carried each request.
 void main() {
+  final loopbackHttp = LoopbackHttpOverridesScope();
+  setUpAll(loopbackHttp.enable);
+  tearDownAll(loopbackHttp.restore);
+
   late HttpServer server;
   late Uri baseUri;
   late List<int> sourcePorts;
   late List<HttpRequest> stalled;
   late bool dropNextConnection;
+  late int transportFailures;
   late HttpPoolManager manager;
 
   setUp(() async {
     sourcePorts = [];
     stalled = [];
     dropNextConnection = false;
-    manager = HttpPoolManager.forTesting();
+    transportFailures = 0;
+    manager = HttpPoolManager.forTesting(onTransportFailure: () => transportFailures++);
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     baseUri = Uri.parse('http://127.0.0.1:${server.port}');
     server.listen((request) async {
@@ -32,6 +39,11 @@ void main() {
       if (request.uri.path == '/stall') {
         // Never answered: the request waits for headers until someone closes it.
         stalled.add(request);
+        return;
+      }
+      if (request.uri.path == '/server-error') {
+        request.response.statusCode = HttpStatus.serviceUnavailable;
+        await request.response.close();
         return;
       }
       if (request.uri.path == '/redirect') {
@@ -133,6 +145,7 @@ void main() {
     dropNextConnection = true;
 
     await expectLater(upload(), throwsA(isA<http.ClientException>()));
+    expect(transportFailures, 1);
     expect(pooled, contains(sourcePorts.last), reason: 'the failed upload reused a pooled socket');
 
     expect(await upload(), HttpStatus.accepted);
@@ -149,6 +162,7 @@ void main() {
     );
 
     expect(response.statusCode, HttpStatus.accepted);
+    expect(transportFailures, 1);
     expect(pooled, contains(sourcePorts[sourcePorts.length - 2]), reason: 'the first attempt reused a pooled socket');
     expect(pooled, isNot(contains(sourcePorts.last)), reason: 'the retry must not reuse a sibling socket');
   });
@@ -175,6 +189,7 @@ void main() {
     }
     expect(await healthy, 'answered', reason: 'Chat Stop must not abort another request');
     expect(manager.retiredClientCount, 0, reason: 'intentional cancellation is not a transport failure');
+    expect(transportFailures, 0);
   });
 
   test('a response-body connection failure retires idle sibling sockets', () async {
@@ -182,6 +197,7 @@ void main() {
     final response = await start('/drop-body');
     expect(response.statusCode, HttpStatus.ok, reason: 'headers already reached the client');
     await expectLater(response.stream.drain<void>(), throwsA(isA<http.ClientException>()));
+    expect(transportFailures, 1);
 
     expect(await upload(), HttpStatus.accepted);
     expect(pooled, isNot(contains(sourcePorts.last)), reason: 'a body failure must also retire stale sibling sockets');
@@ -196,6 +212,7 @@ void main() {
     await expectLater(response.stream.drain<void>(), throwsA(isA<http.RequestAbortedException>()));
 
     expect(manager.retiredClientCount, 0);
+    expect(transportFailures, 0);
     expect(await upload(), HttpStatus.accepted);
   });
 
@@ -213,6 +230,38 @@ void main() {
     expect((response as http.BaseResponseWithUrl).url, baseUri.resolve('/stream'));
     expect(await response.stream.expand((chunk) => chunk).toList(), [0, 1, 2, 3, 4]);
     expect(manager.retiredClientCount, 0);
+  });
+
+  test('buffered and streaming transport deadlines report failures without retiring sockets', () async {
+    const timeout = Duration(milliseconds: 100);
+    await expectLater(
+      manager.send(() => http.Request('GET', baseUri.resolve('/stall')), retries: 0, timeout: timeout),
+      throwsA(isA<TimeoutException>()),
+    );
+    await expectLater(
+      manager.sendStreaming(http.Request('GET', baseUri.resolve('/stall')), timeout: timeout),
+      throwsA(isA<TimeoutException>()),
+    );
+    expect(transportFailures, 2);
+    expect(manager.retiredClientCount, 0);
+  });
+
+  test('an HTTP error status and a failure before send do not report a transport failure', () async {
+    final result = await manager.send(
+      () => http.Request('GET', baseUri.resolve('/server-error')),
+      retries: 0,
+    );
+    expect(result.statusCode, HttpStatus.serviceUnavailable);
+
+    var builds = 0;
+    await expectLater(
+      manager.send(() {
+        if (++builds > 1) throw const SocketException('fixture before send');
+        return http.Request('GET', baseUri.resolve('/'));
+      }, retries: 0),
+      throwsA(isA<SocketException>()),
+    );
+    expect(transportFailures, 0);
   });
 
   test('delayed headers and an active response stream survive repeated resets', () async {
@@ -276,6 +325,7 @@ void main() {
     final socket = await stalled.single.response.detachSocket(writeHeaders: false);
     socket.destroy();
     expect(await outcome(retiredRequest), isA<http.ClientException>());
+    expect(transportFailures, 0, reason: 'an old pool cannot report presence on the current interface');
 
     await upload();
     expect(sourcePorts.last, current, reason: 'the current pool keeps its socket');

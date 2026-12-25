@@ -56,6 +56,16 @@ def client(app):
     return TestClient(app)
 
 
+def test_manual_run_requires_json_content_type(client, monkeypatch):
+    run_pass = AsyncMock(return_value={'status': 'idle'})
+    monkeypatch.setattr(dream_agent, 'run_pass', run_pass)
+
+    assert client.post('/v1/dream/runs', content=b'{}').status_code == 422
+    run_pass.assert_not_awaited()
+    assert client.post('/v1/dream/runs', json={}).status_code == 200
+    run_pass.assert_awaited_once()
+
+
 def test_manual_capacity_wait_is_retryable(client, monkeypatch):
     monkeypatch.setattr(
         dream_agent, 'run_pass', AsyncMock(return_value={'status': 'waiting', 'reason': 'reserved_capacity'})

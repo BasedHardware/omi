@@ -15,6 +15,13 @@ those dependents. This pass keeps every dependent reachable:
    is erased last and its record removed only after;
 5. ``shadow``    the retained jobstore copy purge, independently of writer mode.
 
+With ``CONVERSATION_PURGE_ARTIFACT_UNION_SCAN_ENABLED`` (default on) the
+``dependents`` artifacts pass reads ``owner_key == key OR owner_id == uid`` once,
+so ``parked`` has nothing left to read. A namespace's positions carry
+``union: True`` only when its whole artifacts pass ran that way; anything else
+(a legacy cursor, an older binary, the switch off) runs ``parked`` in full, so
+coverage is always a superset of the two separate passes.
+
 Every destructive step runs in a short unit (``UNIT_MAX_ROWS`` rows or
 ``UNIT_BUDGET_SECONDS``) inside ``progress.unit()``, which owns the account
 gate and re-validates run ownership. The scan position is checkpointed after
@@ -25,6 +32,7 @@ long unmatched prefix.
 from __future__ import annotations
 
 import time
+from collections.abc import Set as AbstractSet
 from typing import Any, Callable, ContextManager, Iterable, Mapping, Protocol
 
 from google.cloud import firestore
@@ -40,10 +48,14 @@ from database.batch_pipeline_purge import NAMESPACES
 from database.batch_pipeline_purge import delete_job as _delete_job
 from database.batch_pipeline_purge import erase_artifact as _erase_artifact
 from database.batch_pipeline_purge import erase_result as _erase_result
+from database.batch_pipeline_purge import INTAKE_RECORD_WAL_KINDS
+from database.batch_pipeline_purge import erase_intake_segments as _erase_intake_segments
+from database.batch_pipeline_purge import intake_purge_scope as _intake_scope
 from database.batch_pipeline_purge import row_belongs as _belongs
 from database.batch_pipeline_purge import row_references as _references
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
 from database.legal_holds import settles_unknown_erasure
+from config.conversation_purge_switches import artifact_union_scan_enabled
 
 PHASES = ('discover', 'dependents', 'parked', 'segments', 'shadow')
 DISCOVER_TABLES = ('jobs', 'results')
@@ -244,6 +256,12 @@ def purge_conversations(
     start = dict(progress.position or {})
     start_ns = int(start.get('ns') or 0)
     erased = 0
+    union_enabled = artifact_union_scan_enabled()
+    union = False
+
+    def at(position: dict[str, Any]) -> dict[str, Any]:
+        # Tag the namespace's positions once its artifacts pass ran as a union.
+        return {**position, 'union': True} if union else position
 
     def count_firestore(count: int) -> int:
         if post_window:
@@ -271,9 +289,28 @@ def purge_conversations(
     def settle() -> None:
         progress.settle_stuck(resolve)
 
-    def erase_dependent(namespace: str, table: str) -> Callable[[Any, Any], None]:
+    def erase_dependent(
+        namespace: str, table: str, segments: AbstractSet[str] = frozenset()
+    ) -> Callable[[Any, Any], None]:
         def erase(item: Any, authority: Any) -> None:
             snapshot, data = item
+            if (
+                table == 'intakes'
+                and not belongs(data)
+                and data.get('kind') not in INTAKE_RECORD_WAL_KINDS
+                and _intake_scope(data, segments) == 'some'
+            ):
+                # A shared capture_span intake reached through only some of its units: erase
+                # those units from it in one fenced transaction; other conversations keep it.
+                _erase_intake_segments(
+                    client,
+                    namespace,
+                    snapshot.reference,
+                    segments,
+                    fence=authority.fence,
+                    in_transaction=lambda body: _in_transaction(client, body),
+                )
+                return
             if table == 'artifacts':
                 pending = _erase_artifact(
                     uid, namespace, snapshot, data, remote_delete(authority), fence=authority.fence, client=client
@@ -289,7 +326,7 @@ def purge_conversations(
                 return
             for uri in _references(data):
                 remote_delete(authority)(uid, uri)
-            if table == 'intakes' and data.get('kind') in {'record_wal_file', 'record_wal_reservation'}:
+            if table == 'intakes' and data.get('kind') in INTAKE_RECORD_WAL_KINDS:
                 record_wal_capacity.erase_file(client, snapshot.reference, uid, fence=authority.fence)
             else:
                 _fenced_delete(client, snapshot.reference, authority.fence)
@@ -316,6 +353,8 @@ def purge_conversations(
         namespace = NAMESPACES[ns_index]
         resuming = ns_index == start_ns and start.get('phase') in PHASES
         first_phase = PHASES.index(start['phase']) if resuming else 0
+        # Whether this namespace's artifacts pass already covered owner_id rows (see module docstring).
+        union = resuming and start.get('union') is True
         for phase_index in range(first_phase, len(PHASES)):
             phase = PHASES[phase_index]
             here = resuming and phase_index == first_phase
@@ -327,15 +366,21 @@ def purge_conversations(
                 for table_index in range(first_table, len(tables)):
                     table = tables[table_index]
                     cursor = after if table_index == first_table else None
+                    union_page = phase == 'dependents' and table == 'artifacts'
+                    if union_page:
+                        # A fresh pass takes the switch; a resumed cursor keeps the mode it was saved under.
+                        union = union_enabled and (cursor is None or union)
                     while True:
                         _ensure_budget(progress)
-                        rows = queries.owner_documents(
-                            client, namespace, table, key, after=purge_cursor(client, namespace, table, cursor)
-                        )
+                        page_after = purge_cursor(client, namespace, table, cursor)
+                        if union_page and union:
+                            rows = queries.owner_artifacts(client, namespace, key, uid, after=page_after)
+                        else:
+                            rows = queries.owner_documents(client, namespace, table, key, after=page_after)
                         if not rows:
                             break
                         cursor = rows[-1].id
-                        position = {'ns': ns_index, 'phase': phase, 'table': table_index, 'after': cursor}
+                        position = at({'ns': ns_index, 'phase': phase, 'table': table_index, 'after': cursor})
                         if phase == 'discover':
                             found: dict[str, list[str]] = {cid: [] for cid in members}
                             for snapshot in rows:
@@ -371,14 +416,15 @@ def purge_conversations(
                             ):
                                 matches.append((snapshot, data))
                         erased += count_firestore(
-                            _in_units(progress, matches, erase_dependent(namespace, table), clock, settle)
+                            _in_units(progress, matches, erase_dependent(namespace, table, segments), clock, settle)
                         )
                         mark(position)
-                    mark({'ns': ns_index, 'phase': phase, 'table': table_index + 1, 'after': None})
+                    mark(at({'ns': ns_index, 'phase': phase, 'table': table_index + 1, 'after': None}))
             elif phase == 'parked':
                 segments = progress.segments(namespace)
                 cursor = after
-                while True:
+                # The union artifacts pass already read every owner_id row; a rolled-back switch rereads them.
+                while not (union and union_enabled):
                     _ensure_budget(progress)
                     rows = queries.artifacts_by_owner_id(
                         client, namespace, uid, after=purge_cursor(client, namespace, 'artifacts', cursor)
@@ -396,7 +442,7 @@ def purge_conversations(
                     erased += count_firestore(
                         _in_units(progress, matches, erase_dependent(namespace, 'artifacts'), clock, settle)
                     )
-                    mark({'ns': ns_index, 'phase': phase, 'table': 0, 'after': cursor})
+                    mark(at({'ns': ns_index, 'phase': phase, 'table': 0, 'after': cursor}))
             elif phase == 'segments':
                 while True:
                     _ensure_budget(progress)
@@ -444,7 +490,7 @@ def purge_conversations(
                         erased += count_firestore(len(done))
                         if len(done) < len(bindings):
                             break  # Budget hit; re-read pending (the rest stays recorded).
-                    mark({'ns': ns_index, 'phase': phase, 'table': 0, 'after': None})
+                    mark(at({'ns': ns_index, 'phase': phase, 'table': 0, 'after': None}))
             elif phase == 'shadow':
                 _ensure_budget(progress)
                 settle()
@@ -453,7 +499,7 @@ def purge_conversations(
                 if post_window:
                     POST_WINDOW_OPERATIONS.labels('conversation_deleted', 'postgres').inc(reconciled)
             if phase_index + 1 < len(PHASES):
-                mark({'ns': ns_index, 'phase': PHASES[phase_index + 1]})
+                mark(at({'ns': ns_index, 'phase': PHASES[phase_index + 1]}))
             else:
                 # Past the last namespace this resumes to an empty loop, i.e. complete.
                 mark({'ns': ns_index + 1, 'phase': PHASES[0]})

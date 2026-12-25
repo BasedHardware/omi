@@ -1,0 +1,354 @@
+{
+  "version": "1.0.603",
+  "date": "2026-12-02",
+  "changes": [
+    "Phones holding a long recording history no longer freeze every few seconds while capturing or syncing.",
+    "The live conversation stays first under Today while your previous conversation is processing.",
+    "Connect an Omi or another supported device to record conversations. Recordings now always upload automatically; any you kept on your phone stay in Activity until you upload or delete them.",
+    "Signing back in to an existing account goes straight to Home. Omi now offers to turn on notifications next to your first daily recap, instead of asking for permissions up front.",
+    {
+      "change": "Set up live text from the live conversation screen and manage Speech Recognition in Settings.",
+      "platforms": [
+        "ios"
+      ]
+    },
+    "After you finish a recording, Home shows its progress even if you were browsing a filtered list.",
+    "Pendant tutorial questions can retry if spoken-answer audio setup gets stuck, and stopping a failed spoken reply no longer blocks the next question.",
+    "Offline Sync keeps downloading from your Omi when the device takes a few seconds to confirm that it freed space.",
+    "Tell supported Omi pendants apart by their four-character IDs when pairing.",
+    "Pendant recording checks reuse the recording index, reducing repeated work on phones with long recording histories.",
+    "Teaching Omi your voice is now the same everywhere: from Home or Settings you just talk about your week while Omi listens, and what you say becomes a conversation on Home.",
+    "With on-device transcription on, recordings your Omi stored while disconnected now move to your phone and are transcribed there, and uploads waiting for your monthly minutes show when they will process.",
+    "You can now mark a speaker as 'Not a person' when tagging clips from movies or TV.",
+    "Live words on an open conversation now line up with the rest of the transcript, without a separate heading",
+    "A recording keeps one row on Home from listening to finished, and it always opens the same page, where the notes appear when they are ready.",
+    "The transcript of a conversation in progress opens at its newest line and follows new text as it arrives.",
+    "Deleting an already-uploaded recording on Offline Sync now says it only removes the phone copy and Omi still finishes processing it, and a CV1 firmware update that didn't install now points you to support instead of asking you to retry.",
+    "Home shows when a conversation you ended is processing and replaces that row with its summary when ready.",
+    "Open your live conversation from Home to finish it, even before the transcript appears.",
+    "Older conversations keep loading as you scroll Home, instead of stalling or stopping partway.",
+    "Live episodes no longer appear twice on Home, under both Listening now and Processing.",
+    "Home no longer keeps a finished recording in \"Finishing up\" from a stale local entry, and an episode made only of noise or failed recordings no longer shows as a row.",
+    "Home keeps showing an episode's notes once they are written, instead of switching back to \"Finishing up\" while a recording in it is still processing.",
+    "Home picks up a closed episode's notes as soon as they are written, instead of holding its row on \"Finishing up\" while a member's processing state is stale.",
+    "Omi setup shows a simple connection or charging status and rechecks the battery after the first charge.",
+    "Pendant firmware updates wait for a safe battery reading or charging, with clear guidance when the battery level is unavailable.",
+    "Device support exports include clearer recording and connection diagnostics",
+    "Finished episodes stay on the processing row until their summary is ready, instead of showing draft notes first.",
+    "Device Settings no longer lists brief Bluetooth disconnects, which are routine and lose no audio. Recordings the server has not processed yet now read \"Uploads waiting on the server\", and your audio stays safe on your device or phone.",
+    "Fixed a sync stall when transferring stored recordings from older Omi pendants.",
+    "Once you have used Omi for a while, it offers to connect ChatGPT, Claude, or your AI agent so you can ask them about your conversations, memories, and tasks. Claude can now be connected from Settings › Connect an Agent.",
+    {
+      "change": "Recording storage scans use less memory and pause between batches on phones with large recording histories.",
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    },
+    {
+      "change": "Android can retry a stalled Limitless Pendant audio stream during Custom Live transcription.",
+      "platforms": [
+        "android"
+      ]
+    },
+    "Account settings explains when a sign-in method belongs to a separate Omi account and keeps you signed in to your current account.",
+    {
+      "change": "The app stays smooth while recording: opening the live conversation and scrolling Home no longer stutter while audio is being saved and synced in the background",
+      "platforms": [
+        "ios"
+      ]
+    },
+    {
+      "change": "When a conversation's audio can't be played, the Try Again button sits on its own surface above the player instead of over the transcript, and tapping it checks again for audio saved on your phone",
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    },
+    "The free trial screen now shows what two people say about Omi.",
+    "Home tells you when half, then most, of your free transcription minutes for the month are used, so you can upgrade before recordings wait.",
+    "The trial paywall shows the yearly price you are billed first, with the monthly equivalent below it.",
+    "Manage Storage lets you delete audio that has not uploaded yet from your phone or from your Omi separately, so you can clear one and keep the other",
+    "Recordings over your monthly cloud minutes now stay on your phone and are transcribed there for free while it charges. Audio already waiting in the cloud processes free after your minutes renew, or now with this month's minutes",
+    "People shows what Omi needs to recognize voices and turns each step on in one tap, and when a voice is not learned Omi now says the real reason. While your Omi is recording a conversation, Teach Omi your voice can end it and start teaching.",
+    "On participating phones, pendant recording continues when you open or close the transcript, and live transcripts keep showing what you say.",
+    "Offline Sync now works with pendants running firmware 3.0.17 through 3.0.19",
+    "After you end a conversation, its title appears while your notes are being written.",
+    "Disconnect a device without forgetting it, then reconnect it or another one from the device list",
+    "The Having trouble? link on the Turn on Omi and Hold Omi close steps now reads in full.",
+    {
+      "change": "On Android, on-device transcription now picks a speech model for your language: Parakeet for 25 European languages, SenseVoice for Chinese, Cantonese, Japanese and Korean, and Whisper for the rest. You can choose a model yourself, and only that model downloads, on Wi-Fi while charging",
+      "platforms": [
+        "android"
+      ]
+    },
+    {
+      "change": "Fixed a crash when Omi reconnects to your pendant after pairing moves it to the new accessory setup",
+      "platforms": [
+        "ios"
+      ]
+    },
+    {
+      "change": "Pairing your Omi is more reliable, and every device you have set up is listed with its picture so you can tap the one in your hand",
+      "platforms": [
+        "ios"
+      ]
+    },
+    "At the largest text size the free trial screen shows the whole Omi Pro name, readable dates, and the price right above the trial button.",
+    "Phone sync can recognize audio frames already saved in a recording and finish checking the matching file.",
+    "Loading states are cleaner: connecting a device, syncing, importing, plans, referrals and chat now show one progress indicator instead of two stacked spinners",
+    "While you first talk to your Omi, your words appear as you speak instead of a sentence at a time.",
+    "The cancel screen now says plainly what changes on the free plan.",
+    "Play conversations at 1.5x or 2x, skip 15 seconds, jump back to what is playing, and hear short clips when naming speakers",
+    "If reprocessing hits a temporary processing delay, Omi now retries once automatically.",
+    "A clearer first-run setup: one permission per screen, plain privacy promises, prices shown per month, and a shorter first conversation that moves on once Omi knows your voice",
+    {
+      "change": "Pair your Omi with the built-in pairing sheet, with clearer steps, a light guide, and an easy way to choose a different device if the first one doesn't connect",
+      "platforms": [
+        "ios"
+      ]
+    },
+    "Recent conversations play right away from your phone, and sync only says Catching up while audio is coming off your Omi",
+    "The firmware screen tells Omi owners their device is on its newest supported firmware, instead of \"Couldn't check for updates.\"",
+    "When you cancel because you are not using Omi enough or the audio is poor, an optional Check My Omi link opens the device page.",
+    "Pendant recordings recover automatically when auto-sync is on",
+    "The 30-day free trial offer now says it needs a card, costs nothing today, and becomes the paid plan unless you cancel in Settings. Its buttons stay readable at the largest text size.",
+    "Manage Storage shows how many hours of audio are on your phone and your Omi, and deleting it now works even while syncing.",
+    "Live transcription now recovers more reliably after connection interruptions.",
+    "Sync no longer shows hours of audio as still on its way when it is only backup copies of conversations you already have; those now appear as being checked and clear on their own",
+    "Omi no longer shows a misleading 1% battery after charging. While it charges, the app shows the charging bolt instead of a low number, and a reading that stays stuck near empty is hidden, with a hint to restart Omi.",
+    "Home is simpler: every row looks the same, anything running long says it is taking longer than usual, and swiping to delete shows its mark centred. Conversations that could not finish and recordings waiting on your phone now wait for you in Activity, and the bell stays lit until they are handled",
+    "Home offers a manual retry when a conversation list page is cut off before its first row, instead of repeatedly loading the same position.",
+    "The Connect screen now lists only devices that are nearby and advertising, instead of every device you have paired before",
+    "Keep conversation selection controls and the full selected count visible at larger text sizes",
+    "Your Omi can transfer stored recordings to your phone while cloud uploads are waiting.",
+    "Close and Restore stay visible while scrolling the trial offer.",
+    "Offline Sync spaces out retries for recordings the server is still checking, while other recordings keep uploading.",
+    {
+      "change": "The controls at the bottom of Home and of a conversation have a glass look that shows the content scrolling behind them",
+      "platforms": [
+        "ios"
+      ]
+    },
+    "Forget Device now also removes the device from the saved devices shown on the pairing screen",
+    "Process waiting recordings from Activity when your plan has room.",
+    "Home keeps showing Listening during a recording if its live conversation fails.",
+    "See when a summary template needs attention from your AI provider account.",
+    "Pendant recordings can sync in larger batches while your audio stays saved on your phone.",
+    "Finished recordings open their conversations even when cloud audio sync is off.",
+    "Some recording retries can now wait for sync without sending the same audio again.",
+    "Failed summaries now appear only on the Activity page, and ending a conversation you opened from a filtered Home view returns you to the conversation as it finishes.",
+    "Finishing a conversation that already ended now keeps it visible while its summary is prepared.",
+    {
+      "change": "On Android builds that sell through Google Play, people who already pay on omi.me keep their plan and can cancel it, but no longer see Stripe purchase buttons or payment pages.",
+      "platforms": [
+        "android"
+      ]
+    },
+    {
+      "change": "You can redeem a bundle or prepaid Omi Pro code in the app with no card.",
+      "platforms": [
+        "android"
+      ]
+    },
+    "Plans & Billing keeps the Retry button when your plan could not be loaded",
+    "At the largest text size, sign-in and consent buttons stay on screen, and Home, Activity and Plan & Usage no longer cut off or split words. Conversation tasks now say Tasks.",
+    "If a firmware update can't install on your Omi, the app now tells you your device is already on its newest supported firmware and stops offering that update again; updates also wait until recordings on your device have synced",
+    "Activity and Summary explain when a recording is waiting for transcription minutes and update when processing resumes.",
+    "A prepaid Omi Pro code now closes the paywall after redeeming, shows when your plan ends, and keeps one code row on the plans screen",
+    "Redeem a prepaid Omi Pro code in the app with no card, when it is switched on for your account",
+    {
+      "change": "Paid Marketplace apps on Android wait for your billing details before showing Subscribe, and the in-app store stays on the Omi device",
+      "platforms": [
+        "android"
+      ]
+    },
+    {
+      "change": "Google Play billing shows its own renewal terms and prices on every paywall, and the in-app store opens on the Omi device",
+      "platforms": [
+        "android"
+      ]
+    },
+    "Plans & Billing now shows a plan you cancelled or renewed as soon as you come back to the app, without restarting it",
+    {
+      "change": "Improved pendant reconnection when the app is reopened in the background.",
+      "platforms": [
+        "ios"
+      ]
+    },
+    {
+      "change": "Paid Marketplace apps on Android retry your billing details when the page opens, and show Not available instead of a payment link if they still cannot load",
+      "platforms": [
+        "android"
+      ]
+    },
+    "Offline Sync can skip uploading a recording after the phone verifies that the server already holds every audio frame.",
+    {
+      "change": "Pendant audio recovery continues when Custom Live transcription settings are refreshed without changes.",
+      "platforms": [
+        "android"
+      ]
+    },
+    {
+      "change": "A failed billing read on Android now stays visible with Retry on the paywalls and on paid Marketplace apps, instead of a spinner that never ends",
+      "platforms": [
+        "android"
+      ]
+    },
+    "The free trial page links to the Terms of Use and Privacy Policy, shows one charge date, and fits large text sizes.",
+    "Consecutive live conversations no longer leave already-transcribed backups waiting to upload again",
+    "Recordings can be recovered after the app closes while saving them.",
+    "Home tells a monthly subscriber when their Omi has recorded nothing for 5 days, with Check to open the device page.",
+    "Pausing and resuming an Omi pendant works on older firmware and retries once when the pendant does not answer.",
+    "Offline Sync gives reconnect or retry guidance when it can't check your Omi's storage",
+    "The app keeps the last moments of a recording when capture is shutting down.",
+    "Recordings waiting for free minutes now say so in Activity and offer Upgrade instead of a retry that could not work.",
+    "Offline Sync tells you when pending recordings could not be cleared",
+    {
+      "change": "Android can buy Omi Pro through Google Play, in your own currency, when it is switched on for your account",
+      "platforms": [
+        "android"
+      ]
+    },
+    "Reopening the app during setup, or coming back from Settings, picks up where you left off without showing the free trial offer again.",
+    {
+      "change": "Omi no longer crashes when it opens from a link or notification, or on launch on iOS 18.",
+      "platforms": [
+        "ios"
+      ]
+    },
+    "The conversation in progress always stays at the top of Today, reads Listening until it has a real title, and picks up its title while you have it open.",
+    "Recording Details now shows transfer progress for the selected recording, including when progress is not yet known.",
+    "Offline Sync spaces out retries for recordings the server is still preparing, so other recordings can keep syncing.",
+    "See live words from your Omi pendant on Home while its full transcript catches up.",
+    "Device Settings is less cluttered, with Offline Sync available in the Device section",
+    "End the conversation you are recording from its page, see that its summary comes when it ends, and Home keeps one live row while you record",
+    "Open a live conversation to read speech already captured on this phone. Open Summary for a recap of the conversation so far and the time it covers.",
+    "After you tap Finish, the app can open your completed conversation summary even when there is no audio to play.",
+    "Finish always ends somewhere you can see: it opens the conversation from the live page, Wrap Up and the record button, and if it fails your transcript stays on screen with Try Again. Restore Purchases, firmware checks, sharing, goals, tasks and settings now say when something did not work instead of failing silently.",
+    "Swipe left on a Needs attention row in Activity to dismiss it",
+    "Recordings waiting up to 60 days to sync can still be recovered and transcribed",
+    "Finish works again after a Finish that failed offline, instead of saying there is nothing to process.",
+    "Finish on the live page now opens the conversation, with a Processing state until its summary is ready.",
+    "Recordings that are still waiting for a transcript now say so, and the summary appears once the transcript is ready, instead of showing an error",
+    "Sync screens now agree on pending audio, separate server work from local recordings, and flag old unconfirmed uploads. Device diagnostics count Bluetooth drops even before reconnection.",
+    "Keep one recording across short, unexpected reconnects to the same pendant.",
+    "Exporting device diagnostics is much faster on phones that hold many recordings",
+    "Summaries written by The Best Summarizer no longer link to a store page that could only show a connection error.",
+    "When you tap Stop, your conversation notes start right away instead of a few minutes later",
+    "When Omi is not allowed to use Bluetooth, the Connect screen now offers Open Settings and goes back to pairing when you return.",
+    "Catching up stops counting stale server handles. Older offline recordings explain the 30-day automatic sync window, confirm that audio stays on this phone, and offer Get help before Delete.",
+    "A muted Omi stays paused and shows Resume after the app restarts, and Resume or the double-press now unmutes it and starts recording right away.",
+    "When your free cloud minutes run out, Omi keeps transcribing on your phone",
+    "At your free monthly limit, choose Omi Pro or set up transcription on your phone in Settings",
+    "Firmware Update no longer says your device is up to date when the release info is unusable, your firmware is too old for the update, the update needs a newer app, or your device's version couldn't be read",
+    "Conversation summaries now recover automatically after temporary processing failures",
+    "With the largest text size, the cancel subscription steps and the 30-day trial offer now scroll, so Cancel, Continue and Claim are always reachable.",
+    "The free trial screen now tells you where to enter an Omi Pro code from your order.",
+    "Sign-in error messages now appear above the sign-in buttons instead of covering them.",
+    "Pendant downloads keep safely saved progress through reconnects and avoid saving the same proven audio again",
+    "Home shows a recording’s ready notes immediately while its episode summary is still being written. The episode replaces those temporary rows when its summary is ready.",
+    "Offline Sync keeps phone recordings moving when a device transfer stalls and recovers audio with unreliable recording dates more reliably.",
+    "Home keeps one Processing row even while connecting to an older server. If recordings finish while a delete confirmation is open, Omi asks you to review the updated list before deleting.",
+    "Home shows one Processing row below Listening for all pending episodes and recordings, even when finished episodes sit between them. Its page keeps every episode and recording reachable.",
+    "Home shows recent recordings sooner and loads more history as you scroll.",
+    "New offline pendant transfers estimate missing or impossible recording dates instead of saving dates years in the future",
+    "Omi can free pendant safety copies after batch audio is safely saved on your phone",
+    "If Sign in with Apple fails, Omi now says so and points you to Google, and closing the Apple sheet yourself no longer shows an error",
+    "A declined yearly renewal can switch to the same plan billed monthly from the Home row.",
+    "Deleting several conversations at once no longer leaves some of them behind",
+    "Recording details now offer a retry when the audio preview cannot load, instead of staying stuck on loading.",
+    "Apply a promo code directly to your current subscription from Plans & Billing",
+    "Your subscription updates when you return from checkout",
+    "Restored the previous Home conversation display",
+    "Home keeps processing recordings on Today and failed conversations in Activity with retry; episode recordings stay grouped while Home loads.",
+    "Calendar edits no longer remove Retry from recordings that could not finish",
+    "Older recordings finish their episode notes when you open them, and short episodes show a concise summary",
+    "Choose multiple Google calendars to include in Omi while keeping new events on your primary calendar",
+    "Deleted memories stay removed after refresh, and unsuccessful deletions show an error so you can retry.",
+    "Recordings that could not finish stay accessible with Retry instead of processing forever",
+    "Opening a transcript while it is still loading no longer shows an error.",
+    "One recording that the server is still waiting on no longer stops your other recordings from uploading.",
+    "Local recordings waiting to be transcribed now stay visible on Home after updating the app or signing back into the same account.",
+    "Covered live Custom STT backups leave Pending without uploading, and Offline Sync reports incomplete recording cleanup.",
+    "After you end a conversation and tap Process Now, Home keeps its processing row visible while the conversation finishes processing, instead of briefly hiding it.",
+    "Firmware updates now confirm the version running on your pendant before showing success, with clearer guidance when an update cannot be confirmed.",
+    "Home shows a single loading skeleton while it opens instead of a second Finishing up spinner, and loads its history in fewer requests.",
+    "Deleted conversations stay removed when you reopen the app, and the app tells you when a delete fails",
+    "Improved pendant connection reliability on newer firmware when syncing saved recordings",
+    "The referral page has a cleaner look: a QR code for your invite link, your rewards on one card, and one Share button.",
+    "Your pendant can resume recording after you unmute it, even after reconnecting, and a muted pendant's Pause/Resume controls come back when you reopen the app.",
+    "Home hides noise and shows recordings that are still processing as a single Processing row with the current step, instead of rows titled with stray words.",
+    "The Home listening row shows your newest live transcript words again",
+    "Spot conversations with linked tasks on Home and browse them using the Has tasks search filter.",
+    "Deleting all completed tasks at once no longer fails partway and brings some of them back.",
+    "Keep credit status and phone-call access in sync with the server, and restore managed transcription after the paywall switches back.",
+    "Name a speaker across the whole recording, select multiple lines at once, and keep editing while your summary updates. Names stay separate after reconnects, and successful changes stay saved if some lines need another try. Omi clearly tells you when only the available conversations could be updated. Long transcript selection labels wrap to stay readable on smaller screens and with larger text.",
+    "Live text can now appear while you view a recording even when your phone has no on-device speech engine.",
+    "Home keeps recordings grouped into stable episodes, with calm progress messages while transcripts and summaries finish.",
+    "Home is quieter: only Questions for you sits above your conversations, and recordings waiting for a plan show as locked rows you can upgrade to unlock. Short clips appear only in search, under a new filter.",
+    "Generate Summary now starts directly with The Best Summarizer. You can still choose another template.",
+    "Task exports follow your selected integration. Notifications can recover after delayed setup or when you reopen Omi.",
+    "The listening card on Home has a solid background matching other conversations.",
+    "Chat Apps can connect WhatsApp with a one-time code, the same way as iMessage, once WhatsApp is turned on for your account.",
+    "Home shows live transcript snippets and keeps a processing row visible until an episode is ready.",
+    "Episode beta groups a finished occasion into one Home row, with its notes, tasks, and conversations together. Delete all of its conversations together with Undo, or delete a single part from inside the episode.",
+    "If you leave the yearly checkout without subscribing, the paywall offers the monthly plan instead, with the same free trial.",
+    "Recordings keep syncing when your phone switches between Wi-Fi and cellular, without a sync error",
+    "The Home live timer now follows the current episode, so elapsed time stays accurate when a new episode begins.",
+    "Live phone recordings keep a durable local safety copy until the server confirms them, so closing the app mid-recording no longer leaves the streamed part without a local copy; a typed chat draft is kept across app closes and restored when you reopen chat, and recordings whose automatic retry budget ran out retry again after a restart instead of waiting for a network change",
+    "Offline recordings keep their recorded duration and group together when they arrive late. Live episode timers use the current episode start.",
+    "If your card is declined at renewal, Home shows one row to update it and get Omi Pro back",
+    "Get a notification if Omi hasn't synced your recordings for over a day",
+    "Recordings refused by the server now recover automatically without repeated Try Again prompts. Device settings shows how much is catching up in its stat tiles, and On the Way lists it by day, with a plain detail list for support",
+    "Subscription offers now clearly show the currency and the price after a free trial.",
+    "Offline Sync no longer lets one very large recording hold up your smaller ones, and clearing recordings no longer brings them back while your Omi is disconnected",
+    "Live transcript previews now clear older words and noise after the final transcript moves past them",
+    "Finished recordings no longer leave Home stuck on Processing.",
+    "Very short or noise-only clips fold into one quiet line at the end of each day on Home; tap Show to see them in place.",
+    "Daily Recaps is hidden on Home by default. Turn it back on in Developer Settings.",
+    "Upgrade on the Processing paused card now opens the plans sheet.",
+    {
+      "change": "Omi Glass can recover its connection in the background after Bluetooth setup stalls",
+      "platforms": [
+        "ios"
+      ]
+    },
+    "See what account deletion keeps or loses, pause recording instead, and restore an account during its server-provided grace window.",
+    "Your own speech-to-text keeps transcribing when Omi's live connection drops, and reconnects to Omi automatically when it's back",
+    {
+      "change": "Omi can recover a saved pendant connection after Bluetooth setup stalls",
+      "platforms": [
+        "android"
+      ]
+    },
+    "Sync attention is honest: recordings the server refused for an invalid date are repaired or dropped quietly instead of piling up as Failed rows, On the Way rows show each recording's length, the reason it needs attention and Retry/Delete actions, Heard today counts today's speech including a running episode, the On Device card names audio queued on the phone, and a brief upload pause no longer says the servers are busy",
+    "The live preview is easier to follow: Home's listening row shows the running time with the newest preview words, the session screen keeps one duration with a Continues link, and notes drafted privately on your phone appear while you talk until the final transcript arrives",
+    "On-device live words appear instantly again while you talk, and the Home live row keeps showing the newest words for the whole conversation.",
+    "Chat can search saved transcript text directly and gives a clear answer when it cannot verify a detail.",
+    "A malformed daily recap no longer prevents other recaps from loading or appearing in search.",
+    "Omi Pro monthly subscribers can switch to yearly billing from Plans & Billing and see the exact charge before they confirm",
+    "Free Omi owners see the free-trial offer once after reading a conversation summary, and once when the free plan locks a conversation. It never shows within 3 days of another upgrade screen.",
+    "Offline Sync briefly rechecks account maintenance fences, then pauses for 60 seconds and backs off on repeated holds while keeping recordings ready to retry",
+    "Review asks up to three open-loop questions a day — Did Maya send the vendor write-up? — answerable with Done, Remind me later, or Drop it.",
+    "Omi Pro is now the only plan offered, and it also works on the desktop app. Existing subscribers keep their plan and can switch to Omi Pro.",
+    "Offline Sync now uploads your oldest unsynced recordings first, so interrupted syncs no longer leave old audio stuck until it can no longer be recovered, and pauses briefly when the server asks it to wait",
+    "Mind Map setup no longer attempts a rebuild when loading your memories fails",
+    "Chat refreshes newly saved memory links and offers retry when a memory cannot be loaded, instead of incorrectly saying it is no longer available.",
+    "A quiet room no longer shows a false \"No audio from pendant\" warning; the timer keeps running while your pendant listens in silence",
+    "An open conversation's transcript no longer disappears when you return to the app or the list refreshes",
+    {
+      "change": "Sharing an Offline Sync recording no longer freezes the app while decoding and combining audio",
+      "platforms": [
+        "ios",
+        "android"
+      ]
+    },
+    "Export a conversation's full transcript as a text file to save or send",
+    "The app feels smoother right after opening: less background work competing with your first scrolls and taps",
+    "Merged conversations recover safely from interrupted cleanup and settle without restarting when a notification is missed. Completed merges remove old source rows from the local cache, including when multiple merges finish together.",
+    "Ray-Ban Meta audio capture start failures are now properly propagated and tracked by the capture wedge monitor to prevent silent recording failures.",
+    "Meeting notes call the section Action items, retain action-item metadata in cache, show owners, context, and confirmed or tentative due dates, and support adding, completing, reopening, and finding tasks in the transcript.",
+    "Pausing or muting Omi now sticks after the Bluetooth connection drops, so the pendant does not start recording again on its own until you unmute it"
+  ]
+}

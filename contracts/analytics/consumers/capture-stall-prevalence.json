@@ -1,0 +1,22 @@
+{
+  "id": "capture-stall-prevalence",
+  "kind": "question",
+  "owner": "Goal: Churn",
+  "question": "How many pendant users enter and clear each capture-stall condition per UTC day (condition A phone_queue: kept audio waiting on the phone with a network and no upload progress for 6 h; condition B device_audio: audio stuck on a connected capture device with no drain progress for 6 h), and how do entries split by pending-audio bucket, hours without progress, network path and device connection? Run the PostHog queries at contracts/analytics/consumers/capture-stall-prevalence.hogql.",
+  "query": "contracts/analytics/consumers/capture-stall-prevalence.sql",
+  "events": [
+    "captureStallEpisode"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number",
+    "transition",
+    "condition",
+    "pending_seconds_bucket",
+    "stalled_hours",
+    "network_up",
+    "device_connected"
+  ],
+  "zero_policy": "Zero is expected on builds predating instrumentation and while capture-stall-nudge-v1 does not resolve to shadow; an unresolved or off flag sends nothing. Entry and clear are each sent at most once per user per local day per condition, so a stall is one entry and at most one clear, never a row per refresh: the counts are episodes that began or ended, not time spent stalled. Every clear row belongs to an episode that has an entry row, the same day or an earlier one: an episode entered while the flag was unresolved, or past that day's entry cap, sends neither. Use Mobile Device Health Daily capture_stall_phone_fired and capture_stall_device_fired for users per day holding a condition. The event is sampled at 2% by the keep-list default: sampled rows and users are raw stored counts, and *_est reweights by 100 / omi_sample_pct, an estimate. Do not report a cell with fewer than 10 sampled rows."
+}

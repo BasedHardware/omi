@@ -13,19 +13,24 @@ import json
 import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from database import _client as database_client
 from database import chat as chat_db
 from database import conversations as conversations_db
 from database import memories as memories_db
+from routers import users as users_router
 from services.users import data_export
 from utils import encryption
 from utils.memory import memory_service as memory_service_module
 from utils.memory.memory_service import MemoryService
 from utils.other.portability_read import PortabilityReadVerificationError
+from utils.support import dsar_coverage
 
 UID = 'uid1'
 OTHER_UID = 'uid2'
@@ -64,6 +69,9 @@ class _Query:
 
     def __init__(self, docs: List[_Doc]):
         self._docs = docs
+
+    def document(self, cid):
+        return cid
 
     def where(self, **_kwargs):
         return self
@@ -113,6 +121,11 @@ class _FakeDb:
     def collection(self, name: str) -> _UsersCollection:
         assert name == 'users'
         return _UsersCollection(self)
+
+    def get_all(self, refs, field_paths, **kwargs):
+        assert field_paths == ['id']
+        marked = {d['id'] for d in self.collections.get('deleted_conversations', [])}
+        return [SimpleNamespace(id=cid, exists=cid in marked) for cid in refs]
 
     def collection_group(self, name: str) -> _Query:
         assert name == 'photos'
@@ -205,7 +218,10 @@ def fake_db(monkeypatch):
     monkeypatch.setattr(chat_db, 'db', db)
     monkeypatch.setattr(data_export, 'get_user_profile', MagicMock(return_value={'name': 'u'}))
     monkeypatch.setattr(data_export, 'get_people', MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, 'export_plugin_user_state', MagicMock(return_value={}))
     monkeypatch.setattr(data_export, 'iter_all_action_items', MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])
+    monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
     _install_memory_history(monkeypatch, [])
     return db
 
@@ -263,16 +279,24 @@ def test_late_sections_follow_chat_messages_in_both_variants(fake_db, monkeypatc
     streaming_body = _export_body(True)
     streaming_payload = json.loads(streaming_body)
     assert streaming_body.endswith(',\n  "export_complete": true\n}\n')
-    assert list(streaming_payload)[-4:] == [
+    assert list(streaming_payload)[-6:] == [
         'chat_messages',
         'conversation_photo_manifest',
         'frame_requests',
+        'nested_records',
+        'export_manifest',
         'export_complete',
     ]
 
     legacy_payload = json.loads(_export_body(False))
     assert 'export_complete' not in legacy_payload
-    assert list(legacy_payload)[-3:] == ['chat_messages', 'conversation_photo_manifest', 'frame_requests']
+    assert list(legacy_payload)[-5:] == [
+        'chat_messages',
+        'conversation_photo_manifest',
+        'frame_requests',
+        'nested_records',
+        'export_manifest',
+    ]
 
 
 def _corrupt(payload: Dict[str, Any], field: str) -> Dict[str, Any]:
@@ -442,3 +466,68 @@ def test_failing_image_section_yields_no_completion(fake_db, monkeypatch):
     body = ''.join(parts)
     assert '"chat_messages"' in body
     assert not body.endswith(',\n  "export_complete": true\n}\n')
+
+
+@pytest.mark.parametrize('path', ['app', 'stream', 'support'])
+def test_orphan_attachments_honor_delete_intent_before_bytes(fake_db, monkeypatch, path):
+    from utils.support import dsar_export
+
+    fake_db.collections['deleted_conversations'] = [{'id': 'removed'}]
+    fake_db.photos = [_photo_doc(UID, 'removed', 'photo', {'storage_id': 'photo-object'})]
+    fake_db.collections['frame_requests'] = [
+        dict(id='frame', state='attached', conversation_id='removed', storage_id='frame-object')
+    ]
+    monkeypatch.setattr(conversations_db, 'prepare_photo_for_read', lambda *_: pytest.fail('unexpected photo read'))
+    monkeypatch.setattr(data_export, 'download_frame_request_pixels', lambda *_: pytest.fail('unexpected pixel read'))
+    body = ''.join(dsar_export._export_chunks(UID)) if path == 'support' else _export_body(path == 'stream')
+    payload = json.loads(body)
+    assert 'conversation_photo_manifest' not in payload
+    assert 'frame_requests' not in payload
+
+
+@pytest.mark.parametrize('stream', ['true', 'false'])
+@pytest.mark.parametrize('source', ['removed', 'conv1', None])
+def test_export_route_leaves_out_text_that_can_come_from_deleted_conversations(fake_db, monkeypatch, stream, source):
+    """A live source does not vouch for the text: an edit keeps the page it replaced, whoever that page was about."""
+    written = {
+        'knowledge_nodes',
+        'knowledge_edges',
+        'memory_graph_assertions',
+        'entity_pages',
+        'wrapped',
+        'daily_summaries',
+        'open_loops',
+        'dream_vocabulary',
+        'review_proposals',
+        'review_answers',
+        'review_changes',
+        'proactivity_items',
+    }
+    own = {'folders', 'meetings', 'files', 'chat_sessions', 'x_posts', 'phone_numbers', 'proactivity_preferences'}
+    fake_db.collections['deleted_conversations'] = [{'id': 'removed'}]
+    fake_db.collections['conversations'] = [_encrypted_conversation(), {'id': 'removed', 'transcript_segments': []}]
+    for name in written:
+        fake_db.collections[name] = [
+            {'id': 'row', 'before': f'{name} erased words', **({'conversation_id': source} if source else {})}
+        ]
+    for name in own:
+        fake_db.collections[name] = [{'id': 'own', 'title': f'{name} own'}]
+    monkeypatch.setattr(data_export, '_list_user_collections', lambda uid: list(fake_db.collections))
+    app = FastAPI()
+    app.include_router(users_router.router)
+    app.dependency_overrides[users_router.auth.get_current_user_uid] = lambda: UID
+
+    response = TestClient(app).get(f'/v1/users/export?stream={stream}')
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload.get('export_complete', True) is True
+    assert 'erased words' not in response.text
+    # What the user made or connected stays whole.
+    assert {name: payload['other_data'][name] for name in own} == {name: fake_db.collections[name] for name in own}
+    # The file and the support README name every section that is missing, in the same words.
+    labels = {name: label for group in dsar_coverage._GROUPS for name, label in group.items()}
+    about = payload['export_manifest']['about']
+    assert 'Not included for now' in about and 'not been deleted from your account' in about
+    assert written <= payload['export_manifest']['left_out'].keys()
+    assert [name for name in written if labels[name] not in about] == []

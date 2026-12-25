@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-gate-job-checkout-downloads-unread-tree",
+  "family": "ci-merge-integrity",
+  "violated_contract": "A CI job that reads only Git metadata and one directory must not materialize the whole repository working tree: with a blobless checkout the product blob transfer lands inside the checkout step, and a slow transfer there fails a merge gate on a commit with no code defect while the same commit passes on rerun.",
+  "canonical_prevention": "Gate jobs whose inputs are metadata or a single path check out a cone-mode sparse tree of only the paths they open, retaining filter: blob:none so history stays cheap; the job's wiring contract test pins the sparse pattern and each local action path so the checkout cannot silently widen back to the full tree.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    ".github/workflows/backend-hermetic-e2e.yml",
+    "backend/tests/unit/test_listen_pusher_stack_ci_wiring.py"
+  ],
+  "status": "open"
+}

@@ -5,7 +5,11 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/capture/capture_composition.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
+import 'package:omi/services/capture/capture_stall_detector.dart';
+import 'package:omi/services/capture/capture_stall_episode.dart';
+import 'package:omi/services/capture/capture_stall_ledger.dart';
 import 'package:omi/services/capture/conversation_source_for_device.dart';
+import 'package:omi/services/experiments/capture_stall_nudge.dart';
 import 'package:omi/services/telemetry/client_telemetry.dart';
 import 'package:omi/services/telemetry/client_telemetry_schema.dart';
 import 'package:omi/utils/debug_log_manager.dart';
@@ -50,6 +54,7 @@ class CaptureStorageAtRisk {
   final int retainedCount;
 
   final String reason;
+  bool get isEarlyWarning => reason == 'disk_low';
 }
 
 /// A WAL backlog with no upload progress for
@@ -81,6 +86,11 @@ class CaptureSyncSilence {
 
 typedef CaptureWedgeTrack = void Function(String event, Map<String, Object> properties);
 
+/// SCA-6567: receives a capture-stall episode's entry or clear to send. Called only after the day
+/// record holds the mark that it was sent, so each is delivered at most once per local day and
+/// condition.
+typedef CaptureStallTransitionSink = void Function(CaptureStallTransition transition);
+
 class CaptureWedgeMonitor extends ChangeNotifier {
   CaptureWedgeMonitor({
     DateTime Function()? now,
@@ -90,13 +100,47 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     Future<void> Function()? transferRetry,
     required String Function() appBuild,
     required String Function() platform,
+    CaptureStallNudgePolicy? stallNudgePolicy,
+    CaptureStallLedger? stallLedger,
+    CaptureStallTransitionSink? onCaptureStallTransition,
   })  : _now = now ?? DateTime.now,
+        _stallNudgePolicy = stallNudgePolicy,
+        _stallLedger = stallLedger ?? CaptureStallLedger.memory(),
+        _onCaptureStallTransition = onCaptureStallTransition,
         _featureGate = featureGate,
         _track = track,
         _bleRetry = bleRetry,
         _transferRetry = transferRetry,
         _appBuild = appBuild,
         _platform = platform;
+
+  /// SCA-6567 F2: the phone's network came back. The phone stall window restarts even when no
+  /// inventory refresh saw it offline, so offline time is never counted as a stall. SyncProvider
+  /// calls this from the transfer coordinator's existing connectivity-restored hook.
+  void noteConnectivityRestored() => _updateStallClocks(_stallDetector.markNetworkChange);
+
+  /// Applies a progress event to the stall clocks in evaluation order: after any restore from the
+  /// ledger (so an event right after a restart is not lost), then saved (so a kill before the next
+  /// refresh does not lose it). Nothing runs with no policy or once the flag resolved `off`.
+  void _updateStallClocks(void Function(DateTime at) apply) {
+    if (_stallNudgePolicy == null || _lastStallMode == CaptureStallNudgeMode.off) return;
+    final generation = _stallGeneration;
+    final at = _now();
+    _stallEvaluation = _stallEvaluation.then((_) async {
+      if (generation != _stallGeneration || _lastStallMode == CaptureStallNudgeMode.off) return;
+      if (!_stallClocksRestored) {
+        final stored = await _stallLedger.loadClocks();
+        if (generation != _stallGeneration) return;
+        _stallDetector.restore(stored);
+        _stallClocksRestored = true;
+      }
+      apply(at);
+      final clocks = _stallDetector.clocks;
+      if (clocks != null) await _stallLedger.saveClocks(clocks);
+    }).catchError((Object e) {
+      Logger.debug('CaptureWedgeMonitor: capture stall clock update failed: $e');
+    });
+  }
 
   static CaptureWedgeMonitor? _instance;
   static CaptureWedgeMonitor get instance => _instance ??= composeCaptureWedgeMonitor();
@@ -117,7 +161,8 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   /// Longer than [connectedNoTranscriptWindow]: a quiet room still delivers
   /// audio packets, so only a multi-minute gap with no BLE notifications is a
-  /// stalled link.
+  /// stalled link. Not for pendants that pause audio in silence (see
+  /// [onCaptureSessionConnected]): their quiet link carries no packets at all.
   static const Duration connectedNoBytesWindow = Duration(minutes: 5);
   static const Duration ingressRecoveryWindow = Duration(seconds: 5);
   static const Duration ingressRecoveryMaxGap = Duration(seconds: 2);
@@ -140,6 +185,17 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   final String Function() _appBuild;
   final String Function() _platform;
 
+  /// SCA-6567. Null (tests, other composers) is `off`: no detection and no day record.
+  final CaptureStallNudgePolicy? _stallNudgePolicy;
+  final CaptureStallLedger _stallLedger;
+  final CaptureStallDetector _stallDetector = CaptureStallDetector();
+  final CaptureStallTransitionSink? _onCaptureStallTransition;
+  final List<CaptureStallTransition> _captureStallTransitions = [];
+  Future<void> _stallEvaluation = Future.value();
+  bool _stallClocksRestored = false;
+  CaptureStallNudgeMode? _lastStallMode;
+  int _stallGeneration = 0;
+
   final Map<String, _DeviceWedgeState> _devices = {};
   final Map<String, String> _ingressEvents = {};
   final Set<String> _nativeIngressDevices = {};
@@ -149,6 +205,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
   CaptureUploadStall? _uploadStall;
   CaptureSyncSilence? _syncSilence;
   DateTime? _captureAttentionSeenAt;
+  CaptureStallVerdict? _lastCaptureStallVerdict;
 
   /// The latest slow-burn local capture state, for Activity's Needs attention rows.
   CaptureStorageAtRisk? get storageAtRisk => _storageAtRisk;
@@ -157,6 +214,110 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   /// The sustained sync stall the watchdog declared, if any.
   CaptureSyncSilence? get syncSilence => _syncSilence;
+
+  /// SCA-6567: the last capture-stall verdict, for tests. Nothing in the app shows it: David's
+  /// 2026-12-04 ruling on SCA-6567 keeps stalls off Home, so detection only feeds the day record.
+  @visibleForTesting
+  CaptureStallVerdict? get debugLastCaptureStallVerdict => _lastCaptureStallVerdict;
+
+  /// SCA-6567: the episode transitions this process sent, in order, for tests.
+  @visibleForTesting
+  List<CaptureStallTransition> get debugCaptureStallTransitions => List.unmodifiable(_captureStallTransitions);
+
+  /// SCA-6567: judges the zero-progress capture stall (conditions A and B of the approved DESIGN)
+  /// from a snapshot the sync inventory refresh already holds. Runs only on that existing event —
+  /// no timer, no BLE read, no request. `shadow` detects, records the day and sends each episode's
+  /// entry and clear; `off` does nothing. Nothing is shown (SCA-6567 ruling 15, 2026-12-04).
+  /// Evaluations run in order, so a slow flag read cannot let an older snapshot overwrite a newer
+  /// verdict.
+  Future<void> observeCaptureStall(CaptureStallSnapshot snapshot) {
+    final generation = _stallGeneration;
+    final next = _stallEvaluation.then((_) => _evaluateCaptureStall(snapshot, generation)).catchError((Object e) {
+      Logger.debug('CaptureWedgeMonitor: capture stall evaluation failed: $e');
+    });
+    _stallEvaluation = next;
+    return next;
+  }
+
+  Future<void> _evaluateCaptureStall(CaptureStallSnapshot snapshot, int generation) async {
+    final policy = _stallNudgePolicy;
+    final mode = policy == null ? CaptureStallNudgeMode.off : await policy.mode();
+    if (generation != _stallGeneration) return;
+    _lastStallMode = mode;
+    if (mode == CaptureStallNudgeMode.off) {
+      _lastCaptureStallVerdict = null;
+      return;
+    }
+    if (!_stallClocksRestored) {
+      final stored = await _stallLedger.loadClocks();
+      if (generation != _stallGeneration) return;
+      _stallDetector.restore(stored);
+      _stallClocksRestored = true;
+    }
+    final now = _now();
+    final prior = _stallDetector.clocks;
+    final verdict = _stallDetector.evaluate(snapshot, now);
+    _lastCaptureStallVerdict = verdict;
+    final variant = (policy?.resolved ?? false) ? CaptureStallDayVariant.shadow : CaptureStallDayVariant.unresolved;
+    final day = _localDay(now);
+    // Only a flag-resolved shadow sends: the day record's shadow read counts no other.
+    var sending = const <CaptureStallTransition>[];
+    if (variant == CaptureStallDayVariant.shadow) {
+      final found = captureStallTransitions(snapshot, prior, verdict, now);
+      if (found.isNotEmpty) {
+        final recorded = await _stallLedger.dayRecord(day);
+        if (generation != _stallGeneration) return;
+        sending = found.where((transition) => !(recorded?.alreadySent(transition) ?? false)).toList();
+      }
+    }
+    final writes = <Future<void>>[
+      _stallLedger.markDay(
+        day,
+        CaptureStallDay(variant: variant, phoneFired: verdict.phoneFired, deviceFired: verdict.deviceFired)
+            .withSent(sending),
+      ),
+      // Unresolved never outranks the variant the fire day already recorded.
+      if (_clearedWithin24h(verdict.phoneClearedFiredAt, now))
+        _stallLedger.markDay(
+          _localDay(verdict.phoneClearedFiredAt!),
+          const CaptureStallDay(variant: CaptureStallDayVariant.unresolved, phoneCleared24h: true),
+        ),
+      if (_clearedWithin24h(verdict.deviceClearedFiredAt, now))
+        _stallLedger.markDay(
+          _localDay(verdict.deviceClearedFiredAt!),
+          const CaptureStallDay(variant: CaptureStallDayVariant.unresolved, deviceCleared24h: true),
+        ),
+    ];
+    final clocks = _stallDetector.clocks;
+    if (clocks != null) writes.add(_stallLedger.saveClocks(clocks));
+    await Future.wait(writes);
+    // Sent only once the day record holds the mark: a failed write sends nothing, never twice.
+    if (generation != _stallGeneration) return;
+    var entrySent = false;
+    for (final transition in sending) {
+      _captureStallTransitions.add(transition);
+      try {
+        _onCaptureStallTransition?.call(transition);
+        // Kept only once the entry went out, so an episode whose entry did not is never cleared.
+        if (transition.isEntry) {
+          transition.markSentIn(_stallDetector);
+          entrySent = true;
+        }
+      } catch (e) {
+        Logger.debug('CaptureWedgeMonitor: capture stall episode not sent: $e');
+      }
+    }
+    final marked = _stallDetector.clocks;
+    if (entrySent && marked != null) await _stallLedger.saveClocks(marked);
+  }
+
+  static bool _clearedWithin24h(DateTime? firedAt, DateTime now) =>
+      firedAt != null && now.difference(firedAt) <= CaptureStallDetector.clearanceWindow;
+
+  static DateTime _localDay(DateTime at) {
+    final local = at.toLocal();
+    return DateTime(local.year, local.month, local.day);
+  }
 
   /// The acute link episode the reader is being asked about (a stalled or
   /// silent pendant link, or an exhausted ingress recovery), if any. The
@@ -237,11 +398,16 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Ends the storage row the way its own condition ends: the disk admitted a
-  /// write again (or the retention diagnostic stopped reporting a risk). Upload
-  /// progress must not clear it — a full disk keeps refusing recordings while
-  /// an unrelated backlog drains. The retention fingerprint resets so a risk
-  /// that re-reports after a clear re-engages the row instead of being ignored.
+  /// Tell the owner while recording still works. No failure telemetry or forced retry.
+  void observeLowPhoneStorage(DateTime since) {
+    if (_storageAtRisk?.isEarlyWarning == true && _storageAtRisk?.engagedAt == since) return;
+    _lastRetentionRiskFingerprint = null;
+    _resolveStorageEpisodeIfAny();
+    _storageAtRisk = CaptureStorageAtRisk(engagedAt: since, blockedCount: 0, retainedCount: 0, reason: 'disk_low');
+    notifyListeners();
+  }
+
+  /// Only disk recovery can clear this row. Upload progress alone cannot.
   void clearStorageAtRisk() {
     if (_storageAtRisk == null) return;
     _storageAtRisk = null;
@@ -251,10 +417,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Ends a storage row engaged by disk-admission failure without touching the
-  /// retention fingerprint: the caller has a fresher observation whose telemetry
-  /// dedupe must hold, and whose reason differs, so a returning disk failure
-  /// re-engages the row on its own fingerprint.
+  /// A newer reading ends this row but keeps its telemetry fingerprint.
   void _endStorageAtRiskRow() {
     if (_storageAtRisk == null) return;
     _storageAtRisk = null;
@@ -263,12 +426,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A storage row ending with its own condition also ends the local-WAL
-  /// episode that declared it: the capturing page's banner must stop reporting
-  /// a recovered storage problem, and `_canDeclare` must let a later disk
-  /// incident start a fresh recovery. The upload-silence telemetry episode is
-  /// independent and stays for `onUploadCompleted` to later resolve on its own
-  /// terms.
+  /// Resolve the storage prompt independently of any upload-silence episode.
   void _resolveStorageEpisodeIfAny() {
     final state = _devices[localWalDeviceId];
     if (state?.episode?.trigger == triggerStorageAtRisk) {
@@ -374,10 +532,18 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   _DeviceWedgeState _stateFor(String deviceId) => _devices.putIfAbsent(deviceId, _DeviceWedgeState.new);
 
-  int onCaptureSessionConnected({required String deviceId, required String source}) {
+  /// [audioPausesInSilence]: the pendant stops sending audio during silence while
+  /// the link stays up (CV1 3.0.18+ after 10 s, `CONFIG_OMI_VAD_HOLD_MS`), so
+  /// zero ingress bytes cannot declare `connected_no_bytes` for this session.
+  int onCaptureSessionConnected({required String deviceId, required String source, bool audioPausesInSilence = false}) {
     if (!isCaptureSourceInScope(source)) return -1;
     final handle = ++_nextSessionHandle;
-    _openSessions[handle] = _OpenCaptureSession(deviceId: deviceId, source: source, connectedAt: _now());
+    _openSessions[handle] = _OpenCaptureSession(
+      deviceId: deviceId,
+      source: source,
+      connectedAt: _now(),
+      audioPausesInSilence: audioPausesInSilence,
+    );
     _connectedWatchdog ??= Timer.periodic(connectedWatchdogInterval, (_) => runConnectedWatchdog());
     return handle;
   }
@@ -660,6 +826,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
         continue;
       }
       if (!isCaptureSourceInScope(session.source)) continue;
+      if (session.audioPausesInSilence) continue;
       // CCCD recovery is already driving this radio. A second declaration
       // would occupy the banner slot and then no-op inside _attemptRecovery.
       if (_cccdRecoveryDevices.contains(session.deviceId)) continue;
@@ -683,6 +850,7 @@ class CaptureWedgeMonitor extends ChangeNotifier {
 
   void onUploadCompleted() {
     _lastUploadAt = _now();
+    _updateStallClocks(_stallDetector.markPhoneProgress);
     final state = _devices[localWalDeviceId];
     if (state != null) _resolveIfActive(localWalDeviceId, state);
   }
@@ -803,6 +971,17 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     hasUnseenCaptureAttention.value = false;
     _connectedWatchdog?.cancel();
     _connectedWatchdog = null;
+    // The previous account's stall clocks and day rows must not count for the next one.
+    _stallGeneration++;
+    _stallDetector.reset();
+    // The next account resolves its own variant; it never inherits this one's (Codex P2).
+    _stallNudgePolicy?.reset();
+    _lastStallMode = null;
+    _stallClocksRestored = false;
+    _lastCaptureStallVerdict = null;
+    _captureStallTransitions.clear();
+    // Queued behind any evaluation already writing, so no earlier verdict lands after the clear.
+    _stallEvaluation = _stallEvaluation.then((_) => _stallLedger.clear()).catchError((Object _) {});
     notifyListeners();
   }
 
@@ -904,7 +1083,8 @@ class CaptureWedgeMonitor extends ChangeNotifier {
     // Native ingress health treats a subscribed link with no audio
     // notifications as quiet, not actionRequired, so it never starts its own
     // recovery for this stall. Defer only while a CCCD recovery is already
-    // in progress; otherwise the existing BLE retry is the recovery.
+    // in progress; otherwise the existing BLE retry is the recovery. CV1 3.0.18+
+    // never reaches here: its silent link is ordinary silence (audioPausesInSilence).
     if (episode.trigger == triggerConnectedNoBytes) {
       return _cccdRecoveryDevices.contains(episode.deviceId);
     }
@@ -1045,11 +1225,17 @@ class _DeviceWedgeState {
 }
 
 class _OpenCaptureSession {
-  _OpenCaptureSession({required this.deviceId, required this.source, required this.connectedAt});
+  _OpenCaptureSession({
+    required this.deviceId,
+    required this.source,
+    required this.connectedAt,
+    required this.audioPausesInSilence,
+  });
 
   final String deviceId;
   final String source;
   final DateTime connectedAt;
+  final bool audioPausesInSilence;
   bool transcriptObserved = false;
   bool expectsTranscript = true;
   DateTime? transcriptRequiredSince;

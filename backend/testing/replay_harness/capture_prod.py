@@ -24,6 +24,8 @@ import secrets
 import time
 from urllib.parse import quote, urlsplit
 
+from database.firestore_target import PROD_PROJECT, resolve_database_id
+
 from .capture_schema import blob_fact, enum_fact, json_bytes, manifest_stub
 from .guard import (
     CaptureRefused,
@@ -35,7 +37,6 @@ from .guard import (
     without_uid,
 )
 
-FIRESTORE_ROOT = 'https://firestore.googleapis.com/v1/projects/based-hardware/databases/(default)/documents'
 STORAGE_ROOT = 'https://storage.googleapis.com/storage/v1'
 PREFIX = 'batch_pipeline_prod_'
 ADMISSION_FIELDS = (
@@ -71,14 +72,21 @@ class ReadOnlyTransport:
     redirects are disabled so an allowed endpoint cannot redirect credentials.
     """
 
-    def __init__(self, session):
+    def __init__(self, session, *, database=None):
+        database = resolve_database_id(PROD_PROJECT, database)
+        self.firestore_root = (
+            f'https://firestore.googleapis.com/v1/projects/{PROD_PROJECT}/databases/{database}/documents'
+        )
         self._session = session
 
     def __getattr__(self, name):
         raise ReadOnlyViolation('capture transport only permits explicit read operations')
 
     def request(self, method, url, **kwargs):
-        firestore_read = method == 'POST' and url in {FIRESTORE_ROOT + ':runQuery', FIRESTORE_ROOT + ':batchGet'}
+        firestore_read = method == 'POST' and url in {
+            self.firestore_root + ':runQuery',
+            self.firestore_root + ':batchGet',
+        }
         storage_read = method == 'GET' and url.startswith(STORAGE_ROOT + '/b/')
         if not (firestore_read or storage_read):
             raise ReadOnlyViolation('capture transport refused a non-read operation')
@@ -140,7 +148,9 @@ class ReadOnlyFirestore:
             query['select'] = {'fields': [{'fieldPath': field} for field in fields]}
         if order:
             query['orderBy'] = [{'field': {'fieldPath': order}, 'direction': 'ASCENDING'}]
-        response = self._transport.request('POST', FIRESTORE_ROOT + ':runQuery', json={'structuredQuery': query})
+        response = self._transport.request(
+            'POST', self._transport.firestore_root + ':runQuery', json={'structuredQuery': query}
+        )
         rows = [row['document'] for row in response.json() if 'document' in row]
         if require_complete and len(rows) > limit:
             raise CaptureRefused('capture row limit exceeded; narrow the selection')
@@ -154,8 +164,8 @@ class ReadOnlyFirestore:
                 raise CaptureRefused('invalid document path')
             response = self._transport.request(
                 'POST',
-                FIRESTORE_ROOT + ':batchGet',
-                json={'documents': [FIRESTORE_ROOT.split('/v1/', 1)[1] + '/' + path for path in batch]},
+                self._transport.firestore_root + ':batchGet',
+                json={'documents': [self._transport.firestore_root.split('/v1/', 1)[1] + '/' + path for path in batch]},
             )
             for row in response.json():
                 if 'found' in row:
@@ -629,6 +639,7 @@ def capture_owner(db, storage, output, digest, uid, selected, buckets):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--database')
     parser.add_argument('--check-access', action='store_true')
     parser.add_argument('--tier', choices=('S', 'C'))
     parser.add_argument('--output', type=Path)
@@ -637,6 +648,10 @@ def main(argv=None):
     parser.add_argument('--conversations-file', type=Path)
     parser.add_argument('--limit', type=int, default=MAX_ROWS)
     args = parser.parse_args(argv)
+    try:
+        database = resolve_database_id(PROD_PROJECT, args.database)
+    except ValueError as error:
+        parser.error(str(error))
     try:
         if (
             os.environ.get('GCP_AGENT_TIER') not in {'ro-prod', 'prod-operator'}
@@ -665,7 +680,7 @@ def main(argv=None):
 
         credentials, _ = google.auth.default(scopes=['https://www.googleapis.com/auth/cloud-platform'])
         with AuthorizedSession(credentials) as session:
-            transport = ReadOnlyTransport(session)
+            transport = ReadOnlyTransport(session, database=database)
             db, storage = ReadOnlyFirestore(transport), ReadOnlyStorage(transport)
             if args.check_access:
                 print(json.dumps({'access': check_access(storage, buckets)}, sort_keys=True))

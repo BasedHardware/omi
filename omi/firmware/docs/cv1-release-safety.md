@@ -48,14 +48,16 @@ an approved installed/restoration state. Never wire-flash stock MCUboot.
    ```
 
    The run must belong to this repository and workflow, have completed
-   successfully as a manual build-only run, and have the exact SHA of the main
-   ref being published. Artifacts bind the run attempt, version, network opt-in
+   successfully as a manual build-only run, and come from a commit on main whose
+   `omi/firmware` tree and `firmware_release.yml` are identical at the main SHA
+   being published. Artifacts bind the run attempt, version, network opt-in
    and asset checksums. Missing/expired/old-format artifacts fail closed. A
    rerun cannot replace a tested attempt: promotion queries the exact attempt
    and downloads only its run-and-attempt-scoped artifact name. It never falls
    back to the old run-wide artifact name. Older artifacts need a new QA build
    and bench receipt. A mismatched bench signed-image hash fails closed.
-   Advancing main requires a new QA build at that SHA. No rebuild, signing,
+   Any later change to either one on main, docs included, requires a new QA build and
+   bench receipt; unrelated merges do not. The tag points at the tested SHA. No rebuild, signing,
    repackaging or renaming occurs on publish. Only the tested zip, qualified merged app-core HEX and separate CPUNET
    HEX are attached. The git refs API atomically creates the tag at the
    tested SHA and refuses existing tags. A release is created as a draft and its
@@ -127,15 +129,23 @@ is available, the parameter is omitted.
 
 `/v2/firmware/latest` hashes the supplied `device_id` again with SHA-256, takes the
 first eight digest bytes as a big-endian integer modulo 100, and admits buckets
-below `rollout_percent`. The hash excludes the release version, so cohorts are
+below `rollout_percent`. A request without `device_id` is bucketed the same way by
+its verified account: the identifier is `account:` followed by the hex SHA-256 of
+the Firebase uid, so accounts and devices are bucketed independently. The update
+check verifies the token only when such a request could fall into a partial
+cohort or a release has a uid allowlist. The hash excludes the release version, so cohorts are
 stable and nested. Selection retains publication order, firmware minimums and
 newer-version checks; an excluded device receives its newest eligible release,
 or the existing 404/no-update response. Missing `rollout_percent` means 100%,
-preserving existing releases. Invalid explicit policies exclude the release.
+preserving existing releases (an encrypted-link release needs it explicitly, see
+below). Invalid explicit policies exclude the release.
 
-New releases start at 1% of devices on an app build that sends `device_id`.
-Older app builds and devices without a usable DIS serial receive a new release
-only at 100%, retaining an earlier eligible release during the ramp. David
+New releases start at 1% of devices on an app build that sends `device_id`, and
+1% of signed-in accounts whose pendant reports no usable DIS serial (CV1 3.0.21
+and older). A request with neither a serial nor a valid token receives a new
+release only at 100%, retaining an earlier eligible release during the ramp. A
+pendant bucketed by account moves to its serial's bucket once it runs firmware
+that reports a serial, so its cohort for the next release can differ. David
 expands each cohort after the health checks above; there is no automatic ramp.
 
 ### Tester audiences
@@ -158,7 +168,8 @@ Stable discovery has no token or channel, so an audience never admits a release 
 
 Set `blocked:true` in the same block to stop all new offers, even at 100%.
 The stable and exact-version endpoints also honor the block. Stable discovery
-excludes partial rollouts because it has no device identifier. Explicit version
+excludes partial rollouts; it uses `device_id` only as an encrypted-link
+release's unit evidence, never as a cohort key. Explicit version
 requests ignore `rollout_percent` for support and emergency reverts, but return
 404 for a blocked release. This cannot cancel an in-progress download/install or
 recall a cached/direct asset URL. Release metadata is normally cached for five
@@ -166,6 +177,54 @@ minutes; during GitHub failures the shared helper may serve last-known-good
 metadata for up to a day. Verify fresh responses after any body edit; this is
 an offer kill switch, not immediate device revocation. Restoring `blocked:false`
 resumes only the configured cohort.
+
+### Encrypted-link releases (3.0.28 and later)
+
+CV1 3.0.28 serves protected traffic and SMP only on an encrypted link with a
+verified bond, so the backend offers it only to an app build that can pair
+(`minimum_app_version`, plus `minimum_app_version_code` or the per-platform
+build floors) and to a unit on a qualified loader (`required_bootloader_sha256`).
+Every offer path enforces both, a named version included.
+
+- Publish dark: the workflow publishes 3.0.28 and later at `rollout_percent:0`,
+  on the emergency path too, and the release body generator never writes
+  `rollout_stage` or the unit allowlists.
+- One block: the body has exactly one `KEY_VALUE` block, each policy key once
+  (a case variant counts as a repeat), LF line breaks only, and the tag's
+  version equals `release_firmware_version`. Anything else is never offered.
+  Check every body before publishing or editing it:
+  `python3 omi/firmware/scripts/ci/cv1_release.py check-body --tag Omi_CV1_v<ver> --body <file>`
+  (`publish` runs the same check).
+- Pilot at 0%, by jig receipt, edited into the body by hand: `allow_uid_sha256`
+  (the owner) and a unit allowlist, `allow_device_sha256` (hashed DIS serial) or
+  `allow_peripheral_sha256`. Both must match. 3.0.21 has no DIS serial, so the
+  app also sends `peripheral_id`: the SHA-256 of the Bluetooth identifier it
+  connects to, lowercased (Android: the address the app observed; iOS: the
+  CoreBluetooth identifier, which differs per phone, so record each owner
+  iPhone's identifier as its own entry). List a unit only after both target
+  phones have shown its actual 3.0.21 request (`peripheral_id` from that phone)
+  and the jig has measured its loader. `peripheral_id` never places a unit in a
+  percentage cohort.
+- Loader receipt: 3.0.21 cannot report its loader, so the jig measurement goes in
+  `measured_bootloader_sha256:<unit>=<loader sha256>`, one entry per listed
+  identity, each with the same physically measured loader. A receipt counts only
+  for the identity that matched the allowlist; a receipt for the request's other
+  identity can only refuse. A unit listed twice, or a unit whose identities or
+  own report disagree about its loader, gets nothing. `check-body` refuses an
+  `allow_peripheral_sha256` entry without its receipt.
+- Ramp: only after the pilot checklist passes, add `rollout_stage:ramp` and raise
+  `rollout_percent`. Without it the release reaches only the pilot, whatever the
+  percentage; a percentage other than 0 or an unknown stage reaches nobody. The
+  ramp reaches only units that send a serial (`device_id`), at every percentage
+  including 100%, on a loader the unit reports or the jig measured for that
+  serial, from app builds at or above the tested store floors. A unit without a
+  serial (3.0.21) is never offered 3.0.28 outside the pilot: unmeasured units
+  stay out, 100% included.
+
+The jig receipt for each pilot unit records the signed artifact's SHA-256, the
+unit's Bluetooth identity address, the CoreBluetooth identifier each owner
+iPhone shows for it, and the installed loader digest. Hash identifiers as the
+app does: `printf '%s' "$ID" | tr '[:upper:]' '[:lower:]' | shasum -a 256`.
 
 ## Reserved emergency revert versions
 
@@ -180,11 +239,17 @@ promoting that QA run. Do not re-serve a lower-version zip. In particular older
 retained artifacts used a `0.0.0+0` signed header; their BLE version alone is not
 a sufficient rollback receipt. A revert candidate needs a reviewed source
 commit carrying the last good changes and the higher version; QA and publish
-must still share the exact main SHA. Set `emergency_revert=true` explicitly in
+must still share the same firmware tree and release workflow on main. Set `emergency_revert=true` explicitly in
 both dispatches and retain the 1%/David expansion plan or explicitly record the
 reason for overriding it. After a 3.0.9x revert, future releases also need a
 higher signed version (for example 3.1.0). These ten numbers are finite; never
 claim they provide automatic recovery or recover a device that cannot do OTA.
+
+**Sync the pendant before going back to firmware without `date_records_for_read`
+(#29322, `sd_card.c`).** Older firmware sends unsynced recordings from before a
+phone set the clock with the uptime flag. On an account that has never paired
+that pendant, new or not, the app can delete those unread. A fleet revert cannot
+rely on a sync first, so keep that function in the revert candidate.
 
 ## Packaging evidence and local verification
 

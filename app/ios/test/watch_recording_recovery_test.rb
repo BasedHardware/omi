@@ -9,7 +9,7 @@ Encoding.default_external = Encoding::UTF_8
 
 class WatchRecordingRecoveryTest < Minitest::Test
   IOS = File.expand_path('..', __dir__)
-  SCENARIOS = %w[roundtrip custody restart_tail stale_session storage_full unbound wrong_owner receipt_after_delete conflicting_retry corrupt_audio invalid_metadata out_of_order_rotation damaged_partial conflicting_partial oversized_partial transfer_queue bounded_writer].freeze
+  SCENARIOS = %w[roundtrip custody restart_tail stale_session storage_full unbound wrong_owner receipt_after_delete conflicting_retry corrupt_audio invalid_metadata out_of_order_rotation damaged_partial conflicting_partial oversized_partial transfer_queue transfer_owner_restart bounded_writer].freeze
 
   def self.binary
     return @binary if @binary
@@ -44,5 +44,14 @@ class WatchRecordingRecoveryTest < Minitest::Test
     refute_includes receiver, 'Task {'
     project = File.read(File.join(IOS, 'Runner.xcodeproj/project.pbxproj'))
     assert_equal 3, project.scan(/WatchRecordingStore.swift in Sources \*\/,/).size, 'both phone flavors and the watch must compile the store'
+  end
+
+  def test_capture_and_recovery_use_the_same_watch_account
+    watch = File.read(File.join(IOS, 'omiWatchApp/WatchAudioRecorderViewModel.swift'))
+    start = watch.split('func startRecording()', 2).last.split('func stopRecording()', 2).first
+    drain = watch.split('private func drainRecoveryTransfers()', 2).last.split('private func receiveRecoveryReceipt', 2).first
+    assert_includes start, 'let owner = self.recoveryOwnerUID'
+    assert_includes drain, 'let owner = recoveryOwnerUID'
+    assert_equal 2, drain.scan(/pendingRecoverySegments = WatchRecoveryTransferQueue\.filesForOwner\(.*ownerUID: owner\)\.count/).size
   end
 end

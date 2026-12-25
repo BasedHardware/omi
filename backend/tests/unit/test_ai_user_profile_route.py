@@ -59,6 +59,23 @@ async def test_synthesize_ai_profile_fails_closed_when_synthesis_returns_none(mo
     assert exc.value.status_code == 502
 
 
+async def test_synthesize_ai_profile_maps_unaffordable_request_to_503(monkeypatch):
+    import utils.llm.ai_user_profile as ai_user_profile_llm
+
+    def insufficient_credits(*_args, **_kwargs):
+        raise ai_user_profile_llm.ProfileSynthesisInsufficientCredits('spent')
+
+    monkeypatch.setattr(ai_user_profile_llm, 'synthesize_ai_user_profile', insufficient_credits)
+
+    with pytest.raises(HTTPException) as exc:
+        await users_router.synthesize_ai_profile(
+            users_router.SynthesizeAIUserProfileRequest(memories=['[work] engineer']),
+            uid=UID,
+        )
+    assert exc.value.status_code == 503
+    assert exc.value.detail == 'ai_profile_synthesis_insufficient_credits'
+
+
 def test_get_ai_profile_hands_its_read_to_the_scheduler(monkeypatch):
     scheduled: list[tuple] = []
     monkeypatch.setattr(
@@ -102,6 +119,7 @@ def test_delete_ai_profile(monkeypatch):
         ('ai_profile_refresh_in_progress', 409),
         ('ai_profile_insufficient_data', 422),
         ('ai_profile_synthesis_failed', 502),
+        ('ai_profile_synthesis_insufficient_credits', 503),
     ],
 )
 async def test_refresh_ai_profile_maps_errors(monkeypatch, code, status):

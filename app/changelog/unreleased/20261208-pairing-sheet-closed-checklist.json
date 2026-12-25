@@ -1,0 +1,4 @@
+{
+  "change": "If you close the pairing window without picking your Omi, the app now lists what to check before you try again.",
+  "platforms": ["ios"]
+}

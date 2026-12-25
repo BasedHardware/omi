@@ -1,0 +1,19 @@
+{
+  "description": "Flushed because the next frame arrived more than 100 ms after the last one in this batch.",
+  "batch": {
+    "kind": "audio",
+    "flush_reason_gap": true,
+    "seq": 6,
+    "rate": 16000,
+    "frames": [
+      {
+        "recv_unix_ns": 1765324800000000000,
+        "raw_hex": "aabbcc",
+        "claim": "",
+        "pcm_hex": "0700"
+      }
+    ],
+    "vad": null
+  },
+  "hex": "4c4550310108060000000100803e0000000030718db17f180300020000000000aabbcc0700"
+}

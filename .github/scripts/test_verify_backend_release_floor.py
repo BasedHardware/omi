@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from unittest.mock import patch
 import shlex
 import subprocess
 import sys
@@ -50,7 +51,10 @@ class VerifyBackendReleaseFloorTest(unittest.TestCase):
         self.assertEqual(self.check_sha(self.release).returncode, 0)
 
     def test_pre_floor_is_refused(self):
-        result = self.check_sha(self.old)
+        summary = self.repo / 'summary'
+        with patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)):
+            result = self.check_sha(self.old)
+        self.assertIn(result.stderr.strip(), summary.read_text())
         self.assertEqual(result.returncode, 1)
         self.assertIn('does not satisfy release floor', result.stderr)
 

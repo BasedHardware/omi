@@ -2,12 +2,16 @@
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from fastapi import HTTPException
 from google.api_core.exceptions import FailedPrecondition
 
 import database.action_item_sync as action_item_sync_db
 import database.action_items as action_items_db
+from utils.action_item_visibility import visible_action_items
+import database.conversations as conversations_db
 import utils.mcp_action_items as mcp_action_items
 from utils.memory.product_authorization import ProductAuthorizationContext
+from utils.mcp_dates import localize_timestamps, resolve_timezone
 from utils.mcp_data import clean_action_item, end_of_day_utc
 from utils.mcp_memories import (
     parse_mcp_bool,
@@ -23,8 +27,23 @@ from utils.mcp_server.cursors import (
     serialize_timestamp,
     timestamp_keyset_position,
 )
-from utils.mcp_server.errors import ToolExecutionError, raise_action_item_index_error
+from utils.mcp_server.constants import MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
+from utils.mcp_server.errors import ToolExecutionError, raise_action_item_index_error, raise_tool_error_from_http
+from utils.mcp_server.handlers.conversations import is_safe_conversation_id
 from utils.mcp_server.helpers import parse_mcp_date
+from utils.mcp_server.payloads import admitted_prefix_count
+
+# Hosted tool pages stop at the shared serialized response cap, leaving room for the envelope
+# and for source_started_at, which is added only to admitted items.
+_RESPONSE_MAX_CHARS = MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - 2048
+_SOURCE_STARTED_AT_RESERVE = 128
+
+
+def _visible_items(uid: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    try:
+        return visible_action_items(uid, items)
+    except HTTPException as exc:
+        raise_tool_error_from_http(exc)
 
 
 def action_items_list_page_core(
@@ -37,8 +56,13 @@ def action_items_list_page_core(
     offset: int = 0,
     cursor_token: Optional[str] = None,
     cursor_kind: str,
+    max_response_chars: Optional[int] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    """Shared product-ordered action-item page for the MCP tool and REST list."""
+    """Shared product-ordered action-item page for the MCP tool and REST list.
+
+    With ``max_response_chars`` the page stops at the items that fit and the cursor resumes at
+    the first item left out.
+    """
     filters = {
         "completed": completed,
         "due_start": due_start.isoformat() if due_start else None,
@@ -54,12 +78,20 @@ def action_items_list_page_core(
             completed=completed,
             due_start_date=due_start,
             due_end_date=due_end,
+            preserve_missing_owner=True,
             limit=limit + 1,
             offset=offset,
         )
     except FailedPrecondition as e:
         raise_action_item_index_error(e)
     page, consumed, has_more = offset_page([i for i in fetched if not i.get("deleted", False)], limit)
+    visible = _visible_items(uid, page)
+    items = [clean_action_item(i) for i in visible]
+    admitted = _admitted(items, max_response_chars)
+    if admitted < len(items):
+        # The storage offset also counts rows hidden by a conversation marker.
+        consumed = next(i for i, row in enumerate(page) if row is visible[admitted])
+        items, has_more = items[:admitted], True
     next_cursor = None
     if has_more:
         next_cursor = encode_cursor(
@@ -68,7 +100,13 @@ def action_items_list_page_core(
             position={"offset": offset + consumed},
             filters=filters,
         )
-    return [clean_action_item(i) for i in page], next_cursor
+    return items, next_cursor
+
+
+def _admitted(items: List[Dict[str, Any]], max_response_chars: Optional[int]) -> int:
+    if max_response_chars is None:
+        return len(items)
+    return admitted_prefix_count(items, "action_items", max_response_chars, per_item_reserve=_SOURCE_STARTED_AT_RESERVE)
 
 
 def action_items_sync_page_core(
@@ -78,6 +116,7 @@ def action_items_sync_page_core(
     limit: int,
     cursor_token: Optional[str] = None,
     cursor_kind: str,
+    max_response_chars: Optional[int] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
     """Shared ``(updated_at ASC, __name__ ASC)`` incremental feed for REST sync.
 
@@ -101,12 +140,17 @@ def action_items_sync_page_core(
     except FailedPrecondition as e:
         raise_action_item_index_error(e)
     items: List[Dict[str, Any]] = []
-    for row in rows:
+    for row in _visible_items(uid, rows):
         cleaned = clean_action_item(row)
         cleaned["updated_at"] = row.get("updated_at")
         if row.get("deleted", False):
             cleaned["deleted"] = True
         items.append(cleaned)
+    admitted = _admitted(items, max_response_chars)
+    if admitted < len(items):
+        # The feed resumes after the last emitted row, so resume at the last admitted one.
+        items = items[:admitted]
+        resume = (items[-1]["updated_at"], items[-1]["id"])
     next_cursor = None
     if resume is not None:
         next_cursor = encode_cursor(
@@ -123,6 +167,8 @@ def get_action_items(
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
 ) -> Dict[str, Any]:
+    timezone_name = arguments.get("timezone")
+    zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
     try:
         limit = parse_mcp_int(arguments.get("limit"), "limit", default=100, minimum=1, maximum=500)
         offset = parse_mcp_int(arguments.get("offset"), "offset", default=0, minimum=0, maximum=100000)
@@ -151,11 +197,13 @@ def get_action_items(
             limit=limit,
             cursor_token=arguments.get("cursor"),
             cursor_kind="get_action_items",
+            max_response_chars=_RESPONSE_MAX_CHARS,
         )
+        _attach_source_started_at(uid, items)
         result: Dict[str, Any] = {"action_items": items}
         if next_cursor is not None:
             result["next_cursor"] = next_cursor
-        return result
+        return localize_timestamps(result, zone) if zone is not None else result
 
     items, next_cursor = action_items_list_page_core(
         uid,
@@ -166,11 +214,31 @@ def get_action_items(
         offset=offset,
         cursor_token=arguments.get("cursor"),
         cursor_kind="get_action_items",
+        max_response_chars=_RESPONSE_MAX_CHARS,
     )
+    _attach_source_started_at(uid, items)
     result = {"action_items": items}
     if next_cursor is not None:
         result["next_cursor"] = next_cursor
-    return result
+    return localize_timestamps(result, zone) if zone is not None else result
+
+
+def _attach_source_started_at(uid: str, items: List[Dict[str, Any]]) -> None:
+    """Add when each item's source conversation was captured.
+
+    ``created_at`` is when the item was extracted, which can be days after the conversation when
+    audio synced late. One batch read covers the page's distinct conversation ids; a missing or
+    deleted source leaves ``source_started_at`` null.
+    """
+    ids = list(dict.fromkeys(i["conversation_id"] for i in items if is_safe_conversation_id(i.get("conversation_id"))))
+    rows = (
+        conversations_db.get_mcp_conversations_by_id(uid, ids, include_transcript=False, include_discarded=True)
+        if ids
+        else []
+    )
+    started = {row.get("id"): row.get("started_at") or row.get("created_at") for row in rows}
+    for item in items:
+        item["source_started_at"] = started.get(item.get("conversation_id"))
 
 
 def search_action_items(
@@ -178,11 +246,14 @@ def search_action_items(
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
 ) -> Dict[str, Any]:
+    timezone_name = arguments.get("timezone")
+    zone = resolve_timezone(uid, timezone_name) if timezone_name is not None else None
     try:
         items = mcp_action_items.search_action_items(uid, arguments.get("query"), limit=arguments.get("limit", 10))
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)
-    return {"action_items": items}
+    result = {"action_items": _visible_items(uid, items)}
+    return localize_timestamps(result, zone) if zone is not None else result
 
 
 def create_action_item(

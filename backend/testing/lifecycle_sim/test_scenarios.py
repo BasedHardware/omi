@@ -500,7 +500,7 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
         assert 2 <= marker_count <= consumer.MAX_PER_PASS
         monkeypatch.setattr(consumer, 'MAX_COLLECTION_MARKERS', marker_count - 1)
     rebuild = consumer.rebuild
-    retire = jobs.retire_empty
+    retire = jobs.retire_stale
     decisions = []
 
     def checked_retirement(uid, conversation_id, **kwargs):
@@ -509,7 +509,7 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
             decisions.append(result)
         return result
 
-    monkeypatch.setattr(jobs, 'retire_empty', checked_retirement)
+    monkeypatch.setattr(jobs, 'retire_stale', checked_retirement)
 
     def after_discovery(uid, conversation_id):
         result = rebuild(uid, conversation_id)
@@ -535,11 +535,14 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
             assert not marker.get().exists and ref.get().to_dict() == row
             assert decisions == ['retired_no_objects']
             return
-        assert marker.get().exists
-        assert marker.get().update_time != observed.update_time
+        remaining = marker.get()
+        assert remaining.exists
         if ending == 'marker_race':
+            assert remaining.update_time != observed.update_time
             assert decisions == ['changed']
         else:
+            assert remaining.update_time == observed.update_time
+            assert remaining.get('requested_at') == observed.get('requested_at')
             assert decisions == ['producer_fenced']
             assert ref.get().to_dict()['record_upload_sessions']
         if ending == 'pressure_fenced':

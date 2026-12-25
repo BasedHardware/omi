@@ -75,6 +75,18 @@ def test_wire_change_or_removal_cannot_silently_break_old_consumers():
     assert registry.validate(doc, prior=prior)
 
 
+def test_released_event_can_add_an_optional_integer_without_changing_existing_calls():
+    prior = source()
+    doc = copy.deepcopy(prior)
+    fields = doc['events'][0]['properties']
+    fields['elapsedMs'] = {'type': 'int', 'wire_name': 'elapsed_ms', 'optional': True}
+    assert registry.validate(doc, prior=prior) == []
+    fields['elapsedMs'].pop('optional')
+    assert registry.validate(doc, prior=prior)
+    fields['elapsedMs'].update(type='String', optional=True)
+    assert registry.validate(doc, prior=prior)
+
+
 def test_legacy_and_unadopted_new_files_remain_free_but_adopted_calls_fail():
     path = 'app/lib/utils/analytics/analytics_manager.dart'
     assert not registry.raw_violations(path, 'analytics.track("new")', 'analytics.track("old")', [])

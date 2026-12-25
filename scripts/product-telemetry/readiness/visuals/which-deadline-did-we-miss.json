@@ -1,0 +1,41 @@
+{
+  "display": "ActionsBarValue",
+  "chartSettings": {
+    "xAxis": {
+      "column": "cause"
+    },
+    "yAxis": [
+      {
+        "column": "now_pct",
+        "settings": {
+          "display": {
+            "color": "#2a78d6",
+            "label": "Last 3 hours"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 0
+          }
+        }
+      },
+      {
+        "column": "before_pct",
+        "settings": {
+          "display": {
+            "color": "#b4b2a9",
+            "label": "Trailing 7 days"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 0
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "legendPosition": "top",
+    "showValuesOnSeries": true
+  }
+}

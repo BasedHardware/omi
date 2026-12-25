@@ -2,9 +2,16 @@
   "version": 1,
   "images": [
     {
+      "file": "001-mobile-ios-update-pair-prompt.png",
+      "platform": "mobile-ios",
+      "description": "While Omi restarts after the 3.0.28 update: accept the phone's pairing prompt",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
       "file": "002-mobile-ios-update-pairing.png",
       "platform": "mobile-ios",
-      "description": "After a 3.0.26 update that did not re-pair within 3 minutes: Reconnect Omi, one Reconnect button",
+      "description": "After a 3.0.28 update that did not re-pair within 3 minutes: Reconnect Omi, one Reconnect button",
       "captured_by": "agent",
       "source": "visual-audit"
     },

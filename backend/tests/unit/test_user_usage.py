@@ -21,7 +21,6 @@ os.environ.setdefault(
 
 from database import user_usage  # noqa: E402
 from database.firestore_read_metrics import FirestoreReadFamily, FirestoreReadMode  # noqa: E402
-from routers import users as users_router  # noqa: E402
 
 
 @pytest.fixture
@@ -320,7 +319,14 @@ class _HourlyQuery:
 
     def stream(self):
         def _match(doc):
-            return all(doc.get(f.field_path) == f.value for f in self._filters)
+            for f in self._filters:
+                value = doc.get(f.field_path)
+                if f.op_string == '>=':
+                    if value < f.value:
+                        return False
+                elif f.op_string != '==' or value != f.value:
+                    return False
+            return True
 
         return iter([_Snap(d) for d in self._docs if _match(d)])
 
@@ -567,56 +573,6 @@ def test_invalid_timezone_keeps_utc_period_buckets(mock_db, period):
     assert result[period]['transcription_seconds'] == 13245
 
 
-def test_usage_endpoint_serves_the_users_local_day_not_the_utc_day(mock_db, monkeypatch):
-    """Behavioural proof through the route the app actually calls.
-
-    The two tests above exercise the helper directly and so can only be written against the
-    tz-aware signature. This one goes through GET /v1/users/me/usage, which is the surface the
-    Flutter usage page hits, and therefore fails on unfixed source with a wrong total rather
-    than a signature error: the handler there never consults the stored timezone at all.
-
-    `routers.users` is imported at module scope like the other router-level unit tests. The
-    router graph is a heavy import, and paying it inside the test body charges ~26s of CPU to
-    this one test and trips the fast-unit duration guard.
-    """
-
-    _setup_hourly_docs(mock_db, _LA_HOURLY_DOCS)
-    monkeypatch.setattr(users_router.notification_db, 'get_user_time_zone', lambda uid: 'America/Los_Angeles')
-
-    class _FrozenDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return _LA_EVENING_NOW if tz is not None else _LA_EVENING_NOW.replace(tzinfo=None)
-
-    monkeypatch.setattr(user_usage, 'datetime', _FrozenDatetime)
-
-    result = users_router.get_user_usage_stats_endpoint(uid='uid')
-
-    # 600 (7am local, filed under the previous UTC date) + 300 (6pm local, filed under today's
-    # UTC date). Serving the UTC day alone finds only the 300.
-    assert result['today']['transcription_seconds'] == 900, result['today']
-
-
-@pytest.mark.parametrize(
-    'device,stored,expected',
-    [
-        ('Asia/Tokyo', 'America/Los_Angeles', 'Asia/Tokyo'),
-        ('Asia/Kolkata', None, 'Asia/Kolkata'),
-        ('Not/AZone', 'America/Los_Angeles', 'America/Los_Angeles'),
-        (None, 'Not/AZone', 'UTC'),
-        ('Not/AZone', None, 'UTC'),
-    ],
-)
-def test_usage_endpoint_prefers_valid_device_timezone(monkeypatch, device, stored, expected):
-    monkeypatch.setattr(users_router.notification_db, 'get_user_time_zone', lambda uid: stored)
-    get_usage = MagicMock(return_value={'today': {}, 'history': []})
-    monkeypatch.setattr(users_router.user_usage_db, 'get_current_user_usage', get_usage)
-
-    users_router.get_user_usage_stats_endpoint(uid='uid', time_zone=device)
-
-    get_usage.assert_called_once_with('uid', 'today', tz_name=expected)
-
-
 def test_all_time_usage_builds_totals_and_history_from_one_stream(mock_db, monkeypatch):
     query = MagicMock()
     query.stream.return_value = iter(
@@ -704,3 +660,41 @@ def test_mixed_document_attributes_only_the_unaccounted_residual(mock_db):
     assert by_plan["operator"]["questions"] == 2
     assert by_plan["_unattributed"]["questions"] == 3, "only the 3 unaccounted questions"
     assert sum(r["questions"] for r in by_plan.values()) == usage["questions"] == 5
+
+
+def test_tokyo_year_shows_closed_month_idle_work_without_spending_december_allowance(mock_db, monkeypatch):
+    import pytz
+    from database.batch_pipeline_projection_usage import usage_stamp
+
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    stamp = usage_stamp(now, '2026-11')
+
+    def hourly(at, seconds):
+        return dict(
+            year=at.year,
+            month=at.month,
+            day=at.day,
+            hour=at.hour,
+            id=at.strftime('%Y-%m-%d-%H'),
+            transcription_seconds=seconds,
+        )
+
+    docs = [hourly(now, 120)]
+    _setup_hourly_docs(mock_db, docs)
+    monkeypatch.setattr(user_usage.monthly_usage_totals, 'read_monthly_totals', lambda *a, **k: None)
+
+    def meter(month):
+        return user_usage.get_monthly_usage_stats_since.__wrapped__(
+            'u', month, datetime(2026, 1, 1, tzinfo=timezone.utc)
+        )['transcription_seconds']
+
+    def local_december():
+        _, history = user_usage._local_period_usage('u', now, pytz.timezone('Asia/Tokyo'), 'yearly')
+        return next(row['transcription_seconds'] for row in history if row['date'] == '2026-12-01')
+
+    assert meter(now) == local_december() == 120
+    docs.append(hourly(stamp, 600))
+    assert stamp.strftime('%Y-%m-%d %H') == '2026-11-30 23'
+    assert meter(stamp) == 600
+    assert meter(now) == 120
+    assert local_december() == 720

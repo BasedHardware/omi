@@ -1,3 +1,0 @@
-
-# Preserve upstream whitespace in native dependency patch context.
-app/scripts/mcumgr-attempt-*.patch -whitespace

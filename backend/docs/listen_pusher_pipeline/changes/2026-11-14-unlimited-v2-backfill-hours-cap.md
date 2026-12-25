@@ -20,5 +20,5 @@ capture is untouched even on a user-day above the cap. Above the cap the answer
 is the existing exhausted-allowance contract — offline segments take durable
 holds. Free, Plus and the deprecated paid tiers are unchanged in both modes.
 
-Contract section: [Funded transcription cap](../listen_pusher_pipeline.mdx#funded-transcription-cap).
+Contract section: [Funded transcription cap](../listen_pusher_pipeline/entitlement-and-caps.md#funded-transcription-cap).
 Runbook, readback and activation: [unlimited-v2-backfill-hours-cap](../runbooks/unlimited-v2-backfill-hours-cap.md).

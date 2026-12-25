@@ -53,14 +53,16 @@ KNOWN_LEVERS = frozenset(
         'tombstone_negative_cache',
         'sync_snapshot_resolve_cache',
         'conversation_list_cursor',  # conversations:_collect_visible_conversation_page
+        'conversation_list_bookmark_shadow',  # SCA-6364: count-verified offset bookmarks, measured only
+        'conversation_list_bookmark',  # SCA-6364: serve proven bookmarks; 0 restores the offset query
+        'conversation_day_list_cursor',  # opt-in keyset paging for the mobile day view
         'finjob_candidate_queries',  # conversation_finalization_jobs:{scan_in_progress,get_abandoned_byok,get_stale_processing}
-        'bpp_shared_owner_cache',  # Redis owner memo, certified by the transactional token
-        'bpp_shared_owner_shadow',  # sampled tokenless comparison; never authorizes
+        'bpp_shared_owner_cache',  # SCA-3508 (c'): uid cohort BPP_CERT_MODE=on serves; others shadow
+        'bpp_shared_owner_shadow',  # retired with D's v1 shadow; read only by the staging harness guard
         'bpp_tokenless_owner_shadow',  # sampled projection outcome comparison; never authorizes
         'bpp_tokenless_write_cache',  # opt in only after write-side shadow qualification
         'bpp_tokenless_write_audit',  # 0–100 basis points of enforced hits
         'bpp_tokenless_write_shadow',  # sampled comparison for write authority
-        'bpp_late_erasure_execute',  # 100 opens delayed erasure execution; proof capture stays on
         'bpp_status_skip',  # ship-on: content-free, read-only status polls
         'bpp_decision_cache',  # batch privacy: token-validated generation reuse across attempts, <= 60s
         'bpp_owner_memo',  # ship-on: batch privacy owner-level decision reuse, same per-use token certification; 0 restores id-set keying
@@ -70,6 +72,9 @@ KNOWN_LEVERS = frozenset(
         'privacy_ttl60',  # legal-hold fence, tombstone and deletion-marker decisions reused <= 60s, no token read
         'action_items_ttl120',  # action_items_cache: 120s default reuse under action_items_page
         'lifecycle_record_pending_head',  # lifecycle_metrics_queries:record_pending head(1)+count, key=serving replica
+        'sync_upload_transaction_reads',  # transaction-local snapshot reuse on POST /v2/sync-local-files
+        'sync_status_transaction_reads',  # transaction-local snapshot reuse on the GET poll route
+        'conversation_reconcile_snapshot_reuse',  # live builder load only, before commit revalidation
         'admission_frontier_hint',  # ship-on: owner activation reads the service frontier outside the txn; 0 restores the txn query
         'sync_allowance_single_resolve',  # ship-on: one admission answer; 0 restores the legacy two-call race
         'projection_attempt_hint_reuse',  # ship-on: reuse discovery snapshots and immutable projection policy
@@ -83,17 +88,19 @@ DEFAULT_PERCENTAGES = {
     'batch_timeliness_leader': 100,
     'admission_frontier_hint': 100,
     'sync_allowance_single_resolve': 100,
+    'sync_upload_transaction_reads': 100,
+    'sync_status_transaction_reads': 100,
+    'conversation_day_list_cursor': 100,
+    'conversation_reconcile_snapshot_reuse': 100,
     'projection_attempt_hint_reuse': 100,
     'projection_check_lazy_owner': 100,
     'bpp_owner_memo': 100,
-    # SCA-3508 phase 1 merges dark for the shared owner cache: Release ramps
-    # shadow, then enforcement, by config after per-route shadow evidence and
-    # revocation/account-deletion/erasure readbacks (privacy memo admission).
+    # SCA-3508 (c'): BPP_CERT_MODE=on serves the certificate only for this
+    # uid cohort; Release ramps it 1 -> 10 -> 50 -> 100 after the PR's gates.
     'bpp_shared_owner_cache': 0,
     'bpp_shared_owner_shadow': 0,
     'bpp_status_skip': 100,
     'bpp_owner_memo_enforce': 0,
-    'bpp_late_erasure_execute': 0,
 }
 
 

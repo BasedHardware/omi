@@ -84,7 +84,9 @@ python scripts/omi_flags.py --project <flag-project> history screen_task_jev_gat
 python scripts/omi_flags.py --project <flag-project> delete screen_task_jev_gate --reason "back to PostHog"
 ```
 
-- Only registry `kind: posthog` keys can be written; `experiment` keys stay on PostHog.
+- Only registry `kind: posthog` keys can be written; `experiment` keys stay on PostHog, except
+  `posthog.role: readout` experiments, which are assigned here and keep a 0% PostHog row for the
+  Experiment results only (never mirrored; `product/experiments/README.md`).
 - `set --dry-run` prints one JSON receipt for the current snapshot. It includes
   the full flag, metadata, and audit document paths and fields, plus the global
   version before and after the proposed write. `writes_sha256` hashes the UTF-8
@@ -199,4 +201,11 @@ Check the store against the emulator:
 ```bash
 firebase emulators:exec --only firestore --project demo-omi-flags \
   "backend/.venv/bin/python backend/scripts/omi_flags_emulator_test.py"
+```
+
+Experiment arms (a fresh emulator each, the store check expects version 1):
+
+```bash
+firebase emulators:exec --only firestore --project demo-omi-flags \
+  "backend/.venv/bin/python backend/scripts/flag_experiments_emulator_test.py"
 ```

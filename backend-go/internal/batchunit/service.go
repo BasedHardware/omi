@@ -73,7 +73,10 @@ func (s *Service) Admit(ctx context.Context, owner string, unit Unit) (queue.Job
 func (s *Service) Work(ctx context.Context, r *queue.Run) queue.Outcome {
 	defer r.Observe(StepSpeech)()
 	job := r.Job()
-	if _, ok := Stored(job.Checkpoint); ok {
+	if receipt, ok := Stored(job.Checkpoint); ok {
+		if receipt.Operation != queue.OperationID(job.Key, StepSpeech) {
+			return queue.Fail(CauseInputUnreadable)
+		}
 		s.Observer.Transcribed(true)
 		return queue.Done()
 	}
@@ -127,8 +130,19 @@ func (*Service) finish(receipt Receipt) queue.Outcome {
 // A committed result is stored and the job succeeds; it is never paid for twice and never
 // thrown away. With nothing committed, the job parks with the cause that exhausted it.
 func (s *Service) Exhausted(ctx context.Context, r *queue.Reconcile) queue.Resolution {
+	return s.Reconcile(ctx, r, func(err error) queue.Resolution {
+		return queue.LaterOnError(err, CauseStepFailed)
+	})
+}
+
+// Reconcile settles exhausted work and lets the caller classify step errors.
+// Queue handlers that use the standard retry policy call Exhausted.
+func (s *Service) Reconcile(ctx context.Context, r *queue.Reconcile, onError func(error) queue.Resolution) queue.Resolution {
 	job := r.Job()
-	if _, ok := Stored(job.Checkpoint); ok {
+	if receipt, ok := Stored(job.Checkpoint); ok {
+		if receipt.Operation != queue.OperationID(job.Key, StepSpeech) {
+			return queue.Park()
+		}
 		s.Observer.Transcribed(true)
 		return queue.Resolved()
 	}
@@ -150,14 +164,14 @@ func (s *Service) Exhausted(ctx context.Context, r *queue.Reconcile) queue.Resol
 		return queue.Park()
 	}
 	if err != nil {
-		return queue.LaterOnError(err, CauseStepFailed)
+		return onError(err)
 	}
 	checkpoint, err := Checkpoint(receipt)
 	if err != nil {
-		return queue.Later(CauseStepFailed, 0)
+		return onError(err)
 	}
 	if err := r.Save(ctx, StepStored, checkpoint); err != nil {
-		return queue.LaterOnError(err, CauseStepFailed)
+		return onError(err)
 	}
 	s.Observer.Transcribed(true)
 	return queue.Resolved()

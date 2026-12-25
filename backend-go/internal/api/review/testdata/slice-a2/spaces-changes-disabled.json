@@ -1,0 +1,32 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "review",
+  "id": "spaces-changes-disabled",
+  "rules": [
+    "spaces.changes.disabled"
+  ],
+  "given": {
+    "clock": "2026-12-11T08:00:00Z",
+    "id_seed": 32,
+    "firestore": {},
+    "redis": {},
+    "providers": [],
+    "config": {
+      "SPACES_SYNC_API_ENABLED": "false"
+    }
+  },
+  "when": {
+    "method": "GET",
+    "path": "/v1/spaces/uid-test-review-a2/changes",
+    "query": [
+      [
+        "cursor",
+        "bad"
+      ]
+    ],
+    "headers": [],
+    "json": null
+  },
+  "normalize": [],
+  "then": null
+}

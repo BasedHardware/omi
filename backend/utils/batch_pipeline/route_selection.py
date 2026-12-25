@@ -28,10 +28,8 @@ from typing import Any
 from config.batch_pipeline_vendor_routing import (
     parse_route_table,
     route_table_raw,
-    vendor_routing_allowlisted,
     vendor_routing_enabled,
     vendor_routing_percent,
-    vendor_routing_shadow_percent,
 )
 from config.policy.batch import cohort_bucket
 from utils.batch_pipeline import vendor_route_contracts as contracts
@@ -224,9 +222,7 @@ def failover_vendors(language: str | None, exclude: frozenset[str] | set[str] = 
 
 def _in_cohort(uid: str, percent: float) -> bool:
     # The batch-pipeline bucket (empty salt): with percent <= batch percent the cohort nests.
-    return bool(uid) and (
-        cohort_bucket(uid, contracts.VENDOR_ROUTING_COHORT_SALT) < percent or vendor_routing_allowlisted(uid)
-    )
+    return bool(uid) and cohort_bucket(uid, contracts.VENDOR_ROUTING_COHORT_SALT) < percent
 
 
 def _table_decision(
@@ -270,10 +266,6 @@ def select_route(
             decision = _builtin(language, byok, VendorRouteReason.KILL_SWITCH)
         elif not vendor_eligible or not _in_cohort(uid, vendor_routing_percent(batch_percent)):
             decision = _builtin(language, byok, VendorRouteReason.NOT_IN_COHORT)
-            if vendor_eligible and _in_cohort(uid, vendor_routing_shadow_percent()):
-                _log_shadow(
-                    language, byok=byok, uid=uid, served=decision, immediate_gpu_overflow=immediate_gpu_overflow
-                )
         else:
             decision = _table_decision(language, byok=byok, uid=uid, immediate_gpu_overflow=immediate_gpu_overflow)
     except Exception as error:
@@ -281,29 +273,6 @@ def select_route(
         decision = _builtin(language, byok, VendorRouteReason.UNKNOWN)
     metrics.route_decision(decision.selected, decision.reason)
     return decision
-
-
-def _log_shadow(
-    language: str | None,
-    *,
-    byok: bool,
-    uid: str,
-    served: RouteDecision,
-    immediate_gpu_overflow: Callable[[], bool] | None,
-) -> None:
-    """Decision quality for the shadow step: computed, logged without ids, never served."""
-    try:
-        shadow = _table_decision(language, byok=byok, uid=uid, immediate_gpu_overflow=immediate_gpu_overflow)
-    except Exception as error:
-        logger.warning('event=batch_vendor_route_shadow outcome=error exception_type=%s', type(error).__name__)
-        return
-    logger.info(
-        'event=batch_vendor_route_shadow route=%s reason=%s served=%s table=%s',
-        shadow.selected,
-        shadow.reason.value,
-        served.selected,
-        shadow.table_version,
-    )
 
 
 def overflow_vendors(language: str | None) -> tuple[str, ...]:

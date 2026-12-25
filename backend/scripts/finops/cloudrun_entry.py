@@ -6,6 +6,9 @@ Contract (matches the laptop cron shim, minus laptop-only paths):
   * date    = today (UTC) - 2, the GCP billing-export settlement frontier (D-2).
              A daily run also reloads up to GAP_FILL_CAP missing settled days in the
              trailing LOOKBACK_DAYS window, so one failed day does not stay a hole.
+  * book    = a daily run first writes the frontier's Stripe plan book alone
+             (run_unit_cost.py --book-only), so a later failure still leaves that
+             day's plan_revenue_daily snapshot; its failure only warns.
   * FINOPS_DATE = YYYY-MM-DD loads that settled date only (one-off backfill).
   * FINOPS_BACKFILL_FROM = YYYY-MM-DD loads through the frontier, oldest first,
               at most 45 dates, with the same per-date leases. Mutually exclusive
@@ -13,7 +16,9 @@ Contract (matches the laptop cron shim, minus laptop-only paths):
   * FINOPS_SPEND_BACKFILL_FROM = YYYY-MM-DD reloads ONLY the spend ledger (spend_daily, its
               source tables and the margin_daily view) for that date through the frontier in
               one windowed run (run_unit_cost.py --spend-only): no users snapshot, gateway
-              ledger, Firestore, unit-cost or plan-revenue rows. Exclusive with the two above;
+              ledger, Firestore, unit-cost driver or plan-revenue MRR rows. It does refresh the
+              four trial columns on existing plan_revenue_daily rows and re-pins the existing
+              unit_cost_daily ledger plan allocations for the restated dates. Exclusive with the two above;
               at most SPEND_BACKFILL_CAP days. Remove the env override after the one-off run.
   * overlap = one producer run per date, globally. A GCS lease object
               (``gs://<FINOPS_LOCK_BUCKET>/locks/unit-cost/<date>.lock``) is created
@@ -48,6 +53,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import cloudrun  # noqa: E402
+import finops_config  # noqa: E402
 
 SETTLEMENT_LAG_DAYS = 2
 LOCK_TTL_HOURS = 6  # a crashed run's lease expires; content is just provenance metadata
@@ -228,6 +234,20 @@ def dates_for_run(today: dt.date, present: set[str] | None, explicit: str, backf
     return extras + [frontier]
 
 
+def ensure_config() -> dict | None:
+    """Fetch the private GCS config bundle into FINOPS_RUN_ROOT/config.
+
+    A preset FINOPS_CONFIG_DIR is a local/test override only; on Cloud Run
+    (CLOUD_RUN_JOB set) the verified bundle is always fetched.
+    """
+    if os.environ.get("FINOPS_CONFIG_DIR", "").strip() and not os.environ.get("CLOUD_RUN_JOB", "").strip():
+        return None
+    run_root = pathlib.Path(os.environ.get("FINOPS_RUN_ROOT", "/tmp/finops-runs"))
+    meta = finops_config.fetch_gcs_bundle(run_root / "config", project=cloudrun.PROJECT)
+    sys.stderr.write("finops config loaded: sha256=%s kb_sha=%s\n" % (meta["config_sha256"][:12], meta["kb_sha"][:12]))
+    return meta
+
+
 def main() -> int:
     today = dt.datetime.now(dt.timezone.utc).date()
     identity = cloudrun.assert_runtime_identity()
@@ -239,6 +259,7 @@ def main() -> int:
             raise SystemExit("FINOPS_SPEND_BACKFILL_FROM is exclusive with FINOPS_DATE and FINOPS_BACKFILL_FROM")
         os.environ.setdefault("FINOPS_RUN_ROOT", "/tmp/finops-runs")
         os.environ["FINOPS_AUTH"] = "cloudrun"
+        ensure_config()
         start, end = spend_window(today, spend_from)
         sys.stderr.write("finops cloudrun producer: spend-only %s..%s runtime_sa=%s\n" % (start, end, identity))
         return run_spend_backfill(start, end)
@@ -254,6 +275,10 @@ def main() -> int:
 
     os.environ.setdefault("FINOPS_RUN_ROOT", "/tmp/finops-runs")
     os.environ["FINOPS_AUTH"] = "cloudrun"
+    ensure_config()
+
+    if not explicit and not backfill_from:
+        snapshot_book(settlement_frontier(today).isoformat())
 
     failed = []
     for date in dates:
@@ -284,6 +309,13 @@ def run_spend_backfill(start: str, end: str) -> int:
         release_lease(SPEND_BACKFILL_LEASE)  # one-off, also on timeout: never blocks a later run
 
 
+def snapshot_book(frontier: str) -> None:
+    """Today's Stripe book first: Stripe is not replayable, so a day whose later steps fail
+    would otherwise have no snapshot (Omi TV MRR gaps, 2026-12-16/17). Non-fatal."""
+    if subprocess_run(frontier, book_only=True) != 0:
+        sys.stderr.write("WARNING: plan book snapshot failed for %s; the full run still loads it\n" % frontier)
+
+
 def run_one(date: str) -> int:
     if not acquire_lease(date):
         if not takeover_if_stale(date):
@@ -301,7 +333,7 @@ def run_one(date: str) -> int:
     return rc
 
 
-def subprocess_run(date: str, backfill_from: str = "", spend_only: bool = False) -> int:
+def subprocess_run(date: str, backfill_from: str = "", spend_only: bool = False, book_only: bool = False) -> int:
     import subprocess
 
     entry = HERE / "run_unit_cost.py"
@@ -312,6 +344,8 @@ def subprocess_run(date: str, backfill_from: str = "", spend_only: bool = False)
         argv += ["--backfill-from", backfill_from]
     if spend_only:
         argv.append("--spend-only")
+    if book_only:
+        argv.append("--book-only")
     p = subprocess.run(
         argv,
         capture_output=True,

@@ -9,6 +9,7 @@ import 'package:omi/core/app_shell.dart';
 import 'package:omi/pages/settings/data_export.dart';
 import 'package:omi/pages/settings/widgets/leave_flow_widgets.dart';
 import 'package:omi/services/account_deletion_data.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:provider/provider.dart';
 
@@ -168,9 +169,9 @@ class _DeletePauseInsteadStepState extends State<_DeletePauseInsteadStep> {
         await flow.pauseRecording!();
       } else {
         final capture = context.read<CaptureProvider>();
-        await capture.pauseCapture();
+        await capture.pauseCapture(source: CaptureMuteSource.deleteAccount);
         // Also persist the device off toggle when no source is currently live.
-        await capture.pauseDeviceRecording();
+        await capture.pauseDeviceRecording(source: CaptureMuteSource.deleteAccount);
       }
       if (!mounted) return;
       OmiFeedback.confirm(context, context.l10n.deletePauseConfirmation);

@@ -1,0 +1,64 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "record_created",
+        "settings": {
+          "display": {
+            "color": "#9866c8",
+            "label": "Record created"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "transcript",
+        "settings": {
+          "display": {
+            "color": "#2a78d6",
+            "label": "Transcript ready"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "combined",
+        "settings": {
+          "display": {
+            "color": "#138660",
+            "label": "Card and transcript"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "goalLines": [
+      {
+        "label": "100% of conversations",
+        "value": 100
+      }
+    ],
+    "showLegend": true,
+    "legendPosition": "top",
+    "leftYAxisSettings": {
+      "label": "Ready within 5 min (%)",
+      "startAtZero": true
+    }
+  }
+}

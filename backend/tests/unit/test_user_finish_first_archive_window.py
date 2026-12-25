@@ -14,6 +14,7 @@ from google.cloud import firestore
 
 from config import server_batch
 from database import conversation_finalization_jobs as jobs
+from database import finalization_queue_age
 from routers import conversation_finalization as worker_router
 from utils.conversations import demand_processing, finalizer
 from utils.conversations import lifecycle
@@ -140,7 +141,7 @@ def test_committed_audio_is_not_uncommitted():
     assert not server_batch.user_finish_admits('uid-1', committed, NOW)
 
 
-def _worker(monkeypatch, first, later):
+def _worker(monkeypatch, first, later, *, persist_capture=False):
     """Run the finalizer over ``first``; each later read returns the next of ``later``."""
     calls, reads = [], list(later)
 
@@ -156,6 +157,8 @@ def _worker(monkeypatch, first, later):
             return True
         if function is finalizer.lifecycle_service.complete_server_batch_capture:
             calls.append(('complete', args[2]))
+            if persist_capture:
+                return function(*args, **kwargs)
             return 'completed'
         if function is jobs.mark_finalization_retryable:
             calls.append('defer')
@@ -274,39 +277,134 @@ async def test_worker_defers_an_uncommitted_finish_and_replays_without_spending_
 
 
 @pytest.mark.asyncio
+async def test_a_wait_whose_rechecks_never_reach_a_worker_counts_as_a_stuck_job(monkeypatch):
+    db, job_path, clock, _deltas, deliver = _route(monkeypatch)
+    _worker(monkeypatch, db.rows[ROW], [])
+    job = db.rows[job_path]
+    job['live_archive_wait_started_at'] = NOW - timedelta(hours=5)
+    await deliver(1)
+    assert job['reconcile_after_at'] == NOW + timedelta(hours=1)
+    assert finalization_queue_age.is_scheduled_archive_wait(job, clock[0])
+
+    # The recheck is dispatched on time and is in flight, which is healthy.
+    clock[0] = NOW + timedelta(hours=1)
+    assert jobs.claim_finalization_replay(job_path[1], stale_after=timedelta(minutes=5))['created']
+    assert finalization_queue_age.is_scheduled_archive_wait(job, clock[0])
+
+    # Each lost task only moves the due time forward.
+    for _ in range(3):
+        clock[0] = job['reconcile_after_at']
+        assert jobs.claim_finalization_replay(job_path[1], stale_after=timedelta(minutes=5))['created']
+    clock[0] += timedelta(minutes=1)
+    assert job['reconcile_after_at'] > clock[0]
+    assert not finalization_queue_age.is_scheduled_archive_wait(job, clock[0])
+
+
+@pytest.mark.asyncio
 async def test_each_redelivery_inside_the_bound_defers_again(monkeypatch):
     db, job_path, clock, _deltas, deliver = _route(monkeypatch)
-    db.rows[job_path]['live_archive_wait_started_at'] = NOW - jobs.LIVE_ARCHIVE_MAX_WAIT + timedelta(seconds=1)
+    db.rows[job_path]['live_archive_wait_started_at'] = (
+        NOW - jobs.LIVE_ARCHIVE_FAST_RECHECK_WINDOW + timedelta(seconds=1)
+    )
     _worker(monkeypatch, db.rows[ROW], [])
 
     response = await deliver(1)
 
     assert json.loads(response.body) == {'status': 'deferred'}
     job = db.rows[job_path]
-    # The first deferral's start is kept, so the bound counts from the first uncommitted delivery.
-    assert job['live_archive_wait_started_at'] == NOW - jobs.LIVE_ARCHIVE_MAX_WAIT + timedelta(seconds=1)
+    # The fast recheck window starts at the first uncommitted delivery.
+    assert job['live_archive_wait_started_at'] == NOW - jobs.LIVE_ARCHIVE_FAST_RECHECK_WINDOW + timedelta(seconds=1)
     assert job['attempt_count'] == 4
 
 
 @pytest.mark.asyncio
-async def test_deferral_is_bounded_then_takes_the_counted_not_closed_retry(monkeypatch):
-    db, job_path, clock, deltas, deliver = _route(monkeypatch, attempt_count=1)
-    started = NOW - jobs.LIVE_ARCHIVE_MAX_WAIT
-    db.rows[job_path]['live_archive_wait_started_at'] = started
+@pytest.mark.parametrize('audio_received', [True, False])
+async def test_open_archive_parks_then_processes_late_audio(monkeypatch, audio_received):
+    db, job_path, clock, _deltas, deliver = _route(monkeypatch, attempt_count=1)
+    job_id = job_path[1]
+    started = NOW - jobs.LIVE_ARCHIVE_FAST_RECHECK_WINDOW
+    db.rows[job_path].update(live_archive_wait_started_at=started, dispatch_generation=5)
+    db.rows[ROW].update(server_batch_audio_received=audio_received, private_cloud_sync_enabled=True)
     row_before = dict(db.rows[ROW])
-    calls = _worker(monkeypatch, db.rows[ROW], [])
+    _worker(monkeypatch, db.rows[ROW], [])
+
+    response = await deliver(5)
+
+    assert (response.status_code, json.loads(response.body)) == (200, {'status': 'deferred'})
+    job = db.rows[job_path]
+    assert job['status'] == 'queued'
+    assert job['last_failure_code'] == jobs.LIVE_ARCHIVE_UNCOMMITTED
+    assert job['attempt_count'] == job['worker_claim_count'] == 1
+    assert job['live_archive_wait_started_at'] == started
+    assert not job.get('budget_requeue_count')
+    assert db.rows[ROW] == row_before
+    duplicate = await deliver(5)
+    assert duplicate.status_code == 200
+    assert json.loads(duplicate.body) == {'status': 'dropped', 'reason': 'not_actionable'}
+    due = NOW + jobs.LIVE_ARCHIVE_SLOW_RECHECK_INTERVAL
+    assert job['reconcile_after_at'] == due
+
+    stale_after = timedelta(minutes=5)
+    clock[0] = due - timedelta(seconds=1)
+    assert not jobs.claim_finalization_replay(job_id, stale_after=stale_after)['created']
+
+    committed = {
+        **row_before,
+        'server_batch_audio_received': True,
+        'has_content': True,
+        'server_batch_audio_start': 1.0,
+        'server_batch_audio_end': 38.0,
+    }
+    db.rows[ROW] = committed
+    monkeypatch.setattr(jobs, 'stop_quiet_check_for_conversation', lambda *args, **kwargs: None)
+    monkeypatch.setattr(jobs, 'invalidate_people_stats_cache', lambda *args, **kwargs: None)
+    monkeypatch.setattr(jobs.conversations_db, 'serving_for', lambda *args, **kwargs: False)
+    calls = _worker(monkeypatch, committed, [], persist_capture=True)
+    clock[0] = due
+    replay = jobs.claim_finalization_replay(job_id, stale_after=stale_after, max_attempts=5)
+    assert replay['created'] and replay['dispatch_generation'] == 6
+
+    response = await deliver(6)
+    duplicate = await deliver(6)
+
+    assert (response.status_code, json.loads(response.body)) == (200, {'status': 'done'})
+    assert (duplicate.status_code, json.loads(duplicate.body)) == (200, {'status': 'acked', 'job_status': 'completed'})
+    assert calls == [('register', committed), ('complete', committed)]
+    assert db.rows[job_path]['terminal_outcome'] == 'success'
+    row = db.rows[ROW]
+    assert row['status'] == 'completed'
+    assert row['home_transcription_pending_at'] == due
+    assert (row['finalization_job_id'], row['finalization_revision']) == (job_id, row_before['finalization_revision'])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('waited', 'recheck'),
+    [
+        (timedelta(minutes=10) - timedelta(seconds=1), timedelta(seconds=10)),
+        (timedelta(minutes=10), timedelta(minutes=1)),
+        (timedelta(hours=1) - timedelta(seconds=1), timedelta(minutes=1)),
+        (timedelta(hours=1), timedelta(hours=1)),
+        (timedelta(days=30), timedelta(hours=1)),
+    ],
+)
+async def test_an_open_archive_backs_off_to_hourly_and_never_gives_up(monkeypatch, waited, recheck):
+    db, job_path, clock, _deltas, deliver = _route(monkeypatch)
+    db.rows[job_path]['live_archive_wait_started_at'] = NOW - waited
+    _worker(monkeypatch, db.rows[ROW], [])
 
     response = await deliver(1)
 
-    # The pre-existing safe path: a counted retry that leaves the conversation and its audio alone.
-    assert (response.status_code, json.loads(response.body)) == (500, {'status': 'retry'})
-    assert calls == ['defer']
-    assert db.rows[ROW] == row_before
+    assert (response.status_code, json.loads(response.body)) == (200, {'status': 'deferred'})
     job = db.rows[job_path]
     assert job['status'] == 'queued'
-    assert job['attempt_count'] == 2
-    assert job['last_failure_code'] != 'live_archive_uncommitted'
-    assert job['live_archive_wait_started_at'] == started
+    assert job['attempt_count'] == job['worker_claim_count'] == 4
+    assert job['reconcile_after_at'] == NOW + recheck
+    # The claim honours the due time, and the job is still replayable after any wait.
+    clock[0] = NOW + recheck - timedelta(seconds=1)
+    assert not jobs.claim_finalization_replay(job_path[1], stale_after=timedelta(minutes=5))['created']
+    clock[0] = NOW + recheck
+    assert jobs.claim_finalization_replay(job_path[1], stale_after=timedelta(minutes=5), max_attempts=5)['created']
 
 
 @pytest.mark.asyncio

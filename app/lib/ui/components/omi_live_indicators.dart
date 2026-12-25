@@ -156,8 +156,8 @@ class _ArcPainter extends CustomPainter {
       oldDelegate.turns != turns || oldDelegate.color != color || oldDelegate.strokeWidth != strokeWidth;
 }
 
-/// The live dot: green, gently pulsing while [live]; grey and still otherwise (paused, waiting).
-/// Green is reserved for live and listening. Still under Reduce Motion.
+/// The live dot: the accent ([OmiColors.live], black on light, white on dark), gently pulsing while
+/// [live]; grey and still otherwise (paused, waiting). Never a status colour. Still under Reduce Motion.
 class OmiLiveDot extends StatefulWidget {
   const OmiLiveDot({super.key, this.live = true, this.size = 10});
 
@@ -189,8 +189,7 @@ class _OmiLiveDotState extends State<OmiLiveDot> with SingleTickerProviderStateM
     final dot = Container(
       width: widget.size,
       height: widget.size,
-      decoration:
-          BoxDecoration(color: widget.live ? OmiColors.success : OmiColors.textTertiary, shape: BoxShape.circle),
+      decoration: BoxDecoration(color: widget.live ? OmiColors.live : OmiColors.textTertiary, shape: BoxShape.circle),
     );
     if (!widget.live || reduceMotion) return dot;
     return FadeTransition(opacity: Tween<double>(begin: 1, end: 0.35).animate(_pulse), child: dot);

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-money-precision-narrower-than-provider",
+  "family": "input-tolerance",
+  "violated_contract": "A money parser at a provider boundary must accept every amount precision the provider actually emits and apply the business rounding rule explicitly. admin.omi.me's affiliate payout preflight parsed GoAffPro balances and commissions as exact cents, but GoAffPro returns up to 4 decimals, so 32 of 37 Stripe affiliates owed at least $10 failed preflight and could never be paid (SCA-9141).",
+  "canonical_prevention": "Parse provider amounts exactly from their decimal text into an integer unit finer than any precision the provider emits (micro-dollars), compare totals in that unit, and derive the charged amount with an explicit, tested rounding rule (round down). Pin real provider shapes, including 3 and 4 decimal amounts, in the route's unit suite.",
+  "canonical_prevention_artifact": [
+    "web/admin/app/api/omi/affiliate-payouts/__tests__/rate-limits.test.ts"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "web/admin/lib/goaffpro.ts",
+    "web/admin/app/api/omi/affiliate-payouts/"
+  ],
+  "status": "open"
+}

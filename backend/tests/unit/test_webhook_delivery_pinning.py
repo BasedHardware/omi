@@ -27,6 +27,7 @@ def delivery(monkeypatch):
     client.post = AsyncMock(return_value=httpx.Response(200))
     monkeypatch.setattr(webhooks, 'get_pinned_delivery_client', lambda: client)
     monkeypatch.setattr(webhooks.asyncio, 'sleep', AsyncMock())
+    monkeypatch.setattr(webhooks, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(webhooks, 'enqueue_dev_webhook_dlq', MagicMock())
     monkeypatch.setattr(webhooks, 'user_webhook_status_db', MagicMock(return_value=True))
     monkeypatch.setattr(webhooks, 'get_user_webhook_db', MagicMock(return_value=URL))
@@ -389,3 +390,24 @@ def test_safe_request_targets_deduplicates_repeated_answers(monkeypatch):
         f'https://{PUBLIC_IP}/hook?token=secret-query',
         'https://1.1.1.1/hook?token=secret-query',
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('circuit_open', [False, True])
+async def test_source_removed_before_retry_or_queue_is_never_delivered(delivery, monkeypatch, circuit_open):
+    client, _, cb = delivery
+    cb.allow_request.return_value = not circuit_open
+    client.post.return_value = httpx.Response(503)
+    monkeypatch.setattr(webhooks, '_get_dev_webhook_retry_delays', lambda: (0.0,))
+    checks = []
+
+    def check(uid, ids):
+        checks.append((uid, ids))
+        return set(ids) if circuit_open or len(checks) > 1 else set()
+
+    monkeypatch.setattr(webhooks, 'deleted_ids', check)
+    await webhooks.conversation_created_webhook('owner', MagicMock(id='card', is_locked=False))
+    assert checks == [('owner', ['card'])] * (1 if circuit_open else 2)
+    assert client.post.await_count == (0 if circuit_open else 1)
+    webhooks.enqueue_dev_webhook_dlq.assert_not_called()
+    webhooks.record_dev_webhook_failure.assert_not_called()

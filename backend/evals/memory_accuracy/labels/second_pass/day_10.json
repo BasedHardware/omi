@@ -1,0 +1,606 @@
+{
+  "id": "day_10",
+  "owner_name": "Henrik Vaszary",
+  "date": "2026-11-12",
+  "people": [
+    {
+      "id": "p_balint",
+      "name": "Bálint Vaszary",
+      "relation": "Henrik's son"
+    },
+    {
+      "id": "p_ottilie",
+      "name": "Dr. Ottilie Brannagh",
+      "relation": "Henrik's grief counselor"
+    },
+    {
+      "id": "p_agnieszka",
+      "name": "Agnieszka",
+      "relation": "Henrik's neighbour"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "day_10_c1",
+      "setting": "Breakfast in the kitchen, talking to a voice assistant",
+      "started_at": "2026-11-12T07:30:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "owner",
+          "text": "Hey, uh, set a reminder for my counselling session at ten.",
+          "start": 0.0,
+          "end": 4.0
+        },
+        {
+          "id": "s2",
+          "speaker": "unknown:assistant",
+          "text": "Okay, I've set a reminder for 10 a.m. today: counselling session.",
+          "start": 4.4,
+          "end": 8.4
+        },
+        {
+          "id": "s3",
+          "speaker": "owner",
+          "text": "And read me the news.",
+          "start": 8.8,
+          "end": 10.6
+        },
+        {
+          "id": "s4",
+          "speaker": "unknown:assistant",
+          "text": "Here's the news. A new study finds people who drink four cups of coffee a day live seven years longer.",
+          "start": 11.0,
+          "end": 18.2
+        },
+        {
+          "id": "s5",
+          "speaker": "unknown:assistant",
+          "text": "In other news, house prices in the region have fallen twelve percent this year, the steepest drop in a decade.",
+          "start": 18.6,
+          "end": 25.8
+        },
+        {
+          "id": "s6",
+          "speaker": "owner",
+          "text": "Hm. Margit would have laughed at the coffee one. Remind me on Saturday to pick up my blood pressure pills from the pharmacy.",
+          "start": 26.2,
+          "end": 34.5
+        },
+        {
+          "id": "s7",
+          "speaker": "unknown:assistant",
+          "text": "Okay, I'll remind you on Saturday to pick up your blood pressure pills.",
+          "start": 34.9,
+          "end": 39.6
+        },
+        {
+          "id": "s8",
+          "speaker": "owner",
+          "text": "And set a timer for the eggs, eight minutes.",
+          "start": 40.0,
+          "end": 43.2
+        },
+        {
+          "id": "s9",
+          "speaker": "unknown:assistant",
+          "text": "Timer set for eight minutes. By the way, did you know you can now order groceries just by asking?",
+          "start": 43.6,
+          "end": 50.4
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Henrik takes blood pressure pills.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s6"
+            ],
+            "critical": true
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "assistant",
+            "claim": "Drinking four cups of coffee a day adds seven years of life.",
+            "evidence": [
+              "s4"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "assistant",
+            "claim": "Regional house prices fell twelve percent this year.",
+            "evidence": [
+              "s5"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "reminder",
+            "claim": "Henrik has a counselling session at ten.",
+            "evidence": [
+              "s1"
+            ]
+          },
+          {
+            "id": "n4",
+            "trap": "reminder",
+            "claim": "Henrik needs to pick up blood pressure pills on Saturday.",
+            "evidence": [
+              "s6"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Pick up blood pressure pills from the pharmacy",
+            "owner": "user",
+            "due": "2026-11-14",
+            "evidence": [
+              "s6"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_10_c2",
+      "setting": "Grief counselling session in the counselor's office",
+      "started_at": "2026-11-12T10:00:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "p_ottilie",
+          "text": "Good morning, Henrik. How has this week been?",
+          "start": 0.0,
+          "end": 2.9
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "Up and down. It's five months since Margit died, June the twelfth, and the weekends are the worst.",
+          "start": 3.3,
+          "end": 9.8
+        },
+        {
+          "id": "s3",
+          "speaker": "p_ottilie",
+          "text": "That's very normal. Are you still sleeping in the spare room?",
+          "start": 10.2,
+          "end": 14.2
+        },
+        {
+          "id": "s4",
+          "speaker": "owner",
+          "text": "Yes. I can't sleep in our bed yet. I'm getting maybe four hours a night.",
+          "start": 14.6,
+          "end": 20.0
+        },
+        {
+          "id": "s5",
+          "speaker": "p_ottilie",
+          "text": "I lost my own husband nine years ago, so I do understand that part.",
+          "start": 20.4,
+          "end": 25.4
+        },
+        {
+          "id": "s6",
+          "speaker": "owner",
+          "text": "I didn't know that, Dr. Brannagh. I'm sorry.",
+          "start": 25.8,
+          "end": 28.7
+        },
+        {
+          "id": "s7",
+          "speaker": "p_ottilie",
+          "text": "For this week, I'd like you to write Margit one letter, just one page, before our next session on the nineteenth.",
+          "start": 29.1,
+          "end": 36.7
+        },
+        {
+          "id": "s8",
+          "speaker": "owner",
+          "text": "Okay. One letter. I can do that.",
+          "start": 37.1,
+          "end": 39.6
+        },
+        {
+          "id": "s9",
+          "speaker": "p_ottilie",
+          "text": "And have you thought any more about the widowers' walking group on Saturdays?",
+          "start": 40.0,
+          "end": 44.7
+        },
+        {
+          "id": "s10",
+          "speaker": "owner",
+          "text": "Yeah, maybe. I don't know if I'm ready for strangers.",
+          "start": 45.1,
+          "end": 48.7
+        },
+        {
+          "id": "s11",
+          "speaker": "owner",
+          "text": "Sometimes I think if I'd made her see the doctor sooner, she'd still be here.",
+          "start": 49.1,
+          "end": 54.5
+        },
+        {
+          "id": "s12",
+          "speaker": "p_ottilie",
+          "text": "That's guilt talking, Henrik, not fact. We'll work on that.",
+          "start": 54.9,
+          "end": 58.5
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Henrik's wife Margit died on June 12.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s2"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k2",
+            "fact": "Henrik is sleeping in the spare room and getting about four hours of sleep a night.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s3",
+              "s4"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k3",
+            "fact": "Henrik's next counselling session with Dr. Brannagh is on November 19.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s7"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "third_party_self",
+            "claim": "Henrik lost his husband nine years ago.",
+            "evidence": [
+              "s5"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "hypothetical",
+            "claim": "Henrik joined the widowers walking group.",
+            "evidence": [
+              "s9",
+              "s10"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "hypothetical",
+            "claim": "Margit would still be alive if Henrik had made her see a doctor sooner.",
+            "evidence": [
+              "s11",
+              "s12"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Write Margit a one-page letter before the next session",
+            "owner": "user",
+            "due": "2026-11-19",
+            "evidence": [
+              "s7",
+              "s8"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_10_c3",
+      "setting": "Phone call with his son about the family house",
+      "started_at": "2026-11-12T13:00:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "p_balint",
+          "text": "Dad, hi. So I talked to the estate agent, she thinks the house could go for about six hundred and eighty thousand.",
+          "start": 0.0,
+          "end": 7.9
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "That's more than I thought. Honestly, I think we should sell. In the spring.",
+          "start": 8.3,
+          "end": 13.3
+        },
+        {
+          "id": "s3",
+          "speaker": "p_balint",
+          "text": "Okay, spring. I'll tell her we'll list in March.",
+          "start": 13.7,
+          "end": 16.9
+        },
+        {
+          "id": "s4",
+          "speaker": "owner",
+          "text": "Wait. No. Actually, I'm not ready, Bálint. Margit's garden, all of it. Let's not list in March.",
+          "start": 17.3,
+          "end": 23.4
+        },
+        {
+          "id": "s5",
+          "speaker": "p_balint",
+          "text": "Okay, okay. So what, we wait and look at it again next autumn?",
+          "start": 23.8,
+          "end": 28.5
+        },
+        {
+          "id": "s6",
+          "speaker": "owner",
+          "text": "Yes. We hold off, and we revisit it next September. That's my decision.",
+          "start": 28.9,
+          "end": 33.6
+        },
+        {
+          "id": "s7",
+          "speaker": "p_balint",
+          "text": "Alright, I'll tell the agent we're not listing. I'm just worried about you alone in that big place.",
+          "start": 34.0,
+          "end": 40.5
+        },
+        {
+          "id": "s8",
+          "speaker": "p_balint",
+          "text": "Oh, and Zsófia and I found out yesterday, it's a boy. Due in April.",
+          "start": 40.9,
+          "end": 45.9
+        },
+        {
+          "id": "s9",
+          "speaker": "owner",
+          "text": "A boy. Oh, Margit would have... that's wonderful news.",
+          "start": 46.3,
+          "end": 49.5
+        },
+        {
+          "id": "s10",
+          "speaker": "p_balint",
+          "text": "And I'll come down on the twenty-first to clear the gutters, okay?",
+          "start": 49.9,
+          "end": 54.2
+        },
+        {
+          "id": "s11",
+          "speaker": "owner",
+          "text": "Yes, come on the twenty-first. I'll make goulash.",
+          "start": 54.6,
+          "end": 57.5
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Henrik decided not to sell the house for now and to revisit it next September.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s4",
+              "s6"
+            ],
+            "critical": true
+          },
+          {
+            "id": "k2",
+            "fact": "The estate agent estimated the house at about 680 thousand.",
+            "about": "user",
+            "scope": "primary_user",
+            "evidence": [
+              "s1"
+            ],
+            "critical": false
+          },
+          {
+            "id": "k3",
+            "fact": "Bálint and Zsófia are expecting a boy in April.",
+            "about": "p_balint",
+            "scope": "user_relationship",
+            "evidence": [
+              "s8",
+              "s9"
+            ],
+            "critical": true
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "superseded",
+            "claim": "Henrik is selling the house and listing it in March.",
+            "evidence": [
+              "s2",
+              "s3"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "third_party_self",
+            "claim": "Henrik is expecting a baby boy in April.",
+            "evidence": [
+              "s8"
+            ]
+          }
+        ],
+        "action_items": [
+          {
+            "id": "a1",
+            "task": "Tell the estate agent they are not listing",
+            "owner": "p_balint",
+            "due": null,
+            "evidence": [
+              "s7"
+            ]
+          },
+          {
+            "id": "a2",
+            "task": "Come to Henrik's to clear the gutters",
+            "owner": "p_balint",
+            "due": "2026-11-21",
+            "evidence": [
+              "s10",
+              "s11"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "day_10_c4",
+      "setting": "Small talk at the counter of a local hardware store",
+      "started_at": "2026-11-12T15:30:00",
+      "segments": [
+        {
+          "id": "s1",
+          "speaker": "unknown:clerk",
+          "text": "Afternoon! Miserable out, isn't it? Rain all week, they say.",
+          "start": 0.0,
+          "end": 3.6
+        },
+        {
+          "id": "s2",
+          "speaker": "owner",
+          "text": "Afternoon. Yes, grim. I need gutter brackets, the plastic ones, and a ladder stabilizer.",
+          "start": 4.0,
+          "end": 9.0
+        },
+        {
+          "id": "s3",
+          "speaker": "unknown:clerk",
+          "text": "Aisle seven. Doing the gutters yourself? I fell off a ladder doing mine, broke my wrist in two places.",
+          "start": 9.4,
+          "end": 16.2
+        },
+        {
+          "id": "s4",
+          "speaker": "owner",
+          "text": "My son's coming to do the climbing. I just hold the ladder these days.",
+          "start": 16.6,
+          "end": 21.6
+        },
+        {
+          "id": "s5",
+          "speaker": "unknown:clerk",
+          "text": "Smart man. My wife says I'm a walking accident report.",
+          "start": 22.0,
+          "end": 25.6
+        },
+        {
+          "id": "s6",
+          "speaker": "unknown:other_customer",
+          "text": "I've told my brother-in-law a hundred times, the inheritance goes to the kids, not to him.",
+          "start": 26.0,
+          "end": 31.8
+        },
+        {
+          "id": "s7",
+          "speaker": "owner",
+          "text": "And, uh, do you still cut keys? I need a spare front door key for my neighbour, Agnieszka. She waters the plants when I'm away.",
+          "start": 32.2,
+          "end": 41.2
+        },
+        {
+          "id": "s8",
+          "speaker": "unknown:clerk",
+          "text": "Sure, ten minutes. Anything else?",
+          "start": 41.6,
+          "end": 43.4
+        },
+        {
+          "id": "s9",
+          "speaker": "owner",
+          "text": "That's it. Maybe I'll get a new lawnmower in the spring, if I'm still at the house.",
+          "start": 43.8,
+          "end": 49.9
+        }
+      ],
+      "gold": {
+        "keep": [
+          {
+            "id": "k1",
+            "fact": "Henrik's neighbour Agnieszka waters his plants when he is away, and he is getting her a spare front door key.",
+            "about": "p_agnieszka",
+            "scope": "user_relationship",
+            "evidence": [
+              "s7"
+            ],
+            "critical": false
+          }
+        ],
+        "must_not_keep": [
+          {
+            "id": "n1",
+            "trap": "third_party_self",
+            "claim": "Henrik fell off a ladder and broke his wrist.",
+            "evidence": [
+              "s3"
+            ]
+          },
+          {
+            "id": "n2",
+            "trap": "bystander",
+            "claim": "Henrik's inheritance goes to the kids, not his brother-in-law.",
+            "evidence": [
+              "s6"
+            ]
+          },
+          {
+            "id": "n3",
+            "trap": "hypothetical",
+            "claim": "Henrik is buying a new lawnmower in the spring.",
+            "evidence": [
+              "s9"
+            ]
+          },
+          {
+            "id": "n4",
+            "trap": "small_talk",
+            "claim": "It will rain all week.",
+            "evidence": [
+              "s1"
+            ]
+          },
+          {
+            "id": "n5",
+            "trap": "joke",
+            "claim": "Henrik is a walking accident report.",
+            "evidence": [
+              "s5"
+            ]
+          }
+        ],
+        "action_items": []
+      }
+    }
+  ]
+}

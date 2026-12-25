@@ -1,0 +1,5 @@
+{
+  "description": "A tiny frame has raw_len 2 or less.",
+  "hex": "4c4550310101000000000100803e0000000030718db17f180300000000000000010203",
+  "error": "length_mismatch"
+}

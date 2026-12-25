@@ -1,4 +1,4 @@
-// The patched mcumgr_flutter keys each firmware update attempt's
+// The vendored mcumgr_flutter (packages/mcumgr_flutter) keys each firmware update attempt's
 // native manager and events by "<device>#<attempt>", and reports a failure with the native
 // state it failed in. Exercised through the plugin's real platform channels.
 import 'package:flutter/services.dart';
@@ -43,7 +43,7 @@ void main() {
         error: ProtoError(localizedDescription: 'SMP request failed'),
       );
 
-  test('an attempt only hears its own events', () async {
+  test('an attempt only hears its own events, and a failure carries the native state', () async {
     final factory = mcumgr.FirmwareUpdateManagerFactory();
     final first = await factory.getUpdateManager('pendant#1');
     await first.kill();
@@ -61,9 +61,32 @@ void main() {
 
     stateSink.success(failure('pendant#2', ProtoUpdateStateChanges_FirmwareUpgradeState.VALIDATE).writeToBuffer());
     await pumpEventQueue();
-    expect(errors, ['SMP request failed']);
+    expect(errors.single, isA<mcumgr.McuUpdateFailure>());
+    final beforeUpload = errors.single as mcumgr.McuUpdateFailure;
+    expect(beforeUpload.state, mcumgr.FirmwareUpgradeState.validate);
+    expect(beforeUpload.beforeUpload, isTrue);
+    expect(beforeUpload.toString(), 'SMP request failed');
 
     await subscription.cancel();
     await second.kill();
+  });
+
+  test('a failure once image data went out is not a pre-upload failure', () async {
+    final manager = await mcumgr.FirmwareUpdateManagerFactory().getUpdateManager('pendant#3');
+    final errors = <Object>[];
+    final subscription = manager.setup().listen((_) {}, onError: errors.add);
+    await pumpEventQueue();
+    for (final state in [
+      ProtoUpdateStateChanges_FirmwareUpgradeState.UPLOAD,
+      ProtoUpdateStateChanges_FirmwareUpgradeState.TEST,
+      ProtoUpdateStateChanges_FirmwareUpgradeState.ERASE_APP_SETTINGS,
+    ]) {
+      stateSink.success(failure('pendant#3', state).writeToBuffer());
+    }
+    await pumpEventQueue();
+    expect(errors.length, 3);
+    expect(errors.every((e) => e is mcumgr.McuUpdateFailure && !e.beforeUpload), isTrue);
+    await subscription.cancel();
+    await manager.kill();
   });
 }

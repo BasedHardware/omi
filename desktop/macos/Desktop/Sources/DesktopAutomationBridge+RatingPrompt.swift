@@ -85,20 +85,6 @@ extension DesktopAutomationActionRegistry {
     }
 
     register(
-      name: "rating_prompt_refer",
-      effects: [.localState, .networkOrModel],
-      summary: "Trigger the thank-you bar's refer-a-friend proposal (same path as the button)"
-    ) { _ in
-      await MainActor.run {
-        guard RatingPromptManager.shared.thankYouRating != nil else {
-          return ["opened": "false", "reason": "no thank-you active"]
-        }
-        RatingPromptManager.shared.referFriend()
-        return ["opened": "true"]
-      }
-    }
-
-    register(
       name: "rating_prompt_seed",
       effects: [.localState, .networkOrModel],
       summary: "Run the history seed now (same call as app launch)"

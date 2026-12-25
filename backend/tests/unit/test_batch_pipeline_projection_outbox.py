@@ -106,6 +106,95 @@ def test_projection_outbox_rechecks_leadership_after_page_query(monkeypatch):
     assert first.scan(10) == []
 
 
+def test_cold_scan_serves_fresh_stranded_revision_within_its_existing_read_budget(monkeypatch):
+    store = SimStore(CustomerData())
+    outbox = coordinator(store, lambda: 1000.0)
+    for i in range(200):
+        pending(store, f'old-{i:03}', at=1.0, projection_state='pending' if i % 20 == 0 else 'completed')
+    pending(store, 'fresh', at=990.0)
+    pending(store, 'legacy', at=989.0, stamped=False)
+    query = Mock(wraps=store.projection_outbox_page)
+    monkeypatch.setattr(store, 'projection_outbox_page', query)
+
+    # Claiming a terminal historical obligation clears its stale schedule. Other
+    # old rows are claimed normally; neither class prevents the fourth poll.
+    for first in (0, 20, 40):
+        page = outbox.scan(20)
+        assert [due.key.segment_id for due in page] == [f'old-{i:03}' for i in range(first, first + 20)]
+        for due in page:
+            rows.claim(store, due.key, lambda: 1000.0)
+    assert [due.key.segment_id for due in outbox.scan(20)] == ['fresh']
+    assert query.call_count == 4
+    assert query.call_args.args == (1000.0, 20)
+    assert query.call_args.kwargs == {'due_after': 700.0}
+    assert outbox.scan(20)[0].key.segment_id == 'old-060'
+    assert not outbox.has_coverage()
+
+
+@pytest.mark.parametrize('due_times', [(900,), (900, 940), (960, 970)])
+def test_partial_and_current_oldest_pages_keep_the_single_unfiltered_read(monkeypatch, due_times):
+    store = SimStore(CustomerData())
+    outbox = coordinator(store, lambda: 1000.0)
+    for index, at in enumerate(due_times):
+        pending(store, str(index), at=at)
+    query = Mock(wraps=store.projection_outbox_page)
+    monkeypatch.setattr(store, 'projection_outbox_page', query)
+    for _ in range(6):
+        assert len(outbox.scan(2)) == len(due_times)
+    assert [(call.args, call.kwargs) for call in query.call_args_list] == [((1000.0, 2), {})] * 6
+
+
+@pytest.mark.parametrize('recent_at', [None, 1000.0])
+def test_single_slot_recent_turn_never_certifies_coverage_or_starves_old_work(recent_at):
+    store = SimStore(CustomerData())
+    outbox = coordinator(store, lambda: 1000.0)
+    pending(store, 'old')
+    if recent_at is not None:
+        pending(store, 'new', at=recent_at)
+    for _ in range(3):
+        assert [item.key.segment_id for item in outbox.scan(1)] == ['old']
+    assert [item.key.segment_id for item in outbox.scan(1)] == ([] if recent_at is None else ['new'])
+    assert not outbox.has_coverage()
+    assert [item.key.segment_id for item in outbox.scan(1)] == ['old']
+
+
+def test_recent_scan_failure_yields_next_turn_to_oldest(monkeypatch):
+    store = SimStore(CustomerData())
+    outbox = coordinator(store, lambda: 1000.0)
+    pending(store, 'old')
+    for _ in range(3):
+        outbox.scan(1)
+    with monkeypatch.context() as m:
+        m.setattr(store, 'projection_outbox_page', Mock(side_effect=RuntimeError('temporary read failure')))
+        with pytest.raises(RuntimeError, match='temporary read failure'):
+            outbox.scan(1)
+    assert [item.key.segment_id for item in outbox.scan(1)] == ['old']
+
+
+def test_taking_over_on_a_recent_turn_starts_with_oldest(monkeypatch):
+    store = SimStore(CustomerData())
+    now = [1000.0]
+    first, successor = (coordinator(store, lambda: now[0]) for _ in range(2))
+    pending(store, 'old')
+    pending(store, 'new', at=999.0)
+    for _ in range(3):
+        first.scan(1)
+    read = store.projection_outbox_page
+
+    def takeover(*args, **kwargs):
+        page = read(*args, **kwargs)
+        assert kwargs and [item.key.segment_id for item in page] == ['new']
+        monkeypatch.setattr(store, 'projection_outbox_page', read)
+        now[0] += 61
+        assert [item.key.segment_id for item in successor.scan(1)] == ['old']
+        return page
+
+    monkeypatch.setattr(store, 'projection_outbox_page', takeover)
+    with pytest.raises(LeaseLost):
+        first.scan(1)
+    assert not successor.has_coverage()
+
+
 def test_coverage_witness_refreshes_only_when_needed_and_clears_on_stale_debt():
     store = SimStore(CustomerData())
     now = [100.0]

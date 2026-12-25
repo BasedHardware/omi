@@ -1,0 +1,4 @@
+{
+  "change": "On Android 17, Omi no longer starts its background transcription job while the phone charges, which could crash the app in the background. Recordings kept on the phone are picked up as soon as you open Omi.",
+  "platforms": ["android"]
+}

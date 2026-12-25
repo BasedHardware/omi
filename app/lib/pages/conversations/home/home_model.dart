@@ -17,19 +17,7 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/models/local_recording.dart';
 import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/conversations/home_rows.dart' show HomeStep, homeStepOf, isFailedConversation;
-
-/// How long an in-progress state may run before its row says it is taking longer than usual.
-/// Server work has no client timeout; the row only stops claiming that all is well.
-class HomeDeadlines {
-  const HomeDeadlines._();
-
-  /// A conversation transcribing or writing its summary.
-  static const conversationStep = Duration(minutes: 15);
-
-  /// A recording saved on this phone that the server accepted and is still processing.
-  static const savedProcessing = Duration(minutes: 30);
-}
+import 'package:omi/pages/conversations/home_rows.dart' show HomeStep, homeStepOf, isFailedConversation, isHomeNoise;
 
 /// The capture the live row stands for.
 enum HomeLiveKind {
@@ -142,8 +130,10 @@ class HomeInputs {
     required this.now,
     required this.listed,
     this.defaultView = true,
+    this.showFiltered = false,
     this.live,
     this.streaming = false,
+    this.preferLocalCapture = false,
     this.callActive = false,
     this.listeningSuppressed = false,
     this.finishing,
@@ -160,10 +150,12 @@ class HomeInputs {
 
   /// No search, folder, starred, date filter or selection: Home's own view.
   final bool defaultView;
+  final bool showFiltered;
 
   /// The server's conversation in progress (already excluding one the reader removed).
   final ServerConversation? live;
   final bool streaming;
+  final bool preferLocalCapture;
   final bool callActive;
 
   /// Right after End, until speech or a new conversation brings the live row back.
@@ -186,8 +178,12 @@ DateTime homeDay(DateTime t) {
 DateTime _startOf(ServerConversation c) => c.startedAt ?? c.createdAt;
 
 /// Whether the server lists [c] on Home. A failed one is in Activity, with its Try Again.
-bool listedOnHome(ServerConversation c) =>
-    c.v3?.homeHidden != true && c.v3?.recording != true && !isFailedConversation(c);
+bool listedOnHome(ServerConversation c, {bool showFiltered = false}) =>
+    !c.deleted &&
+    !c.isMergedDonor &&
+    c.v3?.recording != true &&
+    !isFailedConversation(c) &&
+    (showFiltered || (c.v3?.homeHidden != true && !isHomeNoise(c)));
 
 /// Whether a recording on this phone is on Home: only while it is being sent or processed. One
 /// waiting to be sent, or one that could not be, is in Activity.
@@ -226,20 +222,6 @@ ConversationTileState? homeTileState(ServerConversation c) {
   };
 }
 
-/// Whether a conversation step has run past [HomeDeadlines.conversationStep].
-bool conversationStepOverdue(ServerConversation c, DateTime now) {
-  final state = homeTileState(c);
-  if (state != ConversationTileState.transcribing && state != ConversationTileState.writing) return false;
-  final since = c.finishedAt ?? c.createdAt;
-  return now.difference(since) > HomeDeadlines.conversationStep;
-}
-
-/// Whether a saved recording the server accepted has been processing past its deadline.
-bool savedProcessingOverdue(LocalRecording r, DateTime now) =>
-    r.state == LocalRecordingState.processing &&
-    r.uploadedAt != null &&
-    now.difference(r.uploadedAt!) > HomeDeadlines.savedProcessing;
-
 HomeModel buildHome(HomeInputs i) {
   final today = homeDay(i.now);
   // (start, row) per day, sorted at the end.
@@ -252,7 +234,12 @@ HomeModel buildHome(HomeInputs i) {
   final seen = <String>{};
   for (final c in i.listed) {
     final at = index++;
-    if (!seen.add(c.id) || c.id == liveId || i.hiddenIds.contains(c.id) || !listedOnHome(c)) continue;
+    if (!seen.add(c.id) ||
+        c.id == liveId ||
+        i.hiddenIds.contains(c.id) ||
+        !listedOnHome(c, showFiltered: i.showFiltered)) {
+      continue;
+    }
     final day = homeDay(_startOf(c));
     if (i.defaultView && c.isLocked) {
       (lockedByDay[day] ??= []).add(c);
@@ -304,7 +291,7 @@ HomeModel buildHome(HomeInputs i) {
 
   if (i.defaultView) {
     final kind = homeLiveKind(
-      live: i.live,
+      live: i.preferLocalCapture && i.streaming ? null : i.live,
       streaming: i.streaming,
       callActive: i.callActive,
       listeningSuppressed: i.listeningSuppressed,

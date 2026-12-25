@@ -69,7 +69,6 @@ Prioritized feature map to guide desktop E2E coverage. Uses the same two-dimensi
 | 25 | Plan / usage (billing) | — | 5 | 2 | 1 | ✅ flow: `plan-usage.yaml` (subscription snapshot) |
 | 26 | Apps / integrations catalog | retrieval-action (3) | 6 | 2 | 2 | ✅ flow: `apps-marketplace.yaml` + ⚠️ manual: `apps.yaml` |
 | 27 | Connector import (progress persistence) | retrieval-action (3) | 6 | 3 | 2 | ✅ flow: `connector-import.yaml` + ⚠️ manual: `connector-import-progress.yaml` |
-| 28 | Refer a Friend (one month of Operator) | retrieval-action (3) | 6 | 0 | 2 | ⚠️ manual: `refer-external.yaml` (top bar + Settings → copy link) |
 | 29 | Delete account (confirmation only) | — | 5 | 0 | 2 | ⚠️ manual: `delete-account.yaml` (never confirms) |
 | 30 | Logout (local auth / emulator) | — | 5 | 1 | 2 | ⚠️ manual: `logout.yaml` (`sign_out` bridge; not prod OAuth) |
 | 31 | Onboarding (first launch / reset) | — | 5 | 1 | 1 | ⚠️ manual: `onboarding-smoke.yaml` — reset fix landed; keep manual until 2× local green |
@@ -98,7 +97,6 @@ Agent-local flows with `tier: manual` — **not** qualification-tier (T2). Run i
 
 | Flow | Why manual | Destructive? |
 |------|------------|--------------|
-| `refer-external.yaml` | Copies the unique Operator referral link from the top bar and Settings | No |
 | `delete-account.yaml` | Exercises confirmation sheet only; **never** taps Delete Permanently | Yes (gated) |
 | `logout.yaml` | Sign out via Settings; requires **local Auth emulator** (`make desktop-run-local`), not prod OAuth | No |
 | `onboarding-smoke.yaml` | `reset_onboarding` restarts app; Wave 7 fix landed — manual until 2× local green | Yes (local reset) |
@@ -136,7 +134,6 @@ Do **not** promote destructive flows (`delete-account`, `onboarding-smoke`) to t
 | settings-basic | 9/9 | PASS | flow-walker.beastoin.workers.dev/runs/RoTW8GeljN.html |
 | rewind | 4/4 | PASS | flow-walker.beastoin.workers.dev/runs/1HE5OsPOOy.html |
 | apps | 6/6 | PASS | flow-walker.beastoin.workers.dev/runs/VDGw-wbHqa.html |
-| refer-external | — | — | top-bar sheet plus Settings page |
 | screen-recording-permission | 7/7 | PASS | flow-walker.beastoin.workers.dev/runs/3WoXUG6xkT.html |
 | audio-recording | 7/7 | PASS | flow-walker.beastoin.workers.dev/runs/UdkzB-dYG_.html |
 
@@ -147,7 +144,7 @@ Do **not** promote destructive flows (`delete-account`, `onboarding-smoke`) to t
 Wave 1/2 T2 hermetic flows landed for secondary surfaces:
 
 - `conversation-detail.yaml`, `memory-crud.yaml`, `vocabulary.yaml`, `goals-dashboard.yaml`, `plan-usage.yaml`, `privacy-settings.yaml`, `apps-marketplace.yaml`, `connector-import.yaml`, `conversation-folders.yaml`, `conversation-sharing.yaml`
-- Bridge actions power mutations and deep snapshots; Live P2 manual lane unchanged for prod auth, delete-account, logout, and refer-external.
+- Bridge actions power mutations and deep snapshots; Live P2 manual lane unchanged for prod auth, delete-account, and logout.
 
 Waves 4–7 (code landed; Wave 8 live qualification complete):
 
@@ -176,7 +173,7 @@ T2 qualification matrix: **32/32 flows green** (2026-07-09 manual qualification 
 
 - **Bridge first:** `scripts/omi-ctl` + `e2e/flows/*.yaml` with `bridge.navigate` / `bridge.action`.
 - **Walker second:** `agent-swift` for manual Live P2 lane and TCC-dependent flows.
-- Sidebar AX identifiers: `sidebar_dashboard`, `sidebar_chat`, `sidebar_memories`, `sidebar_tasks`, `sidebar_rewind`, `sidebar_apps`, `sidebar_settings`. Refer a Friend lives in the **profile menu popover**, not a sidebar item.
+- Sidebar AX identifiers: `sidebar_dashboard`, `sidebar_chat`, `sidebar_memories`, `sidebar_tasks`, `sidebar_rewind`, `sidebar_apps`, `sidebar_settings`.
 - System tray menu items: `openOmiFromMenu`, `checkForUpdates`, `resetOnboarding`, `reportIssue`, `signOut`, `quitApp`
 - Keyboard shortcuts via View menu: Cmd+1 (Dashboard), Cmd+2 (Conversations), Cmd+3 (Memories), Cmd+4 (Tasks), Cmd+5 (Rewind), Cmd+6 (Apps), Cmd+, (Settings)
 - Beta app bundle ID: `com.omi.computer-macos` (flow-walker default)

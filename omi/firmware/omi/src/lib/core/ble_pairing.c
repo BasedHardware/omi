@@ -10,12 +10,14 @@
 #include <zephyr/settings/settings.h>
 
 #include "ble_open_mode.h"
-#include "pairing_window.h"
+#include "haptic.h"
+#include "pairing_policy.h"
 
 LOG_MODULE_REGISTER(ble_pairing, CONFIG_LOG_DEFAULT_LEVEL);
 
-static pairing_window_t window;
 static struct k_spinlock lock;
+/* Enrollment and protected traffic wait for a proven bond clear. */
+static bool enrollment_ready;
 static bool clear_failed;
 
 /* ------------------------------------------------------------------------- */
@@ -91,7 +93,7 @@ static int marker_visit(const char *key, size_t len, settings_read_cb read_cb, v
     return 0;
 }
 
-/* true only when the marker reads back DONE. */
+/* The stored marker, 0 when there is none, or a negative errno. */
 static int marker_state(void)
 {
     struct marker_read m = {0};
@@ -175,7 +177,7 @@ static int clear_bonds_verified(void)
 static void set_ready(bool ready, bool failed)
 {
     k_spinlock_key_t key = k_spin_lock(&lock);
-    pairing_window_set_ready(&window, ready);
+    enrollment_ready = ready;
     clear_failed = failed;
     k_spin_unlock(&lock, key);
 }
@@ -209,15 +211,12 @@ static bool run_bond_clear(uint8_t pending)
     return proven;
 }
 
-/* ------------------------------------------------------------------------- */
-/* Pairing window                                                            */
-
-bool ble_pairing_window_open(void)
+static bool is_ready(void)
 {
     k_spinlock_key_t key = k_spin_lock(&lock);
-    bool open = pairing_window_is_open(&window, k_uptime_get());
+    bool ready = enrollment_ready;
     k_spin_unlock(&lock, key);
-    return open;
+    return ready;
 }
 
 bool ble_pairing_clear_failed(void)
@@ -234,10 +233,7 @@ bool ble_link_secure(struct bt_conn *conn)
         return false;
     }
 #if defined(CONFIG_OMI_REQUIRE_BLE_ENCRYPTION)
-    k_spinlock_key_t key = k_spin_lock(&lock);
-    bool ready = window.enrollment_ready;
-    k_spin_unlock(&lock, key);
-    return ready && bt_conn_get_security(conn) >= BT_SECURITY_L2 && peer_has_bond(conn);
+    return is_ready() && bt_conn_get_security(conn) >= BT_SECURITY_L2 && peer_has_bond(conn);
 #else
     return true;
 #endif
@@ -246,20 +242,34 @@ bool ble_link_secure(struct bt_conn *conn)
 /* ------------------------------------------------------------------------- */
 /* Gestures                                                                  */
 
+static atomic_t reset_by_gesture;
+
 static void reset_work_handler(struct k_work *work)
 {
     ARG_UNUSED(work);
+    bool gesture = atomic_clear(&reset_by_gesture) != 0;
     set_ready(false, false);
     /* The old owner's link must not survive the reset. */
     bt_conn_foreach(BT_CONN_TYPE_LE, disconnect_link, NULL);
     /* Cleared and proven: the pendant is unpaired, so the next phone pairs
      * without a further step. */
-    (void) run_bond_clear(BOND_RESET_PENDING);
+    bool cleared = run_bond_clear(BOND_RESET_PENDING);
+#ifdef CONFIG_OMI_ENABLE_HAPTIC
+    /* The person is still holding the button: a short pulse means it worked, a
+     * long one (with the red blink) that it did not. */
+    if (gesture) {
+        play_haptic_milli(cleared ? 100 : 500);
+    }
+#else
+    ARG_UNUSED(gesture);
+    ARG_UNUSED(cleared);
+#endif
 }
 static K_WORK_DELAYABLE_DEFINE(reset_work, reset_work_handler);
 
 void ble_pairing_reset(void)
 {
+    atomic_set(&reset_by_gesture, 1);
     (void) k_work_reschedule(&reset_work, K_NO_WAIT);
 }
 
@@ -285,10 +295,7 @@ bool ble_pairing_single_tap(int64_t press_ms)
 static enum bt_security_err pairing_accept(struct bt_conn *conn, const struct bt_conn_pairing_feat *const feat)
 {
     ARG_UNUSED(conn);
-    uint32_t stored = bonds_in_host();
-    k_spinlock_key_t key = k_spin_lock(&lock);
-    pairing_admit_t admit = pairing_window_admits(&window, k_uptime_get(), feat->auth_req, stored);
-    k_spin_unlock(&lock, key);
+    pairing_admit_t admit = pairing_admits(is_ready(), feat->auth_req, bonds_in_host());
     if (admit != PAIRING_ADMIT) {
         LOG_INF("Pairing refused (%d)", (int) admit);
         return BT_SECURITY_ERR_PAIR_NOT_ALLOWED;
@@ -310,9 +317,6 @@ static void pairing_complete(struct bt_conn *conn, bool bonded)
         (void) bt_conn_disconnect(conn, BT_HCI_ERR_AUTH_FAIL);
         return;
     }
-    k_spinlock_key_t key = k_spin_lock(&lock);
-    pairing_window_bonded(&window);
-    k_spin_unlock(&lock, key);
     LOG_INF("Owner bond made");
 }
 
@@ -329,10 +333,7 @@ static struct bt_conn_auth_info_cb auth_info_callbacks = {
 
 static void policy_connected(struct bt_conn *conn, uint8_t err)
 {
-    k_spinlock_key_t key = k_spin_lock(&lock);
-    bool ready = window.enrollment_ready;
-    k_spin_unlock(&lock, key);
-    if (!err && !ready) {
+    if (!err && !is_ready()) {
         LOG_INF("Bond clear pending: dropping the link");
         (void) bt_conn_disconnect(conn, BT_HCI_ERR_REMOTE_USER_TERM_CONN);
     }
@@ -342,12 +343,17 @@ static struct bt_conn_cb policy_conn_callbacks = {
     .connected = policy_connected,
 };
 
-static int register_callbacks(void)
+static int register_auth_callbacks(void)
 {
     /* Replace whatever was registered before: tolerating -EALREADY would leave
      * pairing_accept uninstalled and every pairing admitted. */
     (void) bt_conn_auth_cb_register(NULL);
-    int err = bt_conn_auth_cb_register(&auth_callbacks);
+    return bt_conn_auth_cb_register(&auth_callbacks);
+}
+
+static int register_callbacks(void)
+{
+    int err = register_auth_callbacks();
     if (err) {
         return err;
     }
@@ -366,42 +372,27 @@ int ble_pairing_start(void)
         LOG_ERR("Pairing policy registration failed (err %d)", err);
         return err;
     }
-    k_spinlock_key_t key = k_spin_lock(&lock);
-    window.unpaired_admits = true;
-    k_spin_unlock(&lock, key);
     /* Firmware before this policy did not keep bonds, except 3.0.18, so a
      * stored key may belong to a phone that forgot it long ago. The first
      * boot clears every bond once; a reset that did not finish is retried. */
     int marker = marker_state();
     if (marker == BOND_CLEAR_DONE) {
         set_ready(true, false);
-    } else {
-        if (marker != 0 && marker != BOND_CLEAR_PENDING && marker != BOND_RESET_PENDING)
-            return -EIO;
+    } else if (marker == 0 || marker == BOND_CLEAR_PENDING || marker == BOND_RESET_PENDING) {
         /* Afterwards the pendant is unpaired, so the phone that ran the update
          * pairs again as soon as it reconnects. */
-        if (!run_bond_clear(marker == BOND_RESET_PENDING ? BOND_RESET_PENDING : BOND_CLEAR_PENDING))
-            return -EIO;
+        (void) run_bond_clear(marker == BOND_RESET_PENDING ? BOND_RESET_PENDING : BOND_CLEAR_PENDING);
+    } else {
+        /* An unreadable marker proves nothing, so it clears nothing. */
+        LOG_ERR("Bond clear marker unreadable (%d); links stay closed", marker);
+        set_ready(false, true);
     }
     return 0;
 }
 
-int ble_pairing_start_safe(bool entered_by_hold)
+int ble_pairing_start_safe(void)
 {
-    int err = register_callbacks();
-    if (err) {
-        LOG_ERR("Pairing policy registration failed (err %d)", err);
-        return err;
-    }
-    k_spinlock_key_t key = k_spin_lock(&lock);
-    window.unpaired_admits = false;
-    k_spin_unlock(&lock, key);
-    set_ready(true, false);
-    if (entered_by_hold) {
-        key = k_spin_lock(&lock);
-        bool opened = pairing_window_open(&window, k_uptime_get(), PAIRING_WINDOW_RECOVERY_MS);
-        k_spin_unlock(&lock, key);
-        LOG_INF("Recovery pairing window %s", opened ? "open" : "not opened");
-    }
-    return 0;
+    /* Enrollment stays closed, so pairing_accept() refuses every new bond. No
+     * connection policy: SAFE must not drop a link over a bond it cannot prove. */
+    return register_auth_callbacks();
 }

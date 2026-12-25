@@ -1,0 +1,26 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "opener_ratio",
+        "settings": {
+          "display": {
+            "label": "Openers per 100 readers"
+          },
+          "formatting": {
+            "style": "percent",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "leftYAxisSettings": {
+      "startAtZero": true
+    }
+  }
+}

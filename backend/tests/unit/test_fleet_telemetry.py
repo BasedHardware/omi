@@ -52,7 +52,7 @@ def client(monkeypatch):
 def test_cardinality_and_generated_contract():
     assert json.loads((ROOT / 'fleet_schema.json').read_text()) == schema(registry())
     assert len(registry()['sync_backlog']['builds']) <= 6
-    assert max_series() == 7658
+    assert max_series() == 8906
     assert max_series() < 10_000
     assert not set(registry()['server_observed_events']) & set(registry()['events'])
 
@@ -280,7 +280,7 @@ def test_unauthenticated_and_size_boundaries(client):
 
 
 def test_fleet_auth_preserves_security_without_registration_or_recovery(monkeypatch):
-    monkeypatch.setattr(endpoints, 'verify_token', lambda token: 'synthetic-local-user')
+    monkeypatch.setattr(endpoints, 'verify_token', lambda token, **_: 'synthetic-local-user')
     hooks = {}
     for name in (
         'enforce_account_deletion_http_access',

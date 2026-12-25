@@ -15,6 +15,7 @@ from config.memory_rollout import (
     universal_memory_capabilities,
 )
 from database.memory_collections import MemoryCollections
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted, budgeted_document_get
 
 SUPPORTED_DEFAULT_READ_CONSUMERS = {'mcp', 'developer_api', 'omi_chat'}
 DEFAULT_READ_ROLLOUT_SCHEMA_VERSION = 1
@@ -144,12 +145,14 @@ def normalize_global_read_gate(data: Any) -> GlobalReadGateDecision:
     return GlobalReadGateDecision(source_path=GLOBAL_READ_GATE_PATH, read_decision=MemoryReadDecision.USE_MEMORY)
 
 
-def read_global_read_gate(*, db_client: Any) -> GlobalReadGateDecision:
+def read_global_read_gate(*, db_client: Any, budget: Optional[ListReadBudget] = None) -> GlobalReadGateDecision:
     """Read the global emergency gate before optional consumer-grant state."""
 
     try:
-        snapshot = _get_firestore_document_snapshot(db_client.document(GLOBAL_READ_GATE_PATH))
+        snapshot = _get_firestore_document_snapshot(db_client.document(GLOBAL_READ_GATE_PATH), budget=budget)
         data = snapshot.to_dict() if getattr(snapshot, 'exists', True) else None
+    except ListReadBudgetExhausted:
+        raise
     except (TypeError, ValueError, AttributeError):
         return GlobalReadGateDecision(
             source_path=GLOBAL_READ_GATE_PATH,
@@ -308,7 +311,9 @@ def normalize_archive_read_rollout_decision(
     )
 
 
-def _get_firestore_document_snapshot(document_ref: Any) -> Any:
+def _get_firestore_document_snapshot(document_ref: Any, *, budget: Optional[ListReadBudget] = None) -> Any:
+    if budget is not None:
+        return budgeted_document_get(document_ref, budget, max_timeout=DEFAULT_READ_ROLLOUT_TIMEOUT_SECONDS)
     try:
         return document_ref.get(timeout=DEFAULT_READ_ROLLOUT_TIMEOUT_SECONDS)
     except TypeError as exc:
@@ -317,13 +322,17 @@ def _get_firestore_document_snapshot(document_ref: Any) -> Any:
         return document_ref.get()
 
 
-def read_default_read_rollout(*, uid: str, db_client: Any, consumer: str) -> DefaultReadRolloutDecision:
+def read_default_read_rollout(
+    *, uid: str, db_client: Any, consumer: str, budget: Optional[ListReadBudget] = None
+) -> DefaultReadRolloutDecision:
     """Read and normalize server-owned persisted default-read rollout state."""
 
     source_path = MemoryCollections(uid=uid).memory_control_state
     try:
-        snapshot = _get_firestore_document_snapshot(db_client.document(source_path))
+        snapshot = _get_firestore_document_snapshot(db_client.document(source_path), budget=budget)
         data = snapshot.to_dict() if getattr(snapshot, 'exists', True) else None
+    except ListReadBudgetExhausted:
+        raise
     except (TypeError, ValueError, AttributeError):
         return disabled_default_read_rollout_decision(
             uid=uid, source_path=source_path, consumer=consumer, reason='malformed_memory_control_state'

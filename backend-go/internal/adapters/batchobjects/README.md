@@ -1,0 +1,15 @@
+# Session staging objects
+
+The session adapter uses create-only, generation-pinned staging under
+`batch-pipeline/<namespace>/session-staging/owners/<sha256(uid)>/<chunk>/`.
+The authenticated owner scopes every read and delete. Account purge operates on
+the owner prefix and conversation purge uses only the chunk keys selected by
+session privacy. `TestStagingRemovesOnlyExactVersionInChunkPrefix` exercises
+generation-specific cleanup with a local storage fixture.
+
+`Stored` reads only metadata, and only the bucket's 404 for that exact generation
+means the copy is gone (`TestStoredFindsOnlyTheExactGeneration`).
+
+`Restage` is the one write that replaces a copy. A new upload that reopens a
+failed chunk puts its audio over the generation the failed attempt left, and
+only that one. `TestRestageReplacesOnlyTheEndedCopy` covers the races.

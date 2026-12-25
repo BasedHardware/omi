@@ -4,6 +4,7 @@ The parent conversation is the transaction conflict boundary shared with normal
 finalization and deletion. No job, generation, transcript or billing is changed.
 """
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -14,6 +15,7 @@ from config import listen_reconnect as config
 from config.occasion_conversations import OCCASION_MAX_SPAN_SECONDS
 from config.server_batch import owned, has_audio
 from database._client import get_firestore_client, run_transactional
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.batch_pipeline_privacy import assert_batch_write_allowed
 from models.conversation_continuity import calendar_continuity_window, continuation_timeout, resumable_continuation
 from utils.conversations.lifecycle_clocks import speech_clock
@@ -121,7 +123,8 @@ def claim(
         tx.update(session_ref, {'lease_expires_at': lease, 'listen_producer_token': token, 'updated_at': now})
         return 'claimed'
 
-    return run_transactional(client, commit)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.PRODUCER_CLAIM):
+        return run_transactional(client, commit)
 
 
 def renew(uid, conversation_id, recording_session_id, token, *, now, firestore_client=None) -> bool:
@@ -135,8 +138,15 @@ def renew(uid, conversation_id, recording_session_id, token, *, now, firestore_c
         if not _open(row) or not config.write_owned(row, token) or session.get('listen_producer_token') != token:
             return False
         lease = now + timedelta(seconds=config.LEASE_SECONDS)
-        tx.update(row_ref, {f'{config.FIELD}.lease_expires_at': lease})
-        tx.update(session_ref, {'lease_expires_at': lease, 'updated_at': now})
+        lease_utc = config.utc(lease)
+        producer = row.get(config.FIELD)
+        row_lease = producer.get('lease_expires_at') if isinstance(producer, Mapping) else None
+        if config.utc(row_lease) != lease_utc:
+            tx.update(row_ref, {f'{config.FIELD}.lease_expires_at': lease})
+        if config.utc(session.get('lease_expires_at')) != lease_utc or config.utc(
+            session.get('updated_at')
+        ) != config.utc(now):
+            tx.update(session_ref, {'lease_expires_at': lease, 'updated_at': now})
         return True
 
     return run_transactional(client, commit)
@@ -184,7 +194,8 @@ def disconnect(
         tx.update(session_ref, {'lease_expires_at': now, 'updated_at': now})
         return 'held' if phase == 'disconnected' else 'ended'
 
-    return run_transactional(client, commit)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.PRODUCER_DISCONNECT):
+        return run_transactional(client, commit)
 
 
 def end_disabled_hold(uid, conversation_id, *, now, firestore_client=None) -> bool:
@@ -209,4 +220,5 @@ def end_disabled_hold(uid, conversation_id, *, now, firestore_client=None) -> bo
         tx.update(row_ref, {config.FIELD: {**state, 'phase': 'ended', 'deadline_at': now}})
         return True
 
-    return run_transactional(client, commit)
+    with bump_conversation_epoch(uid, conversation_id, writer=EpochWriter.PRODUCER_END_HOLD):
+        return run_transactional(client, commit)

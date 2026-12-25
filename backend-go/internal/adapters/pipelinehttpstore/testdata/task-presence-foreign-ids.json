@@ -1,0 +1,55 @@
+{
+  "schema": "parity-case/v1",
+  "unit": "task-presence",
+  "id": "task-presence-foreign-ids",
+  "rules": [
+    "task-presence.visibility"
+  ],
+  "python": {
+    "recorder": "none: derived from backend/routers/conversation_tasks.py and backend/database/conversation_task_links.py"
+  },
+  "given": {
+    "clock": "2026-12-15T00:00:00Z",
+    "firestore": {
+      "users/uid-test-2/conversations/c-foreign": {
+        "fields": {
+          "status": {
+            "stringValue": "completed"
+          }
+        }
+      },
+      "users/uid-test-2/action_items/a-foreign": {
+        "fields": {
+          "conversation_id": {
+            "stringValue": "c-foreign"
+          }
+        }
+      },
+      "users/uid-test-1/action_items/a-stray": {
+        "fields": {
+          "conversation_id": {
+            "stringValue": "c-foreign"
+          }
+        }
+      }
+    },
+    "redis": {}
+  },
+  "when": {
+    "method": "POST",
+    "path": "/v1/conversations/task-presence",
+    "query": [],
+    "headers": [
+      [
+        "authorization",
+        "Bearer apitest-admin-key-0123456789abcdefuid-test-1"
+      ]
+    ],
+    "json": {
+      "conversation_ids": [
+        "c-foreign",
+        "c-unknown"
+      ]
+    }
+  }
+}

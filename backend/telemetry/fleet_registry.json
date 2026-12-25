@@ -444,6 +444,66 @@
         259200,
         604800,
         "+Inf"
+      ],
+      "phone_observed_seconds": [
+        60,
+        900,
+        3600,
+        14400,
+        43200,
+        "+Inf"
+      ],
+      "phone_cpu_seconds_per_hour": [
+        1,
+        10,
+        60,
+        300,
+        900,
+        "+Inf"
+      ],
+      "phone_peak_rss_mib": [
+        64,
+        128,
+        256,
+        512,
+        1024,
+        "+Inf"
+      ],
+      "phone_wal_mib_per_hour": [
+        1,
+        8,
+        32,
+        128,
+        "+Inf"
+      ],
+      "phone_upload_attempt_mib_per_hour": [
+        1,
+        8,
+        32,
+        128,
+        "+Inf"
+      ],
+      "phone_socket_mib_per_hour": [
+        1,
+        8,
+        32,
+        128,
+        "+Inf"
+      ],
+      "phone_endpoint_drop_pp_per_hour": [
+        0,
+        1,
+        2,
+        5,
+        10,
+        "+Inf"
+      ],
+      "phone_app_files_mib": [
+        64,
+        256,
+        1024,
+        4096,
+        "+Inf"
       ]
     },
     "ring": {

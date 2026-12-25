@@ -1,9 +1,10 @@
 """WQ7: billed missing-pair reads and suppression parity on all four callers."""
 
 import json
+from datetime import timedelta
 from math import ceil
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -37,6 +38,7 @@ class CountingStore:
     def snapshot(self, path):
         return SimpleNamespace(
             reference=self.document(path),
+            id=path.rsplit("/", 1)[1],
             exists=path in self.docs,
             to_dict=lambda: self.docs.get(path),
         )
@@ -198,6 +200,7 @@ def consume(module, service, rows, caller):
 
 @pytest.mark.parametrize('caller', ['list', 'search', 'export', 'cursor'])
 def test_every_caller_preserves_visible_decisions(service_mod, monkeypatch, caller):
+    monkeypatch.setenv('MEMORY_HISTORICAL_SEARCH_ENABLED', 'on')
     monkeypatch.setattr(service_mod, 'iter_authoritative_product_memory_items', lambda **kwargs: iter(()))
     rows = records(service_mod)
     observed = []
@@ -330,3 +333,210 @@ def test_real_sdk_builds_owner_scoped_name_in_queries(service_mod, monkeypatch):
 def test_new_lever_registered_and_default_off(service_mod):
     assert LEVER in levers.KNOWN_LEVERS
     assert not levers.lever_enabled(LEVER, UID)
+
+
+@pytest.fixture
+def keyword_search(service_mod, monkeypatch):
+    from database.firestore_retry import FIRESTORE_NO_RETRY
+
+    monkeypatch.setattr(service_mod.memories_db, "recent_search_memories", service_mod._prod_recent_search_memories)
+    monkeypatch.delenv('MEMORY_HISTORICAL_SEARCH_ENABLED', raising=False)
+    store = CountingStore()
+    collections = store.collection
+    root = Mock()
+    owner = root.document.return_value
+    scan = owner.collection.return_value.order_by.return_value.limit.return_value
+    store.collection = lambda path: root if path == 'users' else collections(path)
+
+    def stream(*, timeout, retry):
+        root.document.assert_called_with(UID)
+        owner.collection.assert_called_with('memories')
+        owner.collection.return_value.order_by.assert_called_with('created_at', direction='DESCENDING')
+        owner.collection.return_value.order_by.return_value.limit.assert_called_with(32)
+        assert timeout > 0 and retry is FIRESTORE_NO_RETRY
+        rows = [
+            (data['created_at'], path) for path, data in store.docs.items() if path.startswith(f'users/{UID}/memories/')
+        ]
+        selected = sorted(rows, reverse=True)[:32]
+        store.reads += max(1, len(selected))
+        return [store.snapshot(path) for _, path in selected]
+
+    def add(key, content, *, age=0, owner_id=UID, **values):
+        data = _sample_memory_dict(key)
+        data.pop('updated_at')
+        data['created_at'] -= timedelta(seconds=age)
+        store.docs[f'users/{owner_id}/memories/{key}'] = dict(data, content=content, **values)
+
+    scan.stream.side_effect = stream
+    repo = service_mod.MemoryService(db_client=store)
+    repo._canonical.search = Mock(return_value=[])
+    repo.history.search = Mock(side_effect=AssertionError('unexpected historical vector search'))
+    counter = Mock()
+    monkeypatch.setattr(service_mod, 'HISTORICAL_KEYWORD_SEARCHES', counter)
+    return repo, store, scan, add, counter
+
+
+@pytest.mark.parametrize(
+    ('phrase', 'expected'), [('orchid', ['a', 'b']), ('red orchid', ['b', 'a']), ('a,red.orchid', ['a', 'b'])]
+)
+def test_unindexed_historical_word_and_phrase_order(keyword_search, phrase, expected):
+    repo, store, scan, add, counter = keyword_search
+    add('a', 'Orchid pots')
+    add('b', 'a RED ORCHID', age=1)
+    add('foreign', 'red orchid', owner_id='someone-else')
+    result = repo.search(UID, phrase)
+    assert [m.memory.id for m in result] == expected
+    assert all('someone-else' not in str(c) for c in store.queries + store.get_all_calls)
+    counter.labels.assert_called_once_with(outcome='match', window_full='false')
+    repo.history.search.assert_not_called()
+
+
+def test_full_page_reserves_only_one_whole_phrase_slot(service_mod, keyword_search):
+    repo, store, scan, add, counter = keyword_search
+    repo._canonical.search.return_value = [
+        service_mod.MemorySearchMatch(service_mod.MemoryDB.model_validate(_sample_memory_dict(key)), score)
+        for key, score in [('second', 0.3), ('first', 0.9)]
+    ]
+    add('loose', 'red leaves')
+    assert [m.memory.id for m in repo.search(UID, 'red orchid', limit=2)] == ['first', 'second']
+    counter.labels.assert_called_with(outcome='no_match', window_full='false')
+    add('older', 'my red orchid', age=5)
+    add('newer', 'a red orchid', age=1)
+    assert [m.memory.id for m in repo.search(UID, 'red orchid', limit=2)] == ['first', 'newer']
+    assert [m.memory.id for m in repo.search(UID, 'red orchid', limit=5)] == [
+        'first',
+        'second',
+        'newer',
+        'older',
+        'loose',
+    ]
+
+
+def test_historical_archive_word_match_requires_owner_summary(keyword_search):
+    repo, _, _, add, _ = keyword_search
+    add('archived', 'red orchid', tier='archive')
+    add('rejected', 'red orchid', tier='archive', user_review=False)
+
+    assert repo.search(UID, 'red orchid') == []
+    summary = repo.search(
+        UID, 'red orchid', vector_only=True, owner_summary=True, budget=ListReadBudget.for_request(None, route='test')
+    )
+    assert [match.memory.id for match in summary] == ['archived']
+    repo.history.search.assert_not_called()
+
+
+def test_historical_window_and_suppression_read_ceiling(keyword_search):
+    repo, store, scan, add, counter = keyword_search
+    assert repo.search(UID, 'needle') == []
+    counter.labels.assert_called_once_with(outcome='empty', window_full='false')
+    for i in range(33):
+        add(str(i), 'needle' if i == 32 else 'other', age=i)
+    assert repo.search(UID, 'needle') == []
+    counter.labels.assert_called_with(outcome='no_match', window_full='true')
+    store.reads = 0
+    assert len(repo.search(UID, 'other', limit=20)) == 10
+    assert len(store.get_all_calls[-1]) == 20
+    assert store.reads == 32 + 2 + 20 <= 72
+    counter.labels.assert_called_with(outcome='match', window_full='true')
+
+
+@pytest.mark.parametrize('deterministic', [False, True])
+def test_unindexed_history_checks_all_suppression_authorities(service_mod, keyword_search, deterministic):
+    repo, store, scan, add, counter = keyword_search
+    for key, collection in [
+        ('item', 'memory_items'),
+        ('mask', 'memory_historical_overrides'),
+        ('receipt', 'memory_deletion_receipts'),
+    ]:
+        add(key, 'match')
+        identity = service_mod.legacy_backfill_memory_id(uid=UID, legacy_memory_id=key) if deterministic else key
+        if key == 'receipt':
+            identity = service_mod.privacy_deletion_receipt_id(UID, identity)
+        store.docs[f'users/{UID}/{collection}/{identity}'] = {
+            'status': 'superseded',
+            'uid': UID,
+            'receipt_id': identity,
+            'schema_version': 'memory_deletion_receipt.v2',
+        }
+    time = _sample_memory_dict('time')['created_at']
+    for key, fields in [
+        ('locked', {'is_locked': True}),
+        ('invalid', {'invalid_at': time}),
+        ('rejected', {'user_review': False}),
+        ('archive', {'tier': 'archive'}),
+        ('deleted', {'deleted_at': time}),
+        ('purged', {'source_state': 'purged'}),
+        ('unknown', {'visibility': 'unknown'}),
+    ]:
+        add(key, 'match', **fields)
+    add('visible', 'match')
+    assert [m.memory.id for m in repo.search(UID, 'match', limit=20)] == ['visible']
+
+
+def test_unindexed_skips_ineligible_searches_and_near_deadline(service_mod, keyword_search, monkeypatch):
+    repo, store, scan, add, counter = keyword_search
+    for query in ['', '  ', '., .']:
+        assert repo.search(UID, query) == []
+    assert repo.search(UID, 'word', ledger_kinds={'fact'}) == []
+    assert repo.search(UID, 'word', vector_only=True) == []
+    bounded = ListReadBudget(deadline_monotonic=1, clock=lambda: 0.9)
+    assert repo.search(UID, 'word', budget=bounded, owner_summary=True, vector_only=True, single_attempt=True) == []
+    monkeypatch.setenv('MEMORY_HISTORICAL_SEARCH_ENABLED', 'on')
+    repo.history.search.side_effect = None
+    repo.history.search.return_value = []
+    repo.search(UID, 'word')
+    repo.history.search.assert_called_once()
+    scan.stream.assert_not_called()
+    assert store.reads == 0
+
+
+@pytest.mark.parametrize('failure_stage', ['source', 'receipts'])
+def test_historical_read_error_preserves_canonical_results(service_mod, keyword_search, monkeypatch, failure_stage):
+    from google.api_core.exceptions import ServiceUnavailable
+
+    repo, store, scan, add, counter = keyword_search
+    canonical = service_mod.MemorySearchMatch(
+        service_mod.MemoryDB.model_validate(_sample_memory_dict('canonical')), 0.5
+    )
+    repo._canonical.search.return_value = [canonical]
+    add('unchecked', 'word')
+    failure = ServiceUnavailable('temporarily unavailable')
+    if failure_stage == 'source':
+        scan.stream.side_effect = failure
+    else:
+        monkeypatch.setattr(store, 'get_all', Mock(side_effect=failure))
+
+    assert repo.search(UID, 'word', limit=1) == [canonical]
+    scan.stream.assert_called_once()
+    repo._canonical.search.assert_called_once()
+    if failure_stage == 'receipts':
+        store.get_all.assert_called_once()
+    counter.labels.assert_called_once_with(
+        outcome='error', window_full='unknown' if failure_stage == 'source' else 'false'
+    )
+
+
+def test_keyword_search_reuses_decryption_device_scope_and_result_filter(service_mod, keyword_search):
+    repo, store, scan, add, counter = keyword_search
+    ciphertext = service_mod.memories_db.encryption.encrypt('travel orchid', UID)
+    add('protected', ciphertext, data_protection_level='enhanced')
+    add('other-device', 'orchid', capture_device_ids=['device-b'])
+    add('filtered', 'orchid')
+    scope = service_mod.DeviceScopeRequest(device_scope='current', client_device_id='device-a')
+    result = repo.search(UID, 'orchid', device_scope_request=scope, result_filter=lambda m: m.id != 'filtered')
+    assert [(m.memory.id, m.memory.content) for m in result] == [('protected', 'travel orchid')]
+
+
+def test_exhausted_owner_summary_deadline_never_opens_history(service_mod, keyword_search):
+    repo, store, scan, add, counter = keyword_search
+    ticks = [0.0]
+
+    def finish_canonical(*args, **kwargs):
+        ticks[0] = 2.0
+        return []
+
+    repo._canonical.search.side_effect = finish_canonical
+    bounded = ListReadBudget(deadline_monotonic=1, clock=lambda: ticks[0])
+    with pytest.raises(ListReadBudgetExhausted):
+        repo.search(UID, 'word', budget=bounded, owner_summary=True, single_attempt=True)
+    scan.stream.assert_not_called()

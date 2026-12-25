@@ -42,8 +42,11 @@ class AudioMixer: @unchecked Sendable {
   // Minimum samples before producing output (100ms at 16kHz = 1600 samples = 3200 bytes)
   private let minBufferBytes = 3200
 
-  // Maximum buffer size to prevent unbounded growth (1 second = 32000 bytes)
-  private let maxBufferBytes = 32000
+  // Maximum buffer size to prevent unbounded growth (3 seconds = 96000 bytes).
+  // It must hold more than `sourceTimeout` of audio: while the other source is
+  // silent but not yet declared stalled, the live source's audio waits here, and
+  // trimming it before the stall is declared would discard the user's speech.
+  private let maxBufferBytes = 96000
 
   // Source liveness tracking — prevents one dead source from blocking the other.
   // When a source hasn't delivered data within `sourceTimeout` seconds, the mixer

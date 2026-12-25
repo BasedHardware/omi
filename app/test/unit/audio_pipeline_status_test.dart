@@ -38,12 +38,60 @@ AudioPipelineStatus _status(
   bool transfer = false,
   bool failing = false,
   bool online = true,
+  bool manualSyncOnly = false,
   int ring = 0,
 }) =>
     AudioPipelineStatus.of(rows,
-        transferActive: transfer, uploadsFailing: failing, online: online, ringSeconds: ring, nowSeconds: _now);
+        transferActive: transfer,
+        uploadsFailing: failing,
+        online: online,
+        manualSyncOnly: manualSyncOnly,
+        ringSeconds: ring,
+        nowSeconds: _now);
 
 void main() {
+  group('automatic upload off', () {
+    test('phone audio that waits for a manual Sync is not uploading, online or offline', () {
+      for (final online in [true, false]) {
+        final status = _status([_wal(minutes: 12)], manualSyncOnly: true, online: online);
+        expect(status.state, AudioPipelineState.autoUploadOff, reason: 'online: $online');
+        expect(status.phoneSeconds, 12 * 60);
+      }
+    });
+
+    test('the same rows upload when automatic upload is on, from the same list', () {
+      final rows = [_wal(minutes: 12)];
+      expect(_status(rows, manualSyncOnly: true).state, AudioPipelineState.autoUploadOff);
+      expect(_status(rows).state, AudioPipelineState.uploading, reason: 'the memo keys on the flag');
+      expect(_status(rows, online: false).state, AudioPipelineState.waitingForInternet);
+    });
+
+    test('a failure and a pendant transfer still win', () {
+      final rows = [_wal(minutes: 12)];
+      expect(_status(rows, manualSyncOnly: true, failing: true).state, AudioPipelineState.notUploading);
+      expect(_status(rows, manualSyncOnly: true, transfer: true).state, AudioPipelineState.catchingUp);
+    });
+
+    test('only a phone recording bound for the cloud counts: pendant audio and backup copies keep their state', () {
+      expect(_status([_wal(minutes: 30, storage: WalStorage.sdcard)], manualSyncOnly: true).state,
+          AudioPipelineState.onDevice);
+      expect(
+          _status([_wal(minutes: 5, conversationId: 'conv-1')], manualSyncOnly: true).state, AudioPipelineState.calm);
+    });
+
+    test('a recording a Sync already tried is not uploading: no automatic retry comes for it', () {
+      for (final tries in [1, 2]) {
+        final rows = [_wal(minutes: 5, retryCount: tries)];
+        expect(_status(rows, manualSyncOnly: true).state, AudioPipelineState.autoUploadOff, reason: '$tries tries');
+        expect(_status(rows, manualSyncOnly: true, online: false).state, AudioPipelineState.autoUploadOff);
+        expect(_status(rows).state, AudioPipelineState.uploading, reason: 'automatic upload on: it retries');
+      }
+      expect(_status([_wal(minutes: 5, retryCount: 1)], manualSyncOnly: true, failing: true).state,
+          AudioPipelineState.notUploading,
+          reason: 'a failure still wins');
+    });
+  });
+
   test('Catching up means audio moving from the pendant, and only that', () {
     final status = _status([_wal(minutes: 70, storage: WalStorage.sdcard), _wal(minutes: 5)], transfer: true);
     expect(status.state, AudioPipelineState.catchingUp);

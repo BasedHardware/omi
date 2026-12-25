@@ -280,11 +280,20 @@ final class WatchRecordingStore: @unchecked Sendable {
 /// Do not repeatedly send another account's retained recordings ahead of the
 /// current account. Retry timing uses uptime so a clock correction cannot stall it.
 enum WatchRecoveryTransferQueue {
+    static func resolveOwnerUID(saved: String?, received: String?) -> String {
+        // A saved empty owner is an explicit sign-out; only a missing value falls back.
+        saved ?? received ?? ""
+    }
+
+    static func filesForOwner(_ files: [(URL, WatchRecordingMetadata)], ownerUID: String) -> [(URL, WatchRecordingMetadata)] {
+        guard !ownerUID.isEmpty else { return [] }
+        return files.filter { $0.1.ownerUID == ownerUID }
+    }
+
     static func candidates(_ files: [(URL, WatchRecordingMetadata)], ownerUID: String,
                            inFlight: Set<String>, attempts: [String: TimeInterval], uptime: TimeInterval) -> [(URL, WatchRecordingMetadata)] {
-        guard !ownerUID.isEmpty else { return [] }
-        return Array(files.filter { url, metadata in
-            metadata.ownerUID == ownerUID && !inFlight.contains(url.lastPathComponent)
+        return Array(filesForOwner(files, ownerUID: ownerUID).filter { url, _ in
+            !inFlight.contains(url.lastPathComponent)
                 && uptime - (attempts[url.lastPathComponent] ?? -.infinity) >= 60
         }.sorted { left, right in
             let leftAttempt = attempts[left.0.lastPathComponent] ?? -.infinity

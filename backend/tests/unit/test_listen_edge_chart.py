@@ -152,33 +152,8 @@ def test_service_account_mounts_no_token(prod_documents):
     assert 'iam.gke.io/gcp-service-account' not in (account['metadata'].get('annotations') or {})
 
 
-# The mirror must stay off in every environment's committed values until the
-# lead ramps EDGE_SHADOW_PERCENT (feature-flag registry row of record). The
-# percent is declared in the prod values only — the registry checker allows a
-# ramp key exactly one declaration — so dev relies on the code default 0.
-@pytest.mark.parametrize('environment', ['prod', 'dev'])
-def test_listen_values_keep_the_mirror_off_by_default(environment):
-    values = yaml.safe_load((LISTEN_CHART / f'{environment}_omi_backend_listen_values.yaml').read_text())
-    env = {entry['name']: entry.get('value') for entry in values['env']}
-    assert env.get('EDGE_SHADOW_PERCENT', '0') == '0'
-    # Secret: privateEnv (LISTEN_PRIVATE_VALUES_YAML) only, never committed.
-    assert 'EDGE_SHADOW_TOKEN' not in env
-    assert env['EDGE_SHADOW_URL'] == (
-        f'ws://{environment}-omi-listen-edge.{environment}-omi-backend.svc.cluster.local:8080/v1/shadow'
-    )
-
-
-def test_shadow_percent_is_declared_in_exactly_one_values_file():
-    declaring = [
-        path.name
-        for path in LISTEN_CHART.glob('*_omi_backend_listen_values.yaml')
-        if any(entry.get('name') == 'EDGE_SHADOW_PERCENT' for entry in yaml.safe_load(path.read_text())['env'])
-    ]
-    assert declaring == ['prod_omi_backend_listen_values.yaml']
-
-
 # The edge's upstream must be exactly the listen chart's Service name in the
-# shared namespace, or the passthrough path and the mirror break silently.
+# shared namespace, or the passthrough path breaks silently.
 def test_upstream_matches_the_listen_service_name():
     for environment in ('prod', 'dev'):
         edge_values = yaml.safe_load((CHART / RELEASES[environment][2]).read_text())

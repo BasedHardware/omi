@@ -56,8 +56,10 @@ void main() {
     late List<TranscriptSegment> segments;
     late ValueNotifier<int> liveLines;
     late bool follow;
+    late GlobalKey transcriptKey;
 
     setUp(() {
+      transcriptKey = GlobalKey();
       segments = _storedLines(40);
       liveLines = ValueNotifier(2);
       follow = true;
@@ -90,7 +92,7 @@ void main() {
             body: SizedBox(
               height: 420,
               child: TranscriptWidget(
-                key: const ValueKey('open-conversation'),
+                key: transcriptKey,
                 segments: segments,
                 isConversationDetail: true,
                 bottomMargin: 150,
@@ -114,6 +116,17 @@ void main() {
       await tester.drag(find.byType(ListView), Offset(0, by));
       await tester.pumpAndSettle();
     }
+
+    testWidgets('Home passage clock verifies the tapped visible text and excludes other times and offscreen rows',
+        (tester) async {
+      await pump(tester, live: false);
+      expect(TranscriptWidget.visiblePassageEndId(transcriptKey, segments.last.end), segments.last.id);
+      expect(TranscriptWidget.visiblePassageEndId(transcriptKey, segments.first.end), isNull);
+      expect(TranscriptWidget.visiblePassageEndId(transcriptKey, segments.last.end + 2), isNull);
+      controller.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(TranscriptWidget.visiblePassageEndId(transcriptKey, segments.last.end), isNull);
+    });
 
     testWidgets('opens at its newest line, with no jump button', (tester) async {
       await pump(tester);

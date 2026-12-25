@@ -1,0 +1,1 @@
+{"kind": "none", "reason": "Follow-up to #28961 eliminating remaining O(N) drain and Device Settings backlog scans; #28961's changelog entry already covers the user-facing smoothness improvement."}

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 from typing import Any, Mapping
 
-from tests.support.firestore_shape_recorder import QueryShape
+from tests.support.firestore_shape_recorder import QueryFilter, QueryShape
 
 ASC = 'ASCENDING'
 DESC = 'DESCENDING'
@@ -281,20 +281,50 @@ def resolved_candidate_index(shape: QueryShape, manifest: Mapping[str, Any]) -> 
     return replace(spec, uncertain=bool(remaining), reason='; '.join(remaining))
 
 
+def _served_equality_disjunction(shape: QueryShape, manifest: Mapping[str, Any]) -> bool:
+    """A flat OR of single-field ``==`` filters with only the implicit name order, served disjunct by disjunct.
+
+    Firestore runs each disjunct of a disjunctive query against its own index and
+    merges the results in document-name order (Firebase "OR queries" limits), so
+    with no explicit order or aggregation each equality disjunct needs exactly
+    what the same query with that one filter needs. Anything else (nested
+    trees, ``in``/array/range operators, explicit orders, aggregations,
+    group scope) still waits for the real-Firestore oracle.
+    """
+    tree = shape.filter_tree
+    if not isinstance(tree, dict) or tree.get('op') != 'OR':
+        return False
+    if shape.orders or shape.aggregations or shape.limit_to_last or shape.scope != 'COLLECTION':
+        return False
+    leaves = tree.get('filters') or ()
+    if len(leaves) < 2 or any('filters' in leaf or leaf.get('operator') != '==' for leaf in leaves):
+        return False
+    return all(
+        is_served(
+            replace(
+                shape, filters=(QueryFilter(field=leaf['field'], operator='==', value=leaf['value']),), filter_tree=leaf
+            ),
+            manifest,
+        )
+        for leaf in leaves
+    )
+
+
 def is_served(shape: QueryShape, manifest: Mapping[str, Any]) -> bool:
     """Prove service by one complete declared index, index merging, or an enabled single-field index.
 
     This is only the serving proof: declaration metadata (``required_index``,
     ``candidate_index``) is unaffected, and unresolved uncertainty is carried
     separately by ``resolved_candidate_index``.
-    OR service is not asserted without the oracle.
+    OR service is asserted only for a flat equality disjunction whose every
+    disjunct is served on its own; any other OR waits for the oracle.
     A validity-uncertain shape (possibly-invalid query) is never served: a
     declared index cannot establish that the query itself is valid, so it must
     stay in the uncertainty ledger until the real-Firestore oracle exists.
     """
     spec = candidate_index(shape)
     if _has_or(shape.filter_tree):
-        return False
+        return _served_equality_disjunction(shape, manifest)
     if spec.validity_uncertain:
         return False
     if any(matches_index(spec, entry) for entry in manifest.get('indexes', ())):

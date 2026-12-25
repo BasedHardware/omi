@@ -69,6 +69,8 @@ class ImageContract:
     target: str | None = None
     # Built and smoked as a check only; no deployment workflow ships it yet.
     build_only: bool = False
+    # Optional ceiling for the dependency probe's reachable import targets.
+    dependency_probe_expected_modules: frozenset[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -154,6 +156,17 @@ def load_contracts(
             raise ContractError(f"{entry['name']}: dependency_probe_smoke must be boolean")
         if not isinstance(entry.get("pull_request_smoke"), bool):
             raise ContractError(f"{entry['name']}: pull_request_smoke must be boolean")
+        expected_modules = entry.get("dependency_probe_expected_modules")
+        if "dependency_probe_expected_modules" in entry and (
+            not entry["dependency_probe_smoke"]
+            or not isinstance(expected_modules, list)
+            or any(not isinstance(module, str) or not module for module in expected_modules)
+            or expected_modules != sorted(set(expected_modules))
+        ):
+            raise ContractError(
+                f"{entry['name']}: dependency_probe_expected_modules requires the dependency probe "
+                "and must be a sorted list of unique module names"
+            )
         dependency_probe_exclusions_raw = entry.get("dependency_probe_exclusions", {})
         if not isinstance(dependency_probe_exclusions_raw, dict) or any(
             not isinstance(module, str) or not module or not isinstance(reason, str) or not reason
@@ -229,6 +242,7 @@ def load_contracts(
                 pull_request_smoke=entry["pull_request_smoke"],
                 target=target,
                 build_only=build_only,
+                dependency_probe_expected_modules=frozenset(expected_modules) if expected_modules is not None else None,
             )
         )
     return contracts
@@ -557,7 +571,11 @@ def source_closure_errors(
 
 
 def first_party_import_closure(
-    contract: ImageContract, entrypoints: Iterable[str], *, _import_trees: dict[str, ast.Module] | None = None
+    contract: ImageContract,
+    entrypoints: Iterable[str],
+    *,
+    _import_trees: dict[str, ast.Module] | None = None,
+    include_packages: bool = False,
 ) -> set[str]:
     """Return the first-party modules reachable from ``entrypoints`` in the checkout."""
     source_roots = _first_party_source_roots(contract)
@@ -572,6 +590,8 @@ def first_party_import_closure(
         source = _find_module_source(source_roots, module)
         if source is None:
             return
+        if include_packages and "." in module:
+            visit(module.rsplit(".", 1)[0])
         source_path, _ = source
         tree = _import_tree(source_path, _import_trees)
         for imported in _imported_modules(
@@ -583,6 +603,106 @@ def first_party_import_closure(
     for entrypoint in entrypoints:
         visit(entrypoint)
     return visited
+
+
+def service_source_paths(
+    contract: ImageContract, entrypoints: tuple[str, ...], trees: dict[str, ast.Module]
+) -> set[str]:
+    """The code this service can import, including package initialization."""
+    roots = _first_party_source_roots(contract)
+    missing = [entry for entry in entrypoints if not _find_module_source(roots, entry)]
+    if missing:
+        raise ContractError(f"{contract.name}: missing service entrypoints {missing}")
+    modules = first_party_import_closure(contract, entrypoints, _import_trees=trees, include_packages=True)
+    return {_repository_relative(found[0]) for mod in modules if (found := _find_module_source(roots, mod))}
+
+
+def _covered_by_prefix(path: str, prefixes: set[str]) -> bool:
+    while path:
+        if path in prefixes:
+            return True
+        path = path.rpartition("/")[0]
+    return False
+
+
+def service_scope_errors(
+    contracts: Iterable[ImageContract], payload: dict, *, trees: dict[str, ast.Module] | None = None
+) -> list[str]:
+    """Guard serving selection in the existing runtime-image check, before merge."""
+    by_name = {c.name: c for c in contracts}
+    services = dict(payload["services"])
+    parent = "batch-pipeline-worker"
+    child = "record-seal-worker"
+    derived = payload.get("derived_services", {})
+    if (
+        set(derived) != {child}
+        or set(derived[child]) != {"parent", "deploy_policy", "installed", "source_paths"}
+        or derived[child].get("parent") != parent
+        or parent not in services
+        or child in services
+    ):
+        return ["record-seal-worker must derive from batch-pipeline-worker"]
+    services[child] = {**services[parent], **derived[child]}
+    # Role images separate the fat image's gateway and API. Split the two shared
+    # roles by actual command. The seal worker also spawns the repair job.
+    selectors = {
+        "backend-api": ("main", "backend_server"),
+        "backend-workers": ("main", "backend_server"),
+        "backend-realtime": ("main", "backend_server"),
+        parent: tuple(e for e in by_name[parent].entrypoints if e != "scripts.record_seal_worker"),
+    }
+    commands = {
+        "messaging-maintenance": ("utils.messaging.maintenance",),
+        child: ("scripts.record_seal_worker", "scripts.record_seal_repair_job"),
+    }
+    if trees is None:
+        trees = {}
+    errors = []
+    seen = {}
+    for name, spec in services.items():
+        prefixes = spec.get("source_paths")
+        if (
+            not isinstance(prefixes, list)
+            or not prefixes
+            or any(
+                not isinstance(p, str)
+                or {"", ".", ".."}.intersection(p.split("/"))
+                or not (REPOSITORY_ROOT / p).exists()
+                for p in prefixes
+            )
+            or not isinstance(spec.get("installed", True), bool)
+            or spec.get("deploy_policy") != spec["current_image"]
+        ):
+            errors.append(f"{name}: invalid source_paths, installed or deploy_policy")
+            continue
+        image = spec["image"]
+        if image in payload["native_images"]:
+            dockerfile = REPOSITORY_ROOT / payload["native_images"][image]["dockerfile"]
+            required = {_repository_relative(dockerfile.parent)}
+            required.update(
+                src.rstrip("/") for copy in final_stage_copy_instructions(dockerfile) for src in copy.sources
+            )
+        else:
+            contract = by_name[image]
+            entries = commands.get(name, selectors.get(image, contract.entrypoints))
+            key = (_first_party_source_roots(contract), entries)
+            if key not in seen:
+                seen[key] = service_source_paths(contract, entries, trees)
+            required = seen[key]
+            # Standalone images can copy shared modules under aliases outside
+            # their Python source root. Include those explicit Docker inputs.
+            if contract.source_root != REPOSITORY_ROOT / "backend":
+                required = required.union(
+                    src
+                    for copy in final_stage_copy_instructions(contract.dockerfile, contract.target)
+                    for src in copy.sources
+                    if src.endswith(".py")
+                )
+        declared = set(prefixes)
+        missing = sorted(path for path in required if not _covered_by_prefix(path, declared))
+        if missing:
+            errors.append(f"{name}: source_paths miss {len(missing)} inputs including {missing[:5]}")
+    return errors
 
 
 def import_smoke_environment_errors(
@@ -726,6 +846,21 @@ def third_party_dependency_modules(
             if not any(dependency == excluded or dependency.startswith(f"{excluded}.") for excluded in exclusions)
         )
     )
+
+
+def dependency_probe_growth_errors(contracts: Iterable[ImageContract]) -> list[str]:
+    errors = []
+    for contract in contracts:
+        expected = contract.dependency_probe_expected_modules
+        if expected is None:
+            continue
+        added = set(third_party_dependency_modules(contract)) - expected
+        if added:
+            errors.append(
+                f"{contract.name}: newly reachable third-party modules: {', '.join(sorted(added))}. "
+                "Review the new import path and smoke the built image before updating the registry expectation."
+            )
+    return errors
 
 
 def _dependency_probe_code(modules: tuple[str, ...]) -> str:
@@ -1149,10 +1284,14 @@ def main() -> int:
             notes: list[str] = []
             if args.command in {"check", "check-source"}:
                 import_trees: dict[str, ast.Module] = {}
+                payload = json.loads(args.registry.read_text(encoding="utf-8"))
+                errors.extend(service_scope_errors(contracts, payload, trees=import_trees))
                 errors.extend(check_source_closures(contracts, _import_trees=import_trees))
                 errors.extend(import_smoke_environment_errors(contracts, _import_trees=import_trees))
             if args.command in {"check", "check-workflows"}:
                 errors.extend(workflow_contract_errors(contracts))
+            if args.command == "check":
+                errors.extend(dependency_probe_growth_errors(contracts))
             if args.command in {"check", "check-roles"}:
                 errors.extend(role_map_errors(contracts, args.registry))
             if args.command == "check-third-party":

@@ -21,6 +21,16 @@ spec:
         - action: keep
           sourceLabels: [__name__]
           regex: {{ required "podMonitoring.fastMetrics is required with bulkInterval" .Values.podMonitoring.fastMetrics | quote }}
+      {{- with .Values.podMonitoring.dropMetrics }}
+        - action: drop
+          sourceLabels: [__name__]
+          regex: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.podMonitoring.unreadFamilies }}
+        - action: drop
+          sourceLabels: [__name__]
+          regex: {{ printf "(%s)(_total|_created|_bucket|_sum|_count)?" (join "|" .) | quote }}
+      {{- end }}
       {{- end }}
       authorization:
         type: Bearer
@@ -51,6 +61,16 @@ spec:
         - action: drop
           sourceLabels: [__name__]
           regex: {{ .Values.podMonitoring.fastMetrics | quote }}
+      {{- with .Values.podMonitoring.dropMetrics }}
+        - action: drop
+          sourceLabels: [__name__]
+          regex: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.podMonitoring.unreadFamilies }}
+        - action: drop
+          sourceLabels: [__name__]
+          regex: {{ printf "(%s)(_total|_created|_bucket|_sum|_count)?" (join "|" .) | quote }}
+      {{- end }}
       authorization:
         type: Bearer
         credentials:

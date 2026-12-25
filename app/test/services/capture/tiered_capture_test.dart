@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/preferences.dart';
@@ -188,6 +189,32 @@ void main() {
     final disk = wals.where((w) => w.storage == WalStorage.disk).single;
     final bytes = await File('${directory.path}/${disk.filePath}').readAsBytes();
     expect(bytes, [80, 0, 0, 0, ...List<int>.generate(80, (i) => i)]);
+  });
+
+  test('a reused producer buffer delivers every burst frame without a timer per packet', () async {
+    final timersBefore = world.scheduler.pendingTimers.length;
+    final raw = Uint8List(83);
+    for (var i = 0; i < 100; i++) {
+      raw[0] = i & 0xff;
+      raw[1] = (i >> 8) & 0xff;
+      raw[2] = i & 0xff;
+      for (var b = 3; b < raw.length; b++) {
+        raw[b] = (i + b) & 0xff;
+      }
+      world.deviceConnection!.emitRawAudio(raw);
+    }
+    raw.fillRange(0, raw.length, 255);
+
+    final frames = world.wal.syncs.phone.testFrames;
+    expect(frames, hasLength(100));
+    expect(world.socket!.sentBinary, hasLength(100));
+    for (var i = 0; i < 100; i++) {
+      final expected = [for (var b = 3; b < 83; b++) (i + b) & 0xff];
+      expect(frames[i].payload, expected);
+      expect(world.socket!.sentBinary[i], expected);
+      expect(identical(frames[i].payload, world.socket!.sentBinary[i]), isTrue);
+    }
+    expect(world.scheduler.pendingTimers.length - timersBefore, lessThan(2));
   });
 
   for (final foreground in [false, true]) {

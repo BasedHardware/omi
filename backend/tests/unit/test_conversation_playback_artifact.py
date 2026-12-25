@@ -18,6 +18,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi import HTTPException
 
+from database import conversation_tombstones
 import database.conversations as conversations_db
 from utils import plugin_backup_audio as backup
 from testing.import_isolation import load_module_fresh, stub_modules
@@ -390,6 +391,8 @@ def test_conversation_merge_handler_structure():
 
 
 def _v3_fixture(monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     from datetime import datetime, timezone
     from copy import deepcopy
     from utils.conversations.v3 import audio
@@ -422,7 +425,7 @@ def test_v3_dense_artifact_trims_pieces_and_neighbour_speech(monkeypatch):
 
     monkeypatch.setattr(playback, 'AudioSegment', CaptureSegment)
     pcm = b''.join(bytes([i]) * 32000 for i in range(10))
-    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a: pcm)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: pcm)
     snapshot = audio.playback_snapshot('u', row)
     _, spans = audio.build_artifact('u', snapshot)
     assert captured == [pcm[32000:96000] + pcm[192000:256000]]
@@ -437,6 +440,10 @@ def test_v3_dense_artifact_trims_pieces_and_neighbour_speech(monkeypatch):
     recording['deleted_spans'] = [
         {'start': row['started_at'] + timedelta(seconds=2), 'end': row['started_at'] + timedelta(seconds=3)}
     ]
+    # Only the window renderer may consume a partially deleted recording.
+    with pytest.raises(HTTPException) as denied:
+        audio.resolve('u', row, row['audio_files'][0])
+    assert denied.value.status_code == 404
     changed = audio.playback_snapshot('u', row)
     assert changed['_v3_playback_fingerprint'] != snapshot['_v3_playback_fingerprint']
     _, spans = audio.build_artifact('u', changed)
@@ -476,7 +483,7 @@ def test_v3_missing_recording_piece_does_not_hide_playable_piece(monkeypatch):
     audio, row, _ = _v3_fixture(monkeypatch)
     row['recording_pieces'].append({'recording_id': 'gone', 'audio_file_id': 'gone', 'start': 0, 'end': 2})
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
-    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a: b'\0' * 320000)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: b'\0' * 320000)
     _, spans = audio.build_artifact('u', audio.playback_snapshot('u', row))
     assert sum(s['len'] for s in spans) == 4
 
@@ -487,7 +494,12 @@ def test_backup_manifest_uses_exact_artifact_or_pending(monkeypatch):
     _, row, _ = _v3_fixture(monkeypatch)
     monkeypatch.setattr(backup, 'get_conversation', lambda *a: row)
     monkeypatch.setattr(
-        backup, 'plugin_transport', lambda *a: SimpleNamespace(decode=lambda *a: {'sub': 'u', 'conversation_id': 'c'})
+        backup,
+        'plugin_transport',
+        lambda *a: SimpleNamespace(
+            capabilities=frozenset({'backup_audio'}),
+            decode=lambda *a: {'sub': 'u', 'conversation_id': 'c'},
+        ),
     )
     monkeypatch.setattr(backup, 'enforce_account_deletion_http_access', lambda *a: None)
     monkeypatch.setattr(backup, 'get_available_app_by_id', lambda *a: True)
@@ -554,7 +566,12 @@ def test_cached_backup_artifact_keeps_legacy_audio_files_protocol(monkeypatch):
     )
     monkeypatch.setattr(backup, 'get_conversation', lambda *a: row)
     monkeypatch.setattr(
-        backup, 'plugin_transport', lambda *a: SimpleNamespace(decode=lambda *a: {'sub': 'u', 'conversation_id': 'c'})
+        backup,
+        'plugin_transport',
+        lambda *a: SimpleNamespace(
+            capabilities=frozenset({'backup_audio'}),
+            decode=lambda *a: {'sub': 'u', 'conversation_id': 'c'},
+        ),
     )
     monkeypatch.setattr(backup, 'enforce_account_deletion_http_access', lambda *a: None)
     monkeypatch.setattr(backup, 'get_available_app_by_id', lambda *a: True)
@@ -596,7 +613,7 @@ def test_v3_temporarily_missing_piece_never_exports_partial_artifact(monkeypatch
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
     ready = False
 
-    def pcm(uid, rid, timestamps, *args):
+    def pcm(uid, rid, timestamps, *args, **kwargs):
         if timestamps == [1010.0] and not ready:
             if missing == 'chunks':
                 raise FileNotFoundError('not ready')
@@ -620,7 +637,7 @@ def test_v3_artifact_wall_clock_uses_normalized_playback_start(monkeypatch):
     audio, row, recording = _v3_fixture(monkeypatch)
     recording['audio_files'][0].update(chunk_timestamps=[1171.0], playback_start=1000.0)
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
-    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a: b'\0' * 320000)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: b'\0' * 320000)
     _, spans = audio.build_artifact('u', audio.playback_snapshot('u', row))
     assert [s['wall_offset'] for s in spans] == [1.0, 6.0]
 
@@ -631,7 +648,7 @@ def test_v3_fully_deleted_piece_needs_no_source_download(monkeypatch):
     snapshot['_v3_playback_parts'][0]['intervals'] = []
     snapshot['_v3_playback_parts'][0]['source'] = {'id': 'gone', 'chunk_timestamps': [999.0]}
 
-    def merge(uid, rid, timestamps, *args):
+    def merge(uid, rid, timestamps, *args, **kwargs):
         assert timestamps != [999.0], 'fully deleted piece must not require source bytes'
         return b'\0' * 320000
 
@@ -650,9 +667,62 @@ def test_v3_merged_legacy_audio_without_alias_stays_playable(monkeypatch):
     )
     row['recording_pieces'].append({'recording_id': 'c', 'audio_file_id': 'legacy', 'start': 0, 'end': 2})
     monkeypatch.setattr(playback, 'AudioSegment', _FakeAudioSegment)
-    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a: b'\0' * 320000)
+    monkeypatch.setattr(playback, '_merge_playback_sources', lambda *a, **kw: b'\0' * 320000)
     snapshot = audio.playback_snapshot('u', row)
     assert all('source' in part for part in snapshot['_v3_playback_parts'])
     _, spans = audio.build_artifact('u', snapshot)
     assert sum(s['len'] for s in spans) == 6
     assert {s['file_id'] for s in spans} == {'file', 'legacy'}
+
+
+@pytest.mark.parametrize(
+    'reason',
+    [
+        'pre_pairing_quarantined',
+        'v3_audio_erased',
+        'v3_audio_purge_pending',
+        'record_audio_removal_pending',
+        'tombstone',
+        'v3_pending',
+        'denied',
+        'invalid_cut',
+        'invalid_claim',
+        'other_deleted_claimant',
+        'uncertain_claim',
+    ],
+)
+def test_v3_cached_artifact_requires_current_source_authority(monkeypatch, reason):
+    audio, row, source = _v3_fixture(monkeypatch)
+    fingerprint = audio.playback_snapshot('u', row)['_v3_playback_fingerprint']
+    row.update(
+        conversation_audio={'audio_files_fingerprint': fingerprint, 'spans': []},
+        conversation_audio_artifact_fingerprint=fingerprint,
+    )
+    if reason == 'tombstone':
+        monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: cid == 'r')
+    elif reason in ('other_deleted_claimant', 'uncertain_claim'):
+        source['claims'].append({'conversation_id': 'second'})
+        assert not source.get('deleted_spans')
+
+        def marker(uid, cid):
+            if cid == 'second' and reason == 'uncertain_claim':
+                raise TimeoutError
+            return cid == 'second'
+
+        monkeypatch.setattr(conversation_tombstones, 'is_deleted', marker)
+    elif reason == 'invalid_cut':
+        source['deleted_spans'] = [{'start': row['started_at'], 'end': row['started_at']}]
+    elif reason == 'invalid_claim':
+        source['claims'] = [{}]
+    elif reason == 'denied':
+        source.update(record_lane_owner='batch_live_v1', private_cloud_sync_enabled=False)
+    else:
+        source[reason] = True
+    monkeypatch.setattr(
+        playback, 'get_conversation_playback_signed_url', lambda *a, **kw: pytest.fail('signed stale audio')
+    )
+    monkeypatch.setattr(playback, 'get_conversation_playback_unavailable_fingerprint', lambda *a: None)
+    monkeypatch.setattr(playback, 'enqueue_conversation_artifact_build', lambda *a, **kw: None)
+    result = playback.get_audio_signed_urls('u', 'c', row['audio_files'], row)
+    assert not result['conversation_audio']['signed_url']
+    assert not any(p.get('source') for p in audio.playback_snapshot('u', row)['_v3_playback_parts'])

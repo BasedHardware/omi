@@ -1,0 +1,25 @@
+{
+ "provider": "modulate",
+ "endpoint": "velma-2-stt-batch",
+ "source": "synthetic",
+ "body": {
+  "text": "Thank you for watching. ご視聴ありがとうございました",
+  "duration_ms": 30000,
+  "utterances": [
+   {
+    "text": "Thank you for watching.",
+    "start_ms": 12000,
+    "duration_ms": 1400,
+    "speaker": 1,
+    "language": "en"
+   },
+   {
+    "text": "ご視聴ありがとうございました",
+    "start_ms": 13600,
+    "duration_ms": 1800,
+    "speaker": 1,
+    "language": "ja"
+   }
+  ]
+ }
+}

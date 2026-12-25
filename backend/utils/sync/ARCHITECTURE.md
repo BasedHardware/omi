@@ -4,7 +4,7 @@ This package owns uploaded-audio sync admission, decoding, transcription orchest
 
 ## Boundaries
 
-- `pipeline.py` coordinates job/run leases, segment processing, persistence fences, and terminal outcomes. `assignment_errors.py` distinguishes terminal user authority from corrupt/mismatched intake.
+- `legacy_segment_core.py` is the frozen legacy segment core (per-segment STT, speaker assignment, conversation merge), retained only for spend-started cap-hold recovery until the A3 rehome; `segment_split.py` (VAD split, temp-file cleanup) and `upload_staging.py` (upload file staging, capture-time admission) serve the batch front door. Legacy sync transcription (`pipeline.py`) was deleted in plan C C11. `assignment_errors.py` distinguishes terminal user authority from corrupt/mismatched intake.
 - `files.py`, `content_id.py`, and `capture_manifest.py` normalize uploads and identities. `input_limits.py` bounds historical batches before custody transfer and each worker attempt, including codec expansion and retryable tmpfs pressure. Capture assignment never grants fresh-lane provenance.
 - `capture.py` derives retry-stable incoming IDs from the VAD-segment timestamp. VAD exports speech segments only; empty VAD/STT creates no conversation or bridge and bills no speech.
 - `lanes.py`, `backfill.py`, and `rate_limit.py` classify work and enforce admission policy. `uid_sequencer.py` dispatches accepted backfill jobs through the Firestore owner/pending registry in `database/sync_backfill_sequencer.py`; it owns no STT or conversation writes. See `backend/docs/runbooks/sync-two-lane.md` for lease, cutover, and monitoring details.
@@ -12,7 +12,7 @@ This package owns uploaded-audio sync admission, decoding, transcription orchest
 - `provenance.py` and `telemetry.py` provide bounded attribution and operational labels.
 - `recording_lineage.py` (default) and `recording_session_target.py` (kill-switch path) choose explicit live targets for safety-WAL uploads that carry a recording id; they only read, and intake stays in `assignment.py`.
 
-Keep HTTP routing and database implementations outside this package. Changes must preserve run-lease, durable result, and conversation-persistence fences in `pipeline.py`.
+Keep HTTP routing and database implementations outside this package. Changes must preserve run-lease, durable result, and conversation-persistence fences in `legacy_segment_core.py`.
 
 ## Capture assignment
 
@@ -107,7 +107,7 @@ validation attestation are outside this observed population. Exclude these
 Eligibility carries the admission decision from the coordinator/projection;
 assignment checks only the local kill switch, without refreshing cohort storage.
 
-Then clear the value on all five services in one change and watch 24 h against the same gates. Rollback: restore the uid list (stops the feature for everyone else) or set `SYNC_LINEAGE_RESOLVE_ENABLED=false` on all five services. Neither undoes appends already written into live rows.
+Then clear the value on all five services in one change and watch 24 h against the same gates. Rollback: set `SYNC_LINEAGE_RESOLVE_ENABLED=false` on all five services. Reverting the widening (#29343) restores the uid list on `backend-listen` only: the four Cloud Run services keep the key absent (render check, omi-deployer `drop_env`), so they stay enabled for every user until the kill switch is set. Neither undoes appends already written into live rows.
 
 Stored donor transfers: under the same `SYNC_LINEAGE_LIVE_DEDUPE_ENABLED` switch and lineage uid allowlist, assignment and smart absorb evaluate each sync donor before it joins a live survivor, against the transactionally reread, frozen pre-merge live transcript and its independent committed capture evidence. Donor origins and original receipts stay separate; one donor never proves another. Full committed source-frame coverage (`capture_repeat_evidence` plus the shared committed-frame validator) only qualifies a segment for dropping: capture-proven segments must pass the same residual-overlap lexical checks as fresh incoming speech, including the 1–3 adjacent-segment window, substantive-token multiplicity and exact protected tokens. Novel words, changed numbers, negations and correction cues keep the whole segment even with complete frame proof. Without capture proof, the same matcher applies those thresholds as independent lexical repeat proof for stored donors. Then the existing capture-proven/same-sync-scope exact-retry pass runs. Time overlap alone never drops speech. Missing WAL context does not disable the donor lexical fallback; uncertain, partial, conflicting, unsupported or over-budget proof never authorizes a frame drop. A donor over 64 segments, 64 receipts, or a reference over 4096 segments stays intact and reports incomplete measurement rather than matching a truncated pool. Live committed evidence remains preserved instead of being replaced by the sync receipt union. The capture-refactor serve mode does not override this admitted donor contract. Outside the cohort, persistence remains on the prior path. Fragment/undo attribution, donor audio custody and redirects retain the original donor; bridge cleanup and receipt replay never mutate transcripts.
 
@@ -136,7 +136,7 @@ Offline replay: `scripts/sync_live_dedupe_replay.py` replays supplied STT candid
 `LocalRecordingsProvider` uploads one selected native file at a time through
 `/v2/sync-local-files`. The native `audio_omibatchphone_` marker denotes explicit
 Transcribe Later; `audio_omibatchphoneauto_` denotes automatic offline fallback.
-The shared job coordinator uses `recording_intent.user_selected_recording` to
+The legacy job coordinator previously used `recording_intent.user_selected_recording` (retired in Plan C C11) to
 recognize only a single explicit file, covering
 already-released clients without a new request field. A single Watch recovery
 file matching `audio_omibatchwatch<32-hex-session>s<segment>_pcm16_16000_1_fs160_<timestamp>.bin`
@@ -307,8 +307,8 @@ Observe `sync_safety_wal_seconds_skipped_total`,
 `sync_safety_wal_segments_deduped_total`, `sync_safety_wal_audio_bytes_not_stored_total`
 (by reason) and `event=sync_safety_wal_coverage` per job. Byte counters measure
 suppressed decoded PCM bytes. No historical rewrite. Client 30-second edge
-suppression remains separate. #20688 touches different VAD/cleanup hunks in
-`pipeline.py`; #21362 touches client WAL recovery.
+suppression remains separate. #20688 touched different VAD/cleanup hunks in
+the deleted `pipeline.py`; #21362 touches client WAL recovery.
 
 `live_cap_journal.py` owns encrypted emergency staging when GCS is unavailable.
 The existing sealer materializes those journals before its fragment-claim commit;

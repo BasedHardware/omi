@@ -1,0 +1,11 @@
+SELECT if(window_kind = 'last7d', 'Trailing 7 days', 'Today') AS `Window`, if(metric_name = 'Record created (legacy)', 'Record created', metric_name) AS `Definition`,
+    eligible AS `Eligible`, observed AS `Timed`, round(100.0 * observed / nullIf(eligible, 0), 1) AS `Coverage`,
+    multiIf(isNull(mean_seconds), NULL, mean_seconds = 0, '0 s', mean_seconds < 1, concat(toString(round(1000 * mean_seconds)), ' ms'), mean_seconds < 60, concat(toString(round(mean_seconds, 2)), ' s'), concat(toString(round(mean_seconds / 60.0, 2)), ' min')) AS `Mean`,
+    multiIf(isNull(p50_seconds), NULL, p50_seconds = 0, '0 s', p50_seconds < 1, concat(toString(round(1000 * p50_seconds)), ' ms'), p50_seconds < 60, concat(toString(round(p50_seconds, 2)), ' s'), concat(toString(round(p50_seconds / 60.0, 2)), ' min')) AS `Median`,
+    multiIf(isNull(p90_seconds), NULL, p90_seconds = 0, '0 s', p90_seconds < 1, concat(toString(round(1000 * p90_seconds)), ' ms'), p90_seconds < 60, concat(toString(round(p90_seconds, 2)), ' s'), concat(toString(round(p90_seconds / 60.0, 2)), ' min')) AS `P90`,
+    multiIf(isNull(p95_seconds), NULL, p95_seconds = 0, '0 s', p95_seconds < 1, concat(toString(round(1000 * p95_seconds)), ' ms'), p95_seconds < 60, concat(toString(round(p95_seconds, 2)), ' s'), concat(toString(round(p95_seconds / 60.0, 2)), ' min')) AS `P95`,
+    multiIf(isNull(p99_seconds), NULL, p99_seconds = 0, '0 s', p99_seconds < 1, concat(toString(round(1000 * p99_seconds)), ' ms'), p99_seconds < 60, concat(toString(round(p99_seconds, 2)), ' s'), concat(toString(round(p99_seconds / 60.0, 2)), ' min')) AS `P99`
+FROM conversation_readiness_latency
+WHERE window_kind = 'last7d' OR toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) = toDate(toTimeZone(toDateTime(cutoff_epoch - 1), 'America/New_York'))
+ORDER BY window_kind, multiIf(metric_name = 'Record created (legacy)', 1, metric_name = 'Transcript ready', 2, 3)
+LIMIT 6

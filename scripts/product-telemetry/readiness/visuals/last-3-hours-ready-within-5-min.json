@@ -1,0 +1,17 @@
+{
+  "display": "BoldNumber",
+  "tableSettings": {
+    "columns": [
+      {
+        "column": "ready_pct",
+        "settings": {
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ]
+  }
+}

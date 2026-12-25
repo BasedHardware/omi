@@ -417,7 +417,7 @@ def _cache_ttl_seconds(cache_control: Optional[str]) -> int:
     return CIMD_CACHE_TTL_MAX_SECONDS
 
 
-def _is_native_loopback_host(host: str) -> bool:
+def is_native_loopback_host(host: str) -> bool:
     lowered = host.lower()
     if lowered in _NATIVE_LOOPBACK_HOSTS or lowered.endswith(_NATIVE_LOOPBACK_SUFFIX):
         return True
@@ -443,7 +443,7 @@ def _valid_cimd_redirect_uri(uri: object) -> bool:
     scheme = parts.scheme.lower()
     if scheme == "https":
         return True
-    return scheme == "http" and _is_native_loopback_host(parts.hostname)
+    return scheme == "http" and is_native_loopback_host(parts.hostname)
 
 
 def sanitize_client_name(value: object) -> str:
@@ -469,6 +469,11 @@ def _display_name_for(metadata: Dict[str, Any], hostname: str) -> str:
     return f"{name} ({hostname})"
 
 
+def _supports_public_auth(document: Dict[str, Any]) -> bool:
+    methods = document.get("token_endpoint_auth_methods_supported")
+    return isinstance(methods, list) and "none" in methods
+
+
 def _validated_metadata(document: Dict[str, Any], client_id: str) -> Optional[Dict[str, Any]]:
     """Reduce a fetched (or cached) document to the whitelisted fields the
     authorization flow may trust, or ``None`` when anything fails."""
@@ -485,7 +490,11 @@ def _validated_metadata(document: Dict[str, Any], client_id: str) -> Optional[Di
     ):
         return None
     auth_method = document.get("token_endpoint_auth_method")
-    if auth_method is not None and auth_method != "none":
+    if auth_method is not None and auth_method != "none" and not _supports_public_auth(document):
+        # A client whose preferred method needs a credential Omi does not
+        # verify (private_key_jwt, client_secret_*) is still a public PKCE
+        # client when it also lists "none": it then picks "none" from the
+        # methods this server advertises. ChatGPT's connector document does.
         return None
     if document.get("client_secret") or document.get("client_secret_hash") or document.get("client_secret_expires_at"):
         return None

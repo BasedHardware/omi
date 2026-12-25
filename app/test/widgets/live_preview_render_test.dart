@@ -58,6 +58,9 @@ const _evidence = String.fromEnvironment('OMI_LIVE_PREVIEW_EVIDENCE_DIR');
 const _largestTextScale = 3.1;
 
 class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   static final _pendant = BtDevice(id: 'omi', name: 'Omi', type: DeviceType.omi, rssi: -40);
   @override
   BtDevice? get connectedDevice => _pendant;
@@ -756,6 +759,11 @@ void main() {
         await shoot(tester, name('home-placeholder-preview', light),
             light: light, home: placeholderRow(), capture: capture);
 
+        if (!verified) {
+          expect(find.text(en.checkingRecording), findsOneWidget);
+          expect(find.text(en.live), findsNothing);
+          return;
+        }
         final subtitle = tester.widget<Text>(find.byKey(const Key('home_live_row_subtitle')));
         if (showsPreview) {
           expect(subtitle.data, contains('overnight run looks clean'));
@@ -777,10 +785,8 @@ void main() {
       await shoot(tester, name('home-placeholder-preview-connecting', light),
           light: light, home: placeholderRow(), capture: capture);
 
-      // The title says the link is being verified; the words heard so far stay under it.
-      expect(find.text(en.captureConnecting), findsOneWidget);
-      final subtitle = tester.widget<Text>(find.byKey(const Key('home_live_row_subtitle')));
-      expect(subtitle.data, en.live);
+      expect(find.text(en.checkingRecording), findsOneWidget);
+      expect(find.text(en.live), findsNothing);
       expect(find.textContaining('overnight run looks clean', findRichText: true), findsNothing);
     });
 

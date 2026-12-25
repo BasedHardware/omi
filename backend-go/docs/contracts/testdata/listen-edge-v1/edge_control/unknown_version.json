@@ -1,0 +1,6 @@
+{
+  "description": "An edge_control of another version is consumed and refused, never forwarded.",
+  "text": "{\"type\": \"edge_control\", \"version\": 2, \"coalesce_ms\": 200, \"vad\": true}",
+  "result": "error",
+  "error": "unknown_version"
+}

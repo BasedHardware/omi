@@ -111,6 +111,48 @@ class PrePushCiPredictionTests(unittest.TestCase):
             event=event,
         )
 
+    def test_generation_routing_reads_no_blobs_for_unrelated_changes(self) -> None:
+        def unexpected_read(path):
+            self.fail(f"Unexpected content read for {path}")
+
+        resolve_impact(
+            ["backend/router.py", "docs/doc/intro.mdx", "app/changelog/unreleased/notes.json"],
+            read_text=unexpected_read,
+            read_base_text=unexpected_read,
+            event="pull_request",
+        )
+
+    def test_platform_workflow_changes_run_their_own_checks_on_prs_and_merge_groups(self) -> None:
+        desktop = [".github/workflows/desktop-swift-ci.yml", ".github/scripts/test_desktop_swift_ci_contract.py"]
+        mobile = [".github/workflows/mobile-app-checks.yml"]
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event):
+                desktop_plan = self.plan(desktop, event=event)
+                self.assertTrue(desktop_plan.includes("desktop-swift-tests"))
+                self.assertFalse(any(phase.startswith("app-") for phase in desktop_plan.ordered()))
+                mobile_plan = self.plan(mobile, event=event)
+                self.assertTrue(mobile_plan.includes("app-analysis-tests"))
+                self.assertFalse(mobile_plan.includes("desktop-swift-tests"))
+                for paths in (
+                    [*desktop, *mobile],
+                    ["scripts/pre_push_ci_prediction.py"],
+                    [*desktop, "app/lib/main.dart"],
+                ):
+                    plan = self.plan(paths, event=event)
+                    self.assertTrue(plan.includes("app-analysis-tests"))
+                    self.assertTrue(plan.includes("desktop-swift-tests"))
+        self.assertTrue(self.plan(desktop, event="push").includes("app-analysis-tests"))
+        self.assertTrue(self.plan(mobile, event="push").includes("desktop-swift-tests"))
+
+    def test_mobile_release_text_and_docs_only_skip_dart_on_prs_and_in_the_queue(self) -> None:
+        notes = ["app/changelog/unreleased/example.json", "app/changelog/releases/1.2.3.json", "app/README.md"]
+        for event in ("pull_request", "merge_group"):
+            with self.subTest(event=event):
+                self.assertFalse(self.plan(notes, event=event).includes("app-analysis-tests"))
+                for path in ("app/lib/main.dart", "app/changelog/tool.py", "app/assets/README.md"):
+                    self.assertTrue(self.plan([*notes, path], event=event).includes("app-analysis-tests"))
+        self.assertTrue(self.plan(notes, event="push").includes("app-analysis-tests"))
+
     def test_regular_app_dart_change_does_not_start_build_runner(self) -> None:
         self.assertEqual(
             self.select(
@@ -589,6 +631,8 @@ class PrePushCiPredictionTests(unittest.TestCase):
         self.assertIn("merge_group)", action)
         self.assertIn('git fetch --no-tags origin "$MERGE_GROUP_BASE_SHA"', action)
         self.assertIn('DIFF_BASE="$MERGE_GROUP_BASE_SHA"', action)
+        self.assertIn('DIFF_SPEC="$DIFF_BASE..HEAD"', action)
+        self.assertIn('DIFF_SPEC="$DIFF_BASE...HEAD"', action)
         self.assertTrue(self.plan(["app/lib/pages/chat/page.dart"], event="merge_group").includes("app-analysis-tests"))
 
     def test_path_filtered_events_keep_unrelated_changes_off_macos(self) -> None:

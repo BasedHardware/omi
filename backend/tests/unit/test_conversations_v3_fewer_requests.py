@@ -35,6 +35,12 @@ LEAN, ON_DEMAND, WRITTEN_ONLY = (
 NOW = datetime.now(timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def earlier_outline_path(monkeypatch):
+    """The outline tests here cover the path ``OMI_V3_OUTLINE_POLICY=off`` keeps as the kill switch."""
+    monkeypatch.setenv('OMI_V3_OUTLINE_POLICY', 'off')
+
+
 def switch(monkeypatch, *names):
     monkeypatch.setenv(experiments.ENV, ','.join(names))
 
@@ -216,6 +222,8 @@ def lean_world(builder, monkeypatch):
     """The shared builder harness plus the calls only the lean pass makes, each recorded."""
     calls = {'renew': 0, 'plain_claim': 0, 'load': [], 'scan': [], 'adoptable': []}
     lease = {'token': 'token', 'until': NOW + timedelta(minutes=4), 'open_id': None}
+    # The pinned loader calls below are main's allowlist pass: no settle-older clock (CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT).
+    monkeypatch.setenv('CONVERSATIONS_V3_SETTLE_OLDER_DEFAULT', 'off')
     monkeypatch.setattr(leases, 'renew', lambda *a: calls.__setitem__('renew', calls['renew'] + 1))
     monkeypatch.setattr(leases, 'acquire', lambda *a, promote_llm=False: calls.__setitem__('plain_claim', 1) or 'token')
     monkeypatch.setattr(leases, 'acquire_observed', lambda uid, key, gate=None: ('token', lease, gate(lease)))
@@ -240,8 +248,11 @@ def lean_world(builder, monkeypatch):
 @pytest.mark.asyncio
 async def test_the_lean_pass_reuses_its_claim_and_skips_the_renewals(lean_world, builder, monkeypatch):
     calls, lease, page = lean_world
+    preference_read = Mock(return_value='')
+    monkeypatch.setattr('database.users.get_user_language_preference', preference_read)
     switch(monkeypatch, LEAN)
     assert await service.reconcile('u') == 'committed'
+    preference_read.assert_not_called()
     assert calls['plain_claim'] == 0 and calls['scan'] == [lease]
     assert calls['load'] == [
         {
@@ -274,7 +285,8 @@ async def test_with_the_experiment_off_the_pass_calls_what_it_always_called(lean
 async def test_the_lean_pass_answers_a_parked_and_a_busy_account_as_before(lean_world, monkeypatch):
     calls, lease, _ = lean_world
     switch(monkeypatch, LEAN)
-    lease.update(v3_backoff_until=NOW + timedelta(minutes=5), v3_blocked_reason='target_exists')
+    # Collection can precede this pass by more than the entire backoff interval.
+    lease.update(v3_backoff_until=datetime.now(timezone.utc) + timedelta(minutes=5), v3_blocked_reason='target_exists')
     assert await service.reconcile('u') == 'backoff'
     service.drain_processing.assert_awaited_once()  # summaries earlier passes left owed are still served
     assert not calls['load']

@@ -25,6 +25,15 @@ if os.path.exists(env_file):
     os.environ['GOOGLE_APPLICATION_CREDENTIALS'] = backend_dir + "/" + os.getenv('GOOGLE_APPLICATION_CREDENTIALS')
 
 
+@pytest.fixture(autouse=True)
+def _guarded_scans_start_at_the_head():
+    """Guarded-scan cursors are process-local (SCA-7909): parametrized store backends must not share one."""
+    from database import guarded_scan
+
+    guarded_scan.reset_all_cursors()
+    yield
+
+
 @pytest.fixture(scope="session", autouse=True)
 def initialize_firebase():
     """Initialize Firebase Admin SDK before running tests"""

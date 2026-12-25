@@ -1,11 +1,13 @@
+import base64
 import json
 from datetime import datetime, timezone
 from io import StringIO
-from unittest.mock import MagicMock
+from unittest.mock import ANY, MagicMock
 
 import pytest
 
 from services.users import data_export
+from services.users import data_export_registry as registry
 
 _REAL_ITER_USER_NESTED_SUBCOLLECTION = data_export._iter_user_nested_subcollection
 
@@ -19,9 +21,13 @@ def _isolate_firestore_collection_iterators(monkeypatch):
     retry logic and hanging only when the service was imported with production
     dependencies in the full backend suite.
     """
+    monkeypatch.setattr(data_export.conversations_db, "export_deleted_ids", lambda uid, ids: set())
     monkeypatch.setattr(data_export, "_iter_user_subcollection", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export, "_iter_user_nested_subcollection", MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export, "_list_user_collections", lambda _uid: [])
+    monkeypatch.setattr(data_export, "_iter_user_child_collections", lambda *_args, **_kwargs: iter(()))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversation_photos", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "export_plugin_user_state", MagicMock(return_value={}))
 
 
 def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
@@ -69,27 +75,34 @@ def test_iter_user_data_export_streams_all_top_level_sections(monkeypatch):
         "profile": {"created_at": "2026-01-02T03:04:05+00:00"},
         "conversations": [{"id": "conv1", "is_locked": True}, {"id": "conv2"}],
         "memories": [{"id": "mem1"}],
-        "memory_review_data": {name: [{"id": f"{name}-1"}] for name in data_export.MEMORY_REVIEW_EXPORT_COLLECTIONS},
-        "memory_ledger_data": {name: [{"id": f"{name}-1"}] for name in data_export.MEMORY_LEDGER_EXPORT_COLLECTIONS},
-        "jit_data": {name: [{"id": f"{name}-1"}] for name in data_export.JIT_EXPORT_COLLECTIONS},
+        "memory_review_data": {name: [{"id": f"{name}-1"}] for name in registry.section("memory_review_data")},
+        "memory_ledger_data": {name: [{"id": f"{name}-1"}] for name in registry.section("memory_ledger_data")},
+        "jit_data": {name: [{"id": f"{name}-1"}] for name in registry.section("jit_data")},
         "people": [{"id": "person1"}],
+        "plugin_integrations": {},
         "action_items": [{"id": "task1"}],
         "frame_vision_receipts": [{"id": "frame_vision_receipts-1"}],
         "conversation_keyframe_jobs": [{"id": "conversation_keyframe_jobs-1"}],
         "task_data": {
-            **{name: [{"id": f"{name}-1"}] for name in data_export.TASK_EXPORT_COLLECTIONS},
-            **{name: [{"id": f"{name}-1"}] for name in data_export.MEMORY_SWEEP_EXPORT_COLLECTIONS},
-            **{
-                export_name: [{"id": f"{parent}-{child}-1", "parent_id": f"{parent}-1"}]
-                for export_name, parent, child in data_export.TASK_NESTED_EXPORT_COLLECTIONS
-            },
+            key: (
+                [{"id": f"{path.replace('/', '-')}-1", "parent_id": f"{path.split('/')[0]}-1"}]
+                if "/" in path
+                else [{"id": f"{path}-1"}]
+            )
+            for key, path in registry.section("task_data").items()
         },
+        "other_data": {
+            **{key: [{"id": f"{path}-1"}] for key, path in registry.section("other_data").items()},
+            "transcript_corrections": [],  # its id names no exported conversation
+        },
+        "nested_records": [],
+        "export_manifest": {"about": registry.ABOUT, "left_out": {}, "undeclared": []},
         "chat_messages": [{"id": "msg1", "created_at": "2026-01-02T03:04:05+00:00"}],
     }
     memory_service.iter_portability_export_memories.assert_called_once_with("uid1", include_archive=True)
     data_export.iter_all_action_items.assert_called_once_with("uid1")
     data_export.conversations_db.iter_all_conversations.assert_called_once_with(
-        "uid1", include_discarded=True, include_recordings=True
+        "uid1", include_discarded=True, include_recordings=True, on_read=ANY
     )
     data_export.chat_db.iter_all_messages.assert_called_once_with("uid1")
 
@@ -108,12 +121,12 @@ def test_iter_user_data_export_includes_all_jit_history_collections(monkeypatch)
     monkeypatch.setattr(
         data_export,
         "_iter_user_subcollection",
-        lambda _uid, name: iter([{"id": f"{name}-1"}]) if name in data_export.JIT_EXPORT_COLLECTIONS else iter([]),
+        lambda _uid, name: iter([{"id": f"{name}-1"}]) if name in registry.section("jit_data") else iter([]),
     )
 
     payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
 
-    assert set(payload["jit_data"]) == set(data_export.JIT_EXPORT_COLLECTIONS)
+    assert set(payload["jit_data"]) == set(registry.section("jit_data"))
     assert payload["jit_data"]["jit_trigger_feedback"] == [{"id": "jit_trigger_feedback-1"}]
 
 
@@ -133,14 +146,14 @@ def test_iter_user_data_export_includes_review_and_correction_history(monkeypatc
         "_iter_user_subcollection",
         lambda _uid, name: (
             iter([{"id": f"{name}-1", "status": "expired", "candidate": {"content": "portable"}}])
-            if name in data_export.MEMORY_REVIEW_EXPORT_COLLECTIONS
+            if name in registry.section("memory_review_data")
             else iter([])
         ),
     )
 
     payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
 
-    assert set(payload["memory_review_data"]) == set(data_export.MEMORY_REVIEW_EXPORT_COLLECTIONS)
+    assert set(payload["memory_review_data"]) == set(registry.section("memory_review_data"))
     assert payload["memory_review_data"]["memory_review_queue"][0]["candidate"]["content"] == "portable"
     assert payload["memory_review_data"]["memory_review_queue"][0]["status"] == "expired"
 
@@ -160,13 +173,13 @@ def test_iter_user_data_export_includes_retained_ledger_history(monkeypatch):
         data_export,
         "_iter_user_subcollection",
         lambda _uid, name: (
-            iter([{"id": f"{name}-1"}]) if name in data_export.MEMORY_LEDGER_EXPORT_COLLECTIONS else iter([])
+            iter([{"id": f"{name}-1"}]) if name in registry.section("memory_ledger_data") else iter([])
         ),
     )
 
     payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
 
-    assert set(payload["memory_ledger_data"]) == set(data_export.MEMORY_LEDGER_EXPORT_COLLECTIONS)
+    assert set(payload["memory_ledger_data"]) == set(registry.section("memory_ledger_data"))
     assert payload["memory_ledger_data"]["memory_commits"] == [{"id": "memory_commits-1"}]
 
 
@@ -501,6 +514,66 @@ def test_json_default_raises_type_error_for_unsupported_types():
         data_export._json_default(set())
 
 
+@pytest.mark.parametrize("value", [b"\x00\x01\xff", bytearray(b"\x00\x01\xff"), memoryview(b"\x00\x01\xff")])
+def test_json_default_encodes_bytes_losslessly_with_marker(value):
+    encoded = data_export._json_default(value)
+
+    assert encoded == {"$bytes_base64": "AAH/"}
+    assert base64.b64decode(encoded["$bytes_base64"]) == b"\x00\x01\xff"
+
+
+def test_iter_user_data_export_completes_for_bytes_valued_conversation_field(monkeypatch):
+    """A legacy bytes-valued conversation field must not abort the export."""
+    raw_segments = b'[{"text": "legacy segments"}]'
+    monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
+    )
+    monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(
+        data_export.conversations_db,
+        "iter_all_conversations",
+        MagicMock(return_value=iter([{"id": "conv-bytes", "transcript_segments": raw_segments}, {"id": "conv-next"}])),
+    )
+    monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
+
+    payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
+
+    first, second = payload["conversations"]
+    assert first["id"] == "conv-bytes"
+    marked = first["transcript_segments"]
+    assert isinstance(marked["$bytes_base64"], str)
+    assert base64.b64decode(marked["$bytes_base64"]) == raw_segments
+    assert second == {"id": "conv-next"}
+
+
+def test_iter_user_data_export_marks_unencodable_field_without_aborting_later_records(monkeypatch):
+    """One record with a structurally unencodable value must not fail the export."""
+    monkeypatch.setattr(data_export, "get_user_profile", MagicMock(return_value={}))
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([])))),
+    )
+    monkeypatch.setattr(data_export, "get_people", MagicMock(return_value=[]))
+    monkeypatch.setattr(data_export, "iter_all_action_items", MagicMock(return_value=[]))
+    monkeypatch.setattr(
+        data_export.conversations_db,
+        "iter_all_conversations",
+        MagicMock(return_value=iter([{"id": "conv-opaque", "tags": {"alpha", "beta"}}, {"id": "conv-next"}])),
+    )
+    monkeypatch.setattr(data_export.chat_db, "iter_all_messages", MagicMock(return_value=iter([])))
+
+    payload = json.loads("".join(data_export.iter_user_data_export("uid1")))
+
+    first, second = payload["conversations"]
+    assert first["tags"] == {"$unserializable_type": "set"}
+    assert second == {"id": "conv-next"}
+
+
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
 def test_dumps_aborts_instead_of_emitting_invalid_json_token(value):
     with pytest.raises(data_export.PortabilityExportIncomplete, match="non-finite numeric value"):
@@ -673,6 +746,24 @@ def test_memory_spool_is_streamed_in_bounded_chunks(monkeypatch):
     assert len(chunks) >= 3
     assert max(map(len, chunks)) <= 64 * 1024
     assert json.loads("".join(chunks)) == [{"id": "large", "content": large_content}]
+
+
+def test_memory_spool_encodes_bytes_from_python_values(monkeypatch):
+    memory = MagicMock(model_dump=MagicMock(return_value={"id": "mem-bytes", "arguments": {"raw": b"\xff"}}))
+    monkeypatch.setattr(
+        data_export,
+        "MemoryService",
+        MagicMock(return_value=MagicMock(iter_portability_export_memories=MagicMock(return_value=iter([memory])))),
+    )
+
+    spool = data_export._spool_export_memories_json("uid1")
+    try:
+        payload = json.loads(spool.read())
+    finally:
+        spool.close()
+
+    memory.model_dump.assert_called_once_with(mode="python")
+    assert payload == [{"id": "mem-bytes", "arguments": {"raw": {"$bytes_base64": "/w=="}}}]
 
 
 def test_frame_export_pulls_incrementally_instead_of_materializing_collection(monkeypatch):

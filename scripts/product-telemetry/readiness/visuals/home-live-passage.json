@@ -1,0 +1,28 @@
+{
+  "display": "ActionsTable",
+  "tableSettings": {
+    "columns": [
+      {
+        "column": "Period"
+      },
+      {
+        "column": "Probed"
+      },
+      {
+        "column": "Verified"
+      },
+      {
+        "column": "Ready P50 (s)"
+      },
+      {
+        "column": "Ready P90 (s)"
+      },
+      {
+        "column": "Render P90 (s)"
+      },
+      {
+        "column": "Verified by 5m"
+      }
+    ]
+  }
+}

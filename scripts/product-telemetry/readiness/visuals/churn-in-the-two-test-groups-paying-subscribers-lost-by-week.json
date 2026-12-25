@@ -1,0 +1,63 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "with_flags",
+        "settings": {
+          "display": {
+            "color": "#1baf7a",
+            "label": "200 accounts with the flags",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "without_flags",
+        "settings": {
+          "display": {
+            "color": "#898781",
+            "label": "200 matched accounts without",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "target_pct",
+        "settings": {
+          "display": {
+            "color": "#898781",
+            "label": "Target (8% per month)",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 2
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "legendPosition": "top",
+    "showAnnotations": true,
+    "leftYAxisSettings": {
+      "label": "% of paying subscribers",
+      "startAtZero": true
+    },
+    "showValuesOnSeries": true
+  }
+}

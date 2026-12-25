@@ -17,6 +17,7 @@ from database.legal_holds import external_write_fence
 from database.people_generation import bump_people_generation
 from database import speaker_learning_jobs as learning_jobs, recurring_voice_assignments, recurring_voices
 from database.notes_identity import identifier_retraction
+from utils.observability.queue_flow_transaction import track_queue_transaction
 from utils.observability.recurring_voices import profile_event
 from utils.observability.fallback import record_fallback
 from utils.owner_voice_evidence import retract_owner_contributions
@@ -38,7 +39,7 @@ class AssignmentBookkeeping:
 def run_assignment_transaction(client: Any, assign: Any, *, uid: str) -> Any:
     bookkeeping = AssignmentBookkeeping()
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def apply(transaction):
         bookkeeping.involved = False
         bookkeeping.recurring_events = ()
@@ -250,30 +251,6 @@ def owner_confirmation_updates(
     return owner_updates
 
 
-def record_shadow_correction(current, resolved, logger):
-    if any(s.get('speaker_grouping_shadow') for s in current.get('transcript_segments') or []):
-        try:
-            from utils.conversations.speaker_grouping_shadow import record_correction
-
-            record_correction(current, resolved)
-        except Exception as error:
-            # A committed user correction cannot fail because optional telemetry
-            # is unavailable (including its lazy import).
-            from utils.observability.fallback import record_fallback
-
-            record_fallback(
-                component='other',
-                from_mode='speaker_grouping',
-                to_mode='incumbent',
-                reason='other',
-                outcome='recovered',
-                log=logger,
-            )
-            logger.warning(
-                'event=speaker_grouping_correction outcome=unavailable exception_type=%s', type(error).__name__
-            )
-
-
 def record_assignment_commit(uid, result, logger):
     """Best-effort observation must never turn a committed label into a failed outcome."""
     from database.people_stats_cache import invalidate_people_stats_cache
@@ -284,7 +261,6 @@ def record_assignment_commit(uid, result, logger):
         return
     observations = (
         lambda: invalidate_people_stats_cache(uid),
-        lambda: record_shadow_correction(current, resolved, logger),
         lambda: record_speaker_review(uid, current['id'], before, current['transcript_segments']),
         lambda: learning_jobs.record_speaker_learning_job_events(current.pop(learning_jobs.JOB_EVENTS_KEY, ())),
     )

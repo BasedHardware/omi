@@ -24,6 +24,7 @@ def load(name):
 @pytest.fixture
 def mm(monkeypatch, tmp_path):
     monkeypatch.syspath_prepend(str(FINOPS))
+    monkeypatch.setenv("FINOPS_CONFIG_DIR", str(FIXTURES / "synthetic_config"))
     monkeypatch.delenv("FINOPS_AUTH", raising=False)
     monkeypatch.delenv("FINOPS_MODULATE_ORG_KEY", raising=False)
     module = load("pull_modulate_modelled")
@@ -34,7 +35,7 @@ def mm(monkeypatch, tmp_path):
     fixture_card.write_text(json.dumps(card))
     monkeypatch.setattr(module, "RATE_CARD", fixture_card)
     fixture_prices = tmp_path / "modulate_prices.json"
-    fixture_prices.write_text(module.REST_PRICES.read_text())
+    fixture_prices.write_text((FIXTURES / "synthetic_config" / "modulate_prices.json").read_text())
     monkeypatch.setattr(module, "REST_PRICES", fixture_prices)
     return module
 
@@ -286,6 +287,12 @@ def test_cloud_run_series_in_gke_ignored_and_selectors_are_disjoint(mm, tmp_path
     assert prom.GMP_DAILY["d_gmp_modulate_rest_audio_seconds"] == (
         'sum by (namespace, endpoint, outcome) (increase(omi_prerecorded_vendor_audio_seconds_total{project_id="based-hardware",cluster="__run__",job="omi-cloud-run-application-metrics",provider="modulate"}[1d]))'
     )
+    assert prom.DAILY["d_pinecone_read_units"] == 'sum(increase(omi_pinecone_read_units_total{cluster!="__run__"}[1d]))'
+    assert prom.GMP_DAILY["d_gmp_pinecone_read_units"] == (
+        'sum(increase(omi_pinecone_read_units_total{project_id="based-hardware",cluster="__run__"}[1d]))'
+    )
+    assert "omi_pinecone_write" not in json.dumps({"daily": prom.DAILY, "gmp": prom.GMP_DAILY})
+    assert "storage" not in prom.GMP_DAILY["d_gmp_pinecone_read_units"]
 
 
 def test_missing_prices_skips_with_reason(mm, tmp_path, monkeypatch):
@@ -367,7 +374,14 @@ def test_prometheus_queries_both_datasources_and_records_gmp_http_error(tmp_path
         "error": "prometheus HTTP 403",
     }
     assert "secret-never-log" not in json.dumps(artifact)
+    pinecone_queries = {prom.DAILY[name] for name in prom.PINECONE_OPEN_MONTH_SERIES if name in prom.DAILY} | {
+        prom.GMP_DAILY[name] for name in prom.PINECONE_OPEN_MONTH_SERIES if name in prom.GMP_DAILY
+    }
+    expected_default_start = str(int(dt.datetime(2026, 10, 21, tzinfo=dt.timezone.utc).timestamp()))
+    expected_open_month_start = str(int(dt.datetime(2026, 10, 2, tzinfo=dt.timezone.utc).timestamp()))
+    expected_end = str(int(dt.datetime(2026, 10, 22, tzinfo=dt.timezone.utc).timestamp()))
     for _, api, params in calls:
         assert api == "query_range" and params["step"] == "86400"
-        assert params["start"] == str(int(dt.datetime(2026, 10, 21, tzinfo=dt.timezone.utc).timestamp()))
-        assert params["end"] == str(int(dt.datetime(2026, 10, 22, tzinfo=dt.timezone.utc).timestamp()))
+        expected_start = expected_open_month_start if params["query"] in pinecone_queries else expected_default_start
+        assert params["start"] == expected_start
+        assert params["end"] == expected_end

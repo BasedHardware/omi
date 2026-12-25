@@ -10,10 +10,11 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import firebase_admin.auth
 from fastapi import HTTPException, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
+from config.mcp_agents import MUSE_CLIENT_ID
 from config.mcp_client_ids import is_url_form_client_id
 import database.mcp_client_metadata as mcp_client_metadata
 import database.mcp_oauth as mcp_oauth_db
@@ -75,6 +76,45 @@ def _oauth_error(error: str, description: str, status_code: int = 400) -> JSONRe
         content={"error": error, "error_description": description},
         headers=TOKEN_RESPONSE_HEADERS,
     )
+
+
+# Client IDs a person may need to type into an app's connector form. Shown on
+# the browser error page so a mistyped ID (for example "omi") is fixable.
+_CLIENT_ID_HINTS = (
+    {"app": "Claude", "client_id": mcp_oauth_db.DEFAULT_CLAUDE_CLIENT_ID},
+    {"app": "Muse", "client_id": MUSE_CLIENT_ID},
+)
+
+
+def _wants_html(request: Request) -> bool:
+    return "text/html" in (request.headers.get("accept") or "").lower()
+
+
+def _authorize_rejection(request: Request, error: str, reason: str) -> Response:
+    """A non-redirectable authorize failure (unknown client or unregistered
+    redirect URI). Browsers get a page that says how to fix the connector;
+    every other caller keeps the JSON error. Neither echoes the request."""
+    if not _wants_html(request):
+        return _oauth_error(error, "Invalid authorization request")
+    return templates.TemplateResponse(
+        request,
+        "mcp_oauth_error.html",
+        {
+            "reason": reason,
+            "server_url": mcp_oauth_db.MCP_RESOURCE_URL,
+            "client_hints": _CLIENT_ID_HINTS,
+        },
+        status_code=400,
+        headers=TOKEN_RESPONSE_HEADERS,
+    )
+
+
+def _rejection_reason(description: str) -> str:
+    if description == "Unknown OAuth client":
+        return "The app sent an OAuth client ID that Omi doesn't recognize."
+    if description.startswith("redirect_uri"):
+        return "The app's return address isn't registered for the client ID it sent."
+    return "The sign-in request from the app wasn't valid."
 
 
 def _oauth_temporarily_unavailable() -> JSONResponse:
@@ -266,9 +306,9 @@ async def mcp_authorize(
     except _AuthorizeRequestError as e:
         if e.redirect_allowed:
             return RedirectResponse(_redirect_with_error(redirect_uri, e.error, str(e), state), status_code=302)
-        return _oauth_error(e.error, "Invalid authorization request")
+        return _authorize_rejection(request, e.error, _rejection_reason(str(e)))
     except ValueError:
-        return _oauth_error("invalid_request", "Invalid authorization request")
+        return _authorize_rejection(request, "invalid_request", _rejection_reason(""))
 
     client_name = str(client.get("name") or client_id)
     # URL-form (CIMD) clients are unverified third parties: the consent page

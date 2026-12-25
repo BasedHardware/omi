@@ -25,7 +25,7 @@ def test_claim_outage_is_acked_without_consuming_attempt_or_queue_hot_loop(ready
     from routers import enrichment, sync
 
     monkeypatch.setenv('OMI_ENV_STAGE', 'offline')
-    monkeypatch.setattr(sync.uid_sequencer, 'production_fence_mode', lambda: sync.SyncLedgerFenceMode.LEGACY)
+    monkeypatch.setenv('SYNC_LEDGER_FENCE_MODE', 'legacy')
     retry.enqueue(UID, ready.lane.conversation)
     key, token = next_wake(ready.state)
     before_rows, before_wakes = deepcopy(ready.state.rows), len(ready.state.wakes)
@@ -247,7 +247,8 @@ def test_real_http_status_classification_after_immediate_retry(ready, monkeypatc
 
     def response(*args, **kwargs):
         calls.append(True)
-        return httpx.Response(status, request=httpx.Request('POST', 'https://synthetic.invalid'))
+        headers = {'Retry-After': '600'} if status == 429 else None
+        return httpx.Response(status, headers=headers, request=httpx.Request('POST', 'https://synthetic.invalid'))
 
     monkeypatch.setattr(diarization.httpx, 'post', response)
     before = batch_outcome_counts()
@@ -260,7 +261,11 @@ def test_real_http_status_classification_after_immediate_retry(ready, monkeypatc
         assert retry.consume(key, token)['outcome'] == 'stale'
     transient = status in (408, 429) or status >= 500
     assert result['outcome'] == ('deferred_transient' if transient else 'failed_batch_audio'), result
-    assert len(calls) == (2 if transient else 1)
+    assert len(calls) == (1 if status == 429 or not transient else 2)
+    if status == 429 and attempt == 'retry':
+        row = ready.state.rows[key]
+        assert row['due_at'] == ready.state.clock[0] + 600
+        assert ready.state.wakes[-1][1]['due_at'] == row['due_at']
     assert not ready.writes
     assert sum(batch_outcome_counts().values()) - sum(before.values()) == (0 if transient else 1)
 

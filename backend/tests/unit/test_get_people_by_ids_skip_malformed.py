@@ -50,3 +50,26 @@ def test_get_people_by_ids_skips_malformed_and_keeps_valid(monkeypatch):
 
 def test_get_people_by_ids_empty_returns_empty(monkeypatch):
     assert users.get_people_by_ids('u1', []) == []
+
+
+def test_get_people_by_ids_uses_budget_without_learning_ledger_reads(monkeypatch):
+    docs = [_doc('legacy', {'name': 'Alice'})]
+    _patch_db(monkeypatch, docs)
+    budget = object()
+    captured = {}
+
+    def fake_budgeted_get_all(client, refs, supplied_budget):
+        captured['refs'] = refs
+        captured['budget'] = supplied_budget
+        return docs
+
+    def unexpected_projection(*args, **kwargs):
+        raise AssertionError('budgeted speaker-name reads must not query the learning ledger')
+
+    monkeypatch.setattr(users, 'budgeted_get_all', fake_budgeted_get_all)
+    monkeypatch.setattr(users, 'project_person_learning', unexpected_projection)
+
+    assert users.get_people_by_ids('u1', ['legacy'], budget=budget) == [{'id': 'legacy', 'name': 'Alice'}]
+    assert captured['budget'] is budget
+    assert len(captured['refs']) == 1
+    users.db.get_all.assert_not_called()

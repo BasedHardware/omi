@@ -83,6 +83,9 @@ linters:
       min-complexity: 20
     interfacebloat:
       max: 6
+    misspell:
+      # listend is the listen edge binary (cmd/listend), not a misspelling of "listened".
+      ignore-rules: [listend]
     revive:
       rules:
         - name: context-as-argument

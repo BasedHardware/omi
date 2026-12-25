@@ -7,6 +7,7 @@ import contextvars
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import inspect
+import json
 from pathlib import Path
 import threading
 from typing import Any, Callable, Iterator, Mapping
@@ -23,8 +24,10 @@ _FALLBACK_LOCK = threading.Lock()
 
 
 @contextmanager
-def capture_scope(conversation_id: str | None, stage: str) -> Iterator[None]:
-    scope = {'conversation_id': conversation_id, 'stage': stage}
+def capture_scope(conversation_id: str | None, stage: str, *, recording_ids: tuple[str, ...] = ()) -> Iterator[None]:
+    scope: dict[str, Any] = {'conversation_id': conversation_id, 'stage': stage}
+    if recording_ids:
+        scope['recording_ids'] = recording_ids
     token = _SCOPE.set(scope)
     with _FALLBACK_LOCK:
         previous = dict(_FALLBACK)
@@ -65,6 +68,10 @@ def tag_request(request: Any) -> None:
         headers[SCOPE_CONVERSATION_HEADER] = str(scope['conversation_id'])
     if scope.get('stage'):
         headers[SCOPE_STAGE_HEADER] = str(scope['stage'])
+    if scope.get('recording_ids'):
+        from testing.pipeline_lab.llm_proxy.tagging import RECORDINGS_HEADER
+
+        headers[RECORDINGS_HEADER] = json.dumps(scope['recording_ids'], separators=(',', ':'))
 
 
 _SKIP_CALLER_MODULES = (

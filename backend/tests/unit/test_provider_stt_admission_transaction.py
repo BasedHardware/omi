@@ -79,7 +79,11 @@ def admit(store, outbox, items, content_id, wakes):
 
 
 @pytest.mark.parametrize('segments', [(P1,), (P1, P2)], ids=['one-unit', 'two-units'])
-def test_provider_admission_commits_job_and_outbox_row_in_one_transaction(world, segments):
+def test_provider_admission_commits_job_and_outbox_row_in_one_transaction(world, segments, monkeypatch):
+    from database import batch_pipeline_queue_flow as flow
+
+    events = []
+    monkeypatch.setattr(flow, 'record_queue_rows', lambda queue, event, count: events.append((queue, event, count)))
     client, store, outbox, woken = world
     wakes: dict[str, str] = {}
     outcome = admit(store, outbox, [item(sid, 10 + n) for n, sid in enumerate(segments)], 'content-p', wakes)
@@ -89,6 +93,7 @@ def test_provider_admission_commits_job_and_outbox_row_in_one_transaction(world,
         assert client.rows[(OUTBOX, sid)]['state'] == 'open'
     # The wake waits for the commit (contract (b), invariant 4): the caller wakes each row after.
     assert set(wakes) == set(segments) and woken == []
+    assert ('provider_stt_outbox', 'in', len(segments)) in events
 
 
 def test_readmission_coalesces_the_open_outbox_row(world):

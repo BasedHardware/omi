@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:geolocator/geolocator.dart';
 
 import 'package:omi/backend/http/api/users.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/utils/logger.dart';
 
@@ -20,8 +21,8 @@ typedef LocationClock = DateTime Function();
 ///
 /// Foreground recording only needs while-in-use / ACCESS_FINE_LOCATION (or
 /// coarse). Android does **not** need ACCESS_BACKGROUND_LOCATION for this
-/// path: capture runs on the UI isolate while the activity is visible, and
-/// the optional periodic refresh runs inside FOREGROUND_SERVICE_LOCATION.
+/// path. The recording snapshot starts with a cached position and can request
+/// one bounded fix when a fresh cache entry is unavailable.
 class ConversationLocationCapture {
   ConversationLocationCapture({
     LocationServiceEnabled? isLocationServiceEnabled,
@@ -32,29 +33,34 @@ class ConversationLocationCapture {
     GeolocationUploader? upload,
     LocationGrantHandler? onNewlyGranted,
     LocationClock? now,
+    Stopwatch Function() newStopwatch = Stopwatch.new,
     this.currentPositionTimeout = const Duration(seconds: 2),
     this.totalTimeout = const Duration(seconds: 3),
     this.lastKnownMaxAge = const Duration(minutes: 5),
+    this.permissionRequestTimeout = const Duration(minutes: 2),
   })  : _isLocationServiceEnabled = isLocationServiceEnabled ?? Geolocator.isLocationServiceEnabled,
         _checkPermission = checkPermission ?? Geolocator.checkPermission,
         _requestPermission = requestPermission ?? Geolocator.requestPermission,
-        _getCurrentPosition = getCurrentPosition ?? _defaultCurrentPosition,
+        _getCurrentPosition = getCurrentPosition,
         _getLastKnownPosition = getLastKnownPosition ?? _defaultLastKnownPosition,
         _upload = upload ?? ((geolocation) => updateUserGeolocation(geolocation: geolocation)),
         _onNewlyGranted = onNewlyGranted,
+        _newStopwatch = newStopwatch,
         _now = now ?? DateTime.now;
 
   final LocationServiceEnabled _isLocationServiceEnabled;
   final LocationPermissionReader _checkPermission;
   final LocationPermissionRequester _requestPermission;
-  final CurrentPositionReader _getCurrentPosition;
+  final CurrentPositionReader? _getCurrentPosition;
   final LastPositionReader _getLastKnownPosition;
   final GeolocationUploader _upload;
   final LocationGrantHandler? _onNewlyGranted;
+  final Stopwatch Function() _newStopwatch;
   final LocationClock _now;
   final Duration currentPositionTimeout;
   final Duration totalTimeout;
   final Duration lastKnownMaxAge;
+  final Duration permissionRequestTimeout;
 
   // Future.timeout does not cancel the underlying HTTP request. Keep
   // compatibility writes ordered so an older timed-out request cannot finish
@@ -63,9 +69,9 @@ class ConversationLocationCapture {
 
   /// Medium accuracy maps to Android PRIORITY_BALANCED_POWER_ACCURACY so a
   /// while-in-use / approximate grant can still return a fix.
-  static Future<Position> _defaultCurrentPosition() {
-    return Geolocator.getCurrentPosition(locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium));
-  }
+  static Future<Position> _defaultCurrentPosition(Duration budget) => Geolocator.getCurrentPosition(
+        locationSettings: LocationSettings(accuracy: LocationAccuracy.medium, timeLimit: budget),
+      );
 
   static Future<Position?> _defaultLastKnownPosition() async {
     return await Geolocator.getLastKnownPosition() ??
@@ -75,6 +81,28 @@ class ConversationLocationCapture {
   bool _isFresh(Position position) {
     final age = _now().toUtc().difference(position.timestamp.toUtc());
     return !age.isNegative && age <= lastKnownMaxAge;
+  }
+
+  // Android reports even permanent refusals as denied on later checks.
+  // The OS grant belongs to this app installation, across accounts and sessions.
+  static const _refusalKey = 'conversationLocationPermissionRefused';
+  static Future<bool>? _pendingRequest;
+
+  static bool _granted(LocationPermission permission) =>
+      permission == LocationPermission.whileInUse || permission == LocationPermission.always;
+
+  Future<bool> _requestOnce() async {
+    final permission = await _requestPermission().timeout(permissionRequestTimeout);
+    if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
+      await SharedPreferencesUtil().saveBool(_refusalKey, true);
+    }
+    if (!_granted(permission)) return false;
+    try {
+      await _onNewlyGranted?.call();
+    } catch (e) {
+      Logger.log('Post-grant location hook failed: $e');
+    }
+    return true;
   }
 
   /// Returns the recording-owned snapshot without writing the compatibility
@@ -87,29 +115,24 @@ class ConversationLocationCapture {
         return null;
       }
 
-      var permission = await _checkPermission();
-      var newlyGranted = false;
-      if (permission == LocationPermission.denied) {
-        if (!promptIfDenied) {
-          Logger.log('Location permission not granted, skipping conversation location');
-          return null;
+      final permission = await _checkPermission();
+      final refused = SharedPreferencesUtil().getBool(_refusalKey);
+      if (_granted(permission)) {
+        if (refused) await SharedPreferencesUtil().saveBool(_refusalKey, false);
+      } else {
+        if (permission != LocationPermission.denied || !promptIfDenied || refused) return null;
+        var request = _pendingRequest;
+        if (request == null) {
+          late final Future<bool> created;
+          created = _requestOnce().whenComplete(() {
+            if (identical(_pendingRequest, created)) _pendingRequest = null;
+          });
+          _pendingRequest = request = created;
         }
-        permission = await _requestPermission();
-        newlyGranted = permission == LocationPermission.whileInUse || permission == LocationPermission.always;
-      }
-      if (permission == LocationPermission.denied || permission == LocationPermission.deniedForever) {
-        Logger.log('Location permission not granted, skipping conversation location');
-        return null;
-      }
-      if (newlyGranted) {
-        try {
-          await _onNewlyGranted?.call();
-        } catch (e) {
-          Logger.log('Post-grant location hook failed: $e');
-        }
+        if (!await request) return null;
       }
 
-      return await _capturePosition().timeout(totalTimeout);
+      return await _capturePosition();
     } on TimeoutException {
       Logger.log('Conversation location capture timed out; recording will continue');
       return null;
@@ -132,7 +155,7 @@ class ConversationLocationCapture {
   /// fails. Capture has its own post-permission deadline; the compatibility
   /// write only uses time left in the overall best-effort call budget.
   Future<Geolocation?> captureAndUpload({bool promptIfDenied = true}) async {
-    final stopwatch = Stopwatch()..start();
+    final stopwatch = _newStopwatch()..start();
     final geolocation = await capture(promptIfDenied: promptIfDenied);
     if (geolocation == null) return null;
     try {
@@ -157,9 +180,12 @@ class ConversationLocationCapture {
   }
 
   Future<Geolocation?> _capturePosition() async {
+    final stopwatch = _newStopwatch()..start();
     Position? lastKnown;
     try {
-      lastKnown = await _getLastKnownPosition();
+      lastKnown = await _getLastKnownPosition().timeout(totalTimeout);
+    } on TimeoutException {
+      rethrow;
     } catch (e) {
       Logger.log('Last-known conversation location failed: $e');
     }
@@ -170,8 +196,12 @@ class ConversationLocationCapture {
       position = lastKnown;
       captureSource = 'last_known_position';
     } else {
+      final remaining = totalTimeout - stopwatch.elapsed;
+      if (remaining <= Duration.zero) return null;
+      final budget = remaining < currentPositionTimeout ? remaining : currentPositionTimeout;
       try {
-        position = await _getCurrentPosition().timeout(currentPositionTimeout);
+        final readCurrent = _getCurrentPosition;
+        position = await (readCurrent == null ? _defaultCurrentPosition(budget) : readCurrent()).timeout(budget);
       } catch (e) {
         Logger.log('Fresh conversation location fix failed: $e');
       }

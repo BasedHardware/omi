@@ -34,6 +34,11 @@ def admission_language_sample_enabled() -> bool:
     )
 
 
+def guarded_unit_provider_enabled() -> bool:
+    """Route sync units the worker would language-block through provider STT."""
+    return os.getenv('BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED', 'false').strip().lower() == 'true'
+
+
 def multilingual_profile_routing_enabled() -> bool:
     """Ship-on kill switch; false trusts a supported conversation pin for every multi-language user again."""
     return default_on(
@@ -58,7 +63,7 @@ PROFILE_MIN_UNSUPPORTED_SEGMENTS = 10
 PROFILE_MIN_UNSUPPORTED_SHARE = 0.2
 # Sessions out of the rolling projection (database/live_language_profile.py keeps the last 20).
 PROFILE_MIN_SESSIONS = 2
-PROFILE_FIELD = 'live_stt_language_sessions'
+PROFILE_FIELD = 'live_stt_language_sessions_v2'
 # The admission reason for this rule: intake samples it like unknown_multilingual_conversation, and the record
 # lane gives it to legacy multilingual STT like any exclusion. Distinct so logs and readbacks can attribute it.
 MULTILINGUAL_PROFILE = 'multilingual_profile'
@@ -149,6 +154,17 @@ def declared_language(target: dict, user: dict, keep_unsupported: bool = False) 
         kept = declared_unsupported_language(target, user) if keep_unsupported else None
         return kept or 'multi'
     return normalized_stt_language(target.get('language') or user.get('language'))
+
+
+def go_session_language(target: dict, user: dict) -> str:
+    """The language an upload carries into Go Batch, whose GPU worker runs no language check of its own.
+
+    Go trusts this value: a language Parakeet supports is transcribed on the GPU as declared, and 'multi' is
+    refused by the worker and handed to a vendor. So a supported pin of a multilingual-profile user becomes
+    'multi'. Every other declaration passes through unchanged, including one Parakeet cannot serve, which
+    already starts on a vendor. Pure: reads only the two documents the caller already loaded."""
+    language = target.get('language') or user.get('language') or 'multi'
+    return 'multi' if language_class(language) == 'supported' and pin_untrusted(user) else language
 
 
 def profile_inherited_language(target: dict, user: dict, inherit: bool, keep_unsupported: bool = False) -> str | None:

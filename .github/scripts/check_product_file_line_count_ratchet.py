@@ -25,6 +25,11 @@ duplicate, unsupported-path, or malformed declarations fail closed too. A
 declaration the diff no longer needs -- because the target branch absorbed an
 equivalent edit, or the author trimmed the growth away -- is reported as a warning
 rather than a failure.
+
+A new hand-written Dart file under ``app/lib`` (absent at ``--base``) may hold at
+most ``NEW_APP_FILE_LIMIT`` lines, and no declaration raises that: split it. The
+app's god-files (``local_wal_sync.dart`` past 5,000 lines) each started small and
+grew one exception at a time (SCA-9455). Existing files keep the regime above.
 """
 
 from __future__ import annotations
@@ -38,6 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 THRESHOLD = 1500
+NEW_APP_FILE_LIMIT = 500
 # Lines the signed delta may move on an unchanged author change when the target branch re-integrates
 # its own edits to the same file. Measured drift: #26700 +1, #26332 +4, #26205 +1 in the 24 hours to
 # 2026-12-02. The declaration's endpoints cannot be authored into a commit, so a rerun of the same
@@ -263,6 +269,17 @@ def evaluate_changes(
             else source_count(root, relative)
         )
         base_value = source_count_at_ref(root, base, relative)
+        if (
+            base_value is None
+            and current is not None
+            and current > NEW_APP_FILE_LIMIT
+            and relative.startswith(APP_LIB_ROOT)
+        ):
+            failures.append(
+                f"{relative}: a new app/lib file has {current} lines; new files may hold at most {NEW_APP_FILE_LIMIT}. "
+                "Split it by responsibility; a Line-Count-Exception does not apply to new files."
+            )
+            continue
         if not requires_exception(base_value, current):
             continue
         expected_base = base_value or 0

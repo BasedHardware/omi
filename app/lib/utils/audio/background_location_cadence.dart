@@ -1,8 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-/// The service repeats every 5 minutes for the WAL sync wake. Location only
-/// keeps the backend's 30-minute geolocation cache warm, so a fix and its
-/// upload run at most this often.
+/// When legacy location tracking is enabled, this keeps the backend's
+/// 30-minute geolocation cache warm. The WAL sync wake has its own cadence.
 const Duration backgroundLocationRefreshInterval = Duration(minutes: 15);
 
 @visibleForTesting
@@ -30,8 +29,10 @@ Future<void> runBackgroundRepeat({
 
 /// Owns the attempt stamp. The field is library-private, so the foreground
 /// handler cannot assign null and force a refresh on every repeat.
-@visibleForTesting
 class BackgroundLocationCadence {
+  BackgroundLocationCadence({this.locationEnabled = true});
+
+  final bool locationEnabled;
   DateTime? _attemptAt;
 
   DateTime? get attemptAt => _attemptAt;
@@ -39,6 +40,7 @@ class BackgroundLocationCadence {
   /// Stamps [DateTime.now]. No caller-supplied time, so the handler cannot
   /// backdate the stamp and force every repeat to look due.
   Future<void> onStart({required Future<void> Function() refreshLocation}) async {
+    if (!locationEnabled) return;
     _attemptAt = DateTime.now();
     await refreshLocation();
   }
@@ -48,6 +50,10 @@ class BackgroundLocationCadence {
     required void Function() sendSyncWake,
     required Future<void> Function() refreshLocation,
   }) {
+    if (!locationEnabled) {
+      sendSyncWake();
+      return Future.value();
+    }
     return runBackgroundRepeat(
       lastAttempt: _attemptAt,
       now: now,

@@ -329,7 +329,8 @@ def test_unmarked_retry_after_switch_off_preserves_original_anchor_and_source_id
 
 
 def test_mixed_bundle_recovers_only_future_sources_and_preserves_ordinary_clock(anchors, tmp_path):
-    recovered = units(tmp_path / 'mixed', [RECEIVED - 10, FUTURE], run=None)
+    # Both decoders must preserve the staging directory when deriving WAV paths.
+    recovered = units(tmp_path / 'mixed.bin', [RECEIVED - 10, FUTURE], run=None)
     ordinary = next(unit for unit in recovered if unit.capture_at == RECEIVED - 10)
     future = next(unit for unit in recovered if unit.capture_at == FUTURE)
     assert ordinary.stored_capture_at is None and ordinary.recovery_id is None

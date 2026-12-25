@@ -171,7 +171,6 @@ def create_action_item_text(
     conversation_id: Optional[str] = None,
 ) -> str:
     """Create an action item and return confirmation text."""
-    logger.info(f"create_action_item_text - uid: {uid}, description: {description}")
     clock = clock_for_uid(uid)
 
     if not description or not description.strip():
@@ -210,6 +209,7 @@ def create_action_item_text(
         if not action_item_id:
             return "Error: Failed to create action item."
 
+        logger.info("create_action_item_text - created id: %s", action_item_id)
         created_item = action_items_db.get_action_item(uid, action_item_id)
         if not created_item:
             return "Action item created, but couldn't retrieve details."

@@ -1,0 +1,149 @@
+{
+  "name": "custom-domains-49a4",
+  "fingerprint": "before",
+  "hostRules": [
+    {
+      "hosts": [
+        "apps.omi.me"
+      ],
+      "pathMatcher": "apps-omi-me"
+    },
+    {
+      "hosts": [
+        "web.omi.me"
+      ],
+      "pathMatcher": "web-omi-me"
+    },
+    {
+      "hosts": [
+        "h.omi.me",
+        "link.omi.me"
+      ],
+      "pathMatcher": "h-omi-me"
+    },
+    {
+      "hosts": [
+        "personas.omi.me"
+      ],
+      "pathMatcher": "personas-omi-me"
+    },
+    {
+      "hosts": [
+        "dev-cloud-armor-personas.omi.me"
+      ],
+      "pathMatcher": "dev-cloud-armor-personas-omi-me"
+    },
+    {
+      "hosts": [
+        "api.omi.me"
+      ],
+      "pathMatcher": "api-omi-me"
+    },
+    {
+      "hosts": [
+        "macos.omi.me"
+      ],
+      "pathMatcher": "macos-omi-me"
+    },
+    {
+      "hosts": [
+        "windows.omi.me"
+      ],
+      "pathMatcher": "windows-omi-me"
+    }
+  ],
+  "pathMatchers": [
+    {
+      "defaultService": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-49a4-be",
+      "name": "api-omi-me",
+      "pathRules": [
+        {
+          "paths": [
+            "/*"
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-49a4-be"
+        },
+        {
+          "paths": [
+            "/v1/sync-local-files",
+            "/v1/users/migration/batch-requests",
+            "/v1/sync/audio/*",
+            "/v2/sync-local-files"
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-sync-49a4-be"
+        },
+        {
+          "paths": [
+            "/v3/listen",
+            "/v4/listen",
+            "/v4/web/listen",
+            "/v4/live-words"
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-listen-49a4-be"
+        },
+        {
+          "paths": [
+            "/v2/integrations/*",
+            "/v1/mcp/*",
+            "/v1/mcp"
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/prod-omi-backend-integration"
+        },
+        {
+          "paths": [
+            "/v2/desktop/update-policy"
+          ],
+          "service": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-apid-49a4-be"
+        }
+      ]
+    },
+    {
+      "defaultService": "https://www.googleapis.com/compute/v1/projects/based-hardware/global/backendServices/custom-domains-api-omi-me-backend-49a4-be",
+      "name": "macos-omi-me",
+      "routeRules": [
+        {
+          "matchRules": [
+            {
+              "fullPathMatch": "/beta"
+            }
+          ],
+          "priority": 1,
+          "urlRedirect": {
+            "hostRedirect": "api.omi.me",
+            "pathRedirect": "/v2/desktop/download/latest?channel=beta&identity=beta",
+            "redirectResponseCode": "MOVED_PERMANENTLY_DEFAULT",
+            "stripQuery": true
+          }
+        },
+        {
+          "matchRules": [
+            {
+              "prefixMatch": "/beta/"
+            }
+          ],
+          "priority": 2,
+          "urlRedirect": {
+            "hostRedirect": "api.omi.me",
+            "pathRedirect": "/v2/desktop/download/latest?channel=beta&identity=beta",
+            "redirectResponseCode": "MOVED_PERMANENTLY_DEFAULT",
+            "stripQuery": true
+          }
+        },
+        {
+          "matchRules": [
+            {
+              "prefixMatch": "/"
+            }
+          ],
+          "priority": 100,
+          "urlRedirect": {
+            "hostRedirect": "api.omi.me",
+            "pathRedirect": "/v2/desktop/download/latest",
+            "redirectResponseCode": "MOVED_PERMANENTLY_DEFAULT",
+            "stripQuery": true
+          }
+        }
+      ]
+    }
+  ]
+}

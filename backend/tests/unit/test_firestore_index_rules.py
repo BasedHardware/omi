@@ -639,3 +639,41 @@ def test_collection_group_single_field_not_served_by_mismatched_scope_or_field()
         ),
         collection_only,
     )
+
+
+def _leaf(field, operator='=='):
+    return {'field': field, 'operator': operator, 'value': 1}
+
+
+def _or(*leaves, orders=(), scope='COLLECTION'):
+    filters = [(leaf['field'], leaf['operator']) for leaf in leaves if 'field' in leaf]
+    return shape(filters, orders=orders, scope=scope, tree={'op': 'OR', 'filters': list(leaves)})
+
+
+def test_flat_equality_disjunction_is_served_disjunct_by_disjunct():
+    """SCA-3897: owner_key == k OR owner_id == u needs only each field's automatic index."""
+    assert is_served(_or(_leaf('owner_key'), _leaf('owner_id')), {})
+    # Still marked uncertain for the export; the serving proof is separate.
+    assert candidate_index(_or(_leaf('owner_key'), _leaf('owner_id'))).uncertain
+
+
+def test_disjunction_with_an_exempted_disjunct_is_not_served():
+    exempt = {'fieldOverrides': [{'collectionGroup': 'conversations', 'fieldPath': 'owner_id', 'indexes': []}]}
+    assert not is_served(_or(_leaf('owner_key'), _leaf('owner_id')), exempt)
+
+
+@pytest.mark.parametrize(
+    'query',
+    [
+        _or(_leaf('a'), _leaf('b', '>')),  # range disjunct
+        _or(_leaf('a'), _leaf('b', 'in')),  # in expands to more disjuncts
+        _or(_leaf('a'), _leaf('tags', 'array_contains')),
+        _or(_leaf('a'), {'op': 'AND', 'filters': [_leaf('b'), _leaf('c')]}),  # nested
+        _or(_leaf('a'), _leaf('b'), orders=[('created_at', DESC)]),  # explicit order
+        _or(_leaf('a'), _leaf('b'), scope='COLLECTION_GROUP'),
+        _or(_leaf('a')),  # degenerate
+        shape([('a', '=='), ('b', '==')], tree={'op': 'AND', 'filters': [_leaf('x'), {'op': 'OR', 'filters': []}]}),
+    ],
+)
+def test_other_disjunctions_still_wait_for_the_oracle(query):
+    assert not is_served(query, {})

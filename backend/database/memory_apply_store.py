@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from functools import wraps
 import hashlib
 import hmac
@@ -919,7 +920,7 @@ def _privacy_tombstoned_memory_item(
     )
 
 
-@transactional
+@track_queue_transaction(transactional)
 def _tombstone_memory_items_firestore_transaction(
     transaction: Any,
     db_client: Any,
@@ -1482,7 +1483,7 @@ def _empty_replacement_commit_id(
     return bumped_control.next_commit_id(replacement_operation.operation_id)
 
 
-@transactional
+@track_queue_transaction(transactional)
 def _replace_conversation_source_firestore_transaction(
     transaction: Any,
     db_client: Any,
@@ -2049,7 +2050,7 @@ def _atomic_bump_source_generation_transaction(
     return bumped
 
 
-@transactional
+@track_queue_transaction(transactional)
 def _apply_long_term_patch_firestore_transaction(
     transaction: Any,
     db_client: Any,
@@ -2700,6 +2701,7 @@ def write_apply_result(
             )
             review_ref = db_client.document(f"{collections.memory_review_queue}/{review_item['review_id']}")
             transaction.set(review_ref, firestore_data(review_item))
+    stage_queue_rows(transaction, 'memory_outbox', 'in', len(result.outbox_events))
     for event in result.outbox_events:
         event_ref = db_client.document(f"{collections.memory_outbox}/{event.event_id}")
         transaction.set(event_ref, firestore_data(event))

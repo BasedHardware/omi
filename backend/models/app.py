@@ -2,7 +2,7 @@ import json
 import logging
 from datetime import datetime
 from enum import Enum
-from typing import Any, List, Literal, Mapping, Optional, Set
+from typing import Any, Dict, List, Literal, Mapping, Optional, Set
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
@@ -23,6 +23,82 @@ APP_REDUCE_EXCLUDE_FIELDS = {
     'money_made',
     'usage_count',
 }
+
+
+_APP_CREDENTIAL_FIELDS = {
+    'mcp_oauth_tokens',
+    'oauth_tokens',
+    'client_secret',
+    'oauth_client_secret',
+    'mcp_oauth_client_secret',
+    'access_token',
+    'oauth_access_token',
+    'refresh_token',
+    'oauth_refresh_token',
+    'code_verifier',
+    'pkce_verifier',
+    'pkce_code_verifier',
+}
+
+
+# A heading in every prompt utils.apps generates from its owner's memories and conversations.
+GENERATED_PROMPT_MARK = 'Personal Facts and Context:'
+
+
+def sent_app_fields(app_data: Mapping[str, Any]) -> Dict[str, Any]:
+    """An app update without the nulls that mean "not sent".
+
+    Some clients send null for omitted fields. Keep the stored values for required fields,
+    including visibility, so the result still validates as an App.
+    """
+    required = ('name', 'category', 'author', 'description', 'image', 'capabilities', 'private')
+    return {field: value for field, value in app_data.items() if value is not None or field not in required}
+
+
+def is_persona(app: Mapping[str, Any]) -> bool:
+    return runs_as_persona(app) or app.get('category') == 'personality-emulation'
+
+
+def runs_as_persona(app: Mapping[str, Any]) -> bool:
+    """Whether chat uses the persona prompt. Chat, the catalog and search go by the capability alone, and an app
+    keeps or lacks it from its creation. Ordinary apps use the category too."""
+    capabilities = app.get('capabilities')
+    return isinstance(capabilities, (list, tuple, set, frozenset)) and 'persona' in capabilities
+
+
+def without_unused_persona_prompt(app: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy an app, leaving out a generated persona prompt that its capabilities do not use."""
+    projection = dict(app)
+    if GENERATED_PROMPT_MARK in str(projection.get('persona_prompt')) and not runs_as_persona(projection):
+        del projection['persona_prompt']
+    return projection
+
+
+def redact_app_credentials(app: Mapping[str, Any]) -> dict[str, Any]:
+    """Copy an app projection without server-side OAuth credentials or an unused persona prompt."""
+    projection = {
+        key: value for key, value in without_unused_persona_prompt(app).items() if key not in _APP_CREDENTIAL_FIELDS
+    }
+    if 'external_integration' in projection:
+        projection['external_integration'] = _redact_integration_credentials(projection['external_integration'])
+    return projection
+
+
+def _redact_integration_credentials(value: Any) -> Any:
+    if isinstance(value, Mapping):
+        return {
+            key: _redact_integration_credentials(item)
+            for key, item in value.items()
+            if key not in _APP_CREDENTIAL_FIELDS
+        }
+    if isinstance(value, list):
+        return [_redact_integration_credentials(item) for item in value]
+    return value
+
+
+def has_mcp_integration(app: Mapping[str, Any]) -> bool:
+    integration = app.get('external_integration')
+    return isinstance(integration, Mapping) and bool(integration.get('mcp_server_url'))
 
 
 class AppReview(BaseModel):
@@ -80,10 +156,10 @@ class ExternalIntegration(BaseModel):
     chat_messages_enabled: bool = False
     chat_messages_target: Literal['main', 'app'] = 'app'
     chat_messages_notify: bool = False
-    # MCP server URL (e.g., https://mcp.example.com/mcp)
+    # The MCP endpoint is display data. Its OAuth credentials stay on the stored document.
     mcp_server_url: Optional[str] = None
-    # OAuth tokens for MCP server authentication
-    mcp_oauth_tokens: Optional[dict[str, Any]] = None
+    # The stored sign-in was refused; the owner has to authorize the connection again.
+    mcp_sign_in_required: bool = False
 
 
 class ProactiveNotification(BaseModel):
@@ -123,6 +199,10 @@ class ApiKey(BaseModel):
     hashed: str
     label: str
     created_at: Optional[datetime] = None
+
+
+# What the owner lets a persona be built from: private memories and recent conversations, or neither.
+PrivateSources = Literal['allowed', 'public_only']
 
 
 class AppBaseModel(BaseModel):
@@ -266,7 +346,7 @@ class App(AppBaseModel):
         Excludes large/redundant fields that are not needed in app list displays.
         Uses APP_REDUCE_EXCLUDE_FIELDS constant for consistency with cache reduction.
         """
-        return self.model_dump(mode='json', exclude=APP_REDUCE_EXCLUDE_FIELDS)
+        return redact_app_credentials(self.model_dump(mode='json', exclude=APP_REDUCE_EXCLUDE_FIELDS))
 
     @staticmethod
     def reduce_dict(app_dict: Mapping[str, Any]) -> dict[str, Any]:
@@ -274,7 +354,7 @@ class App(AppBaseModel):
 
         Use this for reducing dicts before caching. For App instances, use to_reduced_dict().
         """
-        return {k: v for k, v in app_dict.items() if k not in APP_REDUCE_EXCLUDE_FIELDS}
+        return redact_app_credentials({k: v for k, v in app_dict.items() if k not in APP_REDUCE_EXCLUDE_FIELDS})
 
     @classmethod
     def deserialize_safe(cls, data: Any) -> Optional['App']:

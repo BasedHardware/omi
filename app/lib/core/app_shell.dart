@@ -9,6 +9,7 @@ import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
+import 'package:omi/core/launch_pendant_connect.dart';
 import 'package:omi/mobile/mobile_app.dart';
 import 'package:omi/pages/action_items/widgets/accept_shared_tasks_sheet.dart';
 import 'package:omi/pages/apps/app_detail/app_detail.dart';
@@ -21,6 +22,7 @@ import 'package:omi/pages/settings/wrapped_2025_page.dart';
 import 'package:omi/providers/action_items_provider.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/auth_provider.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/message_provider.dart';
@@ -28,6 +30,9 @@ import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/account_cutover/account_cutover_gate.dart';
+import 'package:omi/services/time_zone_sync.dart';
+import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/external_haptic_trigger.dart';
@@ -54,19 +59,23 @@ class _AppShellState extends State<AppShell> {
   late AppLinks _appLinks;
   StreamSubscription<Uri>? _linkSubscription;
   Future<void>? _subscriptionReady;
+  final Completer<void> _disposed = Completer<void>();
   Future<void> initDeepLinks() async {
     _appLinks = AppLinks();
 
     // Handle initial link (cold start — app launched by deep link)
     final initialUri = await _appLinks.getInitialLink();
-    if (initialUri != null) {
-      Logger.debug('onInitialAppLink: $initialUri');
+    // Android and iOS also emit the initial link on the stream. Submit a claim only there.
+    if (initialUri != null && initialUri.path != '/claim-pro') {
+      Logger.debug('onInitialAppLink');
       openAppLink(initialUri);
     }
 
     // Handle subsequent links (warm start — app already running)
-    _linkSubscription = _appLinks.uriLinkStream.distinct(isRepeatedAppLink).listen((uri) {
-      Logger.debug('onAppLink: $uri');
+    _linkSubscription = _appLinks.uriLinkStream
+        .distinct((previous, next) => next.path != '/claim-pro' && isRepeatedAppLink(previous, next))
+        .listen((uri) {
+      Logger.debug('onAppLink');
       openAppLink(uri);
     });
   }
@@ -76,18 +85,21 @@ class _AppShellState extends State<AppShell> {
 
   void openAppLink(Uri uri) async {
     final auth = context.read<AuthenticationProvider>();
-    if (auth.isSignedIn()) {
-      final owner = SharedPreferencesUtil().uid;
+    final signedInOwner = auth.isSignedIn() ? SharedPreferencesUtil().uid : null;
+    if (signedInOwner != null) {
       final deletion = await auth.checkAccountDeletion();
-      if (!mounted || SharedPreferencesUtil().uid != owner) return;
+      if (!mounted || SharedPreferencesUtil().uid != signedInOwner) return;
       if (deletion is! ApiSuccess<AccountDeletionStatus> || deletion.data.pendingDeletion) return;
     }
     final externalHapticResult = await runExternalHapticTrigger(
       uri,
       deviceId: SharedPreferencesUtil().btDevice.id,
+      // Any web page can open this link: only a signed-in owner's link may buzz, and only a pendant
+      // that is already connected. A link never starts a connection or overrides a manual disconnect.
+      trusted: signedInOwner != null,
       playHaptic: (deviceId, level) async {
         try {
-          final connection = await ServiceManager.instance().device.ensureConnection(deviceId, force: true);
+          final connection = await ServiceManager.instance().device.ensureConnection(deviceId);
           if (connection == null) return false;
           final transport = connection.transport;
           // Watch and Ray-Ban transports implement writeCharacteristic as a
@@ -120,11 +132,17 @@ class _AppShellState extends State<AppShell> {
     // h.omi.me item links (chat edit receipts, messaging channels) open the item in Home.
     final itemRoute = HomeDeepLink.itemRouteFromAppLink(uri);
     if (itemRoute != null) {
+      if (uri.path == '/claim-pro') {
+        await HomeNavigation.openClaim(itemRoute,
+            canOpen: () =>
+                auth.isSignedIn() && (signedInOwner == null || SharedPreferencesUtil().uid == signedInOwner));
+        return;
+      }
       await HomeNavigation.openRoute(itemRoute);
       return;
     }
     if (uri.pathSegments.isEmpty) {
-      Logger.debug('No path segments in URI: $uri');
+      Logger.debug('No path segments in URI');
       return;
     }
 
@@ -151,7 +169,8 @@ class _AppShellState extends State<AppShell> {
     } else if (uri.pathSegments.first == 'tasks' && uri.pathSegments.length > 1) {
       if (mounted) {
         final token = uri.pathSegments[1];
-        PlatformManager.instance.analytics.track('Shared Tasks Opened From DeepLink', properties: {'token': token});
+        // The token is a capability: anyone holding it can read and accept the tasks. Never send it.
+        PlatformManager.instance.analytics.track('Shared Tasks Opened From DeepLink');
         _handleSharedTasksDeepLink(token);
       }
     } else if (uri.pathSegments.first == 'unlimited') {
@@ -234,7 +253,7 @@ class _AppShellState extends State<AppShell> {
     } else if (uri.host == 'google_calendar' && uri.pathSegments.isNotEmpty && uri.pathSegments.first == 'callback') {
       await _handleOAuthCallback(uri, 'Google', 'Google Calendar', _handleGoogleCalendarCallback);
     } else {
-      Logger.debug('Unknown link: $uri');
+      Logger.debug('Unknown link');
     }
   }
 
@@ -408,6 +427,8 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    // Not a frame callback: a background relaunch draws no frame to run one on.
+    unawaited(_connectSavedPendantAtLaunch());
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final ready = await _initializeProviders();
       // Start deep link handling AFTER providers are ready,
@@ -416,6 +437,26 @@ class _AppShellState extends State<AppShell> {
         initDeepLinks();
       }
     });
+  }
+
+  Future<void> _connectSavedPendantAtLaunch() async {
+    final auth = context.read<AuthenticationProvider>();
+    final cutover = AccountCutoverRuntime.instance;
+    try {
+      await connectSavedPendantAtLaunch(
+        signedIn: auth.isSignedIn(),
+        owner: () => SharedPreferencesUtil().uid,
+        deletion: auth.checkAccountDeletion,
+        cutover: cutover,
+        cutoverAllows: () => cutover.decision == AccountCutoverGateDecision.allowProductTraffic,
+        opensHome: MobileApp.opensHome,
+        active: () => mounted,
+        disposed: _disposed.future,
+        connect: () => context.read<DeviceProvider>().initiateConnection('AppLaunch', boundDeviceOnly: true),
+      );
+    } catch (e) {
+      Logger.debug('Launch pendant connect failed: $e');
+    }
   }
 
   Future<bool> _initializeProviders() async {
@@ -435,9 +476,9 @@ class _AppShellState extends State<AppShell> {
       context.read<UserProvider>().initialize();
       context.read<PeopleProvider>().initialize();
       try {
-        await PlatformManager.instance.intercom.loginIdentifiedUser(SharedPreferencesUtil().uid);
+        await PlatformManager.instance.intercom.syncCurrentUser();
       } catch (e) {
-        Logger.debug('Failed to login to Intercom: $e');
+        Logger.debug('Failed to identify the Intercom user: $e');
       }
 
       if (!mounted) return false;
@@ -451,6 +492,7 @@ class _AppShellState extends State<AppShell> {
       context.read<IntegrationProvider>().loadFromBackend();
 
       NotificationService.instance.saveNotificationToken();
+      unawaited(TimeZoneSync.instance.syncIfChanged());
     } else {
       if (!PlatformManager.instance.isAnalyticsSupported) {
         await PlatformManager.instance.intercom.loginUnidentifiedUser();
@@ -463,6 +505,7 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    _disposed.complete();
     _linkSubscription?.cancel();
     super.dispose();
   }

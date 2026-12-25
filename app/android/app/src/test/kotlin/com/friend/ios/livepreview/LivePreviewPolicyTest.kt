@@ -92,7 +92,7 @@ class LivePreviewPolicyTest {
         assertEquals(1, write.closed)
     }
 
-    @Test fun `a started recognizer keeps only the write end`() {
+    @Test fun `successful handoff closes the original read end and transfers the writer`() {
         val read = Fd()
         val write = Fd()
         var handed: Fd? = null

@@ -18,12 +18,14 @@ from typing import Any, Callable, Literal
 from google.cloud import firestore
 
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database._client import get_firestore_client
 from database.conversation_terminal_effects import (
     begin_terminal_transaction_attempt,
     refresh_terminal_visibility_after_commit,
     terminal_title_drop_after_commit,
 )
+from config.capture_retention import RETAINED_AT
 from database import conversation_finalization_jobs as jobs_db
 from database import recording_sessions as recording_sessions_db
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
@@ -88,6 +90,8 @@ def _complete_oversized_in_progress_conversation_txn(
     data = snapshot.to_dict() or {}
     if data.get('status') != 'in_progress':
         return 'not_in_progress'
+    if RETAINED_AT in data:
+        return 'owned'
     if data.get('discarded') or data.get('deleted') or data.get('deferred') or data.get('finalization_job_id'):
         return 'owned'
     if recording_sessions_collection is not None and conversation_id is not None:
@@ -162,7 +166,9 @@ def complete_oversized_in_progress_conversation(
     if quiet_before.tzinfo is None:
         quiet_before = quiet_before.replace(tzinfo=timezone.utc)
     transactional = firestore.transactional(_complete_oversized_in_progress_conversation_txn)
-    with terminal_title_drop_after_commit(publish_terminal_title_drops):
+    with terminal_title_drop_after_commit(publish_terminal_title_drops), bump_conversation_epoch(
+        uid, conversation_id, writer=EpochWriter.TERMINAL_REPAIR
+    ):
         outcome = transactional(
             client.transaction(),
             conversation_ref,

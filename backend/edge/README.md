@@ -65,7 +65,14 @@ toolchain is pinned in `rust-toolchain.toml` and in CI.
 
 ## D2 shadow (`/v1/shadow`)
 
-listen (`backend/utils/stt/edge_shadow.py`, `EDGE_SHADOW_PERCENT`) mirrors a
+**No caller since 2026-12-01.** listen's side of the mirror
+(`backend/utils/stt/edge_shadow.py`, flag `EDGE_SHADOW_PERCENT`) was never
+turned on and was removed, together with `backend/scripts/edge_shadow_goldens.py`,
+`backend/scripts/edge_shadow_gate.py` and the rollout runbook. The endpoint and
+the recorded fixtures under `tests/fixtures/shadow/` remain; the fixtures can no
+longer be re-recorded from listen. What follows describes the design as built.
+
+listen mirrored a
 static uid-hash cohort: every decoded client frame (raw payload, capture start
 sample, listen's decoded sample count) plus its own VAD gate's per-window
 Silero probabilities and gate opens. The edge decodes the frames, runs a port
@@ -95,9 +102,8 @@ the client, or any provider. The wire protocol (v1) is documented in
   20 per second per process.
 - **Offline**: `edge-shadow-replay <model> <stream>...` runs recorded mirror
   streams through the same `ShadowCore` and prints a JSON summary per stream.
-  `backend/scripts/edge_shadow_goldens.py` records the streams from listen's
-  real gate and checks the D2 gate; `backend/scripts/edge_shadow_gate.py`
-  checks it over `/metrics` scrapes.
+  The streams under `tests/fixtures/shadow/` were recorded from listen's real
+  gate by the since-removed `backend/scripts/edge_shadow_goldens.py`.
 
 Goldens (2026-10-20, this Mac): 3 repo speech clips plus a 20.8 s local clip,
 each between room-noise gaps, × 7 encodings (pcm16 8/16/48 kHz, pcm8 8 kHz,

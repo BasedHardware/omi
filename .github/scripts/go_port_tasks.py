@@ -22,7 +22,7 @@ GO_CHECK_PATHS = (
     ".github/workflows/backend-go-checks.yml",
     "backend-go/docs/port-map.yaml",
 )
-GO_CHECK_PREFIXES = ("backend-go/", "backend/testing/finalization_replay/")
+GO_CHECK_PREFIXES = ("backend-go/",)
 
 
 # Use the replay oracle's reviewed normalization for volatile fixture document IDs.
@@ -78,6 +78,11 @@ def needs_go_check(paths, families):
         or path.startswith(GO_CHECK_PREFIXES)
         for path in paths
     )
+
+
+def needs_uncached_go_tests(paths, families):
+    """Whether an in-scope change lies outside backend-go, where the go command tracks no test input."""
+    return any(not path.startswith(GO_CHECK_PREFIXES) and needs_go_check({path}, families) for path in paths)
 
 
 def matching_families(families, paths):
@@ -319,6 +324,7 @@ def main():
     parser.add_argument("--changed-files", type=int, help="Expected file count from the GitHub PR metadata")
     parser.add_argument("--oracle-report", action="append", help="Replay JSON report; repeat for each corpus")
     parser.add_argument("--scope-only", action="store_true", help="Print true if the input paths need Go checks")
+    parser.add_argument("--uncached-only", action="store_true", help="Print true if cached Go test results must not be used")
     parser.add_argument("--mapped-only", action="store_true", help="Print matching port-map families and paths")
     parser.add_argument("--parent-sha", help="Full first-parent SHA")
     parser.add_argument("--parent-report", action="append", help="First-parent report; repeat for each corpus")
@@ -337,6 +343,9 @@ def main():
         paths = changed_paths(json.load(sys.stdin), args.changed_files)
         if args.scope_only:
             print("true" if needs_go_check(paths, families) else "false")
+            return
+        if args.uncached_only:
+            print("true" if needs_uncached_go_tests(paths, families) else "false")
             return
         if args.mapped_only:
             print(json.dumps(matching_families(families, paths), separators=(",", ":")))

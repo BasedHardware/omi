@@ -325,31 +325,6 @@ void main() {
       expect(reports, isEmpty);
     });
 
-    test('a socket held only for its mode reports nothing and leaves no counts to the next socket', () {
-      // Reliability experiment one_capture_transport: a socket that did not ask is held until its first answer.
-      admission.socketPublished(declared: false, awaitMode: true, send: send);
-      route(1);
-      route(2);
-      clock = clock.add(const Duration(seconds: 3));
-      admission.verdict(granted: false, socketDeclared: false, send: send);
-      expect(sent, [1, 2]);
-      expect(reports, isEmpty);
-      admission.socketPublished(declared: true, send: send);
-      clock = clock.add(const Duration(milliseconds: 400));
-      admission.verdict(granted: false, socketDeclared: true, send: send);
-      expect(reports.map(row), [
-        [LocalPreviewVerdictOutcome.refused, 400, 0, 0, false]
-      ]);
-      // The same when the hold of such a socket timed out or it closed first.
-      admission.socketPublished(declared: false, awaitMode: true, send: send);
-      route(3);
-      admission.revoke();
-      admission.socketPublished(declared: true, send: send);
-      admission.verdict(granted: false, socketDeclared: true, send: send);
-      expect(reports.last.heldFrames, 0);
-      expect(reports.last.holdDurationMs, 0);
-    });
-
     test('verdict outcomes match the registered telemetry enum', () {
       expect(LocalPreviewVerdictOutcome.values.map((v) => v.wireName),
           LivePreviewVerdictVerdict.values.map((v) => v.wireName));

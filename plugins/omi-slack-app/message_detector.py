@@ -88,7 +88,7 @@ class MessageDetector:
         
         try:
             response = await client.chat.completions.create(
-                model="gpt-4o",
+                model="gpt-6-luna",
                 messages=[
                     {
                         "role": "system",
@@ -140,8 +140,8 @@ MESSAGE: Hello everyone, this is a test message"""
                         "content": f"Voice command after trigger: {all_segments_text}\n\nExtract channel and message:"
                     }
                 ],
-                temperature=0.3,
-                max_tokens=200
+                reasoning_effort="none",
+                max_completion_tokens=200
             )
             
             result = response.choices[0].message.content.strip()
@@ -197,7 +197,7 @@ MESSAGE: Hello everyone, this is a test message"""
         
         try:
             response = await client.chat.completions.create(
-                model="gpt-4o",
+                model="gpt-6-luna",
                 messages=[
                     {
                         "role": "system",
@@ -228,8 +228,8 @@ User said: "xyz123" (not in list) → NONE"""
                         "content": f"User said channel: '{spoken_channel}'\n\nBest match from available channels:"
                     }
                 ],
-                temperature=0.1,
-                max_tokens=20
+                reasoning_effort="none",
+                max_completion_tokens=20
             )
             
             matched = response.choices[0].message.content.strip().lstrip('#')

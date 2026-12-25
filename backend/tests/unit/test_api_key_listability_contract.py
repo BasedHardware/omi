@@ -84,18 +84,25 @@ class _DocumentReference:
         self._collection._records[self.id] = {"data": dict(data), "create_time": None}
 
     def update(self, data: dict[str, Any]) -> None:
+        from google.cloud.firestore_v1 import _helpers
+        from google.cloud.firestore_v1.field_path import FieldPath
+
         record = self._collection._records.get(self.id)
         if record is None:
             raise NotFound("update requires an existing document")
+        _helpers.DocumentExtractorForUpdate(data)
         target = record["data"]
         for path, value in data.items():
-            parts = path.split(".")
+            parts = FieldPath.from_api_repr(path).parts
             parent = target
-            for part in parts[:-1]:
-                parent = parent.setdefault(part, {})
             if value is firestore.DELETE_FIELD:
-                parent.pop(parts[-1], None)
+                for part in parts[:-1]:
+                    parent = parent.get(part) if isinstance(parent, dict) else None
+                if isinstance(parent, dict):
+                    parent.pop(parts[-1], None)
             else:
+                for part in parts[:-1]:
+                    parent = parent.setdefault(part, {})
                 parent[parts[-1]] = value
 
     def delete(self) -> None:
@@ -173,6 +180,14 @@ class _Redis:
             return ApiKeyCacheReadResult(mode=ApiKeyCacheReadMode.MISS)
         return ApiKeyCacheReadResult(mode=ApiKeyCacheReadMode.HIT, data=dict(self.mcp_context))
 
+    def claim_mcp_key_first_use(self, key_id, ttl=None):
+        claimed = getattr(self, "_first_use_claims", set())
+        self._first_use_claims = claimed
+        if key_id in claimed:
+            return False
+        claimed.add(key_id)
+        return True
+
     def cache_mcp_api_key_auth_context(
         self,
         _hashed_key: str,
@@ -182,6 +197,7 @@ class _Redis:
         app_id: Optional[str] = None,
         memory_grant_seeded: bool = True,
         auth_context_version: int = mcp_api_key_db.MCP_API_KEY_AUTH_CONTEXT_VERSION,
+        agent: Optional[str] = None,
     ) -> bool:
         self.mcp_context = {
             "user_id": user_id,
@@ -311,12 +327,16 @@ def test_mcp_key_authentication_metadata_projection_and_revocation_share_documen
     auth_result = mcp_api_key_db.get_api_key_auth_result(raw_token)
     auth = auth_result.context
 
-    assert auth == {
+    authorization = {name: auth[name] for name in ("user_id", "scopes", "key_id", "app_id")}
+    assert authorization == {
         "user_id": "user-1",
         "scopes": sorted(mcp_api_key_db.MCP_FULL_ACCESS_SCOPES),
         "key_id": "canonical-mcp-id",
         "app_id": mcp_api_key_db.MCP_DEFAULT_APP_ID,
     }
+    # The rest of the context is telemetry only (agent label, first use) and never authorizes.
+    assert set(auth) - set(authorization) == {"agent", "first_use", "key_created_at"}
+    assert auth["first_use"] is False
     assert auth_result.repairs == {
         ApiKeyAuthRepair.DOCUMENT_ID,
         ApiKeyAuthRepair.APP_ID,

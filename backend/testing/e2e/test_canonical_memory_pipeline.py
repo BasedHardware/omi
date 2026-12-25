@@ -9,6 +9,8 @@ import pytest
 
 from database.memory_vector_metadata import canonical_memory_provider_id
 from database.memory_apply_store import privacy_deletion_receipt_id
+from database.pinecone_partition_index import new_owner_partition_families
+from database.pinecone_partition_state import PartitionKey
 from fakes.firestore import seed_conversation
 from fakes.vector_search import install_vector_search_fakes
 from models.memories import MemoryCategory
@@ -259,7 +261,7 @@ class TestCanonicalMemoryPipelineE2E:
         assert promoted["graph_ready"] is True
         assert promoted["graph_assertion_id"]
 
-        vectors = _vector_store(fake_index)
+        vectors = _vector_store(fake_index, uid=PIPELINE_UID)
         assert provider_id not in vectors, "canonical apply must not bypass the durable outbox"
         projection = _drain_canonical_outbox(
             PIPELINE_UID,
@@ -391,7 +393,9 @@ class TestCanonicalMemoryPipelineE2E:
         assert "legacy-must-not-bleed" not in resp.text
 
 
-def _vector_store(fake_index, namespace: str = "ns2") -> dict:
+def _vector_store(fake_index, namespace: str = "ns2", *, uid: str | None = None) -> dict:
+    if uid is not None and namespace in new_owner_partition_families():
+        namespace = PartitionKey(index_name="default", family=namespace, uid=uid).partition_namespace
     return fake_index._vectors[namespace]
 
 

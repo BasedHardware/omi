@@ -26,10 +26,20 @@ void main() {
     var replayCalls = 0;
     var clock = DateTime.fromMillisecondsSinceEpoch(2000000);
     final trace = UploadTrace(now: () => clock)
-      ..prepare(firstFilePath: '/a.bin', oldestId: 'a', sealedAtSeconds: 1900, holdState: 'none', sealedAtMs: 1999500);
+      ..prepare(
+        firstFilePath: '/a.bin',
+        oldestId: 'a',
+        sealedAtSeconds: 1900,
+        holdState: 'fg60',
+        holdSealedAtMs: 1999500,
+        holdReleaseSealedAtMs: 1999500,
+        holdReleasedAtMs: 1999750,
+        sealedAtMs: 1999500,
+      );
     final upload = trace.take('/a.bin');
-    final firstHeaders = trace.holdHeadersAtSend(upload, holdEnabled: false);
+    final firstHeaders = trace.holdHeadersAtSend(upload, holdEnabled: true);
     expect(firstHeaders['X-Omi-Upload-Wal-Seal-Age-Ms'], '500');
+    expect(trace.holdSplitHeadersAtSend(upload, holdEnabled: true)['X-Omi-Upload-Post-Release-Wait-Ms'], '250');
 
     final response = await refreshAndReplayAfter401(
       firstResponse: http.Response('', 401),
@@ -37,8 +47,12 @@ void main() {
       replay: () async {
         replayCalls++;
         clock = clock.add(const Duration(seconds: 2));
-        final replayHeaders = trace.holdHeadersAtSend(upload, holdEnabled: false);
+        final replayHeaders = trace.holdHeadersAtSend(upload, holdEnabled: true);
         expect(replayHeaders['X-Omi-Upload-Wal-Seal-Age-Ms'], '2500');
+        expect(trace.holdSplitHeadersAtSend(upload, holdEnabled: true), {
+          'X-Omi-Upload-Hold-Duration-Ms': '250',
+          'X-Omi-Upload-Post-Release-Wait-Ms': '2250',
+        });
         return http.Response('ok', 200);
       },
       expireTerminalSession: true,

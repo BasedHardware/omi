@@ -13,9 +13,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, cast
 
 from config import firestore_read_levers
 import database._client as db_client_module
-from database.legal_holds import DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable
 from utils.executors import db_executor, llm_executor, postprocess_executor, run_blocking, submit_with_context
-from utils.other.account_gate_http import account_gate_busy_http_exception
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -235,6 +233,8 @@ def _decode_ledger_history_cursor(cursor: str, uid: str) -> tuple[datetime, str]
     if len(parts) != 3 or parts[0] != _LEDGER_HISTORY_CURSOR_PREFIX:
         raise HTTPException(status_code=400, detail='invalid_or_stale_cursor:malformed_cursor')
     _, segment, signature = parts
+    if not segment.isascii() or not signature.isascii():
+        raise HTTPException(status_code=400, detail='invalid_or_stale_cursor:malformed_cursor')
     expected = (
         base64.urlsafe_b64encode(hmac.new(secret, segment.encode('ascii'), hashlib.sha256).digest())
         .decode('ascii')
@@ -888,7 +888,9 @@ def get_memories(
         "budget": budget,
     }
     memories = MemoryService(db_client=db_client).read(uid, **read_kwargs)
-    return _finalize(memories, truncated=budget.truncated, next_cursor=None)
+    # Offset zero reaches this reader only after a failed cursor scan. Its
+    # bounded scan can return even an empty prefix without proving exhaustion.
+    return _finalize(memories, truncated=bounded_offset == 0 or budget.truncated, next_cursor=None)
 
 
 @router.get('/v3/memories/ledger-history', tags=['memories'], response_model=List[MemoryDB])
@@ -1012,20 +1014,14 @@ def resolve_memory_review_item(
 ):
     if request.decision not in ('accept', 'reject', 'correct', 'timeout'):
         raise HTTPException(status_code=400, detail='Invalid review decision')
-    try:
-        result = review_queue.resolve_review_conflict(
-            uid,
-            review_id,
-            request.decision,
-            correction=request.correction,
-            reason=request.reason,
-            current_veracity=request.current_veracity,
-        )
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as exc:
-        # A canonical reject/drop revalidates the destructive gate after its
-        # tombstone commit; a concurrent same-kind deletion that rotated the
-        # token must surface as the retryable account-gate response, not 500.
-        raise account_gate_busy_http_exception() from exc
+    result = review_queue.resolve_review_conflict(
+        uid,
+        review_id,
+        request.decision,
+        correction=request.correction,
+        reason=request.reason,
+        current_veracity=request.current_veracity,
+    )
     if result.get('status') == 'not_found':
         raise HTTPException(status_code=404, detail='Review item not found')
     return result
@@ -1064,8 +1060,6 @@ def delete_memories_batch(
     except HTTPException:
         # Preserve service-owned 402/404/413 mappings and observability details.
         raise
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as exc:
-        raise account_gate_busy_http_exception() from exc
     except ValueError:
         raise HTTPException(status_code=404, detail='Memory not found')
     record_product_event('memory_deleted', request=http_request, count=len(memory_ids))
@@ -1082,8 +1076,6 @@ def delete_memory(
 ):
     try:
         MemoryService(db_client=getattr(db_client_module, 'db', None)).delete(uid, memory_id)
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as exc:
-        raise account_gate_busy_http_exception() from exc
     except ValueError:
         raise HTTPException(status_code=404, detail='Memory not found')
     record_product_event('memory_deleted', request=http_request)
@@ -1102,13 +1094,10 @@ def delete_memories(
     http_request: Request = None,  # type: ignore[assignment]
 ):
     service = MemoryService(db_client=getattr(db_client_module, 'db', None))
-    try:
-        if scope == 'default':
-            service.delete_default(uid)
-        else:
-            service.delete_all(uid)
-    except (DestructiveGateTakeover, DestructiveOperationInProgress, LegalHoldAuthorityUnavailable) as exc:
-        raise account_gate_busy_http_exception() from exc
+    if scope == 'default':
+        service.delete_default(uid)
+    else:
+        service.delete_all(uid)
     record_product_event('memory_deleted', request=http_request)
     return {'status': 'ok'}
 

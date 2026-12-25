@@ -5,10 +5,12 @@ from __future__ import annotations
 import hashlib
 import os
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 from typing import Any, Callable
 
-from config.home import home_step_projection_enabled
+from config.home import home_failure_age_cutoff_enabled, home_failure_age_cutoff_seconds, home_step_projection_enabled
 from utils.conversations import home_step
+from utils.conversations.home_step import HomeProcessingAgeReason
 
 from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
@@ -16,8 +18,10 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from utils.conversations import phase_shadow
 
 from database._client import db, get_firestore_client, run_transactional
+from database import summary_auto_retry_arm
 
 LIMIT = 100
+SIZE_QUARANTINE = 'v3_size_quarantine'
 # Expiry cleanup runs inside the read path, so each query is bounded to
 # SCAN_LIMIT rows. A full read pages internally on the last scanned document,
 # not the last returned one, so filtering cannot truncate the active set.
@@ -30,18 +34,21 @@ def non_retryable_expiry_enabled() -> bool:
     return os.getenv('PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED', 'true').strip().lower() != 'false'
 
 
-def expired_non_retryable(item: dict[str, Any], now: datetime) -> bool:
-    created_at = item.get('created_at')
-    if isinstance(created_at, str):
+def _utc(value: Any) -> datetime | None:
+    if isinstance(value, str):
         try:
-            created_at = datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+            value = datetime.fromisoformat(value.replace('Z', '+00:00'))
         except ValueError:
-            return False
-    if not isinstance(created_at, datetime):
+            return None
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def expired_non_retryable(item: dict[str, Any], now: datetime) -> bool:
+    created_at = _utc(item.get('created_at'))
+    if created_at is None:
         return False
-    created_at = (
-        created_at.replace(tzinfo=timezone.utc) if created_at.tzinfo is None else created_at.astimezone(timezone.utc)
-    )
     return (
         item.get('failure_code') in PERMANENTLY_NON_RETRYABLE_FAILURE_CODES
         and not item.get('retryable')
@@ -91,7 +98,16 @@ def generation(row: dict[str, Any]) -> str:
 
 
 def item_id(conversation_id: str, row: dict[str, Any]) -> str:
-    return 'conv-summary:' + conversation_id + ':' + hashlib.sha256(generation(row).encode()).hexdigest()[:24]
+    return _item_for_generation(conversation_id, generation(row))
+
+
+def _item_for_generation(conversation_id, revision):
+    return 'conv-summary:' + conversation_id + ':' + hashlib.sha256(revision.encode()).hexdigest()[:24]
+
+
+def recording_limit(current, now):
+    created = _utc(current.get('created_at'))
+    return bool(current.get('attempt', 0) >= 3 and created and created.date() == now.date())
 
 
 def timing(row: dict[str, Any]) -> dict[str, Any]:
@@ -117,6 +133,16 @@ def create_in_transaction(
     snapshot = ref.get(transaction=transaction)
     if snapshot.exists:
         return
+    retryable = bool(updates.get('summary_retryable'))
+    if retryable and failure_code not in PERMANENTLY_NON_RETRYABLE_FAILURE_CODES:
+        summary_auto_retry_arm.arm_in_transaction(
+            transaction,
+            conversation_ref.parent.parent,
+            conversation_ref.id,
+            source=summary_auto_retry_arm.SOURCE_DEAD_LETTER,
+            now=now,
+            attention_item_id=ref.id,
+        )
     transaction.set(
         ref,
         {
@@ -127,13 +153,44 @@ def create_in_transaction(
             'title': None,
             **timing(row),
             'failure_code': failure_code,
-            'retryable': bool(updates.get('summary_retryable')),
+            'retryable': retryable,
             'created_at': now,
             'seen': False,
             'active': True,
             'retry': {'state': 'none', 'operation_id': None},
         },
     )
+
+
+def record_size_quarantine(transaction, owner_ref, recording_ids, now):
+    """One owner-only disposition per source. A repeat park preserves seen and dismissed items."""
+    items = owner_ref.collection('processing_attention_items')
+    pending = []
+    for rid in recording_ids:
+        ref = items.document('v3-size:' + hashlib.sha256(rid.encode()).hexdigest())
+        prior = ref.get(transaction=transaction).to_dict() or {}
+        if not prior.get('active') and not prior.get('dismissed'):
+            pending.append((rid, ref))
+    for rid, ref in pending:
+        transaction.set(
+            ref,
+            {
+                'id': ref.id,
+                'kind': 'conversation_summary_failed',
+                'conversation_id': rid,
+                # Older readers require these fields. This generation can never match a summary claim.
+                'generation': SIZE_QUARANTINE,
+                'title': None,
+                'started_at': None,
+                'duration_seconds': 0,
+                'failure_code': SIZE_QUARANTINE,
+                'retryable': False,
+                'created_at': now,
+                'seen': False,
+                'active': True,
+                'retry': {'state': 'none', 'operation_id': None},
+            },
+        )
 
 
 def unresolved(row: dict[str, Any] | None) -> bool:
@@ -165,35 +222,61 @@ def list_items(
     start_after: Any | None = None,
     *,
     firestore_client: Any | None = None,
+    scan_limit: int | None = None,
 ) -> list[dict[str, Any]]:
+    """Active items. Badge reads bound scanned candidates separately from returned items."""
     if limit is not None and limit <= 0:
         return []
     client = firestore_client or get_firestore_client()
     result: list[dict[str, Any]] = []
     expiry_enabled = non_retryable_expiry_enabled()
     now = now_utc()
-    for snapshot in _scan_pages(uid, start_after, firestore_client=client):
+    cutoff = home_failure_age_cutoff_seconds() if home_failure_age_cutoff_enabled() else None
+    candidates = _scan_pages(uid, start_after, firestore_client=client)
+    for snapshot in islice(candidates, scan_limit):
         item = snapshot.to_dict() or {}
         conv_ref = (
             client.collection('users').document(uid).collection('conversations').document(item['conversation_id'])
         )
+        if item.get('failure_code') == SIZE_QUARANTINE:
+            # Raw recordings are private sources. Only read timing and the outstanding obligation.
+            fields = ['v3_pending', 'deleted', 'is_deleted', 'started_at', 'finished_at', 'created_at']
+            source = conv_ref.get(field_paths=fields).to_dict() or {}
+            if not source.get('v3_pending') or source.get('deleted') or source.get('is_deleted'):
+                snapshot.reference.update({'active': False, 'resolved_at': now})
+                continue
+            item.pop('generation', None)
+            item.pop('active', None)
+            result.append({**item, **timing(source), 'title': None})
+            if limit is not None and len(result) >= limit:
+                return result
+            continue
         conv = conv_ref.get()
         row = conv.to_dict() if conv.exists else None
-        if not unresolved(row):
+        if not unresolved(row) or (row and row.get('recording') and row.get('finalization_status') == 'completed'):
             snapshot.reference.update({'active': False, 'resolved_at': datetime.now(timezone.utc)})
             continue
         claim_ref = conv_ref.collection('processing_retry_claims').document(
             claim_id(item['conversation_id'], item['generation'])
         )
         claim_snapshot = claim_ref.get()
-        if claim_snapshot.exists:
-            operation = claim_snapshot.to_dict() or {}
+        operation = (claim_snapshot.to_dict() or {}) if claim_snapshot.exists else {}
+        if operation:
             if operation['state'] == 'failed' and item.get('retry', {}).get('state') == 'failed':
                 item['retryable'] = True  # Repair items made permanently non-retryable by the old ledger.
             item['retry'] = {'state': operation['state'], 'operation_id': operation['operation_id']}
         if expiry_enabled and expired_non_retryable(item, now):
             if run_transactional(client, firestore.transactional(expire_in_transaction), snapshot, now):
                 continue
+        if cutoff and (item.get('retry') or {}).get('state') != 'in_progress':
+            moments = (
+                _utc(item.get('created_at')),
+                _utc(operation.get('completed_at')),
+                _utc(operation.get('created_at')),
+            )
+            last_failure = max((moment for moment in moments if moment is not None), default=None)
+            if last_failure and (now - last_failure).total_seconds() >= cutoff:
+                home_step.PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.AGED_UNRESOLVED).inc()
         item['title'] = (row or {}).get('user_title') or ((row or {}).get('structured') or {}).get('title')
         item.pop('generation', None)
         item.pop('active', None)
@@ -237,6 +320,7 @@ def claim_in_transaction(
     staged_writes: list[Any] | None = None,
     idempotency_key: str | None = None,
     restart_succeeded: bool = False,
+    recording_release: Callable | None = None,
 ) -> tuple[dict[str, Any], bool]:
     """One current lease per input generation, immutable attempt/key identities.
 
@@ -251,6 +335,18 @@ def claim_in_transaction(
     if not row or row.get('deleted') or row.get('is_deleted'):
         raise ClaimRejected('not_found')
     revision = generation(row)
+    if row.get('recording') and item_snapshot is not None and item_snapshot.exists:
+        # Go advances sync_content_revision on every upload, even hours after the
+        # dead letter. Keep the original claim/key budget for this exact job.
+        original = (item_snapshot.to_dict() or {}).get('generation') or ''
+        parts = original.split(':', 2)
+        if (
+            len(parts) == 3
+            and parts[2]
+            and parts[::2] == revision.split(':', 2)[::2]
+            and attention_ref.id == _item_for_generation(conv_ref.id, original)
+        ):
+            revision = original
     current_ref = conv_ref.collection('processing_retry_claims').document(claim_id(conv_ref.id, revision))
     current_snapshot = current_ref.get(transaction=transaction)
     current = current_snapshot.to_dict() or {} if current_snapshot.exists else {}
@@ -285,6 +381,10 @@ def claim_in_transaction(
         or (restart_succeeded and current.get('state') == 'succeeded')
         or (current.get('state') == 'in_progress' and not lease_live(current, now))
     )
+    failed_recording = row.get('recording') and row.get('finalization_status') == 'dead_letter'
+    if owned and row.get('recording') and attention_ref is not None and not failed_recording:
+        # Released with a recording that shares its conversation: its notes are already on their way.
+        return {'operation_id': current_ref.id + ':linked', 'state': 'in_progress'}, False
     if item is not None and owned:
         retryable = item.get('retryable') or (
             current.get('state') == 'failed' and item.get('retry', {}).get('state') == 'failed'
@@ -292,6 +392,15 @@ def claim_in_transaction(
         if not item.get('active') or not retryable:
             raise ClaimRejected('not_retryable')
     writes: list[Any] = []
+    released = False
+    if owned and failed_recording and recording_release is not None:
+        if attention_ref is None or item is None or attention_ref.id != _item_for_generation(conv_ref.id, revision):
+            raise ClaimRejected('not_retryable')
+        changes = recording_release(transaction, conv_ref, uid, row, now, recording_limit(current, now))
+        if not changes or len(staged_writes or []) + len(changes) > 490:
+            raise ClaimRejected('not_retryable')
+        writes.extend(('update', (ref, patch), {}) for ref, patch in changes)
+        released = True
     if owned:
         attempt = int(current.get('attempt', 1 if current else 0)) + 1
         operation = {
@@ -325,7 +434,7 @@ def claim_in_transaction(
                     attention_ref,
                     {
                         'retry': {'state': operation['state'], 'operation_id': operation['operation_id']},
-                        **({'retryable': True} if owned else {}),
+                        **({'active': False, 'resolved_at': now} if released else {'retryable': True} if owned else {}),
                     },
                 ),
                 {},
@@ -336,7 +445,8 @@ def claim_in_transaction(
     else:
         for method, args, kwargs in writes:
             getattr(transaction, method)(*args, **kwargs)
-    return operation, owned
+    # Recording work was handed to the sweep atomically. No inline worker owns it.
+    return operation, owned and not released
 
 
 def claim(
@@ -346,6 +456,7 @@ def claim(
     expected_generation: str | None = None,
     idempotency_key: str | None = None,
     restart_succeeded: bool = False,
+    recording_release: Callable | None = None,
 ) -> tuple[dict[str, Any], bool]:
     conv_ref = db.collection('users').document(uid).collection('conversations').document(conversation_id)
     return run_transactional(
@@ -357,6 +468,7 @@ def claim(
         expected_generation,
         idempotency_key=idempotency_key,
         restart_succeeded=restart_succeeded,
+        recording_release=recording_release,
     )
 
 

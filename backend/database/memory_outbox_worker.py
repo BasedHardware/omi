@@ -14,11 +14,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from utils.observability.queue_flow import record_queue_rows
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, cast
 
 from google.cloud.firestore_v1 import FieldFilter
 from google.cloud.firestore_v1 import transactional as _firestore_transactional  # type: ignore[reportAssignmentType,reportUnknownMemberType]
 
+from database.account_deletion_policy import account_deletion_restorable
 from database.account_deletion_projection_fence import read_account_deletion_projection_fence
 from database.durable_queue import (
     ProcessOutcome,
@@ -101,6 +103,16 @@ class CanonicalMemoryOutboxSideEffects:
 
 
 @dataclass(frozen=True)
+class ExactCandidate:
+    """A single authorized fixture. Never fall back to a collection scan."""
+
+    event_id: str
+    expired: bool
+    clock: Callable[[], datetime]
+    guard: Callable[[], None]
+
+
+@dataclass(frozen=True)
 class LeasedMemoryOutboxEvent:
     """One claimed document plus the ownership epoch required for settlement."""
 
@@ -109,6 +121,7 @@ class LeasedMemoryOutboxEvent:
     raw_event: Dict[str, Any]
     worker_id: str
     lease_epoch: int
+    candidate: Optional[ExactCandidate] = None
 
 
 @dataclass(frozen=True)
@@ -156,6 +169,14 @@ class _ProcessingFailure(Exception):
         self.code = code
 
 
+class _DeletionGrace(Exception):
+    """Owner deletion can still be cancelled, so park the projection work."""
+
+    def __init__(self, *, provider_may_have_changed: bool = False):
+        super().__init__("account_deletion_grace")
+        self.provider_may_have_changed = provider_may_have_changed
+
+
 def run_canonical_memory_outbox_worker_tick(
     *,
     db_client: Any,
@@ -163,6 +184,7 @@ def run_canonical_memory_outbox_worker_tick(
     config: CanonicalMemoryOutboxWorkerConfig,
     side_effects: CanonicalMemoryOutboxSideEffects,
     now: Optional[datetime] = None,
+    candidate: Optional[ExactCandidate] = None,
 ) -> Dict[str, Any]:
     """Lease, process, and settle at most ``config.limit`` normal outbox events.
 
@@ -177,15 +199,35 @@ def run_canonical_memory_outbox_worker_tick(
     summary = _empty_summary(uid=uid, config=config)
 
     try:
-        leases = lease_canonical_memory_outbox_events(
-            db_client=db_client,
-            uid=uid,
-            worker_id=config.worker_id,
-            limit=config.limit,
-            scan_limit=config.scan_limit,
-            lease_seconds=config.lease_seconds,
-            now=observed_now,
-        )
+        if candidate is not None:
+            if not candidate.event_id.strip() or "/" in candidate.event_id or "/" in uid:
+                raise ValueError("invalid candidate")
+            path = f"{MemoryCollections(uid=uid).memory_outbox}/{candidate.event_id}"
+            lease = run_memory_outbox_transaction(
+                db_client,
+                _claim_event_transaction,
+                db_client,
+                path,
+                config.worker_id,
+                observed_now,
+                observed_now + timedelta(seconds=config.lease_seconds),
+                candidate,
+            )
+            leases = [lease] if lease is not None else []
+        else:
+            deletion = read_account_deletion_projection_fence(uid, db_client=db_client)
+            if account_deletion_restorable(deletion.status):
+                summary["skipped_reason"] = "account_deletion_grace"
+                return summary
+            leases = lease_canonical_memory_outbox_events(
+                db_client=db_client,
+                uid=uid,
+                worker_id=config.worker_id,
+                limit=config.limit,
+                scan_limit=config.scan_limit,
+                lease_seconds=config.lease_seconds,
+                now=observed_now,
+            )
     except Exception:
         summary["errors"].append({"stage": "lease", "code": "lease_query_failed"})
         return summary
@@ -204,6 +246,27 @@ def run_canonical_memory_outbox_worker_tick(
                 lease=lease,
                 side_effects=side_effects,
             )
+        except _DeletionGrace as grace:
+            prior = _enum_value(lease.raw_event.get("status"))
+            grace_patch: Dict[str, Any] = {
+                "status": prior if prior in _DUE_STATUSES else MemoryOutboxStatus.pending.value,
+                "available_at": observed_now + timedelta(seconds=config.base_backoff_seconds),
+                "updated_at": observed_now,
+                "lease_owner": None,
+                "lease_expires_at": None,
+            }
+            if grace.provider_may_have_changed or prior == MemoryOutboxStatus.processing.value:
+                grace_patch["last_error_code"] = _PROVIDER_STATE_RACE_ERROR
+            deferred = _ack_leased_event(
+                db_client=db_client,
+                lease=lease,
+                patch=grace_patch,
+            )
+            if deferred:
+                summary["deferred_for_deletion_grace_count"] += 1
+                return ProcessOutcome.retry("account_deletion_grace", reason="account_deletion_grace")
+            summary["ack_failed_count"] += 1
+            return ProcessOutcome.retry("lease_ownership_lost", reason="lease_ownership_lost")
         except _ProcessingFailure as exc:
             _settle_failure(
                 db_client=db_client,
@@ -231,6 +294,7 @@ def run_canonical_memory_outbox_worker_tick(
             patch={
                 "status": MemoryOutboxStatus.delivered.value,
                 "delivered_at": observed_now,
+                "expires_at": observed_now + timedelta(days=7),
                 "updated_at": observed_now,
                 "settled_reason": outcome.settled_reason,
                 "side_effect_action": outcome.side_effect_action,
@@ -241,6 +305,7 @@ def run_canonical_memory_outbox_worker_tick(
             },
         )
         if not delivered:
+            record_queue_rows("memory_outbox", "noop")
             summary["ack_failed_count"] += 1
             summary["errors"].append(
                 {
@@ -326,7 +391,7 @@ def lease_canonical_memory_outbox_events(
     for path, _ in ordered:
         if len(claimed) >= limit:
             break
-        lease = _run_transaction(
+        lease = run_memory_outbox_transaction(
             db_client,
             _claim_event_transaction,
             db_client,
@@ -371,16 +436,47 @@ def _claim_event_transaction(
     worker_id: str,
     now: datetime,
     lease_expires_at: datetime,
+    candidate: Optional[ExactCandidate] = None,
 ) -> Optional[LeasedMemoryOutboxEvent]:
     ref = db_client.document(path)
     snapshot = ref.get(transaction=transaction)
     if not getattr(snapshot, "exists", False):
         return None
     raw = _snapshot_dict(snapshot)
+    blocked = False
+    if candidate is not None:
+        uid = path.split("/")[1]
+        if raw.get("uid") != uid or raw.get("event_id") != candidate.event_id:
+            raise ValueError("candidate identity mismatch")
+        deletion = read_account_deletion_projection_fence(uid, db_client=db_client, transaction=transaction)
+        blocked = deletion.blocks_projection_writes
+        if candidate.expired != (raw.get("status") == MemoryOutboxStatus.processing.value):
+            return None
+        candidate.guard()
+        duration = lease_expires_at - now
+        now = _observed_now(candidate.clock())
+        lease_expires_at = now + duration
     if not _is_claimable(raw, now=now):
         return None
 
     lease_epoch = _safe_nonnegative_int(raw.get("lease_epoch")) + 1
+    if candidate is not None and blocked:
+        if candidate.expired:
+            # The purge waits for zero processing rows. Release only an
+            # expired lease, preserving the obligation if the owner restores.
+            transaction.update(
+                ref,
+                {
+                    "status": MemoryOutboxStatus.retryable_failure.value,
+                    "repair_required": True,
+                    "available_at": now + timedelta(seconds=30),
+                    "lease_epoch": lease_epoch,
+                    "lease_owner": None,
+                    "lease_expires_at": None,
+                    "updated_at": now,
+                },
+            )
+        return None
     transaction.update(
         ref,
         {
@@ -398,6 +494,7 @@ def _claim_event_transaction(
         raw_event=raw,
         worker_id=worker_id,
         lease_epoch=lease_epoch,
+        candidate=candidate,
     )
 
 
@@ -468,10 +565,13 @@ def _process_leased_event(
         db_client=db_client,
         uid=requested_uid,
         memory_id=memory_id,
+        event_account_generation=event.account_generation,
     )
     reclaimed_processing_lease = _enum_value(lease.raw_event.get("status")) == MemoryOutboxStatus.processing.value
     repair_authoritative_state = (
-        reclaimed_processing_lease or lease.raw_event.get("last_error_code") in _PROVIDER_REPAIR_REQUIRED_ERROR_CODES
+        reclaimed_processing_lease
+        or lease.raw_event.get("repair_required") is True
+        or lease.raw_event.get("last_error_code") in _PROVIDER_REPAIR_REQUIRED_ERROR_CODES
     )
     if event.account_generation != state.account_generation and not repair_authoritative_state:
         return _ProcessOutcome(settled_reason="stale_account_generation", stale=True)
@@ -487,6 +587,7 @@ def _process_leased_event(
             side_effects=side_effects,
             uid=requested_uid,
             memory_id=memory_id,
+            lease=lease,
             initial_state=state,
             use_event_commit_id_on_first_write=False,
         )
@@ -509,6 +610,7 @@ def _process_leased_event(
         side_effects=side_effects,
         uid=requested_uid,
         memory_id=memory_id,
+        lease=lease,
         initial_state=state,
         use_event_commit_id_on_first_write=event_fence_matches_item,
     )
@@ -521,6 +623,7 @@ def _deliver_authoritative_projection_state(
     side_effects: CanonicalMemoryOutboxSideEffects,
     uid: str,
     memory_id: str,
+    lease: LeasedMemoryOutboxEvent,
     initial_state: _AuthoritativeProjectionState,
     use_event_commit_id_on_first_write: bool,
 ) -> _ProcessOutcome:
@@ -536,20 +639,55 @@ def _deliver_authoritative_projection_state(
 
     state = initial_state
     for attempt in range(_PROVIDER_CONVERGENCE_ATTEMPTS):
-        side_effect_action = _perform_authoritative_side_effect(
-            event=event,
-            side_effects=side_effects,
-            uid=uid,
-            memory_id=memory_id,
-            state=state,
-            use_event_commit_id=use_event_commit_id_on_first_write and attempt == 0,
-        )
+        if lease.candidate is not None:
+            _check_provider_lease(db_client, uid, lease, cleanup=state.projection_writes_blocked)
+        try:
+            side_effect_action = _perform_authoritative_side_effect(
+                event=event,
+                side_effects=side_effects,
+                uid=uid,
+                memory_id=memory_id,
+                state=state,
+                use_event_commit_id=use_event_commit_id_on_first_write and attempt == 0,
+            )
+        except _ProcessingFailure as failure:
+            # Grace can start between the authority check and the provider adapter.
+            # Its write fence can refuse the operation without a provider attempt.
+            try:
+                deletion = read_account_deletion_projection_fence(uid, db_client=db_client)
+            except Exception:
+                raise failure from None
+            if account_deletion_restorable(deletion.status):
+                raise _DeletionGrace(provider_may_have_changed=True) from None
+            if deletion.provider_cleanup_authorized:
+                # A failed response does not prove that the provider rejected
+                # the write. The wipe may already have erased this event, so
+                # compensate here instead of relying on an outbox retry.
+                if lease.candidate is not None:
+                    _check_provider_lease(db_client, uid, lease, cleanup=True)
+                side_effect_action = _perform_authoritative_side_effect(
+                    event=event,
+                    side_effects=side_effects,
+                    uid=uid,
+                    memory_id=memory_id,
+                    state=_AuthoritativeProjectionState(
+                        account_generation=event.account_generation,
+                        item=None,
+                        projection_writes_blocked=True,
+                    ),
+                    use_event_commit_id=False,
+                )
+                return _ProcessOutcome(settled_reason="account_erasure_cleanup", side_effect_action=side_effect_action)
+            raise
         try:
             observed_state = _load_authoritative_projection_state(
                 db_client=db_client,
                 uid=uid,
                 memory_id=memory_id,
+                event_account_generation=event.account_generation,
             )
+        except _DeletionGrace:
+            raise _DeletionGrace(provider_may_have_changed=True) from None
         except _ProcessingFailure:
             # The provider may already have accepted the write.  A retry must
             # therefore reconcile current state instead of stale-settling the
@@ -560,6 +698,34 @@ def _deliver_authoritative_projection_state(
         state = observed_state
 
     raise _ProcessingFailure(_PROVIDER_STATE_RACE_ERROR)
+
+
+def _owns_lease(raw: Dict[str, Any], lease: LeasedMemoryOutboxEvent) -> bool:
+    return (
+        raw.get("status") == MemoryOutboxStatus.processing.value
+        and raw.get("lease_owner") == lease.worker_id
+        and raw.get("lease_epoch") == lease.lease_epoch
+    )
+
+
+def _check_provider_lease(db_client: Any, uid: str, lease: LeasedMemoryOutboxEvent, *, cleanup: bool) -> None:
+    candidate = lease.candidate
+    assert candidate is not None
+    snapshot = db_client.document(lease.path).get()
+    raw = _snapshot_dict(snapshot)
+    deletion = read_account_deletion_projection_fence(uid, db_client=db_client)
+    if account_deletion_restorable(deletion.status):
+        raise _DeletionGrace(provider_may_have_changed=True)
+    if deletion.blocks_projection_writes != cleanup or (cleanup and not deletion.provider_cleanup_authorized):
+        raise _ProcessingFailure(_PROVIDER_STATE_RACE_ERROR)
+    # The wipe may have removed the event while our write was in flight.
+    # Only the surviving irreversible marker authorizes that compensation.
+    if cleanup and deletion.provider_cleanup_authorized and not snapshot.exists:
+        return
+    expiry = _coerce_timestamp(raw.get("lease_expires_at"))
+    candidate.guard()
+    if not _owns_lease(raw, lease) or expiry is None or expiry <= candidate.clock() + timedelta(seconds=30):
+        raise _ProcessingFailure(_PROVIDER_STATE_RACE_ERROR)
 
 
 def _perform_authoritative_side_effect(
@@ -666,8 +832,20 @@ def _load_authoritative_projection_state(
     db_client: Any,
     uid: str,
     memory_id: str,
+    event_account_generation: int,
 ) -> _AuthoritativeProjectionState:
     deletion_fence = read_account_deletion_projection_fence(uid, db_client=db_client)
+    if account_deletion_restorable(deletion_fence.status):
+        raise _DeletionGrace()
+    if deletion_fence.provider_cleanup_authorized:
+        # The top-level marker survives erasure of the canonical control and
+        # event. A still-running writer can use the leased identity to remove
+        # its projection without reading or recreating the erased documents.
+        return _AuthoritativeProjectionState(
+            account_generation=event_account_generation,
+            item=None,
+            projection_writes_blocked=True,
+        )
     control = _load_control_state(db_client=db_client, uid=uid)
     item = _load_memory_item(db_client=db_client, uid=uid, memory_id=memory_id)
     if item is not None and item.uid != uid:
@@ -717,6 +895,7 @@ def _settle_failure(
         patch["dead_letter_reason"] = decision.reason
 
     acknowledged = _ack_leased_event(db_client=db_client, lease=lease, patch=patch)
+    record_queue_rows("memory_outbox", "parked" if acknowledged and decision.terminal else "noop")
     if not acknowledged:
         summary["ack_failed_count"] += 1
         summary["errors"].append(
@@ -746,45 +925,68 @@ def _ack_leased_event(
     patch: Dict[str, Any],
 ) -> bool:
     try:
-        return bool(
-            _run_transaction(
-                db_client,
-                _ack_event_transaction,
-                db_client,
-                lease.path,
-                lease.worker_id,
-                lease.lease_epoch,
-                patch,
-            )
+        applied, created_at = run_memory_outbox_transaction(
+            db_client,
+            _ack_event_transaction,
+            db_client,
+            lease,
+            patch,
         )
     except Exception:
         return False
+    if applied and patch.get("status") == MemoryOutboxStatus.delivered.value:
+        record_queue_rows("memory_outbox", "done", accepted_at=created_at)
+    return applied
 
 
 def _ack_event_transaction(
     transaction: Any,
     db_client: Any,
-    path: str,
-    worker_id: str,
-    lease_epoch: int,
+    lease: LeasedMemoryOutboxEvent,
     patch: Dict[str, Any],
-) -> bool:
-    ref = db_client.document(path)
+) -> tuple[bool, datetime | None]:
+    ref = db_client.document(lease.path)
     snapshot = ref.get(transaction=transaction)
     if not getattr(snapshot, "exists", False):
-        return False
+        return False, None
     raw = _snapshot_dict(snapshot)
-    if (
-        _enum_value(raw.get("status")) != MemoryOutboxStatus.processing.value
-        or raw.get("lease_owner") != worker_id
-        or _safe_nonnegative_int(raw.get("lease_epoch")) != lease_epoch
+    if not _owns_lease(raw, lease):
+        return False, None
+    delivered = patch["status"] == MemoryOutboxStatus.delivered.value
+    expiry = _coerce_timestamp(raw.get("lease_expires_at"))
+    read_time = _coerce_timestamp(getattr(snapshot, "read_time", None))
+    if expiry is None or (read_time is not None and expiry <= read_time):
+        return False, None
+    if lease.candidate is not None:
+        if delivered:
+            deletion = read_account_deletion_projection_fence(
+                lease.path.split("/")[1], db_client=db_client, transaction=transaction
+            )
+            if deletion.blocks_projection_writes:
+                return False, None
+        now = _observed_now(lease.candidate.clock())
+        if expiry <= now:
+            return False, None
+        patch["updated_at"] = now
+        if delivered:
+            patch["delivered_at"] = now
+            patch.pop("expires_at", None)
+    # A later transient read failure must not erase an earlier uncertain write.
+    if not delivered and (
+        lease.raw_event.get("status") == MemoryOutboxStatus.processing.value
+        or lease.raw_event.get("last_error_code") in _PROVIDER_REPAIR_REQUIRED_ERROR_CODES
+        or patch.get("last_error_code") in _PROVIDER_REPAIR_REQUIRED_ERROR_CODES
+        or lease.candidate is not None
     ):
-        return False
+        patch["repair_required"] = True
+    elif delivered and raw.get("repair_required"):
+        patch["repair_required"] = False
     transaction.update(ref, dict(patch))
-    return True
+    # The event ID belongs to one canonical operation. Retries change available_at.
+    return True, getattr(snapshot, "create_time", None)
 
 
-def _run_transaction(db_client: Any, callback: Callable[..., Any], *args: Any) -> Any:
+def run_memory_outbox_transaction(db_client: Any, callback: Callable[..., Any], *args: Any) -> Any:
     transaction = db_client.transaction()
     if transaction.__class__.__module__.startswith("google.cloud.firestore"):
         wrapped = cast(Callable[..., Any], _firestore_transactional(callback))
@@ -841,6 +1043,7 @@ def _empty_summary(*, uid: str, config: CanonicalMemoryOutboxWorkerConfig) -> Di
         "retryable_failure_count": 0,
         "dead_letter_count": 0,
         "ack_failed_count": 0,
+        "deferred_for_deletion_grace_count": 0,
         "actions": [],
         "errors": [],
     }

@@ -22,7 +22,6 @@ from utils.sync.clock_run import capture_clock_run_from_path
 from utils.sync.files import get_timestamp_from_path
 
 POLICY = 'future_device_offset_v1'
-ESTIMATED_POLICY = 'estimated_source_isolated_v1'
 _RECOVERY_METRIC_NAME = 'omi_sync_future_capture_recovery_total'
 _RETRY_OUTCOMES = {
     'capture_clock_anchor_pending': FutureCaptureRecoveryOutcome.ANCHOR_PENDING,

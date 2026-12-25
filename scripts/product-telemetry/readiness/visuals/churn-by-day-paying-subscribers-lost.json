@@ -1,0 +1,62 @@
+{
+  "display": "ActionsLineGraph",
+  "chartSettings": {
+    "xAxis": {
+      "column": "period"
+    },
+    "yAxis": [
+      {
+        "column": "churn_7d_avg",
+        "settings": {
+          "display": {
+            "color": "#2a78d6",
+            "label": "7-day average",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "churn_pct",
+        "settings": {
+          "display": {
+            "color": "#b4b2a9",
+            "label": "Paying subscribers lost",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 2
+          }
+        }
+      },
+      {
+        "column": "target_pct",
+        "settings": {
+          "display": {
+            "color": "#898781",
+            "label": "Target (8% per month)",
+            "displayType": "line"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 2
+          }
+        }
+      }
+    ],
+    "showLegend": true,
+    "legendPosition": "top",
+    "showAnnotations": true,
+    "leftYAxisSettings": {
+      "label": "% of paying subscribers",
+      "startAtZero": true
+    }
+  }
+}

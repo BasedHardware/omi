@@ -1,7 +1,7 @@
 """Prove whole native WAL files against immutable, admitted live slices."""
 
 import asyncio
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass
 import hashlib
 import struct
@@ -55,25 +55,7 @@ def _inventory(request, attestation, budget, *, positioned=False):
         request.uid, request.cid, False, budget, versions=versions, positions=positioned
     )
     ordered = sorted(versions, key=lambda item: item[2][0].start)
-    slices = defaultdict(list)
-    for entry in attestation['slices']:
-        first = entry['first']
-        slices[entry['path'], entry['generation']].append((first, first + entry['count']))
-    covered = set()
-    for index, (obj, _, run) in enumerate(ordered):
-        if (obj.metadata or {}).get('sample_rate') != '16000':
-            continue
-        # At 16 kHz the admitted PCM offsets count the same samples as the
-        # packet frame table. Other rate/trim conventions stay ineligible.
-        offset = 0
-        for pos, packet in enumerate(run):
-            budget.timeout(2)
-            if packet.ticks % 3:
-                raise ValueError('nonintegral live source coordinate')
-            end = offset + packet.ticks // 3
-            if any(lo <= offset and end <= hi for lo, hi in slices[obj.name, obj.generation]):
-                covered.add((index, pos))
-            offset = end
+    covered = sample.admitted_positions(attestation['slices'], ordered, budget)
     fingerprints = tuple(
         identity(
             [obj.name, obj.generation, obj.metageneration, manifest.name, manifest.generation, manifest.metageneration]
@@ -85,45 +67,58 @@ def _inventory(request, attestation, budget, *, positioned=False):
 
 
 def _recheck(inventory, budget):
-    bucket = get_private_cloud_sync_bucket()
-    for media, manifest, _ in inventory.versions:
-        for obj in (media, manifest):
-            if type(obj.metageneration) is not int or obj.metageneration <= 0:
-                raise ValueError('duplicate WAL metadata generation missing')
-            budget.begin()
-            bucket.blob(obj.name).reload(
-                if_generation_match=obj.generation,
-                if_metageneration_match=obj.metageneration,
-                timeout=budget.timeout(2),
-                retry=None,
-            )
+    sample.recheck_manifest_inventory(inventory.versions, budget)
 
 
-def _qualify(matches, wal, claim, data, source_counts):
+def _rejected(proof, reason: str) -> None:
+    if proof is not None:
+        proof.reason = reason
+
+
+def _qualify(matches, wal, claim, data, source_counts, *, proof=None):
     if len(matches) != len(wal) or not wal:
-        return None
+        return _rejected(proof, 'missing_placements')
     positions = [matches[i] for i in range(len(wal))]
     root, epoch, first = (claim[key] for key in ('capture_root', 'clock_epoch', 'source_frame_start'))
     previous = None
     for offset, (run, pos) in enumerate(positions):
         packet = data.runs[run][pos]
         source = (root, epoch, first + offset)
-        if (
-            (run, pos) not in data.covered
-            or packet.source != source
-            or source_counts[source] != 1
-            or packet.identity != wal[offset].identity
-            or previous
-            and abs(packet.start - (previous.start + previous.ticks)) > 96
-        ):
-            return None
+        if (run, pos) not in data.covered:
+            return _rejected(proof, 'not_covered')
+        if packet.source != source:
+            return _rejected(proof, 'source_mismatch')
+        if source_counts[source] != 1:
+            return _rejected(proof, 'nonunique_source')
+        if packet.identity != wal[offset].identity:
+            return _rejected(proof, 'packet_mismatch')
+        if previous and abs(packet.start - (previous.start + previous.ticks)) > 96:
+            return _rejected(proof, 'timing_gap')
         previous = packet
     packs = sorted({run for run, _ in positions})
     sessions = {data.capture_sessions[run] for run in packs}
     if len(sessions) != 1 or not next(iter(sessions)):
-        return None
+        return _rejected(proof, 'ambiguous_session')
     versions = [data.fingerprints[run] for run in packs] if data.fingerprints else []
     return identity([root, epoch, first, len(wal), versions])
+
+
+def rollover_qualifier(claims, runs, covered, versions, budget, *, proof=None):
+    """Validate the packet diff's own anchors against the same generation-pinned inventory."""
+    sessions = tuple((obj.metadata or {}).get('capture_session_id') for obj, _, _ in versions)
+    data = Inventory(runs, covered, versions, sessions)
+    counts = Counter()
+    for run in runs:
+        for i, packet in enumerate(run):
+            if i % 128 == 0:
+                budget.timeout(2)
+            if packet.source is not None:
+                counts[packet.source] += 1
+
+    def qualify(name, wal, matches):
+        return _qualify(matches, wal, claims[name], data, counts, proof=proof) is not None
+
+    return qualify
 
 
 def _oracle(wal, claim, data, full_positions, source_counts, budget):
@@ -324,6 +319,9 @@ async def evaluate(
             if not complete or disagree or any(value is None for value in placements):
                 return None
             if positioned and current != 'settle':
+                from utils.batch_pipeline import pendant_journal_shadow
+
+                pendant_journal_shadow.legacy('upload', sum(entry['size'] for entry in entries), 'matched_positions')
                 return None
             await run_blocking(storage_executor, _recheck, data, budget)
             if (position_mode(uid) if positioned else select(uid, content_id)[0]) != current:
@@ -342,6 +340,13 @@ async def evaluate(
             )
             if settled is None:
                 return None
+            from utils.batch_pipeline import pendant_journal_shadow
+
+            pendant_journal_shadow.legacy(
+                'upload',
+                sum(entry['size'] for entry in entries),
+                'verified_replay' if settled.prior else 'verified_overlap',
+            )
             if settled.prior:
                 outcome = 'replay'
             else:

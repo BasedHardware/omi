@@ -1,0 +1,3 @@
+multiIf(dashboard_timeline = 'Daily · 30 days', 'day',
+        dashboard_timeline = 'Weekly · 12 weeks', 'week',
+        dashboard_timeline = 'Monthly · 6 months', 'month', '@@default_grain@@')

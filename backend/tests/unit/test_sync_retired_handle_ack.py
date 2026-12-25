@@ -10,18 +10,16 @@ from fastapi.testclient import TestClient
 from database import sync_jobs
 from routers import sync as router
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils.sync import completed_status, retired_handle_ack
+from utils.sync import retired_handle_ack
 
 
 @pytest.fixture
 def poll(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'prod')
-    monkeypatch.setenv('SYNC_DURABLE_STATUS_RECONCILIATION', 'true')
     monkeypatch.delenv('SYNC_RETIRED_HANDLE_ACK_ENABLED', raising=False)
     monkeypatch.setattr(router, 'admit_sync_job_poll', lambda uid: True)
     monkeypatch.setattr(sync_jobs, 'r', fakeredis.FakeRedis())
     database = StrictFirestore({('users', 'owner'): {'data_protection_level': 'standard'}})
-    monkeypatch.setattr(completed_status, 'get_firestore_client', lambda: database)
     monkeypatch.setattr(retired_handle_ack, 'get_firestore_client', lambda: database)
     app = FastAPI()
     app.include_router(router.router)
@@ -91,21 +89,6 @@ def test_kill_switch_restores_404(poll, monkeypatch, value):
     custody(database)
     monkeypatch.setenv('SYNC_RETIRED_HANDLE_ACK_ENABLED', value)
     assert client.get('/v2/sync-local-files/retired').status_code == 404
-
-
-def test_real_completion_wins_over_archival_ack(poll):
-    client, database = poll
-    custody(database)
-    database.collection('users').document('owner').collection('sync_content_ledger').document('content').create(
-        {
-            'status': 'completed',
-            'job_id': 'retired',
-            'result': {'total_segments': 2, 'failed_segments': 0, 'errors': [], 'outcome': 'success'},
-        }
-    )
-    body = client.get('/v2/sync-local-files/retired').json()
-    assert body['status'] == 'completed' and body['total_segments'] == 2
-    assert body.get('reason_code') is None
 
 
 def test_live_redis_job_is_never_shadowed(poll):

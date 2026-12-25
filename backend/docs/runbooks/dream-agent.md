@@ -280,7 +280,7 @@ The maintenance-host Dream drain is removed. Consolidation tuning reads,
 The mixed maintenance host (`memory-maintenance-job`), its dev hourly schedule and
 its deploy workflows are retired (2026-10-26); the job never served production.
 Required intake runs inline when a memory is extracted, with Dream's scheduled
-sweep as the retry/backlog owner (inline wiring merged with #23710). The host's
+sweep as the retry owner (inline wiring merged with #23710). The host's
 other orphaned duties are tracked in anx (memretire-orphaned-duties). The retired
 host's residual duties — deterministic
 TTL transitions, committed canonical outbox drains and already-enqueued recurrence
@@ -408,34 +408,14 @@ Durable account-deletion/destructive-operation fences precede provider calls,
 including explicit text and retrospective embeddings.
 
 Historical rows captured before **2026-10-26 07:55Z** are excluded from forward
-retries and stay hidden until Dream's retrospective pass resolves them. Enable
-`DREAM_REQUIRED_INTAKE_BACKLOG_ENABLED=true` plus the independent
-`DREAM_REQUIRED_INTAKE_BACKLOG_COHORT` (`uid:<owner>`, `pct:5`, or `all`; empty or
-malformed denies). The default-off switch is intentional for the historical
-behavior change. Per admitted Dream pass, at most three candidates and their
-fully read canonical semantic/lexical neighbors enter the existing planner and
-independent verifier chain. An incomplete search or split vote leaves the
-candidate pending, without offering hidden backlog in owner Review. A verified
-unique submission uses the same required normalizer; a verified full duplicate
-retains the original source/content as a superseded canonical audit row and
-does not rewrite its survivor. Every material detail and subject must match.
-The survivor must already be Long-term; a covering Short-term neighbor leaves
-the submission pending until the neighbor receives its normal disposition.
-The canonical head captured for dedupe is fenced through commit; another write
-defers remaining candidates for a later pass rather than admitting against
-stale neighbors. Normal Dream pass/admission/token budgets still apply.
-Top-k or paginated search never proves uniqueness. A unique admission requires
-an exhaustive canonical inventory within 100 raw rows and the pass read-byte
-budget. A larger or inaccessible inventory permits only a verified positive
-duplicate disposition; possible unique submissions remain pending. The lead
-must measure this coverage tail and choose a bounded recovery plan before
-expanding the backlog cohort; do not label it cleared from a top-k search.
-The shared edit contract permits up to 101 citations only for this bounded
-required-intake capability; other edit kinds retain their ten-ref limit.
+retries and inline intake and stay pending. Dream's retrospective fold-in for them
+(`DREAM_REQUIRED_INTAKE_BACKLOG_ENABLED` / `_COHORT`, the Dream-only
+`resolve_required_memory` edit) was never enabled and was removed on 2026-12-01;
+admitting that backlog now needs a new design.
 
 For the speaker-evidence serving cohort, automatically conversation-derived
 required items must bind every quote to a confident owner segment before paid
-normalization or backlog neighbor search. Explicit text retains its separate
+normalization. Explicit text retains its separate
 authority. The shared positive provenance rule from #23669 applies; bare legacy
 `is_user`, carried labels and missing provenance do not qualify. Original audio,
 transcript and pending memory remain intact. Source document revisions are
@@ -444,21 +424,10 @@ media/keep or source edit defers the result without spending a quality retry.
 Admission attempts reuse `owner_memory_source`/`owner_memory_segments` counters;
 they are attempt counts, not speaker accuracy measurements.
 
-The lead owns the ramp: David-only first, then 5%, 25%, 100% by **2026-10-28**,
-after each full scheduled lookback has zero known duplicate admissions, lost
-details, or source/privacy/owner fence violations, decreasing pending counts and
-oldest age, and observed Flex plus Dream spend within the forecast. An unexpanded
-flag past that date is a blocker for the lead. Normalize spend is approximately
-470 × $0.000245 = **$0.115/day** (~$3.45 per 30 days). The reported 20,681-item
-backlog is **$5.07** of normalization if every row is unique; existing Dream
-search/planning/verification and Firestore reads are additional metered costs,
-not included in that estimate. Measure vendor usage before declaring total cost.
-Rollback either switch to stop its new effects; preserve committed receipts and
-duplicate dispositions. Both switches are checked inside canonical apply,
-including in-flight backlog work. Source merge is not deployed recovery: verify the
-serving release SHA and payload-free `required_intake_inline` /
-`required_intake_retry` log counts, then authorized metadata-only pending-age and
-duplicate/admission receipts after release.
+Rollback `MEMORY_REQUIRED_INTAKE_ENABLED` to stop new effects; committed receipts
+are preserved and the switch is checked inside canonical apply. Source merge is not
+deployed recovery: verify the serving release SHA and payload-free
+`required_intake_inline` / `required_intake_retry` log counts after release.
 
 Ordinary compatibility-mode observations receive a bounded canonical intake
 route after extraction commits, for free and paid owners alike. With the
@@ -483,3 +452,70 @@ it to `false` to restore TTL handling and archive routing for new Review outcome
 expired active Short-term reads remain visible pending TTL adjudication.
 See [memory decision recovery](memory-decision-recovery.md) for incident evidence,
 backfill bounds and post-deployment verification.
+
+## Evidence reuse shadow (SCA-3654)
+
+Measurement only. Live reasoning, validation, votes and effect fences remain
+authoritative and nothing user-visible changes. No model call is skipped and
+no savings are claimed.
+
+1. Scheduled Dream passes compare evidence and supported proposals with the prior run
+   of the same owner for a stable share of Dream-eligible owners. An owner is
+   sampled when the first four bytes of `sha256("dream-evidence-reuse:" + uid)`
+   read as an integer, mod 100, are below `DREAM_EVIDENCE_REUSE_PERCENT`:
+   unset admits every owner, `0` or a malformed value admits none, and
+   widening the percent only adds owners.
+   Production `backend-sync` declares `DREAM_EVIDENCE_REUSE_MODE=shadow` and
+   `DREAM_EVIDENCE_REUSE_PERCENT=100` in `deploy/runtime_env/prod.overlay.yaml`.
+   Production ran about 17 qualifying scheduled passes a day from Dec 14 to
+   Dec 20, so a smaller share only slows the readout. Change the percent with a
+   manifest PR, which serves about 1.5 h after merge. There is no owner list
+   and no secret.
+2. After at least two successful scheduled passes for the same owner, check
+   for a positive increase in
+   `omi_dream_reuse_shadow_total{result=~"exact|window_shift|history_changed"}`.
+   Misses and incomplete passes do not establish pairing. Check both item
+   denominators below before reporting rates. Review by 2027-01-09.
+3. To roll back, set `DREAM_EVIDENCE_REUSE_MODE` to `off` to stop the
+   comparison, or `DREAM_EVIDENCE_REUSE_PERCENT` to `0` to select no owner,
+   then roll out. Verify the counter stops increasing on subsequent scheduled
+   passes.
+
+The next pass checks the newest run alongside previous notes. It must be
+successful and unexpired. The lease transaction adds only four evidence
+fingerprints (evidence, inputs, window, verification) under `reuse_v1` in
+the encrypted source (30-day expiry, owner deletion). Searches, reads and
+both verifiers always run fresh.
+
+For complete default-policy pairs, reconstruct each supported set from the
+existing `proposed` entries excluding `verifier_disagree` keys in `outcomes`.
+Even low-ranked proposals with no offer count. Check these sets against
+`verifier_outcomes` agree, split and disagree counts. Skip both item counts
+if either report cannot be reconciled. Compare operations including their
+key but excluding the downstream policy. No proposal digests or votes are
+added to storage.
+
+Group increases in `omi_dream_reuse_shadow_total` by result. Compare
+`omi_dream_reuse_shadow_items_total` within each group. A proposal with at
+least one supporting vote counts once. Divide live-only proposals (`missed`)
+by `live`, and prior-only proposals (`stale`) by `candidate`. Publish both
+fractions with counts. A zero denominator means insufficient evidence.
+These are disagreement signals. Review semantic equivalence and actual
+staleness before judging quality. Changed wording can change a fingerprint.
+
+Only `exact` has unchanged model history and window. The rolling day can make
+that group empty. `window_shift` and `history_changed` are diagnostic pairs
+with matching observed evidence and tool trace. Exclude them from reuse.
+An incomplete pass or changed search result cannot qualify. Verifier cost
+also requires matching role requests, batches and proposal fences.
+Divide exact by all observed priced microdollars in
+`omi_dream_reuse_shadow_micro_usd_total` per lane. This measures potential
+replacement value on successful calls. Reconcile failed and unknown attempts
+with gateway accounting. Measure local work with
+`omi_dream_reuse_shadow_seconds` and include storage overhead separately.
+
+Serving a stored result needs a separate change and its own approval.
+Match 24 hours against the Nov 23 baseline ($121.19/day), aligning minute
+demand and measuring fallback and p95 by caller. Replay 4 vs 5 GSU with PAYG
+overflow using the minute trace. Keep 5 GSU and book $0 cash until settlement
+shows displaced paid traffic or a cheaper renewal.

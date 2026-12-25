@@ -41,7 +41,7 @@ from utils.agent_capabilities import tools as dream_tools
 from utils.agent_capabilities import change_view as dream_change_view
 from utils.agent_capabilities import verifiers
 from utils import dream_review_policy, dream_capacity, dream_harness_transport, dream_seed, dream_verify
-from utils import dream_judge, dream_required_intake
+from utils import dream_judge, dream_reuse
 from utils.dream_cost import (
     conservative_attempt_micro,
     minute_burndown_tokens,
@@ -182,6 +182,8 @@ async def run_session(
     bootstrap_tools=None,
     arms=None,
     judge=False,
+    shadow=None,
+    dirty=(),
 ):
     caps = caps or Caps.from_env()
     arms = arms or {}
@@ -212,14 +214,7 @@ async def run_session(
     levers: dict[str, dict[str, Any]] = {}
     session = Session(
         uid,
-        OwnerSearch(
-            uid,
-            required_candidates={
-                ref: row[dream_required_intake.MARKER]
-                for ref, row in records.items()
-                if dream_required_intake.MARKER in row
-            },
-        ),
+        OwnerSearch(uid),
         limits,
         seed,
         authority='dream',
@@ -229,7 +224,6 @@ async def run_session(
         # Dream reviews the owner's day: temporal search defaults to the trailing 24 hours.
         context_window=ContextWindow.trailing_day(label='dream day'),
     )
-    session.counters['search_embedding_token_upper_bound'] += seed.get('required_intake_embedding_tokens', 0)
     stage = 'session'
 
     async def active():
@@ -239,11 +233,11 @@ async def run_session(
             raise ValueError('dream_disabled')
         if lease is not None:
             await run_blocking(db_executor, dream_store.assert_lease, uid, lease['run_id'])
-        if seed.get('required_intake_candidates'):
-            await run_blocking(db_executor, dream_required_intake.assert_owner_active, uid)
         stage = previous
 
     session.check_active = active
+    if shadow is not None:
+        session.observe_evidence = shadow.tool
 
     defects: Counter = Counter()
 
@@ -539,7 +533,9 @@ async def run_session(
                     await asyncio.sleep(pause)
                     await active()
         stage = 'model_turn'
-        sink = {}
+        sink: dict[str, Any] = {}
+        if shadow is not None and not judging:
+            sink['shadow'] = shadow
         counted = False
         turn_started = asyncio.get_running_loop().time()
         try:
@@ -600,6 +596,7 @@ async def run_session(
             return 'dry_run'
         return await run_blocking(db_executor, partial(fn, uid, *args, **kwargs))
 
+    support = {}
     gate_retry_deadline = None
     gate_retry_sleeping = False
 
@@ -786,10 +783,7 @@ async def run_session(
                     # The default two-verifier path records unverified and does not
                     # enqueue it. A non-default chain's unverified result uses the
                     # same offer path as a split. Disagreement is never offered.
-                    if item.kind == 'resolve_required_memory' and (decision != 'agree' or not auto_allowed):
-                        # A split never spills hidden submissions into Review.
-                        report['outcomes'].append({'key': item.key, 'kind': item.kind, 'status': 'intake_deferred'})
-                    elif decision == 'disagree' or (decision == 'unverified' and default_policy):
+                    if decision == 'disagree' or (decision == 'unverified' and default_policy):
                         report['outcomes'].append(
                             {'key': item.key, 'kind': item.kind, 'status': 'verifier_' + decision}
                         )
@@ -895,6 +889,8 @@ async def run_session(
         cost_status=report.get('cost_status', 'unpriced'),
         cost_usd=(report['cost_micro_usd'] / 1000000 if report.get('cost_status') == 'priced' else None),
     )
+    if shadow is not None and report['status'] == 'complete' and not report['usage_unknown']:
+        shadow.finish(session, dirty, support)
     return report, session
 
 
@@ -946,7 +942,7 @@ async def run_pass(
     judge=None,
     request_deadline=None,
 ):
-    if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
+    if await run_blocking(db_executor, account_deletion_blocks_user_work, uid, fresh=True):
         report = {'status': 'not_admitted', 'reason': 'account_pending_deletion'}
         if not dry_run:
             record_pass(report)
@@ -954,7 +950,7 @@ async def run_pass(
     if generated_compute_configured() and not await run_blocking(
         db_executor, generated_compute_allowed, uid, 'dream', allow_byok=False
     ):
-        return {'status': 'not_admitted', 'reason': 'usage_budget_exhausted'}
+        return {'status': 'not_admitted', 'reason': 'cloud_admission_refused'}
     if not enabled():
         report = {'status': 'not_admitted', 'reason': 'disabled'}
         if not dry_run:
@@ -1020,7 +1016,11 @@ async def run_pass(
     release_slot = False
     try:
         seed_started = asyncio.get_running_loop().time()
-        seed, records, dirty, limits = await run_blocking(db_executor, dream_seed.load, uid, caps)
+        shadow = (
+            dream_reuse.start(uid) if trigger == 'schedule' and not (dry_run or canary or bootstrap_tools) else None
+        )
+        seed_args = {'shadow': shadow} if shadow is not None else {}
+        seed, records, dirty, limits = await run_blocking(db_executor, dream_seed.load, uid, caps, **seed_args)
         seed_ms = int(1000 * (asyncio.get_running_loop().time() - seed_started))
         limits = replace(
             limits,
@@ -1050,14 +1050,7 @@ async def run_pass(
                 report = {'status': 'not_admitted', 'reason': denied.get('reason', 'unknown')}
                 record_pass(report)
                 return report
-        if not dry_run and not canary:
-            assert lease is not None
-            intake_scope = ACTIVE_RUN.set((uid, lease['run_id']))
-            try:
-                seed, records = await dream_required_intake.prepare(uid, seed, records, limits, OwnerSearch(uid))
-            finally:
-                ACTIVE_RUN.reset(intake_scope)
-        material = len(dirty) + len(seed.get('required_intake_candidates') or [])
+        material = len(dirty)
         if limits.bucket == 'empty' and not seed.get('targets'):
             report: dict[str, Any] = {
                 'status': 'not_admitted',
@@ -1098,6 +1091,8 @@ async def run_pass(
                 timeout_seconds=timeout_seconds,
                 bootstrap_tools=bootstrap_tools,
                 arms=arms,
+                shadow=shadow,
+                dirty=dirty,
                 # Scheduled sweep passes only; operator CLIs pass judge=False.
                 judge=(trigger == 'schedule' if judge is None else judge) and not canary and not dry_run,
             )
@@ -1128,7 +1123,10 @@ async def run_pass(
                 reviewed=set(session.records),
                 refund=report['tokens'] == 0 and not report['usage_unknown'],
                 release=report.get('error_type') != 'TimeoutError',
+                reuse_snapshot=shadow.snapshot if shadow is not None else None,
             )
+            if shadow is not None:
+                shadow.record(report)
         if report.get('reason') == 'idle':
             report.pop('run_id', None)
         report['timing']['total_ms'] = int(1000 * (asyncio.get_running_loop().time() - pass_started))

@@ -1,0 +1,5 @@
+{
+  "description": "The first four bytes are not \"LEP1\".",
+  "hex": "4c4550320100000000000100803e0000000030718db17f1803000200000000000102030500",
+  "error": "bad_magic"
+}

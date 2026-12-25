@@ -198,7 +198,5 @@ async def replay_chain(spec: ChainRunSpec) -> dict[str, Any]:
         result['notifications'] = len(sinks.notifications)
         result['egress'] = len(sinks.egress)
         result['network_refusals'] = list(env.network.refusals)
-        if getattr(spec.vector_index, 'path', None):
-            spec.vector_index.save()
     lap('teardown')
     return result

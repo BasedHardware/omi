@@ -65,7 +65,7 @@ Configure these secrets/settings through your deployment's secret manager:
 | Variable | Meaning |
 | --- | --- |
 | `OMI_PLUGIN_APP_ID` | Registered Omi app ID |
-| `OMI_PLUGIN_SIGNING_KEY` | Per-app random signing secret, at least 32 bytes; matches backend registration |
+| `OMI_PLUGIN_VERIFY_KEYS` | Environment-specific Ed25519 public keyring from Omi backend Release |
 | `PCLOUD_CLIENT_ID`, `PCLOUD_CLIENT_SECRET` | pCloud developer-app credentials |
 | `PCLOUD_REDIRECT_URI` | Exact HTTPS URL ending `/auth/pcloud/callback` |
 | `PCLOUD_DB_PATH` | Absolute persistent path, e.g. `/data/pcloud.sqlite3` |
@@ -80,13 +80,13 @@ console before claiming app-folder-only access. pCloud OAuth tokens currently do
 not expire and have no refresh-token flow; reconnect/revoke rather than inventing
 one. US/EU selection comes from the allowlisted provider callback parameters.
 
-On the Omi backend, provision the server-only `OMI_PLUGIN_TRANSPORT_JSON` mapping
-from app ID to `{base_url, key}`. `base_url` is the service's exact HTTPS origin;
-`key` matches the plugin signing secret. Never put the key in marketplace metadata,
-query strings, or client configuration. The new registration is intentionally
-unprovisioned in this source-only PR; its reviewed runtime secret bindings and
-rollout are part of the remaining checklist. Unregistered apps retain their old
-behavior. See [transport architecture](../../backend/docs/plugin-transport.md).
+On the backend, register the service's HTTPS `base_url` with the
+`backup_audio` capability in `OMI_PLUGIN_TRANSPORT_JSON`. pCloud verifies the
+backend's public keys and consumes setup and delivery nonces in the existing
+SQLite store. Keep the old public key through the final seven-day v2 audio
+grant plus 15 seconds during signing-key rotation. Keep pCloud's session and
+Fernet configuration on its own rotation schedule. See
+[Plugin Transport v2](../../backend/docs/plugin-transport.md) for cutover order.
 
 Install from this directory: `uv pip install -r requirements.txt`. Run
 `python -m uvicorn main:app --host 0.0.0.0 --port 8080 --no-access-log`.

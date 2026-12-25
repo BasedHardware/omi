@@ -282,7 +282,9 @@ def test_a_trial_grant_rolls_into_the_next_month_keeping_its_hours(monkeypatch):
     monkeypatch.setattr(funded, 'period_id', lambda: '2026-12')
     job = {'state': 'processing', 'period': '2026-11', 'automatic': True, 'trial_grant': True}
     assert backlog.rolls(job, 50.0)
-    assert not backlog.rolls({**job, 'trial_grant': False}, None)
+    # An upgrade release without the trial grant rolls only when it spends no finite allowance.
+    assert backlog.rolls({**job, 'trial_grant': False}, None)
+    assert not backlog.rolls({**job, 'trial_grant': False}, 50.0)
 
 
 async def test_kill_switch_stops_a_release_already_running(monkeypatch):

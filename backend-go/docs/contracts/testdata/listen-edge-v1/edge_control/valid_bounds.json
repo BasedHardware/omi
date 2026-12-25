@@ -1,0 +1,10 @@
+{
+  "description": "coalesce_ms at its lower bound.",
+  "text": "{\"type\":\"edge_control\",\"version\":1,\"coalesce_ms\":20,\"vad\":false}",
+  "result": "control",
+  "control": {
+    "coalesce_ms": 20,
+    "vad": false,
+    "vad_from_sample": null
+  }
+}

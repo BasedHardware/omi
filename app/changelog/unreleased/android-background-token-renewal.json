@@ -1,0 +1,4 @@
+{
+  "change": "Recording keeps working in the background after the app has been closed for more than an hour.",
+  "platforms": ["android"]
+}

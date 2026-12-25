@@ -61,6 +61,7 @@ class HomeProcessingAgeReason(StrEnum):
     INVALID_CONFIG = 'invalid_config'
     MISSING_TIMESTAMP = 'missing_timestamp'
     EXPIRED = 'expired'
+    AGED_UNRESOLVED = 'aged_unresolved'
 
 
 PROCESSING_AGE_TOTAL = Counter(
@@ -74,12 +75,13 @@ def _value(value: Any) -> Any:
     return getattr(value, 'value', value)
 
 
-def classify(row: Mapping[str, Any], *, show_held: bool = False) -> str | None:
+def classify(row: Mapping[str, Any], *, show_held: bool = False, count_processing_age: bool = True) -> str | None:
     """The row's Home step, or None for live rows and when the projection is off.
 
     Call on the stored read copy, before ``transcribing_hold.project`` rewrites
     status and title for the wire. ``show_held`` is the legacy Home list's
-    opt-in for sync pieces held for notes (``held_for_notes``).
+    opt-in for sync pieces held for notes (``held_for_notes``). Disable
+    ``count_processing_age`` for synthetic processing states on the wire.
     """
     if not home_step_projection_enabled():
         return None
@@ -91,17 +93,20 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False) -> str | None:
     if status in ('processing', 'merging'):
         seconds = home_processing_max_age_seconds()
         if seconds is None:
-            PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.INVALID_CONFIG).inc()
+            if count_processing_age:
+                PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.INVALID_CONFIG).inc()
             seconds = DEFAULT_HOME_PROCESSING_MAX_AGE_SECONDS
         # processing_admitted_at is a renewable lease, not an entry clock.
         # There is no stored processing_started. Capture end is the best stable
         # fallback; created_at covers legacy rows. Never use updated_at or the
         # recording start (started_at) to measure a processing wait.
-        anchor = next((row[key] for key in ('finished_at', 'created_at') if isinstance(row.get(key), datetime)), None)
+        anchor = capture_anchor(row)
         if anchor is None:
-            PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.MISSING_TIMESTAMP).inc()
+            if count_processing_age:
+                PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.MISSING_TIMESTAMP).inc()
         elif _older_than(anchor, seconds):
-            PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.EXPIRED).inc()
+            if count_processing_age:
+                PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.EXPIRED).inc()
             return FAILED
         # A derived preview outside the live slot still shows its outline.
         # Keep the normal age bound if its source stops reaching the builder.
@@ -109,7 +114,7 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False) -> str | None:
             return READY
         # A placeholder stamped on a capture stub is not evidence of a transcript.
         return TRANSCRIBING if untitled_pending(structured) else WRITING_NOTES
-    if status == 'failed':
+    if status == 'failed' or row.get('tile_state') == 'failed':
         return FAILED
     if status != 'completed':
         return None
@@ -174,6 +179,11 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False) -> str | None:
             anchor = row.get('finished_at')
         return FAILED if _older_than(anchor, seconds) else TRANSCRIBING
     return READY
+
+
+def capture_anchor(row: Mapping[str, Any]) -> datetime | None:
+    """Capture end, else creation: the stable clock for Home ages (there is no stored failure time)."""
+    return next((row[key] for key in ('finished_at', 'created_at') if isinstance(row.get(key), datetime)), None)
 
 
 def _older_than(moment: Any, seconds: float) -> bool:

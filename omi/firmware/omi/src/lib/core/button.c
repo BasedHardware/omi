@@ -12,11 +12,15 @@
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/poweroff.h>
+#include <zephyr/sys/reboot.h>
 
+#include "battery.h"
 #include "ble_open_mode.h"
 #include "ble_pairing.h"
 #include "ble_perm.h"
+#include "button_fsm.h"
 #include "button_gesture.h"
+#include "dock_wake.h"
 #include "end_checkpoint.h"
 #include "haptic.h"
 #include "imu.h"
@@ -25,6 +29,7 @@
 #include "speaker.h"
 #include "transport.h"
 #include "wdog_facade.h"
+#include "wdog_supervisor_zephyr.h"
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
 #include "sd_card.h"
 #endif
@@ -71,7 +76,10 @@ static void button_ccc_config_changed_handler(const struct bt_gatt_attr *attr, u
 static const struct device *const buttons = DEVICE_DT_GET(DT_ALIAS(buttons));
 static const struct gpio_dt_spec usr_btn = GPIO_DT_SPEC_GET_OR(DT_NODELABEL(usr_btn), gpios, {0});
 
-static bool was_pressed = false;
+static atomic_t was_pressed = ATOMIC_INIT(0);
+static atomic_t button_initialized = ATOMIC_INIT(0);
+static struct omi_button_fsm button_gesture_fsm;
+static button_unpair_arm_t unpair_arm;
 
 // Using GPIO callback due to the lower priority of the input subsystem vs. storage.c's thread that prevents the
 // callback from working properly.
@@ -293,48 +301,59 @@ static inline void notify_long_tap()
     }
 }
 
+#define TAP_THRESHOLD 300     // 300 ms for single tap
+#define DOUBLE_TAP_WINDOW 600 // 600 ms maximum for double-tap
+#define LONG_PRESS_TIME 3000  // 3000 ms for long press (power off)
 #define POWEROFF_RELEASE_WAIT_MS 60000
 #define POWEROFF_RELEASE_POLL_MS 50
 
-static button_gesture_state_t gesture_state = {.tick_interval_ms = BUTTON_CHECK_INTERVAL};
-
 void check_button_level(struct k_work *work_item)
 {
-    button_gesture_result_t r = button_gesture_step(&gesture_state, was_pressed, k_uptime_get());
+    ARG_UNUSED(work_item);
 
-    if (r.one_shot) {
-        switch (r.event) {
-        case BUTTON_GESTURE_SINGLE_TAP:
-            LOG_INF("single tap detected\n");
-            if (!ble_pairing_single_tap(gesture_state.press_uptime_ms)) {
-                notify_tap();
-            }
-            break;
-        case BUTTON_GESTURE_DOUBLE_TAP:
-            LOG_INF("double tap detected\n");
-            /* Notify only (3.0.21 behaviour). 3.0.23's offline local mute toggle
-             * ignored the app's configured action and had no feedback (3.0.24). */
-            notify_double_tap();
-            break;
-        case BUTTON_GESTURE_LONG_PRESS:
-            if (r.clear_bonds) {
-                LOG_INF("double tap then hold: reset pairing\n");
-                ble_pairing_reset();
-            } else {
-                LOG_INF("long press detected\n");
-                turnoff_all();
-            }
-            break;
-        case BUTTON_GESTURE_RELEASE:
-            LOG_PRINTK("release detected\n");
-            notify_unpress();
-            break;
-        default:
+    /* Sample live GPIO level directly rather than trusting an edge-only flag,
+     * so a missed release interrupt can never trigger an accidental power-off. */
+    bool pressed = (gpio_pin_get_dt(&usr_btn) == 1);
+    atomic_set(&was_pressed, pressed ? 1 : 0);
+
+    int64_t now_ms = k_uptime_get();
+    enum omi_button_fsm_event ev = omi_button_fsm_step(&button_gesture_fsm, pressed, now_ms);
+    /* The press a tap event belongs to; a new press can start on the same tick. */
+    int64_t tap_press_ms = unpair_arm.press_uptime_ms;
+    bool clear_bonds = button_unpair_step(&unpair_arm, pressed, ev, now_ms);
+
+    switch (ev) {
+    case OMI_BTN_EV_SINGLE_TAP:
+        LOG_INF("single tap detected\n");
+        if (!ble_pairing_single_tap(tap_press_ms)) {
+            notify_tap();
+        }
+        break;
+    case OMI_BTN_EV_DOUBLE_TAP:
+        LOG_INF("double tap detected\n");
+        /* Notify only (3.0.21 behaviour). 3.0.23's offline local mute toggle
+         * ignored the app's configured action and had no feedback (3.0.24).
+         * A hold that starts within 5 s of it releases the pendant from its
+         * owner instead of powering off (button_gesture.h). */
+        notify_double_tap();
+        break;
+    case OMI_BTN_EV_LONG_PRESS:
+        LOG_INF("long press detected\n");
+        if (clear_bonds) {
+            ble_pairing_reset();
             break;
         }
-    }
-    if (r.event == BUTTON_GESTURE_RELEASE) {
+        /* Defer blocking shutdown to power_off_thread instead of starving k_sys_work_q. */
+        transport_request_power_off();
+        return;
+    case OMI_BTN_EV_RELEASE:
+        LOG_PRINTK("release detected\n");
+        notify_unpress();
         current_button_state = GRACE;
+        break;
+    case OMI_BTN_EV_NONE:
+    default:
+        break;
     }
 
     k_work_reschedule(&button_work, K_MSEC(BUTTON_CHECK_INTERVAL));
@@ -355,8 +374,12 @@ static struct gpio_callback button_cb_data;
 
 static void button_gpio_callback(const struct device *dev, struct gpio_callback *cb, uint32_t pins)
 {
-    was_pressed = (gpio_pin_get_dt(&usr_btn) == 1);
-    LOG_INF("Button %s (GPIO callback)", was_pressed ? "pressed" : "released");
+    ARG_UNUSED(dev);
+    ARG_UNUSED(cb);
+    ARG_UNUSED(pins);
+    bool pressed = (gpio_pin_get_dt(&usr_btn) == 1);
+    atomic_set(&was_pressed, pressed ? 1 : 0);
+    LOG_INF("Button %s (GPIO callback)", pressed ? "pressed" : "released");
 }
 
 int button_regist_callback()
@@ -390,8 +413,20 @@ int button_init()
 {
     int ret;
 
+    if (!atomic_cas(&button_initialized, 0, 1)) {
+        return 0;
+    }
+
+    omi_button_fsm_init(&button_gesture_fsm,
+                        (struct omi_button_fsm_config){
+                            .tap_max_ms = TAP_THRESHOLD,
+                            .double_tap_window_ms = DOUBLE_TAP_WINDOW,
+                            .long_press_ms = LONG_PRESS_TIME,
+                        });
+
     // Initialize the buttons device from evt
     if (!device_is_ready(buttons)) {
+        atomic_clear(&button_initialized);
         LOG_ERR("Buttons device not ready");
         return -ENODEV;
     }
@@ -399,6 +434,7 @@ int button_init()
     // Enable runtime power management for the buttons device
     ret = pm_device_runtime_get(buttons);
     if (ret < 0) {
+        atomic_clear(&button_initialized);
         LOG_ERR("Failed to enable buttons device (%d)", ret);
         return ret;
     }
@@ -406,8 +442,18 @@ int button_init()
     // Regist callback
     ret = button_regist_callback();
     if (ret < 0) {
+        (void) pm_device_runtime_put(buttons);
+        atomic_clear(&button_initialized);
         LOG_ERR("Failed to register buttons callback (%d)", ret);
         return ret;
+    }
+
+    /* A press already held at init (the power-on or wake press) is not a
+     * gesture: ignore it until released, as main's edge-only flag did, so a
+     * 3 s power-on hold cannot long-press the pendant straight back off. */
+    if (gpio_pin_get_dt(&usr_btn) == 1) {
+        omi_button_fsm_ignore_until_release(&button_gesture_fsm);
+        LOG_INF("Button held at init: ignored until released");
     }
 
     return 0;
@@ -428,23 +474,65 @@ FSM_STATE_T get_current_button_state()
     return current_button_state;
 }
 
-void turnoff_all()
+/* A BLE power-off thread can race the battery/button workqueue. Only one
+ * caller tears down services. A critical request wins IMU rail ownership. */
+static atomic_t shutting_down;
+static atomic_t critical_shutdown;
+
+/* A power-off that fails this late cannot be rolled back: BLE (bt_disable),
+ * the mic and the SD mount gate are already down. Returning would leave a
+ * latched, half-dead pendant; entering System OFF without a verified wake
+ * source could leave one no press can restart. Reboot instead, so the pendant
+ * comes back fully working and a later long-press retries the power-off. A
+ * software reset starts a fresh safe-mode trial (it is not counted as a
+ * crash). When the button pin reads reliably, never reboot with it held: on
+ * the charger a held boot is the manual SAFE gesture, and off it a jammed
+ * button would long-press into this path again and loop. So wait for release
+ * with no deadline (the shutdown bypass keeps the watchdog fed meanwhile;
+ * releasing the button always ends the wait). When the pin could not be
+ * configured its reading is meaningless, so reboot at once. */
+static FUNC_NORETURN void turnoff_abort_reboot(bool pin_readable)
+{
+    LOG_ERR("Power-off could not complete; rebooting");
+    while (pin_readable && gpio_pin_get_dt(&usr_btn) > 0) {
+        watchdog_feed();
+        k_msleep(POWEROFF_RELEASE_POLL_MS);
+    }
+    sys_reboot(SYS_REBOOT_COLD);
+}
+
+static void shutdown_device(bool critical)
 {
     int rc;
 
+    if (critical) {
+        atomic_set(&critical_shutdown, 1);
+    }
+    if (!atomic_cas(&shutting_down, 0, 1)) {
+        return;
+    }
+
+    /* Set is_off and watchdog shutdown bypass BEFORE led_off() so main()'s
+     * 1 Hz loop cannot flash the LED back on or withhold WDT during power-off. */
+    is_off = true;
+    omi_wdog_supervisor_shutdown_bypass(true);
+    (void) k_work_cancel_delayable(&button_work);
+    (void) k_work_cancel_delayable(&tap_work);
+
     // Immediate feedback: LED off and haptic
     led_off();
-    // Set is_off immediately so set_led_state() keeps LEDs off
-    is_off = true;
 
 #ifdef CONFIG_OMI_ENABLE_HAPTIC
-    play_haptic_milli(100);
-    k_msleep(300);
+    if (!critical) {
+        play_haptic_milli(100);
+        k_msleep(300);
+    }
     haptic_off();
 #endif
 
-    // Delays for stability
-    k_msleep(1000);
+    if (!critical) {
+        k_msleep(1000);
+    }
 
     // Always turn off microphone
     mic_off();
@@ -491,7 +579,7 @@ void turnoff_all()
     rc = gpio_pin_configure_dt(&usr_btn, GPIO_INPUT);
     if (rc < 0) {
         LOG_ERR("Could not configure usr_btn GPIO (%d)", rc);
-        return;
+        turnoff_abort_reboot(false);
     }
 
     /* Wait for release before arming the level wake. Armed while the button is
@@ -512,8 +600,10 @@ void turnoff_all()
     }
 
     /* Persist an IMU timestamp base so we can estimate time across system_off. */
-    lsm6dsl_time_prepare_for_system_off();
-    k_msleep(1000);
+    if (!atomic_get(&critical_shutdown)) {
+        lsm6dsl_time_prepare_for_system_off();
+        k_msleep(1000);
+    }
 
     /* Arm the wake as the very last step. A level interrupt keeps firing while
      * its level holds; armed before the sleep above (3.0.23), a press in that
@@ -527,17 +617,35 @@ void turnoff_all()
     }
     LOG_INF("Entering system off; press usr_btn to restart");
     (void) gpio_remove_callback(usr_btn.port, &button_cb_data);
-    unsigned int key = irq_lock();
-    still_held = gpio_pin_get_dt(&usr_btn) > 0;
-    rc = gpio_pin_interrupt_configure_dt(&usr_btn, still_held ? GPIO_INT_LEVEL_HIGH : GPIO_INT_LEVEL_LOW);
-    if (rc < 0) {
-        irq_unlock(key);
-        LOG_ERR("Could not configure usr_btn GPIO interrupt (%d)", rc);
-        return;
+#ifdef CONFIG_OMI_ENABLE_BATTERY
+    battery_prepare_system_off();
+#endif
+    if (atomic_get(&critical_shutdown)) {
+        lsm6dsl_power_off();
     }
+    rc = dock_wake_enter_system_off(still_held);
+    if (rc < 0) {
+        /* No verified wake source: System OFF now could leave a sealed pendant
+         * that no press can restart. */
+        LOG_ERR("Could not arm System OFF wake (%d); not entering System OFF", rc);
+        turnoff_abort_reboot(true);
+    }
+    atomic_clear(&shutting_down);
+}
 
-    // Power off the system using sys_poweroff
-    sys_poweroff();
+void turnoff_all(void)
+{
+    shutdown_device(false);
+}
+
+void turnoff_critical(void)
+{
+    shutdown_device(true);
+}
+
+void button_mark_critical_shutdown(void)
+{
+    atomic_set(&critical_shutdown, 1);
 }
 
 void force_button_state(FSM_STATE_T state)

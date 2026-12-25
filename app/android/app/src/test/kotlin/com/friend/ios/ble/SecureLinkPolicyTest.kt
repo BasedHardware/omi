@@ -73,19 +73,6 @@ class SecureLinkPolicyTest {
     }
 
     @Test
-    fun `ready is reported only for the current secured GATT generation`() {
-        // Late MTU or replay for a replaced link.
-        assertFalse(SecureLinkPolicy.readyAllowed(gattHash = 1, currentGattHash = 2, gated = false, classifiedGattHash = null))
-        assertFalse(SecureLinkPolicy.readyAllowed(gattHash = null, currentGattHash = 2, gated = false, classifiedGattHash = null))
-        // An Omi link that was not secured, or was secured as an earlier generation.
-        assertFalse(SecureLinkPolicy.readyAllowed(gattHash = 2, currentGattHash = 2, gated = true, classifiedGattHash = null))
-        assertFalse(SecureLinkPolicy.readyAllowed(gattHash = 2, currentGattHash = 2, gated = true, classifiedGattHash = 1))
-        assertTrue(SecureLinkPolicy.readyAllowed(gattHash = 2, currentGattHash = 2, gated = true, classifiedGattHash = 2))
-        // Limitless and other devices need only the current link.
-        assertTrue(SecureLinkPolicy.readyAllowed(gattHash = 2, currentGattHash = 2, gated = false, classifiedGattHash = null))
-    }
-
-    @Test
     fun `unbond reasons separate refusal and cancellation from ordinary failures`() {
         assertEquals(BondOutcome.REFUSED, SecureLinkPolicy.fromUnbondReason(1))
         assertEquals(BondOutcome.REFUSED, SecureLinkPolicy.fromUnbondReason(2))
@@ -168,26 +155,5 @@ class SecureLinkPolicyTest {
             ProbeDecision.FAIL_ORDINARY,
             SecureLinkPolicy.decideProbeOutcome(null, 0, SecureLinkPolicy.BOND_STATE_NONE),
         )
-    }
-
-    @Test
-    fun `a first enrollment retries a closed pairing window until the window ends`() {
-        val now = 1_000_000L
-        val until = SecureLinkPolicy.enrollmentDeadline(null, SecureLinkPolicy.BOND_STATE_NONE, now)!!
-        assertEquals(now + SecureLinkPolicy.FIRST_ENROLLMENT_RETRY_MS, until)
-        // The window is kept across retries, and ends once the phone holds a bond.
-        assertEquals(until, SecureLinkPolicy.enrollmentDeadline(until, SecureLinkPolicy.BOND_STATE_NONE, now + 30_000))
-        assertEquals(until, SecureLinkPolicy.enrollmentDeadline(until, SecureLinkPolicy.BOND_STATE_BONDING, now + 30_000))
-        assertNull(SecureLinkPolicy.enrollmentDeadline(until, SecureLinkPolicy.BOND_STATE_BONDED, now))
-        // A refusal (the pendant's window is closed) keeps reconnecting through the window;
-        // a cancelled prompt, or a refusal after the window, does not.
-        assertTrue(SecureLinkPolicy.retriesPairingFailure("pairing_refused", until, now + 60_000))
-        assertFalse(SecureLinkPolicy.retriesPairingFailure("pairing_refused", until, until))
-        assertFalse(SecureLinkPolicy.retriesPairingFailure("pairing_cancelled", until, now))
-        assertFalse(SecureLinkPolicy.retriesPairingFailure("pairing_refused", null, now))
-        // A pending first bond waits out the window, never less than the usual prompt time.
-        assertEquals(SecureLinkPolicy.FIRST_ENROLLMENT_RETRY_MS, SecureLinkPolicy.bondTimeoutMs(until, now, 30_000L))
-        assertEquals(30_000L, SecureLinkPolicy.bondTimeoutMs(until, until - 1_000L, 30_000L))
-        assertEquals(30_000L, SecureLinkPolicy.bondTimeoutMs(null, now, 30_000L))
     }
 }

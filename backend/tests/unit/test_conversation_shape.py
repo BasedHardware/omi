@@ -177,6 +177,27 @@ def test_observe_emits_created_not_finalized_with_closed_source(registries):
         assert sample.labels.get('event') != 'conversation_finalized'
 
 
+def test_observe_passes_capture_time_source_and_discard_to_the_day_mark(registries, monkeypatch):
+    marks = MagicMock()
+    monkeypatch.setattr(shape, 'mark_capture_day', marks)
+    shape.observe_completed_conversation_shape(SECRET_UID, _live_payload())
+    shape.observe_completed_conversation_shape(
+        SECRET_UID, {**_live_payload(), 'started_at': None, 'discarded': True, 'sync_relevance': 'keep'}
+    )
+    first, second = marks.call_args_list
+    assert first.args == (SECRET_UID,)
+    assert first.kwargs == {
+        'source': 'live',
+        'captured_at': datetime(2026, 9, 19, 12, 0, tzinfo=timezone.utc),
+        'discarded': False,
+    }
+    assert second.kwargs == {
+        'source': 'sync',
+        'captured_at': datetime(2026, 9, 19, 12, 0, 11, tzinfo=timezone.utc),
+        'discarded': True,
+    }
+
+
 def test_zero_init_exports_shape_sources_and_drops_old_user_daily_histogram():
     from utils import metrics as metrics_mod
 

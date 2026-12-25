@@ -1,0 +1,19 @@
+{
+  "id": "device-link-readiness",
+  "kind": "question",
+  "owner": "Mobile reliability",
+  "question": "By platform, firmware version, and app build, how often do pendant link-readiness checks end in admitted, stale_key, refused, cancelled, timeout, failed, or features_unreadable, and what is the maximum admission time in seconds? Run the PostHog query at contracts/analytics/consumers/device-link-readiness.hogql.",
+  "query": "contracts/analytics/consumers/device-link-readiness-presence.sql",
+  "events": [
+    "mobileDeviceHealthDailyRingRead"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "firmware",
+    "day_app_build",
+    "emission_app_build",
+    "secure_link_outcomes",
+    "max_seconds_to_admit"
+  ],
+  "zero_policy": "Zero rows are expected on builds and firmware that do not record link-readiness outcomes: secure_link_outcomes and max_seconds_to_admit are omitted completely on days with no recorded outcomes. Absence of those properties means link-readiness checks were not exercised for that device-day, never zero failures. Outcomes are emitted on the unsampled Mobile Device Health Daily envelope, including 0-connected-second days where only link-readiness attempts occurred."
+}

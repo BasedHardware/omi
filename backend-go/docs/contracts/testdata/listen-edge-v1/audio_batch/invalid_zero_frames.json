@@ -1,0 +1,5 @@
+{
+  "description": "n = 0: a batch carries at least one frame.",
+  "hex": "4c4550310100000000000000803e0000",
+  "error": "empty_batch"
+}

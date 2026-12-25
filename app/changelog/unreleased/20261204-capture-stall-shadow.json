@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Measure capture stalls in shadow on the existing daily health event; nothing is shown (SCA-6567 ruling 15)."
+}

@@ -252,7 +252,7 @@ def test_api_query_names_primary_and_is_owner_scoped(harness, monkeypatch):
     cross.reconcile(owner, first['id'], [second['id']])
     app = FastAPI()
     app.include_router(coverage_endpoint.router)
-    monkeypatch.setattr(coverage_endpoint, '_limit', lambda owner: None)
+    monkeypatch.setattr(coverage_endpoint, 'limit_capture_query', lambda owner: None)
     app.dependency_overrides[coverage_endpoint.auth.get_current_user_uid] = lambda: owner
     params = {**key(second).model_dump(exclude_none=True), 'start': [10], 'end': [30]}
     with TestClient(app) as client:

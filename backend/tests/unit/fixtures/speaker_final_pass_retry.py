@@ -39,11 +39,17 @@ def retry_state(monkeypatch):
             with self.lock:
                 return deepcopy(self.counters)
 
-        def due(self, *, now, limit=100):
-            return [
-                SimpleNamespace(id=key, to_dict=lambda row=row: deepcopy(row))
+        def due(self, *, now, limit=100, after=None):
+            # Production order: repair_after, then document id; ``after`` continues behind that pair.
+            due = sorted(
+                (row['repair_after'], key, row)
                 for key, row in list(self.rows.items())
                 if row.get('repair_after', float('inf')) <= now
+            )
+            return [
+                SimpleNamespace(id=key, to_dict=lambda row=row: deepcopy(row))
+                for repair_after, key, row in due
+                if after is None or (repair_after, key) > tuple(after)
             ][:limit]
 
     store, wakes, clock = Rows(), [], [1000.0]

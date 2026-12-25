@@ -19,6 +19,12 @@ import 'package:omi/utils/l10n_extensions.dart';
 class MobileApp extends StatefulWidget {
   const MobileApp({super.key});
 
+  /// Whether a signed-in launch lands on Home rather than consent or onboarding.
+  static bool opensHome() =>
+      SharedPreferencesUtil().aiConsentGiven &&
+      SharedPreferencesUtil().onboardingCompleted &&
+      !OnboardingWrapper.rerunForTesting;
+
   @override
   State<MobileApp> createState() => _MobileAppState();
 }
@@ -70,16 +76,10 @@ class _MobileAppState extends State<MobileApp> {
                 // begins, even if the server says they completed onboarding
                 // previously. OnboardingWrapper renders the consent step in
                 // that case and routes them straight to home after Continue.
-                if (!SharedPreferencesUtil().aiConsentGiven) {
-                  return const OnboardingWrapper();
-                }
                 // An onboarded account goes straight Home, even on a fresh install: Home asks for
                 // notifications next to the first daily recap and for location at the first
                 // recording, instead of a permissions screen up front.
-                if (SharedPreferencesUtil().onboardingCompleted && !OnboardingWrapper.rerunForTesting) {
-                  return const HomePageWrapper();
-                }
-                return const OnboardingWrapper();
+                return MobileApp.opensHome() ? const HomePageWrapper() : const OnboardingWrapper();
               },
             ),
           );

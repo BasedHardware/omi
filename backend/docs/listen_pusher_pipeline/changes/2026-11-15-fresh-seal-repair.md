@@ -39,7 +39,7 @@ No new Firestore index is required. Each fresh poll reads at most two 128-row
 metadata pages, under a ten-second total deadline. It never uses hash-order
 fallback when the recency index is unavailable; the legacy slots continue.
 
-Contract and kill switch: [retained seal proof rules](../../listen_pusher_pipeline.mdx#retained-seal-proof-rules).
+Contract and kill switch: [retained seal proof rules](../record-seal-and-scheduling.md#retained-seal-proof-rules).
 Rollback for new Jobs: `recordSealRepair.freshEnabled=false` and
 `recordSealRepair.schedule="*/5 * * * *"`. The release owner stops an existing
 Job if immediate rollback is required. No data migration or job redrive is needed.

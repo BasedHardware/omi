@@ -39,6 +39,47 @@ void main() {
     expect(trace.holdHeadersAtSend(upload, holdEnabled: false), {'X-Omi-Upload-Hold': 'none'});
   });
 
+  test('split timing uses the labelled WAL, keeps hold age, and resamples only wait', () {
+    trace.prepare(
+      firstFilePath: '/a.bin',
+      oldestId: 'w1',
+      sealedAtSeconds: 1990,
+      holdState: 'bg300',
+      holdSealedAtMs: 1980000,
+      holdReleaseSealedAtMs: 1990000,
+      holdReleasedAtMs: 1999000,
+    );
+    final upload = trace.take('/a.bin');
+    expect(trace.holdHeadersAtSend(upload, holdEnabled: true)['X-Omi-Upload-Hold-Age-Ms'], '20000');
+    expect(trace.holdSplitHeadersAtSend(upload, holdEnabled: true), {
+      'X-Omi-Upload-Hold-Duration-Ms': '9000',
+      'X-Omi-Upload-Post-Release-Wait-Ms': '1000',
+    });
+    clock = at(2002);
+    expect(trace.holdSplitHeadersAtSend(upload, holdEnabled: true), {
+      'X-Omi-Upload-Hold-Duration-Ms': '9000',
+      'X-Omi-Upload-Post-Release-Wait-Ms': '3000',
+    });
+    expect(trace.holdSplitHeadersAtSend(upload, holdEnabled: false), isEmpty);
+    clock = at(1998);
+    expect(trace.holdSplitHeadersAtSend(upload, holdEnabled: true)['X-Omi-Upload-Post-Release-Wait-Ms'], '0');
+    clock = at(200000);
+    expect(trace.holdSplitHeadersAtSend(upload, holdEnabled: true)['X-Omi-Upload-Post-Release-Wait-Ms'], '86400000');
+  });
+
+  test('in-flight overlap only labels the WAL that became ready during the pass', () {
+    trace.prepare(firstFilePath: '/a.bin', oldestId: 'a', sealedAtSeconds: 1990, overlapAtMs: 1999000);
+    expect(trace.take('/a.bin')?.trace, contains('gate=in_flight;'));
+    trace.accepted('a');
+
+    trace.prepare(firstFilePath: '/b.bin', oldestId: 'b', sealedAtSeconds: 1990);
+    expect(trace.take('/b.bin')?.trace, contains('gate=none;'));
+
+    trace.noteGate('offline');
+    trace.prepare(firstFilePath: '/c.bin', oldestId: 'c', sealedAtSeconds: 1990, overlapAtMs: 1999000);
+    expect(trace.take('/c.bin')?.trace, contains('gate=offline;'));
+  });
+
   for (final state in ['none', 'bg300', 'fg_preview300', 'fg60']) {
     test('WAL seal age for $state matches the reported state at each send', () {
       final wasHeld = state != 'none';
@@ -122,9 +163,12 @@ void main() {
       trace: 'trace',
       holdState: 'fg60',
       holdSealedAtMs: 2010000,
+      holdDurationMs: null,
+      holdReleasedAtMs: null,
       sealedAtMs: null,
       recovered: false,
       journalRecovery: null,
+      provenance: null,
     );
     expect(trace.holdHeadersAtSend(held, holdEnabled: true)['X-Omi-Upload-Hold-Age-Ms'], '0');
     clock = at(200000);
@@ -133,11 +177,31 @@ void main() {
       trace: 'trace',
       holdState: 'none',
       holdSealedAtMs: 2010000,
+      holdDurationMs: null,
+      holdReleasedAtMs: null,
       sealedAtMs: null,
       recovered: false,
       journalRecovery: null,
+      provenance: null,
     );
     expect(trace.holdHeadersAtSend(unheld, holdEnabled: true), {'X-Omi-Upload-Hold': 'none'});
+  });
+
+  test('measurement uses the journal seal even when upload hold is disabled', () {
+    trace.prepare(
+      firstFilePath: '/a.bin',
+      oldestId: 'w1',
+      sealedAtSeconds: 1900,
+      sealedAtMs: 1999500,
+      provenance: 'batch_journal:fresh',
+    );
+    final upload = trace.take('/a.bin');
+    expect(trace.measurementHeadersAtSend(upload), {
+      'X-Omi-Upload-Provenance': 'batch_journal:fresh',
+      'X-Omi-Upload-Measurement-Seal-Age-Ms': '500',
+    });
+    clock = at(2002);
+    expect(trace.measurementHeadersAtSend(upload)['X-Omi-Upload-Measurement-Seal-Age-Ms'], '2500');
   });
 
   test('a first attempt with no gate reports none and one attempt', () {

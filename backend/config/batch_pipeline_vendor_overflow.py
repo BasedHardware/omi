@@ -1,7 +1,7 @@
 """GPU-capacity overflow to batch STT vendors (vendor_route_contracts.FLAGS).
 
 One rule for every recording (SCA-5986, David 11-30): inside the vendor-routing cohort, a GPU unit
-that has waited for the GPU longer than ``BATCH_VENDOR_OVERFLOW_ENTER_SECONDS`` moves to a vendor,
+outside idle allowance processing that has waited for the GPU longer than ``BATCH_VENDOR_OVERFLOW_ENTER_SECONDS`` moves to a vendor,
 oldest first, whatever its priority, but only into a free vendor in-flight slot
 (``utils.batch_pipeline.overflow_pump``). The legacy-sync capacity fallback keeps its own FRESH
 saturation test (``gpu_overflow``): an owner whose legacy sync is still on keeps a new fresh upload
@@ -21,6 +21,7 @@ SECONDS_MIN = 60.0
 SECONDS_MAX = 21600.0
 MIN_READY_UNITS_DEFAULT = 300
 MIN_READY_UNITS_MAX = 100000
+VENDOR_PRIORITIES = (Priority.FRESH, Priority.RECENT, Priority.DEEP)
 
 
 def overflow_enabled() -> bool:
@@ -37,7 +38,7 @@ def overflow_priorities() -> frozenset[int]:
     FRESH is always included. Read at admission so expanding beyond FRESH requires an explicit config.
     """
     default = frozenset({int(Priority.FRESH)})
-    names = {priority.name.lower(): int(priority) for priority in Priority}
+    names = {priority.name.lower(): int(priority) for priority in VENDOR_PRIORITIES}
     tokens = os.getenv('BATCH_VENDOR_OVERFLOW_PRIORITIES', '').strip().lower().split(',')
     tokens = [token.strip() for token in tokens]
     if any(token not in names for token in tokens):

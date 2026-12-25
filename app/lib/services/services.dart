@@ -13,6 +13,8 @@ import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/sockets.dart';
 import 'package:omi/services/wals.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/analytics/registry/typed_events.dart';
+import 'package:omi/services/audio_sources/microphone_access.dart';
 
 class ServiceManager {
   late IMicRecorderService _mic;
@@ -27,15 +29,21 @@ class ServiceManager {
     sm._device = DeviceService();
     // iOS 18+: saved devices move to Apple's accessory setup on the first launch after the update;
     // reconnect the saved one as soon as that finishes rather than waiting for the next trigger.
-    AccessorySetup.instance.listen();
-    AccessorySetup.instance.events.where((event) => event.name == 'migrationFinished').listen((event) {
-      if (event.ids('migrated').isNotEmpty) unawaited(sm._device.reconnectSavedDevice('accessory_migrated'));
+    AccessorySetup.instance.events.listen((event) {
+      if (event.name == 'migrationFinished' && event.ids('migrated').isNotEmpty) {
+        unawaited(sm._device.reconnectSavedDevice('accessory_migrated'));
+      }
+      final migration = event.migrationTelemetry;
+      if (migration != null) const TypedEvents().emit(migration);
     });
+    AccessorySetup.instance.listen();
     sm._socket = SocketServicePool();
     sm._wal = WalService(fleetConnection: sm._device.connectionFor);
 
     return sm;
   }
+
+  static bool get isInitialized => _instance != null;
 
   static ServiceManager instance() {
     if (_instance == null) {
@@ -93,7 +101,8 @@ Future<bool> onIosBackground(ServiceInstance service) async {
 Future onStart(ServiceInstance service) async {
   // Recorder
   MicRecorderService? recorder;
-  service.on('recorder.start').listen((event) async {
+  Future<void>? opening;
+  Future<void> openRecorder() async {
     recorder = MicRecorderService(isInBG: Platform.isAndroid ? true : false);
     try {
       await recorder?.start(
@@ -115,33 +124,37 @@ Future onStart(ServiceInstance service) async {
     } catch (e) {
       service.invoke("recorder.ui.stateUpdate", {"state": 'error', "error": e.toString()});
     }
+  }
+
+  service.on('recorder.start').listen((_) {
+    opening = openRecorder();
   });
 
-  service.on('recorder.stop').listen((event) async {
-    service.invoke("recorder.ui.stateUpdate", {"state": 'stopped'});
-    recorder?.stop();
-  });
+  Future<void> closeRecorder() async {
+    await opening;
+    final active = recorder;
+    if (active == null || active.status == RecorderServiceStatus.stop) return;
+    await active.stopAndClose();
+  }
 
-  service.on('stop').listen((event) async {
-    if (recorder?.status != RecorderServiceStatus.stop) {
-      recorder?.stop();
-    }
-    service.invoke("recorder.ui.stateUpdate", {"state": 'stopped'});
+  // watchdog
+  Timer? watchdog;
+
+  service.on('recorder.stop').listen((_) => closeRecorder());
+  service.on('stop').listen((_) async {
+    watchdog?.cancel();
+    await closeRecorder();
     service.stopSelf();
   });
 
-  // watchdog
   var pongAt = DateTime.now();
   service.on('pong').listen((event) async {
     pongAt = DateTime.now();
   });
-  Timer.periodic(const Duration(seconds: 5), (timer) async {
+  watchdog = Timer.periodic(const Duration(seconds: 5), (timer) async {
     if (pongAt.isBefore(DateTime.now().subtract(const Duration(seconds: 15)))) {
-      // retire
-      if (recorder?.status != RecorderServiceStatus.stop) {
-        recorder?.stop();
-      }
-      service.invoke("recorder.ui.stateUpdate", {"state": 'stopped'});
+      timer.cancel();
+      await closeRecorder();
       service.stopSelf();
       return;
     }
@@ -152,6 +165,9 @@ Future onStart(ServiceInstance service) async {
 class BackgroundService {
   late FlutterBackgroundService _service;
   BackgroundServiceStatus? _status;
+  StreamSubscription? _pingSubscription;
+  Future<void>? _stopping;
+  bool _stopPending = false;
 
   BackgroundServiceStatus? get status => _status;
 
@@ -174,6 +190,10 @@ class BackgroundService {
   }
 
   Future<void> ensureRunning() async {
+    // A stop sent for the last voice note ends with stopSelf(); starting before it lands would
+    // have that stopSelf() kill the new recording.
+    if (_stopPending) await (_stopping ?? _awaitStopped());
+    if (_stopPending) throw StateError('The previous microphone service is still stopping');
     await init();
     await start();
   }
@@ -186,16 +206,40 @@ class BackgroundService {
       _status = BackgroundServiceStatus.running;
     }
 
-    // heartbeat
-    _service.on('ui.ping').listen((event) {
+    // heartbeat: one listener per running service, not one more per start.
+    await _pingSubscription?.cancel();
+    _pingSubscription = _service.on('ui.ping').listen((event) {
       _service.invoke("pong");
     });
   }
 
+  /// Stops the microphone foreground service. Without this it stays up after the voice note,
+  /// kept alive by the UI answering its watchdog pings.
   void stop() {
     Logger.debug("invoke stop");
     if (_status == null) return;
+    _pingSubscription?.cancel();
+    _pingSubscription = null;
     _service.invoke("stop");
+    _status = BackgroundServiceStatus.initiated;
+    _stopPending = true;
+    _stopping ??= _awaitStopped();
+  }
+
+  Future<void> _awaitStopped() async {
+    try {
+      for (var i = 0; i < 30; i++) {
+        if (!await _service.isRunning()) {
+          _stopPending = false;
+          return;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+    } catch (e) {
+      Logger.debug('background service stop check failed: $e');
+    } finally {
+      _stopping = null;
+    }
   }
 
   void onStop(ServiceInstance instance) async {
@@ -230,7 +274,7 @@ class BackgroundService {
         if (onInitializing != null) {
           onInitializing();
         }
-      } else if (event['state'] == 'stopped') {
+      } else if (event['state'] == 'stopped' || event['state'] == 'error') {
         // Close streams
         recordAudioByteStream.cancel();
         recordStalledStream?.cancel();
@@ -248,7 +292,6 @@ class BackgroundService {
   }
 
   void stopRecorder() {
-    if (_status == null) return;
     _service.invoke("recorder.stop");
   }
 }
@@ -283,6 +326,8 @@ abstract class IMicRecorderService {
 
 class MicRecorderBackgroundService implements IMicRecorderService {
   late BackgroundService _runner;
+  Object? _lease;
+  bool _sentStart = false;
 
   MicRecorderBackgroundService({required BackgroundService runner}) {
     _runner = runner;
@@ -297,17 +342,38 @@ class MicRecorderBackgroundService implements IMicRecorderService {
     Function()? onStalled,
     Function(bool began)? onInterruption,
   }) async {
-    await _runner.ensureRunning();
+    final lease = MicrophoneAccess.acquire();
+    _lease = lease;
+    try {
+      await _runner.ensureRunning();
+      if (!identical(_lease, lease)) {
+        // Stopped while the service was starting, and no newer start owns it now.
+        if (_lease == null) _runner.stop();
+        return;
+      }
+      _sentStart = true;
 
-    _runner.startRecorder(
-      onByteReceived: onByteReceived,
-      onRecording: onRecording,
-      onStop: onStop,
-      onInitializing: onInitializing,
-      onStalled: onStalled,
-    );
-
-    return;
+      _runner.startRecorder(
+        onByteReceived: onByteReceived,
+        onRecording: onRecording,
+        onStop: () {
+          MicrophoneAccess.release(lease);
+          if (identical(_lease, lease)) {
+            _lease = null;
+            _sentStart = false;
+            // No newer recording started: let the microphone foreground service go.
+            _runner.stop();
+          }
+          onStop?.call();
+        },
+        onInitializing: onInitializing,
+        onStalled: onStalled,
+      );
+    } catch (_) {
+      MicrophoneAccess.release(lease);
+      if (identical(_lease, lease)) _lease = null;
+      rethrow;
+    }
   }
 
   @override
@@ -322,7 +388,13 @@ class MicRecorderBackgroundService implements IMicRecorderService {
 
   @override
   void stop() {
-    _runner.stopRecorder();
+    if (_lease == null) return;
+    if (_sentStart) {
+      _runner.stopRecorder();
+    } else {
+      MicrophoneAccess.release(_lease);
+      _lease = null;
+    }
   }
 
   @override
@@ -376,6 +448,7 @@ class MicRecorderService implements IMicRecorderService {
       throw Exception("Recorder is initialising");
     }
 
+    _closing = null;
     _status = RecorderServiceStatus.initialising;
 
     // callback
@@ -454,15 +527,23 @@ class MicRecorderService implements IMicRecorderService {
   }
 
   @override
-  void stop() {
+  void stop() => unawaited(stopAndClose());
+
+  Future<void>? _closing;
+  Future<void> stopAndClose() => _closing ??= _closeRecorder();
+
+  Future<void> _closeRecorder() async {
     _stallTimer?.cancel();
     _stallTimer = null;
     _lastByteAt = null;
     _stallReported = false;
 
-    _recorder.stopRecorder();
-    _recorder.closeRecorder();
-    _controller?.close();
+    try {
+      await _recorder.stopRecorder();
+    } finally {
+      await _recorder.closeRecorder();
+    }
+    await _controller?.close();
 
     // callback
     _status = RecorderServiceStatus.stop;

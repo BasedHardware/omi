@@ -7,9 +7,12 @@ const capture = vi.hoisted(() =>
   }),
 );
 
-const createCheckoutSession = vi.fn(async (_priceId: string) => ({
-  url: 'https://checkout.stripe.test/pay',
-}));
+const createCheckoutSession = vi.fn(
+  async (_priceId: string, _promotionCode?: string) => ({
+    url: 'https://checkout.stripe.test/pay',
+  }),
+);
+const upgradeSubscription = vi.fn();
 
 vi.mock('posthog-js', () => ({
   default: {
@@ -23,8 +26,8 @@ vi.mock('posthog-js', () => ({
 
 vi.mock('@/lib/api', () => ({
   getAvailablePlans: vi.fn(),
-  createCheckoutSession: (priceId: string) => createCheckoutSession(priceId),
-  upgradeSubscription: vi.fn(),
+  createCheckoutSession: (...args: [string, string?]) => createCheckoutSession(...args),
+  upgradeSubscription: (priceId: string) => upgradeSubscription(priceId),
   cancelSubscription: vi.fn(),
   getCustomerPortal: vi.fn(),
   getUserSubscription: vi.fn(),
@@ -36,6 +39,7 @@ import { PlansSheet } from '@/components/settings/PlansSheet';
 describe('PlansSheet checkout', () => {
   beforeEach(() => {
     createCheckoutSession.mockClear();
+    upgradeSubscription.mockClear();
     capture.mockClear();
     vi.stubGlobal(
       'open',
@@ -155,12 +159,18 @@ describe('PlansSheet checkout', () => {
     expect(screen.getByText('Unlimited Annual')).toBeTruthy();
     expect(screen.queryByText('Plus Monthly')).toBeNull();
 
+    fireEvent.change(screen.getByRole('textbox', { name: /Promotion code/ }), {
+      target: { value: '  ANNUAL-GIFT  ' },
+    });
     // Annual is selectable and becomes the checkout target.
     fireEvent.click(screen.getByRole('button', { name: /Unlimited Annual/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Continue to Payment' }));
 
     await waitFor(() => {
-      expect(createCheckoutSession).toHaveBeenCalledWith('price_omi_pro_year');
+      expect(createCheckoutSession).toHaveBeenCalledWith(
+        'price_omi_pro_year',
+        'ANNUAL-GIFT',
+      );
     });
     expect(window.open).toHaveBeenCalledWith(
       'https://checkout.stripe.test/pay',
@@ -203,11 +213,25 @@ describe('PlansSheet checkout', () => {
         },
       ],
     ]);
+    expect(capture.mock.calls.filter(([event]) => event === 'Checkout Opened')).toEqual(
+      [],
+    );
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
     fireEvent.focus(window);
     expect(onSubscriptionUpdate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Continue to Payment' }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(capture.mock.calls.filter(([event]) => event === 'Checkout Opened')).toEqual([
+      [
+        'Checkout Opened',
+        {
+          plan: 'unlimited_v2',
+          billing_interval: 'month',
+          source: 'web_plans',
+          provider: 'stripe',
+        },
+      ],
+    ]);
     expect(createCheckoutSession).toHaveBeenCalledTimes(2);
     expect(createCheckoutSession).toHaveBeenLastCalledWith('price_omi_pro_month');
     expect(screen.queryByText(CHECKOUT_POPUP_BLOCKED)).toBeNull();
@@ -234,4 +258,54 @@ describe('PlansSheet checkout', () => {
       ],
     ]);
   });
+
+  it.each([
+    ['backer grant (no stripe_subscription_id)', undefined],
+    ['one-time org grant (pi_ id)', 'pi_org_grant_123'],
+  ])(
+    'starts Stripe Checkout instead of upgrade-subscription for active granted Plus (%s)',
+    async (_label, stripeSubId) => {
+      render(
+        <PlansSheet
+          open
+          onOpenChange={vi.fn()}
+          onSubscriptionUpdate={vi.fn()}
+          subscription={{
+            plan: 'plus',
+            status: 'active',
+            is_unlimited: true,
+            stripe_subscription_id: stripeSubId,
+            current_price_id: undefined,
+            current_period_end: Math.floor(Date.UTC(2027, 3, 30, 19, 2, 54) / 1000),
+          }}
+          cachedPlans={[
+            {
+              id: 'price_omi_pro_month',
+              plan_id: 'unlimited_v2',
+              title: 'Omi Pro Monthly',
+              price_string: '$29.99/mo',
+              interval: 'month',
+            },
+          ]}
+        />,
+      );
+
+      expect(await screen.findByText(/Active until April 30, 2027/)).toBeTruthy();
+      expect(
+        screen.queryByRole('button', { name: 'Manage Billing & Invoices' }),
+      ).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Cancel Subscription' })).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: 'Continue to Payment' }));
+
+      await waitFor(() => {
+        expect(createCheckoutSession).toHaveBeenCalledWith('price_omi_pro_month');
+      });
+      expect(upgradeSubscription).not.toHaveBeenCalled();
+      expect(window.open).toHaveBeenCalledWith(
+        'https://checkout.stripe.test/pay',
+        '_blank',
+      );
+    },
+  );
 });

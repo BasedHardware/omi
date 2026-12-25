@@ -217,6 +217,24 @@ class DiffRowsTest(unittest.TestCase):
         self.assertEqual(diff.unarmed_or_unknown, ["gone-kill"])
         self.assertEqual(diff.malformed_kills, [])
 
+    def test_readout_row_that_can_serve_is_reported(self) -> None:
+        reg = registry(
+            [
+                flag(f"readout-{n}", role="readout", lifecycle="experiment", prereg="x.md")
+                for n in ("draft", "zero", "live", "missing")
+            ]
+        )
+        variants = {"multivariate": {"variants": [{"key": "control"}, {"key": "test"}]}}
+        rows = [
+            {"key": "readout-draft", "active": False, "filters": {"groups": [{"rollout_percentage": 100}]}},
+            {"key": "readout-zero", "active": True, "filters": {"groups": [{"rollout_percentage": 0}], **variants}},
+            {"key": "readout-live", "active": True, "filters": {"groups": [{"rollout_percentage": 100}], **variants}},
+        ]
+        diff = sync.diff_rows(reg, rows)
+        self.assertEqual(diff.readout_serving, ["readout-live"])
+        self.assertEqual(diff.expected_missing, ["readout-missing"])
+        self.assertIn("readout rows serving (must stay inactive or 0%; assignment lives elsewhere): readout-live", diff.report())
+
 
 class MissingKillsTest(unittest.TestCase):
     def test_only_expected_kill_rows_are_creatable(self) -> None:

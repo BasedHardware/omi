@@ -114,14 +114,15 @@ def test_existing_batch_receipt_counts_prior_custody(client, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'scenario, outcome, code',
+    'scenario, outcome, status, code',
     [
-        ('memo_hit', 'decode_memo_hit', 'sync_batch_unavailable'),
-        ('bad_frame', 'decode_failed', 'sync_batch_unavailable'),
-        ('pending', 'reached_offsets', 'capture_clock_anchor_pending'),
+        # A proven-undecodable upload is refused terminally (SCA-6694); the anchor wait stays retryable.
+        ('memo_hit', 'decode_memo_hit', 400, 'audio_decode_failed'),
+        ('bad_frame', 'decode_failed', 400, 'audio_decode_failed'),
+        ('pending', 'reached_offsets', 503, 'capture_clock_anchor_pending'),
     ],
 )
-def test_decode_outcome_at_offset_boundary(client, monkeypatch, tmp_path, scenario, outcome, code):
+def test_decode_outcome_at_offset_boundary(client, monkeypatch, tmp_path, scenario, outcome, status, code):
     _use_real_intake(monkeypatch)
     monkeypatch.setattr(intake, '_cached_decode_refusal', AsyncMock(return_value=(None, scenario == 'memo_hit')))
     resolve_offsets = Mock(side_effect=FutureCaptureRetry('capture_clock_anchor_pending'))
@@ -130,8 +131,8 @@ def test_decode_outcome_at_offset_boundary(client, monkeypatch, tmp_path, scenar
     body = b'\x00' * 32 if scenario == 'bad_frame' else path.read_bytes()
     before = _counts()
     response = client.post('/v2/sync-local-files', files=[('files', (path.name, body))])
-    assert response.status_code == 503, response.text
-    assert response.headers['Retry-After'] == '30'
+    assert response.status_code == status, response.text
+    assert response.headers.get('Retry-After') == ('30' if status == 503 else None)
     assert response.json()['code'] == code
     assert resolve_offsets.call_count == (scenario == 'pending')
     _assert_increment(before, outcome)

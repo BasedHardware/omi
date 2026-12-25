@@ -223,7 +223,7 @@ def test_checkpoint_finalizes_pinned_owner_after_rollover(route, monkeypatch, st
 
 @pytest.mark.asyncio
 async def test_pending_end_passes_tail_repair_receipt_without_waiting(route, monkeypatch):
-    from unittest.mock import AsyncMock, Mock
+    from unittest.mock import ANY, AsyncMock, Mock
     from uuid import uuid4
 
     mod = route.conversations
@@ -233,7 +233,12 @@ async def test_pending_end_passes_tail_repair_receipt_without_waiting(route, mon
     monkeypatch.setattr(mod, 'process_in_progress_conversation', finalize)
     out = response()
     assert (
-        await mod.end_conversation_with_checkpoint(None, 'u', '0', str(uuid4()), 'pending', 'estimate', out)
+        await mod.end_conversation_with_checkpoint(None, 'u', '0', str(uuid4()), 'pending', 'estimate', out, '7.5')
         == 'finished'
     )
-    finalize.assert_called_once_with(None, 'u', '0', out, mod.end_checkpoint.receipt('missing', None, None, 0))
+    # The last two arguments are when the request arrived and the tap header as sent (every account,
+    # measurement only).
+    finalize.assert_called_once_with(
+        None, 'u', '0', out, mod.end_checkpoint.receipt('missing', None, None, 0), ANY, '7.5'
+    )
+    assert isinstance(finalize.call_args.args[5], datetime)

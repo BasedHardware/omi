@@ -1,0 +1,1 @@
+{"change": "On-device live transcription now clears finished local audio backups so phone storage does not fill up, and pendant ring sync logs only warn when new packets are actually overwritten"}

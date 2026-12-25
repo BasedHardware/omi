@@ -11,7 +11,7 @@ import pytest
 from config.prerecorded_stt import PrerecordedSTTConfigurationError, TranscriptionOutcome
 from config.prerecorded_vendor import soniox_failover_enabled
 from utils import chat
-from utils.stt import pre_recorded as stt
+from utils.stt import pre_recorded as stt, soniox_batch
 from utils.stt.outcomes import TranscriptionFailure
 from utils.stt.soniox_batch import SonioxBatchError
 from utils.stt.vendor_guard import (
@@ -132,6 +132,30 @@ def test_soniox_429_returns_original_modulate_failure_without_loop(vendors):
     assert vendors.soniox.call_count == 1
     expect_fallback(vendors.fallback.call_args, reason='provider_budget_exhausted', outcome='exhausted')
     vendors.burn.assert_called_once_with('stt', 'error', 2.0, provider='soniox')
+
+
+def test_sync_admission_refusal_cleans_upload_without_burn(vendors, monkeypatch):
+    original = budget_failure()
+    vendors.modulate.side_effect = original
+    requests = []
+
+    def respond(request):
+        requests.append((request.method, request.url.path))
+        return httpx.Response(200, json={'id': '00000000-0000-4000-8000-000000000001'})
+
+    def client_factory(**kwargs):
+        return httpx.Client(transport=httpx.MockTransport(respond), **kwargs)
+
+    monkeypatch.setattr(soniox_batch, 'before_post', Mock(side_effect=soniox_batch.AdmissionRefused()))
+    vendors.soniox.side_effect = lambda *args, **kwargs: soniox_batch.transcribe(
+        *args, client_factory=client_factory, **kwargs
+    )
+    with pytest.raises(TranscriptionFailure) as raised:
+        stt.modulate_prerecorded_from_bytes_with_soniox(wav_bytes(), language='en')
+
+    assert raised.value is original
+    assert requests == [('POST', '/v1/files'), ('DELETE', '/v1/files/00000000-0000-4000-8000-000000000001')]
+    vendors.burn.assert_not_called()
 
 
 def test_local_soniox_refusal_returns_original_without_burn(vendors):
@@ -376,3 +400,26 @@ def test_url_dispatch_reports_served_provider_to_sync_without_changing_tuple_sha
         on_provider_served=served,
     ) == (WORDS, 'en')
     served.assert_called_once_with('soniox', 'stt-async-v6')
+
+
+@pytest.mark.parametrize('attempt', ['initial', 'retry'])
+@pytest.mark.parametrize('failure', [budget_failure(), ModulateQuotaError('open breaker', breaker_open=True)])
+def test_integration_attributes_modulate_to_soniox_usage_to_fallback(vendors, monkeypatch, failure, attempt):
+    from utils.stt import long_finish_metrics
+
+    monkeypatch.setenv('K_SERVICE', 'backend-integration')
+    vendors.modulate.side_effect = failure
+
+    def soniox(audio, duration, **kwargs):
+        long_finish_metrics.observe('soniox', duration, 'billable')
+        return WORDS, 'en'
+
+    vendors.soniox.side_effect = soniox
+    fallback = long_finish_metrics.AUDIO.labels('soniox', 'fallback', 'billable')
+    original = long_finish_metrics.AUDIO.labels('soniox', attempt, 'billable')
+    before_fallback, before_original = fallback._value.get(), original._value.get()
+    with long_finish_metrics.attempt_scope(attempt):
+        assert stt.modulate_prerecorded_from_bytes_with_soniox(wav_bytes(), language='en') == WORDS
+        long_finish_metrics.observe('soniox', 1, 'billable')
+    assert fallback._value.get() == before_fallback + 2
+    assert original._value.get() == before_original + 1

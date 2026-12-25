@@ -18,14 +18,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/http/api/conversations.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/activity/activity_page.dart';
-import 'package:omi/pages/activity/activity_seen.dart';
+import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/activity/past_processing_section.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/transcription_pending_conversations.dart';
@@ -239,12 +237,10 @@ void main() {
                   theme: _theme(),
                   localizationsDelegates: AppLocalizations.localizationsDelegates,
                   supportedLocales: AppLocalizations.supportedLocales,
-                  home: ActivityPage(
+                  home: ActivityLogPage(
                       pendingWork: store,
                       captureWedgeMonitor: monitor,
-                      seen: ActivitySeen(read: () => 0, write: (_) {}),
                       probeDreamReport: () async => false,
-                      loadRecaps: () async => (items: <DailySummary>[], ok: true),
                       loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])))))));
       await _capture(tester, boundary, '0${19 + index}-mobile-ios-notes-case-0${10 + index}');
       expect(find.text(title), findsOneWidget);
@@ -339,12 +335,10 @@ void main() {
               theme: _theme(),
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
-              home: ActivityPage(
+              home: ActivityLogPage(
                   pendingWork: store,
                   captureWedgeMonitor: monitor,
-                  seen: ActivitySeen(read: () => 0, write: (_) {}),
                   probeDreamReport: () async => false,
-                  loadRecaps: () async => (items: <DailySummary>[], ok: true),
                   loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: []))),
             )));
         final index = empty ? (after ? '008' : '007') : (after ? '006' : '005');
@@ -371,7 +365,7 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  evidenceTest('Activity observes pending arrivals and completion even when recaps fail', (tester) async {
+  evidenceTest('the Activity log observes pending arrivals and completion', (tester) async {
     var items = <PendingWorkItem>[];
     final store = PendingWorkStore(
       loadPending: () async => ApiSuccess(
@@ -389,12 +383,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: ActivityPage(
+      home: ActivityLogPage(
           pendingWork: store,
           captureWedgeMonitor: monitor,
-          seen: ActivitySeen(read: () => 0, write: (_) {}),
           probeDreamReport: () async => false,
-          loadRecaps: () async => (items: <DailySummary>[], ok: false),
           loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: []))),
     ));
     await tester.pumpAndSettle();
@@ -466,12 +458,10 @@ void main() {
       await tester.pumpWidget(MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
-          home: ActivityPage(
+          home: ActivityLogPage(
               pendingWork: store,
               captureWedgeMonitor: monitor,
-              seen: ActivitySeen(read: () => 0, write: (_) {}),
               probeDreamReport: () async => false,
-              loadRecaps: () async => (items: <DailySummary>[], ok: true),
               loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])))));
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pump();
@@ -622,7 +612,7 @@ void main() {
                   theme: _theme(),
                   localizationsDelegates: AppLocalizations.localizationsDelegates,
                   supportedLocales: AppLocalizations.supportedLocales,
-                  home: ActivityPage(
+                  home: ActivityLogPage(
                       pendingWork: store,
                       captureWedgeMonitor: monitor,
                       reprocessConversation: (id) async {
@@ -630,9 +620,7 @@ void main() {
                         calls++;
                         return ReprocessResult.fromConversation(await retry.future);
                       },
-                      seen: ActivitySeen(read: () => 0, write: (_) {}),
                       probeDreamReport: () async => false,
-                      loadRecaps: () async => (items: <DailySummary>[], ok: true),
                       loadChanges: ({cursor}) async => const ApiSuccess(ReviewChangesPage(changes: [])))))));
       await _capture(
           tester, boundary, '${after ? '014' : '013'}-mobile-ios-activity-failed-${after ? 'after' : 'before'}');
@@ -695,15 +683,72 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     debugDefaultTargetPlatformOverride = null;
   });
+  Future<void> expectTranscriptionNotice(WidgetTester tester, String wait) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = _phone;
+    addTearDown(tester.view.reset);
+    TranscriptionPendingConversations.reset();
+    addTearDown(TranscriptionPendingConversations.reset);
+    final failed = ServerConversation.fromJson({
+      ...heldListRowJson(),
+      'transcription_wait': wait,
+      'id': wait,
+      'created_at': clock.now().toUtc().toIso8601String(),
+      'started_at': clock.now().toUtc().toIso8601String(),
+    });
+    final store = _store(true, []);
+    await store.refresh();
+    final monitor = CaptureWedgeMonitor(
+        featureGate: () async => false,
+        track: (_, __) {},
+        bleRetry: (_) async {},
+        appBuild: () => 'fixture',
+        platform: () => 'ios');
+    addTearDown(store.dispose);
+    addTearDown(monitor.dispose);
+    var attempts = 0;
+    final boundary = GlobalKey();
+    await tester.pumpWidget(RepaintBoundary(
+        key: boundary,
+        child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: _theme(),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+                body: NeedsAttentionSection(
+                    store: store,
+                    captureMonitor: monitor,
+                    failedConversations: [failed],
+                    openConversation: (_, __) async {},
+                    reprocess: (id) async {
+                      attempts++;
+                      return const ReprocessFailed();
+                    })))));
+    await _capture(tester, boundary, '002-mobile-ios-activity-$wait-before-tap');
+    expect(find.text('Try Again'), findsNothing);
+    expect(find.textContaining('Not transcribed yet'), findsOneWidget);
+    expect(find.textContaining("Couldn't transcribe"), findsNothing);
+    expect(attempts, 0);
+    expect(TranscriptionPendingConversations.contains(wait), isFalse);
+    await tester.pumpWidget(const SizedBox());
+    debugDefaultTargetPlatformOverride = null;
+  }
+
+  for (final wait in ['overdue', 'failed']) {
+    evidenceTest('an Activity row the server marks $wait says not transcribed yet before any tap',
+        (tester) => expectTranscriptionNotice(tester, wait));
+  }
   evidenceTest('a failed Activity row waiting for transcription shows waiting with no retry', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = _phone;
     addTearDown(tester.view.reset);
     TranscriptionPendingConversations.reset();
     addTearDown(TranscriptionPendingConversations.reset);
-    // The real Home/list row for a held recording, (a) in ../helpers/transcription_hold_wire.dart.
+    // The Home/list row for a held recording, (a) in ../helpers/transcription_hold_wire.dart, from a
+    // server without `transcription_wait`: only the 409 says it is waiting.
     final failed = ServerConversation.fromJson({
-      ...heldListRowJson(),
+      ...withoutTranscriptionWait(heldListRowJson()),
       'id': 'pending',
       'created_at': clock.now().toUtc().toIso8601String(),
       'started_at': clock.now().toUtc().toIso8601String(),

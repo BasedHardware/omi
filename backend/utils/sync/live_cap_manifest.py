@@ -5,6 +5,7 @@ import time
 from typing import Any
 
 from google.api_core.exceptions import AlreadyExists
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
 from database._client import get_data_plane_firestore_client as get_firestore_client
 from database._client import is_retryable_firestore_transaction_error, run_transactional
@@ -27,7 +28,7 @@ def _publish(uid: str, path: str, source: Publication, metadata: dict, seconds: 
     ref = cap_hold.holds(uid).document(identity)
     total = cap_hold.summary_ref(uid)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def commit(tx: Any) -> None:
         nonlocal attempted
         # The publication lock covers one attempt. Retry backoff runs after this
@@ -57,6 +58,7 @@ def _publish(uid: str, path: str, source: Publication, metadata: dict, seconds: 
                 source.fields = dict(fields)
                 body = cap_hold.hold_manifest(fields, seconds, time.time(), int(metadata['timestamp']))
                 tx.create(ref, {**body, 'live_custody_version': 4, 'usage_applied': True})
+                stage_queue_rows(tx, 'cap_hold', 'parked')
                 tx.set(
                     total,
                     {'seconds': firestore.Increment(seconds), 'count': firestore.Increment(1)},
@@ -74,7 +76,7 @@ def _publish(uid: str, path: str, source: Publication, metadata: dict, seconds: 
         """
         fields = source.fields
 
-        @firestore.transactional
+        @track_queue_transaction(firestore.transactional)
         def commit_recovery(tx: Any) -> bool:
             with external_write_fence(uid, firestore_client=client, transaction=tx):
                 existing = ref.get(transaction=tx)
@@ -90,6 +92,7 @@ def _publish(uid: str, path: str, source: Publication, metadata: dict, seconds: 
                     return False
                 body = cap_hold.hold_manifest(fields, seconds, time.time(), int(metadata['timestamp']))
                 tx.create(ref, {**body, 'live_custody_version': 4, 'usage_applied': True})
+                stage_queue_rows(tx, 'cap_hold', 'parked')
                 tx.set(
                     total,
                     {'seconds': firestore.Increment(seconds), 'count': firestore.Increment(1)},

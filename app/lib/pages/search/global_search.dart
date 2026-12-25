@@ -16,6 +16,7 @@ import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/pages/action_items/widgets/action_item_form_sheet.dart';
+import 'package:omi/pages/action_items/widgets/task_row_parts.dart';
 import 'package:omi/pages/conversation_detail/conversation_detail_provider.dart';
 import 'package:omi/pages/conversation_detail/page.dart';
 import 'package:omi/widgets/conversation_bottom_bar.dart' show ConversationTab;
@@ -134,6 +135,8 @@ class SearchDropTransition extends StatelessWidget {
   }
 }
 
+typedef ConversationScopePage = ({List<ServerConversation> items, int? nextOffset, String? nextCursor});
+
 /// Where search reads from. The API source is production; tests and the visual audit pass fakes.
 abstract class GlobalSearchSource {
   const GlobalSearchSource();
@@ -141,7 +144,8 @@ abstract class GlobalSearchSource {
   Future<ApiResult<SearchOverview>> overview();
   Future<ConversationSearchResult> conversations(String query,
       {String? speakerId, DateTime? startDate, DateTime? endDate, bool includeNoise = false});
-  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false});
+  Future<ConversationScopePage> conversationsIn(
+      {String? folderId, bool starred = false, int offset = 0, String? cursor});
   Future<ApiResult<List<DailySummary>>> recaps(String query);
   Future<ApiResult<List<DailySummary>>> recapsInRange(String query, DateTime start, DateTime end) => recaps(query);
   Future<ApiResult<List<ActionItemWithMetadata>>> tasks(String query);
@@ -152,7 +156,17 @@ String _dayKey(DateTime day) =>
     '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
 
 class ApiGlobalSearchSource extends GlobalSearchSource {
-  const ApiGlobalSearchSource();
+  const ApiGlobalSearchSource({this.fetchScope = getConversationsResult});
+
+  final Future<({List<ServerConversation> items, bool ok, bool truncated})> Function({
+    int limit,
+    int offset,
+    String? cursor,
+    String? folderId,
+    bool? starred,
+    void Function(int)? onStorageCount,
+    void Function(ConversationPageHeaders)? onPageHeaders,
+  }) fetchScope;
 
   @override
   Future<ApiResult<SearchOverview>> overview() => getSearchOverview();
@@ -169,8 +183,26 @@ class ApiGlobalSearchSource extends GlobalSearchSource {
           endDate: endDate);
 
   @override
-  Future<List<ServerConversation>> conversationsIn({String? folderId, bool starred = false}) =>
-      getConversations(limit: 50, folderId: folderId, starred: starred ? true : null);
+  Future<ConversationScopePage> conversationsIn(
+      {String? folderId, bool starred = false, int offset = 0, String? cursor}) async {
+    const limit = 50;
+    var count = 0;
+    var page = const ConversationPageHeaders();
+    final result = await fetchScope(
+      cursor: cursor,
+      onPageHeaders: (headers) => page = headers,
+      limit: limit,
+      offset: offset,
+      folderId: folderId,
+      starred: starred ? true : null,
+      onStorageCount: (value) => count = value,
+    );
+    final more = page.more(storageCount: count, pageSize: limit, truncated: result.truncated);
+    if (!result.ok || (count == 0 && (result.truncated || (more && page.nextCursor == null)))) {
+      throw StateError('Conversation page unavailable');
+    }
+    return (items: result.items, nextOffset: more ? offset + count : null, nextCursor: page.nextCursor);
+  }
 
   @override
   Future<ApiResult<List<DailySummary>>> recaps(String query) => searchDailySummaries(query);
@@ -244,7 +276,7 @@ class _Scope {
 }
 
 const String _recentSearchesKey = 'globalSearchRecentQueries';
-const int _recentSearchesMax = 6;
+const int _recentSearchesMax = 3;
 
 class GlobalSearchPage extends StatefulWidget {
   const GlobalSearchPage({super.key, this.initialQuery, required this.source});
@@ -270,6 +302,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   _Scope? _scope;
   bool _loadingScope = false;
+  bool _scopeFailed = false;
+  int? _scopeOffset;
+  String? _scopeCursor;
   List<ServerConversation> _scopeConversations = const [];
 
   /// In the People scope the search field filters the shared people list instead of searching.
@@ -338,8 +373,10 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     _debounce?.cancel();
     final parsed = parseConversationDateQuery(value);
     final query = value.trim();
+    // Whitespace leaves the scope visible, so its pending request still owns the result.
+    if (query.isEmpty && _scope != null) return;
     _generation++;
-    if (query.isEmpty && _pickedStart == null) {
+    if (_hasTasks || (query.isEmpty && _pickedStart == null)) {
       setState(() {
         _dateQuery = parsed;
         _searching = false;
@@ -357,6 +394,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   }
 
   Future<void> _run() async {
+    if (_hasTasks) return;
     final generation = ++_generation;
     final parsed = parseConversationDateQuery(_query.text);
     _dateQuery = parsed;
@@ -456,7 +494,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       initialEndDate: _activeEnd,
       onSelected: (start, end) {
         if (!mounted) return;
-        if (start.year == end.year && start.month == end.month && start.day == end.day) {
+        if (!_hasTasks && start.year == end.year && start.month == end.month && start.day == end.day) {
           routeToPage(context, DayConversationsPage(date: start));
           return;
         }
@@ -478,6 +516,20 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       },
       onClear: _clearDateFilter,
     );
+  }
+
+  bool _hasTasks = false;
+  void _toggleHasTasks() {
+    _debounce?.cancel();
+    _generation++;
+    setState(() {
+      _hasTasks = !_hasTasks;
+      _noiseOnly = false;
+      _scope = null;
+      _searching = false;
+      _results = const _Results();
+    });
+    if (!_hasTasks) _onChanged(_query.text);
   }
 
   bool _noiseOnly = false;
@@ -528,30 +580,54 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   Future<void> _openScope(_Scope scope) async {
     OmiHaptics.selection();
     _focus.unfocus();
-    final generation = ++_generation;
+    _generation++;
     setState(() {
       _scope = scope;
-      _loadingScope = true;
+      _loadingScope = false;
+      _noiseOnly = false;
+      _scopeFailed = false;
+      _scopeOffset = 0;
+      _scopeCursor = null;
       _scopeConversations = const [];
     });
-    final source = widget.source;
     if (scope.people) {
       // The shared PeopleProvider owns the list; tapping a person pushes the same Person page.
       _query.clear();
       _peopleQuery = '';
       final people = context.read<PeopleProvider>();
       unawaited(people.people.isEmpty ? people.initialize() : people.refresh());
-      setState(() => _loadingScope = false);
       return;
     }
-    final conversations = await source
-        .conversationsIn(folderId: scope.folderId, starred: scope.starred)
-        .catchError((_) => <ServerConversation>[]);
-    if (!mounted || generation != _generation) return;
+    await _loadScopePage();
+  }
+
+  Future<void> _loadScopePage() async {
+    final generation = _generation;
+    final scope = _scope;
+    final offset = _scopeOffset;
+    if (scope == null || offset == null || _loadingScope) return;
     setState(() {
-      _scopeConversations = conversations;
-      _loadingScope = false;
+      _loadingScope = true;
+      _scopeFailed = false;
     });
+    try {
+      final page = await widget.source
+          .conversationsIn(folderId: scope.folderId, starred: scope.starred, offset: offset, cursor: _scopeCursor)
+          .timeout(const Duration(seconds: 15));
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _scopeConversations = [..._scopeConversations, ...page.items];
+        _scopeOffset = page.nextOffset;
+        _scopeCursor = page.nextCursor;
+        _loadingScope = false;
+      });
+    } catch (_) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _scopeFailed = true;
+        _loadingScope = false;
+      });
+    }
   }
 
   /// Long-press on a folder tile: rename, recolor or delete it (the folder chips did this before).
@@ -632,7 +708,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                 ],
               ),
             ),
-            if (_activeStart != null || _query.text.trim().isNotEmpty)
+            if (_hasTasks || _activeStart != null || _query.text.trim().isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(OmiSpacing.md, 0, OmiSpacing.md, OmiSpacing.xs),
                 child: Align(
@@ -641,12 +717,19 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                     spacing: OmiSpacing.xs,
                     runSpacing: OmiSpacing.xs,
                     children: [
-                      OmiFilterChip(
-                        key: const ValueKey('global_search_noise_filter'),
-                        label: l10n.searchNoiseFilter,
-                        selected: _noiseOnly,
-                        onSelected: _toggleNoiseOnly,
-                      ),
+                      if (_scope == null)
+                        OmiFilterChip(
+                            key: const ValueKey('global_search_has_tasks'),
+                            label: l10n.hasTasksFilter,
+                            selected: _hasTasks,
+                            onSelected: _toggleHasTasks),
+                      if (!_hasTasks && _scope == null)
+                        OmiFilterChip(
+                          key: const ValueKey('global_search_noise_filter'),
+                          label: l10n.searchNoiseFilter,
+                          selected: _noiseOnly,
+                          onSelected: _toggleNoiseOnly,
+                        ),
                       if (_activeStart != null)
                         OmiDateFilterChip(
                           key: const ValueKey('global_search_date_filter'),
@@ -667,6 +750,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   Widget _buildBody(BuildContext context) {
     final scope = _scope;
+    if (_hasTasks) {
+      return ConversationsWithTasksPage(filter: (query: _searchedQuery, start: _activeStart, end: _activeEnd));
+    }
     if (scope != null) return _buildScope(context, scope);
     if (_query.text.trim().isEmpty && _activeStart == null) return _buildBrowse(context);
     return _buildResults(context);
@@ -689,7 +775,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         key: const ValueKey('search_tile_has_tasks'),
         icon: FontAwesomeIcons.listCheck,
         label: l10n.hasTasksFilter,
-        onTap: () => routeToPage(context, const ConversationsWithTasksPage()),
+        onTap: _toggleHasTasks,
       ),
       _SearchTile(
         key: const ValueKey('search_tile_starred'),
@@ -751,21 +837,24 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     ];
     return ListView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding:
-          EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.md, MediaQuery.paddingOf(context).bottom + 24),
+      // The gutter belongs to the grid: the Recent label and rows below carry their own, so they
+      // sit on the same left edge as the typed results instead of being indented twice.
+      padding: EdgeInsets.only(top: OmiSpacing.xs, bottom: MediaQuery.paddingOf(context).bottom + 24),
       children: [
         GridView.count(
           crossAxisCount: 2,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
+          // Explicit, so the nested grid does not also add the bottom safe-area inset above Recent.
+          padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md),
           mainAxisSpacing: OmiSpacing.xs,
           crossAxisSpacing: OmiSpacing.xs,
-          childAspectRatio: 1.9,
+          mainAxisExtent: 56 + MediaQuery.textScalerOf(context).scale(8),
           children: tiles,
         ),
         if (_recent.isNotEmpty) ...[
           _SectionLabel(l10n.recent),
-          for (final query in _recent)
+          for (final query in _recent.take(_recentSearchesMax))
             _Row(
               leading: Icon(Icons.history_rounded, size: 18, color: OmiColors.textTertiary),
               title: query,
@@ -828,11 +917,8 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
           _SectionLabel(l10n.tasks),
           for (final task in r.tasks)
             _Row(
-              leading: Icon(
-                task.completed ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                size: 18,
-                color: OmiColors.textTertiary,
-              ),
+              // The same mark the Tasks page draws, so a task looks like one task in both searches.
+              leading: TaskCompletionMark(completed: task.completed, size: 18),
               title: task.description,
               onTap: () {
                 _remember(_query.text);
@@ -849,7 +935,10 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
               maxTitleLines: 2,
               onTap: () {
                 _remember(_searchedQuery);
-                context.read<MemoriesProvider>().setSearchQuery(_memoriesFilterFor(_searchedQuery, memory.content));
+                final memories = context.read<MemoriesProvider>();
+                memories.setCollectionView(MemoryCollectionView.all);
+                if (memories.filterThisDeviceOnly) memories.setFilterThisDeviceOnly(false);
+                memories.setSearchQuery(_memoriesFilterFor(_searchedQuery, memory.content));
                 routeToPage(context, const MemoriesPage());
               },
             ),
@@ -863,7 +952,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   Widget _buildScope(BuildContext context, _Scope scope) {
     final dates = OmiDateFormat.of(context);
     final Widget body;
-    if (_loadingScope) {
+    if (_scopeFailed && _scopeConversations.isEmpty) {
+      body = OmiErrorState(message: context.l10n.searchPartialFailure, onRetry: _loadScopePage);
+    } else if (_loadingScope && _scopeConversations.isEmpty) {
       body = const Center(child: OmiSpinner());
     } else if (scope.people) {
       // The shared list without management chrome: no Select, Add or Clean Up. Rows still swipe to
@@ -874,7 +965,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         onClearQuery: () => _useRecent(''),
       );
     } else {
-      body = _scopeConversations.isEmpty
+      body = _scopeConversations.isEmpty && _scopeOffset == null
           ? OmiEmptyState(icon: Icons.forum_outlined, title: context.l10n.noConversationsYet)
           : ListView(
               padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 24),
@@ -886,6 +977,12 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                     subtitle: dates.timestamp(conversation.startedAt ?? conversation.createdAt),
                     onTap: () => _openConversation(conversation),
                   ),
+                if (_scopeFailed)
+                  OmiLoadMoreFailed(onRetry: _loadScopePage)
+                else if (_loadingScope)
+                  const Center(child: OmiSpinner())
+                else if (_scopeOffset != null)
+                  OmiButton.secondary(label: context.l10n.chatBlockShowMore, onPressed: _loadScopePage),
               ],
             );
     }
@@ -959,28 +1056,18 @@ class _SearchTile extends StatelessWidget {
         onTap: onTap,
         onLongPress: onLongPress,
         child: Container(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
           decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  FaIcon(icon, size: 17, color: iconColor ?? OmiColors.textPrimary),
-                  const Spacer(),
-                  if (count != null) Text('$count', style: OmiType.title3),
-                ],
-              ),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-              ),
-            ],
-          ),
+          child: Row(children: [
+            // One slot as wide as the widest glyph, so every label starts on the same line.
+            SizedBox(
+              width: 20,
+              child: Center(child: FaIcon(icon, size: 16, color: iconColor ?? OmiColors.textPrimary)),
+            ),
+            const SizedBox(width: OmiSpacing.xs),
+            Expanded(child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis, style: OmiType.footnote)),
+            if (count != null) Text('$count', style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+          ]),
         ),
       ),
     );

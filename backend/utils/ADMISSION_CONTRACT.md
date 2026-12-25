@@ -1,0 +1,77 @@
+# Managed transcription admission
+
+Only `utils/subscription.py` translates stored facts into a call to
+`cloud_admission.admit_cloud`. The gate receives the clock as Unix seconds.
+It cannot query storage, Stripe, flags, usage buckets or a calendar.
+
+## Default policy and shadow coverage
+
+`CLOUD_ADMISSION_GATE_ENABLED` defaults to false in code and deployment.
+Only an explicit `true` enforces the policy below. When off, Basic retains
+monthly credits, including usage validation and support grants after the
+plan runs out. Sync keeps its read lever, conditional recheck and lock
+decision. Batch may park an exhausted upload and Listen uses monthly credits.
+
+`omi_cloud_admission_shadow_total{reason}` counts allowance resolutions,
+including repeated checks. It does not count unique uploads or accounts.
+`plan_allowance_exhausted` and `subscription_inactive` predict definitive
+refusals. Keep `admitted`, `usage_invalid`, `allowance_unavailable` and
+`unknown` separate. The shadow uses only existing reads. A cached or supplied
+Basic subscription without grant evidence, or a grant requiring earlier
+months, contributes to `unknown`. Review that share before extrapolating.
+Reviewers and the release probe bypass the gate.
+
+`omi_sync_phone_first_uploads_total{plan,header}` counts sync uploads that reach
+the allowance decision, with the gate on or off, from the allowance already
+resolved. `plan="basic"` present / (present + absent) is the share of Free uploads
+a percentage rollout can refuse. It counts uploads, not accounts, and retries count again.
+
+## Funding when enabled
+
+- A valid paid subscription funds transcription within its plan limits.
+  Stripe's seven-day trial is currently stored as active paid access.
+  A stored trialing status selects TRIAL.
+- A verified first trial charge decline can fund exactly one 48-hour window.
+  The webhook transaction creates `users/{uid}.cloud_admission_grace` once.
+  The Stripe event timestamp starts the window. Expiry is exclusive.
+  A consumed, expired or missing grant cannot fund a request. Redelivery,
+  renewal failure, another invoice and calendar changes never extend it.
+- A Free account's first pendant pairing funds one seven-day window (R-20261223-01).
+  It starts at the stored `users/{uid}.first_device_paired_at`, which the pairing
+  transaction writes once and later pairings never move. Expiry is exclusive.
+  A missing or malformed value funds nothing. There is no new field, write or
+  migration. The window answers before the 48-hour grace and support credit. Credit is derived from the
+  month's usage total, so seconds transcribed in the window still count against a
+  grant the account already holds once the window ends.
+  The window also covers percentage users outside the upload gate: they keep
+  monthly credits, and only when those run out does the resolver read the pairing
+  time and answer `first_pairing_window`. That is one projected read per resolve
+  for an enrolled, exhausted Free account, with or without support credit, and none
+  for anyone else.
+  `transcription_allowance.pairing_cloud_window_ends_at` (Unix seconds) tells the
+  app when it ends or ended. It is omitted for paid and BYOK accounts, accounts with
+  no recorded pairing, and accounts the policy does not cover, so no client
+  announces an ending that will not happen.
+- BYOK requires enrollment and the request's provider key. It cannot fund an
+  Omi-paid dispatch. Support grants fund only their unspent seconds.
+- Explicit user click is reserved and has no producer.
+- Marketplace reviewers and the release probe are adapter exemptions.
+- Basic's displayed limit grants no seconds. Ordinary free admission never
+  reads usage. Only finite paid plans and actual support grants need metering.
+
+## Allowed resolver callers
+
+The adapter's wrappers, `routers/{users,sync,stt,budget_choice}.py`,
+`utils/{funded_processing,stt_cap_dispatch,locked_content_recovery}.py` and
+`utils/conversations/paid_lock_recovery.py` may use the resolver.
+The architecture test guards both boundaries.
+
+## Refusal and custody when enabled
+
+An unavailable lookup or invalid meter stops dispatch for now. Signal retry,
+never persist a lock, denial or hold, and never acknowledge local custody.
+A definitive free refusal keeps the released wire reason
+`plan_allowance_exhausted`. Sync refuses before staging. Only a phone-first
+client can receive the terminal local answer. Existing held audio
+retains its own recovery policy. A refusal returns before the engine pin is read,
+so a gated upload never reaches Python or Go Batch admission.

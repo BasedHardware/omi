@@ -117,6 +117,10 @@ def _install_route_stubs(monkeypatch):
     client_mod.document_id_from_seed = MagicMock(return_value='test-document-id')
     monkeypatch.setitem(sys.modules, 'database._client', client_mod)
 
+    atom_keyword_index_mod = types.ModuleType('utils.memory.atom_keyword_index')
+    atom_keyword_index_mod.keyword_search_memory_ids = MagicMock(return_value=[])
+    monkeypatch.setitem(sys.modules, 'utils.memory.atom_keyword_index', atom_keyword_index_mod)
+
     executors_mod = types.ModuleType('utils.executors')
     executors_mod.db_executor = object()
     executors_mod.postprocess_executor = object()
@@ -135,6 +139,7 @@ def _install_route_stubs(monkeypatch):
     google_api_exceptions_mod = types.ModuleType('google.api_core.exceptions')
     google_api_exceptions_mod.AlreadyExists = type('AlreadyExists', (Exception,), {})
     google_api_exceptions_mod.Conflict = type('Conflict', (Exception,), {})
+    google_api_exceptions_mod.DeadlineExceeded = type('DeadlineExceeded', (Exception,), {})
     google_api_exceptions_mod.NotFound = type('NotFound', (Exception,), {})
     google_auth_mod = types.ModuleType('google.auth')
     google_auth_mod.__path__ = []

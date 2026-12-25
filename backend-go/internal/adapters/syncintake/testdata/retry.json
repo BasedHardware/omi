@@ -1,0 +1,368 @@
+{
+  "cases": [
+    {
+      "name": "ordinary",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1799999940.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 204,
+      "body": null,
+      "wait": "",
+      "grant": ""
+    },
+    {
+      "name": "conversation",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Retry": "1800000120.4971d16e68ab3553d9a8e4b04700b517f65f86c6ff78e11f94b5f15a2e0b6c69"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1799999940.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 503,
+      "body": {
+        "code": "record_capture_pending",
+        "detail": "Retain local audio until the registered record is complete",
+        "retry_after_seconds": 30
+      },
+      "wait": "",
+      "grant": ""
+    },
+    {
+      "name": "escaped name",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Retry": "1800000120.849ef7b7ff40297c284299ed3fae350ff2bcef7e853f933b8758a2f68fc0c821"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "capture_\u00e9&\ud83c\udf0d_1799999940.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 503,
+      "body": {
+        "code": "record_capture_pending",
+        "detail": "Retain local audio until the registered record is complete",
+        "retry_after_seconds": 30
+      },
+      "wait": "",
+      "grant": ""
+    },
+    {
+      "name": "wrong conversation",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Retry": "1800000120.4971d16e68ab3553d9a8e4b04700b517f65f86c6ff78e11f94b5f15a2e0b6c69"
+      },
+      "payload": {
+        "conversation_id": "changed",
+        "files": [
+          {
+            "name": "audio_fixture_1799999940.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 204,
+      "body": null,
+      "wait": "",
+      "grant": ""
+    },
+    {
+      "name": "empty overrides retry",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Retry": "1800000120.4971d16e68ab3553d9a8e4b04700b517f65f86c6ff78e11f94b5f15a2e0b6c69",
+        "X-Omi-Wal-Coverage": ""
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1799999940.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 204,
+      "body": null,
+      "wait": "",
+      "grant": ""
+    },
+    {
+      "name": "coverage",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Coverage": "1800000048.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.1024.e72ccc055560d9e0242a2645880e445b98f56392dd4b75c7da62553ec4871a7d"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1799999940.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 503,
+      "body": {
+        "code": "record_capture_pending",
+        "retry_after_seconds": 47
+      },
+      "wait": "wait",
+      "grant": ""
+    },
+    {
+      "name": "capped",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Coverage": "1800004500.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.1024.0beee039b03803a254c3860340a69ecc7ae088a9864a001ac0f7737714c5d61b"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1799999940.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 503,
+      "body": {
+        "code": "record_capture_pending",
+        "retry_after_seconds": 1800
+      },
+      "wait": "wait",
+      "grant": ""
+    },
+    {
+      "name": "too little time",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Coverage": "1800000001.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.1024.8df1d4458b0ea08c5a4b7f72c70cb9a2e5f063196fe34f33d7edf7962e9b4ca6"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1799999940.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 204,
+      "body": null,
+      "wait": "",
+      "grant": ""
+    },
+    {
+      "name": "expired",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Coverage": "1799999999.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.1024.d3a3ea36373ead647875fdec50694f699c6e06d0e2f6a5aa8b66ee6bf025f18e"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1799999940.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 204,
+      "body": null,
+      "wait": "",
+      "grant": ""
+    },
+    {
+      "name": "memo miss",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Retry": "1800000120.4971d16e68ab3553d9a8e4b04700b517f65f86c6ff78e11f94b5f15a2e0b6c69",
+        "X-Omi-Wal-Coverage": "1800000048.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.1024.19772ca60e9c7d70be8bb89583597294339961569422690058a083d567434eb7"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1799999940.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 204,
+      "body": null,
+      "wait": "",
+      "grant": ""
+    },
+    {
+      "name": "wrong device",
+      "headers": {
+        "X-App-Platform": "ios",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Coverage": "1800000048.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.1024.e72ccc055560d9e0242a2645880e445b98f56392dd4b75c7da62553ec4871a7d"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1799999940.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 204,
+      "body": null,
+      "wait": "",
+      "grant": ""
+    },
+    {
+      "name": "wrong content",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Coverage": "1800000048.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.1024.e72ccc055560d9e0242a2645880e445b98f56392dd4b75c7da62553ec4871a7d"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1799999940.bin",
+            "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+          }
+        ]
+      },
+      "status": 204,
+      "body": null,
+      "wait": "",
+      "grant": ""
+    },
+    {
+      "name": "old conversation",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Retry": "1800000120.e140d64cbb42d6c513079eab0d16abba1b7649df5cf097f8ee0eea310560b665"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1790000000.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 204,
+      "body": null,
+      "wait": "",
+      "grant": ""
+    },
+    {
+      "name": "old coverage",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Coverage": "1800000048.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.1024.e3612a1a467fb7b6d80bc741d9b38070ee6409e41d1305db22bef5d8a8233717"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1790000000.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 204,
+      "body": null,
+      "wait": "",
+      "grant": ""
+    },
+    {
+      "name": "prepare",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01",
+        "X-Omi-Wal-Coverage-Recovery": "prepare",
+        "X-Omi-Wal-Coverage": "1800000048.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.1024.e72ccc055560d9e0242a2645880e445b98f56392dd4b75c7da62553ec4871a7d"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": [
+          {
+            "name": "audio_fixture_1799999940.bin",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ]
+      },
+      "status": 204,
+      "body": null,
+      "wait": "",
+      "grant": "1800000120.38e69807337849e36d2e17b0253a5841ee30f875200cf03ee6ce48df85c5fe16"
+    },
+    {
+      "name": "invalid",
+      "headers": {
+        "X-App-Platform": "Android",
+        "X-Device-Id-Hash": "ABCDEF01"
+      },
+      "payload": {
+        "conversation_id": "target",
+        "files": []
+      },
+      "status": 422,
+      "body": {
+        "detail": [
+          {
+            "type": "too_short",
+            "loc": [
+              "body",
+              "files"
+            ],
+            "msg": "List should have at least 1 item after validation, not 0",
+            "input": [],
+            "ctx": {
+              "field_type": "List",
+              "min_length": 1,
+              "actual_length": 0
+            }
+          }
+        ]
+      },
+      "wait": "",
+      "grant": ""
+    }
+  ],
+  "recovery_key": "sync:record_recovery_wait:v1:75214364fa98561cceb9a1fdf3055c4526c21c9b5c3944680eaba657b61ff20d"
+}

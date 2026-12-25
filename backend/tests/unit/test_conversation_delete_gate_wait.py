@@ -12,20 +12,26 @@ import asyncio
 import threading
 import time
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import InvalidArgument
+from google.auth.transport import requests as google_requests
 from google.cloud.firestore import DELETE_FIELD
+from google.oauth2 import id_token
+from requests.exceptions import ReadTimeout
 
 from database import conversation_batch_purge_jobs as purge_jobs
-from database import _client, conversation_tombstones, legal_holds
+from database import _client, conversation_tombstones, go_conversation_purge, legal_holds
 from routers import conversations
 from utils.conversations import deletion_batch_purge
 from routers import users as users_router
 from utils import cloud_tasks
+from utils.other.account_gate_app import register_account_gate_handlers
 
 UID = 'uid1'
 
@@ -34,6 +40,8 @@ UID = 'uid1'
 
 
 class _Snapshot:
+    update_time = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
     def __init__(self, payload, reference=None):
         self._payload = payload
         self.exists = payload is not None
@@ -182,7 +190,17 @@ def gate_client(monkeypatch):
     client = _Client()
     lock = threading.Lock()
 
-    def acquire(uid, *, kind, token, firestore_client=None, now=None, expires_at=None, max_attempts=None):
+    def acquire(
+        uid,
+        *,
+        kind,
+        token,
+        firestore_client=None,
+        now=None,
+        expires_at=None,
+        max_attempts=None,
+        recoverable_audio=False,
+    ):
         with lock:
             legal_holds._acquire_destructive_operation_transaction.to_wrap(
                 client.transaction(),
@@ -192,6 +210,7 @@ def gate_client(monkeypatch):
                 token,
                 now or legal_holds.datetime.now(legal_holds.timezone.utc),
                 expires_at,
+                recoverable_audio,
             )
 
     def finish(uid, *, kind, token, outcome, firestore_client=None, now=None):
@@ -225,6 +244,7 @@ def gate_client(monkeypatch):
                 client.transaction(), client, uid, kind, token, legal_holds.datetime.now(legal_holds.timezone.utc)
             )
 
+    monkeypatch.setattr(legal_holds, '_handoff_audio_gate', legal_holds._handoff_audio_gate.to_wrap)
     monkeypatch.setattr(legal_holds, 'acquire_destructive_operation', acquire)
     monkeypatch.setattr(legal_holds, 'finish_destructive_operation', finish)
     monkeypatch.setattr(legal_holds, 'mark_remote_erasure', mark_remote)
@@ -376,9 +396,69 @@ def _route_app(monkeypatch, body):
     monkeypatch.setattr(conversations, '_legal_hold_defers_delete', lambda uid: False)
     monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: False)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: UID
     return app
+
+
+def test_expired_gate_transaction_returns_retryable_account_gate_response(monkeypatch, gate_client):
+    class ExpiredGate:
+        def __enter__(self):
+            raise InvalidArgument('The referenced transaction has expired or is no longer valid')
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+    monkeypatch.setattr(conversations, 'destructive_operation_gate', lambda *args, **kwargs: ExpiredGate())
+    body = MagicMock()
+    app = _route_app(monkeypatch, body)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.delete('/v1/conversations/c1?cascade=true')
+
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'account_gate_busy'}
+    assert response.headers['Retry-After'] == '2'
+    body.assert_not_called()
+
+
+def test_tombstone_commit_exhaustion_returns_retryable_account_gate_response(monkeypatch, gate_client):
+    monkeypatch.setattr(conversations, 'destructive_operation_gate', lambda *args, **kwargs: nullcontext())
+    body = MagicMock(side_effect=ValueError('Failed to commit transaction in 5 attempts.'))
+    app = _route_app(monkeypatch, body)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.delete('/v1/conversations/c1?cascade=true')
+
+    assert response.status_code == 409
+    assert response.json() == {'detail': 'account_gate_busy'}
+    assert response.headers['Retry-After'] == '2'
+    body.assert_called_once()
+
+
+def test_unrelated_value_error_keeps_its_server_error_classification(monkeypatch, gate_client):
+    monkeypatch.setattr(conversations, 'destructive_operation_gate', lambda *args, **kwargs: nullcontext())
+    body = MagicMock(side_effect=ValueError('invalid delete state'))
+    app = _route_app(monkeypatch, body)
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.delete('/v1/conversations/c1?cascade=true')
+
+    assert response.status_code == 500
+    body.assert_called_once()
+
+
+def test_delete_still_returns_204_after_successful_transaction(monkeypatch, gate_client):
+    monkeypatch.setattr(conversations, 'destructive_operation_gate', lambda *args, **kwargs: nullcontext())
+    body = MagicMock()
+    app = _route_app(monkeypatch, body)
+
+    with TestClient(app) as client:
+        response = client.delete('/v1/conversations/c1?cascade=true')
+
+    assert response.status_code == 204
+    body.assert_called_once()
 
 
 def test_concurrent_same_account_cascade_deletes_all_return_204_serialized(monkeypatch, gate_client):
@@ -542,6 +622,7 @@ def _real_route_app(monkeypatch):
     monkeypatch.setattr(conversations.action_items_db, 'delete_action_items_for_conversation', MagicMock())
     monkeypatch.setattr(deletion_batch_purge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
     app = FastAPI()
+    register_account_gate_handlers(app)
     app.include_router(conversations.router)
     app.dependency_overrides[conversations.auth.get_current_user_uid] = lambda: UID
     return app
@@ -606,7 +687,9 @@ def dispatch(monkeypatch):
     monkeypatch.setattr(
         purge_jobs,
         'due_jobs',
-        lambda **kwargs: _due(kwargs.get('now'), kwargs.get('collection', purge_jobs.COLLECTION), kwargs.get('limit')),
+        lambda *, now=None, collection=purge_jobs.COLLECTION, limit=None, post_window=False: _due(
+            now, collection, limit, 'post_window_due_at' if post_window else 'due_at'
+        ),
     )
     return sent
 
@@ -614,16 +697,16 @@ def dispatch(monkeypatch):
 _PLANE: list = []
 
 
-def _due(now=None, collection=purge_jobs.COLLECTION, limit=None):
+def _due(now=None, collection=purge_jobs.COLLECTION, limit=None, field='due_at'):
     client = _PLANE[0]
     now = now or purge_jobs._now()
     prefix = f'{collection}/'
     rows = [
-        (row['due_at'], path)
+        (row[field], path)
         for path, row in client.docs.items()
-        if path.startswith(prefix) and path.count('/') == 1 and row.get('due_at') is not None and row['due_at'] <= now
+        if path.startswith(prefix) and path.count('/') == 1 and row.get(field) is not None and row[field] <= now
     ]
-    # Oldest first, like the single-field ``due_at`` query.
+    # Oldest first, like the single-field due query.
     return [_Ref(client, path).get() for _due_at, path in sorted(rows)][:limit]
 
 
@@ -662,6 +745,65 @@ def test_reconciler_dispatches_new_generations_and_only_completion_clears(monkey
     assert isinstance(purge.call_args.args[2], purge_jobs.RunProgress)
     assert _obligation(tombstone_db, 'c1') is None
     assert purge_jobs.run_job(armed, 1) == 'missing'  # duplicate delivery after completion
+
+
+@pytest.mark.parametrize('first_delay', [3.5, 6])
+def test_task_waits_for_go_delete_ack_or_keeps_both_obligations(monkeypatch, tombstone_db, dispatch, first_delay):
+    tombstone_db.docs[f'users/{UID}/conversations/c1'][go_conversation_purge.GO_SESSION_BINDING] = 'session'
+    with conversation_tombstones.defer_batch_purges(UID):
+        conversation_tombstones.record_deletion(UID, 'c1')
+    [notice] = [path for path, row in tombstone_db.docs.items() if 'go_notice_due_at' in row]
+    _purge(monkeypatch)
+    scans = users_router.batch_pipeline_conversation_purge_scans
+    monkeypatch.setattr(scans, 'get_firestore_client', lambda: tombstone_db)
+    monkeypatch.setattr(scans, 'enabled', lambda: False)
+    monkeypatch.setenv('GO_BATCH_WORKERD_URL', 'https://fixture.invalid')
+    monkeypatch.setenv('GO_BATCH_WORKERD_AUDIENCE', 'fixture')
+    monkeypatch.setenv('GO_BATCH_SESSION_UID_ALLOWLIST', UID)
+    monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'true')
+    monkeypatch.setattr(id_token, 'fetch_id_token', lambda *_: 'fixture')
+    request = MagicMock()
+    monkeypatch.setattr(google_requests, 'Request', lambda: request)
+    post = request.session.__enter__.return_value.post
+
+    def workerd(url, *, timeout, **kwargs):
+        # Model response latency against the actual requests read timeout without sleeping.
+        if (first_delay if post.call_count == 1 else 3.5) > timeout[1]:
+            raise ReadTimeout()
+        response = MagicMock()
+        response.__enter__.return_value.status_code = 204
+        return response
+
+    post.side_effect = workerd
+    app = FastAPI()
+    app.include_router(users_router.router)
+    app.dependency_overrides[users_router.verify_conversation_batch_purge_cloud_tasks_oidc] = lambda: 0
+    with TestClient(app) as client:
+
+        def deliver():
+            deletion_batch_purge.reconcile_conversation_batch_purges()
+            job, generation = dispatch[-1]
+            return client.post(
+                '/v1/conversations/deletion-batch-purges/run', json={'job_id': job, 'generation': generation}
+            )
+
+        response = deliver()
+        if first_delay == 6:
+            assert response.status_code == 500 and response.json()['status'] == 'retry'
+            owed = _obligation(tombstone_db, 'c1')
+            assert owed['last_outcome'] == 'failed' and owed['lease_until'] is None and owed['due_at']
+            assert tombstone_db.docs[notice]['go_notice_due_at']
+            _advance(tombstone_db, dispatch[-1][0], purge_jobs.REDRIVE_SECONDS + 1)
+            response = deliver()
+            assert dispatch[-1][1] == 2
+        assert response.status_code == 200 and response.json()['outcome'] == 'purged'
+    assert _obligation(tombstone_db, 'c1') is None
+    assert tombstone_db.docs[notice]['go_notice_due_at']  # only the independent reconciler can clear it
+    assert post.call_count == len(dispatch)
+    for call in post.call_args_list:
+        assert call.args == ('https://fixture.invalid/internal/batch/privacy/conversation-delete',)
+        assert call.kwargs['json'] == {'version': 1, 'uid': UID, 'conversation_id': 'c1'}
+        assert call.kwargs['timeout'] == (1, 5)
 
 
 def test_lost_or_exhausted_task_is_redriven_under_a_fresh_name(monkeypatch, tombstone_db, armed, dispatch):
@@ -824,9 +966,11 @@ def test_wiped_account_completes_without_a_tombstone(monkeypatch, tombstone_db, 
     assert _obligation(tombstone_db, 'c1') is None
 
 
-def test_transaction_bodies_read_before_they_write():
+def test_transaction_bodies_read_before_they_write(monkeypatch):
     """Real ``@transactional`` bodies over the strict fixture (reads after a write fail)."""
-    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
+
+    monkeypatch.setattr(StrictFirestoreSnapshot, 'update_time', _Snapshot.update_time, raising=False)
 
     job = purge_jobs.job_id(UID, 'c1')
     store = StrictFirestore({(purge_jobs.COLLECTION, job): purge_jobs.arm_fields(UID, 'c1')})
@@ -995,12 +1139,12 @@ def test_missing_erasure_queue_keeps_units_on_the_shared_queue(monkeypatch, purg
     fallback = MagicMock()
     monkeypatch.setattr(deletion_batch_purge, 'enqueue_conversation_batch_purge', enqueue)
     monkeypatch.setattr(deletion_batch_purge, 'record_fallback', fallback)
-    deletion_batch_purge._enqueue('j1', 1, True)
+    deletion_batch_purge._enqueue('j1', 1, {'erasure': True})
     assert sent == [('j1', 1, True, 'account-deletion')]
     assert fallback.call_args.kwargs['to_mode'] == 'account_deletion_queue'
     monkeypatch.delenv('CONVERSATION_ERASURE_TASKS_QUEUE')
     with pytest.raises(NotFound):
-        deletion_batch_purge._enqueue('j1', 1, True)  # no second queue to fall back to
+        deletion_batch_purge._enqueue('j1', 1, {'erasure': True})  # no second queue to fall back to
 
 
 def test_enqueue_sends_an_opaque_generation_task_with_its_own_audience(monkeypatch, purge_env):

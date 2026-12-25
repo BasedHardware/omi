@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // State is where a job is in its life. The set is closed and matches the CHECK constraint
@@ -93,7 +95,7 @@ var (
 	ErrLease = errors.New("queue: lease lost")
 	// ErrState means the job is not in a state that allows the operation.
 	ErrState = errors.New("queue: job state conflict")
-	// ErrDeferred means the claim was put off by a busy lock.
+	// ErrDeferred means the claim or TrySubject was put off by a busy lock.
 	ErrDeferred = errors.New("queue: claim deferred")
 	// ErrCapacity means too many resumes are already scheduled on this replica.
 	ErrCapacity = errors.New("queue: live resume capacity exhausted")
@@ -233,6 +235,11 @@ type Config struct {
 	ReconcileMax int
 	// Workers is the number of jobs one replica runs at once.
 	Workers int
+	// ExtraConns reserves main pool capacity for long-lived Tenant callbacks.
+	ExtraConns int
+	// BeforeConnect, when set, edits each new connection's config before it dials, in both
+	// pools (pgxpool.Config.BeforeConnect). IAM database login sets the password here.
+	BeforeConnect func(context.Context, *pgx.ConnConfig) error
 }
 
 // Validate reports the first setting that would make the queue misbehave.
@@ -250,6 +257,7 @@ func (c Config) Validate() error {
 		{c.DeterministicMax >= 1, "DeterministicMax must be at least 1"},
 		{c.ReconcileMax >= 1, "ReconcileMax must be at least 1"},
 		{c.Workers >= 1, "Workers must be at least 1"},
+		{c.ExtraConns >= 0, "ExtraConns must not be negative"},
 	}
 	for _, check := range checks {
 		if !check.ok {

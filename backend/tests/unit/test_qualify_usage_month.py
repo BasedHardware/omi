@@ -2,23 +2,13 @@
 
 from copy import deepcopy
 from datetime import datetime, timezone
-import hashlib
-import json
-import runpy
-from pathlib import Path
-import shutil
-import subprocess
 import xml.etree.ElementTree as ET
 
 import pytest
-import yaml
 
 from config.firestore_read_levers import lever_percent
 from scripts import qualify_usage_month as check
 
-ROOT = Path(__file__).resolve().parents[3]
-CONFIG = ROOT / 'backend/deploy/runtime_env'
-PATCH = CONFIG / 'pending/usage-month-enable-5.patch'
 NOW = datetime(2026, 11, 7, 6, tzinfo=timezone.utc)
 WINDOW = {
     'started_at': '2026-11-07T03:00:00+00:00',
@@ -195,77 +185,13 @@ def test_equivalence_must_reuse_existing_successful_checks(evidence, tmp_path, c
     assert not report(evidence, tmp_path)['services']['backend']['usage_month_cache']['qualified']
 
 
-def read_yaml(path):
-    return yaml.load(path.read_text(), Loader=getattr(yaml, 'CSafeLoader', yaml.SafeLoader))
-
-
-def monthly_config(document, path=''):
-    """Snapshot every literal's entire lever map plus monthly epoch/TTL."""
-    found = {}
-    if isinstance(document, dict):
-        if 'FIRESTORE_READ_LEVERS' in document:
-            levers = json.loads(document['FIRESTORE_READ_LEVERS']['value'])
-            found[path] = {
-                'all_levers_sha256': hashlib.sha256(json.dumps(levers, sort_keys=True).encode()).hexdigest(),
-                'usage_month_cache': levers['usage_month_cache'],
-                'usage_month_total': levers['usage_month_total'],
-                **{k: v for k, v in document.items() if k.startswith('FSR_USAGE_MONTH_')},
-            }
-        for key, value in document.items():
-            found.update(monthly_config(value, f'{path}/{key}'))
-    return found
-
-
-def test_served_defaults_remain_unchanged(monkeypatch):
-    # Pin all lever maps, not only the two monthly zeros. Pending files are not inputs.
-    snapshot = json.loads((Path(__file__).parent / 'fixtures/usage_month_served_defaults.json').read_text())
-    for filename, expected in snapshot.items():
-        assert monthly_config(read_yaml(ROOT / filename)) == expected, filename
+def test_monthly_levers_default_to_zero(monkeypatch):
     for raw in (None, '', '{}'):
         if raw is None:
             monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
         else:
             monkeypatch.setenv('FIRESTORE_READ_LEVERS', raw)
         assert lever_percent('usage_month_cache') == lever_percent('usage_month_total') == 0
-
-
-def test_pending_patch_only_proposes_six_monthly_lever_changes(tmp_path):
-    # Apply only to a disposable copy; the served tree stays byte-for-byte intact.
-    destination = tmp_path / 'backend/deploy/runtime_env'
-    shutil.copytree(CONFIG, destination)
-    subprocess.run(['git', 'apply', str(PATCH)], cwd=tmp_path, check=True, capture_output=True)
-    before = read_yaml(CONFIG / 'prod.overlay.yaml')
-    after = read_yaml(destination / 'prod.overlay.yaml')
-    services = after['overlay']['cloud_run']['services']
-    for name in check.SERVICES:
-        desc = services[name]['env']['FIRESTORE_READ_LEVERS']
-        levers = json.loads(desc['value'])
-        assert levers['usage_month_cache'] == levers['usage_month_total'] == 5
-        expected_monthly = 0 if name == 'backend-sync-backfill' else 100
-        levers.update(usage_month_cache=expected_monthly, usage_month_total=expected_monthly)
-        original = before['overlay']['cloud_run']['services'][name]['env']['FIRESTORE_READ_LEVERS']['value']
-        assert levers == json.loads(original)
-        desc['value'] = original
-    assert after == before  # sync, epochs and every other input are preserved
-
-
-def test_pending_patch_composes_only_the_six_reviewed_values(tmp_path):
-    destination = tmp_path / 'backend/deploy/runtime_env'
-    shutil.copytree(CONFIG, destination)
-    subprocess.run(['git', 'apply', str(PATCH)], cwd=tmp_path, check=True, capture_output=True)
-    compose = runpy.run_path(str(ROOT / 'backend/deploy/compose_runtime_env.py'))['compose_manifest']
-    before = compose()
-    served = read_yaml(ROOT / 'backend/deploy/runtime_env.yaml')
-    assert monthly_config(before) == monthly_config(served)  # pending patch is never a compose input
-    after = compose(base_path=destination / '_base.yaml', runtime_env_dir=destination)
-    # SCA-3120: the prod projection pump derives integration's env, so it follows the patched literal.
-    for service in (*check.SERVICES, 'backend-projection-pump'):
-        original = before['environments']['prod']['cloud_run']['services'][service]['env']['FIRESTORE_READ_LEVERS']
-        candidate = after['environments']['prod']['cloud_run']['services'][service]['env']['FIRESTORE_READ_LEVERS']
-        levers = json.loads(candidate['value'])
-        assert levers['usage_month_cache'] == levers['usage_month_total'] == 5
-        candidate['value'] = original['value']
-    assert after == before
 
 
 @pytest.mark.parametrize('value', [1, -1, False, '0', None])

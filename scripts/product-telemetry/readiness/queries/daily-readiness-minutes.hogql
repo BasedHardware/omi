@@ -1,0 +1,11 @@
+SELECT * FROM (SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS period,
+    round(p50_seconds / 60.0, 3) AS p50_time,
+    round(p90_seconds / 60.0, 3) AS p90_time,
+    round(p95_seconds / 60.0, 3) AS p95_time,
+    round(p99_seconds / 60.0, 3) AS p99_time,
+    round(mean_seconds / 60.0, 3) AS mean_time
+FROM conversation_readiness_latency
+WHERE @@timeline_grain@@ = 'day' AND window_kind = 'day' AND metric_name = '@@metric@@' AND {filters(toDateTime(start_epoch) AS timestamp)}
+UNION ALL
+SELECT toDate(toTimeZone(toDateTime(start_epoch), 'America/New_York')) AS period, round(v1/60.0,3) AS p50_time, round(v2/60.0,3) AS p90_time, round(v3/60.0,3) AS p95_time, round(v4/60.0,3) AS p99_time, round(v5/60.0,3) AS mean_time FROM conversation_readiness_calendar
+WHERE grain = @@timeline_grain@@ AND metric = '@@calendar_metric@@' AND audio_kind = 'all' AND {filters(toDateTime(start_epoch) AS timestamp)}) ORDER BY period LIMIT 1000

@@ -1,10 +1,4 @@
-"""Regression: announcements admin gate must compare secrets in constant time.
-
-`_verify_admin_key` previously used `!=` on the ADMIN_KEY, diverging from the
-`hmac.compare_digest` standard every sibling admin router follows
-(fair_use_admin, feedback_admin, metrics, updates). Short-circuit comparison
-leaks prefix length via timing; constant-time compare closes the side channel.
-"""
+"""Verify announcements admin authorization and its rejection responses."""
 
 import os
 import sys
@@ -12,6 +6,8 @@ import types
 import unittest.mock as mock
 
 import pytest
+
+from utils import admin_key
 
 
 class _HTTPException(Exception):
@@ -114,8 +110,7 @@ def test_admin_key_accepts_exact_match(announcements_router):
         announcements_router._verify_admin_key("s3cr3t")  # no raise
 
 
-def test_admin_key_rejects_prefix_collision(announcements_router):
-    """A shared-prefix guess must still fail — constant-time compare applied."""
+def test_admin_key_requires_full_match(announcements_router):
     with mock.patch.dict(os.environ, {"ADMIN_KEY": "s3cr3t-long-key"}):
         with pytest.raises(_HTTPException):
             announcements_router._verify_admin_key("s3cr3t")
@@ -124,6 +119,6 @@ def test_admin_key_rejects_prefix_collision(announcements_router):
 def test_verify_uses_constant_time_compare(announcements_router):
     """Behavioral seam: hmac.compare_digest is the comparison primitive."""
     with mock.patch.dict(os.environ, {"ADMIN_KEY": "s3cr3t"}):
-        with mock.patch("routers.announcements.hmac.compare_digest", return_value=True) as spy:
+        with mock.patch.object(admin_key.hmac, "compare_digest", return_value=True) as spy:
             announcements_router._verify_admin_key("anything")
-        spy.assert_called_once_with("anything", "s3cr3t")
+        spy.assert_called_once_with(b"anything", b"s3cr3t")

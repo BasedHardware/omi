@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from models.chat import FileChat
 from utils.media import video_upload
 from utils.multipart import MultipartLimits, MultipartMaxPartSizeRoute, max_part_size, multipart_limits
-from utils.other import endpoints as auth
+from utils.other import chat_file_thumbnails, endpoints as auth
 
 router = APIRouter(route_class=MultipartMaxPartSizeRoute)
 
@@ -95,4 +95,4 @@ def upload_video_frames_chat(
     finally:
         if audio_path is not None:
             audio_path.unlink(missing_ok=True)
-    return [FileChat(**row).client_dump()]
+    return [chat_file_thumbnails.sign_chat_file_dict(uid, FileChat(**row).client_dump())]

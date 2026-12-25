@@ -274,6 +274,7 @@ def test_router_detail_projects_discard_by_default_and_hides_on_request(conversa
         lambda *a, **k: conversations_db.prepare_conversation_for_read(stored, 'u'),
     )
 
+    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     detail = routes.get_conversation_by_id(
         'incident',
         source=None,
@@ -436,7 +437,7 @@ def test_merge_gates_still_reject_live_and_shared_rows():
 @pytest.fixture
 def pipeline(monkeypatch):
     from database import conversations as conversations_db
-    from utils.sync import pipeline as module
+    from utils.sync import legacy_segment_core as module
 
     calls = []
     real = module.lifecycle_service.rule_discard_outcome
@@ -675,6 +676,7 @@ def test_detail_http_omitted_param_hides_a_rule_discard_and_keeps_a_stored_disca
     from routers import conversations as routes
     from utils.other import endpoints as auth
 
+    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     stored = _incident()
     archived = {
         'id': 'archived',

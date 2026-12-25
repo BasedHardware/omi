@@ -20,12 +20,6 @@ static void cancel_request(void)
         requester = NULL;
     }
 }
-void ble_open_mode_cancel_request(void)
-{
-    k_mutex_lock(&control_lock, K_FOREVER);
-    cancel_request();
-    k_mutex_unlock(&control_lock);
-}
 static int save_mode(uint8_t value)
 {
     int err = settings_save_one(SWITCH_KEY, &value, sizeof(value));
@@ -123,12 +117,14 @@ static int load_switch(const char *key, size_t len, settings_read_cb read_cb, vo
         atomic_set(&enabled, 1);
     return 0;
 }
-int ble_open_mode_start(void)
+int ble_open_mode_register(void)
 {
-    int err = settings_load_subtree_direct(SWITCH_KEY, load_switch, NULL);
-    if (err)
-        atomic_clear(&enabled);
-    err = bt_conn_cb_register(&callbacks);
+    int err = bt_conn_cb_register(&callbacks);
     return err ? err : bt_gatt_service_register(&service);
+}
+void ble_open_mode_load(void)
+{
+    if (settings_load_subtree_direct(SWITCH_KEY, load_switch, NULL))
+        atomic_clear(&enabled);
 }
 #endif

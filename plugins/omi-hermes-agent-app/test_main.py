@@ -4,6 +4,7 @@ import asyncio
 import importlib.util
 import os
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -17,7 +18,14 @@ _SPEC = importlib.util.spec_from_file_location(
 assert _SPEC is not None and _SPEC.loader is not None
 main = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = main
-_SPEC.loader.exec_module(main)
+_ROOT = Path(__file__).resolve().parents[2]
+with mock.patch.object(sys, "path", [str(Path(__file__).parent), str(_ROOT), *sys.path]):
+    _SPEC.loader.exec_module(main)
+    from backend.testing.plugin_transport_test_keys import K2, config_for
+    from backend.utils.plugin_transport import PluginTransport
+
+_BASE = "https://hermes.example.invalid"
+_PATH = "/tools/ask_hermes"
 
 
 class HermesClientAsyncTests(unittest.TestCase):
@@ -211,9 +219,19 @@ class HermesClientAsyncTests(unittest.TestCase):
 class HermesOmiBridgeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.client = TestClient(main.app)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.payload = {
+            "uid": "uid-1",
+            "app_id": "app-1",
+            "tool_name": "ask_hermes",
+            "request": "What changed?",
+        }
         self.env = mock.patch.dict(
             os.environ,
             {
+                **config_for(),
+                "OMI_PLUGIN_REPLAY_DB_PATH": str(Path(directory.name) / "replay.db"),
                 "HERMES_API_KEY": "local-test-key",
                 "OMI_ALLOWED_UIDS": "uid-1",
                 "OMI_ALLOWED_APP_IDS": "app-1",
@@ -224,6 +242,18 @@ class HermesOmiBridgeTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.env.stop()
+
+    def _headers(self, *, uid="uid-1", app_id="app-1"):
+        headers = PluginTransport(app_id, _BASE).delivery_headers(
+            uid, _BASE + _PATH, self.payload, idempotency_key="omi-call-1"
+        )
+        return {**headers, "X-Omi-Idempotency-Key": "omi-call-1"}
+
+    def test_wire_matches_shared_transport(self) -> None:
+        self.assertEqual(
+            Path(__file__).with_name("plugin_transport_wire.py").read_bytes(),
+            (_ROOT / "plugins/plugin_transport_wire.py").read_bytes(),
+        )
 
     def test_manifest_declares_ask_hermes(self) -> None:
         response = self.client.get("/.well-known/omi-tools.json")
@@ -240,48 +270,72 @@ class HermesOmiBridgeTests(unittest.TestCase):
         return_value="Hermes answer",
     )
     def test_allowed_request_is_forwarded(self, ask: mock.AsyncMock) -> None:
-        response = self.client.post(
-            "/tools/ask_hermes",
-            json={
-                "uid": "uid-1",
-                "app_id": "app-1",
-                "tool_name": "ask_hermes",
-                "request": "What changed?",
-            },
-            headers={"X-Omi-Idempotency-Key": "omi-call-1"},
-        )
+        headers = self._headers()
+        response = self.client.post(_PATH, json=self.payload, headers=headers)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {"result": "Hermes answer"})
         ask.assert_awaited_once_with(
             "What changed?", uid="uid-1", idempotency_key="omi-call-1"
         )
 
+        replay = self.client.post(_PATH, json=self.payload, headers=headers)
+        self.assertEqual(replay.status_code, 401)
+        self.assertEqual(ask.await_count, 1)
+
     @mock.patch.object(main.HermesClient, "ask", new_callable=mock.AsyncMock)
-    def test_wrong_uid_is_rejected_before_hermes(self, ask: mock.AsyncMock) -> None:
-        response = self.client.post(
-            "/tools/ask_hermes",
-            json={
-                "uid": "attacker",
-                "app_id": "app-1",
-                "tool_name": "ask_hermes",
-                "request": "hello",
-            },
-        )
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(response.json()["detail"], "uid_not_allowed")
+    def test_unsigned_or_invalid_delivery_never_reaches_hermes(self, ask) -> None:
+        for headers in (
+            {},
+            {"X-Omi-Plugin-Authorization": "invalid"},
+            self._headers(uid="uid-2"),
+            self._headers(app_id="app-2"),
+            {**self._headers(), "X-Omi-Idempotency-Key": "different"},
+        ):
+            response = self.client.post(_PATH, json=self.payload, headers=headers)
+            self.assertEqual(response.status_code, 401)
+        changed = {**self.payload, "request": "Different question"}
+        response = self.client.post(_PATH, json=changed, headers=self._headers())
+        self.assertEqual(response.status_code, 401)
         ask.assert_not_awaited()
 
     @mock.patch.object(main.HermesClient, "ask", new_callable=mock.AsyncMock)
-    def test_missing_allowlist_fails_closed(self, ask: mock.AsyncMock) -> None:
-        with mock.patch.dict(
-            os.environ, {"OMI_ALLOWED_UIDS": "", "OMI_ALLOWED_APP_IDS": ""}, clear=False
-        ):
-            response = self.client.post(
-                "/tools/ask_hermes",
-                json={"uid": "uid-1", "app_id": "app-1", "request": "hello"},
-            )
+    def test_untrusted_signature_is_rejected(self, ask) -> None:
+        with mock.patch.dict(os.environ, config_for(private=K2)):
+            headers = self._headers()
+        response = self.client.post(_PATH, json=self.payload, headers=headers)
+        self.assertEqual(response.status_code, 401)
+        ask.assert_not_awaited()
+
+    @mock.patch.object(main.HermesClient, "ask", new_callable=mock.AsyncMock)
+    def test_unavailable_replay_store_fails_closed(self, ask) -> None:
+        directory = Path(os.environ["OMI_PLUGIN_REPLAY_DB_PATH"]).parent
+        with mock.patch.dict(os.environ, {"OMI_PLUGIN_REPLAY_DB_PATH": str(directory)}):
+            response = self.client.post(_PATH, json=self.payload, headers=self._headers())
         self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json()["detail"], "omi_allowlist_not_configured")
+        ask.assert_not_awaited()
+
+    @mock.patch.object(main.HermesClient, "ask", new_callable=mock.AsyncMock)
+    def test_signed_calls_still_require_both_allowlists(self, ask) -> None:
+        for name, detail in (
+            ("OMI_ALLOWED_UIDS", "uid_not_allowed"),
+            ("OMI_ALLOWED_APP_IDS", "app_not_allowed"),
+        ):
+            with mock.patch.dict(os.environ, {name: "another"}):
+                response = self.client.post(_PATH, json=self.payload, headers=self._headers())
+            self.assertEqual(response.status_code, 403)
+            self.assertEqual(response.json()["detail"], detail)
+        ask.assert_not_awaited()
+
+    @mock.patch.object(main.HermesClient, "ask", new_callable=mock.AsyncMock)
+    def test_missing_configuration_fails_closed(self, ask) -> None:
+        for name in (
+            "OMI_ALLOWED_UIDS", "OMI_ALLOWED_APP_IDS", "OMI_PLUGIN_VERIFY_KEYS",
+            "OMI_PLUGIN_REPLAY_DB_PATH",
+        ):
+            headers = self._headers()
+            with mock.patch.dict(os.environ, {name: ""}):
+                response = self.client.post(_PATH, json=self.payload, headers=headers)
+            self.assertEqual(response.status_code, 503, name)
         ask.assert_not_awaited()
 
     @mock.patch.object(
@@ -291,15 +345,8 @@ class HermesOmiBridgeTests(unittest.TestCase):
         side_effect=main.BridgeError(409, "approval_required"),
     )
     def test_approval_is_not_granted(self, _ask: mock.AsyncMock) -> None:
-        response = self.client.post(
-            "/tools/ask_hermes",
-            json={
-                "uid": "uid-1",
-                "app_id": "app-1",
-                "tool_name": "ask_hermes",
-                "request": "send email",
-            },
-        )
+        self.payload["request"] = "send email"
+        response = self.client.post(_PATH, json=self.payload, headers=self._headers())
         self.assertEqual(response.status_code, 200)
         self.assertIn("requires confirmation", response.json()["error"])
 

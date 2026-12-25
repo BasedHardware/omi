@@ -1,0 +1,10 @@
+{
+  "id": "wal-local-failures",
+  "kind": "question",
+  "owner": "Goal: Pipeline",
+  "events": ["walLocalFailuresDaily"],
+  "namespace_property": "$app_namespace",
+  "question": "How many nonempty phone WAL files remain after a permanent input failure or exhausted retries, and how old are they? Sum each count within one UTC day and build. The first 512 distinct candidates are checked. Unknown capture times contribute to counts and minutes only. Retry exhaustion cannot distinguish failed from partial_failure.",
+  "zero_policy": "Only positive snapshots emit. Missing events are unknown because delivery, consent, sampling and app activity affect coverage. The same file can appear on successive days.",
+  "query": "contracts/analytics/consumers/wal-local-failures.sql"
+}

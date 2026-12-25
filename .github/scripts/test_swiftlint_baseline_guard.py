@@ -70,6 +70,34 @@ class BaselineRatchetTests(unittest.TestCase):
     self.assertEqual(base_keys, candidate_keys, "sets are order-independent")
 
 
+class StaleFileTests(unittest.TestCase):
+
+  def test_deleted_file_rejected(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      desktop = Path(tmp) / "Desktop"
+      (desktop / "Sources").mkdir(parents=True)
+      (desktop / "Sources/Kept.swift").write_text("let a = 1\n", encoding="utf-8")
+      entries = [
+        _make_entry("force_unwrapping", "Sources/Kept.swift", 1),
+        _make_entry("force_unwrapping", "Sources/Gone.swift", 2),
+        _make_entry("force_try", "Sources/Gone.swift", 3),
+      ]
+      errors = guard.check_stale_files(entries, desktop)
+      self.assertTrue(errors and errors[0].startswith("STALE BASELINE: 2 "), errors)
+      self.assertIn("  - Sources/Gone.swift (2)", errors)
+      self.assertFalse(any("Kept.swift" in e for e in errors))
+
+  def test_existing_files_pass(self):
+    with tempfile.TemporaryDirectory() as tmp:
+      desktop = Path(tmp) / "Desktop"
+      (desktop / "Tests").mkdir(parents=True)
+      (desktop / "Tests/T.swift").write_text("", encoding="utf-8")
+      self.assertEqual(guard.check_stale_files([_make_entry("force_try", "Tests/T.swift", 1)], desktop), [])
+
+  def test_committed_baseline_has_no_stale_files(self):
+    self.assertEqual(guard.check_stale_files(guard.load_baseline(guard.BASELINE_PATH), guard.BASELINE_PATH.parent), [])
+
+
 class DisablePolicyTests(unittest.TestCase):
 
   def test_blanket_disable_detected(self):

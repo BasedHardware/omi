@@ -1,0 +1,20 @@
+enabled: false
+environment: dev
+image:
+  digest: ""
+ingest: true
+pollSeconds: 600
+maxUnitsPerPass: 200
+firestoreReadsPerHour: 2000
+firestoreReadsPerDay: 36000
+retentionDays: 14
+podMonitoring:
+  enabled: true
+migration:
+  enabled: false
+resources:
+  requests: {cpu: 100m, memory: 64Mi}
+  limits: {memory: 256Mi}
+firestoreServiceAccount: ""
+# Empty uses the default database. Set a verified named database in prod only.
+firestoreDatabaseId: ""

@@ -1,9 +1,11 @@
-"""Fast wire-format/recorder contracts. No emulator or product imports here."""
+"""Fast wire-format/recorder and stage contracts. No emulator, and no product import at module level."""
 
 import asyncio
+from collections import defaultdict
 from dataclasses import replace
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import jsonschema
@@ -11,6 +13,8 @@ import jsonschema
 from testing.replay_harness.manifest import IMPLEMENTED_STAGES, JSON_SCHEMA, STAGES, load_case, validate_manifest
 from testing.replay_harness.report import StageResult, item_report, record_exception, table, write_report
 from testing.replay_harness.stages.base import NotImplementedStage
+from testing.replay_harness.stages.batch_unit import SEGMENT, BatchUnit
+from testing.replay_harness.stages.worker import WorkerDriver
 
 FIXTURES = Path(__file__).resolve().parents[2] / 'testing/replay_harness/fixtures'
 
@@ -172,21 +176,34 @@ def test_emulator_endpoint_refuses_cloud_and_invalid_ports(monkeypatch, endpoint
         emulator_endpoint()
 
 
+def emulator_proof_paths(root):
+    """The proof scope list lives with the scope resolver, not in the trigger."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "backend_unit_scope", root / ".github/actions/ci-tier/backend_unit_scope.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return list(module.PATH_PRESETS["emulator-proofs"])
+
+
 def test_existing_emulator_ci_selects_and_runs_replay():
     import yaml
 
     root = Path(__file__).resolve().parents[3]
     workflow = yaml.load((root / '.github/workflows/backend-emulator-proofs.yml').read_text(), Loader=yaml.BaseLoader)
-    for trigger in ('push', 'pull_request'):
-        paths = workflow['on'][trigger]['paths']
-        assert 'backend/testing/replay_harness/**' in paths
-        assert 'backend/tests/integration/test_replay_harness_firestore.py' in paths
-        assert 'backend/utils/batch_pipeline/**' in paths
-        # Titling stage (#24610).
-        assert 'backend/utils/conversations/**' in paths
-        assert 'backend/services/conversation_finalization.py' in paths
-        assert 'backend/routers/conversation_finalization.py' in paths
-        assert 'backend/tests/integration/test_replay_harness_titling_firestore.py' in paths
+    assert 'push' not in workflow['on']
+    assert 'paths' not in workflow['on']['pull_request']  # the scope job decides; a filter would drop the check
+    paths = emulator_proof_paths(root)
+    assert 'backend/testing/replay_harness/**' in paths
+    assert 'backend/tests/integration/test_replay_harness_firestore.py' in paths
+    assert 'backend/utils/batch_pipeline/**' in paths
+    # Titling stage (#24610).
+    assert 'backend/utils/conversations/**' in paths
+    assert 'backend/services/conversation_finalization.py' in paths
+    assert 'backend/routers/conversation_finalization.py' in paths
+    assert 'backend/tests/integration/test_replay_harness_titling_firestore.py' in paths
     runner = (root / 'backend/scripts/run-emulator-proofs.sh').read_text()
     assert 'tests/integration/test_replay_harness_firestore.py' in runner
 
@@ -243,3 +260,66 @@ def test_observer_preserves_admission_return_errors_and_drain_boundaries():
     assert [e['operation'] for e in errors] == ['admit', 'due', 'defer']
     assert errors[0]['transaction'].endswith('.commit')
     assert 'PRIVATE' not in json.dumps(errors)
+
+
+def test_batch_unit_events_are_a_closed_vocabulary():
+    from testing.replay_harness.stages.batch_unit import token, validated_events
+    from testing.replay_harness.stages.worker import COMMIT, EVENTS
+
+    assert validated_events({}, EVENTS, COMMIT) == COMMIT
+    assert validated_events({'events': ['admit', 'admit']}, EVENTS, COMMIT) == ['admit', 'admit']
+    for events in ([], ['job'], ['run'], 'admit', ['admit'] * 65):
+        with pytest.raises(ValueError):
+            validated_events({'events': events}, EVENTS, COMMIT)
+    assert [token(value, {'ready'}) for value in ('ready', 'PRIVATE', None)] == ['ready', 'other', 'missing']
+
+
+class Collection:
+    """The few Firestore calls ``seed_case`` and ``BatchUnit.keys`` make, over one dict of paths."""
+
+    def __init__(self, tables, path):
+        self.tables, self.path = tables, path
+
+    def document(self, key):
+        table = self.tables[self.path]
+        return SimpleNamespace(
+            set=lambda value: table.__setitem__(key, value),
+            get=lambda: SimpleNamespace(to_dict=lambda: table[key]),
+            collection=lambda name: Collection(self.tables, f'{self.path}/{key}/{name}'),
+        )
+
+    def stream(self):
+        return [SimpleNamespace(id=key) for key in self.tables[self.path]]
+
+
+@pytest.mark.parametrize(
+    'made,reason',
+    [
+        ([SEGMENT], None),
+        ([SEGMENT, 'synthetic-second-unit'], 'worker:duplicate_unit'),
+        ([], 'worker:duplicate_unit'),
+    ],
+)
+def test_seeded_rows_are_not_counted_as_the_units_own(monkeypatch, made, reason):
+    tables = defaultdict(dict)
+    client = SimpleNamespace(collection=lambda name: Collection(tables, name))
+    environment = SimpleNamespace(
+        store=SimpleNamespace(client=client, namespace='replay'),
+        harness=SimpleNamespace(seed_user=lambda name: name),
+    )
+    case = load_case(FIXTURES / 'worker-control')
+    seeded = {'earlier-1': {'state': 'committed'}, 'earlier-2': {'state': 'committed'}}
+    case = replace(case, corpus={**case.corpus, 'jobs': seeded, 'results': seeded})
+
+    async def run(self, stage, events):
+        for table in ('jobs', 'results'):
+            tables[f'replay_{table}'].update({key: {} for key in made})
+
+    monkeypatch.setattr(BatchUnit, 'run', run)
+    monkeypatch.setattr(BatchUnit, 'job', lambda self: {'state': 'committed', 'attempt': 1})
+
+    result = asyncio.run(WorkerDriver().run(case, environment))
+
+    assert len(tables['replay_jobs']) == 2 + len(made)
+    assert (result.details['units'], result.details['log_rows']) == (len(made), len(made))
+    assert (result.status, result.reason) == (('stopped', reason) if reason else ('pass', None))

@@ -506,6 +506,8 @@ async def _persist_collected(stack, store, monkeypatch):
         async def call(fn, *args, **kwargs):
             if fn is conversations_db.update_conversation_segments:
                 return fn(*args, **kwargs)
+            if fn is conversations_db.sync_conversation_search_index_public:
+                return True
             if fn is conversations_db.update_conversation_finished_at:
                 _uid, cid, finished = args
                 _row(cid)['finished_at'] = finished

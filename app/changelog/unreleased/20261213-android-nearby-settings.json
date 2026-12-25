@@ -1,0 +1,4 @@
+{
+  "change": "Pairing asks for Nearby devices access once, offers a button to open Settings when it stays off, and no longer covers the screen with an extra permissions prompt",
+  "platforms": ["android"]
+}

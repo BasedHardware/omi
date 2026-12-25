@@ -12,7 +12,7 @@ from utils.batch_pipeline import provider_stt
 from utils.batch_pipeline.contracts import Priority, WorkItem
 from utils.observability.reasons import VendorAttemptOutcome
 from utils.stt import batch_language as lid
-from utils.stt import language_gate, soniox_batch
+from utils.stt import language_gate, soniox_batch, vendor_guard
 from utils.stt import modulate_batch, pre_recorded
 
 
@@ -72,24 +72,56 @@ def test_velma_batch_async_posts_once_and_parses_like_the_sync_client():
     [
         (402, 'payment required', 'credit_refusal'),
         (429, 'Insufficient credits', 'credit_refusal'),
-        (401, 'unauthorized', 'credit_refusal'),
+        (401, 'unauthorized', 'error'),
+        (403, 'forbidden', 'error'),
         (429, 'concurrent request limit reached', 'rate_limited'),
         (500, 'internal', 'error_5xx'),
         (504, 'timeout', 'error_5xx'),
         (413, 'too large', 'error'),
     ],
 )
-def test_velma_batch_async_types_every_refusal_without_retry(status, body, kind):
+def test_velma_batch_async_types_every_refusal_without_retry(status, body, kind, caplog):
     calls = []
 
     def handler(request):
         calls.append(1)
         return httpx.Response(status, text=body)
 
-    with pytest.raises(modulate_batch.ModulateBatchError) as raised:
-        modulate(handler)
-    assert raised.value.kind == kind and raised.value.posted and len(calls) == 1
+    with caplog.at_level('WARNING', logger='utils.stt.modulate_batch'):
+        with pytest.raises(modulate_batch.ModulateBatchError) as raised:
+            modulate(handler)
+    assert raised.value.kind == kind and raised.value.posted and raised.value.status_code == status and len(calls) == 1
     assert 'synthetic' not in str(raised.value) and str(raised.value) == 'modulate_batch_failed'
+    assert f'event=modulate_batch_failure kind={kind} http_status={status}' in caplog.text
+    assert body not in caplog.text
+
+
+def test_velma_batch_async_403_opens_local_breaker_without_credit_refusal(monkeypatch):
+    monkeypatch.setenv('STT_PRERECORDED_VENDOR_FAIL_FAST', 'true')
+    vendor_guard.reset_vendor_guard_for_tests()
+    calls = []
+
+    def handler(request):
+        calls.append(1)
+        return httpx.Response(403, text='waf blocked')
+
+    try:
+        for _ in range(vendor_guard.BREAKER_FAILURE_THRESHOLD):
+            with pytest.raises(modulate_batch.ModulateBatchError) as raised:
+                modulate(handler)
+            assert raised.value.kind == 'error' and raised.value.posted and raised.value.status_code == 403
+
+        assert len(calls) == vendor_guard.BREAKER_FAILURE_THRESHOLD
+        assert not vendor_guard.breaker_budget_exhausted(vendor_guard.ENDPOINT_STT)
+
+        # Once the process-local breaker opens on 403s, follow-up calls fast-fail as breaker_open
+        # without another HTTP POST and without reporting credit_refusal to the fleet health store.
+        with pytest.raises(modulate_batch.ModulateBatchError) as raised:
+            modulate(handler)
+        assert raised.value.kind == 'breaker_open' and not raised.value.posted
+        assert len(calls) == vendor_guard.BREAKER_FAILURE_THRESHOLD
+    finally:
+        vendor_guard.reset_vendor_guard_for_tests()
 
 
 @pytest.mark.parametrize(
@@ -244,7 +276,6 @@ def outage(monkeypatch, outcome='breaker_open'):
     monkeypatch.setattr(
         lid, '_detect', lambda audio, **kwargs: (lid.LanguageDecision('und', 0.0, 'unavailable'), outcome)
     )
-    monkeypatch.setattr(language_gate, 'enforced_for', lambda *args: False)
     monkeypatch.setattr(lid, 'language_gate_shadow_enabled', lambda: False)
 
 
@@ -297,3 +328,53 @@ def test_declared_language_never_probes(monkeypatch):
     decision = lid.resolve_language('ja', wav(6), surface='batch')
     assert (decision.language, decision.evidence) == ('ja', 'declared')
     detect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'flag',
+    ['deleted', 'v3_audio_purge_pending', 'v3_audio_erased', 'marker', 'missing', 'timeout', 'clear'],
+)
+def test_dispatch_reads_source_and_target_even_inside_fresh_permit(flag, monkeypatch):
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud.firestore import Client
+    from database.batch_provider_dispatch import check_dispatch
+    from utils.batch_pipeline import vendor_admission
+
+    client = Client(project='synthetic', credentials=AnonymousCredentials())
+    work = WorkItem(
+        's', 'owner', 1, 'memory', 5, Priority.FRESH, conversation_id='target', capture_source_conversation_id='source'
+    )
+    calls = []
+
+    def snapshots(refs, **kwargs):
+        assert len(refs) == 5
+        if flag == 'timeout':
+            raise TimeoutError()
+        for ref in reversed(refs):
+            if flag == 'missing' and ref.id == 'target':
+                continue
+            card = ref.parent.id == 'conversations'
+            marker = flag == 'marker' and ref.parent.id == 'deleted_conversations' and ref.id == 'source'
+            row = {flag: True} if card and ref.id == 'source' else {}
+            yield Mock(reference=ref, exists=card or marker, to_dict=lambda: row)
+
+    monkeypatch.setattr(client, 'get_all', snapshots)
+
+    def post(request):
+        calls.append(request.method)
+        return httpx.Response(200, json=UTTERANCES)
+
+    with vendor_admission.attempt(
+        't',
+        dispatch_check=lambda billable: check_dispatch(
+            client, work, {'projection_binding': {'target_conversation_id': 'target', 'native_record': True}}
+        ),
+    ):
+        if flag == 'clear':
+            modulate(post)
+            assert calls == ['POST']
+        else:
+            with pytest.raises(modulate_batch.ModulateBatchError) as error:
+                modulate(post)
+            assert error.value.kind == 'admission_refused' and not error.value.posted
+            assert calls == []

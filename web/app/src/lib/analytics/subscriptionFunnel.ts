@@ -77,6 +77,19 @@ export function trackUpgradePlanSelected(
   });
 }
 
+export function trackCheckoutOpened(
+  plan: string,
+  billingInterval: string,
+  source: string,
+): void {
+  PostHogManager.track('Checkout Opened', {
+    plan: subscriptionPlanWire(plan),
+    billing_interval: subscriptionIntervalWire(billingInterval),
+    source: subscriptionSourceWire(source),
+    provider: 'stripe',
+  });
+}
+
 export function trackUpgradeSucceeded(plan: string, billingInterval: string): void {
   const properties = {
     plan: subscriptionPlanWire(plan),

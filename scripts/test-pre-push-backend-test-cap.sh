@@ -22,7 +22,7 @@ cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT
 
 FUNC="$WORK/check_backend_unit_tests_if_needed.sh"
-awk '/^check_backend_unit_tests_if_needed\(\) \{$/,/^\}$/' "$HOOK" > "$FUNC"
+awk '/^(changed_matches|workflow_files_only|check_backend_unit_tests_if_needed)\(\) \{$/,/^\}$/' "$HOOK" > "$FUNC"
 if ! grep -q '^}$' "$FUNC"; then
   echo "FAIL: could not extract check_backend_unit_tests_if_needed from $HOOK" >&2
   exit 1
@@ -86,9 +86,14 @@ wc -l < "$BACKEND_UNIT_TEST_FILE_LIST" | tr -d ' ' > "$RAN_COUNT_FILE"
 cp "$BACKEND_UNIT_TEST_FILE_LIST" "$RAN_LIST_FILE"
 STUB
 
-# $1 = changed suffix-style tests, $2 = cap, $3 = include helpers and a nested test
+# $1 = changed suffix-style tests, $2 = cap, $3 = include helpers and a nested test.
+# Any remaining arguments supply the paths used instead of backend/app.py.
 run_case() {
   local changed_test_files="$1" cap="$2" include_helpers="${3:-0}" i
+  shift "$(( $# >= 3 ? 3 : 2 ))"
+  if [ "$#" -eq 0 ]; then
+    set -- backend/app.py
+  fi
   rm -f "$WORK/ran_count" "$WORK/ran_list"
   rm -f "$WORK/repo/backend/tests/"*.py
   local -a changed=()
@@ -113,7 +118,7 @@ run_case() {
   (
     cd "$WORK/repo"
     # shellcheck disable=SC2034
-    CHANGED_FILES=("${changed[@]+"${changed[@]}"}" "backend/app.py")
+    CHANGED_FILES=("${changed[@]+"${changed[@]}"}" "$@")
     BACKEND_PYTHON="$WORK/fake-python"
     CHANGED_FILES_LIST="$WORK/changed"
     SELECTED_BACKEND_TESTS="$WORK/selected"
@@ -125,7 +130,6 @@ run_case() {
     : > "$SELECTED_BACKEND_TESTS"
     : > "$SELECTED_BACKEND_TESTS_REASON"
     : > "$FAST_BACKEND_TESTS"
-    changed_matches() { return 0; }
     require_backend_python() { :; }
     # shellcheck source=/dev/null
     source "$FUNC"
@@ -201,4 +205,18 @@ test "$(cat "$WORK/ran_count")" = "$CAP"
 grep -q "5 focused file(s) also deferred" <<<"$output"
 unset STUB_CONTRACT_COUNT
 
-echo "pre-push backend unit test cap tests passed"
+# A workflow-only push skips the selector even for workflows that used to
+# trigger it. Any other changed path preserves the existing trigger behavior.
+export STUB_SELECTED_COUNT=1
+workflow=.github/workflows/gcp_backend.yml
+output="$(run_case 0 "$CAP" 0 "$workflow" .github/workflows/gcp_notifications_job.yml)"
+grep -q "Skipping backend unit tests for a workflow-only diff" <<<"$output"
+test ! -s "$WORK/selected"
+test ! -f "$WORK/ran_count"
+
+for mixed_path in backend/app.py README.md .github/workflows/other.yaml .github/workflows/subdir/other.yml; do
+  run_case 0 "$CAP" 0 "$workflow" "$mixed_path" >/dev/null
+  test "$(cat "$WORK/ran_count")" = 1
+done
+
+echo "pre-push backend unit test selection and cap tests passed"

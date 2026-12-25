@@ -69,6 +69,23 @@
         }
       }
     },
+    "watch.recovery.microphoneDenied" : {
+      "comment" : "Shown on Apple Watch when recording cannot start because microphone permission was denied.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow microphone access in Settings to record."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "録音するには、設定でマイクへのアクセスを許可してください。"
+          }
+        }
+      }
+    },
     "watch.recovery.openPhone" : {
       "localizations" : {
         "en" : {

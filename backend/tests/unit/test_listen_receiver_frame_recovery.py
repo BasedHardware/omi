@@ -8,6 +8,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from routers.listen.receiver import ListenReceiver
+from utils.metrics import OMI_LISTEN_RECEIVE_FAILURES_TOTAL
+from utils.observability.transcription import record_listen_receive_failure
 from utils.product_telemetry import set_product_telemetry_client_for_tests
 from utils.sync.live_cap_capacity import StorageQuotaExceeded
 
@@ -246,7 +248,7 @@ async def test_archive_wait_starts_after_transcript_drain(monkeypatch):
         await release_archive.wait()
 
     monkeypatch.setattr(receiver, '_teardown_body', drain)
-    monkeypatch.setattr(receiver.raw_archive, 'close', slow_archive)
+    monkeypatch.setattr(receiver.raw_archive, 'leave', slow_archive)
     task = asyncio.create_task(receiver.receive_data())
     try:
         await asyncio.wait_for(receiver.stt_drain_complete.wait(), timeout=1)
@@ -292,7 +294,7 @@ async def test_storage_quota_refusal_does_not_escape_shutdown(monkeypatch, caplo
     drain = AsyncMock()
     archive_close = AsyncMock()
     monkeypatch.setattr(receiver, '_drain_stt_sockets', drain)
-    monkeypatch.setattr(receiver.raw_archive, 'close', archive_close)
+    monkeypatch.setattr(receiver.raw_archive, 'leave', archive_close)
 
     await receiver.receive_data()
 
@@ -302,3 +304,110 @@ async def test_storage_quota_refusal_does_not_escape_shutdown(monkeypatch, caplo
     assert receiver.stt_drain_complete.is_set()
     assert not state.active and state.close_code == 1011
     assert 'Listen receive failure' not in caplog.text
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('operation', ['receive', 'text', 'archive', 'pusher'])
+async def test_unexpected_receive_error_has_a_bounded_site_and_keeps_1011(monkeypatch, caplog, operation):
+    error = RuntimeError('PRIVATE_EXCEPTION_SENTINEL')
+    websocket = _FramesWebSocket([{'text': 'PRIVATE_PAYLOAD'}] if operation == 'text' else [{'bytes': b'1234'}])
+    if operation == 'receive':
+        websocket.receive = AsyncMock(side_effect=error)
+
+    def send(*args, **kwargs):
+        raise error
+
+    host = SimpleNamespace(
+        request=SimpleNamespace(websocket=websocket, uid='PRIVATE_UID', codec='pcm16', source='omi', sample_rate=16000),
+        state=SimpleNamespace(
+            active=True,
+            close_code=1001,
+            current_conversation_id=None,
+            first_audio_byte_timestamp=None,
+            last_usage_record_timestamp=None,
+            audio_ring_buffer=None,
+        ),
+        limits=SimpleNamespace(ws_receive_timeout=1.0),
+        client_device_context=SimpleNamespace(platform='ios'),
+        stt_service='soniox',
+        is_multi_channel=False,
+        use_custom_stt=True,
+        audio_bytes_send=send if operation == 'pusher' else None,
+        start_live_transcription=lambda: None,
+    )
+    receiver = ListenReceiver(host, [], {})
+    receiver.capture_timeline = None
+    monkeypatch.setattr(receiver, '_teardown_body', AsyncMock())
+    monkeypatch.setattr(receiver, '_handle_text', AsyncMock(side_effect=error))
+    monkeypatch.setattr(
+        receiver.raw_archive, 'append', AsyncMock(side_effect=error if operation == 'archive' else None)
+    )
+    monkeypatch.setattr(receiver.raw_archive, 'leave', AsyncMock())
+    audio = 'true' if operation in ('archive', 'pusher') else 'false'
+    metric = OMI_LISTEN_RECEIVE_FAILURES_TOTAL.labels(operation, 'runtime', 'ios', 'omi', audio, 'soniox')
+    before = metric._value.get()
+    await receiver.receive_data()
+    assert host.state.close_code == 1011 and not host.state.active
+    assert metric._value.get() == before + 1
+    assert 'PRIVATE_' not in caplog.text
+    assert 'PRIVATE_' not in str(OMI_LISTEN_RECEIVE_FAILURES_TOTAL.collect())
+
+
+def test_receive_failure_never_uses_dynamic_exception_or_request_labels():
+    class PrivateException(Exception):
+        pass
+
+    host = SimpleNamespace(
+        request=SimpleNamespace(source='PRIVATE_SOURCE'),
+        client_device_context=SimpleNamespace(platform='PRIVATE_PLATFORM'),
+        state=SimpleNamespace(first_audio_byte_timestamp=0.0),
+        stt_service='PRIVATE_PROVIDER',
+    )
+    metric = OMI_LISTEN_RECEIVE_FAILURES_TOTAL.labels('unknown', 'other', 'unknown', 'unknown', 'true', 'unknown')
+    before = metric._value.get()
+    record_listen_receive_failure('PRIVATE_OPERATION', PrivateException('PRIVATE_MESSAGE'), host)
+    assert metric._value.get() == before + 1
+    assert 'PRIVATE_' not in str(OMI_LISTEN_RECEIVE_FAILURES_TOTAL.collect())
+
+
+@pytest.mark.anyio
+async def test_restart_flushes_partial_pcm_before_archive_teardown(monkeypatch):
+    tail = b'\x01\x00' * 32
+    frames = _FramesWebSocket([{'bytes': tail}, {'type': 'websocket.disconnect', 'code': 1012}])
+    host = SimpleNamespace(
+        request=SimpleNamespace(websocket=frames, uid='synthetic', codec='pcm16', sample_rate=16000),
+        state=SimpleNamespace(
+            active=True,
+            close_code=1001,
+            current_conversation_id=None,
+            last_audio_received_time=None,
+            first_audio_byte_timestamp=None,
+            last_usage_record_timestamp=None,
+            audio_ring_buffer=None,
+        ),
+        limits=SimpleNamespace(ws_receive_timeout=1.0),
+        is_multi_channel=False,
+        use_custom_stt=False,
+        audio_bytes_send=None,
+        start_live_transcription=lambda: None,
+    )
+    receiver = ListenReceiver(host, [], {})
+    events = []
+
+    async def flush(buffer, *, force=False):
+        if force:
+            events.append(bytes(buffer))
+            buffer.clear()
+
+    async def archive_teardown():
+        events.append('archive teardown')
+
+    monkeypatch.setattr(receiver, '_flush_stt_buffer', flush)
+    # SCA-10543 hands off pending writes via leave(); the older PR base still calls close().
+    teardown = 'leave' if hasattr(receiver.raw_archive, 'leave') else 'close'
+    monkeypatch.setattr(receiver.raw_archive, teardown, archive_teardown)
+    monkeypatch.setattr(receiver, '_drain_stt_sockets', AsyncMock())
+    set_product_telemetry_client_for_tests(_TelemetryClient())
+    await receiver.receive_data()
+    assert host.state.close_code == 1012
+    assert events == [tail, 'archive teardown']

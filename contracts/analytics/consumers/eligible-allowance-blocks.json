@@ -1,0 +1,11 @@
+{
+  "id": "eligible-allowance-blocks",
+  "kind": "question",
+  "owner": "Subscription",
+  "question": "How many confirmed exhausted-allowance block presentations did clients render by UTC day, namespace, build, surface, current plan and exhaustion reason? Run the operational PostHog query at contracts/analytics/consumers/eligible-allowance-blocks.hogql.",
+  "query": "contracts/analytics/consumers/eligible-allowance-blocks.sql",
+  "events": ["allowanceBlockShown"],
+  "namespace_property": "$app_namespace",
+  "dimensions": ["git_sha", "build_number"],
+  "zero_policy": "Zero is expected on builds predating instrumentation and for surfaces without confirmed eligible exhaustion. Rendered block counts are presentation counts and need a separate eligible account denominator. The event is sampled at 2%; rendered_est reweights stored rows by 100 / omi_sample_pct and is an estimate."
+}

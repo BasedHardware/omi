@@ -213,6 +213,16 @@ class TestAddSpeakerNames:
         render.populate_speaker_names('uid1', conversations)
         assert conversations[0]['transcript_segments'][0]['speaker_name'] == 'Alice'
 
+    def test_person_lookup_receives_list_budget(self, render):
+        _mock_get_people_by_ids.return_value = [{'id': 'p1', 'name': 'Alice'}]
+        conversations = [
+            {'transcript_segments': [{'text': 'hi', 'is_user': False, 'person_id': 'p1', 'speaker_id': 1}]}
+        ]
+        budget = object()
+        render.populate_speaker_names('uid1', conversations, budget=budget)
+        assert conversations[0]['transcript_segments'][0]['speaker_name'] == 'Alice'
+        _mock_get_people_by_ids.assert_called_once_with('uid1', ['p1'], budget=budget)
+
     def test_unknown_person_id_falls_back_to_speaker_id(self, render):
         _mock_get_people_by_ids.return_value = []
         conversations = [

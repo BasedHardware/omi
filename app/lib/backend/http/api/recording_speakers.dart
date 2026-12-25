@@ -23,7 +23,7 @@ class PartialSpeakerAssignmentException implements Exception {
 
 typedef RecordingAssignmentCall = Future<ApiResult<int>> Function(
     String conversationId, List<Map<String, dynamic>> selections,
-    {required String personId, required bool wholeRecording, String? episodeId});
+    {required String personId, required bool wholeRecording, String? episodeId, Map<String, String>? tappedLine});
 
 Future<ApiResult<RecordingTranscript>> getRecordingTranscript(String conversationId) => executeApi(
       request: ApiRequest(
@@ -33,8 +33,29 @@ Future<ApiResult<RecordingTranscript>> getRecordingTranscript(String conversatio
       decode: RecordingTranscript.fromResponse,
     );
 
+/// Detail corrections and their undo must not teach a voice. The legacy
+/// bulk endpoint always opts in, so this path cannot fall back to it.
+Future<ApiResult<int>> correctRecordingLabels(String conversationId, List<Map<String, dynamic>> selections,
+        {required String personId,
+        required bool wholeRecording,
+        String? episodeId,
+        Map<String, String>? tappedLine,
+        ApiSend? send}) =>
+    assignRecordingSpeakers(conversationId, selections,
+        personId: personId,
+        wholeRecording: wholeRecording,
+        tappedLine: tappedLine,
+        // The episode mutation is retired. The recording endpoint resolves member IDs.
+        send: send,
+        useForSpeechTraining: false);
+
 Future<ApiResult<int>> assignRecordingSpeakers(String conversationId, List<Map<String, dynamic>> selections,
-    {required String personId, required bool wholeRecording, String? episodeId, ApiSend? send}) async {
+    {required String personId,
+    required bool wholeRecording,
+    String? episodeId,
+    Map<String, String>? tappedLine,
+    ApiSend? send,
+    bool useForSpeechTraining = true}) async {
   final url = episodeId == null
       ? '${Env.apiBaseUrl}v1/conversations/${Uri.encodeComponent(conversationId)}/recording-speakers'
       : '${Env.apiBaseUrl}v1/episodes/${Uri.encodeComponent(episodeId)}/assign-speaker';
@@ -45,20 +66,27 @@ Future<ApiResult<int>> assignRecordingSpeakers(String conversationId, List<Map<S
       body: jsonEncode({
         'selections': selections,
         'whole_recording': wholeRecording,
+        'use_for_speech_training': useForSpeechTraining,
         'is_user': personId == 'user',
         'person_id': personId == 'user' || personId.isEmpty ? null : personId,
+        // The line the sheet was opened on: whole voice then keeps other listed lines named to someone else.
+        if (tappedLine != null) 'tapped_line': tappedLine,
       }),
     ),
     send: send,
     decode: decodeRecordingAssignment,
   );
   if (result is ApiFailure<Map<String, dynamic>>) {
+    if (!useForSpeechTraining) return ApiFailure(result.problem);
     if (result.problem.statusCode == 404 || result.problem.detail == 'recording_speaker_rename_disabled') {
       return _assignLegacy(conversationId, selections, personId, send);
     }
     return ApiFailure(result.problem);
   }
   final body = (result as ApiSuccess<Map<String, dynamic>>).data;
+  if (body['enabled'] == false && !useForSpeechTraining) {
+    return const ApiFailure(ApiProblem(ApiProblemKind.rejected, detail: 'recording_speaker_rename_disabled'));
+  }
   if (body['enabled'] == false) return _assignLegacy(conversationId, selections, personId, send);
   final outcomes = (body['conversations'] as List).cast<Map<String, dynamic>>();
   final failures = outcomes.where((row) => row['error'] != null).toList();

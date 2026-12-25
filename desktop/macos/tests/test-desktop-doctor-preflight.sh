@@ -23,10 +23,6 @@ cat >"$TMPDIR/bin/xcrun" <<'SH'
 #!/usr/bin/env bash
 echo "swift-driver version test"
 SH
-cat >"$TMPDIR/bin/cargo" <<'SH'
-#!/usr/bin/env bash
-echo "cargo 1.0.0"
-SH
 cat >"$TMPDIR/bin/node" <<'SH'
 #!/usr/bin/env bash
 echo "v20.0.0"

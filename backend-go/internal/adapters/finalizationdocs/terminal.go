@@ -3,6 +3,7 @@ package finalizationdocs
 import (
 	"context"
 	"errors"
+	"maps"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/finalization"
@@ -34,9 +35,16 @@ type terminalRequest struct {
 
 func (s Store) finish(ctx context.Context, g queue.Guarded, claim finalization.Claim, request terminalRequest) (finalization.TerminalState, error) {
 	var state finalization.TerminalState
-	err := s.withJob(ctx, g, claim, func(tx *docstore.Tx, ref docstore.Ref, job document, now time.Time) error {
+	var ledgerRevision int64
+	err := s.withJob(ctx, g, claim, "terminal", func(tx *docstore.Tx, ref jobTarget, job document, now time.Time, bound boundReader) error {
+		ledgerRevision = 0
+		jobState := terminal(job)
+		if s.SyncOnly && request.state == finalization.TerminalPending &&
+			(jobState == finalization.TerminalPending || jobState == finalization.TerminalComplete || jobState == finalization.TerminalDeliveryDropped) {
+			ledgerRevision = summaryLedgerRevision(job, bound().row)
+		}
 		var finishErr error
-		state, finishErr = finish(tx, ref, job, claim, request, now)
+		state, finishErr = finish(tx, ref, job, claim, request, now, bound)
 		return finishErr
 	})
 	if errors.Is(err, finalization.ErrStale) {
@@ -45,10 +53,11 @@ func (s Store) finish(ctx context.Context, g queue.Guarded, claim finalization.C
 	if err != nil {
 		return finalization.TerminalPending, err
 	}
+	s.observeSummaryLedger(ctx, g, claim, ledgerRevision, false)
 	return state, nil
 }
 
-func finish(tx *docstore.Tx, ref docstore.Ref, job document, claim finalization.Claim, req terminalRequest, now time.Time) (finalization.TerminalState, error) {
+func finish(tx *docstore.Tx, ref jobTarget, job document, claim finalization.Claim, req terminalRequest, now time.Time, bound boundReader) (finalization.TerminalState, error) {
 	if state := terminal(job); state != finalization.TerminalPending {
 		return state, nil
 	}
@@ -64,7 +73,7 @@ func finish(tx *docstore.Tx, ref docstore.Ref, job document, claim finalization.
 		return state, nil
 	case state == finalization.TerminalStale || state == finalization.TerminalDeadLetter:
 		var finishErr error
-		state, update, finishErr = prepareTerminalConversation(tx, claim, req, now)
+		state, update, finishErr = prepareTerminalConversation(tx, claim, req, now, bound())
 		if finishErr != nil || state == finalization.TerminalPending {
 			return state, finishErr
 		}
@@ -75,8 +84,8 @@ func finish(tx *docstore.Tx, ref docstore.Ref, job document, claim finalization.
 	return state, update()
 }
 
-func prepareTerminalConversation(tx *docstore.Tx, claim finalization.Claim, req terminalRequest, now time.Time) (finalization.TerminalState, func() error, error) {
-	ref, row, err := boundConversation(tx, claim)
+func prepareTerminalConversation(tx *docstore.Tx, claim finalization.Claim, req terminalRequest, now time.Time, snapshot boundSnapshot) (finalization.TerminalState, func() error, error) {
+	ref, row, err := snapshot.ref, snapshot.row, snapshot.err
 	if err != nil || row == nil {
 		return finalization.TerminalStale, nil, err
 	}
@@ -94,32 +103,52 @@ func prepareTerminalConversation(tx *docstore.Tx, claim finalization.Claim, req 
 	return req.state, update, err
 }
 
-func closeJob(tx *docstore.Tx, ref docstore.Ref, job document, state finalization.TerminalState, cause queue.Cause, now time.Time) error {
+func closeJob(tx *docstore.Tx, ref jobTarget, job document, state finalization.TerminalState, cause queue.Cause, now time.Time) error {
 	delta := map[string]int64{field[string](job, "status"): -1}
 	status, outcome := completed, "success"
-	job["last_failure_code"] = nil
+	patch := document{"last_failure_code": nil}
 	switch state {
 	case finalization.TerminalComplete, finalization.TerminalDeliveryDropped:
-		job["completed_at"] = now
+		patch["completed_at"] = now
 	case finalization.TerminalStale:
 		outcome = "stale"
-		job["finalization_outcome"], job["fanout_status"] = "fenced", "fenced"
-		job["completed_at"], job["fanout_fenced_at"] = now, now
+		patch["finalization_outcome"], patch["fanout_status"] = "fenced", "fenced"
+		patch["completed_at"], patch["fanout_fenced_at"] = now, now
 	case finalization.TerminalDeadLetter:
 		status, outcome = deadLetter, "failure"
-		job["terminal_at"], job["last_failure_code"] = now, string(cause)
+		patch["terminal_at"], patch["last_failure_code"] = now, string(cause)
 	case finalization.TerminalPending:
 		return finalization.ErrInvalid
 	}
 	delta[status]++
 	delta[outcome]++
-	job["status"], job["terminal_outcome"] = status, outcome
-	job["updated_at"], job["lease_expires_at"] = now, now
+	patch["status"], patch["terminal_outcome"] = status, outcome
+	patch["expires_at"] = now.Add(terminalRetention)
+	patch["updated_at"], patch["lease_expires_at"] = now, now
+	maps.Copy(job, patch)
 	delete(job, "reconcile_after_at")
 	if err := addProjection(tx, job, delta); err != nil {
 		return err
 	}
-	return tx.Set(ref, job)
+	if ref.folded && (state == finalization.TerminalComplete || state == finalization.TerminalDeliveryDropped) {
+		return closeFoldedSyncJob(tx, ref, job, patch)
+	}
+	return ref.replace(tx, job)
+}
+
+func closeFoldedSyncJob(tx *docstore.Tx, ref jobTarget, job, patch document) error {
+	// The receipt of a folded empty discard can be staged on the job
+	// earlier in this transaction. Preserve it with a masked closure.
+	patch["reconcile_after_at"] = docstore.DeleteField
+	for _, key := range []string{
+		"fanout_status", "fanout_completed_at", "fanout_key", "fanout_lease_epoch",
+		"go_delivery_dropped", "go_fanout_sync_revision",
+	} {
+		if value, present := job[key]; present {
+			patch[key] = value
+		}
+	}
+	return ref.update(tx, patch)
 }
 
 func terminal(job document) finalization.TerminalState {

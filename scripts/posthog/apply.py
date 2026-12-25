@@ -4,8 +4,12 @@
   plan   print the differences; exit 0
   drift  print the differences; exit 1 when there are any (run daily)
   apply  snapshot live state and require sampler enablement to match the plan
-         before any PATCH. Reconcile differing inputs, names and warehouse
-         should_sync. Execution order and untracked functions require manual repair.
+         before any PATCH. Reconcile differing Hog source, inputs, names and warehouse
+         should_sync and (where the file sets it) sync_frequency. Execution order and untracked functions require manual repair.
+
+canaryBuilds is written by the mobile release train. A legal live value (at most
+2 ios:<build> and 2 android:<build> entries, on the keep-list function only) is left
+alone; anything else is drift and is cleared to "" (SCA-3665).
 
 Stdlib only. The key comes from POSTHOG_PERSONAL_API_KEY and is never printed.
 Hog function inputs are read from the detail endpoint; the list endpoint omits them.
@@ -15,6 +19,7 @@ import datetime as dt
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -22,6 +27,9 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'contracts/analytics/posthog.json'
 DEFAULT_HOST = 'https://us.posthog.com'
+CANARY_KEY = 'canaryBuilds'
+CANARY_CAP = 2
+CANARY_ENTRY = re.compile(r'^(ios|android):[1-9][0-9]*$')
 
 
 class Client:
@@ -80,6 +88,27 @@ def same_number(a, b):
         return a == b
 
 
+def canary_legal(value, allowed):
+    """True when a live canaryBuilds value is one the Hog would honour, or empty."""
+    entries = [e.strip().lower() for e in str(value or '').split(',') if e.strip()]
+    if not entries:
+        return True
+    if not allowed or not all(CANARY_ENTRY.fullmatch(e) for e in entries):
+        return False
+    return all(sum(e.startswith(f'{p}:') for e in entries) <= CANARY_CAP for p in ('ios', 'android'))
+
+
+def canary_change(fn, live):
+    """A change clearing an illegal live canaryBuilds, or None."""
+    if CANARY_KEY not in (live.get('inputs') or {}):
+        return None
+    have = live_value(live, CANARY_KEY)
+    allowed = fn['kind'] == 'keep_list' and fn.get('hog_canary_exempt') is True
+    if canary_legal(have, allowed):
+        return None
+    return {'target': fn['id'], 'field': f'inputs.{CANARY_KEY}', 'live': have, 'desired': ''}
+
+
 def diff(config, live_functions, live_list, live_schemas):
     """Return [{target, field, live, desired}] between config and fetched live state."""
     changes = []
@@ -98,6 +127,10 @@ def diff(config, live_functions, live_list, live_schemas):
             changes.append({'target': fn['id'], 'field': 'enabled', 'live': live.get('enabled'), 'desired': fn['enabled']})
         if 'execution_order' in fn and 'execution_order' in live and live['execution_order'] != fn['execution_order']:
             changes.append({'target': fn['id'], 'field': 'execution_order', 'live': live['execution_order'], 'desired': fn['execution_order']})
+        if 'hog_file' in fn:
+            hog = (ROOT / fn['hog_file']).read_bytes().decode('utf-8')
+            if live.get('hog') != hog:
+                changes.append({'target': fn['id'], 'field': 'hog', 'live': live.get('hog'), 'desired': hog})
         for key, want in desired_inputs(fn).items():
             have = live_value(live, key)
             if key == 'randomSampling':
@@ -106,6 +139,9 @@ def diff(config, live_functions, live_list, live_schemas):
                 equal = same_number(have, want) if key == 'percentage' else have == want
             if not equal:
                 changes.append({'target': fn['id'], 'field': f'inputs.{key}', 'live': have, 'desired': want})
+        canary = canary_change(fn, live)
+        if canary:
+            changes.append(canary)
     for live in live_list:
         if live.get('type', 'transformation') == 'transformation' and live['id'] not in managed and not live.get('deleted'):
             changes.append({'target': live['id'], 'field': 'untracked', 'live': live.get('name'), 'desired': None})
@@ -115,8 +151,12 @@ def diff(config, live_functions, live_list, live_schemas):
         live = live_schemas.get(schema['schema_id'])
         if live is None:
             changes.append({'target': schema['name'], 'field': 'exists', 'live': None, 'desired': schema['schema_id']})
-        elif bool(live.get('should_sync')) != bool(schema['should_sync']):
-            changes.append({'target': schema['schema_id'], 'field': 'should_sync', 'live': live.get('should_sync'), 'desired': schema['should_sync']})
+        else:
+            if bool(live.get('should_sync')) != bool(schema['should_sync']):
+                changes.append({'target': schema['schema_id'], 'field': 'should_sync', 'live': live.get('should_sync'), 'desired': schema['should_sync']})
+            # Only schemas that pin a cadence manage it; the rest keep PostHog's value.
+            if 'sync_frequency' in schema and live.get('sync_frequency') != schema['sync_frequency']:
+                changes.append({'target': schema['schema_id'], 'field': 'sync_frequency', 'live': live.get('sync_frequency'), 'desired': schema['sync_frequency']})
     return changes
 
 
@@ -128,6 +168,8 @@ def describe(change):
         return f"{change['target']} {change['field']}: -{len(removed)} {removed} +{len(added)} {added}"
     if change['field'] == 'untracked':
         return f"{change['target']} untracked live transformation {live!r}: add it to posthog.json or delete it"
+    if change['field'] == 'hog':
+        return f"{change['target']} hog: live source differs from the committed file"
     detail = f"{change['target']} {change['field']}: {live!r} -> {want!r}"
     if change['field'] == 'enabled':
         return f'{detail} (manual release gate: verify and reconcile in PostHog, then rerun plan)'
@@ -151,13 +193,13 @@ def fetch(client, config):
 
 
 def patch_bodies(config, live_functions, changes):
-    """Group changes into one PATCH per target, sending only names and changed inputs."""
+    """Group changes into one PATCH per target, omitting inputs on source-only updates."""
     bodies = {}
     functions = {f['id']: f for f in config['functions']}
     for change in changes:
         target, field = change['target'], change['field']
-        if target in functions and field == 'name':
-            bodies.setdefault(('fn', target), {})['name'] = change['desired']
+        if target in functions and field in ('name', 'hog'):
+            bodies.setdefault(('fn', target), {})[field] = change['desired']
         elif target in functions and field.startswith('inputs.'):
             key = field.split('.', 1)[1]
             want = change['desired']
@@ -170,8 +212,8 @@ def patch_bodies(config, live_functions, changes):
             inputs = body.setdefault('inputs', {k: dict(v) for k, v in live_inputs.items()})
             kept = {k: v for k, v in (live_inputs.get(key) or {}).items() if k not in ('value', 'bytecode', 'bytecode_contract')}
             inputs[key] = dict(kept, value=want)
-        elif field == 'should_sync':
-            bodies.setdefault(('schema', target), {})['should_sync'] = change['desired']
+        elif field in ('should_sync', 'sync_frequency'):
+            bodies.setdefault(('schema', target), {})[field] = change['desired']
     return bodies
 
 
@@ -214,9 +256,21 @@ def main(argv=None):
         print('apply blocked before PATCH: verify all managed samplers and reconcile enablement, then rerun plan', file=sys.stderr)
         return 1
     project = config['project_id']
+    source_managed_ids = {fn['id'] for fn in config['functions'] if 'hog_file' in fn}
     for (kind, target), body in patch_bodies(config, live_functions, changes).items():
         if kind == 'fn':
             path = f'/api/projects/{project}/hog_functions/{target}/'
+            if target in source_managed_ids and 'inputs' in body:
+                # The inputs PATCH replaces the entire object. Read the dynamic
+                # canaryBuilds value again immediately before writing.
+                latest = client.get(path)
+                fn_changes = [change for change in changes
+                              if change['target'] == target and change['field'] != f'inputs.{CANARY_KEY}']
+                canary = canary_change(next(f for f in config['functions'] if f['id'] == target), latest)
+                fn_changes += [canary] if canary else []
+                if not fn_changes:
+                    continue
+                body = patch_bodies(config, {target: latest}, fn_changes)[(kind, target)]
         else:
             path = f'/api/projects/{project}/external_data_schemas/{target}/'
         client.patch(path, body)
@@ -226,6 +280,8 @@ def main(argv=None):
     for change in after:
         if change['field'] in ('enabled', 'execution_order', 'untracked', 'exists'):
             print(f'not applied by this tool, fix in PostHog or in the file: {describe(change)}')
+        elif change['field'] == 'hog':
+            print(describe(change))
     return 1 if after else 0
 
 

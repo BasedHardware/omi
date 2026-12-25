@@ -6,6 +6,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ .Release.Name }}-migrate
+  namespace: {{ .Release.Namespace }}
 spec:
   activeDeadlineSeconds: 120
   backoffLimit: 0

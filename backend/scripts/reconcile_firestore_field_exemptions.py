@@ -17,7 +17,11 @@ BACKEND_ROOT = ROOT / 'backend'
 sys.path.insert(0, str(BACKEND_ROOT))
 
 from scripts import firestore_field_indexes as field_indexes  # noqa: E402
-from scripts.reconcile_firestore_indexes import DEFAULT_DATABASE, verify_manifest_source  # noqa: E402
+from scripts.reconcile_firestore_indexes import (  # noqa: E402
+    DEFAULT_DATABASE,
+    validate_database_against_prod_manifest,
+    verify_manifest_source,
+)
 
 APPLY_CONFIRMATION = 'APPLY_FIRESTORE_FIELD_EXEMPTIONS'
 CommandRunner = Callable[..., Any]
@@ -139,6 +143,55 @@ def field_indexes_are_disabled(field: Mapping[str, Any]) -> bool:
     return (
         indexes == [] and config.get('usesAncestorConfig', False) is False and config.get('reverting', False) is False
     )
+
+
+def field_is_explicitly_indexed(field: Mapping[str, Any]) -> bool:
+    """True when a field has its own READY, nonempty index config, not one inherited from a map."""
+
+    config = field.get('indexConfig')
+    if not isinstance(config, Mapping) or config.get('usesAncestorConfig', False) is not False:
+        return False
+    indexes = config.get('indexes', [])
+    return (
+        isinstance(indexes, list)
+        and bool(indexes)
+        and all(isinstance(index, Mapping) and index.get('state') == 'READY' for index in indexes)
+    )
+
+
+def assert_kept_subfields_are_explicit(
+    *,
+    project: str,
+    database: str,
+    manifest: Mapping[str, Any],
+    exemptions: tuple[FieldExemption, ...],
+    runner: CommandRunner = subprocess.run,
+) -> None:
+    """Refuse to exempt a map while a declared indexed subfield still inherits from it.
+
+    Disabling the map first would delete the subfield's inherited index entries, so its queries
+    would fail until the additive override rebuilt them. The composite-indexes run creates and
+    waits for those overrides; run it before this one.
+    """
+
+    exempt = {(exemption.collection_group, exemption.field_path) for exemption in exemptions}
+    orphaned = []
+    for requirement in field_indexes.expected_field_requirements(manifest):
+        parents = requirement.field_path.split('.')[:-1]
+        if not any(
+            (requirement.collection_group, '.'.join(parents[: depth + 1])) in exempt for depth in range(len(parents))
+        ):
+            continue
+        child = FieldExemption(requirement.collection_group, requirement.field_path)
+        if not field_is_explicitly_indexed(
+            describe_field_exemption(project=project, database=database, exemption=child, runner=runner)
+        ):
+            orphaned.append(f'{child.collection_group}.{child.field_path}')
+    if orphaned:
+        raise RuntimeError(
+            'Declared indexed subfields are not yet READY under their own override: '
+            f'{", ".join(orphaned)}; dispatch operation=composite-indexes first, then retry field-exemptions'
+        )
 
 
 def find_missing_exemptions(
@@ -311,6 +364,15 @@ def reconcile(
         runner=runner,
     )
 
+    if dry_run or apply:
+        assert_kept_subfields_are_explicit(
+            project=project,
+            database=database,
+            manifest=manifest,
+            exemptions=exemptions,
+            runner=runner,
+        )
+
     if dry_run:
         for exemption in missing:
             print(
@@ -356,6 +418,7 @@ def main() -> int:
     parser.add_argument('--confirmation')
     args = parser.parse_args()
     try:
+        validate_database_against_prod_manifest(args.project, args.database)
         reconcile(
             project=args.project,
             database=args.database,

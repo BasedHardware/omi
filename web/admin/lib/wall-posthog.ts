@@ -123,6 +123,9 @@ export function activityQuery(
 
 export const CHURNED_ROW = "__churned";
 export const DAYS_ROW_PREFIX = "__days_";
+/** Days with foreground app use or MCP use: never sampled, so comparable across
+ * the 2026-11-23 capture-sampling cutover (DAYS_ROW_PREFIX counts are not). */
+export const FG_DAYS_ROW_PREFIX = "__fgdays_";
 /** UTC day number: HogQL's toDate() follows the project timezone. */
 const UTC_DAY = (at: string) => `intDiv(toUnixTimestamp(${at}),86400)`;
 
@@ -137,23 +140,29 @@ const UTC_DAY = (at: string) => `intDiv(toUnixTimestamp(${at}),86400)`;
  * the transition between adjacent weeks.
  * Columns: period, label, people, person_days, retained, new. `label` is the
  * primary platform, CHURNED_ROW (prior-period people absent this period) or
- * DAYS_ROW_PREFIX + qualified UTC days in the period; those reuse `people`.
+ * DAYS_ROW_PREFIX + qualified UTC days in the period, or FG_DAYS_ROW_PREFIX +
+ * foreground-or-MCP UTC days (actors with at least one); those reuse `people`.
+ * Every actor with a foreground or MCP day has weight 1, so the FG_DAYS rows
+ * are a complete count of that population before and after capture sampling.
  */
 export function weeklyGrowthQuery(end: Date, periods = 4) {
   const start = shiftDay(end, -7 * (periods + 1));
   const stop = sqlTime(end);
   const el = (t: string, i: number) => `tupleElement(${t},${i})`;
   return `WITH ${activityCtes(start, end, 7, "active", {
-    app: `,groupUniqArray(${UTC_DAY("qt")}) ds,min(anchor) a`,
-    mcp: `,groupUniqArray(mcp_days.utc_day) ds,toDateTime('1970-01-01 00:00:00','UTC') a`,
+    app: `,groupUniqArray(${UTC_DAY(
+      "qt"
+    )}) ds,min(anchor) a,groupUniqArrayIf(${UTC_DAY("qt")},fg) fds`,
+    mcp: `,groupUniqArray(mcp_days.utc_day) ds,toDateTime('1970-01-01 00:00:00','UTC') a,groupUniqArray(mcp_days.utc_day) fds`,
   })},
     ap AS (SELECT actor,period,
         argMax(p,tuple(p!='integrations',days,latest,-(${PLATFORM_RANK_SQL}))) primary,
         length(groupUniqArrayArray(ds)) n,
+        length(groupUniqArrayArray(fds)) nf,
         ${activeActorWeight("sum(fgn)", "max(cap_pct)")} weight,
         minIf(a,p!='integrations') anchor
       FROM pd GROUP BY actor,period),
-    pa AS (SELECT actor,groupArray(tuple(period,primary,n,weight)) rs,groupArray(period) ps,
+    pa AS (SELECT actor,groupArray(tuple(period,primary,n,weight,nf)) rs,groupArray(period) ps,
         minIf(anchor,anchor > toDateTime('1970-01-01 00:00:00','UTC')) first_seen
       FROM ap GROUP BY actor),
     labelled AS (SELECT arrayConcat(
@@ -173,7 +182,14 @@ export function weeklyGrowthQuery(end: Date, periods = 4) {
         arrayMap(r -> tuple(concat('${DAYS_ROW_PREFIX}',toString(least(${el(
     "r",
     3
-  )},7))),${el("r", 1)},0,false,false,1.0),rs)) ts FROM pa)
+  )},7))),${el("r", 1)},0,false,false,1.0),rs),
+        arrayMap(r -> tuple(concat('${FG_DAYS_ROW_PREFIX}',toString(least(${el(
+    "r",
+    5
+  )},7))),${el("r", 1)},0,false,false,1.0),arrayFilter(r -> ${el(
+    "r",
+    5
+  )} > 0,rs))) ts FROM pa)
     SELECT ${el("t", 2)} period,${el("t", 1)} label,toInt64(round(sum(${el(
     "t",
     6

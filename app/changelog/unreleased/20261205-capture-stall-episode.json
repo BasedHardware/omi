@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Measure capture-stall entries and clears in shadow as a typed analytics event; nothing is shown (SCA-6567 ruling 15)."
+}

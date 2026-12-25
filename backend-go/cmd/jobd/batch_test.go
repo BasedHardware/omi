@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/batchunit"
 	"github.com/BasedHardware/omi/backend-go/internal/conformance/kitstore"
@@ -67,7 +68,7 @@ func TestBatchValidatesFundingAuthorityAndCustodyAtIntake(t *testing.T) {
 		{"other-owner", "different", batchunit.StepSpeech}, {"other-operation", "held", "other-step"},
 	} {
 		key := wire.BatchKey("held", tc.id)
-		g := queue.GuardedForTest(t, tc.owner, key)
+		g := queuetest.Guarded(t, tc.owner, key)
 		if err := server.kit.PutResult(ctx, g, key, g.Operation(tc.step), "unrelated"); err != nil {
 			t.Fatal(err)
 		}
@@ -152,9 +153,17 @@ func TestBatchHTTPFundingExemptions(t *testing.T) {
 			wantCalls := int32(1)
 			if !tc.byok {
 				wantResult, wantCalls = "previously stored", 0
-				g := queue.GuardedForTest(t, owner, key)
+				g := queuetest.Guarded(t, owner, key)
 				if err := server.kit.PutResult(ctx, g, key, g.Operation(batchunit.StepSpeech), wantResult); err != nil {
 					t.Fatal(err)
+				}
+			}
+			if tc.byok {
+				bad := httptest.NewRecorder()
+				server.routes().ServeHTTP(bad, httptest.NewRequestWithContext(ctx, http.MethodPost, "/v1/batch/owner/units",
+					strings.NewReader(`{"unit_id":"unit","input":"rejected","order_at":"2026-01-01T00:00:00Z","route":"invalid"}`)))
+				if bad.Code != http.StatusBadRequest {
+					t.Fatalf("invalid route returned %d", bad.Code)
 				}
 			}
 			response := httptest.NewRecorder()
@@ -177,4 +186,15 @@ func TestBatchHTTPFundingExemptions(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRequestDeadlinePrecedesWriteTimeout(t *testing.T) {
+	t.Parallel()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/healthz", nil)
+	withRequestDeadline(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		deadline, ok := r.Context().Deadline()
+		if !ok || time.Until(deadline) >= 90*time.Second {
+			t.Fatal("database work can outlive response deadline")
+		}
+	})).ServeHTTP(httptest.NewRecorder(), req)
 }

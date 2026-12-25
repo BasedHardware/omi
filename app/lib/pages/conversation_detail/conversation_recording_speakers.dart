@@ -161,13 +161,17 @@ mixin ConversationRecordingSpeakers on ChangeNotifier {
     _recordingDisplaySegments = null;
   }
 
-  Future<ApiResult<int>> persistRecordingLabel(RecordingAssignmentCall assign, String conversationId,
-      List<String> segmentIds, String personId, int? speakerId) async {
+  Future<ApiResult<int>> persistRecordingLabel(
+      RecordingAssignmentCall assign, String conversationId, List<String> segmentIds, String personId, int? speakerId,
+      {String? tappedSegmentId}) async {
     speakerCoverageComplete = false;
+    final groups = recordingGroups(segmentIds);
+    final tappedOwner =
+        speakerId == null ? null : groups.entries.firstWhereOrNull((g) => g.value.contains(tappedSegmentId))?.key;
     final result = await assign(
         conversationId,
         [
-          for (final group in recordingGroups(segmentIds).entries)
+          for (final group in groups.entries)
             {
               'conversation_id': group.key,
               'segment_ids': group.value,
@@ -181,7 +185,8 @@ mixin ConversationRecordingSpeakers on ChangeNotifier {
         ],
         personId: personId,
         wholeRecording: speakerId != null,
-        episodeId: recordingEpisodeId);
+        episodeId: recordingEpisodeId,
+        tappedLine: tappedOwner == null ? null : {'conversation_id': tappedOwner, 'segment_id': tappedSegmentId!});
     speakerCoverageComplete = result is ApiSuccess<int> && !result.truncated;
     return result;
   }

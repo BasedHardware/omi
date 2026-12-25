@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Routes the Settings upgrade row and the home trial sheet through the superwall-paywalls flag added in #27946, which has not shipped in a store build yet; nothing changes for a reader the flag leaves out."
+}

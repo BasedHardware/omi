@@ -10,12 +10,16 @@ import 'package:provider/provider.dart';
 import 'package:quick_actions/quick_actions.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/capture/capture_mute_source.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/services/quick_actions_service.dart';
 import 'package:omi/utils/enums.dart';
 
 class _Device extends ChangeNotifier implements DeviceProvider {
+  @override
+  bool get havingNewFirmware => false;
+
   bool connected = false;
   @override
   bool get isConnected => connected;
@@ -27,17 +31,20 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   RecordingState state = RecordingState.stop;
   Object? toggleError;
   final toggles = <String>[];
+  final sources = <CaptureMuteSource>[];
   @override
   RecordingState get recordingState => state;
   @override
-  Future<void> pauseCapture() async {
+  Future<void> pauseCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {
     toggles.add('pause');
+    sources.add(source);
     if (toggleError != null) throw toggleError!;
   }
 
   @override
-  Future<void> resumeCapture() async {
+  Future<void> resumeCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {
     toggles.add('resume');
+    sources.add(source);
     if (toggleError != null) throw toggleError!;
   }
 
@@ -146,6 +153,9 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isStateError);
     service.updateShortcuts(context);
+    service.updateShortcuts(context);
+    expect(native.publications, hasLength(6));
+    await tester.pump(const Duration(seconds: 5));
     expect(native.publications, hasLength(7));
     await tester.pumpWidget(const SizedBox());
     device.dispose();
@@ -176,8 +186,9 @@ void main() {
     service.initialize(context);
     expect(native.publications, hasLength(1));
 
-    // The platform rejects the first changed publication; the failure clears
-    // the dedupe cache and schedules the bounded retry.
+    // The platform rejects the first changed publication. The dedupe cache
+    // stays, so a later unchanged update does not republish, and a bounded
+    // retry still runs.
     final failure = Completer<void>();
     native.nextCompletion = failure;
     device.connected = true;
@@ -186,8 +197,9 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isStateError);
     expect(native.publications, hasLength(2));
+    service.updateShortcuts(context);
+    expect(native.publications, hasLength(2));
 
-    // The retry must run even though the failed attempt cleared the cache.
     await tester.pump(const Duration(seconds: 5));
     expect(native.publications, hasLength(3), reason: 'the scheduled retry must republish the failed projection');
 
@@ -291,6 +303,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(capture.toggles, ['pause', 'resume']);
+    expect(capture.sources, everyElement(CaptureMuteSource.quickAction));
     expect(reports.map((r) => r.$1), everyElement(isStateError));
     expect(reports.map((r) => r.$2['capture_mute_action']), ['mute', 'unmute']);
     expect(reports.map((r) => r.$2['capture_mute_source']), everyElement('quick_action'));

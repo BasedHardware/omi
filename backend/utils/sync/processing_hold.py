@@ -25,6 +25,7 @@ MIN_QUIET_SECONDS = 120
 MAX_HOLD_SECONDS = 3600
 MAX_LATE_RUNS = 1
 FIELD = 'sync_processing_hold'
+GO_PENDING_FULL_SNAPSHOT = 'go_pending_full_snapshot'
 
 
 class ProcessingDeferred(RuntimeError):
@@ -246,3 +247,20 @@ def completion_patch(
     state.update(full_snapshot=dict(snapshot), pending_since=None, held=False)
     state.pop('unprocessed_donor', None)
     return state
+
+
+def settlement_patch(
+    existing: Mapping[str, Any],
+    snapshot: dict | None,
+    *,
+    automatic: bool = True,
+) -> dict:
+    state = dict(existing.get(FIELD) or {})
+    if snapshot is not None:
+        state = completion_patch(existing, snapshot, automatic=automatic)
+    else:
+        state.update(pending_since=None, held=False, unprocessed_donor=False)
+    # Retired Go admission markers (Wave B2); clear any left on a source.
+    state.pop('go_admission_candidate', None)
+    state.pop(GO_PENDING_FULL_SNAPSHOT, None)
+    return {FIELD: state}

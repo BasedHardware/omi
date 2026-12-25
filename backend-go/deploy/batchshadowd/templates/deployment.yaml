@@ -1,0 +1,78 @@
+{{- if not (kindIs "bool" .Values.enabled) }}
+{{- fail "enabled: expected a boolean" }}
+{{- end }}
+{{- if .Values.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels:
+      {{- include "batchshadowd.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "batchshadowd.labels" . | nindent 8 }}
+        service_name: batchshadowd
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 35
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: batchshadowd
+          command: ["/batchshadowd", "serve"]
+          image: {{ include "batchshadowd.image" . | quote }}
+          securityContext:
+            {{- include "batchshadowd.securityContext" . | nindent 12 }}
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ printf "%s-omi-batchshadow-runtime" .Values.environment }}
+                  key: DATABASE_URL
+            - {name: FIRESTORE_PROJECT, value: {{ include "batchshadowd.project" . | quote }}}
+            {{- with .Values.firestoreDatabaseId }}
+            {{- if ne $.Values.environment "prod" }}
+            {{- fail "firestoreDatabaseId selects a production database and is allowed only in prod" }}
+            {{- end }}
+            - {name: FIRESTORE_DATABASE_ID, value: {{ . | quote }}}
+            {{- end }}
+            - {name: BATCH_SHADOW_NAMESPACE, value: {{ printf "batch_pipeline_%s" .Values.environment | quote }}}
+            - {name: BATCH_SHADOW_COHORT_FILE, value: "/etc/batchshadow/cohort"}
+            - {name: BATCH_SHADOW_INGEST, value: {{ .Values.ingest | quote }}}
+            - {name: BATCH_SHADOW_POLL_SECONDS, value: {{ int .Values.pollSeconds | quote }}}
+            - {name: BATCH_SHADOW_MAX_UNITS_PER_PASS, value: {{ int .Values.maxUnitsPerPass | quote }}}
+            - {name: BATCH_SHADOW_FIRESTORE_READS_PER_HOUR, value: {{ int .Values.firestoreReadsPerHour | quote }}}
+            - {name: BATCH_SHADOW_FIRESTORE_READS_PER_DAY, value: {{ int .Values.firestoreReadsPerDay | quote }}}
+            - {name: BATCH_SHADOW_RETENTION_DAYS, value: {{ int .Values.retentionDays | quote }}}
+          volumeMounts:
+            - {name: cohort, mountPath: /etc/batchshadow, readOnly: true}
+          ports:
+            - {name: health, containerPort: 8080}
+            - {name: metrics, containerPort: 9090}
+          startupProbe:
+            httpGet: {path: /ready, port: health}
+            periodSeconds: 5
+            failureThreshold: 12
+            timeoutSeconds: 3
+          readinessProbe:
+            httpGet: {path: /ready, port: health}
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /health, port: health}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: cohort
+          secret:
+            secretName: {{ printf "%s-omi-batchshadow-cohort" .Values.environment }}
+            items:
+              - {key: cohort, path: cohort}
+{{- end }}

@@ -1,0 +1,567 @@
+[
+ {
+  "body": {
+   "account_generation": 0,
+   "api_generation": 0,
+   "auth_bootstrap_reachable": true,
+   "client_action": "none",
+   "legacy_writes_allowed": true,
+   "migration": {
+    "checkpoint_phase": "not_started",
+    "checkpoint_token": null,
+    "destination_backend_bound": false,
+    "manifest_id": null,
+    "schema_version": 1,
+    "stranded_new_data": false
+   },
+   "minimum_supported_builds": [
+    {
+     "minimum_supported_build": 0,
+     "platform": "android"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "ios"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "linux"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "macos"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "web"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "windows"
+    }
+   ],
+   "offline_queue_instruction": "none",
+   "product_traffic_allowed": true,
+   "schema_version": 1,
+   "state": "legacy",
+   "stranded_new_data": false,
+   "ui_generation": 0
+  },
+  "doc": null,
+  "headers": {},
+  "name": "absent",
+  "status": 200
+ },
+ {
+  "body": {
+   "account_generation": 0,
+   "api_generation": 0,
+   "auth_bootstrap_reachable": true,
+   "client_action": "none",
+   "legacy_writes_allowed": true,
+   "migration": {
+    "checkpoint_phase": "not_started",
+    "checkpoint_token": null,
+    "destination_backend_bound": false,
+    "manifest_id": null,
+    "schema_version": 1,
+    "stranded_new_data": false
+   },
+   "minimum_supported_builds": [
+    {
+     "minimum_supported_build": 0,
+     "platform": "android"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "ios"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "linux"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "macos"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "web"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "windows"
+    }
+   ],
+   "offline_queue_instruction": "none",
+   "product_traffic_allowed": true,
+   "schema_version": 1,
+   "state": "legacy",
+   "stranded_new_data": false,
+   "ui_generation": 0
+  },
+  "doc": {
+   "api_generation": 4,
+   "state": "legacy",
+   "ui_generation": 3,
+   "uid": "uid-account-reads"
+  },
+  "headers": {},
+  "name": "legacy",
+  "status": 200
+ },
+ {
+  "body": {
+   "account_generation": 2,
+   "api_generation": 0,
+   "auth_bootstrap_reachable": true,
+   "client_action": "migration_maintenance",
+   "legacy_writes_allowed": false,
+   "migration": {
+    "checkpoint_phase": "inventory",
+    "checkpoint_token": null,
+    "destination_backend_bound": false,
+    "manifest_id": null,
+    "schema_version": 1,
+    "stranded_new_data": false
+   },
+   "minimum_supported_builds": [
+    {
+     "minimum_supported_build": 0,
+     "platform": "android"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "ios"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "linux"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "macos"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "web"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "windows"
+    }
+   ],
+   "offline_queue_instruction": "quarantine",
+   "product_traffic_allowed": false,
+   "schema_version": 1,
+   "state": "migrating",
+   "stranded_new_data": false,
+   "ui_generation": 0
+  },
+  "doc": {
+   "account_generation": 2,
+   "checkpoint_phase": "inventory",
+   "state": "migrating",
+   "uid": "uid-account-reads"
+  },
+  "headers": {},
+  "name": "migrating",
+  "status": 200
+ },
+ {
+  "body": {
+   "account_generation": 0,
+   "api_generation": 0,
+   "auth_bootstrap_reachable": true,
+   "client_action": "migration_maintenance",
+   "legacy_writes_allowed": false,
+   "migration": {
+    "checkpoint_phase": "not_started",
+    "checkpoint_token": null,
+    "destination_backend_bound": false,
+    "manifest_id": null,
+    "schema_version": 1,
+    "stranded_new_data": false
+   },
+   "minimum_supported_builds": [
+    {
+     "minimum_supported_build": 0,
+     "platform": "android"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "ios"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "linux"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "macos"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "web"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "windows"
+    }
+   ],
+   "offline_queue_instruction": "quarantine",
+   "product_traffic_allowed": false,
+   "schema_version": 1,
+   "state": "migrating",
+   "stranded_new_data": false,
+   "ui_generation": 0
+  },
+  "doc": {
+   "state": "migrating",
+   "uid": "uid-account-reads"
+  },
+  "headers": {
+   "X-App-Platform": "ios",
+   "X-App-Version": "1.0+11"
+  },
+  "name": "migrating ios",
+  "status": 200
+ },
+ {
+  "body": {
+   "account_generation": 0,
+   "api_generation": 0,
+   "auth_bootstrap_reachable": true,
+   "client_action": "migration_maintenance",
+   "legacy_writes_allowed": false,
+   "migration": {
+    "checkpoint_phase": "not_started",
+    "checkpoint_token": null,
+    "destination_backend_bound": true,
+    "manifest_id": null,
+    "schema_version": 1,
+    "stranded_new_data": false
+   },
+   "minimum_supported_builds": [
+    {
+     "minimum_supported_build": 0,
+     "platform": "android"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "ios"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "linux"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "macos"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "web"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "windows"
+    }
+   ],
+   "offline_queue_instruction": "quarantine",
+   "product_traffic_allowed": false,
+   "schema_version": 1,
+   "state": "new",
+   "stranded_new_data": false,
+   "ui_generation": 0
+  },
+  "doc": {
+   "data_plane": "cell",
+   "destination_backend_bound": true,
+   "state": "new",
+   "uid": "uid-account-reads"
+  },
+  "headers": {},
+  "name": "new",
+  "status": 200
+ },
+ {
+  "body": {
+   "account_generation": 0,
+   "api_generation": 1,
+   "auth_bootstrap_reachable": true,
+   "client_action": "none",
+   "legacy_writes_allowed": true,
+   "migration": {
+    "checkpoint_phase": "not_started",
+    "checkpoint_token": null,
+    "destination_backend_bound": false,
+    "manifest_id": null,
+    "schema_version": 1,
+    "stranded_new_data": false
+   },
+   "minimum_supported_builds": [
+    {
+     "minimum_supported_build": 0,
+     "platform": "android"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "ios"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "linux"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "macos"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "web"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "windows"
+    }
+   ],
+   "offline_queue_instruction": "none",
+   "product_traffic_allowed": true,
+   "schema_version": 1,
+   "state": "legacy",
+   "stranded_new_data": false,
+   "ui_generation": 1
+  },
+  "doc": {
+   "api_generation": 1,
+   "state": "migrated",
+   "ui_generation": 1,
+   "uid": "uid-account-reads"
+  },
+  "headers": {},
+  "name": "migrated",
+  "status": 200
+ },
+ {
+  "body": {
+   "account_generation": 0,
+   "api_generation": 0,
+   "auth_bootstrap_reachable": true,
+   "client_action": "none",
+   "legacy_writes_allowed": true,
+   "migration": {
+    "checkpoint_phase": "not_started",
+    "checkpoint_token": "t",
+    "destination_backend_bound": false,
+    "manifest_id": "m-1",
+    "schema_version": 1,
+    "stranded_new_data": true
+   },
+   "minimum_supported_builds": [
+    {
+     "minimum_supported_build": 0,
+     "platform": "android"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "ios"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "linux"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "macos"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "web"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "windows"
+    }
+   ],
+   "offline_queue_instruction": "quarantine",
+   "product_traffic_allowed": true,
+   "schema_version": 1,
+   "state": "rolled_back_stranded",
+   "stranded_new_data": true,
+   "ui_generation": 0
+  },
+  "doc": {
+   "checkpoint_token": "t",
+   "manifest_id": "m-1",
+   "state": "rolled_back_stranded",
+   "stranded_new_data": true,
+   "uid": "uid-account-reads"
+  },
+  "headers": {},
+  "name": "stranded",
+  "status": 200
+ },
+ {
+  "body": {
+   "account_generation": 0,
+   "api_generation": 0,
+   "auth_bootstrap_reachable": true,
+   "client_action": "none",
+   "legacy_writes_allowed": true,
+   "migration": {
+    "checkpoint_phase": "not_started",
+    "checkpoint_token": null,
+    "destination_backend_bound": false,
+    "manifest_id": null,
+    "schema_version": 1,
+    "stranded_new_data": false
+   },
+   "minimum_supported_builds": [
+    {
+     "minimum_supported_build": 0,
+     "platform": "android"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "ios"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "linux"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "macos"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "web"
+    },
+    {
+     "minimum_supported_build": 0,
+     "platform": "windows"
+    }
+   ],
+   "offline_queue_instruction": "drain",
+   "product_traffic_allowed": true,
+   "schema_version": 1,
+   "state": "legacy",
+   "stranded_new_data": false,
+   "ui_generation": 0
+  },
+  "doc": {
+   "offline_queue_instruction": "drain",
+   "schema_version": 1,
+   "state": "legacy",
+   "uid": "uid-account-reads"
+  },
+  "headers": {},
+  "name": "full",
+  "status": 200
+ },
+ {
+  "body": {
+   "detail": {
+    "code": "account_cutover_state_unavailable",
+    "retryable": true
+   }
+  },
+  "doc": {
+   "state": "legacy",
+   "uid": "someone-else"
+  },
+  "headers": {},
+  "name": "wrong uid",
+  "status": 503
+ },
+ {
+  "body": {
+   "detail": {
+    "code": "account_cutover_state_unavailable",
+    "retryable": true
+   }
+  },
+  "doc": {
+   "state": "legacy"
+  },
+  "headers": {},
+  "name": "missing uid",
+  "status": 503
+ },
+ {
+  "body": {
+   "detail": {
+    "code": "account_cutover_state_unavailable",
+    "retryable": true
+   }
+  },
+  "doc": {
+   "state": "paused",
+   "uid": "uid-account-reads"
+  },
+  "headers": {},
+  "name": "unknown state",
+  "status": 503
+ },
+ {
+  "body": {
+   "detail": {
+    "code": "account_cutover_state_unavailable",
+    "retryable": true
+   }
+  },
+  "doc": {
+   "uid": "uid-account-reads",
+   "updated_at": 1
+  },
+  "headers": {},
+  "name": "unknown field",
+  "status": 503
+ },
+ {
+  "body": {
+   "detail": {
+    "code": "account_cutover_state_unavailable",
+    "retryable": true
+   }
+  },
+  "doc": {
+   "account_generation": -1,
+   "uid": "uid-account-reads"
+  },
+  "headers": {},
+  "name": "negative generation",
+  "status": 503
+ },
+ {
+  "body": {
+   "detail": {
+    "code": "account_cutover_state_unavailable",
+    "retryable": true
+   }
+  },
+  "doc": {
+   "manifest_id": "-x",
+   "uid": "uid-account-reads"
+  },
+  "headers": {},
+  "name": "bad manifest",
+  "status": 503
+ },
+ {
+  "body": {
+   "detail": {
+    "code": "account_cutover_state_unavailable",
+    "retryable": true
+   }
+  },
+  "doc": {
+   "schema_version": 2,
+   "uid": "uid-account-reads"
+  },
+  "headers": {},
+  "name": "schema 2",
+  "status": 503
+ }
+]

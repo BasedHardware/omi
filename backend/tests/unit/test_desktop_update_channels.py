@@ -4,6 +4,11 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
+from fakeredis import FakeRedis
+from database import redis_db
+from database.desktop_update_cache import BetaCacheUnavailable, fence_beta_pointer
+from utils import desktop_update_resolver as resolver
+from google.api_core.exceptions import AlreadyExists
 
 from database.desktop_update_channels import (
     BETA_ADMISSION_COLLECTION,
@@ -67,6 +72,24 @@ class TestNormalizeReleaseManifest:
 
 
 class TestReleaseManifestPersistence:
+    @pytest.mark.parametrize("same_manifest", [True, False])
+    def test_concurrent_registration_uses_the_committed_manifest(self, same_manifest):
+        manifest = _manifest()
+        winner = manifest if same_manifest else _manifest(changelog=["Different metadata"])
+        client = MagicMock()
+        ref = client.collection.return_value.document.return_value
+        ref.get.side_effect = [MagicMock(exists=False), MagicMock(exists=True, **{"to_dict.return_value": winner})]
+        ref.create.side_effect = AlreadyExists("immutable manifest exists")
+
+        if same_manifest:
+            assert register_release_manifest(manifest, firestore_client=client) == winner
+        else:
+            with pytest.raises(ValueError, match="different immutable metadata"):
+                register_release_manifest(manifest, firestore_client=client)
+
+        ref.create.assert_called_once_with(manifest)
+        assert ref.get.call_count == 2
+
     def test_registered_manifest_round_trips_through_retry_retained_read_and_promotion(self):
         """A Firestore snapshot preserves the canonical manifest bytes exactly."""
         client = StrictFirestore()
@@ -747,6 +770,108 @@ class TestServingBackendsProvenance:
 
 
 class TestBetaBreakglass:
+    @pytest.fixture(autouse=True)
+    def cache(self, monkeypatch):
+        cache = FakeRedis()
+        monkeypatch.setattr(redis_db, "request_deadline_redis_client", lambda: cache)
+        return cache
+
+    @pytest.fixture
+    def rollback_case(self, cache):
+        broken, target = self._stored(12084), self._stored(12073)
+        current = {
+            "platform": "macos",
+            "channel": "beta",
+            "release_id": broken["release_id"],
+            "build_number": broken["build_number"],
+            "generation": 4,
+        }
+        client = StrictFirestore(
+            {
+                (BETA_ADMISSION_COLLECTION, BETA_ADMISSION_DOCUMENT): _control(),
+                ("desktop_release_manifests", target["release_id"]): target,
+                ("desktop_release_manifests", broken["release_id"]): broken,
+                ("desktop_update_channels", "macos-beta"): current,
+            }
+        )
+        request = self._request(broken["release_id"], target["release_id"], 4, operation="rollback")
+        previous = {"pointer": current, "manifest": broken}
+        assert resolver.publish_beta_pointer_release(previous)
+        return client, request, previous, target
+
+    @pytest.mark.parametrize("interruption", [ConnectionError, SystemExit])
+    def test_abandoned_rollback_expires(self, cache, monkeypatch, rollback_case, interruption):
+        client, request, previous, target = rollback_case
+        # StrictFirestore writes eagerly. Isolate the failed attempt's uncommitted rows.
+        attempt = StrictFirestore(client.rows)
+        transaction = attempt.transaction()
+        monkeypatch.setattr(attempt, "transaction", lambda: transaction)
+        if interruption is SystemExit:
+            monkeypatch.setattr(transaction, "create", MagicMock(side_effect=SystemExit))
+        else:
+            monkeypatch.setattr(transaction, "_commit", MagicMock(side_effect=ConnectionError))
+        with pytest.raises(interruption):
+            rollback_beta(request, firestore_client=attempt)
+
+        monkeypatch.setattr(
+            resolver, "get_channel_release", lambda *args: get_channel_release(*args, firestore_client=client)
+        )
+        assert resolver.resolve_pointer_release("macos", "beta") == (None, "none", "publication_pending")
+        keys = [
+            redis_db._generic_cache_key(key("macos", "beta"))
+            for key in (resolver.live_cache_key, resolver.lkg_cache_key)
+        ]
+        for key in keys:
+            assert 0 < cache.ttl(key) <= 300
+            cache.expire(key, 0)
+        assert resolver.resolve_pointer_release("macos", "beta")[0]["manifest"] == previous["manifest"]
+
+        receipt = rollback_beta(request, firestore_client=client)
+        assert rollback_beta(request, firestore_client=client) == receipt
+        assert resolver.resolve_pointer_release("macos", "beta")[0]["manifest"] == target
+        assert cache.ttl(keys[1]) > 300
+
+    def test_retry_refreshes_pending_fence(self, cache, rollback_case):
+        client, request, _, _ = rollback_case
+        fence_beta_pointer(5)
+        keys = [
+            redis_db._generic_cache_key(key("macos", "beta"))
+            for key in (resolver.live_cache_key, resolver.lkg_cache_key)
+        ]
+        for key in keys:
+            cache.expire(key, 5)
+        rollback_beta(request, firestore_client=client)
+        assert all(cache.ttl(key) > 290 for key in keys)
+
+    @pytest.mark.parametrize("expire_live", [False, True])
+    def test_rollback_publication_recovery(self, cache, monkeypatch, expire_live, rollback_case):
+        client, request, previous, target = rollback_case
+        with monkeypatch.context() as unavailable:
+            unavailable.setattr(redis_db, "_PUBLISH_BETA_POINTER_CACHE", MagicMock(side_effect=ConnectionError))
+            with pytest.raises(BetaCacheUnavailable):
+                rollback_beta(request, firestore_client=client)
+            assert not client.transactions[-1].has_written
+
+        receipt = rollback_beta(request, firestore_client=client)
+        restored = {"pointer": receipt["pointer"], "manifest": receipt["manifest"]}
+        with monkeypatch.context() as failed:
+            failed.setattr(redis_db, "_PUBLISH_BETA_POINTER_CACHE", MagicMock(side_effect=ConnectionError))
+            assert resolver.publish_beta_pointer_release(restored) is None
+
+        if expire_live:
+            cache.delete(redis_db._generic_cache_key(resolver.live_cache_key("macos", "beta")))
+        monkeypatch.setattr(resolver, "get_channel_release", MagicMock(side_effect=ConnectionError))
+        assert resolver.resolve_pointer_release("macos", "beta")[0] is None
+        monkeypatch.setattr(resolver, "get_channel_release", lambda *_: previous)
+        assert resolver.resolve_pointer_release("macos", "beta")[0] is None
+
+        assert rollback_beta(request, firestore_client=client) == receipt
+        assert not client.transactions[-1].has_written
+        assert resolver.publish_beta_pointer_release(restored)
+        fence_beta_pointer(receipt["pointer"]["generation"])
+        for key in (resolver.live_cache_key, resolver.lkg_cache_key):
+            assert redis_db.get_generic_cache(key("macos", "beta"))["manifest"] == target
+
     def _stored(self, build: int, *, qualified: bool = True, qualification_tier: str | None = None):
         tag = f"v0.12.{build - 12000}+{build}-macos"
         tier = qualification_tier if qualification_tier is not None else ("T2" if qualified else "emergency")
@@ -806,8 +931,9 @@ class TestBetaBreakglass:
                 },
             }
         )
+        request = self._request(broken["release_id"], known_good["release_id"], 4, operation="rollback")
         receipt = rollback_beta(
-            self._request(broken["release_id"], known_good["release_id"], 4, operation="rollback"),
+            request,
             firestore_client=client,
             now=datetime(2026, 7, 22, 12, 5, tzinfo=timezone.utc),
         )
@@ -819,6 +945,10 @@ class TestBetaBreakglass:
         audit = client.rows[(BETA_BREAKGLASS_AUDITS_COLLECTION, audit_id)]
         assert audit["operation"] == "rollback"
         assert audit["resulting_generation"] == 5
+        assert receipt["manifest"] == known_good
+
+        assert rollback_beta(request, firestore_client=client) == receipt
+        assert not client.transactions[-1].has_written
 
     def test_rollback_accepts_signed_smoke_known_good(self):
         broken = self._stored(12084)

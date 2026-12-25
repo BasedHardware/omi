@@ -2,18 +2,33 @@
 
 import copy
 import json
+from dataclasses import replace
 from types import ModuleType, SimpleNamespace
 
 import jwt
 import pytest
 from fastapi import HTTPException
 
+from database import conversation_tombstones
+from testing.plugin_transport_test_keys import K2, config_for, keyring
 from testing.import_isolation import load_module_fresh, stub_modules
-from utils.plugin_transport import PluginTransport, authorize_app_setup, plugin_transport, strip_launch_credentials
+from utils.plugin_transport import (
+    BACKUP_AUDIO,
+    PluginTransport,
+    authorize_app_setup,
+    plugin_transport,
+    strip_launch_credentials,
+)
 
 KEY = 'synthetic-transport-secret-with-32-bytes'
 APP = 'synthetic-pcloud'
-TRANSPORT = PluginTransport(APP, 'https://backup.example.invalid', KEY)
+TRANSPORT = PluginTransport(APP, 'https://backup.example.invalid', capabilities=frozenset({BACKUP_AUDIO}))
+
+
+@pytest.fixture(autouse=True)
+def signing_environment(monkeypatch):
+    for name, value in config_for().items():
+        monkeypatch.setenv(name, value)
 
 
 @pytest.mark.parametrize('raw', ['', '{}'])
@@ -29,8 +44,13 @@ def test_unregistered_legacy_app_is_unchanged(monkeypatch, raw):
     [
         '[]',
         '{bad',
+        f'{{"{APP}":{{}},"{APP}":{{}}}}',
+        json.dumps({APP: {'base_url': TRANSPORT.base_url, 'capabilities': ['unknown']}}),
+        json.dumps({APP: {'base_url': TRANSPORT.base_url, 'capabilities': [BACKUP_AUDIO, BACKUP_AUDIO]}}),
+        json.dumps({APP: {'base_url': TRANSPORT.base_url, 'capabilities': BACKUP_AUDIO}}),
         json.dumps({APP: {'base_url': 'http://localhost', 'key': KEY}}),
         json.dumps({APP: {'base_url': 'https://backup.example.invalid', 'key': 'short'}}),
+        json.dumps({APP: {'base_url': TRANSPORT.base_url, 'health_path': '//other.example.invalid/health'}}),
     ],
 )
 def test_bad_registration_fails_closed(monkeypatch, raw):
@@ -39,8 +59,22 @@ def test_bad_registration_fails_closed(monkeypatch, raw):
         plugin_transport(APP)
 
 
+def test_health_url_uses_the_registered_app_path(monkeypatch):
+    monkeypatch.setenv(
+        'OMI_PLUGIN_TRANSPORT_JSON',
+        json.dumps(
+            {
+                APP: {'base_url': TRANSPORT.base_url},
+                'zapier': {'base_url': 'https://plugins.example.invalid/', 'health_path': '/zapier/health'},
+            }
+        ),
+    )
+    assert plugin_transport(APP).health_url() == TRANSPORT.base_url + '/health'
+    assert plugin_transport('zapier').health_url() == 'https://plugins.example.invalid/zapier/health'
+
+
 def test_setup_urls_are_per_account_deep_copies(monkeypatch):
-    monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', json.dumps({APP: {'base_url': TRANSPORT.base_url, 'key': KEY}}))
+    monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', json.dumps({APP: {'base_url': TRANSPORT.base_url}}))
 
     class App:
         id = APP
@@ -91,8 +125,17 @@ def test_delivery_binds_body_path_and_principal():
         TRANSPORT.decode(headers['X-Omi-Plugin-Authorization'], 'setup')
 
 
+def test_registration_requires_a_signer_matching_the_keyring(monkeypatch):
+    monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', json.dumps({APP: {'base_url': TRANSPORT.base_url}}))
+    assert plugin_transport(APP).capabilities == frozenset()
+    monkeypatch.setenv('OMI_PLUGIN_VERIFY_KEYS', keyring(k1=K2))
+    with pytest.raises(ValueError, match='does not match'):
+        plugin_transport(APP)
+    assert plugin_transport('legacy') is None
+
+
 def test_owner_edit_cannot_persist_a_launch_capability(monkeypatch):
-    monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', json.dumps({APP: {'base_url': TRANSPORT.base_url, 'key': KEY}}))
+    monkeypatch.setenv('OMI_PLUGIN_TRANSPORT_JSON', json.dumps({APP: {'base_url': TRANSPORT.base_url}}))
     metadata = {
         'auth_steps': [{'url': TRANSPORT.setup_url(TRANSPORT.base_url + '/setup/pcloud?theme=light', 'user')}],
         'app_home_url': TRANSPORT.setup_url(TRANSPORT.base_url + '/setup/pcloud', 'user'),
@@ -103,7 +146,9 @@ def test_owner_edit_cannot_persist_a_launch_capability(monkeypatch):
 
 
 @pytest.fixture
-def audio_boundary():
+def audio_boundary(monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     calls = []
 
     def module(name, **attrs):
@@ -169,4 +214,33 @@ def test_audio_rechecks_current_access_not_only_grant(audio_boundary, status):
     with pytest.raises(HTTPException) as exc:
         boundary.backup_audio_manifest(APP, 'conversation', 'Bearer ' + token)
     assert exc.value.status_code in (403, 404)
+    assert not any(call[0] == 'audio' for call in calls)
+
+
+@pytest.mark.parametrize('include_audio', [False, True], ids=['HEAD', 'GET'])
+def test_audio_capability_removal_revokes_outstanding_grants(audio_boundary, include_audio):
+    boundary, calls = audio_boundary
+    token = TRANSPORT.token('user-a', 'audio', conversation_id='conversation-a')
+    boundary.plugin_transport = lambda app: replace(TRANSPORT, capabilities=frozenset())
+    with pytest.raises(HTTPException) as rejected:
+        boundary.backup_audio_manifest(APP, 'conversation-a', 'Bearer ' + token, include_audio=include_audio)
+    assert rejected.value.status_code == 401
+    assert calls == []
+
+
+def test_validate_url_accepts_registered_origin_root():
+    root_transport = PluginTransport(app_id=APP, base_url='https://plugin.example')
+    root_transport.validate_url('https://plugin.example')
+    root_transport.validate_url('https://plugin.example?uid=user-a')
+    root_transport.validate_url('https://plugin.example/')
+
+
+@pytest.mark.parametrize('include_audio', [False, True], ids=['HEAD', 'GET'])
+def test_prior_grant_cannot_access_a_hidden_recording(audio_boundary, include_audio):
+    boundary, calls = audio_boundary
+    token = TRANSPORT.token('user-a', 'audio', conversation_id='conversation-a')
+    boundary.get_conversation = lambda uid, cid: {'recording': True, 'id': cid, 'audio_files': [{'id': 'file'}]}
+    with pytest.raises(HTTPException) as rejected:
+        boundary.backup_audio_manifest(APP, 'conversation-a', 'Bearer ' + token, include_audio=include_audio)
+    assert rejected.value.status_code == 404
     assert not any(call[0] == 'audio' for call in calls)

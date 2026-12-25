@@ -229,7 +229,6 @@ async def stage_upload(
                 input_language,
                 unit.wav,
                 surface='batch',
-                cohort_key=uid,
                 before_probe=probe,
                 before_self_probe=probe,
             )

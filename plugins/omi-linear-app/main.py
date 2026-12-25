@@ -13,7 +13,9 @@ from typing import Optional, Dict, Any, List, Tuple
 
 import requests
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request, Query
+import asyncio
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -26,6 +28,18 @@ from db import (
     store_default_team,
     get_default_team,
     get_user_settings,
+)
+from omi_plugin_auth import (
+    auth_ready,
+    clear_oauth,
+    finish_oauth,
+    page_account,
+    require_session,
+    require_status,
+    require_tool_call,
+    signin_required_page,
+    start_oauth,
+    start_session,
 )
 from models import (
     ChatToolResponse,
@@ -417,7 +431,7 @@ def get_user_profile(uid: str) -> Optional[LinearUser]:
 # ============================================
 
 @app.get("/", response_class=HTMLResponse)
-async def home(request: Request, uid: Optional[str] = None):
+async def home(request: Request, uid: Optional[str] = None, omi_token: Optional[str] = None):
     """Home page / App settings page."""
     if not uid:
         return templates.TemplateResponse("setup.html", {
@@ -425,6 +439,8 @@ async def home(request: Request, uid: Optional[str] = None):
             "authenticated": False,
             "error": "Missing user ID"
         })
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Linear")
     
     tokens = get_linear_tokens(uid)
     authenticated = tokens is not None
@@ -439,7 +455,7 @@ async def home(request: Request, uid: Optional[str] = None):
         teams = get_user_teams(uid)
         default_team = get_default_team(uid)
     
-    return templates.TemplateResponse("setup.html", {
+    return start_session(templates.TemplateResponse("setup.html", {
         "request": request,
         "uid": uid,
         "authenticated": authenticated,
@@ -447,26 +463,31 @@ async def home(request: Request, uid: Optional[str] = None):
         "teams": teams,
         "default_team": default_team,
         "oauth_url": f"/auth/linear?uid={urllib.parse.quote(uid, safe='')}"
-    })
+    }), uid)
 
 
 @app.get("/auth/linear")
-async def linear_auth(uid: str):
-    """Initiate Linear OAuth flow."""
+async def linear_auth(request: Request, uid: str, omi_token: Optional[str] = None):
+    """Initiate Linear OAuth flow for the signed-in account."""
     if not uid:
         raise HTTPException(status_code=400, detail="User ID is required")
-    
+    if await asyncio.to_thread(page_account, request, uid, omi_token) is None:
+        return signin_required_page("Linear")
+
+    # A random state bound to this account and browser; never the uid itself.
+    response = RedirectResponse(url="/")
+    state = start_oauth(response, uid)
     params = {
         "client_id": LINEAR_CLIENT_ID,
         "response_type": "code",
         "redirect_uri": LINEAR_REDIRECT_URI,
         "scope": ",".join(LINEAR_SCOPES),
-        "state": uid,
+        "state": state,
         "prompt": "consent",
     }
     
-    auth_url = f"{LINEAR_AUTH_URL}?{urllib.parse.urlencode(params)}"
-    return RedirectResponse(url=auth_url)
+    response.headers["location"] = f"{LINEAR_AUTH_URL}?{urllib.parse.urlencode(params)}"
+    return start_session(response, uid)
 
 
 @app.get("/auth/linear/callback", response_class=HTMLResponse)
@@ -486,7 +507,17 @@ async def linear_callback(request: Request, code: str = None, state: str = None,
             "error": "Invalid callback parameters"
         })
     
-    uid = state
+    # The account comes from the signed state cookie of the browser that started
+    # this flow, never from the state value itself.
+    uid = finish_oauth(request, state)
+    if not uid:
+        response = templates.TemplateResponse("setup.html", {
+            "request": request,
+            "authenticated": False,
+            "error": "This sign-in link expired. Open Linear settings from Omi again."
+        })
+        response.status_code = 400
+        return response
     
     # Exchange code for tokens
     response = requests.post(
@@ -521,35 +552,39 @@ async def linear_callback(request: Request, code: str = None, state: str = None,
     )
     
     # Redirect to home with uid
-    return RedirectResponse(url=f"/?uid={urllib.parse.quote(uid, safe='')}")
+    response = RedirectResponse(url=f"/?uid={urllib.parse.quote(uid, safe='')}", status_code=303)
+    return clear_oauth(start_session(response, uid))
 
 
 @app.get("/setup/linear", tags=["setup"])
-async def check_setup(uid: str):
+async def check_setup(request: Request, uid: str):
     """Check if the user has completed Linear setup (used by Omi)."""
+    require_status(request, uid)
     tokens = get_linear_tokens(uid)
     return {"is_setup_completed": tokens is not None}
 
 
 @app.post("/settings/default-team")
-async def set_default_team(uid: str, team_id: str, team_name: str):
-    """Set the default team for a user."""
+async def set_default_team(request: Request, uid: str, team_id: str, team_name: str):
+    """Set the default team for a user. Requires the signed-in settings session."""
+    require_session(request, uid)
     store_default_team(uid, team_id, team_name)
     return {"success": True, "message": f"Default team set to: {team_name}"}
 
 
-@app.get("/disconnect")
-async def disconnect_linear(uid: str):
-    """Disconnect Linear account."""
+@app.post("/disconnect")
+async def disconnect_linear(request: Request, uid: str):
+    """Disconnect Linear account. Requires the signed-in settings session."""
+    require_session(request, uid)
     delete_linear_tokens(uid)
-    return RedirectResponse(url=f"/?uid={urllib.parse.quote(uid, safe='')}")
+    return RedirectResponse(url=f"/?uid={urllib.parse.quote(uid, safe='')}", status_code=303)
 
 
 # ============================================
 # Chat Tool Endpoints
 # ============================================
 
-@app.post("/tools/create_issue", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/create_issue", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_create_issue(request: Request):
     """
     Create a new issue in Linear.
@@ -710,7 +745,7 @@ def coerce_limit(value: Any, default: int = 10, min_val: int = 1, max_val: int =
     return val
 
 
-@app.post("/tools/list_my_issues", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/list_my_issues", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_list_my_issues(request: Request):
     """
     List issues assigned to the user.
@@ -793,7 +828,7 @@ async def tool_list_my_issues(request: Request):
         return ChatToolResponse(error=f"Failed to list issues: {str(e)}")
 
 
-@app.post("/tools/list_recent_issues", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/list_recent_issues", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_list_recent_issues(request: Request):
     """
     List recent issues in Linear workspace.
@@ -893,7 +928,7 @@ async def tool_list_recent_issues(request: Request):
         return ChatToolResponse(error=f"Failed to list issues: {str(e)}")
 
 
-@app.post("/tools/update_issue_status", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/update_issue_status", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_update_issue_status(request: Request):
     """
     Update the status of an issue.
@@ -991,7 +1026,7 @@ async def tool_update_issue_status(request: Request):
         return ChatToolResponse(error=f"Failed to update issue: {str(e)}")
 
 
-@app.post("/tools/search_issues", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/search_issues", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_search_issues(request: Request):
     """
     Search for issues in Linear.
@@ -1095,7 +1130,7 @@ async def tool_search_issues(request: Request):
         return ChatToolResponse(error=f"Search failed: {str(e)}")
 
 
-@app.post("/tools/get_issue", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/get_issue", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_get_issue(request: Request):
     """
     Get details of a specific issue.
@@ -1172,7 +1207,7 @@ async def tool_get_issue(request: Request):
         return ChatToolResponse(error=f"Failed to get issue: {str(e)}")
 
 
-@app.post("/tools/add_comment", tags=["chat_tools"], response_model=ChatToolResponse)
+@app.post("/tools/add_comment", tags=["chat_tools"], response_model=ChatToolResponse, dependencies=[Depends(require_tool_call)])
 async def tool_add_comment(request: Request):
     """
     Add a comment to an issue.
@@ -1422,6 +1457,7 @@ async def get_omi_tools_manifest():
 
 @app.get("/health")
 async def health_check():
+    await asyncio.to_thread(auth_ready)
     """Health check endpoint."""
     return {"status": "healthy", "service": "linear-omi-integration"}
 

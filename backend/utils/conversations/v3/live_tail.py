@@ -163,16 +163,9 @@ def word_count(lines) -> int:
     return sum(text_word_count(entry[0]) for line in lines or () for entry in line)
 
 
-def uncovered(lines, row) -> list[list[list]]:
-    """``lines`` without the words stored text of ``row`` already covers, and without words from outside it.
-
-    Stored lines are timed in seconds from the conversation's start; tail words carry the phone's capture
-    time, the same clock that stamps its recordings. A word counts as stored when its middle lies within
-    ``COVER_PAD`` of a stored line, and as foreign when it starts more than that before the conversation.
-    """
-    started = row.get('started_at')
-    if not isinstance(started, datetime):
-        return []
+def stored_word_coverage(row):
+    """Return a timestamp lookup over the row's nonempty stored segments, with recogniser timing slack."""
+    started = row['started_at']
     origin = (started if started.tzinfo else started.replace(tzinfo=timezone.utc)).timestamp()
     pad = COVER_PAD.total_seconds()
     spans = []
@@ -201,6 +194,22 @@ def uncovered(lines, row) -> list[list[list]]:
                 high = mid
         return low < len(merged) and merged[low][0] <= at
 
+    return stored
+
+
+def uncovered(lines, row) -> list[list[list]]:
+    """``lines`` without the words stored text of ``row`` already covers, and without words from outside it.
+
+    Stored lines are timed in seconds from the conversation's start; tail words carry the phone's capture
+    time, the same clock that stamps its recordings. A word counts as stored when its middle lies within
+    ``COVER_PAD`` of a stored line, and as foreign when it starts more than that before the conversation.
+    """
+    started = row.get('started_at')
+    if not isinstance(started, datetime):
+        return []
+    origin = (started if started.tzinfo else started.replace(tzinfo=timezone.utc)).timestamp()
+    pad = COVER_PAD.total_seconds()
+    stored = stored_word_coverage(row)
     out = []
     for line in lines or ():
         rest = [e for e in line if e[1] >= origin - pad and not stored((e[1] + e[2]) / 2)]

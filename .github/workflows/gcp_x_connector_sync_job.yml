@@ -54,6 +54,31 @@ jobs:
             exit 1
           fi
 
+      # Production runs only merged main: branch=main pins the dispatching
+      # workflow commit, and an exact SHA must be an ancestor of main.
+      - name: Resolve production deploy source
+        id: deploy_source
+        if: github.event.inputs.environment == 'prod'
+        env:
+          DISPATCH_REF: ${{ github.ref }}
+          BRANCH_INPUT: ${{ github.event.inputs.branch }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$DISPATCH_REF" != refs/heads/main ]]; then
+            echo "::error title=Main-only production deploy::Production deploys must be dispatched from main." >&2
+            exit 1
+          fi
+          if [[ "$BRANCH_INPUT" == main ]]; then
+            source_sha="$WORKFLOW_SHA"
+          elif [[ "$BRANCH_INPUT" =~ ^[0-9a-f]{40}$ && "$BRANCH_INPUT" != 0000000000000000000000000000000000000000 ]]; then
+            source_sha="$BRANCH_INPUT"
+          else
+            echo "::error title=Main-only production deploy::Production branch must be main or a full lowercase commit SHA." >&2
+            exit 1
+          fi
+          echo "sha=$source_sha" >> "$GITHUB_OUTPUT"
+
       # Retain this until the summary shows it no longer buys enough headroom.
       - name: Measure runner disk cleanup
         run: |
@@ -70,11 +95,27 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.inputs.branch }}
+          ref: ${{ github.event.inputs.environment == 'prod' && steps.deploy_source.outputs.sha || github.event.inputs.branch }}
+          fetch-depth: ${{ github.event.inputs.environment == 'prod' && '0' || '1' }}
 
       - name: Resolve checked-out source identity
+        env:
+          DEPLOY_ENVIRONMENT: ${{ github.event.inputs.environment }}
+          ADMITTED_SHA: ${{ steps.deploy_source.outputs.sha }}
         run: |
           set -euo pipefail
+          if [[ "$DEPLOY_ENVIRONMENT" == prod ]]; then
+            head_sha="$(git rev-parse 'HEAD^{commit}')"
+            if [[ "$head_sha" != "$ADMITTED_SHA" ]]; then
+              echo "ERROR: checked-out HEAD $head_sha does not match the admitted production source." >&2
+              exit 1
+            fi
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            if ! git merge-base --is-ancestor "$head_sha" origin/main; then
+              echo "ERROR: checked-out HEAD $head_sha is not an ancestor of origin/main; only merged code may deploy to production." >&2
+              exit 1
+            fi
+          fi
           echo "CHECKED_OUT_SHA=$(git rev-parse 'HEAD^{commit}')" >> "$GITHUB_ENV"
 
       - name: Checkout immutable Firestore gate controls
@@ -88,12 +129,14 @@ jobs:
             .github/actions/firestore-readiness
             backend/scripts
             backend/database
+            backend/deploy
 
       - name: Verify serving Firestore indexes
         uses: ./.github/firestore-workflow/.github/actions/firestore-readiness
         with:
           source_sha: ${{ env.CHECKED_OUT_SHA }}
           project_id: ${{ vars.RUNTIME_GCP_PROJECT_ID }}
+          database: ${{ github.event.inputs.environment == 'prod' && 'omi-uc1' || vars.FIRESTORE_DATABASE_ID || '(default)' }}
           workload_identity_provider: ${{ github.event.inputs.environment == 'prod' && 'projects/208440318997/locations/global/workloadIdentityPools/omi-gha-deploy-prod/providers/github' || 'projects/1031333818730/locations/global/workloadIdentityPools/omi-gha-deploy-dev/providers/github' }}
           service_account: omi-ci-index-check@based-hardware.iam.gserviceaccount.com
 
@@ -119,6 +162,8 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Compute short SHA
         id: image-tag

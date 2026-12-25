@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 import database.outbox_firestore as outbox_firestore_module
+from database.enrichment_outbox_schema import RECEIPT_OWNER_FIELD, receipt_owner_key
 from database.outbox import Claim, Outcome
 from database.outbox_firestore import ENRICHMENT_OUTBOX as outbox, firestore_outbox
 from database.outbox import OutboxKind
@@ -24,7 +25,7 @@ PAYLOAD = {'conversation_id': 'c', 'language': 'en'}
 def rows(state, monkeypatch):  # noqa: F811
     monkeypatch.setenv('DEMAND_PROCESSING_ENABLED', 'false')
     monkeypatch.setenv('FIRST_WEEK_SUMMARY_GUARANTEE_ENABLED', 'false')
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: False)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: False)
     return state
 
 
@@ -120,7 +121,7 @@ def test_claim_key_fences_stale_wakes_busy_leases_and_not_due_rows(rows):
 
 def test_privacy_fence_discards_before_claim(rows, monkeypatch):
     _enqueue(1.0)
-    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id: True)
+    monkeypatch.setattr(custody, 'discard_blocked', lambda _row_id, **_kwargs: True)
     assert outbox.claim_key(KEY, rows[0][KEY]['task_token'], 120, now=10) is Outcome.DISCARDED
 
 
@@ -194,6 +195,7 @@ def test_record_summary_keeps_a_dormant_receipt(rows):
     assert outbox.ack(claim, 'processed', now=11)
     receipt = state_rows[KEY]
     assert receipt['dormant'] and receipt['summary_seen'] and receipt['uid'] is None
+    assert receipt[RECEIPT_OWNER_FIELD] == receipt_owner_key('u')
     assert 'summary_seen_by' not in receipt
 
 
@@ -397,3 +399,32 @@ def test_expedite_makes_an_open_obligation_due_now_under_a_new_token():
     assert {k: v for k, v in new.items() if k not in {'due_at', 'task_due_at', 'task_token', 'version'}} == {
         'lease_until': 0
     }
+
+
+@pytest.mark.parametrize(
+    ('effects', 'version', 'revision', 'expected'),
+    [(True, 2, 7, 7), (False, 2, 7, None), (True, 3, 7, None), (True, 2, True, None), (True, 2, -1, None)],
+)
+def test_go_eager_metadata_is_scoped_to_the_published_effects_version(effects, version, revision, expected):
+    row = dict(
+        uid='u',
+        owner='owner',
+        task_token='a' * 32,
+        lease_until=123,
+        version=version,
+        effects_only=effects,
+        go_eager_version=2,
+        go_eager_revision=revision,
+    )
+    claim = outbox_firestore_module._claim(row, KEY)
+    assert claim.payload.get('go_eager_revision') == expected
+
+
+def test_expired_go_notes_reservation_keeps_its_paid_turn_and_releases_new_versions(rows):
+    _enqueue(1.0)
+    row = rows[0][KEY]
+    row.update(go_session_summary='session', go_batch_version=row['version'], go_batch_notes_key='operation')
+    assert outbox.claim_key(KEY, row['task_token'], 120, now=1000) == Outcome.BUSY
+    assert reprocess.run(KEY, row['task_token'], lambda *_: pytest.fail('duplicate paid turn'), now=1000) == 'busy'
+    _enqueue(50.0, now=20)
+    assert _claim(rows).lease_token

@@ -11,6 +11,7 @@
  * Safe to call even if the IMU or UTC time is not available.
  */
 void lsm6dsl_time_prepare_for_system_off(void);
+void lsm6dsl_power_off(void);
 
 /**
  * @brief On boot, adjust UTC epoch using IMU timestamp delta.

@@ -23,6 +23,7 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': 'fixture-owner'});
     await SharedPreferencesUtil.init(mirrorNativeAuthToken: false);
+    await SharedPreferencesUtil().cacheConversations([_row('fixture-cache')]);
   });
 
   test('successful initial refresh merges the newest page without dropping cached older pages', () async {

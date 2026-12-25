@@ -5,7 +5,7 @@ from models import Conversation, EndpointResponse
 from utils import num_tokens_from_string
 
 router = APIRouter()
-chat = ChatOpenAI(model='gpt-4o', temperature=0)
+chat = ChatOpenAI(model='gpt-6-luna', reasoning_effort='none')
 
 
 @router.post('/conversation-feedback', tags=['conversation-created-example'], response_model=EndpointResponse)

@@ -7,6 +7,7 @@ import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/firmware_update_telemetry.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -274,6 +275,7 @@ void main() {
     AnalyticsManager().pageOpened('Settings');
 
     expect(adapter.interactionContexts, [const _InteractionContext(screenName: 'Settings', target: 'screen')]);
+    expect(AnalyticsManager.currentScreen.value, 'Settings'); // what ScreenContextObserver saves
   });
 
   test('event-owned app context survives globals; globals fill absent keys', () async {
@@ -353,6 +355,7 @@ void main() {
       'file_count': 2,
       'total_bytes': 4096,
       'claims_live_capture': true,
+      'held_for_user': false,
       'upload_source': 'offline_audio_queue',
       'app_platform': 'unknown',
       'app_version': '2.3.4',
@@ -496,6 +499,26 @@ void main() {
       'recording_hardware_type': 'phone',
       'recording_firmware_revision': 'not_applicable',
     });
+  });
+
+  test('checkout preserves registered mobile sources and still falls back for unregistered sources', () async {
+    final adapter = _FakeAnalyticsAdapter();
+    AnalyticsManager.configure(adapter);
+    await AnalyticsManager.init();
+
+    const sources = ['settings', 'mobile_chat', 'on_device_overflow', 'unregistered'];
+    for (final source in sources) {
+      AnalyticsManager().checkoutOpened(
+        plan: 'plus',
+        billingInterval: 'year',
+        source: source,
+        provider: CheckoutOpenedProvider.stripe,
+      );
+    }
+    await AnalyticsManager.flushPending(force: true);
+
+    expect(adapter.events.map((event) => event.eventName), List.filled(sources.length, 'Checkout Opened'));
+    expect(adapter.events.map((event) => event.properties['source']), [...sources.take(3), 'unknown']);
   });
 
   test('successful upgrade records the subscription transition', () async {

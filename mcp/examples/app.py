@@ -71,7 +71,7 @@ async def process_message_with_agent(conversation_history: list[dict[str, any]],
                 name="Omi Agent",
                 instructions="You are a helpful assistant that answers questions based on my Omi data. You are processing a conversation, the history of which is provided.",
                 mcp_servers=[server],
-                model="o3",
+                model="gpt-6.2-sol",
                 # model="litellm/anthropic/claude-3-7-sonnet-20250219",
                 model_settings=ModelSettings(reasoning=Reasoning(effort="high")),
             )

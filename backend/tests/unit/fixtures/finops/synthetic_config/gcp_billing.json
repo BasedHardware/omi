@@ -1,0 +1,4 @@
+{
+  "billing_export_table": "example.gcp_billing_export.gcp_billing_export_resource_v1_current",
+  "predecessor_billing_table": "example.gcp_billing_export.gcp_billing_export_resource_v1_predecessor"
+}

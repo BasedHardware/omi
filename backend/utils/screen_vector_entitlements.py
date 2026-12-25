@@ -19,6 +19,9 @@ from typing import Any, cast
 
 import stripe
 
+from utils.billing_reads import stripe_read
+from utils.other.list_budget import ListReadBudgetExhausted
+
 from config.plan_catalog import (
     configured_ladder_prices,
     LADDER_V1_STRIPE_PRICES,
@@ -56,7 +59,14 @@ def read_stripe_subscription(subscription_id: str) -> dict[str, Any]:
     key = _stripe_api_key()
     if not key:
         raise ScreenVectorAuthorityUnavailable('Stripe credentials unavailable')
-    return _stripe_client(key).subscriptions.retrieve(subscription_id).to_dict()
+    return stripe_read(
+        _stripe_client(key).subscriptions.retrieve,
+        'subscriptions',
+        'retrieve',
+        subscription_id,
+        api_key=key,
+        max_timeout=5,
+    ).to_dict()
 
 
 def _field(subscription: Any, name: str, default: Any = None) -> Any:
@@ -99,7 +109,7 @@ def _store_price(key: CacheKey, price: str | None) -> None:
             _identity_cache.popitem(last=False)
 
 
-def _billed_price(uid: str, subscription: Any, *, force_refresh: bool) -> str:
+def _billed_price(uid: str, subscription: Any, *, force_refresh: bool, stripe_snapshot: dict[str, Any] | None) -> str:
     subscription_id = _field(subscription, 'stripe_subscription_id')
     key = (
         uid,
@@ -122,6 +132,10 @@ def _billed_price(uid: str, subscription: Any, *, force_refresh: bool) -> str:
                 price = items[0]['price']['id']
                 if not isinstance(price, str) or not price:
                     raise ScreenVectorAuthorityUnavailable('Missing subscription price')
+                if stripe_snapshot is not None:
+                    stripe_snapshot.update(billed)
+            except ListReadBudgetExhausted:
+                raise  # A caller's spent budget says nothing about the cached authority.
             except Exception as error:
                 _store_price(key, None)
                 raise ScreenVectorAuthorityUnavailable('Billed identity unavailable') from error
@@ -131,16 +145,22 @@ def _billed_price(uid: str, subscription: Any, *, force_refresh: bool) -> str:
         return price
 
 
-def refresh_subscription(uid: str, subscription: Any, *, force_refresh: bool = False) -> Any:
+def needs_billed_identity(subscription: Any, *, force_refresh: bool = False) -> bool:
+    # Legacy-only hot paths can use the stored identity. The explicit GET
+    # refresh still checks the billed price used by the UI and allowance.
+    return bool(
+        _field(subscription, 'stripe_subscription_id')
+        and (force_refresh or configured_ladder_prices() or LADDER_V1_STRIPE_PRICES)
+    )
+
+
+def refresh_subscription(
+    uid: str, subscription: Any, *, force_refresh: bool = False, stripe_snapshot: dict[str, Any] | None = None
+) -> Any:
     """Copy only billed price identity, preserving real plan/period and input ownership."""
-    if not _field(subscription, 'stripe_subscription_id'):
+    if not needs_billed_identity(subscription, force_refresh=force_refresh):
         return subscription
-    # With no ladder identity in service, every paid price retains legacy policy.
-    # Hot paths must not require a new desktop credential. Explicit GET refresh
-    # retains its existing provider read so current-price UI/allowance stay fresh.
-    if not force_refresh and not configured_ladder_prices() and not LADDER_V1_STRIPE_PRICES:
-        return subscription
-    price = _billed_price(uid, subscription, force_refresh=force_refresh)
+    price = _billed_price(uid, subscription, force_refresh=force_refresh, stripe_snapshot=stripe_snapshot)
     if isinstance(subscription, Mapping):
         return dict(cast(Mapping[str, Any], subscription), current_price_id=price)
     return subscription.model_copy(update={'current_price_id': price})

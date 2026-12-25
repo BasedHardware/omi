@@ -11,13 +11,80 @@ import UIKit
 final class OmiBleManager: NSObject {
     static let shared = OmiBleManager()
     private let healthStore = OmiDeviceHealthStore()
+    /// Diagnostic histories: hundreds of KB, rewritten whole. In their own file, an append does not
+    /// make iOS encode every app preference again. Small markers and counters stay in `.standard`.
+    private let historyDefaults = OmiBleManager.openHistoryDefaults()
+    private static let historyKeyPrefixes = [
+        batteryHistoryKeyPrefix, diagnosticsKeyPrefix, "ble_diagnostics_firmware_", "ble_diagnostics_log_",
+        lifecycleKey, "ble_capture_health_", "ble_packet_days_",
+    ]
+
+    private static func openHistoryDefaults() -> UserDefaults {
+        let standard = UserDefaults.standard
+        guard let histories = UserDefaults(suiteName: "com.omi.ble.history") else { return standard }
+        let migrated = "omi_ble_histories_moved"
+        guard !standard.bool(forKey: migrated) else { return histories }
+        for (key, value) in standard.dictionaryRepresentation()
+        where historyKeyPrefixes.contains(where: { key.hasPrefix($0) }) {
+            guard let typed = plistValue(value) else { continue }
+            // omi-perf-allow: swift-userdefaults-write-on-main -- once per install, before the first history read
+            guard (try? SafeDefaults.store(typed, forKey: key, in: histories)) != nil else { continue }
+            standard.removeObject(forKey: key)
+        }
+        // omi-perf-allow: swift-userdefaults-write-on-main -- once per install
+        try? SafeDefaults.store(.bool(true), forKey: migrated, in: standard)
+        return histories
+    }
+
+    private static func plistValue(_ object: Any) -> PlistValue? {
+        if let string = object as? String { return .string(string) }
+        if let date = object as? Date { return .date(date) }
+        if let data = object as? Data { return .data(data) }
+        if let number = object as? NSNumber {
+            if CFGetTypeID(number) == CFBooleanGetTypeID() { return .bool(number.boolValue) }
+            let type = String(cString: number.objCType)
+            if type == "f" || type == "d" { return .double(number.doubleValue) }
+            if ["q", "Q"].contains(type) { return .int64(number.int64Value) }
+            return .int(number.intValue)
+        }
+        if let array = object as? [Any] {
+            let values = array.compactMap(plistValue)
+            return values.count == array.count ? .array(values) : nil
+        }
+        if let dictionary = object as? [String: Any] {
+            var values: [String: PlistValue] = [:]
+            for (key, element) in dictionary {
+                guard let converted = plistValue(element) else { return nil }
+                values[key] = converted
+            }
+            return .dictionary(values)
+        }
+        return nil
+    }
+
+    /// Histories belong to the retired identity.
+    private func eraseHistories() {
+        for key in historyDefaults.dictionaryRepresentation().keys
+        where Self.historyKeyPrefixes.contains(where: { key.hasPrefix($0) }) {
+            historyDefaults.removeObject(forKey: key)
+        }
+    }
+
     private let ringReadDiagnostics = OmiRingReadDiagnostics()
     func setDeviceHealthPolicy(enabled: Bool, epoch: Int64, retire: Bool) {
         let changed = healthStore.epoch != epoch
+        // Drain the prior identity before retirement can erase its history.
+        batteryHistoryQueue.sync {}
         healthStore.setPolicy(enabled: enabled, epoch: epoch, retire: retire)
+        if retire || changed { eraseHistories() }
         if retire || changed || !enabled {
+            // A completed report may still be waiting for its main-queue reply.
+            diagnosticsGeneration &+= 1
             pendingAudioRecovery.removeAll()
             packetDays.removeAll()
+            packetDayWindow = nil
+            audioOutageMemory.removeAll()
+            outagePersistGate = OmiOutagePersistGate()
             lastPacketIndex.removeAll()
             audioReceived.removeAll()
             audioExpected.removeAll()
@@ -47,12 +114,16 @@ final class OmiBleManager: NSObject {
     // A registered messenger or persisted pairing does not own a live uplink.
     private var dartConnectionTargets: Set<String> = []
     private var headlessRetiringLinks: Set<String> = []
+    private var adoptionHold = OmiHeadlessAdoptionHold()
+    private var adoptionHoldTask: UIBackgroundTaskIdentifier = .invalid
+    private var adoptionHoldTimeout: DispatchWorkItem?
 
     /// Connected/connecting peripherals keyed by UUID string.
     private var peripherals: [String: CBPeripheral] = [:]
 
     /// Discovered services per peripheral, keyed by peripheral UUID.
     private var discoveredServices: [String: [CBService]] = [:]
+    private let notificationRoutes = OmiBleNotificationRoutes()
 
     /// Pending GATT read/write requests, FIFO per "peripheralUuid:serviceUuid:charUuid".
     /// CoreBluetooth allows one outstanding read or write per characteristic, so only the
@@ -102,7 +173,11 @@ final class OmiBleManager: NSObject {
     /// until Dart explicitly calls manageDevice again after the user forgets the device.
     private var pairingLostBlocked: Set<String> = []
 
-    /// Low-frequency RSSI sampling continues for the life of each link.
+    private let backgroundRssiGatingEnabled = UserDefaults.standard.object(forKey: "backgroundRssiGatingEnabled") as? Bool ?? true
+    private let bleAudioBatchingEnabled = UserDefaults.standard.object(forKey: "bleAudioBatchingEnabled") as? Bool ?? true
+    private let bleAudioBackgroundWindowEnabled = OmiBleEnergyPolicy.audioBackgroundWindowEnabled()
+    /// Active link objects. A repeated CoreBluetooth UUID may represent a new connection.
+    private var sampledLinks: [String: ObjectIdentifier] = [:]
     private var rssiTimers: [String: Timer] = [:]
 
     /// Peripheral whose live RSSI graph is currently subscribed by Flutter.
@@ -131,8 +206,26 @@ final class OmiBleManager: NSObject {
     private var savedScanTasks: [String: DispatchWorkItem] = [:]
     private var pausedSavedScanTargets: Set<String> = []
     // Cache misses scan for five seconds per minute; known targets keep an OS connect.
-    private static let reconnectServices = ["19B10000-E8F2-537E-4F6C-D104768A1214", "632DE001-604C-446B-A80F-7963E950F3FB", "00001910-0000-1000-8000-00805F9B34FB", "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", "1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA"]
+    private static let reconnectServices = ["19B10000-E8F2-537E-4F6C-D104768A1214", "632DE001-604C-446B-A80F-7963E950F3FB", "00001910-0000-1000-8000-00805F9B34FB", "03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", "D5C4", "4FAFC201-1FB5-459E-8FCC-C5C9C331914B", "1A3FD0E7-B1F3-AC9E-2E49-B647B2C4F8DA"]
     private var savedRetryAttempts: [String: Int] = [:]
+    /// Peripherals that advertised or exposed the Bee service (never inferred from a name). Kept across
+    /// launches so a saved Bee takes the Bee connect path on its first reconnect after a relaunch.
+    private static let beeLinksKey = "omi_ble_bee_links"
+    private lazy var beeLinks: Set<String> = Set(UserDefaults.standard.stringArray(forKey: Self.beeLinksKey) ?? [])
+
+    private func isBeeLink(_ uuid: String) -> Bool { beeLinks.contains(uuid) }
+
+    private func markBeeLink(_ uuid: String, services: [CBUUID]) {
+        guard OmiBeeLinkPolicy.isBee(services: services), beeLinks.insert(uuid).inserted else { return }
+        // omi-perf-allow: swift-userdefaults-write-on-main -- tiny set, written only when a new Bee is first discovered
+        try? SafeDefaults.store(.array(beeLinks.sorted().map { PlistValue.string($0) }), forKey: Self.beeLinksKey)
+        logBle(uuid: uuid, event: "bee_link_detected", detail: "")
+    }
+    /// Bee links whose current service discovery asks only for the 128-bit Bee service.
+    private var beeNarrowDiscovery: Set<String> = []
+    /// Bee links whose narrow look found no Bee service; their discovery asks for every service until
+    /// the next connect.
+    private var beeWideDiscovery: Set<String> = []
     private var savedRetryTasks: [String: DispatchWorkItem] = [:]
     // Terminal setup failures must cool down across transport release, scans and foreground re-entry.
     private var savedSetupRetryAfter: [String: TimeInterval] = [:]
@@ -158,6 +251,19 @@ final class OmiBleManager: NSObject {
         }
     }
 
+    /// Account deletion: disarms every native saved-reconnect target, cancels any lingering
+    /// CoreBluetooth link for those targets, and forgets the manual blocks, so the next account on
+    /// this phone starts with no pairing memory. Returns how many targets were saved.
+    func clearAllSavedReconnects() -> Int {
+        let targets = reconnectIntent.saved
+        for uuid in targets {
+            configureSavedReconnect(uuid: uuid, enabled: false)
+            disconnectPeripheral(uuid: uuid)
+        }
+        reconnectIntent.clearAll()
+        return targets.count
+    }
+
     private func reportSavedReconnect(_ uuid: String, result: String) {
         guard savedReconnect.contains(uuid), savedOutageStarted[uuid] != nil else { return }
         guard savedRetryTelemetry[uuid, default: OmiSavedReconnectTelemetry()].admit(result) else { return }
@@ -171,7 +277,9 @@ final class OmiBleManager: NSObject {
         guard savedReconnect.contains(uuid), shouldAutoReconnect(uuid: uuid, pairingLost: false),
               savedRetryTasks[uuid] == nil else { return }
         savedOutageStarted[uuid] = savedOutageStarted[uuid] ?? Date()
-        let delay = max(OmiBleConnectionPolicy.savedRetryDelay(attempt: savedRetryAttempts[uuid] ?? 0),
+        // A Bee waits a flat 2 s instead of backing off, but never less than a failed setup's cooldown.
+        let delay = max(isBeeLink(uuid) ? OmiBeeLinkPolicy.reconnectDelay
+                            : OmiBleConnectionPolicy.savedRetryDelay(attempt: savedRetryAttempts[uuid] ?? 0),
                         setupRetryRemaining(uuid))
         let task = DispatchWorkItem { [weak self, weak peripheral] in
             guard let self, let peripheral else { return }
@@ -201,7 +309,10 @@ final class OmiBleManager: NSObject {
     }
 
     private func issueConnect(_ peripheral: CBPeripheral, uuid: String, source: String) {
-        guard canConnect(uuid), !headlessRetiringLinks.contains(uuid) else { return }
+        guard canConnect(uuid), !headlessRetiringLinks.contains(uuid) else {
+            armHeadlessWake(uuid)
+            return
+        }
         if savedReconnect.contains(uuid), connectPendingSince[uuid] == nil {
             // Native scan/restoration/retry paths need the same bounded GATT
             // readiness recovery as an explicit Flutter manageDevice request.
@@ -217,7 +328,8 @@ final class OmiBleManager: NSObject {
         // A failed GATT setup still retains its separate cooldown.
         let radioDelay = source == "scan_result" ? 0
             : max(0, (savedConnectRetryAfter[uuid] ?? 0) - ProcessInfo.processInfo.systemUptime)
-        let startDelay = max(setupRetryRemaining(uuid), radioDelay)
+        let startDelay = max(setupRetryRemaining(uuid),
+                             isBeeLink(uuid) ? OmiBeeLinkPolicy.startDelay(source: source) : radioDelay)
         logBle(uuid: uuid, event: "connect_requested", detail: "source=\(source),state=\(peripheral.state.rawValue),pending_since_ms=\(since),start_delay_s=\(startDelay)")
         // The OS owns this delay too: a suspended app timer cannot strand GATT
         // recovery, and repeated foreground/scan requests cannot skip its deadline.
@@ -245,6 +357,7 @@ final class OmiBleManager: NSObject {
         guard centralManager?.state == .poweredOn else { return }
         guard canConnect(uuid) else {
             logBle(uuid: uuid, event: "reconnect_deferred", detail: "headless_audio_custody")
+            armHeadlessWake(uuid)
             return
         }
         let found = peripherals[uuid] ?? UUID(uuidString: uuid).flatMap {
@@ -341,6 +454,10 @@ final class OmiBleManager: NSObject {
     private var audioReceived: [String: Int64] = [:]
     private var audioExpected: [String: Int64] = [:]
     private var packetDays: [String: [[String: Any]]] = [:]
+    /// One local-day lookup for every device. Recomputed only when the clock leaves that day.
+    private var packetDayWindow: OmiLocalDayWindow?
+    private var audioOutageMemory: [String: OmiAudioOutageMemory] = [:]
+    private var outagePersistGate = OmiOutagePersistGate()
     private var pendingAudioRecovery: [String: Int64] = [:]
     private var chargingState: [String: Bool] = [:]
     private var lastDiagnosticsReadUptime: [String: TimeInterval] = [:]
@@ -352,6 +469,32 @@ final class OmiBleManager: NSObject {
     private static let secureLinkProbeCharUuid = CBUUID(string: OmiBleSecureLinkGate.probeCharUuid)
     private static let featuresCharUuid = CBUUID(string: OmiBleSecureLinkGate.featuresCharUuid)
     private static let audioCharUuid = CBUUID(string: "19B10001-E8F2-537E-4F6C-D104768A1214")
+    private static let buttonCharUuid = CBUUID(string: "23BA7925-0000-1000-7450-346EAC492E92")
+    private static let speakerServiceUuid = "cab1ab95-2ea5-4f4d-bb56-874b72cfc984"
+    private static let speakerCharUuid = "cab1ab96-2ea5-4f4d-bb56-874b72cfc984"
+    /// A voice question native records because no Flutter engine runs (see OmiPendingVoiceQuestion).
+    private var pendingVoiceQuestion: OmiPendingVoiceQuestion?
+    private var pendingVoiceQuestionRevision = 0
+    private static let plaudNotify = "00002bb0-0000-1000-8000-00805f9b34fb"
+    private static let liveAudioCharacteristics: Set<CBUUID> = [
+        audioCharUuid,
+        CBUUID(string: "01000000-1111-1111-1111-111111111111"), // Friend Pendant
+        CBUUID(string: "B189A505-A86C-11EE-A5FB-8F2089A49E7E"), // Bee
+        CBUUID(string: "82A48422-3CA9-4156-AE67-4170F58666E0"), // Fieldy
+    ]
+    private lazy var audioBatches = OmiBleAudioBatches<CBPeripheral>(
+        schedule: { delay, flush in
+            let task = DispatchWorkItem(block: flush)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
+            return { task.cancel() }
+        },
+        send: { [weak self] uuid, stream, values in
+            self?.flutterApi?.onCharacteristicValuesBatched(
+                peripheralUuid: uuid, serviceUuid: stream.service, characteristicUuid: stream.characteristic,
+                values: values.map { FlutterStandardTypedData(bytes: $0) }
+            ) { _ in }
+        }
+    )
 
     /// Retains the event that started recovery while connection attempts retry.
     private var reconnectDiagnostics: [String: OmiBleReconnectDiagnostics] = [:]
@@ -359,12 +502,22 @@ final class OmiBleManager: NSObject {
     /// Scanning state.
     private var isScanning = false
     private var scanTimer: Timer?
+    /// Bee service UUIDs a system-connected (bonded, non-advertising) Bee reports under; used to
+    /// surface such a Bee into discovery, since it never advertises while the system holds its link.
+    private static let beeReconnectServices = ["03D5D5C4-A86C-11EE-9D89-8F2089A49E7E", "D5C4"]
     /// Queued scan request if Bluetooth wasn't ready when startScan was called.
     private var pendingScan: (timeout: Int, serviceUuids: [String])?
 
     /// A running [probePresence]: the identifiers asked about and the RSSI each was seen at.
     private var presenceProbe: (ids: Set<String>, seen: [String: Int])?
     private var presenceProbeWaiters: [([String: Int]) -> Void] = []
+
+    // Battery and firmware writes and extended reports share the policy retirement barrier.
+    private let batteryHistoryQueue = DispatchQueue(label: "com.omi.ble.battery-history", qos: .utility)
+    /// Firmware read this process, on main. A battery sample snapshots it before queueing, so a
+    /// firmware read that lands later does not stamp an earlier sample.
+    private var observedFirmware: [String: String] = [:]
+    private var diagnosticsGeneration = 0
 
     /// Last battery point written during this process, used to avoid rewriting
     /// the complete UserDefaults history for every notification.
@@ -381,6 +534,11 @@ final class OmiBleManager: NSObject {
     private var nativeBackgroundBytesConsumed: [String: Int64] = [:]
     private var nativeBackgroundPacketsConsumed: [String: Int64] = [:]
     private var isBackgroundTelemetryWindowActive = false
+    private static let batteryLevelCharacteristic = "00002a19-0000-1000-8000-00805f9b34fb"
+    /// Last battery level Dart received on this connection.
+    private var forwardedBatteryLevel: [String: UInt8] = [:]
+    /// Newest live mark of the current link held back during a native park.
+    private var parkedLiveMark: (uuid: String, stream: OmiBleAudioBatches<CBPeripheral>.Stream, value: Data)?
 
     // MARK: - Initialization
 
@@ -396,6 +554,7 @@ final class OmiBleManager: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(markCleanExit), name: UIApplication.willTerminateNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(powerModeChanged), name: .NSProcessInfoPowerStateDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(permissionStateChanged), name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(flushAudioBeforePause), name: UIApplication.willResignActiveNotification, object: nil)
         permissionStateChanged()
         NSLog("[OmiBle] Initializing OmiBleManager with restore ID: \(OmiBleManager.restoreIdentifier)")
         // iOS 18+ AccessorySetupKit: the accessory session activates, and saved devices migrate,
@@ -422,14 +581,81 @@ final class OmiBleManager: NSObject {
     /// on the first powered-on state.
     private var deferredConnects: [String] = []
 
+    // MARK: - Accessory picker
+
+    private var centralReleasedForPicker = false
+    private var pickerRestoreWaiters: [() -> Void] = []
+
+    /// Steps the central aside so Apple's accessory picker can open (`OmiAccessoryPickerPolicy`). A
+    /// connected pendant, a user scan or presence probe keeps it. A saved pendant that is only waiting to
+    /// reconnect does not: its scan and pending connect pause, and the new central's first powered-on
+    /// state reconciles it again (`adapter_on`), so a cancelled sheet resumes the reconnect.
+    func releaseCentralForPicker() -> OmiAccessoryPickerPolicy.Central {
+        let decision = OmiAccessoryPickerPolicy.central(
+            exists: centralManager != nil, alreadyReleased: centralReleasedForPicker,
+            authorization: CBManager.authorization,
+            connected: peripherals.values.filter { $0.state == .connected }.count + headlessRetiringLinks.count,
+            inUse: isScanning || pendingScan != nil || presenceProbe != nil || !deferredConnects.isEmpty
+        )
+        if decision == .released, let central = centralManager {
+            // Pause saved reconnects while the old central can still stop its scan.
+            for uuid in savedScanTargets.union(diagnosticScanTargets) { endSavedScan(uuid, reason: "picker_release") }
+            savedRetryTasks.values.forEach { $0.cancel() }
+            savedRetryTasks.removeAll()
+            central.stopScan()
+            // Peripheral objects belong to the central that made them. None is connected here; drop
+            // them so the new central retrieves its own. A Dart connect in flight replays on it.
+            for (uuid, peripheral) in peripherals.sorted(by: { $0.key < $1.key }) {
+                if peripheral.state != .disconnected, dartConnectionTargets.contains(uuid),
+                   !deferredConnects.contains(uuid) {
+                    deferredConnects.append(uuid)
+                }
+                peripheral.delegate = nil
+            }
+            let dropped = peripherals.count
+            peripherals.removeAll()
+            central.delegate = nil
+            centralManager = nil
+            centralReleasedForPicker = true
+            appendLifecycleEvent("central_released_for_picker")
+            NSLog("[OmiBle] CBCentralManager released for the accessory picker (saved=\(savedReconnect.count), dropped=\(dropped))")
+        }
+        return decision
+    }
+
+    /// Recreates the central released for the picker. [done] runs once it has reported its state (2 s
+    /// at most), so a connect asked right after the pick meets a ready central; at once otherwise.
+    func restoreCentralAfterPicker(_ done: @escaping () -> Void) {
+        guard centralReleasedForPicker else {
+            done()
+            return
+        }
+        centralReleasedForPicker = false
+        pickerRestoreWaiters.append(done)
+        createCentralManager()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.finishPickerRestore() }
+    }
+
+    private func finishPickerRestore() {
+        let waiters = pickerRestoreWaiters
+        pickerRestoreWaiters.removeAll()
+        waiters.forEach { $0() }
+    }
+
     func markBackgroundTelemetryStart() {
+        audioBatches.setBackground(bleAudioBackgroundWindowEnabled)
         guard !isBackgroundTelemetryWindowActive else { return }
         nativeBackgroundBytesConsumed.removeAll()
         nativeBackgroundPacketsConsumed.removeAll()
         isBackgroundTelemetryWindowActive = true
     }
 
+    @objc private func flushAudioBeforePause() {
+        audioBatches.flushAll()
+    }
+
     func markBackgroundTelemetryEnd() {
+        audioBatches.setBackground(false)
         isBackgroundTelemetryWindowActive = false
     }
 
@@ -439,8 +665,56 @@ final class OmiBleManager: NSObject {
         nativeBackgroundPacketsConsumed[uuid, default: 0] += 1
     }
 
+    func enterLockedPark(_ config: [String: Any]) -> Bool {
+        audioBatches.flushAll()
+        return OmiBatchAudioWriter.shared.enterLockedPark(config)
+    }
+
+    func exitLockedPark() -> [URL] {
+        let files = OmiBatchAudioWriter.shared.exitLockedPark()
+        // Dart last heard from the pendant when the park began: bring it up to date.
+        if let mark = parkedLiveMark {
+            parkedLiveMark = nil
+            flutterApi?.onCharacteristicValueUpdated(
+                peripheralUuid: mark.uuid, serviceUuid: mark.stream.service, characteristicUuid: mark.stream.characteristic,
+                value: FlutterStandardTypedData(bytes: mark.value)
+            ) { _ in }
+        }
+        for session in captureSessions.values where session.isAuthorized { session.emit() }
+        return files
+    }
+
+    /// Notifications Dart does not need: a battery level it already has, and, while native owns the
+    /// audio, live marks. The marks go into the cut's sidecar, and the newest reaches Dart on exit.
+    /// INFO still passes, because the pendant sends it only in reply to a Dart command.
+    private func absorbedBeforeDart(_ uuid: String, stream: OmiBleAudioBatches<CBPeripheral>.Stream, value: Data) -> Bool {
+        if stream.characteristic == Self.batteryLevelCharacteristic, let level = value.first {
+            guard flutterApi != nil else { return false }
+            return forwardedBatteryLevel.updateValue(level, forKey: uuid) == level
+        }
+        guard OmiBatchAudioWriter.shared.lockedParkActive, value.first == 0x06,
+              stream.characteristic == OmiCaptureStorageProgress.characteristic else { return false }
+        OmiBatchAudioWriter.shared.observeLiveMark(peripheralUuid: uuid, value: value)
+        parkedLiveMark = (uuid, stream, value)
+        return true
+    }
+
     func setFlutterApi(_ api: BleFlutterApi) {
+        // Dart takes the next tap: save what native heard so far so Dart can send it.
+        finishVoiceQuestionBeforeFlutter()
+        if OmiBatchAudioWriter.shared.lockedParkActive { _ = OmiBatchAudioWriter.shared.exitLockedPark() }
+        audioBatches.flushAll()
+        // The new engine has heard no battery level and shares no epoch with a held mark.
+        forwardedBatteryLevel.removeAll()
+        parkedLiveMark = nil
         flutterApi = api
+    }
+
+    // Flutter may destroy its context during the disconnect or termination
+    // notification. Drain on the delegate callback, while the channel is live.
+    func detachFlutterApi() {
+        audioBatches.flushAll()
+        flutterApi = nil
     }
 
     // MARK: - Scanning
@@ -468,6 +742,45 @@ final class OmiBleManager: NSObject {
             scanTimer = Timer.scheduledTimer(withTimeInterval: TimeInterval(timeout), repeats: false) { [weak self] _ in
                 self?.stopScan()
             }
+        }
+
+        // A bonded Bee does not advertise while the system holds its link, so an unfiltered
+        // discovery scan never hears it; surface any system-connected Bee into the list directly.
+        if serviceUuids.isEmpty {
+            reportSystemConnectedBees()
+        }
+    }
+
+    /// A Bee the system already holds a link to does not advertise, so a normal discovery scan
+    /// never hears it. Surface any system-connected Bee into the discovery list the same way
+    /// didDiscover reports an advertising one, so a reset/bonded Bee can still be picked.
+    private func reportSystemConnectedBees() {
+        guard let central = centralManager, central.state == .poweredOn else { return }
+        var matched: [String: (peripheral: CBPeripheral, services: [CBUUID])] = [:]
+        for service in Self.beeReconnectServices {
+            let cbuuid = CBUUID(string: service)
+            for peripheral in central.retrieveConnectedPeripherals(withServices: [cbuuid]) {
+                let uuid = peripheralUuidString(peripheral)
+                var entry = matched[uuid] ?? (peripheral, [])
+                entry.services.append(cbuuid)
+                matched[uuid] = entry
+            }
+        }
+        for (uuid, entry) in matched {
+            entry.peripheral.delegate = self
+            peripherals[uuid] = entry.peripheral
+            markBeeLink(uuid, services: entry.services)
+            let blePeripheral = BlePeripheral(
+                uuid: uuid,
+                name: OmiBleDiscoveryNaming.discoveredName(
+                    advertisedLocalName: nil,
+                    cachedName: entry.peripheral.name,
+                    advertisementData: [:]
+                ),
+                rssi: 0,
+                serviceUuids: entry.services.map { $0.uuidString }
+            )
+            flutterApi?.onPeripheralDiscovered(peripheral: blePeripheral) { _ in }
         }
     }
 
@@ -536,6 +849,7 @@ final class OmiBleManager: NSObject {
 
     func connectPeripheral(uuid: String) {
         dartConnectionTargets.insert(uuid)
+        endAdoptionHold(adopted: uuid)
         // A reset owns this peripheral until a native disconnect and fresh discovery.
         manuallyDisconnected.remove(uuid)
         reconnectIntent.resume(uuid)
@@ -601,7 +915,7 @@ final class OmiBleManager: NSObject {
                         } else {
                             self.finishReadyRequest(uuid: uuid)
                             self.logBle(uuid: uuid, event: "capture_resume_failed", detail: "reset_settlement_timeout")
-                            self.flutterApi?.onPeripheralDisconnected(peripheralUuid: uuid, error: "capture_recovery") { _ in }
+                            self.emitPeripheralDisconnected(uuid, error: "capture_recovery") { _ in }
                             self.captureSessions[uuid]?.emit()
                         }
                     }
@@ -632,15 +946,20 @@ final class OmiBleManager: NSObject {
             return
         }
         logBle(uuid: uuid, event: "connect_peripheral_missing", detail: "retrieve_empty")
-        flutterApi?.onPeripheralDisconnected(peripheralUuid: uuid, error: "peripheral_not_found") { _ in }
+        emitPeripheralDisconnected(uuid, error: "peripheral_not_found") { _ in }
         // A restored identifier can be absent from CoreBluetooth's cache.
         // Retain a filtered native scan until this saved UUID is found.
         if savedReconnect.contains(uuid) { reconcileSavedReconnect(uuid, source: "cache_miss") }
     }
 
     private func discoverServices(for peripheral: CBPeripheral, uuid: String) {
+        notificationRoutes.invalidate(uuid)
         discoveryStartedAt[uuid] = ProcessInfo.processInfo.systemUptime
-        peripheral.discoverServices(nil)
+        // A Bee first looks for its 128-bit service alone. If its table doesn't show that service, the
+        // next look on this link asks for every service (see didDiscoverServices).
+        let narrowBeeLook = isBeeLink(uuid) && !beeWideDiscovery.contains(uuid)
+        if narrowBeeLook { beeNarrowDiscovery.insert(uuid) } else { beeNarrowDiscovery.remove(uuid) }
+        peripheral.discoverServices(narrowBeeLook ? [OmiBeeLinkPolicy.serviceUuid] : nil)
         scheduleDiscoveryRetry(for: peripheral, uuid: uuid)
     }
 
@@ -710,7 +1029,7 @@ final class OmiBleManager: NSObject {
         finishReadyRequest(uuid: uuid)
         discoveryStartedAt.removeValue(forKey: uuid)
         logBle(uuid: uuid, event: "discovery_failed", detail: reason)
-        flutterApi?.onPeripheralDisconnected(peripheralUuid: uuid, error: "gatt_discovery_failed") { [weak self] result in
+        emitPeripheralDisconnected(uuid, error: "gatt_discovery_failed") { [weak self] result in
             if case .failure(let error) = result {
                 self?.logBle(uuid: uuid, event: "ready_delivery_failed", detail: "terminal:\(error.code)")
             }
@@ -737,6 +1056,8 @@ final class OmiBleManager: NSObject {
     private func completeDeviceReady(_ peripheral: CBPeripheral, uuid: String, bleServices: [BleService], source: String) {
         guard peripheral.state == .connected, !failedReadyRequests.contains(uuid), let services = peripheral.services,
               readyNotified.insert(uuid).inserted else { return }
+        beginPowerPolicies(for: peripheral, uuid: uuid)
+        notificationRoutes.invalidate(uuid)
         discoveredServices[uuid] = services
         discoveryStartedAt.removeValue(forKey: uuid)
         finishReadyRequest(uuid: uuid)
@@ -1106,6 +1427,9 @@ final class OmiBleManager: NSObject {
         let token = UUID()
         notificationRequests[key] = NotificationRequest(characteristic: characteristic, enabled: enabled, token: token, completions: [completion])
         logBle(uuid: uuid, event: "subscription_requested", detail: "\(characteristicUuid):\(enabled)")
+        if !enabled { flushAudio(uuid, characteristic: characteristic) }
+        // A new Dart listener starts with the next level, changed or not.
+        if characteristic.uuid == Self.batteryLevelCharUuid { forwardedBatteryLevel.removeValue(forKey: uuid) }
         peripheral.setNotifyValue(enabled, for: characteristic)
         DispatchQueue.main.asyncAfter(deadline: .now() + OmiCaptureHealth.Policy.operationTimeout) { [weak self] in
             guard let self, self.notificationRequests[key]?.token == token else { return }
@@ -1116,6 +1440,7 @@ final class OmiBleManager: NSObject {
 
     private func finishNotification(_ key: String, uuid: String, error: Error?) {
         guard let request = notificationRequests.removeValue(forKey: key) else { return }
+        if !request.enabled { flushAudio(uuid, characteristic: request.characteristic) }
         let confirmed = error == nil && request.characteristic.isNotifying == request.enabled
         let resultError = error ?? (confirmed ? nil : PigeonError(code: "SUBSCRIPTION_FAILED", message: "Unexpected notification state", details: nil))
         logBle(uuid: uuid, event: confirmed ? "subscription_confirmed" : "subscription_failed",
@@ -1129,6 +1454,7 @@ final class OmiBleManager: NSObject {
     }
 
     func setCaptureAuthorized(uuid: String, authorized: Bool) {
+        if !authorized { audioBatches.flush(uuid) }
         captureSession(uuid).authorize(authorized)
         if !authorized {
             // End capture work without cancelling the independent link request.
@@ -1137,7 +1463,7 @@ final class OmiBleManager: NSObject {
         }
     }
 
-    private let ingressPolicyDecoder = CaptureAdmissionPolicyDecoder()
+    private let ingressPolicy = DefaultsSnapshot(defaults: .standard) { CaptureAdmissionPolicy.durablePolicy(from: $0) }
 
     private func captureSession(_ uuid: String) -> OmiBleCaptureSession {
         if let session = captureSessions[uuid] { return session }
@@ -1148,11 +1474,12 @@ final class OmiBleManager: NSObject {
             health: health,
             permitted: { [weak self] in
                 guard let self else { return false }
-                return !CaptureAdmissionPolicy.load(from: .standard, decoder: self.ingressPolicyDecoder).muted
+                return !self.ingressPolicy.value.latched().muted
             },
             linkAvailable: { [weak self] in
                 self?.captureStorageProgress.isActive(uuid, now: ProcessInfo.processInfo.systemUptime) != true
             },
+            parked: { OmiBatchAudioWriter.shared.lockedParkActive },
             repair: { [weak self] done in
                 guard let self, self.secureLink.isAudioAdmitted(uuid) else { done(false); return }
                 let link = self.secureLink.currentLink(uuid)
@@ -1176,9 +1503,9 @@ final class OmiBleManager: NSObject {
                     previous?["subscription_confirmed"] as? Bool != snapshot["subscription_confirmed"] as? Bool ||
                     previous?["recovery_outcome"] as? String != snapshot["recovery_outcome"] as? String {
                     self.logBle(uuid: uuid, event: "capture_health", detail: "\(snapshot["phase"] ?? ""):\(snapshot["reason"] ?? "")")
-                    var history = UserDefaults.standard.array(forKey: "ble_capture_health_\(uuid)") as? [[String: Any]] ?? []
+                    var history = self.historyDefaults.array(forKey: "ble_capture_health_\(uuid)") as? [[String: Any]] ?? []
                     history.append(snapshot)
-                    self.persistPropertyListRecords(Array(history.suffix(80)), forKey: "ble_capture_health_\(uuid)", in: .standard)
+                    self.persistPropertyListRecords(Array(history.suffix(80)), forKey: "ble_capture_health_\(uuid)")
                 }
                 if let data = try? SafeJSON.data(withJSONObject: snapshot), let json = String(data: data, encoding: .utf8) {
                     self.flutterApi?.onCaptureHealth(peripheralUuid: uuid, snapshot: json) { _ in }
@@ -1203,7 +1530,7 @@ final class OmiBleManager: NSObject {
             },
             reportLink: { [weak self] connected in
                 guard let self, !connected else { return }
-                self.flutterApi?.onPeripheralDisconnected(peripheralUuid: uuid,
+                self.emitPeripheralDisconnected(uuid,
                     error: self.manuallyDisconnected.contains(uuid) ? nil : "capture_recovery") { _ in }
             },
             completion: completion
@@ -1230,6 +1557,7 @@ final class OmiBleManager: NSObject {
 
     func unsubscribeCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String) {
         guard let characteristic = findCharacteristic(peripheralUuid: peripheralUuid, serviceUuid: serviceUuid, characteristicUuid: characteristicUuid) else { return }
+        flushAudio(peripheralUuid, characteristic: characteristic)
         peripherals[peripheralUuid]?.setNotifyValue(false, for: characteristic)
     }
 
@@ -1250,38 +1578,55 @@ final class OmiBleManager: NSObject {
     // MARK: - RSSI Diagnostics
 
     func setRssiStreamingEnabled(_ enabled: Bool, uuid: String) {
-        isRssiStreamingEnabled = enabled
         if enabled {
-            diagnosticsRssiPeripheralUuid = uuid
-            if let peripheral = peripherals[uuid], peripheral.state == .connected {
-                startRssiDiagnosticsPolling(for: peripheral)
+            if backgroundRssiGatingEnabled, let previous = diagnosticsRssiPeripheralUuid, previous != uuid {
+                stopRssiDiagnosticsPolling(uuid: previous)
             }
-            return
-        }
-
-        if diagnosticsRssiPeripheralUuid == uuid {
+            diagnosticsRssiPeripheralUuid = uuid
+            isRssiStreamingEnabled = true
+            if let peripheral = peripherals[uuid], peripheral.state == .connected {
+                if sampledLinks[uuid] == ObjectIdentifier(peripheral) {
+                    peripheral.readRSSI()
+                    startRssiDiagnosticsPolling(for: peripheral)
+                } else {
+                    beginPowerPolicies(for: peripheral, uuid: uuid)
+                }
+            }
+        } else if diagnosticsRssiPeripheralUuid == uuid {
             diagnosticsRssiPeripheralUuid = nil
             isRssiStreamingEnabled = false
-            if let peripheral = peripherals[uuid], peripheral.state == .connected {
-                startRssiDiagnosticsPolling(for: peripheral)
-            }
+            if backgroundRssiGatingEnabled { stopRssiDiagnosticsPolling(uuid: uuid) }
         }
+    }
+
+    private func beginPowerPolicies(for peripheral: CBPeripheral, uuid: String) {
+        let link = ObjectIdentifier(peripheral)
+        guard sampledLinks[uuid] != link else { return }
+        stopRssiDiagnosticsPolling(uuid: uuid)
+        sampledLinks[uuid] = link
+        audioBatches.begin(uuid, link: peripheral)
+        lastRssi.removeValue(forKey: uuid)
+        rssiHistory.removeValue(forKey: uuid)
+        peripheral.readRSSI()
+        startRssiDiagnosticsPolling(for: peripheral)
     }
 
     private func startRssiDiagnosticsPolling(for peripheral: CBPeripheral) {
         let uuid = peripheralUuidString(peripheral)
-        stopRssiDiagnosticsPolling(uuid: uuid)
-        peripheral.readRSSI()
+        guard rssiTimers[uuid] == nil,
+              !backgroundRssiGatingEnabled || (isRssiStreamingEnabled && diagnosticsRssiPeripheralUuid == uuid) else { return }
         let interval = 10.0
-        rssiTimers[uuid] = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self, weak peripheral] _ in
-            guard let self, let peripheral else { return }
-            let uuid = self.peripheralUuidString(peripheral)
-            guard peripheral.state == .connected else {
-                self.stopRssiDiagnosticsPolling(uuid: uuid)
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self, weak peripheral] timer in
+            guard let self, let peripheral, peripheral.state == .connected,
+                  self.rssiTimers[uuid] === timer, self.peripherals[uuid] === peripheral else {
+                timer.invalidate()
                 return
             }
             peripheral.readRSSI()
         }
+        timer.tolerance = interval * 0.2
+        rssiTimers[uuid] = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func stopRssiDiagnosticsPolling(uuid: String) {
@@ -1292,31 +1637,13 @@ final class OmiBleManager: NSObject {
 
     private func findCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String) -> CBCharacteristic? {
         guard let services = discoveredServices[peripheralUuid] else { return nil }
-        let sUuid = CBUUID(string: serviceUuid)
-        let cUuid = CBUUID(string: characteristicUuid)
-
-        guard let service = services.first(where: { $0.uuid == sUuid }) else { return nil }
-        return service.characteristics?.first(where: { $0.uuid == cUuid })
+        return findBleCharacteristic(
+            in: services, service: CBUUID(string: serviceUuid), characteristic: CBUUID(string: characteristicUuid)
+        )
     }
 
     private func peripheralUuidString(_ peripheral: CBPeripheral) -> String {
         return peripheral.identifier.uuidString
-    }
-
-    /// Normalize a CBUUID to its full 128-bit string representation.
-    /// CoreBluetooth returns "180A" for standard 16-bit UUIDs but Dart sends
-    /// "0000180a-0000-1000-8000-00805f9b34fb". This ensures consistent keys.
-    private func fullUuidString(_ uuid: CBUUID) -> String {
-        if uuid.data.count == 2 {
-            // 16-bit UUID → expand to 128-bit Bluetooth Base UUID
-            let short = uuid.uuidString // e.g. "180A"
-            return "0000\(short)-0000-1000-8000-00805F9B34FB".lowercased()
-        } else if uuid.data.count == 4 {
-            // 32-bit UUID → expand
-            let short = uuid.uuidString
-            return "\(short)-0000-1000-8000-00805F9B34FB".lowercased()
-        }
-        return uuid.uuidString.lowercased()
     }
 
     // MARK: - Diagnostics Persistence
@@ -1332,6 +1659,7 @@ final class OmiBleManager: NSObject {
     // seven prior days plus the current partial day.
     private static let maxFirmwareDiagnosticsEntries = 768
 
+    private static let lifecycleKey = "ble_diagnostics_lifecycle"
     private static let diagnosticsKeyPrefix = "ble_diagnostics_disconnect_history_"
     private static let reconnectCountKeyPrefix = "ble_diagnostics_reconnect_count_"
     private static let failToConnectCountKeyPrefix = "ble_diagnostics_fail_to_connect_count_"
@@ -1346,44 +1674,19 @@ final class OmiBleManager: NSObject {
     private static func failToConnectKey(_ uuid: String) -> String { "\(failToConnectCountKeyPrefix)\(uuid)" }
 
     @discardableResult
-    private func persistPropertyListRecords(_ records: [[String: Any]], forKey key: String, in defaults: UserDefaults) -> Bool {
+    private func persistPropertyListRecords(_ records: [[String: Any]], forKey key: String) -> Bool {
         guard healthStore.enabled else { return false }
-        func value(_ object: Any) -> PlistValue? {
-            if let string = object as? String { return .string(string) }
-            if let date = object as? Date { return .date(date) }
-            if let data = object as? Data { return .data(data) }
-            if let number = object as? NSNumber {
-                if CFGetTypeID(number) == CFBooleanGetTypeID() { return .bool(number.boolValue) }
-                let type = String(cString: number.objCType)
-                if type == "f" || type == "d" { return .double(number.doubleValue) }
-                if ["q", "Q"].contains(type) { return .int64(number.int64Value) }
-                return .int(number.intValue)
-            }
-            if let array = object as? [Any] {
-                let values = array.compactMap(value)
-                return values.count == array.count ? .array(values) : nil
-            }
-            if let dictionary = object as? [String: Any] {
-                var values: [String: PlistValue] = [:]
-                for (key, element) in dictionary {
-                    guard let converted = value(element) else { return nil }
-                    values[key] = converted
-                }
-                return .dictionary(values)
-            }
-            return nil
-        }
         let typed = records.compactMap { record -> [String: PlistValue]? in
             var result: [String: PlistValue] = [:]
             for (key, element) in record {
-                guard let converted = value(element) else { return nil }
+                guard let converted = Self.plistValue(element) else { return nil }
                 result[key] = converted
             }
             return result
         }
         guard typed.count == records.count else { return false }
         do {
-            try SafeDefaults.setPlistRecords(typed, forKey: key, in: defaults)
+            try SafeDefaults.setPlistRecords(typed, forKey: key, in: historyDefaults)
             return true
         } catch {
             return false
@@ -1413,23 +1716,21 @@ final class OmiBleManager: NSObject {
 
     private func appendLifecycleEvent(_ name: String) {
         guard healthStore.enabled else { return }
-        let defaults = UserDefaults.standard
-        var events = defaults.array(forKey: "ble_diagnostics_lifecycle") as? [[String: Any]] ?? []
+        var events = historyDefaults.array(forKey: Self.lifecycleKey) as? [[String: Any]] ?? []
         let now = CheckedIntegerConversion.epochMs()
         events.append(["ts": now, "event": name])
         events.removeAll { ($0["ts"] as? Int64 ?? 0) < now - Self.disconnectRetentionMs }
-        persistPropertyListRecords(Array(events.suffix(500)), forKey: "ble_diagnostics_lifecycle", in: defaults)
+        persistPropertyListRecords(Array(events.suffix(500)), forKey: Self.lifecycleKey)
     }
 
     private func logBle(uuid: String, event: String, detail: String) {
         guard healthStore.enabled else { return }
-        let defaults = UserDefaults.standard
         let key = "ble_diagnostics_log_\(uuid)"
-        var entries = defaults.array(forKey: key) as? [[String: Any]] ?? []
+        var entries = historyDefaults.array(forKey: key) as? [[String: Any]] ?? []
         let now = CheckedIntegerConversion.epochMs()
         entries.append(["ts": now, "event": event, "detail": detail])
         entries.removeAll { ($0["ts"] as? Int64 ?? 0) < now - 24 * 3600 * 1000 }
-        persistPropertyListRecords(Array(entries.suffix(500)), forKey: key, in: defaults)
+        persistPropertyListRecords(Array(entries.suffix(500)), forKey: key)
     }
 
     private func recordAudioPacket(uuid: String, value: Data) {
@@ -1439,48 +1740,60 @@ final class OmiBleManager: NSObject {
         let previous = lastPacketIndex[uuid]
         let delta = previous.map { (index - $0 + 65_536) % 65_536 } ?? 1
         if delta == 0 { return } // Duplicate packet.
+        let counted = Int64(delta > 4096 ? 1 : delta) // Stream restart becomes a new baseline.
         audioReceived[uuid, default: 0] += 1
-        audioExpected[uuid, default: 0] += Int64(delta > 4096 ? 1 : delta) // Stream restart becomes a new baseline.
+        audioExpected[uuid, default: 0] += counted
         lastPacketIndex[uuid] = index
         let defaults = UserDefaults.standard
         let now = CheckedIntegerConversion.epochMs()
-        guard let day = CheckedIntegerConversion.int64(Calendar.current.startOfDay(for: Date()).timeIntervalSince1970 * 1000) else { return }
-        var days = packetDays[uuid] ?? (defaults.array(forKey: "ble_packet_days_\(uuid)") as? [[String: Any]] ?? [])
-        if days.last?["ts"] as? Int64 != day {
-            var point: [String: Any] = ["ts": day, "received": Int64(0), "expected": Int64(0)]
-            point["identity_epoch"] = healthStore.epoch
-        point["app_build"] = OmiDeviceHealthStore.build
-            point["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
-            days.append(point)
+        let nowDate = Date(timeIntervalSince1970: Double(now) / 1000)
+        guard let window = OmiLocalDayWindow.covering(nowDate, cached: packetDayWindow) else { return }
+        packetDayWindow = window
+        OmiBleEnergyPolicy.recordPacketDay(
+            &packetDays[uuid, default: historyDefaults.array(forKey: "ble_packet_days_\(uuid)") as? [[String: Any]] ?? []],
+            day: window.startMs, expected: counted, now: now
+        ) {
+            var metadata: [String: Any] = ["identity_epoch": healthStore.epoch, "app_build": OmiDeviceHealthStore.build]
+            metadata["firmware"] = firmwareObserved(uuid)
+            return metadata
         }
-        let i = days.count - 1
-        days[i]["received"] = (days[i]["received"] as? Int64 ?? 0) + 1
-        days[i]["expected"] = (days[i]["expected"] as? Int64 ?? 0) + Int64(delta > 4096 ? 1 : delta)
-        days[i]["last_at"] = now
-        packetDays[uuid] = Array(days.suffix(8))
-        if let marker = healthStore.openSince(uuid) {
-            let key = Self.historyKey(uuid)
-            let defaults = UserDefaults.standard
-            var history = defaults.array(forKey: key) as? [[String: Any]] ?? []
-            if let i = history.lastIndex(where: { ($0["timestamp"] as? Int64) == marker }) {
-                history[i]["lostAudioSeconds"] = Double(max(0, now - marker)) / 1000
-                history[i]["lostAudioResolvedAt"] = now
-            } else {
-                history = Array((history + [["timestamp": marker, "lostAudioResolvedAt": now, "identity_epoch": healthStore.epoch]]).suffix(Self.maxDisconnectHistory))
-            }
-            let persisted = persistPropertyListRecords(history, forKey: key, in: defaults)
-            // Audio resumed. Drop the start marker only after some durable
-            // recovery exists. A failed history write keeps the marker unless a
-            // separate small stamp lands, so the outage cannot vanish. A later
-            // success must not delete that stamp until its start is a resolved
-            // history entry; otherwise the earlier outage is recorded nowhere.
-            if persisted {
-                retireRecoveryStampIfDurable(uuid: uuid, history: history, in: defaults)
-                defaults.removeObject(forKey: "ble_audio_outage_\(uuid)")
-                persistPropertyListRecords(packetDays[uuid] ?? [], forKey: "ble_packet_days_\(uuid)", in: defaults)
-            } else if persistAudioRecoveryStamp(uuid: uuid, start: marker, resolvedAt: now, in: defaults) {
-                defaults.removeObject(forKey: "ble_audio_outage_\(uuid)")
-            }
+        // Counters above stay in memory for every frame. The disk rewrite of
+        // disconnect history runs only while an outage marker is open, and at
+        // most once a second when that write fails. Audio delivery does not
+        // read this function.
+        var memory = audioOutageMemory[uuid] ?? OmiAudioOutageMemory()
+        let marker = memory.start(revision: healthStore.outageRevision) { self.healthStore.openSince(uuid) }
+        audioOutageMemory[uuid] = memory
+        guard let marker else { return }
+        guard outagePersistGate.allow(uuid, nowMs: now) else { return }
+        let key = Self.historyKey(uuid)
+        var history = historyDefaults.array(forKey: key) as? [[String: Any]] ?? []
+        if let row = history.lastIndex(where: { ($0["timestamp"] as? Int64) == marker }) {
+            history[row]["lostAudioSeconds"] = Double(max(0, now - marker)) / 1000
+            history[row]["lostAudioResolvedAt"] = now
+        } else {
+            history = Array((history + [["timestamp": marker, "lostAudioResolvedAt": now, "identity_epoch": healthStore.epoch]]).suffix(Self.maxDisconnectHistory))
+        }
+        let persisted = persistPropertyListRecords(history, forKey: key)
+        // Audio resumed. Drop the start marker only after some durable
+        // recovery exists. A failed history write keeps the marker unless a
+        // separate small stamp lands, so the outage cannot vanish. A later
+        // success must not delete that stamp until its start is a resolved
+        // history entry; otherwise the earlier outage is recorded nowhere.
+        if persisted {
+            retireRecoveryStampIfDurable(uuid: uuid, history: history, in: defaults)
+            defaults.removeObject(forKey: "ble_audio_outage_\(uuid)")
+            persistPropertyListRecords(packetDays[uuid] ?? [], forKey: "ble_packet_days_\(uuid)")
+            memory.noteCleared(revision: healthStore.outageRevision)
+            audioOutageMemory[uuid] = memory
+            outagePersistGate.succeeded(uuid)
+        } else if persistAudioRecoveryStamp(uuid: uuid, start: marker, resolvedAt: now, in: defaults) {
+            defaults.removeObject(forKey: "ble_audio_outage_\(uuid)")
+            memory.noteCleared(revision: healthStore.outageRevision)
+            audioOutageMemory[uuid] = memory
+            outagePersistGate.succeeded(uuid)
+        } else {
+            outagePersistGate.failed(uuid, nowMs: now)
         }
     }
 
@@ -1532,7 +1845,7 @@ final class OmiBleManager: NSObject {
         } else {
             return
         }
-        guard persistPropertyListRecords(folded, forKey: Self.historyKey(uuid), in: defaults),
+        guard persistPropertyListRecords(folded, forKey: Self.historyKey(uuid)),
               Self.historyContainsResolvedStart(start, in: folded) else { return }
         defaults.removeObject(forKey: stampKey)
     }
@@ -1550,70 +1863,88 @@ final class OmiBleManager: NSObject {
     private func recordFirmwareDiagnostics(uuid: String, data: Data) {
         guard healthStore.enabled else { return }
         guard let value = OmiBleFirmwareDiagnostics.parse(data, timestampMs: CheckedIntegerConversion.epochMs()) else { return }
-        let defaults = UserDefaults.standard
         chargingState[uuid] = value["charging"] as? Bool
         if let charging = chargingState[uuid] {
             rehydrateBatteryBaselineIfNeeded(uuid: uuid)
-            let batteryKey = Self.batteryHistoryKey(uuid)
-            let history = defaults.array(forKey: batteryKey) as? [[String: Any]] ?? []
-            if let updated = OmiBleEnergyPolicy.backfillLatestBatteryCharging(
-                history, charging: charging, nowMs: CheckedIntegerConversion.epochMs()
-            ),
-               persistPropertyListRecords(updated, forKey: batteryKey, in: defaults) {
+            let now = CheckedIntegerConversion.epochMs()
+            if lastPersistedBatteryCharging[uuid] == nil, let ts = lastPersistedBatteryTimestampMs[uuid],
+               now - ts <= OmiBleEnergyPolicy.batteryBackfillMaxAgeMs {
                 lastPersistedBatteryCharging[uuid] = charging
+                batteryHistoryQueue.async { [self] in
+                    let key = Self.batteryHistoryKey(uuid)
+                    let history = historyDefaults.array(forKey: key) as? [[String: Any]] ?? []
+                    if let updated = OmiBleEnergyPolicy.backfillLatestBatteryCharging(history, charging: charging, nowMs: now) {
+                        persistPropertyListRecords(updated, forKey: key)
+                    }
+                }
             }
         }
-        let key = "ble_diagnostics_firmware_\(uuid)"
-        var reads = defaults.array(forKey: key) as? [[String: Any]] ?? []
         var stamped = value
         stamped["identity_epoch"] = healthStore.epoch
         stamped["app_build"] = OmiDeviceHealthStore.build
-        stamped["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
-        reads.append(stamped)
-        // 15-minute reads over the worst-case catch-up window: 4/hour * 24 * 8.
-        // maybeEmit can roll up yesterday - 6, whose start is nearly eight days old
-        // when the app runs late in the current day, so the ring must cover the
-        // seven prior days plus the current partial day.
-        persistPropertyListRecords(Array(reads.suffix(Self.maxFirmwareDiagnosticsEntries)), forKey: key, in: defaults)
+        stamped["firmware"] = firmwareObserved(uuid)
+        batteryHistoryQueue.async { [self, stamped] in
+            let key = "ble_diagnostics_firmware_\(uuid)"
+            var reads = historyDefaults.array(forKey: key) as? [[String: Any]] ?? []
+            reads.append(stamped)
+            // 15-minute reads over the worst-case catch-up window: 4/hour * 24 * 8.
+            // maybeEmit can roll up yesterday - 6, whose start is nearly eight days old
+            // when the app runs late in the current day, so the ring must cover the
+            // seven prior days plus the current partial day.
+            persistPropertyListRecords(Array(reads.suffix(Self.maxFirmwareDiagnosticsEntries)), forKey: key)
+        }
         logBle(uuid: uuid, event: "firmware_diagnostics_read", detail: "v\(data[0])")
     }
 
-    func getExtendedDeviceDiagnostics(uuid: String) -> String {
-        guard healthStore.enabled else { return "{}" }
-        let defaults = UserDefaults.standard
-        var data: [String: Any] = [
+    func getExtendedDeviceDiagnostics(uuid: String, completion: @escaping (Result<String, Error>) -> Void) {
+        guard healthStore.enabled else { return completion(.success("{}")) }
+        let epoch = healthStore.epoch
+        let generation = diagnosticsGeneration
+        let days = packetDays[uuid]
+        let samples = rssiHistory[uuid] ?? []
+        var snapshot: [String: Any] = [
             "observed_at": CheckedIntegerConversion.epochMs(),
-            "audio_packet_days": packetDays[uuid] ?? (defaults.array(forKey: "ble_packet_days_\(uuid)") ?? []),
-            "disconnect_history_v2": defaults.array(forKey: Self.historyKey(uuid)) ?? [],
-            "battery_history_v2": defaults.array(forKey: Self.batteryHistoryKey(uuid)) ?? [],
-            "rssi_samples": (rssiHistory[uuid] ?? []).map { ["ts": $0.ts, "rssi": $0.rssi] },
             "audio_packets_received": audioReceived[uuid] ?? 0,
             "audio_packets_expected": audioExpected[uuid] ?? 0,
             "connected_at": connectionStartTimes[uuid] ?? 0,
-            "firmware_diagnostics": defaults.array(forKey: "ble_diagnostics_firmware_\(uuid)") ?? [],
-            "lifecycle_events": defaults.array(forKey: "ble_diagnostics_lifecycle") ?? [],
-            "ble_log": defaults.array(forKey: "ble_diagnostics_log_\(uuid)") ?? [],
             "connect_pending_since_ms": connectPendingSince[uuid] ?? 0,
             "saved_reconnect_enabled": savedReconnect.contains(uuid),
             "reconnect_suppressed": manuallyDisconnected.contains(uuid) || pairingLostBlocked.contains(uuid),
             "reconnect_scan_active": savedScanTargets.contains(uuid) || diagnosticScanTargets.contains(uuid),
             "reconnect_scan_results_seen": scanObservations[uuid] ?? 0,
             "capture_health": captureSnapshots[uuid] ?? [:],
-            "capture_health_history": defaults.array(forKey: "ble_capture_health_\(uuid)") ?? [],
-            "counters_since": defaults.object(forKey: "ble_diagnostics_counters_since_\(uuid)") ?? NSNull(),
+            "identity_epoch": epoch,
         ]
-        data["identity_epoch"] = healthStore.epoch
-        data["audio_outage_started_at"] = healthStore.openSince(uuid)
-        if let recovery = defaults.dictionary(forKey: "ble_audio_recovery_\(uuid)"),
-           recovery["identity_epoch"] as? Int64 == healthStore.epoch,
-           let resolvedStart = recovery["start"] as? Int64,
-           let resolvedAt = recovery["resolved_at"] as? Int64 {
-            data["audio_outage_resolved_start"] = resolvedStart
-            data["audio_outage_resolved_at"] = resolvedAt
+        snapshot["audio_outage_started_at"] = healthStore.openSince(uuid)
+
+        batteryHistoryQueue.async { [snapshot] in
+            let defaults = UserDefaults.standard
+            var data = snapshot
+            data["audio_packet_days"] = days ?? (self.historyDefaults.array(forKey: "ble_packet_days_\(uuid)") ?? [])
+            data["disconnect_history_v2"] = self.historyDefaults.array(forKey: Self.historyKey(uuid)) ?? []
+            data["battery_history_v2"] = self.historyDefaults.array(forKey: Self.batteryHistoryKey(uuid)) ?? []
+            data["rssi_samples"] = samples.map { ["ts": $0.ts, "rssi": $0.rssi] }
+            data["firmware_diagnostics"] = self.historyDefaults.array(forKey: "ble_diagnostics_firmware_\(uuid)") ?? []
+            data["lifecycle_events"] = self.historyDefaults.array(forKey: Self.lifecycleKey) ?? []
+            data["ble_log"] = self.historyDefaults.array(forKey: "ble_diagnostics_log_\(uuid)") ?? []
+            data["capture_health_history"] = self.historyDefaults.array(forKey: "ble_capture_health_\(uuid)") ?? []
+            if let countersSince = defaults.object(forKey: "ble_diagnostics_counters_since_\(uuid)") {
+                data["counters_since"] = countersSince
+            }
+            if let recovery = defaults.dictionary(forKey: "ble_audio_recovery_\(uuid)"),
+               recovery["identity_epoch"] as? Int64 == epoch,
+               let resolvedStart = recovery["start"] as? Int64,
+               let resolvedAt = recovery["resolved_at"] as? Int64 {
+                data["audio_outage_resolved_start"] = resolvedStart
+                data["audio_outage_resolved_at"] = resolvedAt
+            }
+            let encoded = try? SafeJSON.data(withJSONObject: data)
+            let result = encoded.flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            DispatchQueue.main.async {
+                let current = self.diagnosticsGeneration == generation && self.healthStore.enabled && self.healthStore.epoch == epoch
+                completion(.success(current ? result : "{}"))
+            }
         }
-        guard let encoded = try? SafeJSON.data(withJSONObject: data),
-              let result = String(data: encoded, encoding: .utf8) else { return "{}" }
-        return result
     }
 
     /// Sample the UIApplication state from whatever thread we're on. The BLE
@@ -1681,7 +2012,7 @@ final class OmiBleManager: NSObject {
         }
         let defaults = UserDefaults.standard
         let key = OmiBleManager.historyKey(uuid)
-        var history = defaults.array(forKey: key) as? [[String: Any]] ?? []
+        var history = historyDefaults.array(forKey: key) as? [[String: Any]] ?? []
 
         let startedAt = connectionStartTimes[uuid] ?? 0
         let durationMs: Int64 = (eventType == "disconnect" && startedAt > 0) ? (now - startedAt) : 0
@@ -1705,7 +2036,7 @@ final class OmiBleManager: NSObject {
         event.merge(ringRead) { _, observed in observed }
         event["identity_epoch"] = healthStore.epoch
         event["app_build"] = OmiDeviceHealthStore.build
-        event["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
+        event["firmware"] = firmwareObserved(uuid)
         history.append(event)
         var recovery = reconnectDiagnostics[uuid, default: OmiBleReconnectDiagnostics()]
         recovery.recordEvent(timestampMs: now, eventType: eventType, isManual: isManual)
@@ -1715,8 +2046,8 @@ final class OmiBleManager: NSObject {
             timestampOf: OmiBleReconnectDiagnostics.retentionTimestamp
         )
 
-        persistPropertyListRecords(history, forKey: key, in: defaults)
-        persistPropertyListRecords(packetDays[uuid] ?? [], forKey: "ble_packet_days_\(uuid)", in: defaults)
+        persistPropertyListRecords(history, forKey: key)
+        persistPropertyListRecords(packetDays[uuid] ?? [], forKey: "ble_packet_days_\(uuid)")
         logBle(uuid: uuid, event: eventType, detail: event["reason"] as? String ?? "unknown")
 
         if eventType == "disconnect" {
@@ -1737,7 +2068,7 @@ final class OmiBleManager: NSObject {
             pending.recordEvent(timestampMs: start, eventType: "disconnect", isManual: false)
         }
         let key = OmiBleManager.historyKey(uuid)
-        let history = defaults.array(forKey: key) as? [[String: Any]] ?? []
+        let history = historyDefaults.array(forKey: key) as? [[String: Any]] ?? []
         if let updated = pending.backfilledHistory(
             history, nowMs: CheckedIntegerConversion.epochMs(), hadConnection: hasEverConnected(uuid) || defaults.object(forKey: "ble_audio_outage_\(uuid)") != nil,
             timestampOf: OmiBleReconnectDiagnostics.eventTimestamp,
@@ -1750,7 +2081,7 @@ final class OmiBleManager: NSObject {
                 updated["timeToReconnectMs"] = duration
                 return updated
             }
-        ) { persistPropertyListRecords(updated, forKey: key, in: defaults) }
+        ) { persistPropertyListRecords(updated, forKey: key) }
     }
 
     private func incrementReconnectionCount(uuid: String) {
@@ -1769,7 +2100,7 @@ final class OmiBleManager: NSObject {
 
     func getDeviceDiagnostics(uuid: String) -> BleDeviceDiagnostics {
         let defaults = UserDefaults.standard
-        let history = defaults.array(forKey: OmiBleManager.historyKey(uuid)) as? [[String: Any]] ?? []
+        let history = historyDefaults.array(forKey: OmiBleManager.historyKey(uuid)) as? [[String: Any]] ?? []
         let reconnectCount = defaults.integer(forKey: OmiBleManager.reconnectKey(uuid))
         let failToConnectCount = defaults.integer(forKey: OmiBleManager.failToConnectKey(uuid))
 
@@ -1810,7 +2141,7 @@ final class OmiBleManager: NSObject {
     /// ring even when the battery level has not meaningfully changed.
     private func rehydrateBatteryBaselineIfNeeded(uuid: String) {
         guard batteryBaselineRehydrated.insert(uuid).inserted else { return }
-        guard let history = UserDefaults.standard.array(forKey: OmiBleManager.batteryHistoryKey(uuid)) as? [[String: Any]],
+        guard let history = batteryHistoryQueue.sync(execute: { historyDefaults.array(forKey: Self.batteryHistoryKey(uuid)) as? [[String: Any]] }),
               let last = history.last,
               let ts = last["ts"] as? Int64,
               let level = last["level"] as? Int
@@ -1820,59 +2151,68 @@ final class OmiBleManager: NSObject {
         lastPersistedBatteryCharging[uuid] = last["charging"] as? Bool
     }
 
+    /// Main queue only: this process's firmware read, else the last one persisted.
+    private func firmwareObserved(_ uuid: String) -> String? {
+        observedFirmware[uuid] ?? UserDefaults.standard.string(forKey: "ble_observed_firmware_\(uuid)")
+    }
+
     private func persistBatteryReading(uuid: String, level: Int) {
         guard healthStore.enabled else { return }
         guard let now = CheckedIntegerConversion.int64(Date().timeIntervalSince1970 * 1000) else { return }
         rehydrateBatteryBaselineIfNeeded(uuid: uuid)
         let charging = chargingState[uuid]
-        guard lastPersistedBatteryCharging[uuid] != charging || OmiBleEnergyPolicy.shouldPersistBatteryReading(
+        guard OmiBleEnergyPolicy.shouldPersistBatteryReading(
             previousLevel: lastPersistedBatteryLevel[uuid],
             previousTimestampMs: lastPersistedBatteryTimestampMs[uuid],
             level: level,
-            nowMs: now
+            nowMs: now,
+            chargingChanged: lastPersistedBatteryCharging[uuid] != charging
         ) else { return }
 
-        let defaults = UserDefaults.standard
-        let key = OmiBleManager.batteryHistoryKey(uuid)
-        var history = defaults.array(forKey: key) as? [[String: Any]] ?? []
-
-        let cutoff = now - OmiBleManager.batteryHistoryRetentionMs
-        history.removeAll { ($0["ts"] as? Int64 ?? 0) < cutoff }
-
-        var point = OmiBleEnergyPolicy.batteryHistoryEntry(timestampMs: now, level: level, charging: charging)
-        point["identity_epoch"] = healthStore.epoch
-        point["app_build"] = OmiDeviceHealthStore.build
-        point["firmware"] = defaults.string(forKey: "ble_observed_firmware_\(uuid)")
-        history.append(point)
-
-        if history.count > OmiBleManager.maxBatteryHistoryEntries {
-            history = Array(history.suffix(OmiBleManager.maxBatteryHistoryEntries))
-        }
-
-        let records: [[String: PlistValue]] = history.compactMap { entry in
-            guard let timestamp = entry["ts"] as? Int64,
-                  let batteryLevel = entry["level"] as? Int else { return nil }
-            var record: [String: PlistValue] = ["ts": .int64(timestamp), "level": .int(batteryLevel)]
-            if let epoch = entry["identity_epoch"] as? Int64 { record["identity_epoch"] = .int64(epoch) }
-            if let build = entry["app_build"] as? String { record["app_build"] = .string(build) }
-            if let firmware = entry["firmware"] as? String { record["firmware"] = .string(firmware) }
-            if let charging = entry["charging"] as? Bool { record["charging"] = .bool(charging) }
-            return record
-        }
-        do {
-            try SafeDefaults.setPlistRecords(records, forKey: key, in: defaults)
-        } catch {
-            return
-        }
         lastPersistedBatteryLevel[uuid] = level
         lastPersistedBatteryTimestampMs[uuid] = now
         lastPersistedBatteryCharging[uuid] = charging
+        let epoch = healthStore.epoch
+        let firmwareSnapshot = observedFirmware[uuid]
+        batteryHistoryQueue.async {
+            let defaults = UserDefaults.standard
+            let key = OmiBleManager.batteryHistoryKey(uuid)
+            var history = self.historyDefaults.array(forKey: key) as? [[String: Any]] ?? []
+
+            let cutoff = now - OmiBleManager.batteryHistoryRetentionMs
+            history.removeAll { ($0["ts"] as? Int64 ?? 0) < cutoff }
+
+            var point = OmiBleEnergyPolicy.batteryHistoryEntry(timestampMs: now, level: level, charging: charging)
+            point["identity_epoch"] = epoch
+            point["app_build"] = OmiDeviceHealthStore.build
+            point["firmware"] = firmwareSnapshot ?? defaults.string(forKey: "ble_observed_firmware_\(uuid)")
+            history.append(point)
+
+            if history.count > OmiBleManager.maxBatteryHistoryEntries {
+                history = Array(history.suffix(OmiBleManager.maxBatteryHistoryEntries))
+            }
+
+            let records: [[String: PlistValue]] = history.compactMap { entry in
+                guard let timestamp = entry["ts"] as? Int64,
+                      let batteryLevel = entry["level"] as? Int else { return nil }
+                var record: [String: PlistValue] = ["ts": .int64(timestamp), "level": .int(batteryLevel)]
+                if let epoch = entry["identity_epoch"] as? Int64 { record["identity_epoch"] = .int64(epoch) }
+                if let build = entry["app_build"] as? String { record["app_build"] = .string(build) }
+                if let firmware = entry["firmware"] as? String { record["firmware"] = .string(firmware) }
+                if let charging = entry["charging"] as? Bool { record["charging"] = .bool(charging) }
+                return record
+            }
+            do {
+                try SafeDefaults.setPlistRecords(records, forKey: key, in: self.historyDefaults)
+            } catch {
+                return
+            }
+        }
     }
 
     func getBatteryHistory(uuid: String) -> [BleBatteryPoint] {
-        let defaults = UserDefaults.standard
         let key = OmiBleManager.batteryHistoryKey(uuid)
-        let history = defaults.array(forKey: key) as? [[String: Any]] ?? []
+        let history = batteryHistoryQueue.sync { historyDefaults.array(forKey: key) as? [[String: Any]] ?? [] }
 
         let now = CheckedIntegerConversion.epochMs()
         let cutoff = now - OmiBleManager.batteryHistoryRetentionMs
@@ -1885,7 +2225,24 @@ final class OmiBleManager: NSObject {
 
     // MARK: - Audio Batch Helpers
 
+    private func emitPeripheralDisconnected(_ uuid: String, error: String?,
+                                            completion: @escaping (Result<Void, PigeonError>) -> Void) {
+        audioBatches.flush(uuid)
+        flutterApi?.onPeripheralDisconnected(peripheralUuid: uuid, error: error, completion: completion)
+    }
+
+    private func flushAudio(_ uuid: String, characteristic: CBCharacteristic) {
+        guard let service = characteristic.service else { return }
+        audioBatches.flush(uuid, stream: .init(service: fullUuidString(service.uuid),
+                                               characteristic: fullUuidString(characteristic.uuid)))
+    }
+
     private func cleanupPeripheral(_ peripheralUuid: String) {
+        audioBatches.end(peripheralUuid)
+        forwardedBatteryLevel.removeValue(forKey: peripheralUuid)
+        if parkedLiveMark?.uuid == peripheralUuid { parkedLiveMark = nil }
+        notificationRoutes.invalidate(peripheralUuid)
+        sampledLinks.removeValue(forKey: peripheralUuid)
         headlessRetiringLinks.remove(peripheralUuid)
         timedOutNotifications = timedOutNotifications.filter { !$0.hasPrefix(peripheralUuid.lowercased() + ":") }
         freshConnections.remove(peripheralUuid)
@@ -1893,10 +2250,6 @@ final class OmiBleManager: NSObject {
             finishNotification(key, uuid: peripheralUuid, error: PigeonError(code: "DISCONNECTED", message: "Link ended before notification confirmation", details: nil))
         }
         stopRssiDiagnosticsPolling(uuid: peripheralUuid)
-        if diagnosticsRssiPeripheralUuid == peripheralUuid {
-            diagnosticsRssiPeripheralUuid = nil
-            isRssiStreamingEnabled = false
-        }
         discoveredServices.removeValue(forKey: peripheralUuid)
         readyNotified.remove(peripheralUuid)
         failedReadyRequests.remove(peripheralUuid)
@@ -1932,11 +2285,66 @@ extension OmiBleManager: CBCentralManagerDelegate {
         centralManager?.cancelPeripheralConnection(peripheral)
     }
 
+    /// Keeps a headless relaunch running until Dart manages the pendant; see OmiHeadlessAdoptionHold.
+    private func holdUntilDartAdopts(_ uuid: String) {
+        guard adoptionHold.wait(uuid) else { return }
+        logBle(uuid: uuid, event: "headless_hold", detail: "started")
+        adoptionHoldTask = UIApplication.shared.beginBackgroundTask(withName: "omi.ble.adopt") { [weak self] in
+            self?.endAdoptionHold(adopted: nil)
+        }
+        // Cancelled with its hold: a timer frozen by suspension must not end the next one.
+        let timeout = DispatchWorkItem { [weak self] in self?.endAdoptionHold(adopted: nil) }
+        adoptionHoldTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + OmiHeadlessAdoptionHold.limit, execute: timeout)
+    }
+
+    /// Leaves a connect request with the OS for a pendant Dart missed. Its completion resumes or
+    /// relaunches the app, and `didConnect` gives Dart another hold. The link itself is dropped
+    /// unread, so the pendant keeps recording to its storage meanwhile.
+    private func armHeadlessWake(_ uuid: String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard centralManager?.state == .poweredOn, !canConnect(uuid), !headlessRetiringLinks.contains(uuid),
+              savedReconnect.contains(uuid), shouldAutoReconnect(uuid: uuid, pairingLost: false),
+              let remaining = adoptionHold.wakeRemaining(uuid, now: now) else { return }
+        let known = peripherals[uuid] ?? UUID(uuidString: uuid).flatMap {
+            centralManager?.retrievePeripherals(withIdentifiers: [$0]).first
+        }
+        guard let peripheral = known, peripheral.state != .connected else { return }
+        peripheral.delegate = self
+        peripherals[uuid] = peripheral
+        let startDelay = max(remaining, (savedConnectRetryAfter[uuid] ?? 0) - now)
+        logBle(uuid: uuid, event: "headless_wake", detail: "armed:start_delay_s=\(Int(startDelay))")
+        centralManager?.connect(peripheral, options: startDelay > 0
+            ? [CBConnectPeripheralOptionStartDelayKey: NSNumber(value: startDelay)] : nil)
+    }
+
+    private func endAdoptionHold(adopted uuid: String?) {
+        if let uuid, adoptionHold.owesWake(uuid), !headlessRetiringLinks.contains(uuid),
+           centralManager?.state == .poweredOn, let peripheral = peripherals[uuid], peripheral.state == .connecting {
+            // Dart must not inherit the wake's start delay; its own request follows.
+            logBle(uuid: uuid, event: "headless_wake", detail: "retired")
+            centralManager?.cancelPeripheralConnection(peripheral)
+        }
+        let ended = uuid.map { adoptionHold.adopted($0) ? [$0] : [] }
+            ?? adoptionHold.expire(now: ProcessInfo.processInfo.systemUptime)
+        guard !ended.isEmpty else { return }
+        for pendant in ended {
+            logBle(uuid: pendant, event: "headless_hold", detail: uuid == nil ? "expired" : "adopted")
+            armHeadlessWake(pendant) // Before the task ends: iOS may suspend the app right after.
+        }
+        adoptionHoldTimeout?.cancel()
+        adoptionHoldTimeout = nil
+        let task = adoptionHoldTask
+        adoptionHoldTask = .invalid
+        if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+    }
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         let state = getBluetoothState()
         if state == "on" || state == "off" { appendLifecycleEvent("bluetooth_\(state)") }
         if state == "unauthorized" { appendLifecycleEvent("bluetooth_permission_denied") }
         NSLog("[OmiBle] centralManagerDidUpdateState: \(state), flutterApi=\(flutterApi != nil)")
+        if central.state != .poweredOn { audioBatches.flushAll() }
         flutterApi?.onBluetoothStateChanged(state: state) { _ in }
 
         if central.state == .poweredOn {
@@ -1972,6 +2380,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
             NSLog("[OmiBle] Executing queued scan (timeout=\(pending.timeout))")
             startScan(timeout: pending.timeout, serviceUuids: pending.serviceUuids)
         }
+        finishPickerRestore()
     }
 
     func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
@@ -2004,6 +2413,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
                 // Limitless flash drain starts headlessly only on a fresh link.
                 guard canConnect(uuid), peripheral.state != .connected || dartConnectionTargets.contains(uuid) else {
                     cancelConnectionWithoutCapture(peripheral, uuid: uuid)
+                    if !dartConnectionTargets.contains(uuid) { holdUntilDartAdopts(uuid) }
                     continue
                 }
                 // State-restored peripherals have already connected in a prior
@@ -2014,6 +2424,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
                 // Re-establish connection if not already connected. CoreBluetooth
                 // may restore a complete GATT snapshot, so use it immediately.
                 if peripheral.state == .connected {
+                    beginPowerPolicies(for: peripheral, uuid: uuid)
                     healthStore.start(uuid, at: CheckedIntegerConversion.epochMs())
                     if let bleServices = completedBleServices(for: peripheral) {
                         completeDeviceReady(peripheral, uuid: uuid, bleServices: bleServices, source: "restored_cache")
@@ -2046,7 +2457,9 @@ extension OmiBleManager: CBCentralManagerDelegate {
             }
         }
 
-        let serviceUuids = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID])?.map { $0.uuidString } ?? []
+        let advertisedServices = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        markBeeLink(uuid, services: advertisedServices)
+        let serviceUuids = advertisedServices.map { $0.uuidString }
 
         let blePeripheral = BlePeripheral(
             uuid: uuid,
@@ -2074,6 +2487,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         // An OS-owned pending connect can complete as restoration cancels it.
         guard canConnect(uuid), !headlessRetiringLinks.contains(uuid) else {
             cancelConnectionWithoutCapture(peripheral, uuid: uuid)
+            if adoptionHold.owesWake(uuid) { holdUntilDartAdopts(uuid) }
             return
         }
         logBle(uuid: uuid, event: "connect_completed", detail: "pending_since_ms=\(connectPendingSince.removeValue(forKey: uuid) ?? 0)")
@@ -2114,10 +2528,13 @@ extension OmiBleManager: CBCentralManagerDelegate {
         if UserDefaults.standard.object(forKey: "ble_diagnostics_counters_since_\(uuid)") == nil {
             try? SafeDefaults.store(.int64(connectionStartedAt), forKey: "ble_diagnostics_counters_since_\(uuid)")
         }
-        startRssiDiagnosticsPolling(for: peripheral)
+        sampledLinks.removeValue(forKey: uuid)
+        beginPowerPolicies(for: peripheral, uuid: uuid)
         logBle(uuid: uuid, event: "connected", detail: "")
 
         peripheral.delegate = self
+        // Each new link starts with the narrow Bee look again.
+        beeWideDiscovery.remove(uuid)
         discoverServices(for: peripheral, uuid: uuid)
     }
 
@@ -2161,7 +2578,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
             incrementFailToConnectCount(uuid: uuid)
         }
 
-        flutterApi?.onPeripheralDisconnected(peripheralUuid: uuid, error: pairingLost ? "pairing_lost" : error?.localizedDescription) { _ in }
+        emitPeripheralDisconnected(uuid, error: pairingLost ? "pairing_lost" : error?.localizedDescription) { _ in }
 
         reportSavedReconnect(uuid, result: pairingLost ? "failed:pairing_lost" : "failed:connect")
         if savedReconnect.contains(uuid) {
@@ -2172,7 +2589,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         // Retry previously-connected peripherals — otherwise a failed connect silently
         // drops the user. iOS queues this at the chipset level; it's free while waiting.
         if !isManual, shouldAutoReconnect(uuid: uuid, pairingLost: pairingLost), hasEverConnected(uuid) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + OmiBeeLinkPolicy.recoveryDelay(bee: isBeeLink(uuid))) { [weak self] in
                 guard let self = self, self.shouldAutoReconnect(uuid: uuid, pairingLost: false),
                       self.centralManager?.state == .poweredOn else { return }
                 self.issueConnect(peripheral, uuid: uuid, source: "native_recovery")
@@ -2222,7 +2639,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
         // Capture policy must not classify localized OS error prose. Manual
         // cancellation wins even if CoreBluetooth also reports a timeout.
         let captureDisconnectReason = pairingLost ? "pairing_lost" : (isManual ? "manual" : Self.bleReasonString(from: error))
-        flutterApi?.onPeripheralDisconnected(peripheralUuid: uuid, error: captureDisconnectReason) { _ in }
+        emitPeripheralDisconnected(uuid, error: captureDisconnectReason) { _ in }
         if savedReconnect.contains(uuid) {
             reportSavedReconnect(uuid, result: pairingLost ? "failed:pairing_lost" : "failed:disconnected")
             if shouldAutoReconnect(uuid: uuid, pairingLost: pairingLost), central.state == .poweredOn {
@@ -2235,7 +2652,7 @@ extension OmiBleManager: CBCentralManagerDelegate {
 
         // Auto-reconnect unless manually disconnected
         if !isManual, shouldAutoReconnect(uuid: uuid, pairingLost: pairingLost) {
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(200)) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + OmiBeeLinkPolicy.recoveryDelay(bee: isBeeLink(uuid))) { [weak self] in
                 guard let self = self, self.shouldAutoReconnect(uuid: uuid, pairingLost: false),
                       self.centralManager?.state == .poweredOn else { return }
                 // iOS handles this at the BLE chipset level — zero CPU/radio cost while waiting
@@ -2249,17 +2666,37 @@ extension OmiBleManager: CBCentralManagerDelegate {
 
 extension OmiBleManager: CBPeripheralDelegate {
 
+    func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        let uuid = peripheralUuidString(peripheral)
+        guard peripherals[uuid] === peripheral else { return }
+        audioBatches.flush(uuid)
+        notificationRoutes.invalidate(uuid)
+        discoveredServices[uuid]?.removeAll { service in invalidatedServices.contains { $0 === service } }
+    }
+
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         let uuid = peripheralUuidString(peripheral)
         guard peripherals[uuid] === peripheral else { return }
         guard !readyNotified.contains(uuid), !failedReadyRequests.contains(uuid) else { return }
+
+        // The narrow Bee look found no 128-bit Bee service: look at every service once, without using
+        // the discovery retry.
+        if beeNarrowDiscovery.remove(uuid) != nil, error == nil,
+           !(peripheral.services ?? []).contains(where: { $0.uuid == OmiBeeLinkPolicy.serviceUuid }) {
+            beeWideDiscovery.insert(uuid)
+            logBle(uuid: uuid, event: "bee_discovery_all_services", detail: "")
+            discoverServices(for: peripheral, uuid: uuid)
+            return
+        }
 
         guard error == nil, let services = peripheral.services, !services.isEmpty else {
             logBle(uuid: uuid, event: "service_discovery_failed", detail: error?.localizedDescription ?? "no_services")
             retryDiscoveryIfNeeded(for: peripheral, uuid: uuid, reason: "services_error")
             return
         }
+        notificationRoutes.invalidate(uuid)
         discoveredServices[uuid] = services
+        markBeeLink(uuid, services: services.map { $0.uuid })
 
         if let bleServices = completedBleServices(for: peripheral) {
             completeDeviceReady(peripheral, uuid: uuid, bleServices: bleServices, source: "discovery")
@@ -2268,13 +2705,17 @@ extension OmiBleManager: CBPeripheralDelegate {
 
         // CoreBluetooth may have restored characteristics for some services.
         for service in services where service.characteristics == nil {
-            peripheral.discoverCharacteristics(nil, for: service)
+            let beeService = isBeeLink(uuid) && service.uuid == OmiBeeLinkPolicy.serviceUuid
+            peripheral.discoverCharacteristics(beeService
+                ? [OmiBeeLinkPolicy.controlCharacteristicUuid, OmiBeeLinkPolicy.audioCharacteristicUuid] : nil,
+                for: service)
         }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         let uuid = peripheralUuidString(peripheral)
         guard peripherals[uuid] === peripheral else { return }
+        notificationRoutes.invalidate(uuid)
         guard !readyNotified.contains(uuid), !failedReadyRequests.contains(uuid) else { return }
 
         if let error {
@@ -2290,8 +2731,8 @@ extension OmiBleManager: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didReadRSSI RSSI: NSNumber, error: Error?) {
-        guard error == nil else { return }
         let uuid = peripheralUuidString(peripheral)
+        guard error == nil, peripheral.state == .connected, sampledLinks[uuid] == ObjectIdentifier(peripheral) else { return }
         let value = Int64(RSSI.intValue)
         // Always remember the latest sample — used to annotate disconnect events
         // so we can tell signal-driven drops apart from drops with healthy RSSI.
@@ -2313,12 +2754,14 @@ extension OmiBleManager: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        let uuid = peripheralUuidString(peripheral)
-        guard let service = characteristic.service else { return }
-
-        let serviceUuid = fullUuidString(service.uuid)
-        let charUuid = fullUuidString(characteristic.uuid)
-        let key = "\(uuid):\(serviceUuid):\(charUuid)".lowercased()
+        guard let route = notificationRoutes.route(
+            for: characteristic, link: peripheral, liveAudio: Self.liveAudioCharacteristics, omiAudio: Self.audioCharUuid,
+            peripherals: peripherals, discoveredServices: discoveredServices
+        ) else { return }
+        let uuid = route.uuid
+        let serviceUuid = route.stream.service
+        let charUuid = route.stream.characteristic
+        let key = route.key
 
         // Only the read issued on this link, peripheral and characteristic is settled
         // by this callback. Anything else (a replaced peripheral or characteristic, an
@@ -2353,7 +2796,11 @@ extension OmiBleManager: CBPeripheralDelegate {
                     }
                 }
                 if charUuid == "00002a26-0000-1000-8000-00805f9b34fb", let firmware = String(data: data, encoding: .utf8) {
-                    try? SafeDefaults.store(.string(firmware), forKey: "ble_observed_firmware_\(uuid)")
+                    observedFirmware[uuid] = firmware
+                    // FIFO after any battery sample already queued, and off main.
+                    batteryHistoryQueue.async {
+                        try? SafeDefaults.store(.string(firmware), forKey: "ble_observed_firmware_\(uuid)")
+                    }
                 }
                 pending.completion(.success(FlutterStandardTypedData(bytes: data)))
             }
@@ -2380,10 +2827,9 @@ extension OmiBleManager: CBPeripheralDelegate {
 
         if characteristic.uuid == Self.audioCharUuid {
             guard secureLink.isAudioAdmitted(uuid) else { return }
-            guard let service = characteristic.service,
-                  findCharacteristic(peripheralUuid: uuid, serviceUuid: service.uuid.uuidString,
-                                     characteristicUuid: characteristic.uuid.uuidString) === characteristic else { return }
+            guard route.isCurrentOmiAudio else { return }
             recordAudioPacket(uuid: uuid, value: data)
+            if pendingVoiceQuestion?.peripheralUuid == uuid { pendingVoiceQuestion?.append(packet: data) }
             if data.count > 3 { captureSessions[uuid]?.audio() }
         }
 
@@ -2417,12 +2863,23 @@ extension OmiBleManager: CBPeripheralDelegate {
             return
         }
 
+        guard !pairingRecoveryInFlight.contains(uuid), !failedReadyRequests.contains(uuid) else { return }
+        if absorbedBeforeDart(uuid, stream: route.stream, value: data) { return }
         guard let flutterApi else {
             if characteristic.uuid == Self.audioCharUuid {
                 OmiBluetoothLaunchDiagnostics.recordAudioDropBeforeFlutter()
+            } else if characteristic.uuid == Self.buttonCharUuid, OmiPendingVoiceQuestion.isSingleTap(data) {
+                voiceQuestionTapBeforeFlutter(uuid: uuid)
             }
             return
         }
+        let isAudio = route.isAudio || (charUuid == Self.plaudNotify && data.first == 2)
+        if isAudio && bleAudioBatchingEnabled {
+            beginPowerPolicies(for: peripheral, uuid: uuid)
+            audioBatches.append(uuid, link: peripheral, stream: route.stream, value: data)
+            return
+        }
+        if !isAudio { audioBatches.flush(uuid) }
         let typedData = FlutterStandardTypedData(bytes: data)
         flutterApi.onCharacteristicValueUpdated(
             peripheralUuid: uuid,
@@ -2459,6 +2916,7 @@ extension OmiBleManager: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         let uuid = peripheralUuidString(peripheral)
         let charUuid = fullUuidString(characteristic.uuid)
+        if peripherals[uuid] === peripheral, !characteristic.isNotifying { flushAudio(uuid, characteristic: characteristic) }
         if let service = characteristic.service {
             let key = "\(uuid):\(fullUuidString(service.uuid)):\(charUuid)".lowercased()
             if notificationRequests[key]?.characteristic === characteristic {
@@ -2475,11 +2933,43 @@ extension OmiBleManager: CBPeripheralDelegate {
         }
     }
 
+    /// Dart's single-tap toggle, kept natively while no Flutter engine runs: the first tap starts a
+    /// question, the second (or 15 s) ends it. Each tap gets Dart's acknowledgement vibration at once.
+    private func voiceQuestionTapBeforeFlutter(uuid: String) {
+        guard UserDefaults.standard.object(forKey: "flutter.omiButtonActionsEnabled") as? Bool ?? true else { return }
+        writeCharacteristic(peripheralUuid: uuid, serviceUuid: Self.speakerServiceUuid,
+                            characteristicUuid: Self.speakerCharUuid,
+                            data: FlutterStandardTypedData(bytes: Data([1]))) { _ in }
+        if pendingVoiceQuestion != nil {
+            finishVoiceQuestionBeforeFlutter()
+            return
+        }
+        pendingVoiceQuestion = OmiPendingVoiceQuestion(peripheralUuid: uuid, startedAt: Date())
+        pendingVoiceQuestionRevision &+= 1
+        let revision = pendingVoiceQuestionRevision
+        logBle(uuid: uuid, event: "voice_question_before_flutter", detail: "started")
+        DispatchQueue.main.asyncAfter(deadline: .now() + OmiPendingVoiceQuestion.maxSeconds) { [weak self] in
+            guard let self, self.pendingVoiceQuestionRevision == revision else { return }
+            self.finishVoiceQuestionBeforeFlutter()
+        }
+    }
+
+    private func finishVoiceQuestionBeforeFlutter() {
+        guard let question = pendingVoiceQuestion else { return }
+        pendingVoiceQuestion = nil
+        pendingVoiceQuestionRevision &+= 1
+        let saved = question.save(in: OmiPendingVoiceQuestion.directory())
+        // Dart reports a tap it never received as a no_flutter_engine drop.
+        if !saved { OmiBluetoothLaunchDiagnostics.recordButtonTapBeforeFlutter() }
+        logBle(uuid: question.peripheralUuid, event: "voice_question_before_flutter",
+               detail: saved ? "saved:\(question.frames.count)" : "not_saved:\(question.frames.count)")
+    }
+
     private func beginPairingRecovery(for peripheral: CBPeripheral, uuid: String) {
         guard pairingRecoveryInFlight.insert(uuid).inserted else { return }
         NSLog("[OmiBle] GATT authentication failed for \(uuid); pairing recovery required")
         markPairingLost(uuid: uuid)
-        flutterApi?.onPeripheralDisconnected(peripheralUuid: uuid, error: "pairing_lost") { _ in }
+        emitPeripheralDisconnected(uuid, error: "pairing_lost") { _ in }
         centralManager?.cancelPeripheralConnection(peripheral)
     }
 }

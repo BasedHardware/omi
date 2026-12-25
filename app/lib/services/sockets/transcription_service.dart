@@ -27,6 +27,7 @@ import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/hard_secret_detector.dart';
 import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/reliability_experiments.dart';
 
 export 'package:omi/utils/audio/audio_transcoder.dart';
 export 'package:omi/services/sockets/composite_transcription_socket.dart';
@@ -219,7 +220,10 @@ class TranscriptSegmentSocketService implements IPureSocketListener {
         // Use the same authority check as buildHeaders for runtime overrides.
         // ignore: invalid_use_of_visible_for_testing_member
         (!Env.hasApiBaseUrlOverride || http.shouldAttachOmiCredentials(url));
-    if (audioCustodyEnabled) url += '&audio_custody=1';
+    if (audioCustodyEnabled) {
+      url += '&audio_custody=1';
+      if (ReliabilityExperiments.enabled('shared_capture_receipts')) url += '&capture_receipts=1';
+    }
 
     _socket = PureSocket(
       url,

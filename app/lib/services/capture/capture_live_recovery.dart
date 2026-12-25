@@ -221,7 +221,8 @@ extension _CaptureLiveRecovery on CaptureController {
     if (persistable) {
       final source = state.orphanSource ??=
           BleDeviceSource(codec: codec, deviceId: deviceId, deviceModel: _activeSource?.deviceModel ?? 'Omi');
-      for (final frame in source.processBytes(List<int>.from(packet))) {
+      final owned = BleDeviceSource.ownPacket(packet);
+      for (final frame in source.processBytes(owned)) {
         phone.onFrameCaptured(frame, captureRoot: _captureEvidenceRoot);
       }
       CaptureContinuityMonitor.instance.onFrameInCustody();
@@ -356,17 +357,65 @@ extension _CaptureLiveRecovery on CaptureController {
     _publishCaptureChange();
   }
 
+  /// Pause (app, quick action, Siri or pendant double-press).
+  Future<void> _pauseReporting(CaptureEvent event, CaptureMuteSource source) async {
+    final wasPaused = isPaused;
+    final outcome = await _capture.dispatch(event);
+    outcome.throwIfFailed();
+    _reportMuteToggled(source, wasPaused: wasPaused);
+  }
+
+  /// `Recording Mute Toggled`, once per mute or unmute that took effect, whichever path asked.
+  /// The pendant's own state is read mid-transition (a phone recording handing back to the
+  /// pendant), before the new owner is published: it is always the device, and every other
+  /// path reads the staged owner.
+  void _reportMuteToggled(CaptureMuteSource source, {required bool wasPaused}) {
+    if (isPaused == wasPaused) return;
+    // Only a person's mute: system policy writes (suspension, disconnect) leave the start step alone.
+    _noteStartStep(isPaused ? RecordingStartStep.captureMuted : RecordingStartStep.awaitingAudio, activeRecordingId);
+    final phone = source != CaptureMuteSource.pendantState && _capture.stagedReadModel.liveOwnerName == 'phone';
+    PlatformManager.instance.analytics.recordingMuteToggled(
+      muted: isPaused,
+      recordingType: phone ? 'phone' : 'device',
+      source: source.wireName,
+    );
+  }
+
   /// Resume (app, quick action or pendant double-press). Muted with no paused
   /// session, Resume only clears the mute, so also start the idle pendant.
-  Future<void> _resumeStartingIdlePendant(CaptureEvent event) async {
+  Future<void> _resumeStartingIdlePendant(CaptureEvent event, CaptureMuteSource source) async {
+    final wasPaused = isPaused;
     final idleMuted = isPaused && _recordingDevice != null && _capture.readModel.phase == CapturePhase.idle;
     final outcome = await _dispatchWithResumeFence(event);
     outcome.throwIfFailed();
+    _reportMuteToggled(source, wasPaused: wasPaused);
     final device = _recordingDevice;
     if (!idleMuted || _captureControllerDisposed || device == null || isPaused) return;
     if (_liveRecovery.deviceStoppedByCaller || _pendantSuspension != null) return;
     final staged = _capture.stagedReadModel;
     if (staged.phase != CapturePhase.idle || staged.phoneOwnsCapture || staged.callActive) return;
-    await streamDeviceRecording(device: device);
+    await streamDeviceRecording(device: device, userInitiated: true);
+  }
+}
+
+extension PendantControlRecovery on CaptureController {
+  // A failed mute write drops ownership and button notifications. A retry on
+  // that link must never take over from a call, phone session or explicit stop.
+  bool canRetryPendantControl(String deviceId) {
+    final model = _capture.stagedReadModel;
+    return !_captureControllerDisposed &&
+        !_liveRecovery.deviceStoppedByCaller &&
+        !_omiCallActive &&
+        !model.callActive &&
+        model.phase == CapturePhase.idle &&
+        model.pendantSuspension == null &&
+        model.connectedDevice?.id == deviceId &&
+        _recordingDevice?.id == deviceId;
+  }
+
+  Future<bool> restorePausedPendantButton(String deviceId) async {
+    if (!isPaused || !canRetryPendantControl(deviceId)) return false;
+    await streamButton(deviceId);
+    return _bleButtonStream != null && isPaused && canRetryPendantControl(deviceId);
   }
 }

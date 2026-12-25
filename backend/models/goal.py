@@ -106,8 +106,7 @@ class GoalCreate(BaseModel):
         self.title = self.title.strip()
         if not self.title:
             raise ValueError('title cannot be blank')
-        if self.desired_outcome is None:
-            self.desired_outcome = self.title
+        self.desired_outcome = (self.desired_outcome or '').strip() or self.title
         if self.status == GoalStatus.focused:
             raise ValueError('create the goal first, then focus it explicitly')
         self.success_criteria = [criterion.strip() for criterion in self.success_criteria if criterion.strip()]

@@ -2651,8 +2651,9 @@ class TestInitialMessageEndpoint:
 class TestGenerateTitleEndpoint:
     """Test v2/chat/generate-title endpoint."""
 
+    @patch('database.chat.get_chat_session_by_id', return_value={'id': 's1'})
     @patch('database.chat.update_chat_session')
-    def test_returns_title(self, mock_update):
+    def test_returns_title(self, mock_update, _mock_get_session):
         from routers.chat_sessions import generate_session_title, GenerateTitleRequest, TitleMessageInput
 
         mock_llm = MagicMock()
@@ -2672,8 +2673,9 @@ class TestGenerateTitleEndpoint:
         mock_get_llm.assert_called_once_with('session_titles')
         mock_update.assert_called_once_with('u1', 's1', title='Project Discussion')
 
+    @patch('database.chat.get_chat_session_by_id', return_value={'id': 's1'})
     @patch('database.chat.update_chat_session')
-    def test_empty_response_defaults_to_new_chat(self, mock_update):
+    def test_empty_response_defaults_to_new_chat(self, mock_update, _mock_get_session):
         from routers.chat_sessions import generate_session_title, GenerateTitleRequest, TitleMessageInput
 
         mock_llm = MagicMock()

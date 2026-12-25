@@ -42,3 +42,18 @@ def test_cloud_monitoring_promql_targets_have_sibling_query_object():
         if not any(key in target for key in SIBLINGS)
     ]
     assert not missing, "add a timeSeriesList stub beside promQLQuery:\n" + "\n".join(missing)
+
+
+def test_cloud_monitoring_promql_steps_are_literal_durations():
+    # Grafana interpolates a Cloud Monitoring PromQL expr but not its step: "$__range" reached Google as text and the
+    # query failed in every browser while a hand-interpolated API check passed (Core Features, 2026-12-03).
+    files = [p for root in ROOTS if root.exists() for p in sorted(root.rglob("*.json"))]
+    templated = [
+        f"{file.relative_to(REPO)}:{path} step={target['promQLQuery'].get('step')!r}"
+        for file in files
+        for path, target in promql_targets(json.loads(file.read_text()))
+        if "$" in str(target["promQLQuery"].get("step") or "")
+    ]
+    assert not templated, "use a literal step (or a Prometheus-type datasource) instead of a variable:\n" + "\n".join(
+        templated
+    )

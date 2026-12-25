@@ -6,6 +6,7 @@ import json
 import time
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
+from database.guarded_scan import COLLECTORS as SCAN_LOOP_COLLECTORS
 
 from config import record_seal_repair as config
 from database import record_seal_worker as claims
@@ -23,6 +24,8 @@ class Metrics:
     def __init__(self, release, namespace):
         self.registry = CollectorRegistry()
         register_probe_collectors(self.registry)
+        for collector in SCAN_LOOP_COLLECTORS:  # Record recovery promotion (SCA-7909).
+            self.registry.register(collector)
         labels = ('worker_release', 'namespace')
         values = (release, namespace)
 

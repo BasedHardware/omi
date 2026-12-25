@@ -10,6 +10,7 @@ import 'package:omi/services/devices/transports/native_ble_transport.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/services/devices/connectors/bee_connection.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/discovery/apple_watch_discoverer.dart';
@@ -67,8 +68,7 @@ class DeviceService {
         final device = SharedPreferencesUtil().btDevice;
         return device.id.isNotEmpty && device.locator?.kind == TransportKind.bluetooth ? device.id : null;
       },
-      blocked: (id) =>
-          staleBondRecoveryRequiredFor(id) || (!savedReconnect.killed && reconnectPaused) || _manuallyDisconnected(id),
+      blocked: (id) => staleBondRecoveryRequiredFor(id) || reconnectPaused || _manuallyDisconnected(id),
       connected: (id) => _connections[id]?.status == DeviceConnectionState.connected,
       configure: _configureSavedReconnect,
       connect: (id, legacy) async {
@@ -99,7 +99,10 @@ class DeviceService {
     }
   }
 
-  bool reconnectPaused = false;
+  Object? _reconnectPause;
+  bool get reconnectPaused => _reconnectPause != null;
+  set reconnectPaused(bool value) => _reconnectPause = value ? Object() : null;
+
   bool _manuallyDisconnected(String id) =>
       !savedReconnect.killed && SharedPreferencesUtil().getStringList('manualBleDisconnects').contains(id);
 
@@ -112,9 +115,25 @@ class DeviceService {
     SharedPreferencesUtil().saveStringList('manualBleDisconnects', ids.toList());
   }
 
-  Future<void> reconnectSavedDevice(String trigger) async {
+  /// Clears a persisted manual-disconnect suppression even while the kill switch
+  /// is active so a user-initiated reconnect during a kill window does not leave
+  /// the device suppressed once the flag turns off.
+  void _clearManualDisconnect(String id) {
+    final ids = SharedPreferencesUtil().getStringList('manualBleDisconnects').toSet();
+    if (ids.remove(id)) {
+      SharedPreferencesUtil().saveStringList('manualBleDisconnects', ids.toList());
+    }
+  }
+
+  Future<void> reconnectSavedDevice(String trigger, {bool userInitiated = false}) async {
+    if (userInitiated) {
+      final id = savedReconnect.target();
+      if (id != null && !staleBondRecoveryRequiredFor(id) && !reconnectPaused) {
+        _clearManualDisconnect(id);
+      }
+    }
     savedReconnect.start();
-    await savedReconnect.ensure(trigger);
+    await savedReconnect.ensure(trigger, userInitiated: userInitiated);
   }
 
   final DeviceConnectionBuilder _connectionBuilder;
@@ -401,15 +420,24 @@ class DeviceService {
     }
   }
 
-  final Mutex _mutex = Mutex();
+  /// One lock per device: a connect that hangs on one pendant (the current device reconnecting, an
+  /// old one out of range) must not hold up a tap on another.
+  final Map<String, Mutex> _mutexes = {};
 
+  Mutex _mutexFor(String deviceId) => _mutexes.putIfAbsent(deviceId.toUpperCase(), Mutex.new);
+
+  /// [cancelled] is checked once the device's lock is held: a tap the pairing screen has given up on
+  /// must not go on to connect the device after waiting its turn.
   Future<DeviceConnection?> ensureConnection(
     String deviceId, {
     bool force = false,
     bool automatic = false,
+    bool Function()? cancelled,
   }) async {
-    await _mutex.acquire();
+    final mutex = _mutexFor(deviceId);
+    await mutex.acquire();
     try {
+      if (cancelled?.call() == true) return null;
       if (automatic && (_manuallyDisconnected(deviceId) || SharedPreferencesUtil().btDevice.id != deviceId)) {
         return null;
       }
@@ -464,7 +492,7 @@ class DeviceService {
       _firstConnectedAt ??= DateTime.now();
       return _connections[deviceId];
     } finally {
-      _mutex.release();
+      mutex.release();
     }
   }
 
@@ -495,28 +523,48 @@ class DeviceService {
     await ensureConnection(deviceId, force: true);
   }
 
-  Future<void> disconnectDevice(String deviceId, {bool userInitiated = false}) async {
+  Future<void> disconnectDevice(String deviceId,
+      {bool userInitiated = false, bool requireNativeRelease = false}) async {
     if (userInitiated) _setManualDisconnect(deviceId, true);
-    if (userInitiated || reconnectPaused || staleBondRecoveryRequiredFor(deviceId) || _manuallyDisconnected(deviceId)) {
+    final pause = _reconnectPause;
+    var reconnectDisarmed = false;
+    if (requireNativeRelease ||
+        userInitiated ||
+        reconnectPaused ||
+        staleBondRecoveryRequiredFor(deviceId) ||
+        _manuallyDisconnected(deviceId)) {
       // Explicit retirement precedes transport release. Capture recovery leaves
       // native saved intent armed even if its Dart continuation is cancelled.
       try {
         await _configureSavedReconnect(deviceId, false);
+        reconnectDisarmed = true;
       } catch (e) {
         // Keep the failed disarm retryable, but never strand explicit teardown.
         Logger.debug("DeviceService: saved reconnect disarm for $deviceId failed: $e");
       }
     }
+    // A timed-out DFU can finish disarming after reconnect or a new attempt.
+    if (requireNativeRelease && !identical(pause, _reconnectPause)) {
+      throw StateError('DFU handoff expired');
+    }
     final connection = _connections.remove(deviceId);
     if (connection == null) {
       await BleHostApi().unmanageDevice(deviceId);
-      return;
+    } else {
+      Logger.debug("DeviceService: Disconnecting device $deviceId...");
+      final transport = connection.transport;
+      try {
+        await connection.disconnect();
+        if (requireNativeRelease && transport is NativeBleTransport && !transport.unmanageAcknowledged) {
+          throw StateError('Native BLE release was not acknowledged');
+        }
+      } finally {
+        await transport.dispose();
+      }
     }
-    Logger.debug("DeviceService: Disconnecting device $deviceId...");
-    try {
-      await connection.disconnect();
-    } finally {
-      await connection.transport.dispose();
+    // iOS can acknowledge unmanage while retaining saved reconnect intent.
+    if (requireNativeRelease && !reconnectDisarmed) {
+      throw StateError('Native BLE reconnect disarm was not acknowledged');
     }
   }
 
@@ -545,19 +593,52 @@ class DeviceService {
     _devices.add(device);
   }
 
-  Future<void> forgetDevice(String deviceId) async {
+  Future<void> forgetDevice(
+    String deviceId, {
+    bool removeAccessory = true,
+    bool Function()? isCancelled,
+  }) async {
+    bool cancelled() => isCancelled?.call() ?? false;
+    if (cancelled()) return;
     Logger.debug("DeviceService: Forgetting device $deviceId");
     _setManualDisconnect(deviceId, true);
-    await _configureSavedReconnect(deviceId, false);
+    // Forget is the user's final "remove this band" action, so no single step's
+    // error may abort the rest or leave the band armed for reconnect: a target
+    // left in the saved-reconnect set has the native layer keep retrying a band
+    // the user just removed, and that retry churn is what can wedge the screen.
+    // Disarm first; if the platform call throws, log it and still drop the id so
+    // nothing re-arms it (_configureSavedReconnect re-adds a failed disarm to
+    // keep it retryable, which we do not want for a forget), then carry on.
+    try {
+      await _configureSavedReconnect(deviceId, false);
+    } catch (e) {
+      Logger.debug("DeviceService: saved-reconnect disarm for $deviceId failed: $e");
+    }
+    _savedReconnectDevices.remove(deviceId);
+    if (cancelled()) return;
     clearStaleBondRecoveryRequirement(deviceId);
     if (_connections.containsKey(deviceId)) {
       await _teardownConnection(deviceId);
     } else {
-      await BleHostApi().unmanageDevice(deviceId);
+      try {
+        await BleHostApi().unmanageDevice(deviceId);
+      } catch (e) {
+        Logger.debug("DeviceService: unmanage for $deviceId failed: $e");
+      }
     }
+    if (cancelled()) return;
 
+    // A Bee bracelet's audio key and setup status belong to this pairing. Only a
+    // Bee has them, so a non-Bee device skips the Bee key store. Read the type
+    // before _devices is cleared, with the stored record as a fallback, so a Bee
+    // forgotten before it has connected this launch is still cleared.
+    final forgotten = _devices.firstWhereOrNull((d) => d.id == deviceId) ?? _getStoredDevice(deviceId);
     _devices.removeWhere((d) => d.id == deviceId);
     _scannedIds.remove(deviceId);
+    if (forgotten == null || forgotten.type == DeviceType.bee) {
+      await BeeDeviceConnection.forget(deviceId);
+    }
+    if (!removeAccessory) return;
     // iOS 18+: also give the device back to the system (Settings → the app → Accessories), so it can
     // be set up again through the picker. Nothing to remove elsewhere.
     try {

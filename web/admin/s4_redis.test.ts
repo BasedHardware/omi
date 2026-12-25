@@ -41,6 +41,32 @@ describe("shared admin Redis accessor", () => {
     expect(mocks.set).toHaveBeenCalledWith("key", '{"value":2}', "EX", 60);
     expect(mocks.del).toHaveBeenCalledWith("fair_use:stage:u");
   });
+  it.each([
+    ["unset", undefined, undefined],
+    ["empty", "", undefined],
+    ["blank", "  ", undefined],
+    ["set", "omi-app", "omi-app"],
+  ])(
+    "sends an ACL username only when REDIS_USERNAME is %s",
+    async (_state, value, sent) => {
+      vi.stubEnv("REDIS_PORT", "13151");
+      vi.stubEnv("REDIS_PASSWORD", "synthetic-password");
+      if (value !== undefined) vi.stubEnv("REDIS_USERNAME", value);
+      const cache = await import("@/lib/redis");
+      cache.getRedis();
+      expect(mocks.construct.mock.calls[0][0]).toEqual({
+        host: "test-redis",
+        port: 13151,
+        username: sent,
+        password: "synthetic-password",
+        lazyConnect: true,
+        connectTimeout: 100,
+        commandTimeout: 100,
+        maxRetriesPerRequest: 0,
+        autoResendUnfulfilledCommands: false,
+      });
+    }
+  );
   it("returns null without Redis configuration", async () => {
     vi.stubEnv("REDIS_HOST", "");
     const cache = await import("@/lib/redis");

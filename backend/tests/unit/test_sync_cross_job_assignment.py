@@ -27,7 +27,7 @@ def load_dependencies():
     from database import conversations
     from models import conversation, conversation_enums, transcript_segment
     from utils.conversations import deterministic_minimum
-    from tests.unit.test_sync_geolocation_enrichment import _build_pipeline_fakes
+    from tests.unit._sync_pipeline_fakes import _build_pipeline_fakes
     from tests.unit.test_conversation_discard_revival import _persist
 
 
@@ -366,7 +366,7 @@ def test_explicitly_restored_fragment_stays_kept_when_live_target_gets_more_fill
 def independent_job_pipeline():
     """Load the isolated coordinator in setup; the CPU gate measures behavior only."""
     from testing.import_isolation import AutoMockModule, load_module_fresh, stub_modules
-    from tests.unit.test_sync_geolocation_enrichment import _build_pipeline_fakes
+    from tests.unit._sync_pipeline_fakes import _build_pipeline_fakes
     from models import conversation, conversation_enums, transcript_segment
     from utils.conversations import deterministic_minimum
 
@@ -386,7 +386,7 @@ def independent_job_pipeline():
     fakes['utils.sync.bridge'] = bridge
     with stub_modules(fakes):
         pipeline = load_module_fresh(
-            'utils.sync.pipeline', Path(__file__).resolve().parents[2] / 'utils/sync/pipeline.py'
+            'utils.sync.legacy_segment_core', Path(__file__).resolve().parents[2] / 'utils/sync/legacy_segment_core.py'
         )
         # The episodes intake attach is fail-open; the harness stand-in skips like
         # a user whose app never called the episodes API, keeping the overlay's
@@ -774,3 +774,157 @@ def test_more_filler_does_not_invalidate_a_final_model_discard():
     assert expanded['sync_relevance'] == 'review'
     assert expanded['relevance_decision'] == decision
     assert is_relevance_discarded(expanded)
+
+
+def test_idle_contributors_keep_stored_mode_until_ordinary_speech_joins():
+    store = StrictFirestore()
+    marker = dict(mode='title_emoji_full_on_open', period='2026-11', opened_at=None)
+    first = dict(chunk('original', 1000), _batch_idle_marker=marker)
+    result, created, survivors = intake(store, first)
+    assert created and survivors
+    stored = dict(marker, conversation_id=result['id'])
+    assert conversations(store)[0]['idle_backlog'] == stored
+    later = dict(
+        chunk('next', 1030, text='Second idle piece of speech.'), _batch_idle_marker={**marker, 'mode': 'full'}
+    )
+    _, _, survivors = intake(store, later)
+    assert survivors and conversations(store)[0]['idle_backlog'] == stored
+    assert conversations(store)[0]['deferred'] is True
+    _, _, survivors = intake(store, chunk('ordinary', 1060, text='Ordinarily funded speech joined later.'))
+    assert survivors and len(conversations(store)) == 1
+    row = conversations(store)[0]
+    assert not row.get('idle_backlog') and row['deferred'] is False
+    assert len(row['transcript_segments']) == 3
+
+
+def _mark_processed(store, conversation_id):
+    store.rows[('users', 'u', 'conversations', conversation_id)]['summary_completed_at'] = 1.0
+
+
+def test_new_audio_joins_the_processed_row_it_touches_when_an_earlier_one_is_out_of_reach():
+    # One talk delivered out of order, each piece summarised before the next lands.
+    store = StrictFirestore()
+    intake(store, chunk('a', 1000))
+    _mark_processed(store, 'a')
+    intake(store, chunk('c', 1200))
+    _mark_processed(store, 'c')
+    # 'b' touches both processed rows: the earlier one takes it and 'c' keeps its notes.
+    bridged, created, _ = intake(store, chunk('b', 1100))
+    assert bridged['id'] == 'a' and not created
+    # 'd' touches only 'c'. 'a' is reachable through 'c' but is 190 s from 'd'.
+    joined, created, _ = intake(store, chunk('d', 1300))
+    assert joined['id'] == 'c' and not created
+    assert [s['start'] for s in joined['transcript_segments']] == [0, 100]
+    rows = {row['id']: row for row in conversations(store)}
+    assert set(rows) == {'a', 'c'}
+    assert len(rows['a']['transcript_segments']) == 2
+    assert not any(row.get('sync_merged_into') for row in store.rows.values())
+    # A replay of the same input lands on the same row.
+    replayed, created, survivors = intake(store, chunk('d', 1300))
+    assert replayed['id'] == 'c' and not created and not survivors
+    assert {row['id'] for row in conversations(store)} == {'a', 'c'}
+
+
+def test_new_audio_between_two_processed_rows_still_joins_the_earlier_one():
+    store = StrictFirestore()
+    for key, at in (('a', 1000), ('c', 1200)):
+        intake(store, chunk(key, at))
+        _mark_processed(store, key)
+    joined, created, _ = intake(store, chunk('b', 1100))
+    assert joined['id'] == 'a' and not created
+    assert {row['id'] for row in conversations(store)} == {'a', 'c'}
+
+
+def test_new_audio_that_touches_no_processed_row_keeps_the_earliest_parent_choice():
+    store = StrictFirestore()
+    for key, at in (('a', 1000), ('c', 1200), ('u', 1400)):
+        intake(store, chunk(key, at))
+        _mark_processed(store, key)
+    for key, at in (('v', 1300), ('b', 1100)):
+        intake(store, chunk(key, at))
+    # 'u' has no notes yet and sits between the new audio and the processed rows.
+    del store.rows[('users', 'u', 'conversations', 'u')]['summary_completed_at']
+    joined, created, _ = intake(store, chunk('e', 1500))
+    # The earliest processed row stays the parent choice, so 'c' is excluded and keeps 'u' apart.
+    assert joined['id'] == 'u' and not created
+    rows = {row['id']: row for row in conversations(store)}
+    assert [(key, len(row['transcript_segments'])) for key, row in sorted(rows.items())] == [
+        ('a', 2),
+        ('c', 2),
+        ('u', 2),
+    ]
+    assert not any(row.get('sync_merged_into') for row in store.rows.values())
+
+
+# SCA-9435: a conversation with saved phone audio keeps its own id, and new audio beside it is never refused.
+SAVED = 'record_wal_device_original_v1'
+
+
+def saved_neighbours():
+    """An ordinary conversation, then one with saved phone audio, both within reach of audio at 1030."""
+    store = StrictFirestore()
+    row, _, _ = intake(store, chunk('seed', 1000))
+    del store.rows[('users', 'u', 'conversations', 'seed')]
+    for cid, at in (('plain', 1000), ('held', 1060)):
+        times = {key: chunk(cid, at)[key] for key in ('started_at', 'finished_at')}
+        segments = [{**row['transcript_segments'][0], 'id': f'{cid}-line', 'text': f'Words spoken in {cid}.'}]
+        store.rows[('users', 'u', 'conversations', cid)] = {
+            **deepcopy(row),
+            **times,
+            'id': cid,
+            'transcript_segments': segments,
+        }
+    store.rows[('users', 'u', 'sync_assignment', 'recent')] = {
+        'entries': [
+            {
+                **{key: chunk(cid, at)[key] for key in ('started_at', 'finished_at', 'source', 'client_device_id')},
+                'id': cid,
+                'is_locked': False,
+            }
+            for cid, at in (('plain', 1000), ('held', 1060))
+        ]
+    }
+    return store
+
+
+def test_new_audio_joins_a_conversation_with_saved_phone_audio():
+    store = saved_neighbours()
+    del store.rows[('users', 'u', 'conversations', 'plain')]
+    store.rows[('users', 'u', 'conversations', 'held')][SAVED] = 1
+    result, created, survivors = intake(store, chunk('late', 1075, text='More of the same talk.'), candidate_id='held')
+    assert result['id'] == 'held' and not created and survivors
+    assert store.rows[('users', 'u', 'conversations', 'held')][SAVED] == 1
+
+
+@pytest.mark.parametrize('saved', [False, True])
+def test_new_audio_between_conversations_never_absorbs_saved_phone_audio(saved):
+    store = saved_neighbours()
+    held = store.rows[('users', 'u', 'conversations', 'held')]
+    if saved:
+        held[SAVED] = 1
+    before = deepcopy(held)
+    result, created, survivors = intake(store, chunk('late', 1030, text='Said in between.'), candidate_id='plain')
+    # Either way the audio lands in the earlier conversation. Without the mark the later one is absorbed too.
+    assert result['id'] == 'plain' and not created and survivors
+    assert (store.rows[('users', 'u', 'conversations', 'held')] == before) is saved
+    assert ('held' in result['sync_merged_from']) is not saved
+
+
+def test_a_neighbour_may_join_a_conversation_with_saved_phone_audio():
+    store = saved_neighbours()
+    store.rows[('users', 'u', 'conversations', 'held')][SAVED] = 1
+    # The marked conversation keeps its id, so its archived audio stays within reach of a deletion.
+    result, created, survivors = intake(store, chunk('late', 1030, text='Said in between.'), target_id='held')
+    assert result['id'] == 'held' and not created and survivors
+    assert 'plain' in result['sync_merged_from']
+
+
+def test_a_retry_held_by_a_conversation_with_saved_phone_audio_returns_to_it():
+    store = saved_neighbours()
+    held = store.rows[('users', 'u', 'conversations', 'held')]
+    held[SAVED] = 1
+    plain = deepcopy(store.rows[('users', 'u', 'conversations', 'plain')])
+    result, created, _ = intake(store, chunk('held', 1060, text='Words spoken in held.'), candidate_id='plain')
+    assert result['id'] == 'held' and not created
+    assert store.rows[('users', 'u', 'conversations', 'plain')] == plain
+    assert len(store.rows[('users', 'u', 'conversations', 'held')]['transcript_segments']) == 1

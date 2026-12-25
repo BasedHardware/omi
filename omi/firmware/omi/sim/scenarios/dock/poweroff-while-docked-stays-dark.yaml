@@ -1,0 +1,19 @@
+id: dock/poweroff-while-docked-stays-dark
+summary: Powering off while already on the dock enters System OFF silently without re-waking, then re-arms after undock.
+tags: [dock, guard]
+initial:
+  vin: true
+  charging: true
+timeline:
+  - {t: 5000, hold: 3200}
+  - {t: 25000, vin: off}
+  - {t: 35000, vin: on}
+end: 50000
+expect:
+  boot_count: 3
+  final: "off"
+  boots:
+    - {exit: poweroff, vin: true, vin_arm: 2, dock_ack_count: 0}
+    - {reset: off-wake, exit: poweroff, vin: false, vin_arm: 1, dock_ack_count: 0, log: ["Dock wake: silent undock re-arm"]}
+    - {reset: off-wake, exit: poweroff, vin: true, vin_arm: 2, dock_ack_count: 1, log: ["Dock wake: showing brief charging acknowledgment"]}
+  invariants: [no-stuck-safe, poweroff-waits-release, no-watchdog]

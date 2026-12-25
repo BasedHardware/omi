@@ -140,13 +140,21 @@ that probe after recording receipts. A failed stock or image probe stops here.
 Prove Spot-loss retries and the shared-endpoint behavior in a non-serving
 qualification release first; this author has no authority to run that experiment.
 
-Bootstrap the warm Deployment **inside the existing release**, retaining the
-old Service selectors and on-demand primary placement. This first upgrade is
-mandatory before any normal batch workflow deploy on the new chart. There is
-no new release to install or independently update:
+If a warm fallback is already serving through the Services and Gateway NEG,
+skip bootstrap and shared-selector setup; send that release directly through the
+staged deploy helper below. Bootstrap is only for a release without a serving
+fallback. It creates the warm Deployment inside the existing release while
+keeping the primary-only selectors and on-demand primary placement. After both
+Deployments are Ready and the fallback passes direct synthetic checks, explicitly
+join both endpoint sets before staged retirement:
 
 ```bash
+set -euo pipefail
+: "${SPOTDIAR_CONTEXT:?required GKE context}"
+: "${SPOTDIAR_NAMESPACE:?required production namespace}"
 : "${SPOTDIAR_IMAGE_DIGEST:?exact currently served sha256 digest}"
+test "$(kubectl config current-context)" = "$SPOTDIAR_CONTEXT"
+test "$(gcloud config get project)" = "based-hardware"
 helm --kube-context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
   upgrade prod-omi-diarizer-batch backend/charts/diarizer \
   -f backend/charts/diarizer/prod_omi_diarizer_values.yaml \
@@ -155,54 +163,121 @@ helm --kube-context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
   --set-string image.digest="$SPOTDIAR_IMAGE_DIGEST" --atomic --wait --timeout 15m
 kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
   rollout status deployment/prod-omi-diarizer-batch-fallback --timeout=900s
-# Verify BOTH Deployments are Ready on-demand, and synthetic /health and audio
-# pass directly on the warm replica. Then omit ONLY the bootstrap overlay:
+# Verify both Deployments are Ready on-demand and synthetic /health and audio
+# pass directly on the warm replica. Bootstrap Services still select primary only.
 helm --kube-context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
-  upgrade prod-omi-diarizer-batch backend/charts/diarizer \
-  -f backend/charts/diarizer/prod_omi_diarizer_values.yaml \
-  -f backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml \
-  --set-string image.digest="$SPOTDIAR_IMAGE_DIGEST" --atomic --wait --timeout 15m
+  upgrade prod-omi-diarizer-batch backend/charts/diarizer --reuse-values \
+  -f backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml \
+  --atomic --wait --timeout 15m
+for service in prod-omi-diarizer-batch prod-omi-diarizer-batch-gw; do
+  kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
+    get endpointslices -l "kubernetes.io/service-name=$service" -o json |
+    jq -e '[.items[].endpoints[]? | select(.conditions.ready == true) | .targetRef.name | select(type == "string")] | any(startswith("prod-omi-diarizer-batch-fallback-"))'
+done
+# The external metric must be live before the helper changes the HPA or routing.
+kubectl --context "$SPOTDIAR_CONTEXT" get --raw \
+  "/apis/external.metrics.k8s.io/v1beta1/namespaces/$SPOTDIAR_NAMESPACE/omi_diarization_v2_queue_depth_max" \
+  --request-timeout=30s | jq -e '.items | length > 0'
+python3 .github/scripts/deploy_diarizer_batch.py \
+  --release prod-omi-diarizer-batch --namespace "$SPOTDIAR_NAMESPACE" \
+  --chart ./backend/charts/diarizer \
+  --base-values ./backend/charts/diarizer/prod_omi_diarizer_values.yaml \
+  --steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml \
+  --steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_spot_steady_values.yaml \
+  --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_spot_drain_values.yaml \
+  --hpa-values ./backend/charts/diarizer/prod_omi_diarizer_batch_spot_hpa_values.yaml \
+  --shared-values ./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml \
+  --image-digest "$SPOTDIAR_IMAGE_DIGEST"
 ```
 
-Apply any captured tuning overrides to both commands after the checked-in
-values; retain the reviewed scheduling and route labels. Verify both rendered
-Deployment images, commands, resources and env references match before apply.
-Do not use `--reuse-values`: the second upgrade must remove the temporary
-primary nodepool pin and restore the shared Service selector from batch values.
-Apply the monitoring scrape delta through the lead's existing monitoring Helm
-release (see [batch installation](../../scripts/diarization_eval/batch_install.md));
-preserve unrelated monitoring values and chart version.
+The helper qualifies the max-ready-pod external metric in HPA
+`status.currentMetrics` with `ScalingActive=True` while the fallback is still
+routed, preserves its live pod template during the
+route-only detach, and restores shared selectors if drain checks fail. It checks
+the effective regional Gateway timeout, NEG membership, per-pod queues and the
+full 900-second timer before applying the Spot steady overlay. Verify the
+fallback is retired, the primary is Ready on the intended pool, the HPA is
+ScalingActive on `omi_diarization_v2_queue_depth_max`, and both Services select
+only the primary before proceeding. Put any captured tuning overrides in
+reviewed values files and deploy them through the standard workflow; do not add
+ad hoc Helm flags.
+Apply the monitoring scrape and adapter delta through the lead's existing
+monitoring Helm releases before running this helper (see [batch installation](../../scripts/diarization_eval/batch_install.md));
+preserve unrelated monitoring values and chart versions.
 
-Before moving more work, require: warm on-demand Ready replica; primary and
-fallback Pod IPs both in the existing Gateway Service's Ready EndpointSlices;
-accepted/resolved HTTPRoute and healthy backend; fresh queue samples for both
-instances; healthy HPA metrics; synthetic success via the actual GKE and Cloud
-Run Gateway route. Record primary/fallback image IDs and actual Spot node count.
+Before the staged deployment, require: warm on-demand Ready replica; primary and
+fallback Pod IPs both in the regular and Gateway Service's Ready EndpointSlices
+and the zonal NEG; accepted/resolved HTTPRoute and healthy backend; fresh queue
+samples for both instances; nonempty external HPA metric; synthetic success via
+the actual GKE and Cloud Run Gateway route. Afterward, verify the fallback is
+absent, the primary HPA floor is one and ScalingActive, and synthetic success
+continues through the actual route. Record the primary image ID and actual Spot
+node count.
 Run the existing per-pod/route synthetic contract, then watch queue age/depth,
 diarization error/timeout rate, endpoint readiness and total node-hours for a
-full hour. Stop on lost warm readiness, unavailable endpoints, failed HPA
-metrics, request failures or a rising queue that cannot drain on fallback.
-Do not resize other GPU pools to pass this gate. A one-pod fallback is an
-availability floor; if stockout demand exceeds it, retain on-demand scale-out.
+full hour. Stop on lost primary readiness, unavailable endpoints, failed HPA
+metrics, request failures or a rising queue. Do not resize other GPU pools to
+pass this gate; Spot is preferred and the primary may use on-demand capacity when
+Spot stock is unavailable.
 Record billable net costs after export settles before claiming savings.
 
 ## Rollback (lead-owned; no node or data deletion)
 
-1. Upgrade the current release with the same reviewed values/digest **plus**
-   `--set-string 'nodeSelector.cloud\.google\.com/gke-nodepool=diarizer-batch-pool'`.
-   Keep `warmFallback.enabled=true`, the shared selectors, and primary HPA max
-   **17**. Use `--atomic --wait --timeout 15m`; verify primary replicas are Ready
-   on-demand and queues recover before removing any warm serving capacity.
-   The existing on-demand pool remains total min 1 / max 18.
-2. Upgrade with the bootstrap overlay again. It retains the on-demand pin and
-   HPA max17, but restores instance-only Service selectors. The warm Deployment
-   remains running while requests already assigned to it drain. Prove its active
-   requests and queue are zero; retain a full request-timeout window if those
-   signals are unavailable. At every steady stage, 17 primary + 1 warm fits18.
-3. Only after that drain, repeat the bootstrap-overlay upgrade with
-   `--set warmFallback.enabled=false --set autoscaling.maxReplicas=18`. Helm
-   removes only the drained warm Deployment; there is still one release and
-   the primary stays pinned on-demand. Do not restore max18 before this step.
+Restore an on-demand primary and keep the fallback routed until the shared drain
+helper confirms queue and Gateway completion. Do not use the bootstrap overlay
+for retirement; its primary-only selectors detach the fallback before the drain.
+
+```bash
+set -euo pipefail
+: "${SPOTDIAR_CONTEXT:?required GKE context}"
+: "${SPOTDIAR_NAMESPACE:?required production namespace}"
+: "${SPOTDIAR_IMAGE_DIGEST:?exact currently served sha256 digest}"
+test "$(kubectl config current-context)" = "$SPOTDIAR_CONTEXT"
+test "$(gcloud config get project)" = "based-hardware"
+rollback_values=(
+  -f backend/charts/diarizer/prod_omi_diarizer_batch_rollback_prepare_values.yaml
+)
+fallback_replicas="$(kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
+  get deployment/prod-omi-diarizer-batch-fallback --ignore-not-found \
+  -o jsonpath='{.spec.replicas}')"
+if [[ -z "$fallback_replicas" || "$fallback_replicas" == "0" ]]; then
+  # Pin a missing or scaled-to-zero fallback only while creating its pod.
+  rollback_values+=(
+    -f backend/charts/diarizer/prod_omi_diarizer_batch_rollback_fallback_create_values.yaml
+  )
+fi
+helm --kube-context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
+  upgrade prod-omi-diarizer-batch backend/charts/diarizer --reuse-values \
+  "${rollback_values[@]}" --atomic --wait --timeout 15m
+kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
+  rollout status deployment/prod-omi-diarizer-batch --timeout=900s
+kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
+  rollout status deployment/prod-omi-diarizer-batch-fallback --timeout=900s
+for service in prod-omi-diarizer-batch prod-omi-diarizer-batch-gw; do
+  kubectl --context "$SPOTDIAR_CONTEXT" -n "$SPOTDIAR_NAMESPACE" \
+    get endpointslices -l "kubernetes.io/service-name=$service" -o json |
+    jq -e '[.items[].endpoints[]? | select(.conditions.ready == true) | .targetRef.name | select(type == "string")] | any(startswith("prod-omi-diarizer-batch-fallback-"))'
+done
+python3 .github/scripts/deploy_diarizer_batch.py \
+  --release prod-omi-diarizer-batch --namespace "$SPOTDIAR_NAMESPACE" \
+  --chart ./backend/charts/diarizer \
+  --base-values ./backend/charts/diarizer/prod_omi_diarizer_values.yaml \
+  --steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_values.yaml \
+  --steady-values ./backend/charts/diarizer/prod_omi_diarizer_batch_rollback_steady_values.yaml \
+  --drain-values ./backend/charts/diarizer/prod_omi_diarizer_batch_spot_drain_values.yaml \
+  --hpa-values ./backend/charts/diarizer/prod_omi_diarizer_batch_spot_hpa_values.yaml \
+  --shared-values ./backend/charts/diarizer/prod_omi_diarizer_batch_shared_values.yaml \
+  --image-digest "$SPOTDIAR_IMAGE_DIGEST"
+```
+
+The prepare overlay keeps primary HPA max 17 with the one-replica floor and
+retains the live fallback's pool selector while routing it through both Services.
+The separate creation overlay pins a newly created fallback to the current
+on-demand pool. The 17+1 transition fits the cap of 18.
+The helper rechecks NEG membership throughout the 900-second drain and resets
+the timer on reattachment. Its final rollback overlay pins the primary to the
+on-demand pool, restores max 18 only after the fallback is removed, and keeps
+the same release and served digest.
 
 Keep the empty Spot pool at min0; primary placement now excludes it. Do not
 blindly roll back to the original Helm revision: its unpinned primary could

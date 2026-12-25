@@ -127,6 +127,19 @@ def seed_row(doc_id: str, kind: str, created: datetime) -> dict[str, Any]:
         'audio_files': [],
         'private_cloud_sync_enabled': True,
     }  # fmt: skip
+    if kind == 'desktop_hollow':
+        row.update(source='desktop', started_at=created - timedelta(minutes=10), finished_at=created)
+        row['transcript_segments'] = [
+            {
+                **row['transcript_segments'][0],
+                'id': f'{doc_id}-{at}',
+                'text': 'violet triangles rotate',
+                'start': at,
+                'end': at + 1,
+            }
+            for at in (0, 300, 599)
+        ]
+        return row
     if kind == 'recording':
         row.update(recording=True, structured={})
         return row
@@ -162,8 +175,9 @@ def seed_history(firestore: Any, uid: str, scenario: Scenario) -> dict[str, Any]
     return {
         'rows': len(plan),
         'kinds': kinds,
-        'visible': [handle_of(doc_id) for doc_id, kind, _ in plan if kind == 'visible'],
-        'hidden': [handle_of(doc_id) for doc_id, kind, _ in plan if kind != 'visible'],
+        'visible': [handle_of(doc_id) for doc_id, kind, _ in plan if kind in ('visible', 'desktop_hollow')],
+        'hidden': [handle_of(doc_id) for doc_id, kind, _ in plan if kind not in ('visible', 'desktop_hollow')],
+        'desktop': [doc_id for doc_id, kind, _ in plan if kind == 'desktop_hollow'],
     }
 
 
@@ -204,7 +218,10 @@ async def run_scenario(
     speakers: Optional[Any] = None,
 ) -> dict[str, Any]:
     from testing.pipeline_lab.chain.barrier import ExecutorBarrier
-    from testing.pipeline_lab.chain.driver import ProductFinalizer
+    from testing.pipeline_lab.chain.driver import ProductChainStore, ProductFinalizer
+    from testing.pipeline_lab.chain.export import live_items
+    from testing.pipeline_lab.quality_metrics import card_facts, firestore_metrics, item_metrics, llm_metrics, summarize
+    from testing.pipeline_lab.llm_proxy.tagging import CONVERSATION_HEADER, STAGE_HEADER, recording_ids
     from testing.pipeline_lab.chain.run import PRODUCT_MODULES, _record_processing_failures
     from testing.pipeline_lab.scenario.ops import SCENARIO_MODULES, ScenarioOps
     from testing.pipeline_lab.seed.writer import reset_lab_state
@@ -214,7 +231,13 @@ async def run_scenario(
     from testing.pipeline_lab.stack.env import lab_environment
     from testing.pipeline_lab.stack.io import append_jsonl
     from testing.pipeline_lab.v3.driver import V3Driver
-    from testing.pipeline_lab.v3.product import V3_MODULES, admit, clear_admission, install_emulator_size_errors
+    from testing.pipeline_lab.v3.product import (
+        V3_MODULES,
+        admit,
+        clear_admission,
+        install_attribution,
+        install_emulator_size_errors,
+    )
     from testing.pipeline_lab.v3.tasks import LoopbackTasks
     from testing.pipeline_lab.vector import install_vector_index
     from testing.pipeline_lab.vector.embed import FakeEmbedder, install_embeddings
@@ -255,6 +278,7 @@ async def run_scenario(
         )
         tasks.install(stack)
         install_emulator_size_errors(stack)
+        install_attribution(stack)
         counter = budgets.install(stack, env.firestore, budgets.OpCounter(write_sites=trace_writes))
         stack.enter_context(installed_clock(clock))
         # --trace-calls (scenario/reach.py): files with a function called from here to the final snapshot.
@@ -338,7 +362,8 @@ async def run_scenario(
             report = await driver.run(events)  # type: ignore[arg-type] - scenario events quack like arrivals
             timings['driver'] = round(time.perf_counter() - mark, 3)
             await asyncio.to_thread(ops.home_snapshot, None)  # before the final snapshot reads on_home
-            final = ops.snapshot(config.uid)
+            quality_rows: list = []
+            final = ops.snapshot(config.uid, quality_rows=quality_rows)
             recordings = ops.recordings(config.uid)
             paging = None
             if any(check.home_paging for check in scenario.checks):
@@ -357,6 +382,60 @@ async def run_scenario(
             counter.stop()
             llm_rows = (llm_requests() if llm_requests is not None else [])[llm_before:]
             llm_paths = [row.get('path', '') for row in llm_rows]
+            final_by_handle = {row['handle']: row for row in final}
+            measured = []
+            day_actions = []
+            day_memories = []
+            shown = []
+            store = ProductChainStore()
+            for cid in (seeded or {}).get('desktop', []):
+                from database.conversations import is_visible_conversation
+
+                if row := store.read_conversation(config.uid, cid):
+                    handle = handle_of(cid)
+                    annotation = {
+                        'handle': handle,
+                        'visible': is_visible_conversation(row, hide_home=True, presentation=True),
+                    }
+                    final_by_handle[handle] = home.annotate_rows([annotation])[0]
+                    quality_rows.append((handle, row))
+            for handle, row in quality_rows:
+                if row.get('deleted'):
+                    continue
+                cid = str(row['id'])
+                annotated = final_by_handle[handle]
+                on_home = annotated.get('on_home')
+                visible = annotated['visible'] if on_home is None else on_home
+                actions = (
+                    store.action_items_for(config.uid, cid) or (row.get('structured') or {}).get('action_items') or []
+                )
+                actions = live_items(actions)
+                memories = live_items(store.memories_for(config.uid, cid))
+                day_actions.extend(actions)
+                day_memories.extend(memories)
+                measured.append(card_facts(row, shown=visible, memories=len(memories), actions=len(actions)))
+                if visible:
+                    shown.append({'id': cid, 'recordings': row.get('v3_recording_ids') or []})
+            calls = []
+            for index, request in enumerate(llm_rows):
+                headers = request.get('headers') or {}
+                calls.append(
+                    {
+                        'id': str(index),
+                        'stage': headers.get(STAGE_HEADER.lower()),
+                        'conversation_id': headers.get(CONVERSATION_HEADER.lower()),
+                        'feature': headers.get('x-omi-llm-feature'),
+                        'recording_ids': recording_ids(headers),
+                        'tokens_in': request.get('tokens_in', 0),
+                        'tokens_out': request.get('tokens_out', 0),
+                        **(
+                            {'upstream_ms': queues.llm_call_seconds * 1000, 'ttft_ms': queues.llm_call_seconds * 1000}
+                            if queues
+                            else {}
+                        ),
+                    }
+                )
+            quality = {**summarize(measured), **item_metrics(day_actions, day_memories), **llm_metrics(calls, shown)}
         finally:
             clear_admission(config.uid)
             if trace is not None:
@@ -369,7 +448,14 @@ async def run_scenario(
         cassette_plays=len((result.get('audio') or {}).get('recordings') or []),
         llm_paths=llm_paths,
     )
-    facts = {**ops.facts(), 'ops': counts, 'paging': paging}
+    quality.update(firestore_metrics(counts))
+    facts = {
+        **ops.facts(),
+        'ops': counts,
+        'paging': paging,
+        'quality': quality,
+        'claims': {r['label']: r['claims'] for r in recordings},
+    }
     results = []
     for index_, check in enumerate(scenario.checks):
         if check.at is not None:
@@ -399,6 +485,7 @@ async def run_scenario(
             for e in report.events
         ],
         conversations=final,
+        quality=quality,
         checkpoints={
             str(i): {'t': scenario.checks[i].at, 'conversations': seen['snapshot'], 'facts': seen.get('facts')}
             for i, seen in sorted(ops.checkpoints.items())

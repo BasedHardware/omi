@@ -55,7 +55,10 @@ class Reference:
         if self.path == ('supportData', 'support-caller'):
             return Snapshot(self.store.access)
         if self.path == ('users', 'target-customer'):
-            assert field_paths in (['subscription'], ['last_active_at', 'last_active_platform'])
+            assert field_paths in (
+                ['subscription', 'stripe_renewal_state', 'subscription_promo'],
+                ['last_active_at', 'last_active_platform'],
+            )
             data = {
                 'subscription': self.store.subscription,
                 'last_active_at': NOW,

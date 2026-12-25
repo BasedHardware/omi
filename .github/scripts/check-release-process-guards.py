@@ -1008,17 +1008,24 @@ def check_no_unprovisioned_beta_backend_hosts() -> list[str]:
 def check_mobile_codemagic_release_triggers() -> list[str]:
     errors: list[str] = []
     codemagic = ROOT / "codemagic.yaml"
-    codemagic_text = codemagic.read_text(encoding="utf-8")
-
+    document, _, yaml_errors = _load_codemagic_with_duplicates(codemagic.read_bytes())
+    errors.extend(yaml_errors)
+    workflows = document.get("workflows")
     for workflow_id in ("ios-internal-auto", "android-internal-auto"):
-        pattern = rf"\n  {re.escape(workflow_id)}:\n(?P<body>.*?)(?=\n  [A-Za-z0-9_-]+:\n|\Z)"
-        match = re.search(pattern, codemagic_text, flags=re.DOTALL)
-        if match is None:
+        workflow = workflows.get(workflow_id) if isinstance(workflows, dict) else None
+        if not isinstance(workflow, dict):
             errors.append(f"codemagic.yaml is missing {workflow_id}")
             continue
-        body = match.group("body")
-        if "    when:\n      changeset:\n        includes:\n          - 'app/**'" not in body:
-            errors.append(f"{workflow_id} must retain its app/** changeset guard")
+        for key in ("when", "triggering"):
+            if key in workflow:
+                errors.append(f"{workflow_id} must leave build selection to the GitHub dispatcher (found {key})")
+        scripts = workflow.get("scripts")
+        first = scripts[0] if isinstance(scripts, list) and scripts else None
+        command = first.get("script") if isinstance(first, dict) and "when" not in first else None
+        lines = command.splitlines() if isinstance(command, str) else []
+        commands = [line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")]
+        if commands != ["bash scripts/checkout_release_source_pin.sh"]:
+            errors.append(f"{workflow_id} must check out the dispatcher source pin in its first script")
 
     dispatcher = ROOT / ".github/workflows/mobile_internal_build.yml"
     if not dispatcher.exists():
@@ -1153,6 +1160,7 @@ def check_firmware_release_metadata() -> list[str]:
             "MIN_FW": "3.0.6",
             "MIN_APP": "1.0.74",
             "MIN_APP_CODE": "438",
+            "REQUIRED_BOOTLOADER": "a" * 64,
             "OTA_STEPS": "battery,internet",
             "IS_LEGACY_SECURE_DFU": "False",
             "OUT": bash_path(output, bash),
@@ -1182,6 +1190,8 @@ def check_firmware_release_metadata() -> list[str]:
         errors.append("firmware release body must include minimum_app_version")
     if kv.get("minimum_app_version_code") != "438":
         errors.append("firmware release body must include minimum_app_version_code")
+    if kv.get("required_bootloader_sha256") != "a" * 64:
+        errors.append("firmware release body must include required_bootloader_sha256 when provided")
     if kv.get("is_legacy_secure_dfu") != "False":
         errors.append("CV1 firmware release body must emit is_legacy_secure_dfu:False")
     if "ota_update_steps" not in kv:
@@ -1293,9 +1303,19 @@ def check_firmware_ota_assets(workflow: Path) -> list[str]:
             (root / "cv1-validated-run.json").write_text(json.dumps({"run": run, "workflow_id": 42}))
             tag_ref = json.dumps({"object": {"type": "commit", "sha": context["sha"]}})
             responses = ["", tag_ref, "", json.dumps({"isDraft": True, "tagName": "Omi_CV1_v9.8.7"}), tag_ref, ""]
+            # The workflow's generated body: publish checks it before any GitHub write.
+            body = root / "body.md"
+            body.write_text(
+                "## Omi CV1 Firmware v9.8.7\n\n<!-- KEY_VALUE_START\nchangelog:Fixes\n"
+                f"release_firmware_version:9.8.7\nrequired_bootloader_sha256:{boot_hash}\n"
+                "minimum_app_version:1.0.540\nminimum_app_version_code:710\nrollout_percent:0\nblocked:false\n"
+                "KEY_VALUE_END -->\n"
+            )
             env = {
                 "VERSION_INPUT": "9.8.7",
                 "PUBLISH": "publish",
+                # 3.0.28+ needs an encrypted, bonded link and publishes dark.
+                "ROLLOUT_PERCENT": "0",
                 "QA_RUN_ID": "123",
                 "QA_RUN_ATTEMPT": "1",
                 "TESTED_SIGNED_SHA256": hashlib.sha256(image).hexdigest(),
@@ -1303,7 +1323,7 @@ def check_firmware_ota_assets(workflow: Path) -> list[str]:
                 "GITHUB_SHA": context["sha"],
                 "GITHUB_REPOSITORY": context["repository"],
                 "OUT": str(out),
-                "BODY_FILE": "body.md",
+                "BODY_FILE": str(body),
             }
             with patch.dict(os.environ, env, clear=True), patch.object(
                 sys, "argv", [str(helper), "publish"]

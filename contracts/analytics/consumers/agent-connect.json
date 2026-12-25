@@ -1,0 +1,26 @@
+{
+  "id": "agent-connect",
+  "kind": "question",
+  "owner": "Conversion",
+  "question": "How many Omi mobile owners connect an AI agent, from which surface (Settings, the Home card or onboarding) and to which agent, per namespace and build? The outcomes query counts option taps by surface and option, keys made by agent and method (prompt or copied key), the onboarding answer, and the Home card's shown, tapped and dismissed. A tap or a key made is not a working connection: join the server events MCP Key Created and MCP Key First Used (agent label, hours from creation to first use) and MCP Daily Activity (dominant agent) to see which agents actually connect and which keys are never used.",
+  "query": "contracts/analytics/consumers/agent-connect-presence.sql",
+  "events": [
+    "agentConnectOptionTapped",
+    "agentKeyCreated",
+    "onboardingAiToolsAnswered",
+    "homeAgentCardShown",
+    "homeAgentCardTapped",
+    "homeAgentCardDismissed"
+  ],
+  "namespace_property": "$app_namespace",
+  "dimensions": [
+    "git_sha",
+    "build_number",
+    "surface",
+    "option",
+    "agent",
+    "method"
+  ],
+  "zero_policy": "Zero is expected before this build. The Home card events stay zero for owners who connected an agent, answered that they use no AI tools, or have no conversation yet.",
+  "outcomes_query": "contracts/analytics/consumers/agent-connect.sql"
+}

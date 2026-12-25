@@ -7,6 +7,7 @@ import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:crypto/crypto.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:http/http.dart' as http;
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -15,6 +16,7 @@ import 'package:omi/services/on_device/on_device_model.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/phone_power_source.dart';
 import 'package:omi/services/on_device/sherpa_batch_engine.dart';
+import 'package:omi/services/on_device/sherpa_decode_guard.dart';
 import 'package:omi/utils/logger.dart';
 
 /// Model files live in `<app support>/models/sherpa/<model id>/`; a model is installed when its
@@ -32,20 +34,23 @@ const Duration asrDownloadRecheck = Duration(minutes: 1);
 const Duration asrDownloadPowerPoll = Duration(seconds: 15);
 
 /// Reads the phone facts model choice depends on. The ABI is this process's own (an x86_64
-/// emulator that translates arm64 still loads x86_64 libraries). Memory is cached, so a headless
-/// worker whose plugin call fails still picks the model the app installed.
+/// emulator that translates arm64 still loads x86_64 libraries). Only RAM can be reused across OS
+/// upgrades. A headless worker must also verify the current SDK before opening a model.
 Future<AsrDevice> readAsrDevice() async {
   const ramKey = 'onDeviceTranscription.deviceRamMiB';
   final arm64 = Abi.current() == Abi.androidArm64;
   final prefs = SharedPreferencesUtil();
+  int? sdk;
   try {
-    final ram = (await DeviceInfoPlugin().androidInfo).physicalRamSize;
+    final info = await DeviceInfoPlugin().androidInfo;
+    sdk = info.version.sdkInt;
+    final ram = info.physicalRamSize;
     if (ram > 0) await prefs.saveInt(ramKey, ram);
-    return AsrDevice(arm64: arm64, ramMiB: ram > 0 ? ram : null);
+    return AsrDevice(androidSdk: sdk, arm64: arm64, ramMiB: ram > 0 ? ram : null);
   } catch (e) {
     Logger.debug('[SherpaModel] device info unavailable: $e');
     final ram = prefs.getInt(ramKey);
-    return AsrDevice(arm64: arm64, ramMiB: ram > 0 ? ram : null);
+    return AsrDevice(androidSdk: sdk, arm64: arm64, ramMiB: ram > 0 ? ram : null);
   }
 }
 
@@ -75,6 +80,13 @@ class AsrChecksumMismatch implements Exception {
   String toString() => 'Checksum mismatch: $file';
 }
 
+typedef SherpaRecognizerOpener = Future<SherpaBatchEngine?> Function(
+  AsrModelSpec spec,
+  String directory, {
+  required String language,
+  SherpaDecodeGuard? guard,
+});
+
 /// The Android speech model: chosen by language (or picked), downloaded on demand from
 /// [asrModelBaseUrl], checksum-verified, resumable, and opened as a [SherpaBatchEngine].
 class SherpaOnDeviceModel extends OnDeviceModel {
@@ -88,6 +100,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     PhonePowerSource? power,
     http.Client Function()? newClient,
     Future<String> Function(String path)? hashFile,
+    SherpaRecognizerOpener? openRecognizer,
     AsrChoice Function({required String language, required String picked, required AsrDevice device})? choose,
     this.backoff = asrDownloadBackoff,
     this.recheck = asrDownloadRecheck,
@@ -101,6 +114,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
         _power = power ?? const NativePhonePowerSource(),
         _newClient = newClient ?? http.Client.new,
         _hashFile = hashFile ?? sha256OfFile,
+        _openRecognizer = openRecognizer ?? SherpaBatchEngine.open,
         _choose = choose ?? chooseAsrModel;
 
   static Future<Directory> _defaultRoot() async =>
@@ -115,6 +129,8 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   final PhonePowerSource _power;
   final http.Client Function() _newClient;
   final Future<String> Function(String path) _hashFile;
+  final SherpaRecognizerOpener _openRecognizer;
+  final _verifiedFiles = <String, ({String digest, int size, DateTime modified, DateTime changed})>{};
   final AsrChoice Function({required String language, required String picked, required AsrDevice device}) _choose;
   final List<Duration> backoff;
   final Duration recheck;
@@ -157,7 +173,8 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   /// app runs; the status then follows that model's files on disk, so a model the new language
   /// needs and that is not installed shows as not downloaded, not as the old model's "installed".
   Future<AsrChoice> _resolve() async {
-    final device = _device ??= await _readDevice();
+    final device = _device?.androidSdk != null ? _device! : await _readDevice();
+    _device = device;
     final language = normalizeAsrLanguage(_readLanguage(), deviceLocale: Platform.localeName);
     final choice = _choose(language: language, picked: _readSettings().asrModel, device: device);
     if (choice != _choice) {
@@ -216,7 +233,45 @@ class SherpaOnDeviceModel extends OnDeviceModel {
       if (_status.phase != OnDeviceModelPhase.downloading) await _check(spec, keepFailure: true);
       return null;
     }
-    return SherpaBatchEngine.open(spec, (await _dirFor(spec)).path, language: normalizeAsrLanguage(language));
+    final dir = await _dirFor(spec);
+    SherpaDecodeGuard? guard;
+    if (Platform.isAndroid) {
+      final package = await PackageInfo.fromPlatform();
+      final support = await getApplicationSupportDirectory();
+      guard = SherpaDecodeGuard(
+        File('${support.path}/sherpa-decode/${spec.id.name}.json'),
+        '${package.version}+${package.buildNumber}/${spec.revision}/${Abi.current()}',
+      );
+      await SherpaBatchEngine.checkModel(spec, guard);
+    }
+    for (final file in spec.files) {
+      if (!await _verifyFile(File('${dir.path}/${file.name}'), file, reuseVerification: true)) {
+        // Keep the download eligible to repair this installation. Its reuse path verifies files too.
+        try {
+          await File('${dir.path}/$installedMarker').delete();
+        } on PathNotFoundException {
+          // Another runner already invalidated the installation.
+        }
+        await _check(spec, keepFailure: false);
+        Logger.warning({'event': 'sherpa_model_integrity_failed', 'model': spec.id.name, 'file': file.name});
+        return null;
+      }
+    }
+    return _openRecognizer(spec, dir.path, language: normalizeAsrLanguage(language), guard: guard);
+  }
+
+  Future<bool> _verifyFile(File target, AsrModelFile file, {bool reuseVerification = false}) async {
+    final stat = await target.stat();
+    if (stat.type != FileSystemEntityType.file || stat.size != file.sizeBytes) return false;
+    final stamp = (digest: file.sha256, size: stat.size, modified: stat.modified, changed: stat.changed);
+    if (reuseVerification && _verifiedFiles[target.path] == stamp) return true;
+    _verifiedFiles.remove(target.path);
+    if (await _hashFile(target.path) != file.sha256) return false;
+    // A concurrent replacement must go through verification on its own.
+    final after = await target.stat();
+    if (after.size != stat.size || after.modified != stat.modified || after.changed != stat.changed) return false;
+    if (reuseVerification) _verifiedFiles[target.path] = stamp;
+    return true;
   }
 
   @override
@@ -233,13 +288,15 @@ class SherpaOnDeviceModel extends OnDeviceModel {
     cancel();
     _stopWaiting();
     final spec = (await _resolve()).spec;
-    await _deleteAllExcept(spec?.id);
-    _status = OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: spec?.sizeBytes ?? 0);
+    if (spec == null) return refresh();
+    await _deleteAllExcept(spec.id);
+    _status = OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: spec.sizeBytes);
     await refresh();
     notifyListeners();
   }
 
   Future<void> _deleteAllExcept(AsrModelId? keep) async {
+    _verifiedFiles.clear();
     final root = await _root();
     if (!await root.exists()) return;
     await for (final entry in root.list()) {
@@ -333,7 +390,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
       if (await marker.exists()) await marker.delete();
       for (final file in spec.files) {
         final target = File('${dir.path}/${file.name}');
-        if (!(await target.exists() && await target.length() == file.sizeBytes)) {
+        if (!await _verifyFile(target, file)) {
           await _fetchWithRetry(client, spec, file, target, (bytes, added) => progress(bytes, newBytes: added));
         }
         done += file.sizeBytes;
@@ -445,6 +502,7 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   @override
   Future<void> remove() async {
     cancel();
+    _verifiedFiles.clear();
     final root = await _root();
     if (await root.exists()) await root.delete(recursive: true);
     _status = OnDeviceModelStatus(phase: OnDeviceModelPhase.notDownloaded, sizeBytes: _choice?.spec?.sizeBytes ?? 0);

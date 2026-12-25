@@ -1,8 +1,8 @@
+import 'package:omi/utils/support_chat.dart';
 import 'package:flutter/material.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
-import 'package:version/version.dart';
 
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/home/firmware_mixin.dart';
@@ -91,18 +91,27 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
           bootloaderSha256: bootloaderSha256,
           serialNumber: device.serialNumber));
       if (!answered) return _failCheck();
-      final stableVersion = latestFirmwareDetails['version']?.toString();
-      final alreadyStable = DeviceUtils.isValidFirmwareVersion(device.firmwareRevision) &&
-          device.firmwareRevision.trim() == stableVersion?.trim();
+      final stableVersion = DeviceUtils.normalizeFirmwareVersion(latestFirmwareDetails['version']);
+      final current = DeviceUtils.normalizeFirmwareVersion(device.firmwareRevision);
+      final alreadyStable = DeviceUtils.isValidFirmwareVersion(current) && current == stableVersion;
+      final usable = DeviceUtils.isValidFirmwareVersion(stableVersion) && !alreadyStable;
+      // The stable lookup ignores the release's minimum; the pendant's bootloader does not.
+      final floor = usable
+          ? DeviceUtils.firmwareFloor(
+              currentFirmware: device.firmwareRevision, minVersion: latestFirmwareDetails['min_version'])
+          : FirmwareFloor.met;
       if (mounted) {
         setState(() {
-          shouldUpdate = DeviceUtils.isValidFirmwareVersion(stableVersion) && !alreadyStable;
+          shouldUpdate = usable && floor == FirmwareFloor.met;
           isConfirmedCurrent = alreadyStable;
           updateMessage = alreadyStable
               ? context.l10n.alreadyOnStableFirmware
-              : shouldUpdate
-                  ? ''
-                  : context.l10n.noStableFirmwareFound;
+              : switch (floor) {
+                  FirmwareFloor.belowMinimum => context.l10n.firmwareUpdateFirmwareTooOld,
+                  FirmwareFloor.currentUnknown => context.l10n.unableToDetermineFirmwareVersion,
+                  FirmwareFloor.met when usable => '',
+                  FirmwareFloor.met || FirmwareFloor.floorUnreadable => context.l10n.noStableFirmwareFound,
+                };
           isLoading = false;
         });
       }
@@ -134,7 +143,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
       if (result.status == FirmwareUpdateCheck.releaseUnavailable) return _failCheck();
       // This pendant already took this release and kept its firmware: it is on the newest it supports.
       final held = result.status == FirmwareUpdateCheck.updateAvailable &&
-          (await FirmwareUpdateHold.load()).isHeld(deviceId: device.id, version: result.version);
+          await FirmwareUpdateHold.heldFor(device, result.version);
       if (mounted) {
         setState(() {
           isHeldRelease = held;
@@ -236,8 +245,9 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
 
   /// "Do not close the app…" — shown before the update starts (in the pre-flight sheet) and while
   /// it runs.
-  Widget _warningCard(String text) {
+  Widget _warningCard(String text, {Key? key}) {
     return Container(
+      key: key,
       padding: const EdgeInsets.all(OmiSpacing.md),
       decoration: BoxDecoration(
         color: OmiColors.warning.withValues(alpha: 0.12),
@@ -302,7 +312,10 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
           ),
         ),
         const SizedBox(height: OmiSpacing.md),
-        _warningCard(context.l10n.firmwareUpdateWarning),
+        _warningCard(
+          awaitingPostUpgradePairing ? context.l10n.firmwarePairPrompt : context.l10n.firmwareUpdateWarning,
+          key: awaitingPostUpgradePairing ? const Key('firmware_post_upgrade_pairing_guidance') : null,
+        ),
       ],
     );
   }
@@ -352,20 +365,16 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
   /// A failed update says why, whether the device is safe, and what to do next (onboarding-home #16).
   Widget _buildFailedSection(FirmwareUpdateFailure failure) {
     final batteryWarning = _batteryWarning();
-    final target = DeviceUtils.isValidFirmwareVersion(latestFirmwareDetails['version'])
-        ? Version.parse(latestFirmwareDetails['version'].toString())
-        : null;
-    final before = DeviceUtils.isValidFirmwareVersion(widget.device?.firmwareRevision)
-        ? Version.parse(widget.device!.firmwareRevision)
-        : null;
-    // Crossing into 3.0.26 clears the old pairing; reconnecting pairs again (the phone asks once).
-    final bonded = Version(3, 0, 26);
-    final needsPairing =
-        isOmiCv1Device(widget.device) && before != null && before < bonded && target != null && target >= bonded;
+    final needsPairing = needsPostUpgradePairingGuidance(
+      device: widget.device,
+      fromVersion: widget.device?.firmwareRevision,
+      targetVersion: latestFirmwareDetails['version']?.toString(),
+    );
     // Pairing again after this update is a normal step, not a failure.
     final repair = needsPairing && failure == FirmwareUpdateFailure.noReconnect;
     final message = switch (failure) {
       FirmwareUpdateFailure.download => context.l10n.firmwareDownloadFailedMessage,
+      FirmwareUpdateFailure.bluetoothOff => context.l10n.pairingBluetoothOff,
       FirmwareUpdateFailure.install => context.l10n.firmwareUpdateFailedMessage,
       FirmwareUpdateFailure.notInstalled =>
         firmwareNotInstalledMessage(context.l10n, widget.device, observedFirmwareVersion ?? ''),
@@ -443,7 +452,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
           key: const Key('firmware_update_contact_support'),
           label: context.l10n.contactSupportAction,
           expand: true,
-          onPressed: () => IntercomManager.instance.intercom.displayMessenger(),
+          onPressed: () => openSupportMessenger(context),
         ),
       ],
     );

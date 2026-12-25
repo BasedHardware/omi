@@ -11,16 +11,15 @@ config OMI_REQUIRE_BLE_ENCRYPTION
          user content (live and stored audio, button and motion events) or
          changes device state (settings, time sync, haptics, speaker, power),
          and on MCUmgr SMP. Device Information, Battery, the features bitmap
-         and the read-only diagnostics stay readable without pairing.
+         and the read-only diagnostics stay readable without pairing. SAFE
+         recovery opens MCUmgr SMP, so any phone can repair the pendant.
 
          Pairing is Just Works (Security Level 2): Omi has no display or
-         keypad. A central can create a bond only inside a pairing window that
-         a physical action on the pendant opened (pairing_window.h), so an
-         encrypted link implies a bond made with the owner's consent.
+         keypad. The first phone to pair owns the pendant, and no other phone
+         can pair until that owner is released (pairing_policy.h).
 
-         Custom firmware builds may turn this off. The bootloader trusts the
-         public MCUboot development key by design; the owner can install any
-         image signed with it over their own bonded link."
+         Custom firmware builds may turn this off. The owner can install a
+         custom image over their own link: omi/firmware/docs/cv1-owner-firmware.md."
 
 config OMI_BLE_OPEN_MODE
     bool "Developer open mode"
@@ -135,6 +134,27 @@ config OMI_AAD_SETTLE_MS
         "Time to wait after clocking the T5838 into hardware AAD sleep before
          arming the WAKE interrupt. Lets the mic settle its noise floor and
          swallow the entry transient so it does not immediately false-wake."
+
+config OMI_AAD_FALSE_WAKE_LIMIT
+    int "Consecutive false AAD wakes before hardware AAD is disabled"
+    range 0 255
+    default 3
+    depends on OMI_ENABLE_T5838_AAD
+    help
+        "If WAKE is already high this many AAD entries in a row, with no voice
+         in between, stop entering hardware AAD for OMI_AAD_FALSE_WAKE_RETRY_MIN
+         and keep capturing. Avoids the ~1 s audio gap per entry on boards whose
+         WAKE line reads high at entry (#27239). 0 keeps retrying with backoff."
+
+config OMI_AAD_FALSE_WAKE_RETRY_MIN
+    int "Minutes hardware AAD stays off after too many false wakes"
+    range 1 1440
+    default 30
+    depends on OMI_ENABLE_T5838_AAD
+    help
+        "After this long, AAD gets one more try. Another false wake turns it
+         off again; an entry with WAKE low, or detected voice, resets the
+         streak so AAD stays on. Voice does not end a pause early."
 
 config OMI_WATCHDOG_TIMEOUT_MS
     int "Watchdog timeout (ms)"

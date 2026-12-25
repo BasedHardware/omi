@@ -1,0 +1,33 @@
+name: Mobile PR Checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+concurrency:
+  group: mobile-pr-dispatch-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  standard:
+    name: Standard
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !cancelled()
+    uses: ./.github/workflows/mobile-app-checks.yml
+    permissions:
+      contents: read
+      issues: read
+
+  eligibility:
+    name: Mobile Release Eligibility
+    needs: standard
+    # A skipped required check passes branch protection. Require explicit
+    # success from both the worker and its aggregate, including on fork PRs.
+    if: >-
+      (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&
+      always() && !(needs.standard.result == 'success' && needs.standard.outputs.eligibility == 'success')
+    runs-on: ubuntu-slim
+    timeout-minutes: 2
+    steps:
+      - run: exit 1

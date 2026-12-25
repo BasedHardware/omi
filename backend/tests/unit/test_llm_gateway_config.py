@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from llm_gateway.gateway.config_loader import ConfigValidationError, load_gateway_config
+from llm_gateway.gateway.cache_policy import POLICY_FILE, lane_service_tier
+from llm_gateway.gateway.config_loader import DEFAULT_CONFIG_DIR, ConfigValidationError, load_gateway_config
 from llm_gateway.gateway.schemas import Capabilities, StructuredOutputMode, Surface
 from utils.llm.model_config import LUNA_MODEL, get_all_configured_features, get_model, get_provider
 
@@ -324,8 +325,6 @@ def write_yaml(path: Path, payload: dict) -> None:
 
 
 def test_v3_lanes_preserve_legacy_catalog_and_separate_foreground_tier():
-    from llm_gateway.gateway.executor import DEFAULT_FLEX_FIRST_LANES
-
     config = load_gateway_config(prod_mode=True)
     assert 'conversation_v3_summary' not in get_all_configured_features()
     for feature, effort in [
@@ -339,6 +338,20 @@ def test_v3_lanes_preserve_legacy_catalog_and_separate_foreground_tier():
         assert route.primary.model == LUNA_MODEL
         assert route.provider_options['reasoning_effort'] == effort
         assert lane.capabilities.structured_output != StructuredOutputMode.NONE
-    # Neither summary lane tries Flex first; both stay separate lanes so background and on-open usage are metered apart.
-    assert 'omi:auto:conversation-v3-summary' not in DEFAULT_FLEX_FIRST_LANES
-    assert 'omi:auto:conversation-v3-summary-open' not in DEFAULT_FLEX_FIRST_LANES
+    assert lane_service_tier('omi:auto:conversation-v3-summary') == 'flex'
+    assert lane_service_tier('omi:auto:conversation-v3-summary-open') == 'standard'
+
+
+@pytest.mark.parametrize('field', ['lanes', 'service_tiers'])
+def test_production_requires_exact_cache_and_tier_declarations(tmp_path, field):
+    for source in DEFAULT_CONFIG_DIR.glob('*.yaml'):
+        (tmp_path / source.name).write_bytes(source.read_bytes())
+    policies = yaml.safe_load(POLICY_FILE.read_text())
+    unlisted_lane = 'omi:auto:desktop-vertex-flash'
+    del policies[field][unlisted_lane]
+    write_yaml(tmp_path / POLICY_FILE.name, policies)
+
+    # The desktop provider override is still present, but cannot substitute
+    # for the lane's explicit base policy.
+    with pytest.raises(ConfigValidationError, match=f'Missing gateway {field}.*{unlisted_lane}'):
+        load_gateway_config(tmp_path, prod_mode=True)

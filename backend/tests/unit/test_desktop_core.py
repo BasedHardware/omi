@@ -120,6 +120,23 @@ def test_api_keys_require_firebase_auth_and_omit_unset_values(monkeypatch):
     assert response.json() == {"firebase_api_key": "firebase-key"}
 
 
+def test_api_keys_never_return_retired_server_key_even_when_set(monkeypatch):
+    monkeypatch.setenv("FIREBASE_API_KEY", "firebase-key")
+    monkeypatch.setenv("GOOGLE_CALENDAR_API_KEY", "calendar-key")
+    monkeypatch.setenv("DESKTOP_LEGACY_ANTHROPIC_KEY", "server-only-value")
+
+    app = FastAPI()
+    app.include_router(desktop_core.router)
+    app.dependency_overrides[get_current_user_uid] = lambda: "user-1"
+
+    response = TestClient(app).get("/v1/config/api-keys")
+
+    assert response.status_code == 200
+    assert response.json() == {"firebase_api_key": "firebase-key", "google_calendar_api_key": "calendar-key"}
+    assert "anthropic_api_key" not in response.json()
+    assert "server-only-value" not in response.text
+
+
 def test_apple_domain_association_is_public():
     client = make_client()
 

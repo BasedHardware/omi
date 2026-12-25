@@ -751,15 +751,20 @@ async def test_failed_sweeps_replace_client_and_rediscover_before_cache_expires(
 
 @pytest.mark.asyncio
 async def test_cold_http_setup_longer_than_old_one_second_budget_can_complete(fleet):
+    # The production budget must outlast a cold setup slower than the old one-second limit.
+    cold_setup_seconds = 1.05
+    assert pressure_module.BatchPressure.REQUEST_TIMEOUT_SECONDS > cold_setup_seconds
+
+    # Same timeout-versus-setup race, scaled down 10x so the test does not wait seconds.
     async def cold_response(_request):
-        await asyncio.sleep(1.05)
+        await asyncio.sleep(cold_setup_seconds / 10)
         return httpx.Response(200, json={'live_pending_requests': 0, 'live_oldest_pending_seconds': 0})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(cold_response)) as client:
-        fleet.pressure.REQUEST_TIMEOUT_SECONDS = 1
+        fleet.pressure.REQUEST_TIMEOUT_SECONDS = 1 / 10  # the old one-second budget
         with pytest.raises(TimeoutError):
             await fleet.pressure._fetch(fleet.ips[0], client)
-        fleet.pressure.REQUEST_TIMEOUT_SECONDS = 3
+        fleet.pressure.REQUEST_TIMEOUT_SECONDS = pressure_module.BatchPressure.REQUEST_TIMEOUT_SECONDS / 10
         assert (await fleet.pressure._fetch(fleet.ips[0], client)).pending == 0
 
 

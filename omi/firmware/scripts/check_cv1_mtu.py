@@ -63,21 +63,38 @@ struct bt_gatt_notify_params {
     void *user_data;
 };
 
-static struct { int attrs[2]; } audio_service;
+static struct { int attrs[3]; } audio_service;
+static int dev_audio_attr;
+static bool developer_mode, link_ready = true;
+static int *ble_dev_audio(struct bt_conn *conn) { (void)conn; return link_ready ? &dev_audio_attr : NULL; }
+static bool audio_subscribed(struct bt_conn *conn) { (void)conn; return link_ready; }
 static uint8_t tx_buffer[512], pusher_temp_data[517], received[512];
 static uint32_t tx_buffer_size;
 static uint16_t current_mtu, packet_next_index, initial_sequence;
 static int audio_tx_sem, calls, failures_left, accepted, received_size;
+static int tx_acquire_err;
 
-static void k_sem_take(int *s, int timeout) { (void)timeout; assert(*s > 0); --*s; }
-static void k_sem_give(int *s) { ++*s; }
+static int transport_bulk_tx_acquire_gen(int timeout, uint32_t *out_gen) {
+    (void)timeout;
+    if (tx_acquire_err) return tx_acquire_err;
+    assert(audio_tx_sem > 0);
+    --audio_tx_sem;
+    if (out_gen) *out_gen = 1U;
+    return 0;
+}
+static void transport_bulk_tx_release_gen(uint32_t token_gen) {
+    (void)token_gen;
+    ++audio_tx_sem;
+}
 static void k_sleep(int delay) { (void)delay; }
 static void on_audio_tx_done(struct bt_conn *conn, void *user_data) {
-    (void)conn; (void)user_data; k_sem_give(&audio_tx_sem);
+    (void)conn;
+    transport_bulk_tx_release_gen((uint32_t)(uintptr_t)user_data);
 }
 
 static int bt_gatt_notify_cb(struct bt_conn *conn, struct bt_gatt_notify_params *p) {
     ++calls;
+    assert(link_ready && p->attr == (developer_mode ? &dev_audio_attr : &audio_service.attrs[2]));
     /* ATT notification value limit = MTU minus opcode (1) and handle (2) = MTU - 3 */
     if (p->len > current_mtu - 3) return -EMSGSIZE;
     if (failures_left > 0) { --failures_left; return -ENOMEM; }
@@ -105,7 +122,7 @@ static int check_case(int mtu, int size, int transient_failures, uint16_t sequen
     memset(received, 0, sizeof(received));
     for (int i = 0; i < size; ++i) tx_buffer[i + RING_BUFFER_HEADER_SIZE] = (uint8_t)(i * 17 + 3);
     struct bt_conn conn = {0};
-    bool result = push_to_gatt(&conn);
+    bool result = push_to_gatt(&conn, developer_mode);
     bool expected_success = transient_failures < 3 || size == 0;
     int chunk_cap = mtu - ATT_NOTIFICATION_HEADER_SIZE - NET_BUFFER_HEADER_SIZE;
     int chunks = size == 0 ? 0 : (size + chunk_cap - 1) / chunk_cap;
@@ -123,7 +140,7 @@ static int check_case(int mtu, int size, int transient_failures, uint16_t sequen
     return !ok;
 }
 
-int main(void) {
+static int check_service(void) {
     int failed = 0;
     failed += check_case(23, 0, 0, 0);
     failed += check_case(23, 17, 0, 0);
@@ -140,7 +157,33 @@ int main(void) {
     failed += check_case(517, 160, 0, 0);
     failed += check_case(100, 160, 2, 65535);
     failed += check_case(100, 80, 3, 0);
-    printf("\n%d of 15 test cases passed (%d failed)\n", 15 - failed, failed);
+
+    /* Guard against MTU drop / underflow (0 or <= ATT+NET header = 6). */
+    current_mtu = 0; tx_buffer_size = 80; audio_tx_sem = 8; tx_acquire_err = 0;
+    struct bt_conn conn = {0};
+    assert(push_to_gatt(&conn, developer_mode) == false && audio_tx_sem == 8);
+    current_mtu = 6; tx_buffer_size = 80; audio_tx_sem = 8;
+    assert(push_to_gatt(&conn, developer_mode) == false && audio_tx_sem == 8);
+
+    /* Guard against link drop (-ECONNRESET) while acquiring bulk TX permit. */
+    current_mtu = 100; tx_buffer_size = 80; audio_tx_sem = 8; tx_acquire_err = -ECONNRESET;
+    assert(push_to_gatt(&conn, developer_mode) == false && audio_tx_sem == 8);
+    tx_acquire_err = 0;
+
+    /* A link that may not have the audio gets none of it, and the TX permit comes back. */
+    link_ready = false; current_mtu = 100; tx_buffer_size = 80; audio_tx_sem = 8; calls = 0;
+    assert(push_to_gatt(&conn, developer_mode) == false && calls == 0 && audio_tx_sem == 8);
+    link_ready = true;
+
+    printf("\n%s service: %d of 15 test cases passed (%d failed) + underflow/disconnect/refused-link guards PASS\n",
+           developer_mode ? "developer" : "owner", 15 - failed, failed);
+    return failed;
+}
+
+int main(void) {
+    int failed = check_service();
+    developer_mode = true;
+    failed += check_service();
     return failed ? 1 : 0;
 }
 '''
@@ -154,7 +197,7 @@ def verify_source_tripwire(source_path: Path) -> bool:
         print("FAIL: ATT_NOTIFICATION_HEADER_SIZE definition missing in transport.c")
         return False
 
-    pattern = r"MIN\s*\(\s*current_mtu\s*-\s*ATT_NOTIFICATION_HEADER_SIZE\s*-\s*NET_BUFFER_HEADER_SIZE"
+    pattern = r"MIN\s*\(\s*\(?\s*uint32_t\s*\)?\s*\(\s*(?:current_mtu|mtu)\s*-\s*ATT_NOTIFICATION_HEADER_SIZE\s*-\s*NET_BUFFER_HEADER_SIZE|MIN\s*\(\s*(?:current_mtu|mtu)\s*-\s*ATT_NOTIFICATION_HEADER_SIZE\s*-\s*NET_BUFFER_HEADER_SIZE"
     if not re.search(pattern, content):
         print("FAIL: packet_size calculation does not subtract ATT_NOTIFICATION_HEADER_SIZE")
         return False
@@ -170,7 +213,7 @@ def run_c_seam(source_path: Path) -> int:
 
     print(f"\n[C PRODUCTION SEAM] Compiling push_to_gatt() extracted from {source_path.name} using {cc}...")
     source = source_path.read_text(encoding="utf-8")
-    start = source.index("static bool push_to_gatt(struct bt_conn *conn)")
+    start = source.index("static bool push_to_gatt(struct bt_conn *conn, bool developer)")
     end = source.index("\n#define OPUS_PREFIX_LENGTH", start)
     function = source[start:end]
     constants = "\n".join(re.findall(

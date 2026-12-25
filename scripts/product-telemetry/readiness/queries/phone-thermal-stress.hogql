@@ -1,0 +1,10 @@
+WITH readings AS (
+ SELECT properties.$os AS os,properties.capture_source AS src,properties.capture_mode AS mode,properties.thermal_state AS state,
+        if(os='iOS',state IN ('serious','critical'),state IN ('severe','critical','emergency','shutdown')) AS hot
+ FROM events WHERE event='Phone Battery Sample' AND properties.schema_version = 2 AND properties.$os IN ('Android','iOS') AND properties.$device_type = 'Mobile' AND {filters} AND (NOT (toDateTime(0) >= {filters.dateRange.from}) OR timestamp >= multiIf(dashboard_timeline = 'Daily · 30 days', today() - 29, dashboard_timeline = 'Weekly · 12 weeks', toDate(toStartOfWeek(today(), 1)) - 77, dashboard_timeline = 'Monthly · 6 months', addMonths(toStartOfMonth(today()), -5), today() - 30))
+ AND ((os='iOS' AND state IN ('nominal','fair','serious','critical')) OR (os='Android' AND state IN ('none','light','moderate','severe','critical','emergency','shutdown')))
+ AND ((src='none' AND mode='none') OR (src IN ('phone_mic','pendant') AND mode IN ('live','batch')))
+)
+SELECT multiIf(src='none','No capture',src='phone_mic' AND mode='live','Phone mic · live',src='phone_mic','Phone mic · batch',mode='live','Pendant · live','Pendant · batch') AS capture, countIf(os='iOS' AND hot) / nullIf(countIf(os='iOS'),0) AS iOS,
+       countIf(os='Android' AND hot) / nullIf(countIf(os='Android'),0) AS Android
+FROM readings GROUP BY capture ORDER BY multiIf(capture='No capture',1,capture='Phone mic · live',2,capture='Phone mic · batch',3,capture='Pendant · live',4,5) LIMIT 10

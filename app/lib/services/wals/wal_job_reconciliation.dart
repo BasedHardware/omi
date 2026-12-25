@@ -1,7 +1,8 @@
 part of 'local_wal_sync.dart';
 
 extension _WalJobCompletion on LocalWalSyncImpl {
-  Future<SyncLocalFilesResponse> _reconcileUploadedWals({Map<String, SyncJobFetch>? receipts}) async {
+  Future<SyncLocalFilesResponse> _reconcileUploadedWals(
+      {Map<String, SyncJobFetch>? receipts, bool Function()? dispatchHeld}) async {
     final generation = _sessionGeneration;
     final resp = SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);
 
@@ -37,9 +38,13 @@ extension _WalJobCompletion on LocalWalSyncImpl {
       });
     }
 
+    // A deleted recording's job is asked to cancel first; while that is unanswered its
+    // remaining rows wait (never acknowledged or re-uploaded under a job being cancelled).
+    final cancelling = (await _drainServerCancels(generation)).pending;
+    if (!_isCurrent(generation)) return resp;
     final byJob = <String, List<Wal>>{};
     for (final w in _indexInventory.uploaded) {
-      if (_activeWals.containsIdentity(w) && w.jobId != null && w.jobId!.isNotEmpty) {
+      if (_activeWals.containsIdentity(w) && w.jobId != null && w.jobId!.isNotEmpty && !cancelling.contains(w.jobId)) {
         byJob.putIfAbsent(w.jobId!, () => []).add(w);
       }
     }
@@ -50,14 +55,9 @@ extension _WalJobCompletion on LocalWalSyncImpl {
     // Off, no waiter exists and `receipts` is never passed: every job is polled.
     final longPoll = ReliabilityExperiments.enabled('receipt_long_poll');
     final waited = longPoll ? receipts : null;
-    // Experiment receipt_finished_note: the server's wait reads a job only once it knows the job
-    // finished, so a lost note, a failure or a job that never finishes would never be heard of.
-    // A job the wait covers is therefore also polled here once it is a minute old, at most once a
-    // minute. Off: a job the wait covers is never polled here.
-    final backstop = longPoll && ReliabilityExperiments.enabled('receipt_finished_note');
+    // A lost note or wake is recovered by polling a waiting job once it is at least a minute old.
     bool polledHere(String id) =>
-        _receiptWaiter?.handles(id) != true ||
-        (backstop && nowSecs - (uploadedAt[id] ?? 0) >= ReceiptWaiter.backstop.inSeconds);
+        _receiptWaiter?.handles(id) != true || (nowSecs - (uploadedAt[id] ?? 0) >= ReceiptWaiter.backstop.inSeconds);
     final ids = waited != null
         ? waited.keys.where(byJob.containsKey)
         : _jobPoller.dueForPass(
@@ -69,6 +69,9 @@ extension _WalJobCompletion on LocalWalSyncImpl {
     for (var i = 0; i < entries.length; i += maxConcurrent) {
       final slice = entries.sublist(i, min(i + maxConcurrent, entries.length));
       if (SyncRateLimiter.instance.isLimited || !_isCurrent(generation)) break;
+      // Parking can begin during cancellation or a previous GET. Finish applying received receipts
+      // and persist earlier results below, but leave unpolled jobs due for the next window.
+      if (waited == null && dispatchHeld?.call() == true) break;
       final fetched =
           await Future.wait(slice.map((e) async => (e.key, e.value, waited?[e.key] ?? await _jobStatusFetcher(e.key))));
       if (!_isCurrent(generation)) return resp;
@@ -76,13 +79,14 @@ extension _WalJobCompletion on LocalWalSyncImpl {
       for (final (watchedId, members, fetch) in fetched) {
         if (!fetch.pollAdmitted) continue;
         polledJobs++;
-        if (backstop && waited == null && _receiptWaiter?.handles(watchedId) == true) {
+        if (longPoll && waited == null && _receiptWaiter?.handles(watchedId) == true) {
           // Keeps a longer server hint: defer only ever moves a deadline later.
           _jobPoller.defer(watchedId, ReceiptWaiter.backstop.inMilliseconds);
         }
-        // Baseline reads the handle from the first member after the fetch.
-        final jobId = longPoll ? watchedId : members.first.jobId;
-        if (longPoll && !members.any((w) => _stillUploadedUnder(w, jobId))) continue;
+        // Bind every poll to the requested handle, even if a row changed jobs during the GET.
+        final jobId = watchedId;
+        if (!members.any((w) => _stillUploadedUnder(w, jobId))) continue;
+        if (fetch.outcome == SyncJobFetchOutcome.ok && fetch.status?.jobId != jobId) continue;
         final memberWalIds = members.map((w) => w.id).toList();
         switch (fetch.outcome) {
           case SyncJobFetchOutcome.throttled:
@@ -161,11 +165,19 @@ extension _WalJobCompletion on LocalWalSyncImpl {
             if (terminalPolicy == SyncJobTerminalPolicy.wait) {
               // Only an authoritative pending reply renews the card's span.
               // Transient/missing replies retain custody without claiming active work.
-              // Parked behind the monthly allowance: keep when it will process for the UI.
-              final heldUntil =
-                  s.reasonCode == 'allowance_held' && (s.retryAfter ?? 0) > 0 ? nowSecs + s.retryAfter! : 0;
+              // Parked behind the monthly allowance. The current server sends no `retry_after`
+              // with it, so the reason alone marks the hold; any later answer without it clears it.
+              final allowanceHeld = s.reasonCode == 'allowance_held';
+              final heldUntil = allowanceHeld && (s.retryAfter ?? 0) > 0 ? nowSecs + s.retryAfter! : 0;
+              // Held for good on the server: the phone keeps its copy and this handle, and the
+              // recording stops reading as waiting. Any other pending answer clears the mark.
+              final serverHeld = s.serverHeld;
               for (final w in members) {
                 if (!_stillUploadedUnder(w, jobId)) continue;
+                if (w.serverHeld != serverHeld) {
+                  w.serverHeld = serverHeld;
+                  changed = true;
+                }
                 if (nowSecs - w.jobPendingConfirmedAt >= 60) {
                   w.jobPendingConfirmedAt = nowSecs;
                   changed = true;
@@ -175,12 +187,17 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                   w.allowanceHeldUntil = heldUntil;
                   changed = true;
                 }
+                if (w.allowanceHeld != allowanceHeld) {
+                  w.allowanceHeld = allowanceHeld;
+                  changed = true;
+                }
               }
               DebugLogManager.logEvent('reconcile_poll', {
                 'jobId': jobId,
                 'memberWalIds': memberWalIds,
                 'outcome': 'non_terminal',
                 'serverStatus': s.status,
+                if (s.reasonCode != null) 'reasonCode': s.reasonCode,
                 'processedSegments': s.processedSegments,
                 'totalSegments': s.totalSegments,
               });
@@ -197,6 +214,17 @@ extension _WalJobCompletion on LocalWalSyncImpl {
               );
             }
             if (terminalPolicy == SyncJobTerminalPolicy.acknowledge) {
+              // Processing, transcript output and legacy empty results alone cannot release original audio.
+              final verifiedBundle = s.reasonCode == 'original_stored' &&
+                  RegExp(r'^bp_wh_[0-9a-f]{64}$').hasMatch(jobId) &&
+                  s.totalFiles == members.length &&
+                  s.failedSegments == 0 &&
+                  s.error == null &&
+                  s.result != null &&
+                  !s.result!.heldAudio &&
+                  s.result!.failedSegments == 0 &&
+                  s.result!.errors.isEmpty &&
+                  members.every((w) => _stillUploadedUnder(w, jobId) && w.custodyDigest?.length == 64);
               if (s.result != null) completed.add(s.result!);
               DebugLogManager.logEvent('reconcile_poll', {
                 'jobId': jobId,
@@ -229,10 +257,13 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 }
                 changed = true;
                 heldChanged |= w.holdForUser;
+                if (s.result?.speechDetectedNoText == true) w.markSpeechDetectedNoText();
                 w.status = WalStatus.synced;
+                if (verifiedBundle) w.audioEvidence = WalAudioEvidence.serverAudio;
                 w.holdForUser = false;
                 w.jobId = null;
                 if (w.syncedAt == 0) w.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
+                unawaited(_uploadGate.settleFailedHold(w.filePath));
                 if (_isCurrent(generation)) listener.onWalSynced(w);
               }
             } else {
@@ -261,6 +292,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 changed = true;
                 heldChanged |= w.holdForUser;
                 final hadJob = w.jobId;
+                final failedHold = w.allowanceHeld || w.allowanceHeldUntil > 0 || _uploadGate.failedHold(w.filePath);
                 if (permanentInput) {
                   w.markUnsupportedAudio();
                   w.lastRetryAt = nowSecs;
@@ -268,7 +300,12 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                   w.status = WalStatus.miss;
                   w.jobId = null;
                   if (!admissionPaced) {
-                    w.retryCount += 1;
+                    // The daily wait paces a failed hold, so it spends no quick retries.
+                    if (failedHold) {
+                      unawaited(_uploadGate.deferFailedHold(w.filePath));
+                    } else {
+                      w.retryCount += 1;
+                    }
                     w.lastRetryAt = nowSecs;
                   }
                 }
@@ -284,7 +321,8 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                   'capacityLimited': capacityLimited,
                   'admissionPaced': admissionPaced,
                   'permanentInput': permanentInput,
-                  'retryCountBumped': !admissionPaced,
+                  'failedHold': failedHold,
+                  'retryCountBumped': !admissionPaced && !failedHold,
                 });
               }
             }
@@ -304,7 +342,9 @@ extension _WalJobCompletion on LocalWalSyncImpl {
           missingConfirmationJobs: missingConfirmationJobs);
     }
     if (changed) {
-      await _saveWalsToFile(generation);
+      if (await _saveWalsToFile(generation)) {
+        await _refreshWatchCoverageFor(_wals);
+      }
       _notifyUpdated(generation);
     }
     if (heldChanged && _isCurrent(generation)) heldRevision.value++;

@@ -14,6 +14,8 @@ import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart' show BleAudioCodec;
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/models/custom_stt_config.dart';
+import 'package:omi/models/stt_provider.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/models/transcription_allowance.dart';
@@ -98,9 +100,7 @@ UserSubscriptionResponse _subscription({int? remaining = 1800, CloudHeldAudio? h
       transcriptionSecondsUsed: 18000 - (remaining ?? 0),
       transcriptionSecondsLimit: 18000,
       wordsTranscribedUsed: 0,
-      wordsTranscribedLimit: 0,
       insightsGainedUsed: 0,
-      insightsGainedLimit: 0,
       transcriptionAllowance: TranscriptionAllowanceSnapshot(
         mode: remaining == 0 ? 'on_device' : 'managed',
         reason: remaining == 0 ? 'plan_allowance_exhausted' : 'plan_allowance',
@@ -152,6 +152,8 @@ Future<void> _pump(WidgetTester tester, Widget child,
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   OmiColors.active = OmiColors.forBrightness(Brightness.dark);
+  final theme = buildOmiTheme(brightness: Brightness.dark);
+  final titleStyle = theme.appBarTheme.titleTextStyle ?? theme.textTheme.titleLarge ?? const TextStyle();
   await tester.pumpWidget(RepaintBoundary(
     key: _boundary,
     child: MultiProvider(
@@ -163,7 +165,10 @@ Future<void> _pump(WidgetTester tester, Widget child,
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
         locale: const Locale('en'),
-        theme: buildOmiTheme(brightness: Brightness.dark).copyWith(platform: TargetPlatform.iOS),
+        theme: theme.copyWith(
+          platform: TargetPlatform.iOS,
+          appBarTheme: theme.appBarTheme.copyWith(titleTextStyle: titleStyle.copyWith(fontFamily: 'Roboto')),
+        ),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: page
@@ -209,7 +214,7 @@ void main() {
     await SharedPreferencesUtil.init();
   });
 
-  testWidgets('Plan & Usage: on your phone, and waiting in the cloud until the minutes renew', (tester) async {
+  testWidgets('Plan & Usage: on your phone, and waiting in the cloud', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final sync = _FakeSync([
         _kept(DateTime(2026, 12, 1, 18), 80 * 60),
@@ -227,12 +232,19 @@ void main() {
           sync: sync, usage: usage);
 
       expect(find.text('2h 10m on your phone'), findsOneWidget);
-      expect(find.text('Process on Phone Now'), findsOneWidget);
+      expect(find.text('Transcribe on This Phone'), findsOneWidget);
       expect(find.text("Use This Month's Minutes"), findsOneWidget);
       expect(find.text('3h 5m waiting'), findsOneWidget);
-      expect(find.text('Processes free after your minutes renew on Jan 1'), findsOneWidget);
-      expect(find.text("Process now uses this month's minutes, newest first."), findsOneWidget);
+      expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
+      expect(
+          find.text("Each press turns one recording into a transcript, with no summary, using this month's minutes."),
+          findsOneWidget);
       expect(find.text('Process Now'), findsOneWidget);
+      // Beside Process Now, Upgrade stays short; no date is promised.
+      expect(find.descendant(of: find.byKey(const Key('cloud_held_upgrade')), matching: find.text('Upgrade')),
+          findsOneWidget);
+      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Jan 1'), findsNothing);
       await _shot(tester, '01-plan-usage-held-audio');
 
       await tester.tap(find.text("Use This Month's Minutes"));
@@ -252,6 +264,28 @@ void main() {
     });
   });
 
+  testWidgets('cancelling the custom provider warning keeps phone-held audio local', (tester) async {
+    await SharedPreferencesUtil().saveCustomSttConfig(const CustomSttConfig(
+        provider: SttProvider.deepgramLive, apiKey: 'test', url: 'wss://api.deepgram.com/v1/listen'));
+    final sync = _FakeSync([_kept(_now, 60)]);
+    final controller = _controller();
+    final usage = _usage(_subscription());
+    addTearDown(controller.dispose);
+    addTearDown(usage.dispose);
+    await _pump(tester, PhoneKeptAudioCard(controller: controller), sync: sync, usage: usage);
+    await tester.tap(find.text("Use This Month's Minutes"));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(sync.uploads, 0);
+    expect(find.text('Cancel'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(sync.uploads, 0);
+    expect(find.text('Cancel'), findsNothing);
+    expect(sync.wals.single.onDeviceOnly, isTrue);
+  });
+
   testWidgets('on your phone: transcribing now', (tester) async {
     final controller = _controller(transcribing: true);
     addTearDown(controller.dispose);
@@ -260,7 +294,7 @@ void main() {
     await _pump(tester, PhoneKeptAudioCard(controller: controller),
         sync: _FakeSync([_kept(DateTime(2026, 12, 2, 8), 50 * 60)]), usage: usage, height: 300);
     expect(find.text('Transcribing on this phone…'), findsOneWidget);
-    expect(find.text('Process on Phone Now'), findsNothing);
+    expect(find.text('Transcribe on This Phone'), findsNothing);
     expect(find.text("Use This Month's Minutes"), findsNothing);
     await _shot(tester, '02-phone-kept-transcribing');
   });
@@ -273,9 +307,9 @@ void main() {
     await _pump(tester, PhoneKeptAudioCard(controller: controller),
         sync: _FakeSync([_kept(DateTime(2026, 12, 2, 8), 95 * 60)]), usage: usage, height: 300);
     expect(find.text('1h 35m on your phone'), findsOneWidget);
-    expect(find.text('Process on Phone Now'), findsOneWidget);
+    expect(find.text('Transcribe on This Phone'), findsOneWidget);
     expect(find.text("Use This Month's Minutes"), findsNothing);
-    expect(find.text('Upgrade'), findsOneWidget);
+    expect(find.text('Upgrade to Omi Pro'), findsOneWidget);
     await _shot(tester, '03-phone-kept-no-minutes');
   });
 
@@ -287,7 +321,7 @@ void main() {
     final sync = _FakeSync([_kept(DateTime(2026, 12, 2, 8), 50 * 60)]);
     await _pump(tester, PhoneKeptAudioCard(controller: setUp), sync: sync, usage: usage, height: 300);
     expect(find.text('Getting on-phone transcription ready'), findsOneWidget);
-    expect(find.text('Process on Phone Now'), findsNothing);
+    expect(find.text('Transcribe on This Phone'), findsNothing);
     await _shot(tester, '04-phone-kept-setting-up');
 
     final wifi = _controller(phase: OnDeviceModelPhase.waitingForWifi);
@@ -305,8 +339,9 @@ void main() {
     addTearDown(usage.dispose);
     await _pump(tester, PhoneKeptAudioCard(controller: controller),
         sync: _FakeSync([_kept(DateTime(2026, 12, 2, 8), 50 * 60)]), usage: usage, height: 300);
-    expect(find.text("This phone can't transcribe it. Use this month's minutes or upgrade."), findsOneWidget);
-    expect(find.text('Process on Phone Now'), findsNothing);
+    expect(find.text("This phone can't transcribe on-device. Upgrade to Omi Pro for cloud transcription. Why?"),
+        findsOneWidget);
+    expect(find.text('Transcribe on This Phone'), findsNothing);
     expect(find.text("Use This Month's Minutes"), findsOneWidget);
     await _shot(tester, '06-phone-kept-unsupported');
   });
@@ -316,28 +351,37 @@ void main() {
       final none = _usage(_subscription(remaining: 0, held: _held));
       addTearDown(none.dispose);
       await _pump(tester, const CloudHeldAudioCard(), usage: none, height: 300);
-      expect(find.text('Processes free after your minutes renew on Jan 1'), findsOneWidget);
+      expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
       expect(find.text("Process now uses this month's minutes, newest first."), findsNothing);
       expect(find.byKey(const Key('cloud_held_process')), findsNothing);
-      expect(find.byKey(const Key('cloud_held_upgrade')), findsOneWidget);
+      // Alone, the button carries what upgrading does: process it now.
+      expect(
+          find.descendant(
+              of: find.byKey(const Key('cloud_held_upgrade')), matching: find.text('Upgrade to process now')),
+          findsOneWidget);
+      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Jan 1'), findsNothing);
       await _shot(tester, '07-cloud-held-no-minutes');
 
       final running = _usage(_subscription(held: _held.copyWith(processing: true)));
       addTearDown(running.dispose);
       await _pump(tester, const CloudHeldAudioCard(key: Key('running')), usage: running, height: 300);
       expect(find.text('Processing'), findsOneWidget);
-      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Our servers keep it'), findsNothing);
+      expect(find.text('Upgrade to process now'), findsNothing);
       expect(find.byKey(const Key('cloud_held_process')), findsNothing);
       await _shot(tester, '08-cloud-held-processing');
     });
   });
 
-  testWidgets('the renewal date is the 1st after the current UTC month', (tester) async {
+  testWidgets('the retention notice stays visible after the capture month', (tester) async {
     await withClock(Clock.fixed(DateTime.utc(2027, 2, 27, 23, 30)), () async {
       final usage = _usage(_subscription(held: _held));
       addTearDown(usage.dispose);
       await _pump(tester, const CloudHeldAudioCard(), usage: usage, height: 300);
-      expect(find.text('Processes free after your minutes renew on Mar 1'), findsOneWidget);
+      expect(find.text('Saved on your phone. Our servers keep it 60\u00a0days.'), findsOneWidget);
+      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Mar 1'), findsNothing);
     });
   });
 
@@ -361,12 +405,12 @@ void main() {
     });
   });
 
-  testWidgets('On the Way: kept and held audio, and when each held day processes free', (tester) async {
+  testWidgets('On the Way: kept and held audio, with a status for each day', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final sync = _FakeSync([
         _kept(DateTime(2026, 12, 2, 8), 50 * 60),
         _heldUpload(DateTime(2026, 12, 1, 15, 10), 2 * 3600),
-        // Captured in a month that has closed: it already waits in the free idle lane (contract v5).
+        // Captured in a month that has closed: it still waits, like this month's upload.
         _heldUpload(DateTime(2026, 11, 28, 9, 30), 3600),
       ]);
       final usage = _usage(_subscription(held: _held));
@@ -382,8 +426,9 @@ void main() {
       expect(find.text('3h 5m waiting'), findsOneWidget);
       // The cloud card describes the held uploads; no second row repeats them.
       expect(find.byKey(const Key('on_the_way_allowance_held')), findsNothing);
-      expect(find.text('Processes free after Jan 1'), findsOneWidget);
-      expect(find.text('Processing'), findsOneWidget);
+      expect(find.text('Waiting to process'), findsNWidgets(2));
+      expect(find.text('Processing'), findsNothing);
+      expect(find.textContaining('Processes free'), findsNothing);
       await _shot(tester, '09-on-the-way-held-and-kept');
     });
   });
@@ -394,8 +439,16 @@ void main() {
       final usage = _usage(_subscription());
       addTearDown(usage.dispose);
       await _pump(tester, OnTheWayPage(multiFileSync: true, clock: () => _now), sync: sync, usage: usage, page: true);
-      expect(find.text('Waiting for your minutes to renew'), findsOneWidget);
-      expect(find.text('Processes free after Jan 1, or upgrade to process it now'), findsOneWidget);
+      // The notice title and the day's status both say it is waiting; no date is promised.
+      expect(find.text('Waiting to process'), findsNWidgets(2));
+      final notice = find.byKey(const Key('on_the_way_allowance_held'));
+      expect(find.descendant(of: notice, matching: find.text('Waiting to process')), findsOneWidget);
+      expect(find.descendant(of: notice, matching: find.text('Saved on your phone. Our servers keep it 60\u00a0days.')),
+          findsOneWidget);
+      // The whole row opens the plans; no trailing label squeezes the notice.
+      expect(find.descendant(of: notice, matching: find.text('Upgrade')), findsNothing);
+      expect(find.textContaining('Processes free'), findsNothing);
+      expect(find.textContaining('Jan 1'), findsNothing);
       await _shot(tester, '10-on-the-way-legacy-server');
     });
   });

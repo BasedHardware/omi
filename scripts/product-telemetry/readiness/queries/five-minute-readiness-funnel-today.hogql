@@ -1,0 +1,13 @@
+SELECT tupleElement(point, 1) AS checkpoint,
+    round(100.0 * tupleElement(point, 2) / eligible, 1) AS record_branch,
+    round(100.0 * tupleElement(point, 3) / eligible, 1) AS transcript_branch
+FROM (
+    SELECT eligible, arrayJoin([
+        ('1. Last speech', eligible, eligible),
+        ('2. Branch ready', record_count, transcript_count),
+        ('3. Both ready', combined_count, combined_count)
+    ]) AS point
+    FROM conversation_readiness_periods
+    WHERE period_kind = 'today' AND cohort_name = 'all' AND audio_kind = 'all'
+)
+ORDER BY checkpoint LIMIT 3

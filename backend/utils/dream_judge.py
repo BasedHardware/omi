@@ -38,7 +38,6 @@ ALWAYS = frozenset(
         'merge_people',
         'merge_conversations',
         'merge_memories',
-        'resolve_required_memory',
         'memory',
         'retire_memory',
         'supersede_memory',

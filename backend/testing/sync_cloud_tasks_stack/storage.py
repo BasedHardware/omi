@@ -227,7 +227,9 @@ class LocalBucket:
             if path.is_file() and '.upload-' not in path.name:
                 name = path.relative_to(root).as_posix()
                 if name.startswith(prefix):
-                    blobs.append(LocalBlob(self, name))
+                    blob = LocalBlob(self, name)
+                    blob.reload()  # Cloud Storage listings include current object metadata.
+                    blobs.append(blob)
         return blobs
 
 

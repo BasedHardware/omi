@@ -95,6 +95,33 @@ def test_historical_customer_without_current_entitlement_is_eligible():
         assert billing.guard(OWNER, CUSTOMER, SUBSCRIPTION, SINCE, NOW) is None
 
 
+def test_fully_refunded_invoice_does_not_preserve_stale_paid_entitlement():
+    overrides = {
+        ('invoices', None): [
+            {
+                'amount_paid': 50,
+                'charge': 'ch_refunded',
+                'status_transitions': {'paid_at': 160},
+                'lines': {'has_more': False, 'data': [{'type': 'subscription', 'period': {'end': 330}}]},
+            }
+        ],
+        ('charges', None): [
+            {
+                'id': 'ch_refunded',
+                'paid': True,
+                'captured': True,
+                'status': 'succeeded',
+                'amount': 50,
+                'amount_refunded': 50,
+                'created': 170,
+                'balance_transaction': {'created': 170},
+            }
+        ],
+    }
+    with stripe_fixture(overrides) as billing:
+        assert billing.guard(OWNER, CUSTOMER, SUBSCRIPTION, SINCE, NOW) is None
+
+
 @pytest.mark.parametrize(
     ('override', 'reason'),
     [
@@ -187,10 +214,14 @@ def test_hold_before_write_is_checked_again_in_transaction(monkeypatch, apply):
     assert len(prepared) == int(apply)
 
 
+@pytest.mark.parametrize('cancel_flag', [False, True])
 @pytest.mark.parametrize('with_stale_price', [False, True])
-def test_apply_and_rollback_write_only_the_verified_subscription_fields(monkeypatch, with_stale_price):
+def test_apply_and_rollback_write_only_the_verified_subscription_fields(monkeypatch, with_stale_price, cancel_flag):
     price = next(iter(RECOGNIZED_STRIPE_PRICE_PLAN_TYPES))
     before = dict(PROFILE['subscription'])
+    if cancel_flag:
+        # #27543: a pending cancellation left on Basic blocks every checkout.
+        before['cancel_at_period_end'] = True
     if with_stale_price:
         before['current_price_id'] = price
         assert resolve_subscription_entitlements({**before, 'plan': 'basic'}, {})['plan_id'] != 'basic'
@@ -215,7 +246,10 @@ def test_apply_and_rollback_write_only_the_verified_subscription_fields(monkeypa
     patch = {'subscription.plan': 'basic'}
     if with_stale_price:
         patch['subscription.current_price_id'] = None
+    if cancel_flag:
+        patch['subscription.cancel_at_period_end'] = False
     assert txn.updates == [(('users', OWNER), patch)]
+    assert result['before_cancel_at_period_end'] is cancel_flag
     stored = store.rows[('users', OWNER)]
     assert stored['language'] == 'en'
     assert stored['subscription']['stripe_subscription_id'] == SUBSCRIPTION

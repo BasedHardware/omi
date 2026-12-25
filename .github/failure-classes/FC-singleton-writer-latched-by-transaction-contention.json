@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "FC-singleton-writer-latched-by-transaction-contention",
+  "family": "retry-classification",
+  "violated_contract": "A fenced singleton writer that fails closed on errors must not treat exhausted transaction contention as a fault. Every contended attempt aborted and wrote nothing, so the holder must keep its lease and retry on its next tick. On 2026-12-13, after the provider backlog gate opened to all owners at 5,000 tokens per hour, token commits on the gate document made the heartbeat's transaction exhaust its contention retries about every 3 minutes. Each holder latched itself off until restart, the gate went stale for the 180 s takeover wait, and the pool of live backend-integration instances that could still take over shrank with every latch.",
+  "canonical_prevention": "Classify the heartbeat's failure with is_transaction_retry_failure: contention skips the tick and logs outcome=contended without latching, while ambiguous or other errors still latch the writer off until restart.",
+  "canonical_prevention_artifact": [
+    "backend/tests/unit/test_batch_backlog_heartbeat.py"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "backend/utils/batch_pipeline/backlog_heartbeat.py",
+    "backend/utils/batch_pipeline/serving.py"
+  ],
+  "status": "open"
+}

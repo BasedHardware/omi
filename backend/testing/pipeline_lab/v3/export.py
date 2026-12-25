@@ -93,12 +93,15 @@ def normalize_v3_conversation(
         evaluable=evaluable or {'boundaries': True, 'reason': 'v3_builder'},
     )
     value = row.get('structured') or {}
-    for key in ('sections', 'participants', 'gist'):
+    for key in ('gist', 'sections', 'participants'):
         if value.get(key):
             out['structured'][key] = plain(value[key])
     out['baseline_ids'] = list(baseline_ids) if baseline_ids else None
     out['recordings'] = [str(r) for r in row.get('v3_recording_ids') or []]
     out['v3'] = v3_block(row)
+    out['shown_on_home'] = out['v3']['visible']
+    if row.get('source'):
+        out['source'] = row['source']
     return out
 
 

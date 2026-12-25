@@ -26,7 +26,7 @@ def test_served_metrics_registry_exports_both_firestore_probe_collectors():
     assert FIRESTORE_BILLED_READS in metrics.registry._collector_to_names
     assert FIRESTORE_BILLED_READS_BY_CALLER in metrics.registry._collector_to_names
     billed = FIRESTORE_BILLED_READS.labels('other', 'lookup', 'unattributed')
-    caller = FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'lookup', 'tests:seal_export')
+    caller = FIRESTORE_BILLED_READS_BY_CALLER.labels('other', 'lookup', 'tests:seal_export', 'other', 'other')
     billed.inc(5)
     caller.inc(5)
     metrics.sample(2, 900, 123, 0)
@@ -220,7 +220,13 @@ def test_backlog_sampling_continues_while_child_walks(source, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'patch', [{'record_audio_closed': True}, {'record_audio_partial': True}, {'status': 'processing'}]
+    'patch',
+    [
+        {'record_audio_closed': True},
+        {'record_audio_partial': True},
+        {'status': 'processing'},
+        {'retained_without_transcription_at': None},
+    ],
 )
 def test_claim_rechecks_discovery_hint_before_walking(source, patch):
     source[1].rows[PATH].update(patch)

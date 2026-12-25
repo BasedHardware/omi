@@ -606,6 +606,86 @@ def test_final_receipt_requires_the_canary_qualified_config_and_ready_shared_dep
     )
 
 
+def test_final_receipt_compares_rendered_config_keys_and_preserves_out_of_band_keys(
+    verifier: SimpleNamespace,
+) -> None:
+    rendered_key = "BATCH_FINAL_PASS_ENABLED"
+    out_of_band = "OUT_OF_BAND_TEST_KEY"
+    keys = verifier.workflow_rendered_config_map_keys()
+    assert rendered_key in keys and out_of_band not in keys
+    prior_fp = verifier.config_map_projection_fingerprints(
+        {"data": {rendered_key: "false", out_of_band: "true"}}, rendered_keys=keys
+    )
+    canary_fp = verifier.config_map_projection_fingerprints({"data": {rendered_key: "true"}}, rendered_keys=keys)
+    final_fp = verifier.config_map_projection_fingerprints(
+        {"data": {rendered_key: "true", out_of_band: "true"}}, rendered_keys=keys
+    )
+    canary = _canary_deployment_receipt(SOURCE_SHA)
+    canary.update(
+        config_sha256=canary_fp["config_sha256"],
+        rendered_config_sha256=canary_fp["rendered_config_sha256"],
+        preserved_config_sha256=canary_fp["preserved_config_sha256"],
+    )
+    final = _final_deployment_receipt(SOURCE_SHA, config_sha256=final_fp["config_sha256"])
+    final.update(
+        rendered_config_sha256=final_fp["rendered_config_sha256"],
+        preserved_config_sha256=final_fp["preserved_config_sha256"],
+    )
+    preroll = {
+        "prior_rendered_config_sha256": prior_fp["rendered_config_sha256"],
+        "prior_preserved_config_sha256": prior_fp["preserved_config_sha256"],
+    }
+    options = dict(
+        source_sha=SOURCE_SHA,
+        digest=DIGEST,
+        repository="gcr.io/based-hardware/pusher",
+        run_id=CANARY_RUN_ID,
+    )
+    assert verifier._validate_final_deployment(final, canary, preroll_receipt=preroll, **options) == []
+
+    drifted_rendered = verifier.config_map_projection_fingerprints(
+        {"data": {rendered_key: "false", out_of_band: "true"}}, rendered_keys=keys
+    )
+    rendered_errors = verifier._validate_final_deployment(
+        {**final, "rendered_config_sha256": drifted_rendered["rendered_config_sha256"]},
+        canary,
+        preroll_receipt=preroll,
+        **options,
+    )
+    assert any("canary-qualified ConfigMap" in error for error in rendered_errors)
+
+    changed_preserved = verifier.config_map_projection_fingerprints(
+        {"data": {rendered_key: "true", out_of_band: "false"}}, rendered_keys=keys
+    )
+    preserved_errors = verifier._validate_final_deployment(
+        {**final, "preserved_config_sha256": changed_preserved["preserved_config_sha256"]},
+        canary,
+        preroll_receipt=preroll,
+        **options,
+    )
+    assert any("preserved non-rendered keys" in error for error in preserved_errors)
+
+    legacy_preroll = {"prior_config_sha256": final["config_sha256"]}
+    assert verifier._validate_final_deployment(final, canary, preroll_receipt=legacy_preroll, **options) == []
+    changed_legacy_preroll = {"prior_config_sha256": prior_fp["config_sha256"]}
+    legacy_errors = verifier._validate_final_deployment(
+        final, canary, preroll_receipt=changed_legacy_preroll, **options
+    )
+    assert any("preserved keys require the pre-roll receipt digest" in error for error in legacy_errors)
+    assert (
+        verifier._validate_final_deployment(
+            final,
+            canary,
+            preroll_receipt=changed_legacy_preroll,
+            forward_config_sha256=str(final["config_sha256"]),
+            **options,
+        )
+        == []
+    )
+    missing_errors = verifier._validate_final_deployment(final, canary, preroll_receipt={}, **options)
+    assert any("preserved keys require the pre-roll receipt digest" in error for error in missing_errors)
+
+
 @pytest.mark.parametrize(
     ("target", "key", "value", "expected"),
     [
@@ -787,7 +867,9 @@ def test_rejects_contradictory_deployment_receipt(
     assert any("config_sha256 contradicts" in error for error in errors)
 
 
-def test_live_receipt_ignores_terminating_old_replica(receipt_builder: SimpleNamespace) -> None:
+def test_live_receipt_ignores_terminating_old_replica(
+    receipt_builder: SimpleNamespace, verifier: SimpleNamespace, run: dict[str, object]
+) -> None:
     old_digest = "sha256:" + "f" * 64
     deployment = {
         "metadata": {"name": "dev-omi-pusher", "uid": "deploy", "generation": 4},
@@ -811,7 +893,7 @@ def test_live_receipt_ignores_terminating_old_replica(receipt_builder: SimpleNam
                 },
             },
             {
-                "metadata": {"name": "pusher-new", "uid": "pod-new"},
+                "metadata": {"name": "pusher-new", "uid": "pod-new", "creationTimestamp": "2026-08-30T12:00:00Z"},
                 "spec": {"containers": [{"name": "pusher", "image": f"{REPOSITORY}@{DIGEST}"}]},
                 "status": {
                     "phase": "Running",
@@ -832,6 +914,9 @@ def test_live_receipt_ignores_terminating_old_replica(receipt_builder: SimpleNam
     )
     assert identity["replicas"] == 1
     assert [pod["name"] for pod in identity["pods"]] == ["pusher-new"]
+    receipt = _deployment_receipt()
+    receipt["live_identity"] = identity
+    assert validate(verifier, _evidence(verifier, receipt), receipt, run) == []
 
 
 def test_live_receipt_rejects_a_pod_running_another_digest(receipt_builder: SimpleNamespace) -> None:
@@ -1213,6 +1298,96 @@ def test_live_receipt_treats_downward_api_defaults_as_absent(receipt_builder: Si
     assert receipt_builder.pod_template_semantic_projection(rendered) != (
         receipt_builder.pod_template_semantic_projection(moved)
     )
+
+
+def test_live_receipt_names_out_of_band_env_without_values(receipt_builder: SimpleNamespace) -> None:
+    # Run 47001650092: kubectl set env / patch left two entries Helm never owned.
+    def template(extra_env: list[dict]) -> dict:
+        env = [{"name": "MEMORY_ENABLED", "value": "on"}, {"name": "SHARED", "value": "a"}, *extra_env]
+        return {"spec": {"containers": [{"name": "pusher", "image": f"repo@{DIGEST}", "env": env}]}}
+
+    rendered = receipt_builder.pod_template_semantic_projection(template([]))
+    live = receipt_builder.pod_template_semantic_projection(
+        template(
+            [
+                {"name": "AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED", "value": "false"},
+                {"name": "NOTES_SHORT_CLIP_FLOOR", "value": "true"},
+            ]
+        )
+    )
+    assert rendered != live
+    difference = receipt_builder.pod_template_semantic_difference(rendered, live)
+    assert difference == "live-only env: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED, NOTES_SHORT_CLIP_FLOOR"
+    assert "false" not in difference
+
+    shared = next(item for item in live["container"]["env"] if item["name"] == "SHARED")
+    shared["value"] = "secret-ish"
+    live["container"]["image"] = "repo@other"
+    difference = receipt_builder.pod_template_semantic_difference(live, rendered)
+    assert difference == (
+        "rendered-only env: AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED, NOTES_SHORT_CLIP_FLOOR; "
+        "differing env: SHARED; differing container fields: image"
+    )
+    assert "secret-ish" not in difference
+
+
+@pytest.mark.parametrize(
+    ("isolated_canary", "live_bindings", "config_data", "error"),
+    [
+        (True, {"OUT_OF_BAND_SETTING": "on"}, {}, "live-only env: OUT_OF_BAND_SETTING"),
+        (False, {"OUT_OF_BAND_SETTING": "on"}, {}, None),
+        (False, {"PUSHER_CREATOR_FILTER_FIRST": "false"}, {}, "differing env: PUSHER_CREATOR_FILTER_FIRST"),
+        (False, {"SHARED_SETTING": "override"}, {"SHARED_SETTING": "base"}, "live-only env: SHARED_SETTING"),
+        (False, {"BATCH_READY_COUNT_CAP_ENABLED": "true"}, {}, "required to be absent: BATCH_READY_COUNT_CAP_ENABLED"),
+        (False, {}, {"DELETION_MARKER_FOUND_CACHE": "true"}, "required to be absent: DELETION_MARKER_FOUND_CACHE"),
+    ],
+)
+def test_full_helm_receipt_scopes_retained_env_without_weakening_admitted_bindings(
+    receipt_builder, monkeypatch, isolated_canary, live_bindings, config_data, error
+) -> None:
+    release = "prod-omi-pusher"
+    config_name = "prod-omi-backend-config"
+    expected_bindings = {"MEMORY_ENABLED": "on", "PUSHER_CREATOR_FILTER_FIRST": "true"}
+
+    def deployment(bindings):
+        container = {
+            "name": "pusher",
+            "image": f"{REPOSITORY}@{DIGEST}",
+            "env": [{"name": name, "value": value} for name, value in bindings.items()],
+            "envFrom": [{"configMapRef": {"name": config_name}}],
+        }
+        return {
+            "kind": "Deployment",
+            "metadata": {"name": release},
+            "spec": {"template": {"spec": {"containers": [container]}}},
+        }
+
+    payloads = {
+        "deployment": deployment(expected_bindings | live_bindings),
+        "pods": {},
+        "configmap": {"metadata": {"name": config_name}, "data": config_data},
+    }
+    record = receipt_builder.record_live_receipt
+    monkeypatch.setitem(record.__globals__, "_run_json", lambda command: payloads[command[4]])
+    monkeypatch.setitem(
+        record.__globals__, "rendered_chart_documents", lambda *a, **kw: [deployment(expected_bindings)]
+    )
+    monkeypatch.setitem(record.__globals__, "validate_live_identity", lambda *a, **kw: {"deployment_name": release})
+    options = {
+        "environment": "prod",
+        "namespace": "prod-omi-backend",
+        "repository": REPOSITORY,
+        "digest": DIGEST,
+        "source_sha": SOURCE_SHA,
+        "run_id": RUN_ID,
+        "isolated_canary": isolated_canary,
+    }
+    if error:
+        with pytest.raises(receipt_builder.ReceiptError, match=error):
+            record(**options)
+    else:
+        receipt = record(**options)
+        assert receipt["expected_pod_template_sha256"] == receipt["live_pod_template_sha256"]
 
 
 def test_isolated_canary_render_uses_one_proposed_config_map_for_every_reference(

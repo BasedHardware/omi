@@ -20,8 +20,6 @@ class FakeCapture extends ChangeNotifier implements LiveWordsCapture {
   RecordingState recordingState = RecordingState.stop;
   @override
   bool isPaused = false;
-  @override
-  bool allowsLiveWordsOverlay = true;
   int seals = 0;
   final List<bool> shown = [];
 
@@ -103,28 +101,6 @@ void main() {
   tearDown(() {
     coordinator.dispose();
     preview.dispose();
-  });
-
-  test('the main live transcript suppresses the overlay and batch resumes it without reopening the page', () async {
-    capture.allowsLiveWordsOverlay = false;
-    build();
-    capture.set(state: RecordingState.deviceRecord);
-    speak(5);
-    await pumpEventQueue();
-    expect(sockets, isEmpty);
-    expect(engine.startedLanguages, isEmpty);
-    expect(capture.shown.last, isFalse);
-    capture.allowsLiveWordsOverlay = true;
-    capture.set(state: RecordingState.deviceRecord);
-    speak(5);
-    await pumpEventQueue();
-    expect(sockets.single.sent, hasLength(5));
-    expect(capture.shown.last, isTrue);
-    capture.allowsLiveWordsOverlay = false;
-    capture.set(state: RecordingState.deviceRecord);
-    await pumpEventQueue();
-    expect(sockets.single.stops, 1);
-    expect(capture.shown.last, isFalse);
   });
 
   test('off: capture in front starts nothing, connects nothing, seals nothing', () async {

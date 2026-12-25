@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
+import 'package:crypto/crypto.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -14,9 +16,11 @@ import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/native_link_reconciler.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/services.dart';
+import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/utils/logger.dart';
 
 // A native link that is up while Dart shows "Disconnected" until the app is
@@ -35,6 +39,17 @@ class _TestConnectivityPlatform extends ConnectivityPlatform {
 
   @override
   Stream<List<ConnectivityResult>> get onConnectivityChanged => const Stream.empty();
+}
+
+class _NormalizedDeviceProvider extends DeviceProvider {
+  _NormalizedDeviceProvider(this.type);
+
+  final DeviceType type;
+
+  @override
+  Future<void> getDeviceInfo({bool forceRefresh = false}) async {
+    pairedDevice = connectedDevice?.copyWith(type: type);
+  }
 }
 
 void main() {
@@ -127,6 +142,34 @@ void main() {
     BleBridge.instance.clearPeripheralForTesting(_deviceId);
   });
 
+  test('launch starts a conservative window for an old pairing once', () {
+    fakeAsync((async) {
+      final preferences = SharedPreferencesUtil();
+      final originalUid = preferences.uid;
+      preferences.uid = 'legacy-pairing';
+      preferences.saveStringList('pairedDeviceIds:legacy-pairing', [_deviceId]);
+      addTearDown(() {
+        preferences.recordPendantLink(preferences.btDevice);
+        preferences.remove('pairedDeviceIds:legacy-pairing');
+        preferences.uid = originalUid;
+      });
+      pairPendant();
+      adapterState = 'off';
+      final launchTime = DateTime(2026, 11, 27, 12);
+      final provider = DeviceProvider(clock: () => launchTime.add(async.elapsed));
+
+      unawaited(provider.initiateConnection('HomePageWrapper', boundDeviceOnly: true));
+      expect(preferences.pendantOfflineSince, launchTime.millisecondsSinceEpoch);
+      async.elapse(const Duration(hours: 24));
+      expect(provider.isConnected, isFalse);
+
+      unawaited(provider.initiateConnection('HomePageWrapper', boundDeviceOnly: true));
+      expect(preferences.pendantOfflineSince, launchTime.millisecondsSinceEpoch);
+      provider.dispose();
+      async.flushMicrotasks();
+    });
+  });
+
   test('a link that becomes ready after the launch connect timed out still reaches the provider', () {
     fakeAsync((async) {
       pairPendant();
@@ -147,6 +190,48 @@ void main() {
       async.flushTimers();
     });
   });
+
+  for (final isGlass in [false, true]) {
+    test('only the normalized pendant link affects absence state (glass=$isGlass)', () async {
+      final store = await SharedPreferences.getInstance();
+      fakeAsync((async) {
+        final prefs = SharedPreferencesUtil();
+        final uid = 'survey-link-owner-$isGlass';
+        final digest = sha256.convert(utf8.encode('pendant-absence:$uid'));
+        final absenceKey = 'pendant_absence_started_at:$digest';
+        final lastConnectionKey = 'pendant_last_connected_at:$digest';
+        prefs.uid = uid;
+        addTearDown(() => prefs.uid = '');
+        final baseTime = DateTime.now();
+        final initialGapTime = baseTime.subtract(const Duration(days: 5));
+        final initialGap = PendantAbsence(now: () => initialGapTime);
+        initialGap.observeAbsence(uid);
+        pairPendant();
+        final provider = _NormalizedDeviceProvider(isGlass ? DeviceType.openglass : DeviceType.omi);
+        try {
+          provider.initiateConnection('HomePageWrapper', boundDeviceOnly: true);
+          async.elapse(const Duration(seconds: 61));
+          linkUp = true;
+          BleBridge.instance.onDeviceReady(_deviceId, _services);
+          async.elapse(const Duration(seconds: 5));
+
+          expect(provider.isConnected, isTrue);
+          expect(provider.pairedDevice?.type, isGlass ? DeviceType.openglass : DeviceType.omi);
+          final pendant = prefs.btDevice.copyWith(type: DeviceType.omi);
+          final readback = PendantAbsence(now: () => baseTime.add(const Duration(minutes: 5)));
+          expect(readback.eligibleDays(uid, paired: pendant, connected: false), isGlass ? 5 : null);
+
+          // Glass keeps the pre-existing absence and never stamps a connection.
+          final seed = initialGapTime.millisecondsSinceEpoch;
+          expect(store.getInt(absenceKey), isGlass ? seed : null);
+          expect(store.getInt(lastConnectionKey), isGlass ? isNull : greaterThan(seed));
+        } finally {
+          provider.dispose();
+          async.flushTimers();
+        }
+      });
+    });
+  }
 
   test('out of range launch retries the same owner and reconnects without relaunch', () {
     fakeAsync((async) {
@@ -675,6 +760,152 @@ void main() {
       expect(provider.isConnected, isTrue);
       provider.dispose();
       async.flushTimers();
+    });
+  });
+
+  test('reconnectSavedDeviceFromUser forwards userInitiated to clear manual disconnect block', () {
+    fakeAsync((async) {
+      pairPendant();
+      linkUp = true;
+      nativeReplaysReady = true;
+      final deviceService = ServiceManager.instance().device;
+      deviceService.reconnectSavedDevice('launch');
+      async.elapse(const Duration(seconds: 5));
+      expect(deviceService.connectionFor(_deviceId)?.status, DeviceConnectionState.connected);
+
+      deviceService.disconnectDevice(_deviceId, userInitiated: true);
+      async.elapse(const Duration(seconds: 2));
+      expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), contains(_deviceId));
+
+      final provider = DeviceProvider();
+      provider.reconnectSavedDeviceFromUser('phone_mic_sheet');
+      async.elapse(const Duration(seconds: 5));
+
+      expect(SharedPreferencesUtil().getStringList('manualBleDisconnects'), isNot(contains(_deviceId)));
+      expect(deviceService.connectionFor(_deviceId)?.status, DeviceConnectionState.connected);
+      provider.dispose();
+      async.flushTimers();
+    });
+  });
+
+  group('Connect while Apple\'s picker is up', () {
+    const other = 'B56E190F-1298-F479-A89D-21C3B506DEA6';
+    final prefs = SharedPreferencesUtil();
+    late List<Completer<Object?>> picks;
+
+    BtDevice device(String id) =>
+        BtDevice(id: id, name: 'Omi', type: DeviceType.omi, rssi: -60, locator: DeviceLocator.bluetooth(deviceId: id));
+    List<String> manualDisconnects() => prefs.getStringList('manualBleDisconnects');
+
+    /// Taps Connect for the saved [_deviceId], both devices disconnected by hand, and leaves the picker open.
+    void tapConnect(void Function(FakeAsync async, DeviceProvider provider) body) {
+      final original = AccessorySetup.instance;
+      fakeAsync((async) {
+        picks = [];
+        AccessorySetup.instance = AccessorySetup(
+            isIOS: true,
+            debugLog: (_) {},
+            invoke: (method, [args]) async => switch (method) {
+                  'isSupported' => true,
+                  'status' => {'active': true, 'accessories': const []},
+                  'pick' => (picks..add(Completer<Object?>())).last.future,
+                  _ => null,
+                });
+        final service = ServiceManager.instance().device;
+        service.savedReconnect.stop();
+        prefs.uid = 'a';
+        prefs.btDeviceSet(device(_deviceId));
+        prefs.saveStringList('manualBleDisconnects', [_deviceId, other]);
+        async.flushMicrotasks();
+        manageCalls = 0;
+        final provider = DeviceProvider();
+        provider.reconnectSavedDeviceFromUser('phone_mic_sheet');
+        async.flushMicrotasks();
+        expect(picks, hasLength(1));
+        expect(provider.isConnecting, isTrue);
+        expect(manageCalls, 0);
+        body(async, provider);
+        service.savedReconnect.stop();
+        provider.dispose();
+        service.forgetDevice(other);
+        async.elapse(const Duration(seconds: 61));
+        prefs.uid = '';
+        async.flushTimers();
+      });
+      AccessorySetup.instance = original;
+    }
+
+    void finishPick(FakeAsync async, [int index = 0]) {
+      picks[index].complete({'outcome': 'cancelled'});
+      async.elapse(const Duration(seconds: 1));
+    }
+
+    test('the unchanged device is reconnected, once', () {
+      tapConnect((async, provider) {
+        finishPick(async);
+        expect(manualDisconnects(), [other]);
+        expect(manageCalls, 1);
+      });
+    });
+
+    test('a replacement is not dispatched, nor its manual disconnect undone', () {
+      tapConnect((async, provider) {
+        prefs.btDeviceSet(device(other));
+        finishPick(async);
+        expect(manualDisconnects(), [_deviceId, other]);
+        expect(manageCalls, 0);
+        expect(provider.isConnecting, isFalse);
+      });
+    });
+
+    test('a forgotten device is not dispatched', () {
+      tapConnect((async, provider) {
+        prefs.btDeviceForget(_deviceId);
+        finishPick(async);
+        expect(manualDisconnects(), [_deviceId, other]);
+        expect(manageCalls, 0);
+        expect(provider.isConnecting, isFalse);
+      });
+    });
+
+    for (final returns in [false, true]) {
+      test('after a sign-out the next session${returns ? ', even the same account\'s,' : ''} is left alone', () {
+        tapConnect((async, provider) {
+          provider.clearUserData();
+          prefs.uid = 'b';
+          if (returns) prefs.uid = 'a';
+          provider.updateConnectingStatus(true);
+          finishPick(async);
+          expect(manualDisconnects(), [_deviceId, other]);
+          expect(manageCalls, 0);
+          expect(provider.isConnecting, isTrue, reason: 'the new session\'s own attempt still shows');
+        });
+      });
+    }
+
+    test('an account that changed with nothing cleared is not dispatched to', () {
+      tapConnect((async, provider) {
+        prefs.uid = 'b';
+        finishPick(async);
+        expect(manualDisconnects(), [_deviceId, other]);
+        expect(manageCalls, 0);
+        expect(provider.isConnecting, isFalse);
+      });
+    });
+
+    test('a newer Connect for the replacement keeps its own state and is the one dispatched', () {
+      tapConnect((async, provider) {
+        prefs.btDeviceSet(device(other));
+        provider.reconnectSavedDeviceFromUser('phone_mic_sheet');
+        async.flushMicrotasks();
+        expect(picks, hasLength(2));
+        finishPick(async);
+        expect(manageCalls, 0);
+        expect(provider.isConnecting, isTrue);
+        finishPick(async, 1);
+        expect(manualDisconnects(), [_deviceId]);
+        expect(manageCalls, 1);
+      });
     });
   });
 }

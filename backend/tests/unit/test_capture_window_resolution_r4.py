@@ -107,8 +107,9 @@ def _base_resolution(monkeypatch, base_stage, conversation, session):
 def _assert_base_identity_projection(candidate, baseline, *, rejected_owner=False):
     # The pinned stage predates optional score instrumentation. Validate that
     # metadata separately; it must never alter the client identity projection.
-    # Owner diagnostics are likewise internal, excluded from JSON/schema and
-    # covered by their own metadata-contract suite; keep all identity checks.
+    # Owner diagnostics and owner_profile_compared are likewise internal,
+    # excluded from JSON/schema and covered by their own metadata-contract
+    # suites; keep all identity checks.
     assert baseline.speaker_match_scores is None
     if rejected_owner:
         assert len(candidate.speaker_match_scores) == 1
@@ -119,9 +120,12 @@ def _assert_base_identity_projection(candidate, baseline, *, rejected_owner=Fals
         assert not any(s.is_user for s in candidate.transcript_segments)
     else:
         assert candidate.speaker_match_scores == []
-    assert candidate.model_dump(
-        exclude={'speaker_match_scores', 'owner_recognition_diagnostics'}
-    ) == baseline.model_dump(exclude={'speaker_match_scores', 'owner_recognition_diagnostics'})
+    exclude = {
+        'speaker_match_scores': True,
+        'owner_recognition_diagnostics': True,
+        'speaker_resolution': {'owner_profile_compared'},
+    }
+    assert candidate.model_dump(exclude=exclude) == baseline.model_dump(exclude=exclude)
 
 
 @pytest.mark.parametrize('scope', ['sync', 'v2', 'live'])

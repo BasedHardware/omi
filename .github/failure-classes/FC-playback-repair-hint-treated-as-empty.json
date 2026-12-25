@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "FC-playback-repair-hint-treated-as-empty",
+  "family": "other",
+  "violated_contract": "An empty audio list with a positive retry hint is a nonterminal response. Playback and export treated the empty list as terminal while the server was repairing the conversation's audio link.",
+  "canonical_prevention": "Interpret the empty pending response once in the audio URL model. Both callers honor the server's hint within their existing polling budgets, with tests for pending, ready, and terminal responses.",
+  "canonical_prevention_artifact": [
+    "app/test/unit/backend/audio_urls_response_test.dart",
+    "app/test/widgets/conversation_audio_playback_test.dart",
+    "app/test/services/audio_download_service_test.dart"
+  ],
+  "evidence_prs": [],
+  "scope_hints": [
+    "app/lib/backend/http/api/audio.dart",
+    "app/lib/services/audio_download_service.dart",
+    "app/lib/widgets/conversation_bottom_bar.dart"
+  ],
+  "status": "open"
+}

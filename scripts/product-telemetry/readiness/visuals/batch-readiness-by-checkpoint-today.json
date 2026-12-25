@@ -1,0 +1,30 @@
+{
+  "display": "ActionsBarValue",
+  "chartSettings": {
+    "xAxis": {
+      "column": "checkpoint"
+    },
+    "yAxis": [
+      {
+        "column": "reached",
+        "settings": {
+          "display": {
+            "color": "#237d76",
+            "label": "Reached by five minutes"
+          },
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      }
+    ],
+    "showLegend": false,
+    "leftYAxisSettings": {
+      "label": "Batch conversations (%)",
+      "startAtZero": true
+    },
+    "showValuesOnSeries": true
+  }
+}

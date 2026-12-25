@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'package:omi/services/audio_sources/microphone_input.dart';
+import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
 import 'package:omi/services/capture/calendar_capture_gap_monitor.dart';
 import 'dart:io';
 
@@ -31,6 +33,7 @@ import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/services/wals/wal_service.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 
 import 'scripted_device_connection.dart';
 
@@ -179,7 +182,7 @@ class ScriptedUploads {
 
   /// Sees each upload's files while they still exist (a completed upload may
   /// delete them), e.g. to follow audio custody into the server.
-  void Function(List<File> files)? onUploadFiles;
+  Future<void> Function(List<File> files)? onUploadFiles;
 
   /// When set, every attempt is forwarded to this uploader after it is
   /// recorded (for example the production multipart client against a loopback
@@ -211,12 +214,16 @@ class ScriptedUploads {
         claimLiveCapture = false,
         geolocation,
       }) async {
-        onUploadFiles?.call(files);
+        await onUploadFiles?.call(files);
+        var totalBytes = 0;
+        for (final file in files) {
+          totalBytes += await file.length();
+        }
         attempts.add(
           UploadAttempt(
             at: clock.now(),
             fileNames: files.map((f) => f.path.split(Platform.pathSeparator).last).toList(),
-            totalBytes: files.fold(0, (sum, f) => sum + f.lengthSync()),
+            totalBytes: totalBytes,
             conversationId: conversationId,
             claimLiveCapture: claimLiveCapture,
             captureEvidence: captureEvidence,
@@ -287,6 +294,9 @@ class CaptureReplayWorld {
   /// Every transcription socket the controller opened, in order, with the source it declared.
   final List<({String? source, ScriptedPureSocket transport})> sockets = [];
 
+  /// Recording lifecycle events the controller emitted, in order.
+  final List<({String name, Map<String, dynamic> properties})> recordingEvents = [];
+
   /// The pendant's BLE link, when a scenario connects one.
   ScriptedDeviceConnection? deviceConnection;
 
@@ -356,10 +366,12 @@ class CaptureReplayWorld {
   CaptureReplayWorld({required this.tempDir, required this.clock, required this.uploads, required this.pendantCodec});
 
   Future<BleAudioCodec> Function(String)? audioCodecLoader;
+  MicrophoneInput Function()? microphoneInput;
   CalendarCaptureGapMonitor? calendarGapMonitor;
   Future<void> Function(String, bool)? deviceMuteWriter;
   Future<bool?> Function(String)? deviceMuteReader;
   CaptureWedgeMonitor? captureWedgeMonitor;
+  ConversationLocationCapture? conversationLocationCapture;
 
   bool _disposed = false;
   bool _controllerDisposed = false;
@@ -371,10 +383,12 @@ class CaptureReplayWorld {
     Map<String, Object> initialPrefs = const {},
     bool initiallyConnected = true,
     BleAudioCodec pendantCodec = BleAudioCodec.pcm16,
+    MicrophoneInput Function()? microphoneInput,
     CalendarCaptureGapMonitor? calendarGapMonitor,
     Future<void> Function(String, bool)? deviceMuteWriter,
     Future<bool?> Function(String)? deviceMuteReader,
     CaptureWedgeMonitor? captureWedgeMonitor,
+    ConversationLocationCapture? conversationLocationCapture,
     Future<void> Function(List<Wal>)? phonePersistWals,
   }) async {
     TestWidgetsFlutterBinding.ensureInitialized();
@@ -385,10 +399,12 @@ class CaptureReplayWorld {
       uploads: ScriptedUploads(VirtualClock(start)),
       pendantCodec: pendantCodec,
     );
+    world.microphoneInput = microphoneInput;
     world.calendarGapMonitor = calendarGapMonitor;
     world.deviceMuteWriter = deviceMuteWriter;
     world.deviceMuteReader = deviceMuteReader;
     world.captureWedgeMonitor = captureWedgeMonitor;
+    world.conversationLocationCapture = conversationLocationCapture;
     world.phonePersistWals = phonePersistWals;
     world.connected = initiallyConnected;
     await world._bootGeneration(initialPrefs: initialPrefs, firstBoot: true);
@@ -446,8 +462,17 @@ class CaptureReplayWorld {
 
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
+      (MethodCall call) async =>
+          const {'getApplicationDocumentsDirectory', 'getApplicationSupportDirectory'}.contains(call.method)
+              ? tempDir.path
+              : null,
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('com.omi/live_wal_receipt_durability'),
       (MethodCall call) async {
-        if (call.method == 'getApplicationDocumentsDirectory') return tempDir.path;
+        if (call.method != 'syncDirectory') {
+          throw MissingPluginException('Unsupported live WAL durability method: ${call.method}');
+        }
         return null;
       },
     );
@@ -458,6 +483,8 @@ class CaptureReplayWorld {
       phoneUploadGate: uploads.buildGate(),
       phoneNow: clock.now,
       phonePeriodic: scheduler.periodic,
+      // Preserve the callback Future so settle awaits the protected tail write.
+      phoneOnce: scheduler.once,
       phoneJobStatusFetcher: (jobId) async {
         jobPolls.add((jobId: jobId, at: clock.now()));
         return jobStatuses[jobId] ?? const SyncJobFetch(SyncJobFetchOutcome.notFound);
@@ -476,6 +503,8 @@ class CaptureReplayWorld {
       calendarGapMonitor: calendarGapMonitor,
       captureWedgeMonitor: captureWedgeMonitor,
       walService: wal,
+      microphoneInput: microphoneInput,
+      requestMicrophone: () async => microphoneInput != null,
       connectivity: CaptureConnectivityBoundary(
         initiallyConnected: connected,
         changes: connectivityStream.stream,
@@ -490,6 +519,14 @@ class CaptureReplayWorld {
         },
       ),
       now: clock.now,
+      // One clock: the recording's start and the controller's window closes compare against each other.
+      recordingTelemetry: RecordingLifecycleTelemetry(
+        clock: clock.now,
+        emitter: (name, properties) {
+          recordingEvents.add((name: name, properties: properties));
+          AnalyticsManager().track(name, properties: properties);
+        },
+      ),
       scheduling: scheduler,
       inProgressConversationLoader: () async {},
       deviceConnectionLoader: (deviceId) async => await deviceConnectionOverride?.call(deviceId) ?? deviceConnection,
@@ -514,12 +551,13 @@ class CaptureReplayWorld {
         if (loader != null) return loader(deviceId);
         return (await audioCodecRead?.call(deviceId)) ?? pendantCodec;
       },
-      conversationLocationCapture: ConversationLocationCapture(
-        isLocationServiceEnabled: () async => false,
-        checkPermission: () async => LocationPermission.denied,
-        requestPermission: () async => LocationPermission.denied,
-        now: clock.now,
-      ),
+      conversationLocationCapture: conversationLocationCapture ??
+          ConversationLocationCapture(
+            isLocationServiceEnabled: () async => false,
+            checkPermission: () async => LocationPermission.denied,
+            requestPermission: () async => LocationPermission.denied,
+            now: clock.now,
+          ),
     );
     coordinator = RecordingTransferCoordinator(
       reconcile: () async {
@@ -657,9 +695,12 @@ class _ReplayCaptureController extends CaptureController {
   _ReplayCaptureController({
     required this.world,
     required super.walService,
+    super.microphoneInput,
+    super.requestMicrophone,
     required super.connectivity,
     required super.authBoundary,
     required super.now,
+    super.recordingTelemetry,
     required super.scheduling,
     super.inProgressConversationLoader,
     super.audioCodecLoader,

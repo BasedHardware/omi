@@ -1,0 +1,270 @@
+// Package speakerstailstore implements the dark speaker and journal ports.
+package speakerstailstore
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"time"
+
+	api "github.com/BasedHardware/omi/backend-go/internal/api/speakerstail"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/redisx"
+)
+
+type row = map[string]any
+
+// Store binds tenant transactions to explicitly supplied external services.
+type Store struct {
+	Docs          *docstore.Store
+	Redis         *redisx.Client
+	Clock         clock.Clock
+	Evidence      Evidence
+	Audio         Audio
+	Effects       Effects
+	Archive       Archive
+	Stage, Bucket string
+	CacheFailure  func()
+}
+
+var _ api.Speakers = (*Store)(nil)
+var _ api.Journal = (*Store)(nil)
+
+// Evidence owns entitlement-aware ranking and binding of issued owner excerpts.
+type Evidence interface {
+	Matches(context.Context, apix.Call, string) ([]api.Match, error)
+	Select(context.Context, apix.Call, bool, []api.Conversation, State) ([]api.Prompt, error)
+	OwnerAnswer(context.Context, apix.Call, api.Answer) (api.AnswerResult, error)
+}
+
+// State captures prompt eligibility at the candidate read snapshot.
+type State struct {
+	Answered   map[string]any
+	Ignored    map[string]any
+	SaveOthers bool
+}
+
+// ClipSource binds an audio window to a specific conversation revision.
+type ClipSource struct {
+	Window    api.Window
+	Files     []any
+	Segments  []api.Segment
+	StartedAt time.Time
+	Version   time.Time
+}
+
+// Audio owns storage signing, coverage, binding and speech verification. Played
+// must atomically revalidate the source revision before recording playback.
+type Audio interface {
+	VerifiedPCM(context.Context, apix.Call, ClipSource) ([]byte, error)
+	Played(context.Context, apix.Call, ClipSource, [32]byte) error
+	DeleteProfile(context.Context, apix.Call, string) error
+}
+
+// Effects runs in the assignment transaction before the transcript write.
+// It must stage evidence retractions and durable learning, never do remote I/O.
+type Effects interface {
+	Assignment(*docstore.Tx, string, Decision) (Retraction, error)
+	RetractRecurring(*docstore.Tx, string, map[string]any) error
+}
+
+// Retraction lists obsolete blobs and the durable learning outcome.
+type Retraction struct {
+	Removed []string
+	Queued  bool
+}
+
+// Decision identifies a committed speaker change for learning and retraction.
+type Decision struct {
+	ConversationID string
+	SegmentIDs     []string
+	PersonID       *string
+	IsUser, Train  bool
+	Generation     int64
+}
+
+func object(v any) row {
+	m, ok := v.(row)
+	if !ok || m == nil {
+		return row{}
+	}
+	return m
+}
+
+func array(v any) []any {
+	a, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	return a
+}
+
+func str(v any) string {
+	s, ok := v.(string)
+	if !ok {
+		return ""
+	}
+	return s
+}
+
+func integer(v any) int64 {
+	n, ok := v.(int64)
+	if !ok {
+		return 0
+	}
+	return n
+}
+
+func seconds(v any) float64 {
+	if f, ok := v.(float64); ok {
+		return f
+	}
+	return float64(integer(v))
+}
+
+func stamp(v any) time.Time {
+	if t, ok := v.(time.Time); ok {
+		return t
+	}
+	t, err := time.Parse(time.RFC3339Nano, str(v))
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+func get(tx *docstore.Tx, uid string, path ...string) (docstore.Ref, row, error) {
+	ref, err := docstore.Doc("users", uid, path...)
+	if err != nil {
+		return ref, nil, err
+	}
+	var m row
+	ok, err := tx.Get(ref, &m)
+	if err != nil {
+		return ref, nil, err
+	}
+	if !ok {
+		return ref, row{}, nil
+	}
+	return ref, m, nil
+}
+
+func conversation(tx *docstore.Tx, uid, id string) (docstore.Ref, row, error) {
+	ref, m, err := get(tx, uid, "conversations", id)
+	if err != nil {
+		return ref, nil, err
+	}
+	if len(m) == 0 || m["deleted"] == true {
+		return ref, nil, api.ErrMissing
+	}
+	if m["is_locked"] == true {
+		return ref, nil, api.ErrLocked
+	}
+	m["id"] = id
+	return ref, m, nil
+}
+
+func fence(err error) error {
+	if errors.Is(err, docstore.ErrOwnerDeleting) {
+		return api.ErrBusy
+	}
+	return err
+}
+
+// CacheKey scopes derived prompt hints to one hashed owner.
+func CacheKey(uid string) string {
+	return fmt.Sprintf("speakerstail:prompts:%x", sha256.Sum256([]byte(uid)))
+}
+
+func (s *Store) invalidate(ctx context.Context, c apix.Call, err error) error {
+	if err == nil && c.Err() == nil && s.Redis != nil {
+		if _, e := s.Redis.Del(ctx, CacheKey(c.Tenant())); e != nil {
+			s.cacheFailure()
+		}
+	}
+	return fence(err)
+}
+
+// Matches bounds historical voice evidence by time and result count.
+func (s *Store) Matches(ctx context.Context, c apix.Call, id string) ([]api.Match, error) {
+	uid := c.Tenant()
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
+		_, m, e := get(tx, uid, "people", id)
+		if e != nil {
+			return e
+		}
+		if len(m) == 0 || m["deleted"] == true {
+			return api.ErrMissing
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fence(err)
+	}
+	matches, err := s.Evidence.Matches(ctx, c, id)
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = nil
+	}
+	return matches[:min(len(matches), 5)], err
+}
+
+// Clip checks owner access before fetching verified audio.
+func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, error) {
+	uid := c.Tenant()
+	src := ClipSource{Window: w}
+	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
+		ref, e := docstore.Doc("users", uid, "conversations", w.ConversationID)
+		if e != nil {
+			return e
+		}
+		var m row
+		version, e := tx.GetVersion(ref, &m)
+		if e != nil {
+			return e
+		}
+		if version.IsZero() || m["deleted"] == true {
+			return api.ErrMissing
+		}
+		if m["is_locked"] == true {
+			return api.ErrLocked
+		}
+		if (w.PromptID == nil) != (w.EvidenceID == nil) {
+			return api.ErrStale
+		}
+		src.Files = array(m["audio_files"])
+		src.Version = version
+		src.StartedAt = started(m)
+		src.Segments = segments(m)
+		return nil
+	})
+	if err != nil {
+		return nil, fence(err)
+	}
+	pcm, err := s.Audio.VerifiedPCM(ctx, c, src)
+	if err != nil {
+		return nil, err
+	}
+	if len(pcm) == 0 {
+		return nil, api.ErrNoAudio
+	}
+	if len(pcm) > 12*32000 || len(pcm)%2 != 0 {
+		return nil, api.ErrMismatch
+	}
+	if w.PromptID != nil {
+		if err = s.Audio.Played(ctx, c, src, sha256.Sum256(pcm)); err != nil {
+			return nil, err
+		}
+	}
+	return pcm, nil
+}
+
+func (s *Store) cacheFailure() {
+	if s.CacheFailure != nil {
+		s.CacheFailure()
+	}
+}

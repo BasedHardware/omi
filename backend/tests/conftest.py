@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from importlib.machinery import PathFinder
+from itertools import repeat
 import os
 import subprocess
 import sys
@@ -22,6 +23,9 @@ os.environ.setdefault(
 # Product tests exercise the normal universal write-enabled deployment. Tests
 # for the global incident fence override this explicitly to ``off``.
 os.environ.setdefault('MEMORY_ENABLED', 'on')
+# Legacy vector-path tests run with Pinecone on; Pinecone Exit tests set
+# OMI_PINECONE_ENABLED=false explicitly (the production default).
+os.environ.setdefault('OMI_PINECONE_ENABLED', 'true')
 
 # Some unit tests exercise canonical-memory LLM call paths. Provide a fake key
 # so client construction remains hermetic when those tests invoke it.
@@ -37,9 +41,12 @@ if 'tiktoken' not in sys.modules:
     _Encoding = type('Encoding', (), {'encode': lambda self, text: list(text)})
     _Encoding.encode_ordinary = _Encoding.encode  # Match tiktoken's token-counting API without downloads.
     _tiktoken_stub.encoding_for_model = lambda model: _Encoding()
+    _tiktoken_stub.get_encoding = lambda name: _Encoding()
     sys.modules['tiktoken'] = _tiktoken_stub
 
+from testing.fast_collect import pytest_collect_directory  # noqa: F401
 from testing.hermetic_network import block_local_redis, block_outbound_network
+from testing.import_isolation import same_module_entries
 
 
 @pytest.fixture
@@ -60,6 +67,7 @@ _import_call = local()
 _cpu_time = time.process_time
 _timing_recheck_dir = None
 _timing_result = None
+_file_failed_marker = None
 _rechecked_node = None
 _failed_timing_nodes = set()
 _collected_unit_files = set()
@@ -107,6 +115,32 @@ def _read_duration_allowlist():
     return entries
 
 
+_namespace_modules = {}
+_plain_namespaces = []
+_other_namespaces = []
+
+
+def _account_deletion_predicates():
+    """Every loaded module's current ``account_deletion_blocks_user_work``.
+
+    The namespaces to read are listed again only when ``sys.modules`` changes. The name
+    is read from each of them for every test, so a rebinding is never missed.
+    """
+    global _namespace_modules, _plain_namespaces, _other_namespaces
+    modules = dict(sys.modules)
+    if not same_module_entries(_namespace_modules, modules):
+        namespaces = [getattr(module, '__dict__', None) for module in modules.values()]
+        _plain_namespaces = [namespace for namespace in namespaces if type(namespace) is dict]
+        # For example a class, whose __dict__ is a mappingproxy.
+        _other_namespaces = [
+            namespace for namespace in namespaces if namespace is not None and type(namespace) is not dict
+        ]
+        _namespace_modules = modules
+    name = 'account_deletion_blocks_user_work'
+    found = [predicate for predicate in map(dict.get, _plain_namespaces, repeat(name)) if predicate is not None]
+    return found + [namespace.get(name) for namespace in _other_namespaces]
+
+
 def _stub_unrelated_account_deletion_reads(item):
     """Keep unrelated unit tests hermetic while worker fences default to active users.
 
@@ -121,11 +155,7 @@ def _stub_unrelated_account_deletion_reads(item):
 
     originals = []
     seen = set()
-    for module in tuple(sys.modules.values()):
-        namespace = getattr(module, '__dict__', None)
-        if namespace is None:
-            continue
-        predicate = namespace.get('account_deletion_blocks_user_work')
+    for predicate in _account_deletion_predicates():
         if getattr(predicate, '__module__', None) != 'database.account_deletion_marker':
             continue
         function_globals = getattr(predicate, '__globals__', None)
@@ -189,12 +219,50 @@ class _ImportTimingFinder:
 _import_timing_finder = _ImportTimingFinder()
 
 
+_clock_canary = None
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        '--shift-clock',
+        default=os.environ.get('BACKEND_TEST_CLOCK_SHIFT') or None,
+        help='Clock canary: run with the wall clock at +Nd or an ISO instant (needs time-machine); '
+        'see scripts/clock_canary.py. Also BACKEND_TEST_CLOCK_SHIFT.',
+    )
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config):
+    # Opt-in only: an unset option never imports time-machine, so normal runs are unaffected.
+    global _clock_canary
+    spec = config.getoption('--shift-clock')
+    if spec and _clock_canary is None:
+        from scripts.clock_canary import start_clock_shift
+
+        try:
+            _clock_canary = start_clock_shift(spec)
+        except RuntimeError as exc:
+            raise pytest.UsageError(str(exc)) from exc
+
+
+def pytest_unconfigure(config):
+    global _clock_canary
+    if _clock_canary is not None:
+        _clock_canary.stop()
+        _clock_canary = None
+
+
 def pytest_sessionstart(session):
-    global _network_guard, _timing_recheck_dir, _timing_result, _rechecked_node
+    global _network_guard, _timing_recheck_dir, _timing_result, _file_failed_marker, _rechecked_node
     # These files belong to this pytest session. Child test subprocesses must
     # not register unrelated timings with the enclosing CI shard.
     _timing_recheck_dir = os.environ.pop('BACKEND_UNIT_TIMING_RECHECK_DIR', None)
     _timing_result = os.environ.pop('BACKEND_UNIT_TIMING_RESULT', None)
+    # test.sh lets a file killed at the wall pass on merge_group/main push only
+    # if no test in it had failed first; this marker records that failure.
+    _file_failed_marker = os.environ.pop('BACKEND_UNIT_FILE_FAILED_MARKER', None)
+    # The CI event's timing policy is the shard's, never a runner test's child.
+    os.environ.pop('BACKEND_UNIT_TIMING_ENFORCE', None)
     _rechecked_node = None
     _failed_timing_nodes.clear()
     _network_guard = block_outbound_network()
@@ -228,6 +296,8 @@ def pytest_runtest_logreport(report):
     global _rechecked_node
     if report.failed and _timing_recheck_dir:
         _failed_timing_nodes.add(report.nodeid)
+    if report.failed and _file_failed_marker:
+        Path(_file_failed_marker).touch()
     if report.when == 'call' and report.passed and _timing_result:
         _rechecked_node = report.nodeid
     test_file = _backend_relative(report.fspath)
@@ -288,7 +358,7 @@ def pytest_sessionfinish(session, exitstatus):
     if _import_timing_finder in sys.meta_path:
         sys.meta_path[sys.meta_path.index(_import_timing_finder)] = PathFinder
     original_status = session.exitstatus
-    failures = _enforce_fast_unit_duration_guard(session)
+    failures = _enforce_fast_unit_duration_guard(session, confirming=bool(_timing_recheck_dir or _timing_result))
     # Under xdist the guard runs inside a worker, and a worker's ``session.exitstatus``
     # is discarded by the controller -- the run's status comes from test outcomes alone.
     # Without this handoff the fast-unit duration budget would stop blocking the moment
@@ -333,7 +403,14 @@ def _publish_timing_recheck(session, original_status, failures):
             )
             session.exitstatus = original_status
 
-    if _timing_result and _rechecked_node in _test_item_cpu and session.exitstatus == pytest.ExitCode.OK:
+    if (
+        _timing_result
+        and original_status == pytest.ExitCode.OK
+        and _rechecked_node in _test_item_cpu
+        and (
+            session.exitstatus == pytest.ExitCode.OK or failures == [(_rechecked_node, _test_item_cpu[_rechecked_node])]
+        )
+    ):
         Path(_timing_result).write_text(f'{_test_item_cpu[_rechecked_node]:.6f}\t{_rechecked_node}\n', encoding='utf-8')
 
 
@@ -378,7 +455,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
 _GUARD_CONFIG_ERROR = [('fast unit duration guard configuration error', 0.0)]
 
 
-def _enforce_fast_unit_duration_guard(session):
+def _enforce_fast_unit_duration_guard(session, *, confirming=False):
     """Fail the session on per-test CPU budget overruns; return the offenders.
 
     The return value is what lets the guard survive xdist: a worker's exitstatus is
@@ -454,7 +531,8 @@ def _enforce_fast_unit_duration_guard(session):
             for test_id, seconds in warning_offenders:
                 terminalreporter.line(f'{seconds:7.2f}s > {warn_limit:.2f}s  {test_id}{_import_timing_note(test_id)}')
         if failure_offenders:
-            terminalreporter.section('Backend fast unit duration guard failures (CPU time)')
+            heading = 'overruns pending confirmation' if confirming else 'failures'
+            terminalreporter.section(f'Backend fast unit duration guard {heading} (CPU time)')
             for test_id, seconds in failure_offenders:
                 terminalreporter.line(f'{seconds:7.2f}s > {fail_limit:.2f}s  {test_id}{_import_timing_note(test_id)}')
         terminalreporter.line(
@@ -462,7 +540,8 @@ def _enforce_fast_unit_duration_guard(session):
             + (f', fail limit = {fail_limit:.2f}s.)' if fail_limit is not None else '.)')
         )
         terminalreporter.line(f'Allow intentional exceptions in {_FAST_UNIT_ALLOWLIST.relative_to(BACKEND_DIR)}.')
-        _report_failed_files(terminalreporter, failure_offenders)
+        if not confirming:
+            _report_failed_files(terminalreporter, failure_offenders)
     if failure_offenders:
         session.exitstatus = 1
     return failure_offenders

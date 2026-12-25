@@ -47,6 +47,7 @@ from google.cloud import firestore
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from database import rollout_cohorts as store  # noqa: E402
+from database.firestore_target import resolve_database_id  # noqa: E402
 from utils.observability.reasons import RampReason  # noqa: E402
 from scripts.rollout import live_preflight  # noqa: E402
 from utils.rollout.runtime_percent import RampSnapshot, clamp_nesting, write_ramp  # noqa: E402
@@ -802,7 +803,7 @@ def stop_notice(env: str, cause: str, last_percent: float | None) -> str:
 
 
 EXPECTED_TIER = {'prod': 'prod-operator', 'staging': 'dev-operator'}
-DEFAULT_TARGET = {'prod': ('based-hardware', '(default)'), 'staging': ('based-hardware-dev', 'staging')}
+DEFAULT_TARGET = {'prod': ('based-hardware', None), 'staging': ('based-hardware-dev', 'staging')}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -868,8 +869,13 @@ def main(
     if problem:
         print('ramp_controller refused: ' + problem, file=sys.stderr)
         return 2
-    project, database = DEFAULT_TARGET[args.env]
-    project, database = args.project or project, args.database or database
+    env_project, default_database = DEFAULT_TARGET[args.env]
+    project = args.project or env_project
+    try:
+        database = resolve_database_id(project, args.database, default=default_database)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
+        return 2
     if client_factory is None:
         client_factory = firestore.Client
     client = client_factory(project=project, database=database)

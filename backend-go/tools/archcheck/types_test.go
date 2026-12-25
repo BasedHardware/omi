@@ -105,3 +105,56 @@ func methods(g q.Guarded, sc *q.Scope, cycle recursive) {
 		t.Fatalf("got %d diagnostics, want %d:\n%s", len(problems), want, strings.Join(problems, "\n"))
 	}
 }
+
+func TestHTTPRegistrationBelongsToAPIUnits(t *testing.T) {
+	t.Parallel()
+	root := write(t, map[string]string{
+		"internal/platform/apix/apix.go": apixStub + `
+ type Unit struct{Routes []Route}
+ type Route struct{}
+ type Server struct{}
+ func (*Server) Mount(Unit){}
+ `,
+		"internal/api/catalog/unit.go": `package catalog
+ import x "` + module + `/internal/platform/apix"
+ type Registration = x.Route
+ func Build() x.Unit{return x.Unit{Routes:[]x.Route{{}}}}
+ `,
+		"internal/adapters/catalog/bad.go": `package catalog
+ import shell "` + module + `/internal/platform/apix"
+ func Build() shell.Unit{return shell.Unit{}}
+ `,
+		"internal/adapters/catalog/nested/routes.go": `package nested
+ import c "` + module + `/internal/api/catalog"
+ import x "` + module + `/internal/platform/apix"
+ var routes=[]c.Registration{{}}
+ var inferred=c.Build()
+ func wire(s *x.Server){s.Mount(c.Build())}
+ `,
+		"internal/platform/other/mux.go": `package other
+ import h "net/http"
+ func setup(m *h.ServeMux){m.HandleFunc("/",nil)}
+ `,
+		"cmd/app/main.go": `package main
+ import x "` + module + `/internal/platform/apix"
+ func main(){s:=new(x.Server);s.Mount(x.Unit{})}
+ `,
+		"internal/adapters/catalog/ok.go": `package catalog
+ type Unit struct{}
+ type Route struct{}
+ var local=Unit{}
+ `,
+	})
+	problems, err := checkTypes(t.Context(), root, module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, problems, "bad.go:3:", "apix.Unit")
+	expect(t, problems, "routes.go:4:", "apix.Route")
+	expect(t, problems, "routes.go:5:", "apix.Unit")
+	expect(t, problems, "routes.go:6:", "apix.Mount")
+	expect(t, problems, "mux.go:3:", "http.HandleFunc")
+	if len(problems) != 5 {
+		t.Fatalf("%v", problems)
+	}
+}

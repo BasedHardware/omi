@@ -118,12 +118,15 @@ extension _ConversationProcessingLifecycle on ConversationProvider {
   }
 
   void _syncProcessingReconcileTimer() {
-    if (processingConversations.isEmpty) {
+    _ensurePollLifecycle();
+    if (processingConversations.isEmpty || !_foregroundPollsAllowed) {
       _processingReconcileTimer?.cancel();
       _processingReconcileTimer = null;
+      if (processingConversations.isNotEmpty && !_foregroundPollsAllowed) _resumeProcessingPoll = true;
       return;
     }
     _processingReconcileTimer ??= Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!_foregroundPollsAllowed) return;
       unawaited(_refreshProcessingRows());
     });
   }
@@ -136,8 +139,7 @@ extension _ConversationProcessingLifecycle on ConversationProvider {
 
   Future<void> _refreshProcessingLifecycle() async {
     if (!_isSignedIn() || isLoadingConversations) return;
-    final state = WidgetsBinding.instance.lifecycleState;
-    if (state != null && state != AppLifecycleState.resumed) return;
+    if (!_foregroundPollsAllowed) return;
     try {
       await forceRefreshConversations();
     } catch (error) {

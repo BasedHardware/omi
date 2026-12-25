@@ -15,12 +15,14 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database import conversations_v3 as store
+from database.conversation_epoch import EpochWriter, bump_conversation_epochs
 from database import conversations_v3_backfill_runs as runs
 from database import conversations_v3_leases as leases
 from database import home_visibility_index
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_marker_blocks_access
 from database.conversations import ACTION_ITEMS_EDIT_REVISION, EVENTS_EDIT_REVISION, has_created_calendar_events
+from database.owner_edit_fields import OWNER_EDIT_FIELDS as OWNER_EDIT_FIELDS
 from database.conversations_v3_undo_removals import removal_ref
 from database.home_feed_fields import COMMIT_STAMPED_FIELDS
 from database.recurring_voice_privacy import filter_processing_write
@@ -39,25 +41,6 @@ CLAIM_BYTES = 120
 def stored_bytes(value):
     """The projection's JSON size estimate (database.conversations_v3 size log) for a stored value."""
     return len(json.dumps(value, default=str).encode())
-
-
-# Fields whose presence means the owner acted on a row (or another conversation absorbed it).
-OWNER_EDIT_FIELDS = (
-    'user_title',
-    'user_overview',
-    'user_corrections',
-    'has_transcript_corrections',
-    'transcript_correction_overlay',
-    'manual_speaker_assignments',
-    'starred',
-    'folder_user_set',
-    'photos',
-    'has_photos',
-    'sync_relevance_user_kept',
-    'v3_claims_transferred_to',
-    ACTION_ITEMS_EDIT_REVISION,
-    EVENTS_EDIT_REVISION,
-)
 
 
 def live_row_protection(raw, *, since, until, run_id=None):
@@ -96,6 +79,7 @@ def live_row_protection(raw, *, since, until, run_id=None):
     ours = run_id is not None and raw.get('v3_rederive_live_run') == run_id
     if (
         raw.get('v3_process_pending')
+        or raw.get('v3_unopened')
         or (raw.get('v3_backfill_process_pending') and not ours)
         or raw.get('tile_state') == 'transcribing'
         or raw.get('status') not in ('completed', 'processing', 'failed')
@@ -621,4 +605,5 @@ def undo_live_rederive(uid, held_leases, run_id, entries, *, firestore_client=No
                 repaired += 1
         return {'rows_restored': restored, 'created': created, 'sources_repaired': repaired}
 
-    return undo(client.transaction())
+    with bump_conversation_epochs(uid, ids, writer=EpochWriter.V3_PROJECTION):
+        return undo(client.transaction())

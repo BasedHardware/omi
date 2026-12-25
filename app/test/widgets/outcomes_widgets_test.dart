@@ -73,6 +73,9 @@ class _DeleteFails extends GoalWrites {
 
 class _Device extends ChangeNotifier implements DeviceProvider {
   @override
+  bool get havingNewFirmware => false;
+
+  @override
   int get batteryLevel => 90;
 
   @override

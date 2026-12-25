@@ -95,6 +95,7 @@ stubs = {
         FastAPI=Framework,
         Request=object,
         Query=lambda default=None, **kw: default,
+        Depends=lambda *a, **kw: None,
         HTTPException=Exception,
     ),
     "fastapi.responses": make_module(

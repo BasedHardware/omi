@@ -185,7 +185,7 @@ def test_delete_empty_uses_real_fenced_terminal_and_never_audio_cleanup(source, 
     assert PATH not in source[1].rows
     assert source[1].rows[SESSION]['lifecycle_phase'] == 'discarded'
     raw_delete.assert_not_called()
-    inventory.assert_called_once_with(UID, CID)
+    inventory.assert_not_called()
     assert plan(source)['entries'][0]['disposition'] == 'not_candidate'
 
 
@@ -315,6 +315,30 @@ def test_switch_off_during_proof_prevents_commit(source, monkeypatch):
     monkeypatch.setattr(repair, 'retained_proof', racing)
     assert apply(source, result) == {'disabled': 1}
     assert no_writes(source[1])
+
+
+@pytest.mark.parametrize('late', ['one', 'over_budget'])
+def test_delete_empty_relists_storage_inside_the_delete_guard(source, monkeypatch, late):
+    source[1].rows[PATH]['server_batch_audio_received'] = False
+    monkeypatch.setattr(repair, 'list_audio_chunks', lambda *a, **kw: [])
+    result = plan(source)
+    assert result['entries'][0]['disposition'] == 'delete_empty'
+    calls = []
+
+    def listing(*_a, **_kw):
+        calls.append(1)
+        if len(calls) == 1:
+            return []
+        if late == 'over_budget':
+            raise TimeoutError('listing budget exceeded')
+        return [{'path': 'chunks/late.bin', 'timestamp': 100.0, 'size': 1}]
+
+    monkeypatch.setattr(repair, 'list_audio_chunks', listing)
+    raw_delete = Mock(side_effect=AssertionError('no GCS delete'))
+    monkeypatch.setattr(storage, 'delete_conversation_audio_files', raw_delete)
+    assert apply(source, result) == {'state_changed': 1}
+    assert PATH in source[1].rows
+    raw_delete.assert_not_called()
 
 
 def test_delete_empty_late_token_or_job_cannot_cross_guard(source, monkeypatch):
@@ -495,7 +519,12 @@ def test_capture_refusal_reads_only_privacy_projection(source, monkeypatch, chan
         reads.append((ref.path, fields))
         if ref.path in {PATH, JOB}:
             assert ref.path == PATH
-            assert fields == ['uses_custom_stt', 'private_cloud_sync_enabled', 'data_protection_level']
+            assert fields == [
+                'uses_custom_stt',
+                'private_cloud_sync_enabled',
+                'data_protection_level',
+                repair.RETAINED_AT,
+            ]
         return original(ref, *args, **kwargs)
 
     monkeypatch.setattr(StrictFirestoreDocument, 'get', get)
@@ -611,3 +640,40 @@ def test_cli_dry_run_only_writes_explicit_private_cursor(source, monkeypatch, tm
     assert list(tmp_path.iterdir()) == ([tmp_path / 'next.json'] if next_file else [])
     assert all(secret not in json.dumps(report) for secret in (UID, CID))
     assert no_writes(source[1])
+
+
+@pytest.mark.parametrize('received', [False, True])
+def test_retained_capture_refused_before_storage_and_after_proof(source, monkeypatch, received):
+    row = source[1].rows[PATH]
+    row['server_batch_audio_received'] = received
+    if not received:
+        repair.list_audio_chunks.return_value = []
+    approved = plan(source)
+    original = repair.retained_proof
+
+    def racing(*args):
+        proof = original(*args)
+        row[repair.RETAINED_AT] = NOW
+        return proof
+
+    monkeypatch.setattr(repair, 'retained_proof', racing)
+    assert apply(source, approved) == {'not_candidate': 1}
+    repair.list_audio_chunks.reset_mock()
+    assert repair.summary(plan(source))['dispositions'] == {'not_candidate': 1}
+    repair.list_audio_chunks.assert_not_called()
+    assert no_writes(source[1])
+
+
+def test_orphan_repair_leaves_a_bound_row_and_takes_it_on_a_later_plan(source, monkeypatch):
+    monkeypatch.setattr(recording_sessions, 'invalidate_people_stats_cache', lambda *a: None)
+    monkeypatch.setattr(typesense_index, 'delete_conversation_index_doc', lambda *a: None)
+    monkeypatch.setattr(lifecycle.conversations_db, 'delete_conversation_photos', lambda *a: None)
+    row = source[1].rows[PATH]
+    row.update(server_batch_audio_received=False, sync_batch_session_id='bss_upload')
+    repair.list_audio_chunks.return_value = []
+    assert apply(source, plan(source)) == {'state_changed': 1}
+    assert source[1].rows[PATH] is row
+
+    row['sync_batch_session_id'] = None  # Go found no words.
+    assert apply(source, plan(source)) == {'empty_deleted': 1}
+    assert PATH not in source[1].rows

@@ -1,5 +1,6 @@
 """Transactional retirement of superseded v3 Firestore transcript parts."""
 
+from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -79,6 +80,17 @@ def _queued(data: dict[str, Any]) -> dict[str, datetime]:
     return queued
 
 
+@dataclass(frozen=True)
+class RetirementMarker:
+    ref: Any
+    payload: dict[str, Any]
+    new_parts: int
+
+    def stage(self, tx):
+        tx.set(self.ref, self.payload)
+        stage_queue_rows(tx, 'transcript_part_retirement', 'in', self.new_parts)
+
+
 def plan_marker(transaction, card, retiring: frozenset[str]):
     """Read one marker before the transaction's first write and refresh every retiring ID."""
     marker = card.collection(transcript_multipart.COLLECTION).document(MARKER_ID)
@@ -89,23 +101,27 @@ def plan_marker(transaction, card, retiring: frozenset[str]):
     retained = {key: stamp for key, stamp in prior.items() if key not in retiring}
     oldest = min(retained.values()) if retained else firestore.SERVER_TIMESTAMP
     # Every re-retirement gets a new server commit timestamp even if the ID is in the marker.
-    return marker, {
-        'parts': {**retained, **dict.fromkeys(retiring, firestore.SERVER_TIMESTAMP)},
-        DUE_FIELD: oldest,
-    }
+    return RetirementMarker(
+        marker,
+        {
+            'parts': {**retained, **dict.fromkeys(retiring, firestore.SERVER_TIMESTAMP)},
+            DUE_FIELD: oldest,
+        },
+        len(retiring - prior.keys()),
+    )
 
 
 @dataclass(frozen=True)
 class Replacement:
     part_writes: dict[str, str | bytes]
-    marker_update: tuple[Any, dict[str, Any]] | None
+    marker_update: RetirementMarker | None
 
     def stage(self, tx, card) -> None:
         parts = card.collection(transcript_multipart.COLLECTION)
         for key, blob in self.part_writes.items():
             tx.set(parts.document(key), {'blob': blob})
         if self.marker_update is not None:
-            tx.set(*self.marker_update)
+            self.marker_update.stage(tx)
 
 
 def plan_replacement(
@@ -188,7 +204,7 @@ def _sweep_marker(client, ref) -> int:
     parent = client.collection('users').document(path[1]).collection('conversations').document(path[3])
     deletion_ref = account_deletion_document(path[1], firestore_client=client)
 
-    @firestore.transactional
+    @track_queue_transaction(firestore.transactional)
     def sweep(tx):
         snapshots = {
             snap.reference.path: snap
@@ -206,16 +222,24 @@ def _sweep_marker(client, ref) -> int:
                 marker_exists=deletion.exists, raw_status=(deletion.to_dict() or {}).get('wipe_status')
             )
         ):
+            if marker.exists:
+                stage_queue_rows(tx, 'transcript_part_retirement', 'noop')
             return 0
         try:
             queued = _queued(marker.to_dict() or {})
             live = live_ids(row.get('transcript_segments'), cid=parent.id)
         except transcript_multipart.InvalidMultipartTranscript:
+            if marker.exists:
+                stage_queue_rows(tx, 'transcript_part_retirement', 'noop')
             return 0
         if row.get(TRACKED_FIELD) != live_fingerprint(live):
+            if marker.exists:
+                stage_queue_rows(tx, 'transcript_part_retirement', 'noop')
             return 0
         read_time = marker.read_time
         if read_time is None:
+            if marker.exists:
+                stage_queue_rows(tx, 'transcript_part_retirement', 'noop')
             return 0
         due = sorted((stamp, key) for key, stamp in queued.items() if stamp <= read_time - GRACE)
         # When every queued part would be deleted, reserve a delete for
@@ -224,6 +248,8 @@ def _sweep_marker(client, ref) -> int:
             due.pop()
         processed = {key for _, key in due[:MAX_PARTS_PER_MARKER]}
         if not processed:
+            if marker.exists:
+                stage_queue_rows(tx, 'transcript_part_retirement', 'noop')
             return 0
         removed = processed - live
         for key in sorted(removed):
@@ -233,6 +259,7 @@ def _sweep_marker(client, ref) -> int:
             tx.set(ref, {'parts': remaining, DUE_FIELD: min(remaining.values())})
         else:
             tx.delete(ref)
+        stage_queue_rows(tx, 'transcript_part_retirement', 'done', len(processed))
         return len(removed)
 
     return sweep(client.transaction(max_attempts=1))

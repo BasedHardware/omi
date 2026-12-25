@@ -10,7 +10,7 @@ from utils.other import endpoints as auth
 router = APIRouter()
 
 
-def _limit(uid):
+def limit_capture_query(uid):
     from database.redis_db import check_rate_limit
 
     try:
@@ -32,7 +32,7 @@ async def get_capture_coverage(
     recording_session_id: str | None = Query(None, min_length=1, max_length=256),
     uid: str = Depends(auth.get_current_user_uid),
 ) -> AdmitResult:
-    await run_blocking(db_executor, _limit, uid)
+    await run_blocking(db_executor, limit_capture_query, uid)
     if len(start) != len(end):
         raise HTTPException(422, 'Capture range endpoints must be paired')
     try:

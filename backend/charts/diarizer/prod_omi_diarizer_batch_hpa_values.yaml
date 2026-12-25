@@ -1,0 +1,8 @@
+# Switch the live release to the qualified max-ready-pod metric before routing
+# Services away from an existing warm fallback. This overlay changes only HPA.
+autoscaling:
+  enabled: true
+  minReplicas: 1
+  maxReplicas: 5
+  queueDepthAverageValue: null
+  queueDepthExternalValue: 1.5

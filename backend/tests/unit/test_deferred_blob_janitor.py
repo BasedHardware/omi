@@ -124,7 +124,7 @@ class TestSleepPatternRemoved:
             assert 'time.sleep(480)' not in _read_source(rel), f'{rel} still parks threads as deletion timers'
 
     def test_sync_does_not_schedule_deletion_at_url_creation(self):
-        pipeline_src = _read_source('utils/sync/pipeline.py')
+        pipeline_src = _read_source('utils/sync/legacy_segment_core.py')
         assert 'schedule_syncing_temporal_file_deletion' not in pipeline_src
 
     def test_chat_cleanup_is_owned_by_the_consumer_worker(self):
@@ -149,4 +149,4 @@ class TestSleepPatternRemoved:
     def test_precache_sem_restored(self):
         # 4 → 2 was load-shedding while the pool was full of sleepers (#7526)
         source = _read_source('utils/other/storage.py')
-        assert '_PRECACHE_FILE_SEM = threading.BoundedSemaphore(backend_sync_workers.worker_budget(4))' in source
+        assert '_PRECACHE_FILE_SEM = threading.BoundedSemaphore(4)' in source

@@ -7,6 +7,7 @@ import 'package:omi/backend/schema/message.dart';
 /// Common interface for notification services across all platforms
 abstract class NotificationInterface {
   Future<void> initialize();
+  Future<void> setActionListener(ActionHandler listener);
 
   Future<void> showNotification({
     required int id,
@@ -18,7 +19,7 @@ abstract class NotificationInterface {
     NotificationLayout layout = NotificationLayout.Default,
   });
 
-  Future<bool> requestNotificationPermissions();
+  Future<bool> requestNotificationPermissions({bool onboarding = false});
   Future<void> register();
   Future<String> getTimeZone();
   Future<void> saveFcmToken(String? token);

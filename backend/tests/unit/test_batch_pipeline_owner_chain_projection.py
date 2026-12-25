@@ -9,6 +9,7 @@ discovery cursors, follow-up scheduler and ``Serving.reconcile`` run on it.
 
 import asyncio
 import itertools
+import logging
 import threading
 from contextlib import contextmanager
 from dataclasses import asdict
@@ -25,6 +26,7 @@ import utils.stt.pre_recorded  # noqa: F401
 import utils.sync.capture  # noqa: F401
 
 from database.firestore_transaction_retry import FirestoreContentionExhausted
+from database.legal_holds import DestructiveOperationInProgress
 from google.api_core import exceptions as api_exceptions
 
 from config.policy import ProjectionPolicy
@@ -320,6 +322,21 @@ def chain(log, owner, content, count, *, prefix=None):
 # --- chain walk ---------------------------------------------------------------
 
 
+def test_busy_walk_keeps_its_result_and_debug_diagnostics(monkeypatch, caplog):
+    @contextmanager
+    def busy(*_):
+        yield False
+
+    monkeypatch.setattr(projection, 'owner_drain_enabled', lambda: True)
+    monkeypatch.setattr(projection, 'projection_claim', busy)
+    with caplog.at_level(logging.DEBUG, logger=projection.logger.name):
+        walk = projector_for(ResultLog()).walk_owner(BURST, budget_seconds=1)
+    assert walk.stop == 'claim_busy'
+    events = [r for r in caplog.records if 'action=owner_chain' in r.getMessage()]
+    assert len(events) == 2
+    assert all(r.levelno == logging.DEBUG for r in events)
+
+
 def test_walk_assigns_owner_rows_in_chain_order_and_skips_other_owners():
     log = ResultLog()
     first = chain(log, BURST, 'a', 3)
@@ -527,6 +544,7 @@ def test_retired_record_target_quarantines_even_on_fresh_rows(monkeypatch):
         (api_exceptions.ServiceUnavailable('503'), True),
         (api_exceptions.Aborted('409'), True),
         (api_exceptions.TooManyRequests('429'), True),
+        (DestructiveOperationInProgress('account gate held'), True),
         (ValueError('payload contract'), False),
         (TypeError('bug'), False),
         (KeyError('bug'), False),

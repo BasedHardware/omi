@@ -91,7 +91,8 @@ void main() {
     final delta = inventory.takeDelta();
     expect(delta.changed, hasLength(1));
     expect(delta.changed.values.single['retry_count'], 1);
-    expect(rows.fold<int>(0, (sum, w) => sum + w.serializations), 1);
+    expect(rows.where((w) => w.serializations != 0), [rows[42000]]);
+    expect(rows[42000].serializations, 2, reason: 'before and after the edit');
     expect(rows.fold<int>(0, (sum, w) => sum + w.fingerprints), 0);
     expect(inventory.takeDelta().isEmpty, isTrue);
 
@@ -153,6 +154,27 @@ void main() {
     a.isSyncing = true;
     a.deviceDownloadFraction = 0.5;
     expect(inventory.takeDelta().isEmpty, isTrue, reason: 'runtime progress does not cause disk writes');
+  });
+
+  test('a row in an uncommitted delta is never evicted, so a failed save cannot delete its index entry', () {
+    final inventory = WalIndexInventory();
+    final a = _CountedWal(1), b = _CountedWal(2);
+    final rows = inventory.track([a, b]);
+    inventory.settle(inventory.takeDelta()); // both rows are now durable
+    expect(rows.evictWhere((_) => false), 0);
+
+    a.retryCount = 4; // an old row changes
+    final inFlight = inventory.takeDelta();
+    expect(inventory.isClean(a), isFalse, reason: 'its new image is not durable yet');
+    expect(rows.evictWhere((_) => true), 1, reason: 'retention evicts only the untouched row');
+    expect(rows, [a]);
+
+    inventory.retry(inFlight); // the worker died before the commit
+    final next = inventory.takeDelta();
+    expect(next.removed, isEmpty, reason: 'the retry must never delete the row it failed to update');
+    expect(next.changed.values.single['retry_count'], 4);
+    inventory.settle(next);
+    expect(rows.evictWhere((_) => true), 1, reason: 'once committed, the row may leave RAM again');
   });
 
   test('old 70k index loads off-isolate; delta worker keeps version 1 and all custody buckets', () async {
@@ -244,7 +266,8 @@ void main() {
     await sync.persistRetryMetadata(rows.last);
     expect(identical(await sync.getAllWals(), before), isTrue,
         reason: 'status updates reuse the published membership snapshot');
-    expect(rows.fold<int>(0, (sum, w) => sum + w.serializations), 1);
+    expect(rows.where((w) => w.serializations != 0), [rows.last]);
+    expect(rows.last.serializations, 2, reason: 'before and after the edit');
     expect(rows.fold<int>(0, (sum, w) => sum + w.fingerprints), 0);
     expect((await WalFileManager.loadWals()).singleWhere((w) => w.timerStart == rows.last.timerStart).retryCount, 3);
     await sync.stop();
@@ -428,14 +451,19 @@ void main() {
     };
     final load = WalFileManager.loadWals();
     await quarantineEntered.future;
-    final write = worker.apply({1: (_CountedWal(2)..retryCount = 5).toJson(), 2: _CountedWal(3).toJson()}, []);
+    final write = expectLater(
+        worker.apply({1: (_CountedWal(2)..retryCount = 5).toJson(), 2: _CountedWal(3).toJson()}, []),
+        throwsA(isA<FileSystemException>()));
     await pumpEventQueue();
     expect(workerEntered, isFalse, reason: 'no worker tmp/rename while load holds the repair lock');
     releaseQuarantine.complete();
     expect((await load).map((w) => w.timerStart), [1]);
     await write;
     expect(workerEntered, isTrue);
-    expect((await WalFileManager.loadWals()).map((w) => (w.timerStart, w.retryCount)), [(1, 0), (2, 5), (3, 0)]);
+    expect((await WalFileManager.loadWals()).map((w) => w.timerStart), [1],
+        reason: 'a stale edit cannot resurrect the quarantined recording');
+    await worker.apply({2: _CountedWal(3).toJson()}, [], original: {2: null});
+    expect((await WalFileManager.loadWals()).map((w) => w.timerStart), [1, 3]);
     expect(await File('${file.path}.tmp').exists(), isFalse);
     final backup = jsonDecode(await File('${dir.path}/wals_backup.json').readAsString());
     expect((backup['wals'] as List).map((w) => w['timer_start']), [1]);

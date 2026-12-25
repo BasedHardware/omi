@@ -510,7 +510,7 @@ class _CountQuery:
             docs = [doc for doc in docs if field in doc]
         return matched_unordered, docs[: self._limit_count]
 
-    def stream(self):
+    def stream(self, **kwargs):
         return iter(_CountDoc(doc, self._projection) for doc in self._matched()[1])
 
     def count(self):
@@ -523,7 +523,7 @@ class _CountQuery:
                 'count': len(docs),
             }
         )
-        return SimpleNamespace(get=lambda: [[SimpleNamespace(value=len(docs))]])
+        return SimpleNamespace(get=lambda **kwargs: [[SimpleNamespace(value=len(docs))]])
 
 
 class _CountFirestore:
@@ -660,13 +660,23 @@ def _visible_list_ids(monkeypatch, docs, *, include_discarded):
 
 
 @pytest.mark.parametrize(
+    'aggregate,indexed',
+    [(None, True), ('on', True), ('invalid', True), ('off', False), (' FALSE ', False), ('0', False), ('no', False)],
+)
+@pytest.mark.parametrize(
     'visible,donors,deleted,duplicates',
     # Use one-tenth scale for the fast unit suite. Snapshot counts are exact.
     [(400, 600, 4, 50), (800, 2000, 96, 400)],
 )
-def test_donor_heavy_count_excludes_redirects_before_streaming(monkeypatch, visible, donors, deleted, duplicates):
+def test_donor_heavy_count_excludes_redirects_before_streaming(
+    monkeypatch, visible, donors, deleted, duplicates, aggregate, indexed
+):
     from utils.sync import bridge_pending
 
+    if aggregate is None:
+        monkeypatch.delenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', raising=False)
+    else:
+        monkeypatch.setenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', aggregate)
     now = 1_800_000_000
     monkeypatch.setattr(bridge_pending, 'current_time', lambda: now)
     hold = {'sync_bridge_pending': {'expires_at': now + 100}}
@@ -686,27 +696,36 @@ def test_donor_heavy_count_excludes_redirects_before_streaming(monkeypatch, visi
     streamed = Counter()
     original_stream = _CountQuery.stream
 
-    def track_stream(query):
+    def track_stream(query, **kwargs):
         layer = query._filters[0].field_path
-        for snapshot in original_stream(query):
+        for snapshot in original_stream(query, **kwargs):
             streamed[layer] += 1
             yield snapshot
 
     monkeypatch.setattr(_CountQuery, 'stream', track_stream)
-    count, _ = _real_count(monkeypatch, docs=docs, statuses=_INCIDENT_STATUSES)
+    count, record = _real_count(monkeypatch, docs=docs, statuses=_INCIDENT_STATUSES)
 
     assert count == len(listed) == visible - 1
-    assert streamed == {
-        'deleted': deleted + 1,
-        'dream_duplicate_of': duplicates,
-        'sync_bridge_pending.expires_at': 4,  # One probe and three projected rows.
-    }
+    if indexed:
+        assert len(record) == 16
+        assert streamed == {'sync_bridge_pending.expires_at': 3}
+    else:
+        assert len(record) == 1  # Base only.
+        assert streamed == {
+            'deleted': deleted + 1,
+            'dream_duplicate_of': duplicates,
+            'sync_bridge_pending.expires_at': 4,  # One probe and three projected rows.
+        }
 
 
+@pytest.mark.parametrize('aggregate', ['off', 'on'])
 @pytest.mark.parametrize('include_discarded,expected', [(False, 3), (True, 10)])
-def test_count_matches_list_for_legacy_discarded_and_overlapping_hidden_rows(monkeypatch, include_discarded, expected):
+def test_count_matches_list_for_legacy_discarded_and_overlapping_hidden_rows(
+    monkeypatch, aggregate, include_discarded, expected
+):
     from utils.sync import bridge_pending
 
+    monkeypatch.setenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', aggregate)
     now = 1_800_000_000
     monkeypatch.setattr(bridge_pending, 'current_time', lambda: now)
     hold = {'sync_bridge_pending': {'expires_at': now + 100}}
@@ -939,12 +958,12 @@ def test_pending_bridge_preserves_user_curated_rows_and_layer_counts_use_aggrega
     original_stream = _CountQuery.stream
     streamed_projections = []
 
-    def stream(self):
+    def stream(self, **kwargs):
         assert not any(
             f.field_path in {'recording', 'home_hidden'} for f in self._filters
         ), 'layer count streamed documents'
         streamed_projections.append((self._filters[0].field_path, self._limit_count, self._projection))
-        return original_stream(self)
+        return original_stream(self, **kwargs)
 
     monkeypatch.setattr(_CountQuery, 'stream', stream)
     assert count_hidden(query, include_discarded=False, hide_home=True) == 5
@@ -959,6 +978,8 @@ def test_pending_bridge_preserves_user_curated_rows_and_layer_counts_use_aggrega
         'created_at',
         'recording',
         'home_hidden',
+        'home_hidden_reason',
+        'pre_pairing_quarantined',
     )
     expected_pending_projection = expected_projection + (
         'sync_bridge_pending',
@@ -1023,12 +1044,12 @@ def test_filtered_hidden_layers_use_bounded_metadata_scan_without_predicate_inde
     calls = []
     original = _CountQuery.stream
 
-    def stream(self):
+    def stream(self, **kwargs):
         if any(f.field_path in {'recording', 'home_hidden'} for f in self._filters):
             assert self._limit_count == 10001
             assert all(f.field_path in {'recording', 'home_hidden', 'discarded'} for f in self._filters)
             calls.append(self._limit_count)
-        return original(self)
+        return original(self, **kwargs)
 
     monkeypatch.setattr(_CountQuery, 'stream', stream)
     docs = [{'id': 'r', 'recording': True, 'discarded': False, 'source': 'omi', 'created_at': _T0}]
@@ -1055,3 +1076,156 @@ def test_filtered_hidden_layer_over_budget_fails_explicitly():
     with pytest.raises(HTTPException) as error:
         count_hidden(_CountQuery(docs, []), include_discarded=False, sources=['omi'])
     assert error.value.status_code == 503
+
+
+@pytest.mark.parametrize('hide_home', [True, False])
+def test_pre_pairing_quarantined_rows_excluded_from_visibility_counts(hide_home):
+    from database.conversation_visibility_counts import count_hidden
+
+    docs = [
+        {'id': 'visible', 'discarded': False, 'status': 'completed', 'source': 'omi', 'created_at': _T1},
+        {
+            'id': 'quarantined',
+            'discarded': False,
+            'status': 'completed',
+            'source': 'omi',
+            'created_at': _T1,
+            'home_hidden': True,
+            'home_hidden_reason': 'pre_account_untrusted_capture',
+            'pre_pairing_quarantined': True,
+        },
+        {
+            'id': 'quarantined-deleted',
+            'discarded': False,
+            'deleted': True,
+            'status': 'completed',
+            'source': 'omi',
+            'created_at': _T1,
+            'home_hidden': True,
+            'home_hidden_reason': 'pre_account_untrusted_capture',
+            'pre_pairing_quarantined': True,
+        },
+    ]
+    assert count_hidden(_CountQuery(docs, []), include_discarded=False, hide_home=hide_home) == 2
+    assert count_hidden(_CountQuery(docs, []), include_discarded=True, hide_home=hide_home) == 2
+
+
+def test_filtered_scan_charges_all_layers_including_overlaps_and_probe(monkeypatch):
+    from database import conversation_visibility_counts as visibility
+    from fastapi import HTTPException
+
+    row = dict(
+        id='overlap',
+        status='completed',
+        discarded=False,
+        recording=True,
+        deleted=True,
+        pre_pairing_quarantined=True,
+        dream_duplicate_of='winner',
+        sync_bridge_pending={'expires_at': 1e12},
+    )
+    # One recording, probe, deletion, quarantine, duplicate, and pending follow-up.
+    monkeypatch.setattr(visibility, '_FILTERED_ROWS', 6)
+    assert visibility.count_hidden(_CountQuery([row], []), include_discarded=False, sources=['omi']) == 0
+    monkeypatch.setattr(visibility, '_FILTERED_ROWS', 5)
+    with pytest.raises(HTTPException) as error:
+        visibility.count_hidden(_CountQuery([row], []), include_discarded=False, sources=['omi'])
+    assert (error.value.status_code, error.value.detail) == (503, 'Filtered conversation count exceeds scan budget')
+
+
+@pytest.mark.parametrize('rpc_timeout', [True, False])
+def test_filtered_scan_uses_one_deadline_for_all_streams(monkeypatch, rpc_timeout):
+    from database import conversation_visibility_counts as visibility
+    from fastapi import HTTPException
+    from google.api_core.exceptions import DeadlineExceeded
+
+    elapsed = 0
+    timeouts = []
+
+    def stream(self, *, timeout, retry):
+        nonlocal elapsed
+        timeouts.append(timeout)
+        elapsed += min(10, timeout)
+        if timeout <= 10 and rpc_timeout:
+            raise DeadlineExceeded('late stream')
+        return iter(())
+
+    monkeypatch.setattr(visibility, 'monotonic', lambda: elapsed)
+    monkeypatch.setattr(_CountQuery, 'stream', stream)
+    with pytest.raises(HTTPException) as error:
+        visibility.count_hidden(_CountQuery([], []), include_discarded=False, sources=['omi'])
+    assert timeouts == [24, 14, 4]
+    assert elapsed == 24
+    assert error.value.status_code == 503
+
+
+def test_home_count_aggregates_every_static_overlap_in_constant_queries(monkeypatch):
+    monkeypatch.setenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', 'true')
+    common = {'created_at': _T1, 'status': 'completed', 'discarded': False}
+    layers = [
+        {'deleted': True},
+        {'recording': True},
+        {'pre_pairing_quarantined': True},
+        {'dream_duplicate_of': 'other'},
+    ]
+    docs = [{**common, 'id': 'visible'}]
+    for i in range(15000):
+        row = {**common, 'id': str(i)}
+        for bit, layer in enumerate(layers):
+            if (1 + i % 15) & (1 << bit):
+                row.update(layer)
+        docs.append(row)
+    docs.extend(
+        [
+            {**common, 'id': 'legacy', 'status': 'processing'},
+            {**common, 'id': 'donor', 'deleted': True, 'discarded': True},
+            {**common, 'id': 'other', 'status': 'in_progress', 'deleted': True},
+        ]
+    )
+    original = _CountQuery.stream
+
+    def stream(self, **kwargs):
+        assert self._filters[0].field_path == 'sync_bridge_pending.expires_at'
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(_CountQuery, 'stream', stream)
+    result, record = _real_count(monkeypatch, docs=docs, statuses=_INCIDENT_STATUSES)
+    assert result == 2
+    assert len(record) == 16  # Base and the 15 non-empty subsets of four layers.
+    assert all(('discarded', '==', False) in call['filters'] for call in record)
+
+
+def test_home_aggregate_deadline_is_shared_across_intersections(monkeypatch):
+    from database import conversation_visibility_counts as visibility
+    from fastapi import HTTPException
+
+    monkeypatch.setenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', '1')
+    elapsed = 0
+
+    def count(self):
+        def get(*, timeout, retry):
+            nonlocal elapsed
+            assert timeout == 24 - elapsed
+            elapsed += 2
+            return [[SimpleNamespace(value=0)]]
+
+        return SimpleNamespace(get=get)
+
+    monkeypatch.setattr(visibility, 'monotonic', lambda: elapsed)
+    monkeypatch.setattr(_CountQuery, 'count', count)
+    with pytest.raises(HTTPException) as error:
+        visibility.count_hidden(_CountQuery([], []), include_discarded=False, statuses=_INCIDENT_STATUSES)
+    assert error.value.status_code == 503
+
+
+@pytest.mark.parametrize('size,expected_calls', [(10, 16), (11, 1), (20, 1)])
+def test_home_count_uses_bounded_scans_above_ten_statuses(monkeypatch, size, expected_calls):
+    monkeypatch.delenv('CONVERSATION_COUNT_AGGREGATE_ENABLED', raising=False)
+    statuses = ['completed'] + [f'status-{i}' for i in range(size - 1)]
+    docs = [
+        {'id': 'hidden', 'discarded': False, 'deleted': True, 'status': 'completed'},
+        {'id': 'visible', 'discarded': False, 'status': 'completed'},
+    ]
+    count, record = _real_count(monkeypatch, docs=docs, statuses=statuses)
+    assert count == 1
+    assert len(record) == expected_calls

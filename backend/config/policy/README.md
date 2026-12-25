@@ -134,7 +134,7 @@ new conversations after their current recorded session ends, rather than
 changing the current arm. All `STT_ROUTING_*` and window allocation raw reads are
 rejected outside `config/policy/` by the existing local/CI AST guard.
 
-Listen also records paid-spillover admission and its three provider caps, failover recovery, connect shedding/probes/account cooldown,
+Listen also records failover recovery, connect shedding/probes/account cooldown,
 no-text diagnostics/rescue, language hint/learning cohort and demand-routing
 admission/dwell controls. Parakeet-window uses `cohort_bucket(..., bits=64)` with
 its original `parakeet-window:` salt and first eight sha256 bytes. E1's batch

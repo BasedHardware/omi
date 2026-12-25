@@ -1,0 +1,44 @@
+{
+  "display": "ActionsTable",
+  "tableSettings": {
+    "columns": [
+      {
+        "column": "Window"
+      },
+      {
+        "column": "Definition"
+      },
+      {
+        "column": "Eligible"
+      },
+      {
+        "column": "Timed"
+      },
+      {
+        "column": "Coverage",
+        "settings": {
+          "formatting": {
+            "style": "number",
+            "suffix": "%",
+            "decimalPlaces": 1
+          }
+        }
+      },
+      {
+        "column": "Mean"
+      },
+      {
+        "column": "Median"
+      },
+      {
+        "column": "P90"
+      },
+      {
+        "column": "P95"
+      },
+      {
+        "column": "P99"
+      }
+    ]
+  }
+}

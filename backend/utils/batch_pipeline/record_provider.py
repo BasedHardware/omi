@@ -7,6 +7,7 @@ recorded language, never the current env or a learned primary-language hint.
 from dataclasses import replace
 import logging
 
+from config.policy import kill_switch
 from config.server_batch import UNSUPPORTED
 from config.stt_provider_policy import normalized_stt_language, soniox_accepts_language_hint
 from config.record_drain import record_intake_priority
@@ -23,6 +24,9 @@ def native_finish_route(uid, row):
         return None
     language = normalized_stt_language(row.get('language'))
     if language not in {'', 'multi'} and not soniox_accepts_language_hint(language):
+        return None
+    # Parakeet-capable and auto languages keep the idle GPU lane, as automatic captures do.
+    if language not in UNSUPPORTED and kill_switch('BATCH_NATIVE_FINISH_PARAKEET_FIRST_ENABLED', log=False):
         return None
     from utils.conversations.v3 import fast_finish, fast_finish_soniox
 
@@ -43,19 +47,19 @@ def native_finish_route(uid, row):
 def admit_record_units(
     store, items, binding, now, *, policy, provider_outbox_factory=None, finish_route=None, **kwargs
 ):
+    language = normalized_stt_language(binding.language)
+    route = finish_route if finish_route is not None and binding.native_record and not binding.partial_record else None
+    gpu = route is None and language not in UNSUPPORTED
     if getattr(binding, 'native_record', False):
         # Both full captures and partial pages pass the canonical barrier.
         # Admission rechecks that exact finish snapshot transactionally.
         # Demote old units before queueing; never promote a caller's priority.
-        priority = record_intake_priority((kwargs.get('record_barrier') or {}).get('finished_at'), now)
+        priority = record_intake_priority((kwargs.get('record_barrier') or {}).get('finished_at'), now, gpu=gpu)
         items = [replace(item, priority=max(item.priority, priority)) for item in items]
-    language = normalized_stt_language(binding.language)
-    # The native preview writer cannot satisfy whole-record completion. Canonical
-    # vendor jobs keep the ordinary privacy, funding, merge and all-sibling proof.
-    route = finish_route if finish_route is not None and binding.native_record and not binding.partial_record else None
+    if gpu:
+        return admit(store, items, binding, now, policy=policy, **kwargs)
+    # Canonical vendor jobs keep the ordinary privacy, funding, merge and all-sibling proof.
     if route is None:
-        if language not in UNSUPPORTED:
-            return admit(store, items, binding, now, policy=policy, **kwargs)
         route = resolve_route(language, byok=policy.provider_reason == 'byok')
     if policy.provider_reason == 'byok' and route.provider_reason != 'byok':
         route = replace(route, provider_reason='byok')
