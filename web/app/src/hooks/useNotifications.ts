@@ -283,11 +283,11 @@ export function useNotifications(): UseNotificationsReturn {
 
       if (token) {
         setFcmToken(token);
-        storeFCMToken(token);
         setPermission('granted');
 
-        // Register token with backend
+        // Store the token only once it is registered: a stored one is not sent again
         await registerFCMToken(token);
+        storeFCMToken(token);
 
         // Subscribe to foreground messages
         const unsubscribe = await onForegroundMessage(handleForegroundMessage);
