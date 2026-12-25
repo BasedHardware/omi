@@ -93,20 +93,16 @@ export function PopularApps() {
     );
   }
 
-  if (popularApps.length === 0) {
-    return (
-      <div className="py-10 text-center text-muted-foreground">
-        No popular apps found.
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-4">
       <div className="mb-4 flex items-center gap-2">
         <Star className="h-5 w-5 fill-yellow-500 text-yellow-500" />
         <h2 className="text-lg font-semibold tracking-tight">Popular Apps</h2>
       </div>
+
+      {popularApps.length === 0 && (
+        <p className="text-muted-foreground">No popular apps found.</p>
+      )}
 
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8rem),1fr))] gap-3">
         {popularApps.map((app) => (

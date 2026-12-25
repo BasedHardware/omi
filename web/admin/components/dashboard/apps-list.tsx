@@ -53,9 +53,14 @@ import { Input } from "@/components/ui/input";
 import { OmiApp, OmiAppCapability } from "@/lib/services/omi-api/types";
 import { useAuth } from "@/components/auth-provider";
 import { useAuthFetch } from "@/hooks/useAuthToken";
+import { useToast } from "@/hooks/use-toast";
 import { mutate } from "swr";
 import { useRouter } from 'next/navigation';
 import EditAppDrawer from '@/components/dashboard/edit-app-drawer';
+
+// The app lists are cached under [url, token] keys.
+const refreshList = (url: string) =>
+  mutate((key) => Array.isArray(key) && key[0] === url);
 
 export type SortField = 'installs' | 'rating' | 'created' | null;
 export type SortDirection = 'asc' | 'desc';
@@ -91,6 +96,7 @@ export function AppsList({
   const [loadingActions, setLoadingActions] = useState<Record<string, boolean>>({});
   const { user } = useAuth();
   const { fetchWithAuth } = useAuthFetch();
+  const { toast } = useToast();
   const [editOpen, setEditOpen] = useState(false);
   const [editApp, setEditApp] = useState<OmiApp | null>(null);
   
@@ -159,11 +165,16 @@ export function AppsList({
         onActionComplete(appId, action);
       }
 
-      mutate(`/api/omi/apps/unapproved`);
-      mutate(`/api/omi/apps`);
+      refreshList(`/api/omi/apps/unapproved`);
+      refreshList(`/api/omi/apps`);
       
     } catch (error: any) {
       console.error(`Error ${action}ing app ${appId}:`, error);
+      toast({
+        title: "Error",
+        description: error?.message || `Failed to ${action} app.`,
+        variant: "destructive",
+      });
     } finally {
       setLoadingActions(prev => ({ ...prev, [appId]: false }));
     }
@@ -172,14 +183,6 @@ export function AppsList({
   const handleEdit = (app: OmiApp) => {
     setEditApp(app);
     setEditOpen(true);
-  };
-
-  const handleViewDetailsLocal = (appId: string, appName?: string) => {
-    if (onViewDetails) {
-      onViewDetails(appId, appName);
-    } else {
-      console.warn('onViewDetails not provided to AppsList');
-    }
   };
 
   const toggleSelectRow = (id: string) => {
@@ -393,7 +396,7 @@ export function AppsList({
                         variant="outline" 
                         size="icon" 
                         className="h-8 w-8"
-                        onClick={() => handleViewDetailsLocal(app.id, app.name)}
+                        onClick={() => onViewDetails?.(app.id, app.name)}
                         disabled={loadingActions[app.id]}
                         title="View Details"
                       >
@@ -429,7 +432,9 @@ export function AppsList({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem onClick={() => handleViewDetailsLocal(app.id, app.name)}>View Details</DropdownMenuItem>
+                        {onViewDetails && (
+                          <DropdownMenuItem onClick={() => onViewDetails(app.id, app.name)}>View Details</DropdownMenuItem>
+                        )}
                         <DropdownMenuItem onClick={() => handleEdit(app)}>Edit</DropdownMenuItem>
                         <DropdownMenuItem 
                           onClick={() => handleReviewAction(app.id, 'reject')}
@@ -438,7 +443,6 @@ export function AppsList({
                         >
                           Reject
                         </DropdownMenuItem>
-                        <DropdownMenuItem className="text-destructive">Delete</DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
@@ -453,7 +457,7 @@ export function AppsList({
         onClose={() => setEditOpen(false)}
         app={editApp}
         onSaved={() => {
-          mutate(`/api/omi/apps`);
+          refreshList(`/api/omi/apps`);
         }}
       />
     </div>
