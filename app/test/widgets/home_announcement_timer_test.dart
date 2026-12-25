@@ -10,10 +10,8 @@ import 'package:omi/app_globals.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
 import 'package:omi/pages/conversations/home/home_prompt_slot.dart';
@@ -456,9 +454,7 @@ List<SingleChildWidget> _homeProviders() {
     ChangeNotifierProvider(create: (_) => LocaleProvider()),
     // Home embeds the conversation list; its speaker-tag card fetches through this seam, so no I/O.
     ChangeNotifierProvider(
-      create: (_) => SpeakerTagPromptsProvider(
-        fetchPrompts: () async => const ApiSuccess(GeneratedSpeakerTagPromptsResponse()),
-      ),
+      create: (_) => SpeakerTagPromptsProvider(),
     ),
   ];
 }

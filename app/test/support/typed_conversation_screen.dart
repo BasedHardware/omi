@@ -3,7 +3,6 @@ import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/folder.dart';
-import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/local_recording.dart';
@@ -127,10 +126,7 @@ Future<Widget> buildTypedConversationScreen(
   final home = HomeProvider();
   final device = _InertDeviceProvider();
   final phone = _InertPhoneCallProvider();
-  // No speaker tag prompts: the fetch seam returns an empty set, so the card stays hidden and does no I/O.
-  final speakerTagPrompts = SpeakerTagPromptsProvider(
-    fetchPrompts: () async => const ApiSuccess(GeneratedSpeakerTagPromptsResponse()),
-  );
+  final speakerTagPrompts = SpeakerTagPromptsProvider();
   final capture = captureProvider ??
       CaptureProvider(
         authBoundary: CaptureAuthBoundary(isSignedIn: () => false, refreshIdToken: () async => null),

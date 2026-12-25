@@ -370,7 +370,7 @@ class PerfWorld {
           ChangeNotifierProvider(create: (_) => LocalRecordingsProvider()),
           ChangeNotifierProvider(create: (_) => PhoneCallProvider.forTesting()),
           ChangeNotifierProvider<DeviceProvider>.value(value: device),
-          ChangeNotifierProvider(create: (_) => SpeakerTagPromptsProvider(now: () => seedDate)),
+          ChangeNotifierProvider(create: (_) => SpeakerTagPromptsProvider()),
           ChangeNotifierProvider(create: (_) => CaptureProvider(now: () => seedDate)),
           ChangeNotifierProxyProvider2<AppProvider, ConversationProvider, ConversationDetailProvider>(
             create: (_) => ConversationDetailProvider()..selectedDate = conversationLocalDayKey(seedDate),

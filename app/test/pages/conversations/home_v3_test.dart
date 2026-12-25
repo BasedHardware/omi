@@ -33,7 +33,6 @@ import 'package:omi/backend/schema/conversation_v3.dart';
 import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/backend/schema/folder.dart';
 import 'package:omi/backend/schema/gen/flags_wire.g.dart' show GeneratedClientFlag;
-import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/review.dart' show ReviewChangesPage;
 import 'package:omi/pages/activity/activity_log_page.dart';
@@ -658,9 +657,7 @@ Widget _app(_Home home,
           ChangeNotifierProvider<DeviceProvider>.value(value: home.device),
           ChangeNotifierProvider<PhoneCallProvider>.value(value: home.phone),
           ChangeNotifierProvider<SpeakerTagPromptsProvider>.value(
-            value: SpeakerTagPromptsProvider(
-              fetchPrompts: () async => const ApiSuccess(GeneratedSpeakerTagPromptsResponse()),
-            ),
+            value: SpeakerTagPromptsProvider(),
           ),
           ChangeNotifierProvider<SyncProvider>.value(value: home.sync),
           ChangeNotifierProvider<ConnectivityProvider>.value(value: _StubConnectivityProvider()),
