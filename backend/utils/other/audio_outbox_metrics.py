@@ -2,8 +2,11 @@
 
 import time
 from dataclasses import dataclass
+from enum import StrEnum
 
 from prometheus_client import Counter, Gauge
+
+from utils.observability.reasons import ReasonFamily, reason_label
 
 UNRECEIPTED_SESSIONS = Counter(
     'omi_live_audio_unreceipted_sessions_total',
@@ -45,9 +48,36 @@ class LiveAudioWindow:
             pass  # Telemetry cannot interrupt shutdown or producer fencing.
 
 
+class RegionalPackRecoveryReason(StrEnum):
+    """Why a stored regional pack stayed unpublished."""
+
+    UNKNOWN = 'unknown'
+    MISSING_MANIFEST = 'missing_manifest'
+    INVALID = 'invalid'
+    REFUSED = 'refused'
+    TIMEOUT = 'timeout'
+    UNAVAILABLE = 'unavailable'
+
+
 CUSTODY_COMMITS = Counter('omi_audio_custody_commits_total', 'Immutable media and manifest receipts committed')
+CUSTODY_MANIFESTS = Counter(
+    'omi_audio_custody_manifests_total', 'Committed custody manifests by stored encoding', ['encoding']
+)
+CUSTODY_MANIFEST_BYTES = Counter(
+    'omi_audio_custody_manifest_bytes_total',
+    'Committed custody manifest bytes: plain JSON and the stored object',
+    ['encoding', 'form'],
+)
 CUSTODY_FAILURES = Counter(
     'omi_audio_custody_failures_total', 'Audio custody failures; producer remains unacknowledged', ['stage', 'reason']
+)
+RECOVERED_PACKS = Counter(
+    'omi_audio_custody_recovered_packs_total', 'Stored regional packs published after their writer stopped'
+)
+UNRECOVERED_PACKS = Counter(
+    'omi_audio_custody_unrecovered_packs_total',
+    'Stored regional packs a recovery attempt could not publish; the audio is kept',
+    ['reason'],
 )
 WOULD_DROP = Counter('omi_audio_custody_would_drop_total', 'Prevented pre-durability audio drops', ['stage'])
 BACKPRESSURE = Counter('omi_audio_custody_backpressure_total', 'Producer waits for custody capacity', ['stage'])
@@ -72,6 +102,19 @@ def bounded_custody_failure_reason(reason: str) -> str:
     return reason if reason in CUSTODY_FAILURE_REASONS else 'other'
 
 
+def record_manifest(encoding: str | None, plain: int, stored: int | None) -> None:
+    label = 'gzip' if encoding == 'gzip' else 'plain'
+    CUSTODY_MANIFESTS.labels(encoding=label).inc()
+    CUSTODY_MANIFEST_BYTES.labels(encoding=label, form='plain').inc(plain)
+    CUSTODY_MANIFEST_BYTES.labels(encoding=label, form='stored').inc(stored or 0)
+
+
+def record_unrecovered_pack(reason: str) -> None:
+    UNRECOVERED_PACKS.labels(
+        reason=reason_label(ReasonFamily.REGIONAL_PACK_RECOVERY, reason, RegionalPackRecoveryReason)
+    ).inc()
+
+
 def record_would_drop(stage: str) -> None:
     WOULD_DROP.labels(stage=stage).inc()
     LAST_RISK.set(time.time())
@@ -85,6 +128,14 @@ def record_failure(stage: str, reason: str = 'other') -> None:
 # A first refusal must have a scraped zero baseline; dynamically creating a
 # child at 1 would hide the first event from increase(...[5m]). Labels are a
 # bounded contract, never account/session identifiers.
+for _encoding in ('gzip', 'plain'):
+    CUSTODY_MANIFESTS.labels(encoding=_encoding).inc(0)
+    for _form in ('plain', 'stored'):
+        CUSTODY_MANIFEST_BYTES.labels(encoding=_encoding, form=_form).inc(0)
+for _reason in RegionalPackRecoveryReason:
+    UNRECOVERED_PACKS.labels(
+        reason=reason_label(ReasonFamily.REGIONAL_PACK_RECOVERY, _reason, RegionalPackRecoveryReason)
+    ).inc(0)
 for _stage in ('commit', 'raw_commit', 'projection', 'window_tail'):
     CUSTODY_FAILURES.labels(stage=_stage, reason='other').inc(0)
     CUSTODY_FAILURES.labels(stage=_stage, reason='conflict').inc(0)

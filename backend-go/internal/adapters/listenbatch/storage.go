@@ -72,7 +72,8 @@ func (a *archive) reserve(ctx context.Context, w pack) (route, error) {
 		}
 		created := row{"bucket": r.bucket, "path": media, "conversation_id": b.Conversation}
 		if r.bucket != a.svc.Bucket {
-			created["pending_for"] = b.Conversation // A manual merge must wait for regional publication.
+			// A manual merge waits on this until the pack is published; Python publishes it if this process stops.
+			created["pending_for"] = b.Conversation
 		}
 		return tx.Create(ref, created)
 	})

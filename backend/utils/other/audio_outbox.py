@@ -11,14 +11,17 @@ import json
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from config.audio_custody import gzip_manifest
 from config.record_wal_storage import new_raw_live_route, raw_live_regional_bucket
 from database import raw_live_route_writes
-from utils.other.raw_live_source import receipt_bucket
+from utils.other.raw_live_bucket import receipt_bucket
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.other import storage
 from utils.other.raw_audio import CapturePack, decode_capture
-from utils.other.audio_outbox_metrics import CUSTODY_COMMITS, LiveAudioWindow, record_failure
+from utils.other.audio_outbox_metrics import CUSTODY_COMMITS, LiveAudioWindow, record_failure, record_manifest
 from utils.other.audio_frame_table import FRAME_SCHEMA, MAX_MANIFEST_BYTES, validate_frames
+from utils.other.audio_manifest_codec import GZIP, MANIFEST_ENCODING, decode_manifest
+from utils.observability.fallback import record_fallback
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,19 @@ def commit_capture(
         if prior:
             manifest_path = prior['manifest_path']
         else:
+            encoding = {}
+            if gzip_manifest(uid):
+                if len(payload) <= MAX_MANIFEST_BYTES:
+                    encoding = {MANIFEST_ENCODING: GZIP}
+                else:
+                    # Readers refuse to inflate past the bound; keep the plain form.
+                    record_fallback(
+                        component='audio_custody',
+                        from_mode='gzip_manifest',
+                        to_mode='plain_manifest',
+                        reason='document_size_limit',
+                        outcome='degraded',
+                    )
             manifest_path = storage.archive_capture_bytes(
                 uid,
                 payload,
@@ -155,6 +171,7 @@ def commit_capture(
                     'format': 'audio-custody-manifest-v1',
                     'custody_schema': 'audio_custody_v1',
                     'conversation_id': metadata.get('conversation_id'),
+                    **encoding,
                 },
                 data_protection_level=protection,
                 **destination,
@@ -190,6 +207,8 @@ def commit_capture(
         if observation is not None:
             observation.stored = True
         CUSTODY_COMMITS.inc()
+        # A retry can reuse an object written in the other form: count what is stored.
+        record_manifest((manifest_blob.metadata or {}).get(MANIFEST_ENCODING), len(payload), manifest_blob.size)
         if metadata.get('conversation_id'):
             storage.invalidate_pack_index(private, uid, str(metadata['conversation_id']))
         return receipt
@@ -213,6 +232,7 @@ def read_pcm(uid: str, receipt: AudioReceipt) -> bytes:
     )
     if (manifest_blob.metadata or {}).get('encrypted') == 'true':
         manifest_raw = storage.encryption.decrypt_audio_file(manifest_raw, uid)
+    manifest_raw = decode_manifest(manifest_raw, manifest_blob.metadata, MAX_MANIFEST_BYTES)
     if hashlib.sha256(manifest_raw).hexdigest() != receipt.manifest_sha256:
         raise ValueError('audio manifest checksum mismatch')
     manifest = json.loads(manifest_raw)

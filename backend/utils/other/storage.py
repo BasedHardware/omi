@@ -42,6 +42,7 @@ from utils.other.audio_raw_read_metrics import log_failure
 from utils.other.pcm_frames import align_pcm16_frames
 from utils.other.audio_framed_projection import upload_projection
 from utils.other.audio_frame_table import has_frame_receipt
+from utils.other.audio_manifest_codec import encode_manifest
 from utils.other.gcs_audio_discovery import list_chunk_inventory
 from utils.other.audio_frame_playback import group_frame_jobs, read_frame_fragments
 from utils.other.raw_audio_read import (
@@ -1005,7 +1006,7 @@ def chunk_source_bucket(name: Optional[str]) -> Any:
     return _get_storage_client().bucket(name or private_cloud_sync_bucket)
 
 
-def _chunk_bucket_names(primary: str) -> List[str]:
+def chunk_bucket_names(primary: str) -> List[str]:
     """``primary`` first, then every other bucket a chunk path can live in."""
     others = (private_cloud_sync_bucket, audio_archive.derived_chunk_bucket())
     return [primary, *dict.fromkeys(name for name in others if name and name != primary)]
@@ -1147,7 +1148,7 @@ def upload_audio_chunks_batch(
                     # bucket (a replay across a regional ramp step): readers
                     # resolve one object per path, so check every bucket.
                     committed = False
-                    for candidate in _chunk_bucket_names(bucket_name):
+                    for candidate in chunk_bucket_names(bucket_name):
                         probe = blob if candidate == bucket_name else _get_storage_client().bucket(candidate).blob(path)
                         try:
                             exists = probe.exists()
@@ -2744,17 +2745,16 @@ def archive_capture_bytes(
     manifest_identity: Optional[str] = None,
     bucket: Any = None,
 ) -> str:
-    """Shared canonical writer: plaintext identity, owner fencing, unchanged payload."""
-    if bucket is None:
-        bucket = get_private_cloud_sync_bucket()
+    """Shared canonical writer: plaintext identity, owner fencing, payload in the form its metadata names."""
+    bucket = bucket or get_private_cloud_sync_bucket()
     protection = data_protection_level or users_db.get_data_protection_level(uid)
     digest = hashlib.sha256(raw).hexdigest()
     encrypted = protection == 'enhanced'
-    payload = encryption.encrypt_audio_chunk(raw, uid) if encrypted else raw
-    suffix = '.enc' if encrypted else ''
+    stored = encode_manifest(raw, metadata)
+    payload = encryption.encrypt_audio_chunk(stored, uid) if encrypted else stored
     if manifest_identity is not None and (prefix != 'audio-outbox' or len(manifest_identity) != 64):
         raise ValueError('invalid deterministic manifest identity')
-    path = f'{prefix}/{uid}/{name}/{manifest_identity or digest}.bin{suffix}'
+    path = f'{prefix}/{uid}/{name}/{manifest_identity or digest}.bin{".enc" if encrypted else ""}'
     blob = bucket.blob(path)
     blob.metadata = provenance(raw, {**metadata, 'encrypted': str(encrypted).lower()})
     custody_conversation = (

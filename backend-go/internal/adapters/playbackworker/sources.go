@@ -29,6 +29,8 @@ type Chunks struct {
 	Regional      string
 	AAC           bool
 	DisableGapped bool
+	ListRegional  bool
+	Lookups       *Lookups
 	Buckets       func(string) []string
 	RawEnabled    func(string) bool
 	Codec         *crypt.Codec

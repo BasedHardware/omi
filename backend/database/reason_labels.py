@@ -69,6 +69,7 @@ class ReasonFamily(StrEnum):
     PREVIEW_CUSTODY = 'preview_custody'
     MONTHLY_USAGE_SHADOW = 'monthly_usage_shadow'
     SYNC_PLAYBACK_AUDIO_FILES = 'sync_playback_audio_files'
+    REGIONAL_PACK_RECOVERY = 'regional_pack_recovery'
     SUMMARY_AUTO_RETRY = 'summary_auto_retry'
     BATCH_REALTIME_WEBHOOK = 'batch_realtime_webhook'
     BATCH_CLEANUP = 'batch_cleanup'

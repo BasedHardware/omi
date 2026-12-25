@@ -49,17 +49,29 @@ func (s Chunks) routes(ctx context.Context, uid, rid string) ([]receipt, error) 
 	return out, err
 }
 
-func (s Chunks) regionalPack(ctx context.Context, uid, rid string, r receipt) ([]chunk, error) {
+func (s Chunks) regionalPack(ctx context.Context, uid, rid string, r receipt, media, manifests *listing) ([]chunk, error) {
 	gen, err := strconv.ParseInt(r.Generation, 10, 64)
 	if err != nil || gen <= 0 || r.Bucket == "" || r.Bucket != s.Regional || !strings.HasPrefix(r.Path, "raw-live/"+uid+"/"+rid+"/") || r.Version == "" || r.Samples < 0 {
 		return nil, errRetry
 	}
-	o, err := s.object(ctx, r.Bucket, r.Path, gen)
-	if err != nil {
-		return nil, err
+	o := media.match(ctx, r.Path, r.Generation, r.SHA)
+	if o == nil {
+		if o, err = s.object(ctx, r.Bucket, r.Path, gen); err != nil {
+			return nil, err
+		}
 	}
 	if r.SHA == "" || r.SHA != o.Metadata["sha256"] || strconv.Itoa(r.Rate) != o.Metadata["sample_rate"] {
 		return nil, ErrChanged
+	}
+	if !s.skipPack(o) {
+		if listed := manifests.match(ctx, r.Manifest, r.Version, r.Digest); listed != nil {
+			entries, e := s.pack(ctx, uid, rid, o, r, listed)
+			if e == nil {
+				return entries, nil
+			}
+			// The object may have changed since the listing. Its live metadata decides.
+			manifests.count("stale")
+		}
 	}
 	return s.pack(ctx, uid, rid, o, r, nil)
 }
@@ -109,15 +121,8 @@ func (s Chunks) rawInventory(ctx context.Context, bucket, uid, rid string) ([]ch
 		if len(routes)+len(rows) > 10000 {
 			return nil, errRetry
 		}
-		for _, r := range routes {
-			entries, e := s.regionalPack(ctx, uid, rid, r)
-			if e != nil {
-				return nil, e
-			}
-			packs = append(packs, entries...)
-			if len(packs) > 10000 {
-				return nil, errRetry
-			}
+		if packs, err = s.regionalPacks(ctx, uid, rid, routes, packs); err != nil {
+			return nil, err
 		}
 	}
 	slices.SortStableFunc(packs, byCreated)

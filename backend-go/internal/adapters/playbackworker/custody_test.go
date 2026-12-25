@@ -148,11 +148,11 @@ func TestRegionalReceipt(t *testing.T) {
 	raw, m, r := packFixture(t, "regional", true)
 	s := archive(t, raw, m)
 	s.Regional = "regional"
-	parts, err := s.regionalPack(t.Context(), "u", "r", r)
+	parts, err := s.regionalPack(t.Context(), "u", "r", r, nil, nil)
 	if err != nil || len(parts) != 2 || parts[0].identity("private")["bucket"] != "regional" {
 		t.Fatal(parts, err)
 	}
-	if _, err = s.regionalPack(t.Context(), "other", "r", r); err == nil {
+	if _, err = s.regionalPack(t.Context(), "other", "r", r, nil, nil); err == nil {
 		t.Fatal("accepted foreign path")
 	}
 	for _, change := range []func(*receipt){
@@ -160,7 +160,7 @@ func TestRegionalReceipt(t *testing.T) {
 	} {
 		bad := r
 		change(&bad)
-		if _, err = s.regionalPack(t.Context(), "u", "r", bad); err == nil {
+		if _, err = s.regionalPack(t.Context(), "u", "r", bad, nil, nil); err == nil {
 			t.Fatal("accepted stale receipt")
 		}
 	}
@@ -226,7 +226,7 @@ func TestRegionalMultiChannelPackSkipped(t *testing.T) {
 	raw.object.Metadata["source_layout"] = "multi-channel"
 	s := archive(t, raw)
 	s.Regional = "regional"
-	if parts, err := s.regionalPack(t.Context(), "u", "r", r); err != nil || len(parts) != 0 {
+	if parts, err := s.regionalPack(t.Context(), "u", "r", r, nil, nil); err != nil || len(parts) != 0 {
 		t.Fatal(parts, err)
 	}
 }
@@ -248,7 +248,7 @@ func TestRegionalReceiptAfterPause(t *testing.T) {
 	m.object.Metadata["sha256"] = r.Digest
 	s := archive(t, raw, m)
 	s.Regional = "regional"
-	parts, err := s.regionalPack(t.Context(), "u", "r", r)
+	parts, err := s.regionalPack(t.Context(), "u", "r", r, nil, nil)
 	if err != nil || len(parts) != 1 || parts[0].count != 320 {
 		t.Fatalf("regional window after pause: %d parts, %v", len(parts), err)
 	}

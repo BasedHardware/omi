@@ -62,6 +62,11 @@ def test_regional_custody_retry_and_inventory_without_bucket_listing(remote, mon
     monkeypatch.setattr(raw_live_route_writes, 'reserve', reserve)
     monkeypatch.setattr(raw_live_route_writes, 'publish', publish)
     monkeypatch.setattr(raw_live_routes, 'committed_receipts', inventory)
+    monkeypatch.setattr(
+        raw_live_routes,
+        'committed_and_pending_routes',
+        lambda *a, **kw: [row for row in rows.values() if 'receipt' in row],
+    )
 
     def lookup(owner, path, *, timeout):
         assert owner == uid

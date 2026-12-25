@@ -1163,6 +1163,10 @@
     "policy": "conversations",
     "reason": "Product and derived readers must apply is_visible_conversation or the validated by-id boundary; home_hidden is not a general visibility filter."
   },
+  "backend/utils/other/single_pcm_copy.py:get_conversation_raw_snapshot": {
+    "policy": "both",
+    "reason": "Audio custody: refuses to store a live window's only PCM copy for a missing or deleted recording; reads the deleted field only."
+  },
   "backend/database/summary_ready_push.py:collection": {
     "policy": "conversations",
     "reason": "The summary-ready push reads an owner's oldest rows and one row by id, keeps only rows is_visible_conversation(hide_home=True) shows, and builds its body from the stored title and the counts of sections and action items. No model or derived work."

@@ -17,14 +17,14 @@ import (
 )
 
 type config struct {
-	shell                                           apix.Config
-	docs                                            docstore.Config
-	redis                                           redisx.Config
-	tasks                                           cloudtasks.Config
-	primary, derived, regional, stage, secret       string
-	percent                                         float64
-	attempts                                        int
-	raw, demand, cache, cutover, aac, disableGapped bool
+	shell                                                         apix.Config
+	docs                                                          docstore.Config
+	redis                                                         redisx.Config
+	tasks                                                         cloudtasks.Config
+	primary, derived, regional, stage, secret                     string
+	percent                                                       float64
+	attempts                                                      int
+	raw, demand, cache, cutover, aac, disableGapped, listRegional bool
 }
 
 func readConfig(get func(string) string) (config, error) {
@@ -62,6 +62,7 @@ func readConfig(get func(string) string) (config, error) {
 		return config{}, err
 	}
 	cfg := config{
+		listRegional:  !falseWord(get("RAW_LIVE_REGIONAL_LIST_JOIN_ENABLED")),
 		disableGapped: strings.EqualFold(get("RAW_LIVE_GAPPED_PACKS_ENABLED"), "false"),
 		shell:         apix.Config{Addr: ":" + cmp.Or(get("PORT"), "8080"), OpsAddr: ":" + cmp.Or(get("OPS_PORT"), "9090"), MaxSeries: 4096, Timeouts: apix.DefaultTimeouts(), LogSalt: salt, ShutdownTimeout: 25 * time.Second},
 		docs:          docstore.Config{Project: get("GOOGLE_CLOUD_PROJECT"), Database: get("FIRESTORE_DATABASE")},
@@ -82,4 +83,13 @@ func readConfig(get func(string) string) (config, error) {
 		}
 	}
 	return cfg, nil
+}
+
+// falseWord matches the words that turn a default-on switch off in Python's config/refactor_modes.py.
+func falseWord(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "0", "false", "off", "no":
+		return true
+	}
+	return false
 }

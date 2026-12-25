@@ -73,7 +73,7 @@ the recording bound to the pack's conversation. A bare transcript range releases
 
 `AUDIO_CUSTODY_PCM_COMPRESSION_ENABLED` defaults to `true`; only literal `true` enables lossless FLAC for new mono PCM16 custody writes, and
 other values retain PCM. Both keep the same decoded samples and frame positions; media hashes pin stored plaintext, while `pcm_sha256` pins
-original samples. FLAC readers stay available with the writer off. `AUDIO_CUSTODY_FRAMED_PERCENT` defaults to `0`, independently of archive
+original samples. `AUDIO_CUSTODY_MANIFEST_GZIP_PERCENT` (default `0`) gzips new manifests; digests cover plain JSON. FLAC readers stay available with the writer off. `AUDIO_CUSTODY_FRAMED_PERCENT` defaults to `0`, independently of archive
 percent. Admitted v2 16 kHz pusher windows retain frame starts, sample counts and gap markers across send pauses, within the 60 s / 16 MiB
 and 4096-frame bounds. Raw/PCM discovery exposes frame spans with decoded sample offsets; receipt-based WAL release remains per part, with
 both immutable generations and plaintext digests. Readers continue walking old framed objects at percent 0.
@@ -158,7 +158,8 @@ storage consent never authorizes training.
 The pusher always writes the decoded PCM16 chunk too, even when committed raw covers it. READ prefers complete, checksum-verified raw spans;
 missing spans, checksum failures or identity mismatches keep the PCM path. Retain READ for raw-only history. Archive tail flushing runs
 after STT drain, outside its deadline. Regional cache routing never relocates canonical capture. Account and conversation deletion purge
-live and noncurrent generations across configured buckets.
+live and noncurrent generations across configured buckets. Replacing that PCM:
+[replay runbook](../runbooks/raw-audio-replay.md).
 
 The [archive runbook](../runbooks/sync-ingest-archive.md) owns flag phases, bucket provisioning, C023 estimates, playback/byte/deletion
 canaries and the per-phase ≤5%/≥12h ramp.

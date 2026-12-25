@@ -1,4 +1,5 @@
 import argparse
+import gzip
 import hashlib
 import io
 import json
@@ -365,6 +366,31 @@ def test_encrypted_raw_live_and_audio_outbox_are_decrypted(seams):
     by_path = {e["archive_path"]: e for e in json.loads(archive.read("audio/audio_manifest.json"))["entries"]}
     assert by_path["audio/audio-outbox/conv7/receipt.bin"]["category"] == "audio-outbox"
     assert by_path["audio/raw-live/conv7/1/0/sess/0/digest2.bin"]["conversation_id"] == "conv7"
+
+
+@pytest.mark.parametrize("encrypted", [False, True])
+@pytest.mark.parametrize("damaged", [False, True])
+def test_gzip_custody_manifest_is_exported_as_plain_json(seams, monkeypatch, encrypted, damaged):
+    seams.objects.clear()
+    body = b"damaged" if damaged else gzip.compress(b'{"frames":[]}')
+    name = f"audio-outbox/{UID}/conv7/receipt.bin" + (".enc" if encrypted else "")
+    seams.objects[name] = body
+    monkeypatch.setattr(dsar_export, "_decrypt_audio", lambda data, uid: data)
+    listed = FakeClient.list_blobs
+
+    def list_blobs(self, bucket, prefix):
+        blobs = listed(self, bucket, prefix)
+        for blob in blobs:
+            blob.metadata = {"manifest_encoding": "gzip"}
+        return blobs
+
+    monkeypatch.setattr(FakeClient, "list_blobs", list_blobs)
+    archive = _zip(seams, "a-gzip-manifest")
+    member = "audio/audio-outbox/conv7/receipt.bin"
+    if damaged:
+        assert archive.read(member + ".gz") == body
+    else:
+        assert archive.read(member) == b'{"frames":[]}'
 
 
 def test_raw_live_is_exported_even_when_chunks_exist_for_its_conversation(seams):

@@ -33,6 +33,7 @@ from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE, Packet, index_
 from utils.executors import db_executor, run_blocking, storage_executor, sync_executor
 from utils.wal_source_positions import live_fields
 from utils.other.audio_frame_table import FRAME_SCHEMA, MAX_MANIFEST_BYTES, media_name, validate_frames
+from utils.other.audio_manifest_codec import decode_manifest
 from utils.other.audio_opus import opus_packet_samples
 from utils.other.raw_audio import WAL_FORMAT, filename_provenance, wal_packets
 from utils.other.raw_live_source import receipt_bucket
@@ -245,6 +246,7 @@ def _manifest(bucket, uid, cid, media, listed, budget, *, positions=False, stric
     budget.record_received(len(raw))
     if before['encrypted'] == 'true':
         raw = encryption.decrypt_audio_file(raw, uid)
+    raw = decode_manifest(raw, before, MAX_MANIFEST_BYTES)
     if hashlib.sha256(raw).hexdigest() != before.get('sha256'):
         raise ValueError('manifest digest changed')
     manifest = json.loads(raw)

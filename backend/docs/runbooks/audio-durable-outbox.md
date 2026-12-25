@@ -176,6 +176,34 @@ entire conversation. Raw and projection discovery read the committed frame
 table, never treating a media-only orphan as custody. Percent 0 restores the
 per-pause writer while readers retain support for existing framed objects.
 
+`AUDIO_CUSTODY_MANIFEST_GZIP_PERCENT` defaults to 0. Keep it at 0 until merge-guard
+enforcement is live on SCA-10644 and every manifest reader serves this change. For admitted owners the
+manifest JSON is gzipped before encryption, and object metadata carries
+`manifest_encoding=gzip`. `Content-Encoding` is never set, so storage cannot
+transcode the object. The metadata digest and the receipt's `manifest_sha256`
+still cover the plain JSON. Readers accept both forms and refuse more than 4 MiB
+stored or 4 MiB decompressed. A retry that crosses a switch change reuses the
+object already stored.
+
+Raise the percentage only after every reader serves this code: listen, pusher,
+backend, backend-sync and its workers, record seal and batch workers, the support
+export tool, and Go `audiomerged` if it is serving. An older reader fails the
+digest check on a gzip manifest, so do not roll a reader back past this change
+once the percentage has been above 0. Set 0 to store plain manifests again; no
+stored object needs rewriting. Go pushd and listend keep writing the plain form.
+See the [change note](../listen_pusher_pipeline/changes/2026-12-23-gzip-custody-manifests.md).
+
+Proof after release, on listen and pusher:
+
+```promql
+sum by (encoding) (increase(omi_audio_custody_manifests_total[1h]))
+sum(increase(omi_audio_custody_manifest_bytes_total{encoding="gzip",form="stored"}[1h]))
+  / sum(increase(omi_audio_custody_manifest_bytes_total{encoding="gzip",form="plain"}[1h]))
+sum(increase(omi_fallback_total{component="audio_custody",from_mode="gzip_manifest"}[1h]))
+```
+
+The fallback counts a manifest over the 4 MiB bound, which is stored plain.
+
 For consented capture, listen retains original packs through capacity pressure,
 upload errors and cancellation. Four commits can run at once; the fifth waits
 before removing its active pack. LISTEN commits at the pack's own 60-second,
@@ -519,3 +547,88 @@ pusher through a lead-approved train. This restores known lossy legacy caps;
 retain all existing outbox objects and source WALs, record the incident ruling
 and restore custody as soon as storage is healthy. Re-enable by removing that
 override or setting it to `true`.
+
+## One stored PCM copy
+
+Background: [change note](../listen_pusher_pipeline/changes/2026-12-23-single-pcm-copy.md).
+
+An admitted Listen session connects with `original_confirmations=1`. After an
+original and its manifest commit, Listen sends the wall spans of its decoded
+frames in the payload of an ordinary heartbeat (opcode 100):
+`{"conversation_id": "...", "original_spans": [[start, end], ...]}`, at most 256
+spans. Pushers without the feature ignore the parameter and the payload. A
+pusher that does not receive the parameter never waits, so either side can be
+older.
+
+An admitted pusher ends a window before the run that would pass 60 s, then holds
+it until the confirmed spans contain every frame (2 ms tolerance). It writes a
+confirmed window once, from memory, to `chunks/{uid}/{conversation_id}/` with
+`if_generation_match=0` and a CRC32C check, always in the private bucket. That
+commit, never the confirmation, releases the window. It writes no `raw-live`
+pack, no `audio-outbox` manifest, and reads nothing back. The object name,
+metadata and encryption match the projection's, so readers see no new shape.
+
+Pusher uses the pack, manifest and projection exactly as before when:
+
+- no confirmation arrives within 75 s, or 10 s after a conversation switch;
+- the socket closes, or a process or recording-close request (opcode 104)
+  arrives first: every held window commits before the reply or dispatch;
+- held audio passes half of the socket's 20 MiB budget;
+- the chunk write fails or has an unknown outcome, the name holds other bytes, or
+  the conversation is deleted or merged away;
+- the session has no conversation id, several channels, estimated clocks, framed
+  windows, or a producer that asked for custody ACKs (the ACK carries a receipt).
+
+A held window keeps its recording open, its producer token and its byte charge.
+The write passes the same account fence and conversation tombstone checks as a
+pack, including the check after the write that erases only the new generation.
+
+### Operate and roll back
+
+`AUDIO_CUSTODY_SINGLE_PCM_PERCENT` defaults to 0. Keep it at 0 until merge-guard
+enforcement is live on SCA-10644. Set the same value on
+backend-listen and pusher. It removes the pack, manifest and read-back for windows
+whose original Listen has confirmed.
+Set 0 on both to restore the previous writer; open sockets keep their admission
+until they close, and stored chunks need no migration. Check:
+
+```promql
+sum by (outcome) (increase(omi_pusher_single_pcm_windows_total{job="prod-omi-pusher"}[1h]))
+```
+
+`single_copy` is the new path. `unconfirmed_timeout`, `unconfirmed_capacity` and
+`write_failed` used the previous path and also count in
+`omi_fallback_total{component="pusher",from_mode="single_pcm_copy"}`.
+`unconfirmed_boundary` (a close or disconnect came first) and `owner_gone` are
+ordinary. If timeouts are common, Listen is not confirming; if `write_failed` is
+above zero, read the `event=single_pcm_copy` log line for the exception class.
+Pusher holds a finished window in memory while it waits, so also watch pusher memory.
+
+## Regional packs without a receipt (SCA-10567)
+
+A regional pack is stored in four steps: reserve, media, manifest, receipt. Readers see only
+receipts. A new regional reservation carries `pending_for` until its receipt is published. Strict
+raw inventories (admission, partial and retry admission, cold projection rebuild) read committed
+and pending routes in one query. If a route is pending, they list the recording's regional
+`raw-live/` prefix once, verify the stored media and manifest bytes, and publish the receipt its
+writer would have published. The publish transaction applies the same tombstone, account deletion
+and destructive-operation checks. No object is written, replaced or deleted.
+
+A failed recovery keeps the audio and the pending route, and the next strict inventory tries again.
+The inventory continues with the committed receipts, as it did before.
+`missing_manifest` means the media exists but its frame positions were never stored, so only the
+original writer can finish it. Counts are attempts, so one pack can count more than once. A
+reservation with no media holds no audio and is not counted.
+
+A conversation merge does not use this recovery: it copies committed audio only. Once merge
+enforcement is on (SCA-10644), a merge waits while a source has a pending route. The quiet
+empty-recording proof never calls a recording empty while a pending reservation exists.
+
+    sum(increase(omi_audio_custody_recovered_packs_total[1h]))
+    sum by (reason) (increase(omi_audio_custody_unrecovered_packs_total[1h]))
+    sum by (reason) (increase(omi_fallback_total{component="audio_custody",from_mode="regional_receipt_recovery"}[1h]))
+
+`RAW_LIVE_RECEIPT_RECOVERY_ENABLED=false` on the backend and pusher services stops the
+recovery only. Every writer still sets the marker, because conversation merges read it.
+Reservations made before this change have no marker and are not recovered. See the
+[change note](../listen_pusher_pipeline/changes/2026-12-23-regional-receipt-recovery.md).

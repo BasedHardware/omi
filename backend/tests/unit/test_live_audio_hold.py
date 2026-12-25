@@ -1140,6 +1140,43 @@ async def test_receive_loop_survives_the_gate_only_with_the_switch_on(world, qui
     assert account.delta() == {'received': 65, 'committed': 65}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('ending', ['stored', 'deleted', 'expired'])
+async def test_a_held_window_is_confirmed_to_pusher_only_once_it_is_stored(world, quick, ending):
+    """Pusher keeps no pack of its own for a confirmed window, so an early one would lose audio (SCA-10532)."""
+    h, confirmed = host(), []
+
+    def confirm_original(conversation_id, frames, sample_rate):
+        assert (conversation_id, sample_rate) == ('recording', RATE)
+        starts = [frame['start'] - 1000 for frame in frames]
+        assert set(starts) <= set(stored(world))
+        confirmed.extend(starts)
+
+    h.pusher_audio_session = SimpleNamespace(confirm_original=confirm_original)
+    archive = LiveAudioArchive(h)
+    await speak(archive, 0, 60)  # Stored before the gate: confirmed at once.
+    await archive.flush(0)
+    await asyncio.gather(*archive.inflight)
+    assert sorted(confirmed) == list(range(60))
+
+    gate_up(world, 'owner')
+    refused = hold.HOLD_EVENTS.labels('refused_gate')._value.get()
+    await speak(archive, 60, 65)
+    await asyncio.sleep(0.1)
+    assert hold.HOLD_EVENTS.labels('refused_gate')._value.get() > refused + 1  # Really held and retried.
+    assert sorted(confirmed) == list(range(60)) and h.events[1:] == []
+
+    if ending == 'expired':
+        quick(HOLD_SECONDS=0.05)
+    elif ending == 'deleted':
+        delete_conversation(world, 'owner', 'recording')
+    else:
+        gate_down(world, 'owner')
+    await archive.leave()
+    await settled(archive)
+    assert sorted(confirmed) == list(range(125 if ending == 'stored' else 60))
+
+
 def test_platform_labels_match_the_shared_bound():
     from utils.observability.transcription import _PLATFORMS
 

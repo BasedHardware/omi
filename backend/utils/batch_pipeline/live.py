@@ -26,8 +26,10 @@ from config.capture_retention import RETAINED_AT
 from database import record_pause_custody as custody
 from config.record_wal_storage import canonical_regional_bucket
 from config.go_batch import external_native_record_candidate, protected_native_record_enabled
-from config.refactor_modes import default_on
+from config.refactor_modes import default_on, raw_pack_fragment_cut_enabled
 from utils.other.audio_frame_table import admission_frames
+from utils.other.audio_raw_read_metrics import FRAGMENT_CUTS
+from utils.other.raw_audio_read import continuous_fragment
 from utils.other.raw_audio import WAL_FORMAT
 from utils.other.gcs_read_reuse import ReadMemo, admission_reuse_enabled, avoided
 from config.policy import BatchUnitPolicy, resolve_batch_policy
@@ -570,12 +572,22 @@ def retained_record_units(
         comparison_pcm = pcm
         source_skip, count = 0, 0
         raw_offset = chunk.get('raw_offset_samples')
+        if raw_offset is None and 'raw_source_start' in chunk:
+            # Earlier coverage owns part of this continuous pack. The listing
+            # moved its start, so placing the whole pack there would repeat the
+            # covered audio and push the rest of the unit off the capture clock.
+            if raw_pack_fragment_cut_enabled():
+                raw_offset, count = continuous_fragment(chunk, (proof[0] if proof is not None else len(pcm)) // 2)
+                FRAGMENT_CUTS.labels(outcome='cut').inc()
+            else:
+                FRAGMENT_CUTS.labels(outcome='whole_pack').inc()
+        elif raw_offset is not None:
+            count = int((chunk.get('span') or {}).get('samples', 0))
         if raw_offset is not None:
             # A listed raw fragment selects its own samples from the unchanged
             # pack. A gapped pack yields one fragment per contiguous run, so
             # reading the whole pack for every fragment would duplicate audio
             # and close the writer's gaps.
-            count = int((chunk.get('span') or {}).get('samples', 0))
             if count <= 0:
                 raise ValueError('raw fragment has no sample span')
             source_skip = int(raw_offset)

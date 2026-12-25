@@ -53,7 +53,7 @@ def inventory(monkeypatch):
 @pytest.mark.parametrize('read_seconds', [5, 6, 7, 8, 9, 5.5])
 def test_inventory_finishes_before_slow_media_reads(inventory, read_seconds):
     inventory.delay = read_seconds
-    assert [r['generation'] for _, _, r in inventory.rows] == [1, 2, 3]
+    assert [r['generation'] for _, _, r, _ in inventory.rows] == [1, 2, 3]
     assert inventory.elapsed > 10
     assert inventory.calls == 1
 

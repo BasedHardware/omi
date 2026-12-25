@@ -21,12 +21,19 @@ separate `AUDIO_MERGE_AAC_ADTS_ENABLED` option accepts explicit `aac-adts`
 only. Framed projections and raw packs use the custody manifest. Gapped
 unframed packs require a unique matching outbox manifest unless disabled by
 `RAW_LIVE_GAPPED_PACKS_ENABLED=false`. A zero-sample packet is verified but
-contributes no PCM. The PCM budget is 256 MiB per timeline.
+contributes no PCM. The PCM budget is 256 MiB per timeline. A manifest is plain
+JSON or, when its metadata has `manifest_encoding=gzip`, gzipped JSON. Stored and
+decompressed sizes are each bounded to 4 MiB. `testdata/manifests.json` is shared
+with the Python readers; `testdata/generate_manifests.py` regenerates it.
 
 With `AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED=true` the worker also reads
 published owner routes for the recording. It validates the bucket against
 `BUCKET_AUDIO_CANONICAL_REGIONAL`, the owner paths, both generations, both
-digests and the sample count. It never lists that bucket. Playback output
+digests and the sample count. Above 12 routes it lists the recording's media and
+manifest prefixes once each and uses a listed object only when its path,
+generation and digest equal the receipt's. Any other route, or a failed listing,
+reads the object. A listing never publishes a pack.
+`RAW_LIVE_REGIONAL_LIST_JOIN_ENABLED=false` restores one read per object. Playback output
 uses the private or derived bucket according to the regional cache cohort.
 
 ## Implicit state
@@ -51,6 +58,7 @@ The absent case removes the claim. The pending case removes chunk timestamps.
 | Claim missing or pending | Preserve Python hash and render only authorized windows | `TestPythonFingerprints` |
 | Missing or ambiguous outbox | Retry without inventing a continuous span | `TestManifestAmbiguity` |
 | Unpublished regional reservation | Ignore until publication | `TestRegionalDiscovery` |
+| Regional listing fails, truncates or disagrees with a receipt | Read each unmatched object, keeping that read's answer | `TestRegionalListingPages`, `TestRegionalListingInexactObject` |
 | Generation or marker race | Withhold acknowledgement until a fenced verdict | `TestSchemaRetries` |
 | FFmpeg unavailable | Fail registration when the encoder probe fails | `TestEncoder` |
 

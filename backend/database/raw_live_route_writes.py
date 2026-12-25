@@ -27,6 +27,7 @@ def reserve(uid, cid, path, choose_bucket):
                 return prior
             row = {'conversation_id': cid, 'bucket': choose_bucket(), 'path': path}
             # Private reservations never publish. Their Listen writer token tracks the hold.
+            # Always marked, never behind a recovery switch: conversation merges wait on it.
             if row['bucket'] == raw_live_regional_bucket():
                 row['pending_for'] = cid
             tx.create(ref, row)
