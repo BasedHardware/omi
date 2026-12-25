@@ -98,6 +98,13 @@
       "description": "Meeting notes card: the next meeting starts with its own address. Synthetic data.",
       "captured_by": "agent",
       "source": "visual-audit"
+    },
+    {
+      "file": "015-desktop-macos-unplaced-speaker.png",
+      "platform": "desktop-macos",
+      "description": "Transcript lines that no voice could be matched to, and the window to name them: before and after. The transcript in light and dark; the window has one look. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }
