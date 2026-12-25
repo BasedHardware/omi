@@ -1964,7 +1964,7 @@
       "summary": "Live audio ended without a stored receipt or custody telemetry is unavailable.",
       "user_impact": "A recording may have gaps until the client replays its unacknowledged audio.",
       "scope": "Listen, Pusher and pushd live audio sessions with durable custody enabled.",
-      "verification": "Check scrape health, then group the five-minute counter increase by job, reason and bucket_mode. Compare with the active storage rollout.",
+      "verification": "Check each active custody job, then group the five-minute increase by job, reason and bucket_mode. Confirmed deletion discards are excluded at source. Investigate remaining deletion_gate and other failures.",
       "safe_next_action": "Preserve client replay and deletion fences. Pause an affected storage rollout and check route reservations and media and manifest writes.",
       "evaluated_bad": "At least one session ended with unreceipted audio, or the counter is unavailable.",
       "evaluated_good": "The counter is present and has not increased over five minutes."

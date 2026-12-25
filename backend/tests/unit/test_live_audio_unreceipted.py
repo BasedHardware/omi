@@ -1,4 +1,4 @@
-"""A receipt belongs to one window. Only final socket teardown can report missing custody."""
+"""Only windows still missing a receipt at settlement should page, once per socket."""
 
 import json
 from pathlib import Path
@@ -30,19 +30,44 @@ def test_counter_has_a_baseline_for_every_closed_label_pair():
 
 
 @pytest.mark.asyncio
-async def test_listen_counts_two_failed_channels_once_only_at_session_end(remote, monkeypatch):
+@pytest.mark.parametrize('error', [storage.audio_packs.CaptureDeleted, DestructiveOperationInProgress])
+async def test_listen_terminal_disposition_across_two_channels(remote, monkeypatch, error):
     monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')
     before = counts()
     archive = live_audio_archive.LiveAudioArchive(host())
-    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *a: True)
+    if error is storage.audio_packs.CaptureDeleted:
+        monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *a: True)
+    else:
+        monkeypatch.setattr(storage, 'owner_storage_write_gate', MagicMock(side_effect=error))
     for channel in range(2):
         await archive.append(b'\x01\x00', 'conversation', 1000, 1, channel)
-    with pytest.raises(storage.audio_packs.CaptureDeleted):
+    with pytest.raises(error):
         await archive.close()
     assert counts() == before
-    with pytest.raises(storage.audio_packs.CaptureDeleted):
+    with pytest.raises(error):
         await archive.leave()
-    before['deletion_gate', 'private'] += 1
+    if error is DestructiveOperationInProgress:
+        before['deletion_gate', 'private'] += 1
+    assert counts() == before
+
+
+@pytest.mark.asyncio
+async def test_listen_tombstone_does_not_hide_another_failed_window(remote, monkeypatch):
+    monkeypatch.setenv('LIVE_AUDIO_HOLD_ENABLED', 'off')
+    archive = live_audio_archive.LiveAudioArchive(host())
+    before = counts()
+
+    def check(uid, cid):
+        if cid == 'deleted':
+            return True
+        raise OSError('deletion authority unavailable')
+
+    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', check)
+    for channel, cid in enumerate(('deleted', 'live')):
+        await archive.append(b'\x01\x00', cid, 1000, 1, channel)
+    with pytest.raises((storage.audio_packs.CaptureDeleted, OSError)):
+        await archive.leave()
+    before['write_error', 'private'] += 1
     assert counts() == before
 
 
@@ -62,7 +87,18 @@ async def test_listen_projection_failure_keeps_pack_but_has_receipt(remote, monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'failure', ['deletion_gate', 'overlap', 'write_error', 'post_receipt', 'refusal', 'budget', 'success']
+    'failure',
+    [
+        'deleted',
+        'reservation_deleted',
+        'deletion_gate',
+        'overlap',
+        'write_error',
+        'post_receipt',
+        'refusal',
+        'budget',
+        'success',
+    ],
 )
 async def test_pusher_session_end(inline_session, remote, monkeypatch, failure):
     before = counts()
@@ -76,6 +112,13 @@ async def test_pusher_session_end(inline_session, remote, monkeypatch, failure):
         write = MagicMock(side_effect=OSError)
         monkeypatch.setattr(storage, 'archive_capture_bytes', write)
         before['write_error', 'regional'] += 1
+    elif failure == 'deleted':
+        monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', lambda *a: True)
+    elif failure == 'reservation_deleted':
+        monkeypatch.setattr(audio_outbox, 'raw_live_regional_bucket', lambda: 'regional')
+        client = inline_session[0]
+        client.document('users/owner/deleted_conversations/conversation').create({})
+        monkeypatch.setattr(audio_outbox.raw_live_route_writes, 'get_firestore_client', lambda: client)
     elif failure == 'deletion_gate':
         monkeypatch.setattr(pusher, 'commit_pcm_window', MagicMock(side_effect=DestructiveOperationInProgress))
         before['deletion_gate', 'unknown'] += 1
@@ -92,6 +135,8 @@ async def test_pusher_session_end(inline_session, remote, monkeypatch, failure):
         before['other', 'unknown'] += 1
     sock = Socket(_audio_frames('conversation', [b'\x01\x00' * 160]))
     await pusher._websocket_util_trigger(sock, 'owner', 16000, audio_custody=1)
+    if failure in ('deleted', 'reservation_deleted'):
+        assert sock.close_code == 1011 and not sock.sent
     if failure == 'write_error':
         write.assert_called_once()
         assert write.call_args.kwargs['bucket'] is regional
@@ -101,10 +146,13 @@ async def test_pusher_session_end(inline_session, remote, monkeypatch, failure):
 def test_unreceipted_page_alerts_on_any_increase_and_on_missing_data():
     monitoring = Path(__file__).resolve().parents[2] / 'charts/monitoring'
     assert 'omi-live-audio-unreceipted' in json.loads((monitoring / 'live-alert-gate.json').read_text())['uids']
+    rules = []
     for filename in ('alerts/pusher.json', 'alert-rules.json'):
         (rule,) = [
             r for r in json.loads((monitoring / filename).read_text()) if r['uid'] == 'omi-live-audio-unreceipted'
         ]
+        rules.append(rule)
+        assert rule['data'][0]['datasourceUid'] == 'prometheus'
         query, reduce, threshold = (item['model'] for item in rule['data'])
         assert query['expr'] == 'sum(increase(omi_live_audio_unreceipted_sessions_total[5m]))'
         assert query['instant'] and reduce['expression'] == query['refId']
@@ -116,3 +164,4 @@ def test_unreceipted_page_alerts_on_any_increase_and_on_missing_data():
         settings = rule['notification_settings']
         assert settings['receiver'] == 'Omi - Services Alerting (Telegram)'
         assert not settings.get('mute_time_intervals')
+    assert rules[0] == rules[1]

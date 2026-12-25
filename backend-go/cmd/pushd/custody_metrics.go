@@ -20,7 +20,9 @@ func (c *custodySession) missing(reason, mode string) {
 }
 
 func (c *custodySession) observeCommitFailure(err error) {
-	if err == nil {
+	// The commit path drops this tombstoned conversation and its later runs.
+	// ErrDeleted alone is ambiguous: CheckCommitted also reports an in-flight gate.
+	if err == nil || errors.Is(err, pushdowner.ErrConversationDeleted) {
 		return
 	}
 	reason, mode := "write_error", "unknown"
@@ -37,7 +39,7 @@ func (c *custodySession) observeCommitFailure(err error) {
 			reason = "overlap"
 		}
 	}
-	if errors.Is(err, pushdcustody.ErrDeleted) || errors.Is(err, pushdowner.ErrConversationDeleted) ||
+	if errors.Is(err, pushdcustody.ErrDeleted) ||
 		errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, pushdowner.ErrDestructiveOperation) {
 		reason = "deletion_gate"
 	}
@@ -54,11 +56,11 @@ func (c *custodySession) recordUnreceipted() {
 }
 
 func (c *custodySession) noteRefusal(cid string, size int) {
-	if size == 0 {
+	if size == 0 || c.deleted[cid] {
 		return
 	}
 	// A debt marker may fence the socket after a receipt. Only later audio is missing.
-	if c.fenced || c.deleted[cid] {
+	if c.fenced {
 		c.missing("deletion_gate", "unknown")
 	} else {
 		c.missing("other", "unknown")
