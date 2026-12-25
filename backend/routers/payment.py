@@ -1232,6 +1232,7 @@ def create_checkout_session_endpoint(
             checkout_options['superwall_metadata'] = superwall_metadata
         session = stripe_utils.create_subscription_checkout_session(uid, request.price_id, None, **checkout_options)
     except stripe_utils.ExistingPlan as error:
+        subscription_utils.link_renewing_plan(uid)
         raise HTTPException(status_code=409, detail=EXISTING_SUBSCRIPTION_DETAIL) from error
     except stripe_utils.AlreadySubscribed as error:
         raise HTTPException(status_code=400, detail="User already has an active subscription (pending sync)") from error

@@ -22,7 +22,7 @@ class AlreadySubscribed(Exception):
 
 
 class ExistingPlan(AlreadySubscribed):
-    """A renewing plan older than a day, which the buyer can manage."""
+    """A plan older than a day that can charge again, which the buyer can manage."""
 
 
 def _degraded(error: stripe.StripeError) -> None:
@@ -49,6 +49,25 @@ def _create_once(create: Callable[..., T], **kwargs: Any) -> T:
             if delay is None:
                 raise checkout_intents.AccountChanged from exc
             time.sleep(delay)
+
+
+def _mark_unchecked(params: dict[str, Any], unchecked: bool) -> None:
+    for metadata in (params['metadata'], params['subscription_data']['metadata']):
+        metadata.pop('omi_plan_check', None)
+        if unchecked:
+            metadata['omi_plan_check'] = 'pending'
+
+
+def _create_session(key: str, params: dict[str, Any]) -> stripe.checkout.Session:
+    try:
+        return _create_once(stripe.checkout.Session.create, idempotency_key=key, **params)
+    except checkout_intents.AccountChanged as conflict:
+        if not isinstance(conflict.__cause__, stripe.IdempotencyError):
+            raise
+        # Of two taps, only one may have reached the plan search. A second key would open a second payable
+        # checkout, so ask for the other tap's session with its mark. Different terms are refused again.
+        _mark_unchecked(params, 'omi_plan_check' not in params['metadata'])
+        return _create_once(stripe.checkout.Session.create, idempotency_key=key, **params)
 
 
 def _live(sub: Any, uid: str) -> bool:
@@ -192,7 +211,7 @@ def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checko
     except stripe.StripeError as error:
         _degraded(error)
         # The purchase goes through; utils.checkout_plan_check searches again once it is live.
-        params['metadata']['omi_plan_check'] = params['subscription_data']['metadata']['omi_plan_check'] = 'pending'
+        _mark_unchecked(params, True)
     terms = {k: params.get(k) for k in ('line_items', 'currency', 'discounts', 'allow_promotion_codes')}
     terms['subscription_data'] = {k: v for k, v in params['subscription_data'].items() if k != 'metadata'}
     offer = hashlib.sha256(json.dumps(terms, sort_keys=True).encode()).hexdigest()
@@ -231,7 +250,7 @@ def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checko
         if customer:
             params.update(customer=customer, customer_update={'name': 'auto', 'address': 'auto'})
         params['metadata'].update(omi_offer=offer, omi_attempt=attempt, omi_guard_lane=lane)
-        session = _create_once(stripe.checkout.Session.create, idempotency_key=f'omi-checkout-{attempt}', **params)
+        session = _create_session(f'omi-checkout-{attempt}', params)
         outcome = 'created'
     checkout_intents.intent(
         uid,

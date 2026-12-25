@@ -37,12 +37,11 @@ def wants(event: Mapping[str, Any]) -> bool:
 
 def _check(uid: str, subscription_id: str) -> str:
     try:
-        found = subscription_utils.has_renewing_plan(uid, except_id=subscription_id)
-        result = 'duplicate' if found else 'clear'
+        result = 'duplicate' if subscription_utils.renewing_plans(uid, except_id=subscription_id) else 'clear'
         stripe.Subscription.modify(subscription_id, metadata={MARK: result})
         return result
-    except stripe.StripeError as error:
-        # The mark stays pending, so the subscription's next event searches again.
+    except Exception as error:
+        # Never raise: later background tasks must run. The mark stays pending, so the next event searches again.
         logger.warning('Checkout plan check unavailable: %s', type(error).__name__)
         return 'unavailable'
 
