@@ -427,10 +427,10 @@ class LiveHeldAudio:
             self.capacity_identity = None
 
     async def _refund_capacity(self, capacity: live_cap_capacity.Capacity) -> None:
+        self.capacity = None  # An abandoned refund may still commit, so later audio needs a new block.
         try:
             async with asyncio.timeout(REFUND_SECONDS):
                 await run_blocking(db_executor, live_cap_capacity.release, capacity)
-            self.capacity = None
         except Exception as error:
             # Audio already has durable custody. A failed or slow quota refund cannot
             # justify an internal-error close, stop capture or erase that data.

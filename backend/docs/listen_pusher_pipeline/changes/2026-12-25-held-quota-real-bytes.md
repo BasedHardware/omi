@@ -20,6 +20,7 @@ Two such sockets can still reach the new limit late in the month.
 On with the Listen deploy, no flag. Months already counted are not rewritten. Watch
 `omi_held_content_live_storage_quota_refusals_total` and
 `event=stt_cap_live_held outcome=refund_deferred`. Rollback is the preceding image. Its
-counters stay valid: they never hold less than the bytes really stored. They hold more for
+counters stay valid: they never hold less than the live objects. Old versions of deleted
+fragments that the bucket still keeps are not counted, as before. They hold more for
 journal writes, open blocks, blocks stranded by a killed writer or a failed refund, and
 months charged under the old rule.

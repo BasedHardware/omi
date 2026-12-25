@@ -529,7 +529,7 @@ async def test_refund_trouble_at_month_change_keeps_the_new_month(
     capacity, rows, month = ledger
     monkeypatch.setattr(cap_hold, 'upload_held_audio', lambda *args, **kwargs: {'audio_size': 215})
     monkeypatch.setattr(live, 'REFUND_SECONDS', 0.05)
-    hang = threading.Event()
+    hang, finished = threading.Event(), []
 
     def trouble(block):
         if block.month != '2026-10':
@@ -537,6 +537,7 @@ async def test_refund_trouble_at_month_change_keeps_the_new_month(
         if refund == 'fails':
             raise ConnectionError('refund')
         hang.wait(5)
+        finished.append(block)
 
     monkeypatch.setattr(capacity, 'release', trouble)
     hold = live.LiveHeldAudio(host)
@@ -547,11 +548,44 @@ async def test_refund_trouble_at_month_change_keeps_the_new_month(
             await hold.flush(force=True, final=True)
         hold.append(b'\x01\x02' * 160, 16000, november + 1, 'a')
         assert await hold.close()
+        assert not finished  # Capture went on without waiting for the refund.
     finally:
         hang.set()
     assert not hold.pending
     assert rows[month] == {'bytes': capacity.BLOCK_BYTES, 'chunks': capacity.BLOCK_GROUPS}
     assert rows[(*month[:3], '2026-11')] == {'bytes': 215, 'chunks': 1}
+
+
+async def test_audio_after_an_abandoned_refund_is_still_charged(host, persistence, ledger, monkeypatch):
+    import asyncio
+    import threading
+
+    capacity, rows, month = ledger
+    monkeypatch.setattr(cap_hold, 'upload_held_audio', lambda *args, **kwargs: {'audio_size': 215})
+    monkeypatch.setattr(live, 'REFUND_SECONDS', 0.05)
+    slow, committed = threading.Event(), threading.Event()
+
+    def release(block):
+        if not slow.is_set():
+            slow.wait(5)
+            real_capacity_release(block)
+            committed.set()
+        else:
+            real_capacity_release(block)
+
+    monkeypatch.setattr(capacity, 'release', release)
+    hold = live.LiveHeldAudio(host)
+    try:
+        hold.append(b'\x01\x02' * 160, 16000, 1_792_152_000, 'a')
+        assert await hold.close()
+    finally:
+        slow.set()
+    assert await asyncio.to_thread(committed.wait, 5)
+    for clip in range(1, 11):
+        hold.append(b'\x01\x02' * 160, 16000, 1_792_152_000 + 2 * clip, 'a')
+        await hold.flush(force=True, final=True)
+    assert await hold.close()
+    assert rows[month] == {'bytes': 11 * 215, 'chunks': 11}
 
 
 @pytest.mark.parametrize('fragmented', [False, True])
