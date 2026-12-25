@@ -97,9 +97,7 @@ failure or invalid limits retains legacy speakers and logs
 stage C explicitly enables 1% plus David on all four hosts. Outcome/failure logs use the full
 SHA-256 of `sync-final-pass:` plus UID for correlation, with no identity metric label.
 
-Long-audio batch qualification uses the same final-pass HTTP client and public
-corpus only; see [the stage C load method and probe commands](../diarizer-batch-stagec-load.md).
-Its wall/RTF scenarios remain unqualified until the lead fills the timing table.
+The dated load measurements are in the [stage C load model](../diarizer-batch-stagec-load.md).
 
 ### Protected record custody
 
@@ -649,8 +647,6 @@ The assignment survives replacement legs. Default/missing/stale/0% leases
 route baseline; an identity change drains the old assignment before its next
 POST without cancelling accepted work. Companion shape-arm metrics keep
 candidate first-text/POST observations separate from fleet measurements.
-The [g24 operator packet](../runbooks/parakeet-g24-canary.md) owns the 15-minute
-watcher, strict matched-load acceptance, ramp and drain sequence.
 
 ## Batch projection drain admission
 

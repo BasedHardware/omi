@@ -2,14 +2,9 @@
 
 from pathlib import Path
 import subprocess
-import asyncio
-from types import SimpleNamespace
 
 import pytest
 import yaml
-
-from scripts import diarizer_shadow_replay as replay
-from scripts import render_diarizer_shadow_job as job
 
 ROOT = Path(__file__).resolve().parents[3]
 CHART = ROOT / 'backend/charts/diarizer'
@@ -127,86 +122,3 @@ def test_unsafe_shadow_override_fails_render(override):
 
 def test_shadow_cannot_install_over_production_release():
     assert render(True, release='prod-omi-diarizer-batch').returncode != 0
-
-
-def test_replay_job_is_bounded_public_only_and_requires_pins():
-    result = job.render('gcr.io/based-hardware/backend@' + DIGEST, 'gcr.io/based-hardware/diarizer@' + DIGEST)
-    config, manifest = result['items']
-    assert config['immutable'] is True
-    assert 'bench_diarizer_batch.py' in config['data']
-    spec = manifest['spec']
-    assert spec['backoffLimit'] == 0
-    assert spec['activeDeadlineSeconds'] == 93600
-    pod = spec['template']['spec']
-    assert pod['automountServiceAccountToken'] is False
-    assert not any('secret' in json_key.lower() for json_key in pod)
-    assert len(pod['containers']) == 1
-    assert pod['containers'][0]['command'] == ['python', '/replay/diarizer_shadow_replay.py']
-    with pytest.raises(ValueError, match='digest'):
-        job.render('gcr.io/based-hardware/backend:latest', 'gcr.io/based-hardware/diarizer@' + DIGEST)
-
-
-@pytest.mark.parametrize(
-    'rtf,peak,outcome,passed',
-    [
-        (0.059, 1.62, 'ok', True),
-        (0.068, 1.62, 'ok', False),
-        (None, 1.62, 'ok', False),
-        (float('nan'), 1.62, 'ok', False),
-        (0.059, 2.01, 'ok', False),
-        (0.059, 1.62, 'failed', False),
-    ],
-)
-def test_replay_gates_fail_closed_without_claiming_upstream_coverage(rtf, peak, outcome, passed):
-    summary = replay.summarize([dict(inference_rtf=rtf, outcome=outcome)], peak)
-    assert summary['replay_passed'] is passed
-    assert summary['incomplete_coverage']['measured'] is False
-    assert summary['incomplete_coverage']['share'] is None
-    assert summary['full_qualification'].startswith('PENDING')
-
-
-@pytest.mark.parametrize('outcome', ['ok', 'failed'])
-def test_replay_drives_fixed_shadow_and_stops_after_error_or_soak(monkeypatch, tmp_path, capsys, outcome):
-    import json
-
-    (tmp_path / 'corpus.pcm').write_bytes(b'\0\0' * 16000)
-    monkeypatch.setattr(replay.bench, 'prepare', lambda _: None)
-    monkeypatch.setattr(replay.bench, 'load_corpus', lambda _: {'sha256': 'public-fixture', 'source': 'OpenSLR'})
-    monkeypatch.setattr(replay.bench, 'MINUTES', (5,))
-    snapshots = iter([({}, 1.62), ({}, 1.62), ({'ok': 1}, 1.62), ({'ok': 1}, 1.62)])
-
-    def metrics(base):
-        assert base == replay.BASE
-        return next(snapshots)
-
-    calls = []
-    instant = [0.0]
-    monkeypatch.setattr(replay, 'time', SimpleNamespace(monotonic=lambda: instant[0]))
-
-    async def wave(pcm, concurrency, timeout):
-        calls.append(concurrency)
-        instant[0] += 1  # finish beyond this test's shortened soak
-        return dict(
-            app_peak_gib_sampled=1.62,
-            requests=[
-                dict(
-                    outcome=outcome,
-                    audio_seconds=1,
-                    wall_seconds=0.07,
-                    inference_rtf=0.059 if outcome == 'ok' else None,
-                )
-            ],
-        )
-
-    monkeypatch.setattr(replay, 'metrics', metrics)
-    monkeypatch.setattr(replay, 'observed_wave', wave)
-    args = SimpleNamespace(
-        corpus=tmp_path, target_image='digest', client_image='digest', soak_hours=0.000003, timeout=1200, interval=1
-    )
-    assert asyncio.run(replay.run(args)) == (0 if outcome == 'ok' else 1)
-    assert calls == [1]
-    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    summary = events[-1]
-    assert summary['event'] == 'summary'
-    assert summary['requests'] == 1
-    assert summary['incomplete_coverage']['share'] is None

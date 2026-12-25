@@ -70,28 +70,9 @@ post-inference decoder's `allow_cuda_graphs`, not only environment values.
 
 ## Qualification
 
-Use a copied KUBECONFIG in a tier-specific directory and explicit kubectl
-context. Select dev-operator only for an isolated dev Parakeet run. Record the
-source hashes, base-image digest, production inference/resource settings and
-cleanup receipt. Remove the global auth-plugin cache before tier changes.
-Never bind Firebase/Firestore credentials or call an application backend.
-
-`backend/scripts/qualify_parakeet_packing.py` runs inside the standalone GPU
-image, on public fixture audio only. It starts a local ASR server, compares
-packing off/on at 2 simultaneous requests, then probes 3. Forty synchronized
-waves per step use 24s live windows and 120s backfill, minimum 3s cadence.
-That 40-wave table measures mixed-load delivery and DCGM at the tested request
-density. Its backfill inputs fit one quantum: it is not splitter, boundary-word
-or speaker evidence. The separate 360s historical probe exercises splitting
-with six overlapping live requests; its nonempty v2 response and last segment
-end of 359.84s support yielding and time coverage only. Diarization was disabled,
-so boundary-word, language and speaker-quality parity remain canary gates.
-Receipts retain only shapes, response success, timing and node-matched DCGM.
-Use an owned 1Hz DCGM exporter: the managed 30s exporter can alias bursts.
-Run with `nice -n 19`; never overlap this qualification with local tests or
-preflight. Require pooled delivery p95 <3s, no refusals/empty successes, real
-nonzero DCGM in the final loaded sample, plus live-first/progress acceptance.
-Never increase admission from 2/35 merely because an average GPU is low.
+The [October receipt](../operational/parakeet-packing-qualification-2026-10-16.json)
+covers dev only. Boundary words, language and
+speaker quality were never qualified; they remain canary gates.
 
 ## Daily train and rollback
 

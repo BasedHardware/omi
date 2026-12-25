@@ -951,13 +951,10 @@
         "backend/charts/backend-listen/**",
         "backend/charts/pusher/**",
         "backend/charts/parakeet/**",
-        "backend/scripts/audit_audio_fleet_callers.py",
-        "backend/scripts/qualify_parakeet_route.py",
-        "backend/scripts/fixtures/parakeet_route_synthetic.*"
+        "backend/scripts/audit_audio_fleet_callers.py"
       ],
       "tests": [
-        "tests/unit/test_audio_fleet_helm.py",
-        "tests/unit/test_qualify_parakeet_route.py"
+        "tests/unit/test_audio_fleet_helm.py"
       ],
       "checks": [],
       "invariants": [

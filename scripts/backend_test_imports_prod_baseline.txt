@@ -407,7 +407,6 @@ test_storage_lifecycle_workflow.py
 test_storage_upload_audio_chunk_data_protection.py
 test_store_fixture_cleanup.py
 test_store_fixtures_iam.py
-test_streaming_gpu_teardown.py
 test_strict_firestore_transaction.py
 test_stripe_webhook_none_guard.py
 test_stt_wer_eval.py
