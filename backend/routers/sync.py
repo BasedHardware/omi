@@ -82,11 +82,13 @@ from database.firestore_read_metrics import FirestoreReadSite
 from database.firestore_read_origin import read_origin
 from database.sync_jobs import (
     SyncLedgerFenceMode,
+    create_sync_job,
     delete_sync_job_run_lock_epoch,
     get_sync_ledger_fence_mode,
     sync_ledger_fence_standby_configured,
     get_sync_job,
     is_sync_job_stale,
+    mark_job_completed,
     sync_job_uses_ledger_fence,
     try_acquire_sync_job_run_lock,
     try_acquire_job_run_lock,
@@ -102,7 +104,6 @@ from models.geolocation import geolocation_from_private_header
 from models.sync_audio import AudioPrecacheResponse, AudioUrlsResponse
 from routers.listen.contracts import persisted_started_seconds
 from config.go_batch import byok_held_on_python, session_log_configured
-
 from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
 from utils.sync.admission_responses import privacy_blocked_response
 from utils.batch_pipeline.intake_support import sync_unavailable_response
@@ -183,9 +184,11 @@ from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.batch_pipeline.record_wal_rollover import strict_s1
 from utils.batch_pipeline import record_wal_unsigned
 from utils.sync.files import (
+    decode_files_to_wav,
     detect_source_from_filenames,
     observed_upload_names,
     get_timestamp_from_path,
+    retrieve_file_paths,
 )
 from utils.sync.legacy_segment_core import finalize_sync_job_failure_now
 from utils.sync.ledger_completion import SyncJobRunLeaseLost, bind_or_converge_sync_ledger_completion
@@ -220,9 +223,7 @@ from utils.sync.rate_limit import (
     retry_after_until_next_utc_day,
     validated_correlation_id,
 )
-from utils.sync.backfill import (
-    release_backfill_slot,
-)
+from utils.sync.backfill import release_backfill_slot
 from config.batch_pipeline_coverage_wait import (
     coverage_precheck_enabled,
     coverage_recovery_enabled,
