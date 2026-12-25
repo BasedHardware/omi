@@ -183,6 +183,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'aiGenFailedToCreateApp',
     'aiGenFailedToGenerateApp',
     'aiGenFailedToRegenerateIcon',
+    'aiGenIconFailedSendAgain',
     'aiGenPleaseEnterDescription',
     'aiGenPleaseGenerateAppFirst',
     'aiGenRegenerateIcon',
@@ -5790,6 +5791,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get aiGenFailedToRegenerateIcon =>
       RemoteCopy.active?.text('aiGenFailedToRegenerateIcon', localeName) ?? super.aiGenFailedToRegenerateIcon;
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      RemoteCopy.active?.text('aiGenIconFailedSendAgain', localeName) ?? super.aiGenIconFailedSendAgain;
 
   @override
   String get aiGenPleaseEnterDescription =>
