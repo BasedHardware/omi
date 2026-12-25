@@ -1,10 +1,13 @@
 """Real loopback metrics, reader, ledger and controller. All identities and operator effects are fixtures."""
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from itertools import count
 import json
+import sqlite3
 import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -431,3 +434,272 @@ def test_cleanup_separate_approval_checks_every_primary(harness, loopback, monke
     ops.execute('cleanup', START - 7200, 0)
     assert len(loopback.calls) - calls == 3
     assert cluster.events == ['delete']
+
+
+# Design fixture only. Neither the CLI nor reader.Ledger implements this coordinator.
+# Open a new connection on every transition so no winner or revocation lives in memory.
+class StopModel:
+    def __init__(self, path):
+        self.path = path
+
+    def change(self, sql, *args):
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=rw', uri=True)) as db, db:
+            return db.execute(sql, args).rowcount == 1
+
+    def state(self):
+        with closing(sqlite3.connect(self.path.as_uri() + '?mode=rw', uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            return db.execute('SELECT * FROM stop WHERE epoch=?', (START,)).fetchone()
+
+    def authorize(self):
+        self.change('''CREATE TABLE stop (epoch INTEGER PRIMARY KEY, winner TEXT, step TEXT, deadline INTEGER,
+                                  revoked INTEGER DEFAULT 0, alert INTEGER DEFAULT 0)''')
+        self.change("INSERT INTO stop(epoch, step) VALUES (?, 'armed')", START)
+
+    def signal(self, source, now, *, lost=False, epoch=START):
+        # The supervisor supplies trusted time and liveness. No target or grant input.
+        cutoff = START + ops.CAP
+        if (source == 'loss' and not lost) or (source == 'cutoff' and now < cutoff):
+            return False
+        if source not in ('loss', 'cutoff', 'watch') or now < START:
+            return False
+        deadline = min(now, cutoff) + reader.PHASE_SECONDS['rollback']
+        return now < deadline and self.change(
+            """UPDATE stop SET winner=?, step='claimed', deadline=?
+               WHERE epoch=? AND step='armed'""",
+            source,
+            deadline,
+            epoch,
+        )
+
+    def move(self, expected, next_step):
+        return self.change('UPDATE stop SET step=? WHERE epoch=? AND step=?', next_step, START, expected)
+
+    def reserve_write(self, expected, pending, now):
+        if not self.change(
+            'UPDATE stop SET step=? WHERE epoch=? AND step=? AND revoked=0 AND deadline>?',
+            pending,
+            START,
+            expected,
+            now,
+        ):
+            raise Refused('write_denied')
+
+    def revoke_reads(self):
+        self.change('UPDATE stop SET revoked=1 WHERE epoch=?', START)
+
+    def alert(self, expected):
+        return self.change("UPDATE stop SET step='held', alert=1 WHERE epoch=? AND step=?", START, expected)
+
+
+@pytest.fixture
+def backstop(harness, monkeypatch):
+    model = StopModel(harness.path)
+    model.authorize()
+    now = START + ops.CAP
+    harness.clock.time = lambda: now
+    inventory = {'replacement': pod('replacement', trial=True)}
+    cluster = ControlPlane('rollback', inventory)
+
+    def rule(verb, key, *args):
+        assert key == ops.RULE
+        if verb == 'show':
+            return json.dumps({'active': 'deactivate' not in cluster.events})
+        assert verb == 'set' and '--inactive' in args
+        cluster.events.append('deactivate')
+
+    monkeypatch.setattr(ops, 'rule', rule)
+    monkeypatch.setattr(ops, 'kubectl', cluster.command)
+    samples = count(1)
+    monkeypatch.setattr(reader, '_page', lambda: pump(0, next(samples)) + pump(1))
+
+    # Independent issuer fixture. Only the executor can request evidence. Inventory
+    # and scope come from the fixture, never the trigger or the requested pod.
+    serials = count()
+
+    def issue(caller, request):
+        state = model.state()
+        target = inventory['replacement']
+        if (
+            caller != 'executor'
+            or cluster.parked
+            or state['step'] != 'verifying'
+            or state['revoked']
+            or harness.clock.time() >= state['deadline']
+            or request != reader.Request('rollback', reader.incarnation(target), False, START)
+        ):
+            return None
+        evidence = proof(target, request, harness.clock.time(), str(next(serials)))
+        grant = replace(
+            evidence.grant,
+            expires=min(state['deadline'], evidence.grant.expires),
+            phase_open=state['deadline'] - reader.PHASE_SECONDS['rollback'],
+            phase_end=state['deadline'],
+        )
+        return replace(evidence, grant=grant)
+
+    def read(request):
+        evidence = issue('executor', request)
+
+        def attest(_):
+            state = model.state()
+            return evidence if state['step'] == 'verifying' and not state['revoked'] else None
+
+        return reader.Reader(attest, reader.Ledger(harness.path)).read(request)
+
+    monkeypatch.setattr(ops, 'private_read', read)
+    return SimpleNamespace(model=model, cluster=cluster, issue=issue, clock=harness.clock, path=harness.path)
+
+
+class LostExecutor(Exception):
+    pass
+
+
+def run_claim(backstop, monkeypatch, *, crash=None):
+    """Run the real controller behind a simulated writer that journals the restart first."""
+    model = StopModel(backstop.path)
+    cluster = backstop.cluster
+    if not model.move('claimed', 'draining'):
+        return False
+
+    def writer(verb, resource, *args, **kwargs):
+        # Simulate process death: even Python finally cannot reach the writer again.
+        if model.state()['step'] == 'restart_pending':
+            raise LostExecutor
+        # rollback() calls park() again in finally even when scale was denied.
+        # The fake writer can prove the first park still holds with no intervening scale.
+        if (verb, resource) == ('patch', 'deployment') and cluster.parked and model.state()['step'] == 'draining':
+            return
+        if verb == 'scale':
+            assert cluster.parked
+            model.reserve_write('draining', 'restart_pending', backstop.clock.time())
+            if crash != 'before_commit':
+                cluster.command(verb, resource, *args, **kwargs)
+            if crash:
+                raise LostExecutor
+            assert model.move('restart_pending', 'verifying')
+            return
+        if (verb, resource) == ('patch', 'hpa'):
+            model.reserve_write('verifying', 'restore_pending', backstop.clock.time())
+        return cluster.command(verb, resource, *args, **kwargs)
+
+    monkeypatch.setattr(ops, 'kubectl', writer)
+    try:
+        ops.execute('rollback', 0, 0)
+    except Refused:
+        assert model.alert(model.state()['step'])
+        raise
+    assert model.move('restore_pending', 'done')
+    return True
+
+
+@pytest.mark.parametrize('sources', [('loss', 'cutoff'), ('loss', 'cutoff', 'watch')])
+def test_concurrent_stops_and_replays_execute_one_rollback(backstop, monkeypatch, sources):
+    barrier = threading.Barrier(len(sources))
+
+    def deliver(source):
+        supervisor = StopModel(backstop.path)
+        barrier.wait(timeout=5)
+        return supervisor.signal(source, backstop.clock.time(), lost=True)
+
+    with ThreadPoolExecutor(max_workers=len(sources)) as pool:
+        results = list(pool.map(deliver, sources))
+    assert results.count(True) == 1
+    restarted = StopModel(backstop.path)
+    assert restarted.state()['winner'] == sources[results.index(True)]
+    assert not restarted.signal('loss', backstop.clock.time(), lost=True)
+    assert run_claim(backstop, monkeypatch)
+    assert restarted.state()['step'] == 'done'
+    for source in sources:
+        assert not restarted.signal(source, backstop.clock.time(), lost=True)
+    assert not run_claim(backstop, monkeypatch)
+    assert backstop.cluster.events == ['deactivate', 'park', 'restart', 'park', 'restore']
+
+
+def test_revocation_survives_restart_without_disabling_emergency_park(backstop, monkeypatch):
+    backstop.model.revoke_reads()
+    assert StopModel(backstop.path).signal('cutoff', backstop.clock.time())
+    with pytest.raises(Refused, match='write_denied'):
+        run_claim(backstop, monkeypatch)
+    assert backstop.model.state()['alert']
+    assert backstop.cluster.parked and backstop.cluster.events == ['deactivate', 'park']
+
+
+def test_revocation_after_good_samples_blocks_restore(backstop, monkeypatch):
+    assert backstop.model.signal('cutoff', backstop.clock.time())
+    command = backstop.cluster.command
+
+    def revoke_on_final_park(*args, **kwargs):
+        result = command(*args, **kwargs)
+        if args[:2] == ('patch', 'deployment') and 'restart' in backstop.cluster.events:
+            StopModel(backstop.path).revoke_reads()
+        return result
+
+    monkeypatch.setattr(backstop.cluster, 'command', revoke_on_final_park)
+    with pytest.raises(Refused, match='write_denied'):
+        run_claim(backstop, monkeypatch)
+    assert backstop.model.state()['alert']
+    assert backstop.cluster.events == ['deactivate', 'park', 'restart', 'park']
+
+
+def test_only_preapproved_run_and_executor_get_replacement_reads(backstop):
+    model = backstop.model
+    request = reader.Request('rollback', reader.incarnation(pod('replacement', trial=True)), False, START)
+    assert not model.signal('loss', START + 10)
+    assert not model.signal('cutoff', START + ops.CAP - 1)
+    assert not model.signal('loss', START + 10, lost=True, epoch=START - 1)
+    assert model.signal('cutoff', START + ops.CAP)
+    assert backstop.issue('executor', request) is None
+    assert model.move('claimed', 'verifying')
+    for caller in ('loss', 'cutoff', 'watch'):
+        assert backstop.issue(caller, request) is None
+    assert backstop.issue('executor', replace(request, start=START - 1)) is None
+    assert backstop.issue('executor', replace(request, target=('other', 'worker-0', 0))) is None
+    assert backstop.issue('executor', request) is not None
+    model.revoke_reads()
+    assert backstop.issue('executor', request) is None
+
+
+@pytest.mark.parametrize('fault', ['revoked', 'expired'])
+def test_loss_then_authority_ends_during_verification(backstop, monkeypatch, fault):
+    model = backstop.model
+    backstop.clock.time = lambda: START + 10
+    assert model.signal('loss', backstop.clock.time(), lost=True)
+
+    def interrupt(_):
+        if fault == 'revoked':
+            StopModel(backstop.path).revoke_reads()
+        else:
+            backstop.clock.time = lambda: START + 10 + 5400
+
+    backstop.clock.sleep = interrupt
+    with pytest.raises(Refused, match='access_unavailable'):
+        run_claim(backstop, monkeypatch)
+    assert model.state()['alert']
+    assert not model.signal('cutoff', START + ops.CAP)
+    assert backstop.cluster.parked and backstop.cluster.events == ['deactivate', 'park', 'restart', 'park']
+
+
+@pytest.mark.parametrize('crash', ['before_commit', 'after_commit'])
+def test_lost_restart_ack_never_reissues_scale_or_restores(backstop, monkeypatch, crash):
+    assert backstop.model.signal('cutoff', backstop.clock.time())
+    with pytest.raises(LostExecutor):
+        run_claim(backstop, monkeypatch, crash=crash)
+
+    # A new supervisor reads the remote state. It may only compensate, never
+    # replay the unknown write or infer fresh unboosted evidence from a replica.
+    def recover():
+        model = StopModel(backstop.path)
+        if model.alert('restart_pending'):
+            monkeypatch.setattr(ops, 'kubectl', backstop.cluster.command)
+            if ops.deployment(ops.PB)['replicas'] or ops.pods(ops.PB):
+                ops.park()
+
+    assert backstop.model.state()['step'] == 'restart_pending'
+    assert not StopModel(backstop.path).signal('loss', backstop.clock.time(), lost=True)
+    recover()
+    recover()
+    assert backstop.model.state()['alert']
+    assert not run_claim(backstop, monkeypatch)
+    expected = ['park', 'restart', 'park'] if crash == 'after_commit' else ['park']
+    assert backstop.cluster.parked and backstop.cluster.events == ['deactivate', *expected]

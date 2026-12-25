@@ -3,6 +3,9 @@
 **Offline only.** The CLI refuses execution until a separately reviewed
 private reader is installed. No pod proxy or cached-query fallback exists.
 The commands below describe the eventual Release procedure.
+See the [access and rollback design review](phrase-boost-access.md) before
+considering any execution. The draft lacks a trusted channel and a shared
+rollback claim. Its direct watch and manual rollback commands can race.
 
 Release owns any writes. This procedure requires a separate Release decision,
 batch halt clearance, independent review and batch custody acknowledgment.
@@ -140,7 +143,8 @@ python -m scripts.phrase_boost_canary rollback --execute
 Verify the rule inactive, the canary flag false, old pod gone, one restarted
 pod processing fresh primary windows with no requests or bias, then zero
 canary pods before restoring the original HPA. If the writer fails the pod
-is still parked. Recover access, deactivate the rule and rerun rollback.
+is still parked. Escalate to Release to reconcile the original run before
+any further write. Never blindly rerun rollback after an uncertain result.
 A failed probe leaves the slot reserved for investigation. The worker
 independently refuses requests and cached bias after the immutable deadline.
 
