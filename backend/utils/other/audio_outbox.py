@@ -17,7 +17,7 @@ from utils.other.raw_live_source import receipt_bucket
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.other import storage
 from utils.other.raw_audio import CapturePack, decode_capture
-from utils.other.audio_outbox_metrics import CUSTODY_COMMITS, record_failure
+from utils.other.audio_outbox_metrics import CUSTODY_COMMITS, LiveAudioWindow, record_failure
 from utils.other.audio_frame_table import FRAME_SCHEMA, MAX_MANIFEST_BYTES, validate_frames
 
 
@@ -81,6 +81,7 @@ def commit_capture(
     frames: list[dict],
     *,
     data_protection_level: str | None = None,
+    observation: LiveAudioWindow | None = None,
 ) -> AudioReceipt:
     """Return an audio-only receipt, never a transcript-commit certificate."""
     try:
@@ -108,6 +109,10 @@ def commit_capture(
             bucket = receipt_bucket(private, route['bucket'])
             prior = route.get('receipt')
         routed = bucket.name != private.name
+        if observation is not None:
+            observation.bucket_mode = 'regional' if routed else 'private'
+            if prior:
+                observation.stored = True
         identity = digest if framed or routed else None
         if framed or routed:
             validate_frames(frames, int(metadata['sample_rate']), allow_empty=not framed)
@@ -182,6 +187,8 @@ def commit_capture(
         if routed:
             # Publish discovery only when both exact generations are durable.
             raw_live_route_writes.publish(uid, cid, receipt.to_dict())
+        if observation is not None:
+            observation.stored = True
         CUSTODY_COMMITS.inc()
         if metadata.get('conversation_id'):
             storage.invalidate_pack_index(private, uid, str(metadata['conversation_id']))
@@ -242,6 +249,7 @@ def commit_pcm_window(
     data_protection_level: str | None = None,
     clock_source: str = 'server_projected',
     framed: bool = False,
+    observation: LiveAudioWindow | None = None,
 ) -> AudioReceipt:
     """Commit one immutable media+manifest pair for a window of PCM frames.
 
@@ -283,6 +291,7 @@ def commit_pcm_window(
         metadata,
         frames,
         data_protection_level=data_protection_level,
+        observation=observation,
     )
 
 

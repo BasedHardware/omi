@@ -54,7 +54,7 @@ flight falls through to the normal delete.
 | Command | Effect |
 | --- | --- |
 | `hold status <uid>` | Hold document, deletion gate, account-deletion state, hold events, deletes made while held |
-| `hold place <uid> [--review-by YYYY-MM-DD] --apply` | Places (or refreshes the audit fields of) a hold; default review in 180 days, at most 730; verifies the fence afterwards; sets a GCS temporary hold across the account's `syncing-local` and batch staging objects via paginated scans (idempotent, rerun to cover new objects; see [support-api-cloud-run.md](support-api-cloud-run.md#legal-holds-and-the-staging-bucket)) |
+| `hold place <uid> [--review-by YYYY-MM-DD] --apply` | Places (or refreshes the audit fields of) a hold; default review in 180 days, at most 730; verifies the fence afterwards; sets a GCS temporary hold across the account's `syncing-local` and batch staging objects via paginated scans, including hidden versions that its age rule will erase (idempotent, rerun to cover new objects; see [support-api-cloud-run.md](support-api-cloud-run.md#legal-holds-and-the-staging-bucket)) |
 | `hold release <uid> --apply` | Releases; verifies deletion is permitted again; clears only the staging and `syncing-local` holds `place` set; reports follow-up |
 | `hold list [--all]` | Active holds, with `review_overdue` and `missing_audit` flags |
 

@@ -12,6 +12,7 @@ from fastapi import HTTPException
 
 from config import conversations_v3 as switch
 from config import rollout_cohorts as policy
+from database import conversation_tombstones
 from database import conversations as db
 from routers import conversations as routes, episodes
 from utils.conversations.v3 import service, audio, triggers
@@ -692,6 +693,7 @@ def test_visibility_predicate_requires_recording_opt_in(include):
 @pytest.mark.parametrize('allow', [False, True])
 def test_by_id_recording_opt_in(monkeypatch, allow):
     monkeypatch.setattr(db, 'get_conversation', lambda *a, **kw: {'id': 'r', 'recording': True})
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
     if allow:
         assert routes._get_valid_conversation_by_id('synthetic', 'r', allow_recording=True)['id'] == 'r'
@@ -761,6 +763,8 @@ def test_released_episode_and_home_kind_fallback(monkeypatch):
 
 
 def test_audio_alias_is_owner_checked(monkeypatch):
+    monkeypatch.setattr(conversation_tombstones, "is_deleted", lambda uid, cid: False)
+
     calls = []
 
     def load(uid, cid):
@@ -798,6 +802,7 @@ def test_index_planted_recording_is_rejected_on_hydration(monkeypatch):
         }
     )
     monkeypatch.setattr(db, 'db', client)
+    monkeypatch.setattr(db.conversation_markers, 'deleted_ids', lambda uid, ids, **kwargs: set())
     assert [r['id'] for r in db._get_conversations_by_id('synthetic', ['r', 'short'])] == ['short']
     assert len(db._get_conversations_by_id('synthetic', ['r', 'short'], include_recordings=True)) == 2
 
@@ -1156,6 +1161,7 @@ def test_merge_rejects_recording_before_admission(monkeypatch):
     from models.conversation import MergeConversationsRequest
 
     monkeypatch.setattr(db, 'get_conversation', lambda *a, **kw: {'id': 'r', 'recording': True})
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
     with pytest.raises(HTTPException) as error:
         routes.merge_conversations(MergeConversationsRequest(conversation_ids=['r', 'c']), BackgroundTasks(), 'u')
@@ -1164,6 +1170,7 @@ def test_merge_rejects_recording_before_admission(monkeypatch):
 
 def test_reprocess_rejects_recording_before_processing(monkeypatch):
     monkeypatch.setattr(db, 'get_conversation', lambda *a, **kw: {'id': 'r', 'recording': True})
+    monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
     with pytest.raises(HTTPException) as error:
         routes.reprocess_conversation('r', uid='u')

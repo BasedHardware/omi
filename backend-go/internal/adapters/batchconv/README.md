@@ -26,6 +26,24 @@ builder. The live lookup looks past the uploads' own rows. The tests are in
 `session_v3_test.go` and, for the row both languages store and the resulting
 card, `backend/tests/unit/test_go_v3_uploads.py`.
 
+A flush whose document would pass 900 KiB, or whose encoded transcript passes
+768 KiB, stores the transcript in Python's multipart format
+(`internal/platform/transcriptparts`) under the same conversation, in the same
+fenced transaction: the parent holds the manifest, `transcript_parts_present`
+and the lineage fingerprint, the new parts are written beside it, and a part
+the manifest stops naming is queued on the retirement marker for Python's
+sweep. Unchanged parts keep their IDs. Below the budget nothing changes. Only an
+owner `PartsEnabled` admits is promoted into parts (workerd:
+`CONVERSATIONS_V3_MULTIPART_WRITES` with its cohort). A conversation already in
+parts is always read and keeps taking words in parts with the switch off, Go-
+or Python-written. Locked rows, backfill lineage and recurring-voice links
+stay inline, as in Python. An empty placeholder with parts is never deleted by
+the empty cleanup. Tests: `TestLongSessionSavesInPartsAndTakesLateWords`,
+`TestSmallSessionStoredBytesAreUnchanged`, `TestAbortedPartsWriteLeavesNoOrphans`
+and `TestSessionWritesIntoAPythonMultipartConversation` in workerd,
+`TestPlaceholderWithTranscriptPartsIsNotUntouched` and
+`TestPartsEligibilityFollowsPythonExclusions` here.
+
 `TestSessionPublicationCountsAndDeletionFence` verifies the Firestore write
 fence and measured operations. `TestSessionLiveReplaceKeepsTextAndSpeakerEdits`
 verifies replacement against an edited live row on the emulator.

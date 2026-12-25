@@ -124,13 +124,10 @@ def multipart_transcript_write_enabled(uid: str) -> bool:
 
 
 def multipart_transcript_reclamation_enabled() -> bool:
-    """Requires explicit activation after bounded readers are serving and drained."""
-    cohort = parse_cohort(os.getenv('CONVERSATIONS_V3_MULTIPART_WRITE_COHORT'))
-    return (
-        bool(cohort and (cohort[0] or cohort[1]))
-        and default_off('CONVERSATIONS_V3_MULTIPART_WRITES')
-        and default_off('CONVERSATIONS_V3_MULTIPART_RECLAIM')
-    )
+    """Requires explicit activation after bounded readers are serving and drained. It does not
+    follow the write switch: a conversation already in parts keeps retiring parts while new
+    promotions are off, and its queue of at most 128 must keep draining."""
+    return default_off('CONVERSATIONS_V3_MULTIPART_RECLAIM')
 
 
 def size_quarantine_enabled() -> bool:

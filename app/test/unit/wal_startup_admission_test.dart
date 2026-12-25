@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -102,6 +103,40 @@ void main() {
         reason: 'later deltas must retain files loaded at startup');
     expect(await File('${documents.path}/${old.filePath}').readAsBytes(), [1, 2, 3]);
   });
+  for (final race in [false, true]) {
+    test('resume retries a locked startup index without a new recording (race=$race)', () async {
+      final releaseRead = Completer<void>();
+      final old = await seedOldRow();
+      final failed = Completer<void>();
+      var loads = 0;
+      final sync = LocalWalSyncImpl(_Listener(), loadWals: () async {
+        if (++loads == 1) {
+          failed.complete();
+          await releaseRead.future;
+          throw const FileSystemException('locked');
+        }
+        return WalFileManager.loadWals();
+      });
+      addTearDown(() async {
+        await sync.stop();
+        (await sync.indexWorkerForTesting)?.close();
+      });
+      sync.start();
+      await failed.future;
+      if (!race) {
+        releaseRead.complete();
+        await pumpEventQueue();
+      }
+      expect(sync.fleetInventoryReady, isFalse);
+      sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      if (race) releaseRead.complete();
+      await sync.walReady.timeout(const Duration(seconds: 5));
+      expect(loads, 2);
+      expect(sync.testWals.single.filePath, old.filePath);
+      expect(await File('${documents.path}/${old.filePath}').readAsBytes(), [1, 2, 3]);
+    });
+  }
   for (final deltaWriter in [true, false]) {
     test('failed admission persists capture and retries on flush (delta=$deltaWriter)', () async {
       final old = await seedOldRow();

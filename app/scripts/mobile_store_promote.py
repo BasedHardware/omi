@@ -695,13 +695,13 @@ def _submit_android_edit(
     retained (one staged release per PUT), and their version codes must not
     overlap the written release's.
     """
-    if hold_if_required and (
-        not automatic_review
-        or status != "inProgress"
-        or user_fraction != ANDROID_INITIAL_ROLLOUT_FRACTION
-        or base_release is not None
-    ):
-        raise PromotionError(f"Play held fallback is permitted only for an initial {ANDROID_INITIAL_ROLLOUT_FRACTION:.0%} submission")
+    initial_submission = (
+        status == "inProgress" and user_fraction == ANDROID_INITIAL_ROLLOUT_FRACTION and base_release is None
+    )
+    if hold_if_required and not (automatic_review and (initial_submission or status == "halted")):
+        raise PromotionError(
+            f"Play held fallback is permitted only for a halt or an initial {ANDROID_INITIAL_ROLLOUT_FRACTION:.0%} submission"
+        )
     if status is None:
         status = "draft" if CHANGES_NOT_SENT_FOR_REVIEW else "completed"
     if status not in PLAY_RELEASE_STATUSES:
@@ -751,8 +751,8 @@ def _submit_android_edit(
                 client.edits().commit(**commit_kwargs).execute()
                 return False
             except Exception as exc:
-                # A fallback is safe only for a new 1% submission and Play's explicit
-                # refusal to accept the automatic commit. A network error is ambiguous.
+                # A fallback is safe only for a new 10% submission or a halt, and only on Play's
+                # explicit refusal to accept the automatic commit. A network error is ambiguous.
                 if (
                     not hold_if_required
                     or getattr(getattr(exc, "resp", None), "status", None) != 400

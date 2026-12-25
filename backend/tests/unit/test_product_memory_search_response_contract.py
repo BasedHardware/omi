@@ -258,9 +258,12 @@ def budgeted_product_search(monkeypatch):
         },
     )
     legacy_documents = {legacy_path: legacy}
+    # A one-row cap can verify an unlinked memory. The next record also
+    # exercises source checks when the full budget is available.
+    first = _memory_item('canonical-b', tier=MemoryLayer.long_term).model_dump()
     canonical = [
-        snapshot(f'{canonical_path}/{name}', _memory_item(name, tier=MemoryLayer.long_term).model_dump())
-        for name in ('canonical-b', 'canonical-a')
+        snapshot(f'{canonical_path}/canonical-b', {**first, 'evidence': [], 'user_asserted': True}),
+        snapshot(f'{canonical_path}/canonical-a', _memory_item('canonical-a', tier=MemoryLayer.long_term).model_dump()),
     ]
     query = Mock()
     query.select.return_value = query
@@ -280,6 +283,9 @@ def budgeted_product_search(monkeypatch):
         paths = [reference.path for reference in refs]
         if not paths:
             return []
+        if paths == ['users/u1/deleted_conversations/conv1']:
+            assert kwargs.pop('field_paths') == ['id']
+            return rpc('source check', [snapshot(paths[0])], control=True)(**kwargs)
         if paths and all(path in legacy_documents for path in paths):
             return rpc('hydrate', [legacy_documents[path] for path in paths])(**kwargs)
         if paths and all(
@@ -290,12 +296,17 @@ def budgeted_product_search(monkeypatch):
         return rpc('suppression batch', [SimpleNamespace(exists=False)])(**kwargs)
 
     query.document.side_effect = lambda name: document(f'users/u1/memories/{name}')
+    markers = SimpleNamespace(document=lambda name: document(f'users/u1/deleted_conversations/{name}'))
     db = SimpleNamespace(
         document=document,
         collection=lambda path: (
             SimpleNamespace(stream=scan)
             if path == canonical_path
-            else SimpleNamespace(document=lambda uid: SimpleNamespace(collection=lambda name: query))
+            else SimpleNamespace(
+                document=lambda uid: SimpleNamespace(
+                    collection=lambda name: markers if name == 'deleted_conversations' else query
+                )
+            )
         ),
         get_all=get_all,
     )
@@ -362,7 +373,8 @@ def budgeted_product_search(monkeypatch):
         query.stream.side_effect = rpc('legacy index', rows)
         return expected_ids
 
-    with TestClient(app, raise_server_exceptions=False) as client:
+    # Surface failed RPC budget assertions instead of masking them as HTTP 500s.
+    with TestClient(app) as client:
         yield client, calls, failing_scan, lambda: elapsed, set_scan_results, set_legacy_results
 
 
@@ -381,6 +393,7 @@ def test_product_search_budget_reaches_all_reads_and_preserves_released_page(bud
         'suppression batch',
         'suppression batch',
         'hydrate',
+        'source check',
     ]
     body = response.json()
     assert [item['memory_id'] for item in body['items']] == ['canonical-a', 'canonical-b']
@@ -419,11 +432,7 @@ def test_product_search_backing_store_error_does_not_return_empty_page(budgeted_
         assert response.status_code == 503
         assert response.json() == {'detail': 'Canonical memory unavailable'}
         assert calls == ['authorization', 'authorization', 'canonical scan']
-        assert not [
-            record
-            for record in caplog.records
-            if record.name == memory_product.logger.name and record.getMessage().startswith('memory search outcome ')
-        ]
+        assert not [record for record in caplog.records if record.name == memory_product.logger.name]
         assert not any(record.getMessage() == 'ordinary info should stay capped' for record in caplog.records)
     assert info_cap.tokens == 0
     _assert_ordinary_info_capture_resumes(caplog)
@@ -463,11 +472,7 @@ def test_product_search_logs_one_privacy_safe_outcome_matching_response_header(
         assert response.status_code == 200
         expected_header = 'true' if expected_outcome == 'truncated' else None
         assert response.headers.get('X-Omi-List-Truncated') == expected_header
-        records = [
-            record
-            for record in caplog.records
-            if record.name == memory_product.logger.name and record.getMessage().startswith('memory search outcome ')
-        ]
+        records = [record for record in caplog.records if record.name == memory_product.logger.name]
         assert len(records) == 1
         assert records[0].msg == 'memory search outcome route=/memory/search outcome=%s'
         assert records[0].args == (expected_outcome,)
@@ -506,8 +511,42 @@ def test_product_search_scan_cap_preserves_prefix_when_deadline_hits_at_cap(
     assert calls == ['authorization', 'authorization', 'canonical scan']
 
 
-def test_product_search_deadline_before_scan_cap_still_returns_retry(budgeted_product_search, monkeypatch):
-    monkeypatch.setenv('OMI_MEMORY_SEARCH_MAX_SCAN_ROWS', '2')
+def _assert_search_failure(caplog, expected):
+    records = [record for record in caplog.records if record.name == memory_product.logger.name]
+    assert [record.getMessage() for record in records] == ['memory search failure route=/memory/search ' + expected]
+    assert records[0].levelno == logging.WARNING
+    assert records[0].exc_info is None
+    assert records[0].stack_info is None
+    assert records[0].omit_trace is True
+
+
+@pytest.mark.parametrize('reason, logged', [('deadline', 'deadline'), ('documents', 'documents'), ('private', 'other')])
+def test_product_search_failure_before_scan(budgeted_product_search, monkeypatch, caplog, reason, logged):
+    from utils.other.list_budget import ListReadBudgetExhausted
+
+    client, calls, *_ = budgeted_product_search
+    caplog.set_level(logging.INFO, logger=memory_product.logger.name)
+    monkeypatch.setattr(
+        memory_product, '_require_product_authorization', Mock(side_effect=ListReadBudgetExhausted(reason))
+    )
+
+    response = client.get('/memory/search', params={'query': 'synthetic query'})
+
+    assert response.status_code == 503
+    assert response.json() == {'detail': 'memory_search_busy'}
+    assert response.headers['Retry-After'] == '1'
+    assert calls == []
+    _assert_search_failure(
+        caplog,
+        f'reason={logged} phase=authorization cap_enabled=False cap_reached=False '
+        'remaining_scan_rows=unset docs_scanned=0 elapsed_seconds=3.000 firestore_deadline=False',
+    )
+
+
+def test_product_search_deadline_before_scan_cap_still_returns_retry(budgeted_product_search, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger=memory_product.logger.name)
+    # Allow two canonical candidates even with room for their source checks.
+    monkeypatch.setenv('OMI_MEMORY_SEARCH_MAX_SCAN_ROWS', '5')
     client, calls, failing_scan, _, _, _ = budgeted_product_search
     failing_scan(DeadlineExceeded('synthetic deadline'))
 
@@ -517,6 +556,11 @@ def test_product_search_deadline_before_scan_cap_still_returns_retry(budgeted_pr
     assert response.json() == {'detail': 'memory_search_busy'}
     assert response.headers['Retry-After'] == '1'
     assert calls == ['authorization', 'authorization', 'canonical scan']
+    _assert_search_failure(
+        caplog,
+        'reason=deadline phase=search cap_enabled=True cap_reached=False '
+        'remaining_scan_rows=4 docs_scanned=2 elapsed_seconds=20.000 firestore_deadline=True',
+    )
 
 
 def test_product_search_scan_cap_bounds_legacy_index_status_and_hydration(budgeted_product_search, monkeypatch):

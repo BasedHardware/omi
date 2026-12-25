@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-sign-out-unsaved-dark.png",
+      "platform": "desktop-windows",
+      "description": "Sign-out dialog when two recordings could not upload, OS set to dark mode. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-desktop-windows-sign-out-unsaved-light.png",
+      "platform": "desktop-windows",
+      "description": "Sign-out dialog when two recordings could not upload, OS set to light mode. The app has one dark theme, so it matches the dark image. Synthetic data.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

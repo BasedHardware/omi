@@ -39,7 +39,6 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/core/app_shell.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/auth/clear_user_state.dart';
 
 class OnboardingWrapper extends StatefulWidget {
   const OnboardingWrapper({super.key, this.forceAuthPage = false});
@@ -517,10 +516,14 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     _closeEnrollment();
     final navigator = Navigator.of(context, rootNavigator: true);
     final rootContext = globalNavigatorKey.currentContext;
-    if (rootContext != null && rootContext.mounted) await clearAllUserState(rootContext);
+    if (rootContext != null && rootContext.mounted) {
+      await rootContext.read<AuthenticationProvider>().retireUserState(rootContext);
+    }
     await SharedPreferencesUtil().clear();
     await AuthService.instance.signOut();
-    navigator.pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);
+    if (navigator.mounted) {
+      navigator.pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);
+    }
   }
 
   Widget _background() {

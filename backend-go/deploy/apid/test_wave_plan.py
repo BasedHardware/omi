@@ -744,6 +744,12 @@ def test_mcp_read_post_requires_direct_origin_and_matching_search_mode(tmp_path)
     assert any("OMI_PINECONE_ENABLED" in err for err in wave_plan.backend_drift(w, serving)[0])
 
 
+def test_chart_accepts_the_mcp_search_forward_kill_switch(tmp_path):
+    env = [*wave_plan.wave("mcp-read-post")["env"], {"name": "OMI_GO_MCP_SEARCH_FORWARD", "value": "false"}]
+    objects = render(*PROD_INSTALL[:2], *wave_values(tmp_path, "mcp-read-post", env=env), *PROD_INSTALL[2:])
+    assert env[-1] in container(objects)["env"]
+
+
 def test_plan_keeps_other_services_rules_untouched():
     live = snapshot()
     after = apply(live, wave_plan.plan(live, "2B", 0, 10))
