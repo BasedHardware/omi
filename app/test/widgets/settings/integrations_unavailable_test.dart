@@ -16,6 +16,7 @@ import 'package:omi/providers/integration_provider.dart';
 import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/ui/ui.dart';
 
+import '../../support/surface_render.dart';
 import '../../support/test_browser.dart';
 
 class _InertAddApp extends AddAppProvider {
@@ -30,6 +31,7 @@ class _NoChatApps extends MessagingChannelsProvider {
 }
 
 void main() {
+  setUpAll(loadSurfaceRenderFonts);
   Future<TestBrowser> pumpIntegrations(WidgetTester tester, IntegrationProvider integrations) async {
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
@@ -51,7 +53,7 @@ void main() {
         ChangeNotifierProvider<MessagingChannelsProvider>(create: (_) => _NoChatApps()),
       ],
       child: MaterialApp(
-        theme: buildOmiTheme(),
+        theme: buildOmiTheme(brightness: Brightness.light),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: const [Locale('en')],
         home: const IntegrationsPage(),
@@ -80,6 +82,19 @@ void main() {
     expect(find.byType(DeviceCalendarDetailPage), findsOneWidget);
     expect(find.byKey(const ValueKey('device_calendar_connect')), findsOneWidget);
     expect(browser.launches, isEmpty);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
+
+  testWidgets('Apple Health is offered on iPhone only', (tester) async {
+    await pumpIntegrations(
+      tester,
+      IntegrationProvider(
+        fetchStatus: (key) async => IntegrationResponse(appKey: key, connected: false),
+        persistPref: (_, __) async {},
+      ),
+    );
+    await writeSurfaceRender(tester, 'integrations-${defaultTargetPlatform.name}');
+    expect(find.text('Task Integrations'), findsOneWidget);
+    expect(find.text('Apple Health'), defaultTargetPlatform == TargetPlatform.iOS ? findsOneWidget : findsNothing);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
 
   const desktop = TargetPlatformVariant({TargetPlatform.macOS});
