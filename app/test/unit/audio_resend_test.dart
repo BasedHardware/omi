@@ -281,15 +281,16 @@ void main() {
 
   test('an upload the server would refuse for its size is not made', () async {
     final server = _Server([
-      [window(0, 0, 300), window(0, 600, 300), window(0, 1200, 300)]
+      [window(0, 0, 300), window(0, 600, 300), window(0, 1200, 300), window(0, 2400, 300)]
     ]);
     final ledger = _Ledger([
       for (var i = 0; i <= AudioResend.maxFiles; i++) copy(i * 3, seconds: 3),
       copy(600, seconds: 300, bytes: 3),
       copy(1200, seconds: 300, bytes: 3),
+      copy(2400, seconds: AudioResend.maxSeconds + 1),
     ]);
     // Sparse, so the test writes nothing.
-    final big = File(ledger.files.last.path).openSync(mode: FileMode.write);
+    final big = File(ledger.files[ledger.files.length - 2].path).openSync(mode: FileMode.write);
     big.truncateSync(AudioResend.maxBytes + 1);
     big.closeSync();
     await phone(server).run(ledger);

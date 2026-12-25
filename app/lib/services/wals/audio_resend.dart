@@ -51,9 +51,11 @@ class AudioResend {
   /// Sound sent in one UTC day, by the length of the files.
   static const maxSecondsPerDay = 4 * 3600;
 
-  /// The server's limits for one stretch, with room for the form around the files.
+  /// The server's limits for one stretch, with some room: files, bytes with the form around them, and frames. A frame is
+  /// 10 ms or longer, so the seconds bound them. More is refused every time and costs the stretch a day, so it stays here.
   static const maxFiles = 80;
   static const maxBytes = 66 * 1000 * 1000;
+  static const maxSeconds = 1950;
 
   static const minBattery = 50;
 
@@ -106,7 +108,7 @@ class AudioResend {
     try {
       for (final stretch in _plan!.stretches) {
         if (day.tried.contains(stretch.window.id)) continue;
-        final seconds = stretch.files.fold(0, (sum, file) => sum + file.seconds);
+        final seconds = _seconds(stretch);
         if (day.seconds + seconds > maxSecondsPerDay) break;
         if (!current() || !await _phoneReady() || !current()) return;
         // On disk before the files leave: whatever happens next, this stretch waits for another day.
@@ -156,7 +158,8 @@ class AudioResend {
         final matched = await compute(matchResend, (windows, copies));
         // Counted before anything is sent, so the server knows what a phone still has. Only a count: a miss is fine.
         await _api.held(page, matched.length, matched.fold(0, (sum, stretch) => sum + stretch.heldSeconds), current);
-        found.addAll(matched.where((stretch) => stretch.files.length <= maxFiles && stretch.bytes <= maxBytes));
+        found.addAll(matched.where((stretch) =>
+            stretch.files.length <= maxFiles && stretch.bytes <= maxBytes && _seconds(stretch) <= maxSeconds));
       }
       page = next != null && next > page ? next : null;
       if (!current() || !_foreground()) return null;
@@ -177,6 +180,8 @@ class AudioResend {
         return true;
     }
   }
+
+  static int _seconds(ResendStretch stretch) => stretch.files.fold(0, (sum, file) => sum + file.seconds);
 
   void _quiet([Duration? wait]) => _quietUntil = _now().add(wait != null && wait > _pause ? wait : _pause);
 
