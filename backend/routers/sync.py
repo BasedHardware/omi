@@ -141,6 +141,8 @@ from utils.executors import (
 from utils.fair_use import (
     get_hard_restriction_status,
     is_daily_audio_ceiling_exceeded,
+    record_dg_usage_ms,
+    record_speech_ms,
 )
 from utils.observability.fallback import record_fallback
 from utils.multipart import MultipartMaxPartSizeRoute, SYNC_AUDIO_MAX_PART_SIZE, max_part_size
@@ -223,7 +225,7 @@ from utils.sync.rate_limit import (
     retry_after_until_next_utc_day,
     validated_correlation_id,
 )
-from utils.sync.backfill import release_backfill_slot
+from utils.sync.backfill import release_backfill_slot, reserve_backfill_speech
 from config.batch_pipeline_coverage_wait import (
     coverage_precheck_enabled,
     coverage_recovery_enabled,
