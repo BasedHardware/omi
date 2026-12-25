@@ -434,7 +434,8 @@ class _Save:
         back in the next save, so ending on those alone could repeat the same save for ever.
         """
         advanced = False
-        for piece in pieces:
+        # The shorter of two pieces with one start goes first: the longer then adds only the rest, if it is the same sound.
+        for piece in sorted(pieces, key=lambda p: (p['capture_start'], p['capture_end'])):
             result = _save_piece(self, piece)
             if result in REFUSED:
                 return self._moved() or result
