@@ -677,11 +677,13 @@ def test_purge_after_seven_days_in_any_state(setup, cli, days, outcome):
     assert cli('purge')['rows'][0]['outcome'] == outcome
 
 
-def test_purge_stops_for_a_legal_hold(setup, monkeypatch):
+def test_purge_stops_for_a_legal_hold(setup):
     setup.run()
     setup.db.rows.pop(ROW)
-    monkeypatch.setattr(quiet.legal_holds, 'validate_legal_hold_snapshot', lambda s: s.to_dict())
-    setup.db.rows['legal_holds/secret'] = {'active': True}
+    holds = quiet.legal_holds
+    setup.db.rows['legal_holds/secret'] = dict(
+        schema_version=holds.LEGAL_HOLD_SCHEMA_VERSION, issuer=min(holds._AUTHORIZED_ISSUERS), active=True
+    )
     with pytest.raises(tool.Refused, match='legal_hold'):
         tool.Purge(setup.db, 'job', Counter(), Counter()).finish(False, True)
     assert LEDGER in setup.db.rows
