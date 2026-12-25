@@ -1,43 +1,61 @@
-"""Bounded playback-metadata maintenance for the projection repair queue."""
+"""Playback repair: walk the marker queue, and rebuild only the lists that miss stored audio."""
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 import logging
 import re
-
-from prometheus_client import Counter as MetricCounter, Gauge
+import threading
 
 from google.api_core.exceptions import FailedPrecondition, GoogleAPICallError, NotFound
+from google.cloud import firestore
+from prometheus_client import Counter as MetricCounter, Gauge
 
+from config import playback_repair as limits
 from config.batch_pipeline_projection_rebuild import enabled as durable_debt_enabled
 from database import record_projection_rebuild as jobs
 from database._client import get_firestore_client
 from database.firestore_document_probe import FIRESTORE_BILLED_READS
-from utils.batch_pipeline.record_projection_rebuild import (
-    RawProjectionInvalid,
-    has_retained_raw_conversation_objects,
-    rebuild,
-)
+from utils.batch_pipeline.record_projection_rebuild import RawProjectionInvalid, classify, rebuild
 
 logger = logging.getLogger(__name__)
-MAX_PER_PASS = 128
-READS_BEFORE_NEXT_MARKER = 800
+PASS_MARKERS = 1000
+OLD_SHARE = 250  # At least this many of a pass go to markers older than the recent window.
+CHUNK = 100
+WORKERS = 32
+# One pass may not spend more than this. It is charged before the pass starts, so a killed pod cannot hide spending.
+PASS_READS = 6000
+PASS_LISTINGS = 4000
+LISTINGS_PER_CHECK = 3  # Encoded chunks, raw packs, regional raw packs.
+SETTLE = timedelta(minutes=15)  # Pusher's own retries finish first.
+RECENT = timedelta(days=14)
+OLD_LAP_EVERY = timedelta(days=1)
+GONE_AFTER = timedelta(days=1)
+RAW_INVALID_AFTER = timedelta(days=7)
+ROW_FIELDS = [
+    'deleted',
+    'discarded',
+    'sync_merged_into',
+    'v3_audio_erased',
+    'private_cloud_sync_enabled',
+    'record_upload_sessions',
+    'status',
+]
+MAINTENANCE_COLLECTION = 'record_projection_maintenance'
+STATE_DOCUMENT = 'playback-repair-v1'
+TERMINAL_SWEEP_COOLDOWN = timedelta(days=1)
+# Outcomes that settle the marker: nothing is left to repair.
+SETTLED = {True: 'rebuilt', False: 'owner_gone', 'unchanged': 'unchanged', 'too_large': 'too_large'}
 DISPOSITIONS = MetricCounter('omi_projection_rebuild_dispositions', 'Projection marker outcomes', ['disposition'])
 READS = Gauge('omi_projection_rebuild_pass_reads', 'Observed Firestore billed-equivalent reads for the pass')
-MAX_COLLECTION_MARKERS = 10000
-NO_OBJECTS_MAX_AGE_SECONDS = 7 * 86400
-MAINTENANCE_COLLECTION = 'record_projection_maintenance'
-CONSUMER_CHECKPOINT_ROWS = 16
-TERMINAL_SWEEP_COOLDOWN = timedelta(days=1)
-BACKLOG = Gauge('omi_projection_rebuild_marker_count', 'Bounded marker count; saturated at collection limit plus one')
 EXACT_DEPTH = Gauge('omi_projection_rebuild_depth', 'Full queue count from the hourly census')
-OLDEST = Gauge('omi_projection_rebuild_oldest_age_seconds', 'Age of the oldest scheduled request')
-AT_CAPACITY = Gauge('omi_projection_rebuild_at_capacity', 'Marker collection exceeds its maintenance limit')
-PRESSURE_BLOCKED = Gauge(
-    'omi_projection_rebuild_pressure_blocked',
-    'Observed stale-marker retirement blocked by producer fences under pressure',
+RECENT_WAIT = Gauge(
+    'omi_projection_rebuild_recent_wait_seconds', 'How long the newest unvisited stretch of the queue has waited'
 )
+BUDGET_STOPPED = Gauge('omi_projection_rebuild_budget_stopped', 'The job stopped at its daily read or total cost limit')
+SPENT = Gauge('omi_projection_rebuild_spent_usd', 'Estimated total cost of the repair so far')
+LAST_PASS = Gauge('omi_projection_rebuild_last_pass_timestamp_seconds', 'When a pass last ended without an error')
 
 _PERMISSION_NAME = re.compile(r'[a-z][a-z0-9]*\.[a-zA-Z0-9_]+\.[a-zA-Z0-9_]+')
 _POLICY_NAME = re.compile(
@@ -72,138 +90,238 @@ def _log_queue_rpc_failure(client, method, error):
     logger.warning('%s', json.dumps(fields))
 
 
-def run(*, mode='apply', budget, firestore_client=None, report=None):
-    if mode not in {'apply', 'plan'}:
+def _page(collection, *, top, floor, after, limit, timeout):
+    """Newest first: markers requested at or before ``top`` and after ``floor``, from the saved position."""
+    query = collection.order_by('requested_at', direction=firestore.Query.DESCENDING).order_by(
+        '__name__', direction=firestore.Query.DESCENDING
+    )
+    if after:
+        query = query.start_after([after['requested_at'], collection.document(after['id'])])
+    else:
+        query = query.start_at([top])
+    if floor is not None:
+        query = query.end_before([floor])
+    return list(query.limit(limit).stream(timeout=timeout, retry=None))
+
+
+class _Pass:
+    def __init__(self, client, budget, *, apply, now, counts):
+        self.client, self.budget, self.apply, self.now, self.counts = client, budget, apply, now, counts
+        self.lock, self.listings, self.sync = threading.Lock(), 0, {}
+
+    def _listed(self, amount=1):
+        with self.lock:
+            self.listings += amount
+
+    def chunk(self, docs, pool):
+        """One batched row read, then listings and repairs in parallel."""
+        due = []
+        for doc in docs:
+            data = doc.to_dict() or {}
+            if marker_matches(doc, data):
+                due.append((doc, data['owner_id'], data['conversation_id']))
+            else:
+                self.counts['invalid'] += 1
+        users = self.client.collection('users')
+        refs = {(uid, cid): users.document(uid).collection('conversations').document(cid) for _, uid, cid in due}
+        rows = self._get({key: ref for key, ref in refs.items()}, ROW_FIELDS)
+        # Consent is read before any listing. One account read serves its whole pass.
+        owners = {uid for uid, cid in refs if rows[uid, cid] is not None} - self.sync.keys()
+        accounts = self._get({uid: users.document(uid) for uid in owners}, ['private_cloud_sync_enabled'])
+        for uid, account in accounts.items():
+            self.sync[uid] = account is not None and account.get('private_cloud_sync_enabled', True) is not False
+        futures = [pool.submit(self._one, doc, uid, cid, rows[uid, cid]) for doc, uid, cid in due]
+        for future in futures:
+            self.counts[future.result()] += 1
+
+    def _get(self, refs, fields):
+        if not refs:
+            return {}
+        paths = {ref.path: key for key, ref in refs.items()}
+        found = self.client.get_all(list(refs.values()), field_paths=fields, timeout=self.budget.timeout(), retry=None)
+        return {paths[snapshot.reference.path]: snapshot.to_dict() if snapshot.exists else None for snapshot in found}
+
+    def _one(self, doc, uid, cid, row):
+        try:
+            self.budget.check()
+            return self._disposition(doc, uid, cid, row)
+        except (FailedPrecondition, NotFound):
+            return 'changed'  # Never clear a newer socket's debt.
+        except Exception as error:
+            logger.warning('event=projection_repair_marker_error exception_type=%s', type(error).__name__)
+            return 'error'
+
+    def _disposition(self, doc, uid, cid, row):
+        if row is None or any(row.get(key) for key in ('deleted', 'discarded', 'sync_merged_into', 'v3_audio_erased')):
+            if self.now - doc.create_time < GONE_AFTER:
+                return 'gone_recently'
+            return self._settle(doc, 'owner_gone')
+        if row.get('private_cloud_sync_enabled') is False or not self.sync[uid]:
+            return 'sync_off'
+        if row.get('status') == 'in_progress' or row.get('record_upload_sessions'):
+            return 'recording'
+        state = classify(uid, cid)
+        self._listed(LISTINGS_PER_CHECK)
+        if state == 'complete':
+            return self._settle(doc, state)
+        if state not in ('empty', 'incomplete') or not self.apply:
+            return state
+        if state == 'empty':
+            return self._retire(doc, uid, cid)
+        self._listed(LISTINGS_PER_CHECK)
+        try:
+            result = rebuild(uid, cid, repair=True)
+        except RawProjectionInvalid:
+            if self.now - doc.create_time < RAW_INVALID_AFTER:
+                return 'raw_invalid'
+            return self._retire(doc, uid, cid, raw_invalid=True)
+        if result in SETTLED:
+            return self._settle(doc, SETTLED[result])
+        return result or 'deferred'
+
+    def _retire(self, doc, uid, cid, *, raw_invalid=False):
+        """Drop a marker with nothing to list, unless an upload has started since: then its marker must survive."""
+        return jobs.retire_stale(
+            uid,
+            cid,
+            observed_update_time=doc.update_time,
+            raw_invalid=raw_invalid,
+            allow_legacy=True,
+            firestore_client=self.client,
+        )
+
+    def _settle(self, doc, disposition):
+        """Delete the marker only if nobody replaced it since this pass read it."""
+        if self.apply:
+            doc.reference.delete(
+                option=self.client.write_option(last_update_time=doc.update_time),
+                timeout=self.budget.timeout(),
+                retry=None,
+            )
+        return disposition
+
+
+def _cost(state):
+    return state['total_reads'] * limits.READ_USD + state['total_listings'] * limits.LISTING_USD
+
+
+def _load_state(raw, now):
+    """Spending is shared by both modes; each mode keeps its own place in the queue."""
+    state = {'total_reads': 0, 'total_listings': 0, 'day': None, 'day_reads': 0, 'modes': {}, **raw}
+    day = now.date().isoformat()
+    if state['day'] != day:
+        state.update(day=day, day_reads=0)
+    return state
+
+
+def _charge(state, reads, listings):
+    state['day_reads'] += reads
+    state['total_reads'] += reads
+    state['total_listings'] += listings
+
+
+def _start_laps(place, now):
+    """``recent`` walks what arrived since its last lap; ``old`` revisits everything before that once a day."""
+    if not place.get('recent'):
+        done = place.get('recent_done')
+        place['recent'] = {'top': now - SETTLE, 'floor': done or now - RECENT, 'started': now, 'first': done is None}
+    finished = place.get('old_done_at')
+    if not place.get('old') and (finished is None or now - finished >= OLD_LAP_EVERY):
+        place['old'] = {'top': place['recent']['floor']}
+
+
+def run(*, mode, budget, firestore_client=None, report=None, marker_limit=0):
+    if mode not in {'apply', 'count'}:
         raise ValueError('invalid projection repair mode')
     if not durable_debt_enabled():
         return {'event': 'record_projection_rebuild', 'outcome': 'disabled'}
     client = firestore_client if firestore_client is not None else get_firestore_client()
     counts = Counter()
     report = report if report is not None else {}
-    report.update(event='record_projection_rebuild', dispositions=counts, attempted=0)
-    started_reads = billed_reads()
-    now = datetime.now(timezone.utc)
-    cursor = client.collection(MAINTENANCE_COLLECTION).document('consume-v1') if mode == 'apply' else None
-    state = (cursor.get(timeout=budget.timeout(), retry=None).to_dict() or {}) if cursor is not None else {}
-    cutoff = state.get('cutoff') or now
-    after = state.get('after')
+    report.update(event='record_projection_rebuild', mode=mode, dispositions=counts, attempted=0)
+    started_reads, now = billed_reads(), datetime.now(timezone.utc)
     collection = client.collection(jobs.COLLECTION)
-    count = collection.limit(MAX_COLLECTION_MARKERS + 1).count()
+    ref = client.collection(MAINTENANCE_COLLECTION).document(STATE_DOCUMENT)
+
+    def save(state):
+        ref.set(state, timeout=budget.timeout(), retry=None)
+
+    state = _load_state(ref.get(timeout=budget.timeout(), retry=None).to_dict() or {}, now)
+    place = state['modes'].setdefault(mode, {'markers': 0})
+    reserve = limits.READ_USD * PASS_READS + limits.LISTING_USD * PASS_LISTINGS
+    over = state['day_reads'] + PASS_READS > limits.MAX_DAILY_READS or _cost(state) + reserve > limits.MAX_TOTAL_USD
+    BUDGET_STOPPED.set(over)
+    SPENT.set(_cost(state))
+    if over:
+        LAST_PASS.set(now.timestamp())  # Stopped on purpose; its own alert says so.
+        report.update(outcome='budget_stopped', day_reads=state['day_reads'], spent_usd=round(_cost(state), 2))
+        return report
+    room = marker_limit - place['markers'] if marker_limit else PASS_MARKERS
+    if room <= 0:
+        LAST_PASS.set(now.timestamp())
+        report['outcome'] = 'limit_reached'
+        return report
+    _start_laps(place, now)
+    _charge(state, PASS_READS, PASS_LISTINGS)
+    save(state)
+    work = _Pass(client, budget, apply=mode == 'apply', now=now, counts=counts)
+    pool = ThreadPoolExecutor(WORKERS)
+    room = min(room, PASS_MARKERS)
     try:
-        depth = count.get(timeout=budget.timeout(), retry=None)[0][0].value
-    except GoogleAPICallError as error:
-        _log_queue_rpc_failure(client, 'RunAggregationQuery', error)
-        raise
-    ordered = collection.order_by('requested_at')
-    query = ordered
-    if cursor is not None:
-        # The single-field index already orders tied timestamps by document ID.
-        # Freeze the upper bound so new requests cannot delay a return to deferred debt.
-        query = query.order_by('__name__').end_at([cutoff])
-        if after:
-            query = query.start_after([after['requested_at'], collection.document(after['id'])])
-    try:
-        page = list(query.limit(MAX_PER_PASS).stream(timeout=budget.timeout(), retry=None))
+        for lane in ('recent', 'old'):
+            lap = place.get(lane)
+            # A pass that reaches the end of the recent lane gives the rest to the older one.
+            size = (
+                room - report['attempted'] - (min(OLD_SHARE, room // 4) if lane == 'recent' and place.get('old') else 0)
+            )
+            if not lap or size <= 0:
+                continue
+            docs = _page(
+                collection,
+                top=lap['top'],
+                floor=lap.get('floor'),
+                after=lap.get('after'),
+                limit=size,
+                timeout=budget.timeout(),
+            )
+            stopped = False
+            for start in range(0, len(docs), CHUNK):
+                if billed_reads() - started_reads > PASS_READS - 1500 or work.listings > PASS_LISTINGS - 6 * CHUNK:
+                    stopped = report['pass_limit_reached'] = True
+                    break
+                chunk = docs[start : start + CHUNK]
+                work.chunk(chunk, pool)
+                report['attempted'] += len(chunk)
+                place['markers'] += len(chunk)
+                lap['after'] = {'requested_at': (chunk[-1].to_dict() or {}).get('requested_at'), 'id': chunk[-1].id}
+                save(state)  # Still charged in full; an interrupted chunk is walked again.
+            if len(docs) < size and not stopped:
+                if lane == 'recent':
+                    place['recent_done'] = lap['top']
+                else:
+                    place['old_done_at'] = now
+                place[lane] = None
     except GoogleAPICallError as error:
         _log_queue_rpc_failure(client, 'RunQuery', error)
         raise
-    oldest = list(ordered.limit(1).stream(timeout=budget.timeout(), retry=None)) if after else page[:1]
-    requested = (oldest[0].to_dict() or {}).get('requested_at') if oldest else None
-    at_capacity = depth > MAX_COLLECTION_MARKERS
-    gauges = {
-        'marker_count': depth,
-        'oldest_age_seconds': max(0, (now - requested).total_seconds()) if isinstance(requested, datetime) else 0,
-        'at_capacity': at_capacity,
-    }
-    report['gauges'] = gauges
-    report['selected'] = min(len(page), MAX_PER_PASS)
-    BACKLOG.set(depth)
-    OLDEST.set(gauges['oldest_age_seconds'])
-    AT_CAPACITY.set(at_capacity)
-    PRESSURE_BLOCKED.set(0)
-    checkpointed = after
-    for doc in page[:MAX_PER_PASS]:
-        budget.check()
-        if billed_reads() - started_reads >= READS_BEFORE_NEXT_MARKER:
-            report['read_budget_reached'] = True
-            break
-        data = doc.to_dict() or {}
-        if cursor is not None:
-            after = {'requested_at': data.get('requested_at'), 'id': doc.id}
-            # Claim progress before the first costly rebuild and periodically
-            # after that. An interrupted marker remains due on the next lap.
-            if report['attempted'] % CONSUMER_CHECKPOINT_ROWS == 0:
-                cursor.set({'cutoff': cutoff, 'after': after}, timeout=budget.timeout(), retry=None)
-                checkpointed = after
-        report['attempted'] += 1
-        uid, cid = data.get('owner_id'), data.get('conversation_id')
-        try:
-            valid = marker_matches(doc, data)
-            if mode == 'plan':
-                counts['due' if valid else 'invalid'] += 1
-                continue
-            if valid and jobs.retire_terminal(doc, uid, cid, client=client, timeout=budget.timeout()):
-                counts['owner_gone'] += 1
-                continue
-            if not valid or not isinstance(uid, str) or not isinstance(cid, str):
-                counts['invalid'] += 1
-                continue
-            try:
-                result = rebuild(uid, cid)
-            except RawProjectionInvalid:
-                result = 'raw_invalid'
-            budget.check()
-            created = getattr(doc, 'create_time', None)
-            old = isinstance(created, datetime) and (now - created).total_seconds() >= NO_OBJECTS_MAX_AGE_SECONDS
-            if old and result in ('no_objects', 'raw_invalid'):
-                raw_invalid = result == 'raw_invalid'
-                if not raw_invalid and has_retained_raw_conversation_objects(uid, cid, timeout=budget.timeout()):
-                    counts['deferred'] += 1
-                    continue
-                counts[
-                    jobs.retire_stale(
-                        uid,
-                        cid,
-                        observed_update_time=doc.update_time,
-                        raw_invalid=raw_invalid,
-                        allow_legacy=True,
-                        firestore_client=client,
-                    )
-                ] += 1
-            elif result == 'raw_invalid':
-                counts['raw_invalid'] += 1
-            elif result in (True, False, 'unchanged', 'wake_pending', 'too_large'):
-                if result is True or result == 'wake_pending':
-                    # Before retiring the debt: a repaired recording's conversation gains its player only
-                    # through a v3 pass. A failed wake keeps the marker for the next pass.
-                    _wake_v3(uid, cid)
-                doc.reference.delete(
-                    option=client.write_option(last_update_time=doc.update_time),
-                    timeout=budget.timeout(),
-                    retry=None,
-                )
-                disposition = {True: 'rebuilt', False: 'owner_gone', 'wake_pending': 'wake_retried'}
-                counts[disposition.get(result, result)] += 1
-            else:
-                counts['deferred'] += 1
-        except (FailedPrecondition, NotFound):
-            counts['changed'] += 1  # Never clear a newer socket's debt.
-        except Exception as error:
-            logger.warning('event=projection_repair_marker_error exception_type=%s', type(error).__name__)
-            budget.check()  # Let the hard deadline unwind the enclosing pass.
-            counts['error'] += 1
-    if cursor is not None:
-        if len(page) < MAX_PER_PASS and report['attempted'] == len(page):
-            if state or checkpointed is not None:
-                cursor.set({}, timeout=budget.timeout(), retry=None)
-        elif after != checkpointed:
-            cursor.set({'cutoff': cutoff, 'after': after}, timeout=budget.timeout(), retry=None)
-    gauges['pressure_fenced_count'] = counts['producer_fenced'] if at_capacity else 0
-    retired = counts['retired_no_objects'] + counts['retired_raw_invalid']
-    gauges['pressure_blocked'] = bool(at_capacity and counts['producer_fenced'] and not retired)
-    PRESSURE_BLOCKED.set(gauges['pressure_blocked'])
-    report['outcome'] = 'error' if counts['error'] else 'capacity_exceeded' if at_capacity else 'ok'
-    report['document_reads'] = billed_reads() - started_reads
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+        report['listings'] = work.listings
+        # Settle the charge to what the pass used, also after its deadline. Only a killed pod stays charged in full.
+        _charge(state, billed_reads() - started_reads - PASS_READS, work.listings - PASS_LISTINGS)
+        ref.set(state, timeout=5, retry=None)
+    recent = place.get('recent') or {}
+    # Until the first lap ends, the wait is the age of that lap, not the 14 days it covers.
+    waiting = recent.get('started') if recent.get('first') else recent.get('floor') or place.get('recent_done')
+    report['recent_wait_seconds'] = max(0, (now - (waiting or now)).total_seconds())
+    report.update(spent_usd=round(_cost(state), 2), day_reads=state['day_reads'], markers=place['markers'])
+    RECENT_WAIT.set(report['recent_wait_seconds'])
+    SPENT.set(_cost(state))
+    # One unreadable recording waits for the next lap; a tenth of the pass failing is an outage.
+    failed = counts['error'] * 10 > report['attempted']
+    report['outcome'] = 'error' if failed else 'ok'
+    if not failed:
+        LAST_PASS.set(now.timestamp())
     return report
 
 
@@ -234,31 +352,20 @@ def run_job(*, seconds=60, standalone=False):
     if not durable_debt_enabled() or (not standalone and not config.enabled()):
         return {'event': 'record_projection_rebuild', 'outcome': 'disabled'}
     config.require_runtime()
-    mode = 'apply' if standalone else config.settings()[3]
     budget = SweepBudget(seconds)
     report = {}
     started_reads = billed_reads()
     try:
         with budget.interrupt_io():
-            return run(mode=mode, budget=budget, report=report)
+            return run(mode=limits.mode(), budget=budget, report=report, marker_limit=limits.marker_limit())
     except BudgetExhausted:
         report.update(event='record_projection_rebuild', outcome='budget_exhausted')
-        # Only terminal dispositions count as completed. An interrupted marker remains debt.
-        report['interrupted'] = report.get('attempted', 0) - sum(report.get('dispositions', {}).values())
-        report['unattempted'] = report['selected'] - report.get('attempted', 0) if 'selected' in report else None
         return report
     finally:
         report['document_reads'] = billed_reads() - started_reads
         READS.set(report['document_reads'])
         for outcome, count in report.get('dispositions', {}).items():
             DISPOSITIONS.labels(disposition=outcome).inc(count)
-
-
-def _wake_v3(uid: str, cid: str) -> None:
-    """Re-arm v3 for a repaired row; ``mark_pending`` skips anything that is not a live recording."""
-    from utils.conversations.v3 import triggers as v3_triggers
-
-    v3_triggers.changed(uid, cid, source='playback_rebuild')
 
 
 def run_sweep(*, budget, client, report):

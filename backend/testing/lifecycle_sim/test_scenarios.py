@@ -350,13 +350,23 @@ async def test_server_batch_completion_ordering(lifecycle_sim, closed):
         )
 
 
+def repair_playback(sim, monkeypatch):
+    """One repair pass from the top of the queue, with every waiting period already over."""
+    from utils import record_projection_rebuild as consumer
+    from utils.batch_pipeline.record_seal_budget import SweepBudget
+
+    for wait in ('SETTLE', 'GONE_AFTER'):
+        monkeypatch.setattr(consumer, wait, timedelta(0))
+    sim.stack.firestore.collection(consumer.MAINTENANCE_COLLECTION).document(consumer.STATE_DOCUMENT).delete()
+    return consumer.run(mode='apply', budget=SweepBudget(30), firestore_client=sim.stack.firestore)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('ending', ['exhaustion', 'eviction', 'tombstone', 'missing', 'late_tombstone', 'marker_race'])
 async def test_projection_close_debt_survives_socket_and_respects_privacy(lifecycle_sim, monkeypatch, ending):
     from database import record_projection_rebuild as jobs
     from utils import pusher_audio_projection as projection
     from utils import record_projection_rebuild as consumer
-    from utils.batch_pipeline.record_seal_budget import SweepBudget
 
     sim = lifecycle_sim
     sim.seed(sessions={'live': True})
@@ -383,9 +393,9 @@ async def test_projection_close_debt_survives_socket_and_respects_privacy(lifecy
     failures = []
     original_rebuild = consumer.rebuild
 
-    def checked_rebuild(*args):
+    def checked_rebuild(*args, **kwargs):
         try:
-            return original_rebuild(*args)
+            return original_rebuild(*args, **kwargs)
         except Exception as error:
             failures.append(repr(error))
             raise
@@ -423,13 +433,13 @@ async def test_projection_close_debt_survives_socket_and_respects_privacy(lifecy
         elif ending == 'marker_race':
             rebuild = consumer.rebuild
 
-            def race(*args):
-                result = rebuild(*args)
+            def race(*args, **kwargs):
+                result = rebuild(*args, **kwargs)
                 jobs.mark_due(*args, firestore_client=sim.stack.firestore)
                 return result
 
             monkeypatch.setattr(consumer, 'rebuild', race)
-        report = consumer.run(budget=SweepBudget(30), firestore_client=sim.stack.firestore)
+        report = repair_playback(sim, monkeypatch)
         if ending in {'exhaustion', 'eviction', 'marker_race'}:
             # Existing live producer fences prevent retirement of debt published
             # while a retained worker can still upload. This is a synthetic
@@ -438,7 +448,7 @@ async def test_projection_close_debt_survives_socket_and_respects_privacy(lifecy
             assert sim.row()['record_upload_sessions'] == {'live': True}
             sim.ref.update({'record_upload_sessions': {}})
             before['record_upload_sessions'] = {}
-            report = consumer.run(budget=SweepBudget(30), firestore_client=sim.stack.firestore)
+            report = repair_playback(sim, monkeypatch)
         assert not failures
         assert marker.get().exists is (ending == 'marker_race'), report
         if ending == 'missing':
@@ -457,21 +467,18 @@ async def test_projection_close_debt_survives_socket_and_respects_privacy(lifecy
         marker.delete()
 
 
-@pytest.mark.parametrize(
-    'ending', ['aged_fenced', 'aged_clear', 'pressure_fenced', 'late_fence', 'marker_race', 'tail']
-)
+@pytest.mark.parametrize('ending', ['aged_fenced', 'aged_clear', 'late_fence', 'marker_race', 'tail'])
 def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monkeypatch, ending):
     from database import record_projection_rebuild as jobs
     from database.audio_timeline import span_blob_metadata
     from utils import record_projection_rebuild as consumer
-    from utils.batch_pipeline.record_seal_budget import SweepBudget
 
     sim = lifecycle_sim
     sim.seed()
     cid = sim.cid + '-empty'
     ref = sim.ref.parent.document(cid)
     row = {**sim.row(), 'id': cid, 'audio_files': [], 'record_upload_sessions': {}}
-    if ending in {'aged_fenced', 'pressure_fenced', 'tail'}:
+    if ending in {'aged_fenced', 'tail'}:
         row['record_upload_sessions'] = {'live': True}
     ref.set(row)
     # Full source writes mint their own Home version. Compare subsequent
@@ -492,14 +499,7 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
     observed = marker.get()
     monkeypatch.setenv('PUSHER_PROJECTION_DEBT_DURABLE_ENABLED', '1')
     monkeypatch.setattr(processing.conversations_db, 'create_audio_files_from_chunks', create_audio_files_from_chunks)
-    # Firestore create_time is immutable. Exercise age eligibility immediately;
-    # the unit contract separately supplies an actual eight-day-old snapshot.
-    monkeypatch.setattr(consumer, 'NO_OBJECTS_MAX_AGE_SECONDS', 0)
-    if ending == 'pressure_fenced':
-        marker_count = len(list(sim.stack.firestore.collection(jobs.COLLECTION).stream()))
-        assert 2 <= marker_count <= consumer.MAX_PER_PASS
-        monkeypatch.setattr(consumer, 'MAX_COLLECTION_MARKERS', marker_count - 1)
-    rebuild = consumer.rebuild
+    classify = consumer.classify
     retire = jobs.retire_stale
     decisions = []
 
@@ -512,10 +512,10 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
     monkeypatch.setattr(jobs, 'retire_stale', checked_retirement)
 
     def after_discovery(uid, conversation_id):
-        result = rebuild(uid, conversation_id)
+        result = classify(uid, conversation_id)
         if (uid, conversation_id) != (sim.uid, cid):
             return result
-        assert result == 'no_objects'
+        assert result == 'empty'
         if ending == 'late_fence':
             assert record_audio.set_record_upload_pending(
                 uid, conversation_id, 'late', True, firestore_client=sim.stack.firestore
@@ -527,8 +527,8 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
     try:
         # This new conversation genuinely has no published audio prefix yet.
         with monkeypatch.context() as first:
-            first.setattr(consumer, 'rebuild', after_discovery)
-            report = consumer.run(budget=SweepBudget(30), firestore_client=sim.stack.firestore)
+            first.setattr(consumer, 'classify', after_discovery)
+            report = repair_playback(sim, monkeypatch)
         assert not peer_marker.get().exists
         assert peer_ref.get().to_dict() == peer_row
         if ending == 'aged_clear':
@@ -543,11 +543,9 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
         else:
             assert remaining.update_time == observed.update_time
             assert remaining.get('requested_at') == observed.get('requested_at')
-            assert decisions == ['producer_fenced']
+            # An upload seen before listing keeps the marker without a listing; one that starts later is fenced.
+            assert decisions == (['producer_fenced'] if ending == 'late_fence' else [])
             assert ref.get().to_dict()['record_upload_sessions']
-        if ending == 'pressure_fenced':
-            assert report['gauges']['pressure_blocked'] is False  # The clear peer was evicted.
-            assert report['gauges']['pressure_fenced_count'] >= 1
         if ending == 'tail':
             # Only the synthetic producer fixture publishes this late object.
             # The consumer must still own a marker after its earlier empty pass.
@@ -558,13 +556,13 @@ def test_empty_projection_retirement_rechecks_producer_fence(lifecycle_sim, monk
             blob.metadata = span_blob_metadata({'start': start, 'samples': 16000, 'sample_rate': 16000})
             blob.upload_from_string(b'\x01\x00' * 16000, if_generation_match=0)
             retained = (blob.generation, blob.metadata, blob.download_as_bytes())
-            report = consumer.run(budget=SweepBudget(30), firestore_client=sim.stack.firestore)
+            report = repair_playback(sim, monkeypatch)
             assert ref.get().to_dict()['audio_files'], report
             assert marker.get().exists  # The publishing producer still owns its token.
             assert record_audio.set_record_upload_pending(
                 sim.uid, cid, 'live', False, firestore_client=sim.stack.firestore
             )
-            consumer.run(budget=SweepBudget(30), firestore_client=sim.stack.firestore)
+            repair_playback(sim, monkeypatch)
             assert not marker.get().exists
             assert (blob.generation, blob.metadata, blob.download_as_bytes()) == retained
     finally:

@@ -6,3 +6,6 @@ autoscaling:
 recordProjectionRebuild:
   enabled: true
   sweepEnabled: false
+  # Rollout: count, then apply with markerLimit 2000, then apply with 0.
+  mode: count
+  markerLimit: 0

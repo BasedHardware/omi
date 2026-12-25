@@ -156,9 +156,51 @@ def retire_stale(uid, cid, *, observed_update_time, raw_invalid=False, allow_leg
     return run_transactional(client, commit, transient=True)
 
 
-def apply_projection(uid, cid, payload, *, expected_audio_files, firestore_client=None, skip_unchanged=False):
+def _card_updates(client, tx, uid, cid, row, projected):
+    """The audio of each finished card this v3 recording feeds, so its player follows the repaired list.
+
+    A builder pass would do this too, but it also rewrites notes and titles and calls a model. These writes name
+    two audio fields and nothing else. A pending recording or an open card is left to the builder already due.
+    """
+    if not row.get('recording') or row.get('v3_pending'):
+        return []
+    from utils.conversations.v3.planner import card_audio
+
+    spans = {}
+    for claim in row.get('claims') or []:
+        if isinstance(claim.get('start'), datetime) and isinstance(claim.get('end'), datetime):
+            spans.setdefault(claim['conversation_id'], []).append((claim['start'], claim['end']))
+    user = client.collection('users').document(uid)
+    updates = []
+    for card_id in sorted(spans):
+        ref = user.collection('conversations').document(card_id)
+        card = ref.get(transaction=tx).to_dict() or {}
+        gone = user.collection('deleted_conversations').document(card_id).get(transaction=tx).exists
+        if (
+            gone
+            or not card.get('v3_derived')
+            or card.get('v3_unlocked')
+            or card.get('deleted')
+            or card.get('discarded')
+            or card.get('v3_claims_transferred_to')
+            or card.get('private_cloud_sync_enabled') is False
+        ):
+            continue
+        patch = card_audio(card, cid, {**row, 'audio_files': projected}, sorted(spans[card_id]))
+        if patch is None:
+            continue
+        size = estimate_firestore_value_bytes(patch['audio_files'])
+        if size > MAX_AUDIO_LIST_BYTES or estimate_firestore_document_bytes({**card, **patch}, None) > MAX_ROW_BYTES:
+            continue
+        updates.append((ref, patch))
+    return updates
+
+
+def apply_projection(
+    uid, cid, payload, *, expected_audio_files, firestore_client=None, skip_unchanged=False, cards=False
+):
     """Deletion intent and projection CAS share the commit. ``too_large`` wrote nothing: the row keeps the list it
-    has, and pieces past it stay stored but unlisted."""
+    has, and pieces past it stay stored but unlisted. ``cards`` updates the finished cards in the same commit."""
     from database.conversations import AudioFilesChanged, audio_files_revision, retain_aliases
 
     client = firestore_client if firestore_client is not None else get_firestore_client()
@@ -191,14 +233,17 @@ def apply_projection(uid, cid, payload, *, expected_audio_files, firestore_clien
                 return None
             # An existing recording marker may owe a wake after a previous
             # write committed and the worker stopped before marking v3 pending.
-            return 'wake_pending' if row.get('recording') else 'unchanged'
+            return 'wake_pending' if row.get('recording') and not cards else 'unchanged'
         size = estimate_firestore_value_bytes(projected)
         if size > estimate_firestore_value_bytes(current) and (
             size > MAX_AUDIO_LIST_BYTES
             or estimate_firestore_document_bytes({**row, 'audio_files': projected}, None) > MAX_ROW_BYTES
         ):
             return 'too_large'
+        updates = _card_updates(client, tx, uid, cid, row, projected) if cards else []
         tx.update(ref, {'audio_files': projected})
+        for card, patch in updates:
+            tx.update(card, patch)
         # A retained socket worker may still publish a later tail. Its existing
         # producer fence is read-only here: repair never clears or seals it.
         return None if row.get('record_upload_sessions') else True

@@ -1,8 +1,8 @@
-{{- /* Temporary playback repair. Disable recordProjectionRebuild.enabled when the queue retires. */}}
+{{- /* Playback repair and its daily check. recordProjectionRebuild.enabled=false stops all of it. */}}
 {{- if and .Values.enabled .Values.recordProjectionRebuild.enabled (eq .Values.stage "prod") (eq .Release.Namespace "prod-omi-backend") }}
 {{- $root := . }}
 {{- $repair := .Values.recordSealRepair }}
-{{- range $mode, $schedule := dict "consume" "* * * * *" "sweep" "*/2 * * * *" "census" "5 * * * *" }}
+{{- range $mode, $schedule := dict "consume" "* * * * *" "sweep" "*/2 * * * *" "census" "5 * * * *" "check" "20 9 * * *" }}
 {{- if or (ne $mode "sweep") $root.Values.recordProjectionRebuild.sweepEnabled }}
 ---
 apiVersion: batch/v1
@@ -59,6 +59,8 @@ spec:
                 {{- end }}
                 - {name: PUSHER_PROJECTION_DEBT_DURABLE_ENABLED, value: {{ $repair.projectionDebtDurableEnabled | quote }}}
                 - {name: RECORD_PROJECTION_SWEEP_ENABLED, value: {{ $root.Values.recordProjectionRebuild.sweepEnabled | quote }}}
+                - {name: PLAYBACK_REPAIR_MODE, value: {{ $root.Values.recordProjectionRebuild.mode | quote }}}
+                - {name: PLAYBACK_REPAIR_MARKER_LIMIT, value: {{ $root.Values.recordProjectionRebuild.markerLimit | quote }}}
                 - {name: BUCKET_BATCH_PIPELINE, value: {{ $root.Values.bucket | quote }}}
                 - {name: HOME, value: /tmp}
                 - name: ENCRYPTION_SECRET
