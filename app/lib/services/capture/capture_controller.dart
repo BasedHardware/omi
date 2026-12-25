@@ -2461,7 +2461,7 @@ class CaptureController extends ChangeNotifier
   void _handleButtonEvent(String deviceId, int buttonState, {DeviceConnection? link, int? pendantEndPacket}) {
     final tutorial = deviceOnboardingProvider;
     final doubleTapAsks = tutorial?.isOnboardingActive != true && SharedPreferencesUtil().doubleTapAsks;
-    if (doubleTapAsks && (buttonState == 1 || buttonState == 3)) return;
+    if (doubleTapAsks && (buttonState == 1 || buttonState == 3 || buttonState == 5)) return;
 
     unawaited(DebugLogManager.logEvent('pendant_button_event', {'state': buttonState}));
     _lockedPark.unpark('button');

@@ -1,4 +1,5 @@
 import 'package:omi/services/pending_work/pending_work_store.dart';
+import '../helpers/render_shells.dart';
 import '../support/typed_conversation_screen.dart' show inertPendingWorkStore;
 import 'dart:async';
 
@@ -103,6 +104,8 @@ Widget _app(DeviceProvider provider) {
 }
 
 void main() {
+  setUpAll(loadFonts);
+
   setUp(() async {
     final previousStore = PendingWorkStore.instance;
     final store = inertPendingWorkStore();
@@ -349,4 +352,20 @@ void main() {
       expect(row, offered ? findsOneWidget : findsNothing);
     });
   }
+
+  testWidgets('renders Double Tap sheet with Ask Omi (single tap off) selected', (tester) async {
+    await SharedPreferencesUtil().saveDoubleTapAction(3);
+    final provider = _StubDeviceProvider(
+      device: BtDevice(id: 'omi-1', name: 'Omi', type: DeviceType.omi, rssi: -40),
+    );
+    addTearDown(provider.dispose);
+    await pumpSheetOnShell(
+      tester,
+      (context) => unawaited(showDoubleTapActionSheet(context, current: 3)),
+      background: const DeviceSettings(),
+      providers: [ChangeNotifierProvider<DeviceProvider>.value(value: provider)],
+    );
+    expect(find.text('Ask Omi (single tap off)'), findsWidgets);
+    await captureRenderFrame(tester, '001-mobile-ios-double-tap-ask-omi');
+  });
 }
