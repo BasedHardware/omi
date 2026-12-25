@@ -489,10 +489,10 @@ def perform_merge_async(
             except FinalizationOwnedElsewhere:
                 raise
             except Exception as e:
-                logger.error(f"Error processing merged conversation: {e}")
-                # Even if processing fails, continue with cleanup
-                # Mark conversation as completed
-                lifecycle_service.complete(uid, new_conversation_id)
+                # Without its notes the merged record cannot replace the sources: fail the
+                # merge while they are untouched, so failure handling gives them back.
+                logger.error('Error processing merged conversation: %s', type(e).__name__)
+                raise
         else:
             # If not reprocessing, just mark as completed
             lifecycle_service.complete(uid, new_conversation_id)
