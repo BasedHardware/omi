@@ -34,7 +34,7 @@ from models.conversation_enums import ConversationSource
 from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.capture.batch_coverage import covered_response
 from utils.executors import run_blocking, sync_executor
-from utils.other.storage import BEFORE_ACCOUNT_REASON, archive_capture_bytes, filename_provenance
+from utils.other.storage import archive_capture_bytes, filename_provenance
 from utils.sync.capture_clock import is_early_capture_time
 from utils.sync.clock_run import capture_clock_run_from_path
 from utils.sync.files import detect_source_from_filenames, get_timestamp_from_path
@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 # 99.8% of such sound was dated less than 12 hours before the account (453 new accounts, December 2026).
 WINDOW_SECONDS = 24 * 3600
+BEFORE_ACCOUNT_REASON = 'before_account_created'
 
 
 def estimated_starts(names: Sequence[str]) -> list[float]:

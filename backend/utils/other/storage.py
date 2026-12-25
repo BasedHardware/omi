@@ -2925,10 +2925,6 @@ def link_archive_captures(uid: str, paths: List[str], conversation_ids: List[str
                     raise
 
 
-# An original kept without an upload job (utils/sync/pre_connection_gate.py).
-BEFORE_ACCOUNT_REASON = 'before_account_created'
-
-
 def _archive_linked(metadata: Dict[str, Any]) -> bool | None:
     if metadata.get('conversation_id') not in (None, '', 'unknown'):
         return True
@@ -2974,7 +2970,7 @@ def delete_unlinked_upload_archives(uid: str, sync_job_id: str, archive_paths: t
                 belongs_to_upload = blob.name in paths or metadata.get('sync_job_id') == sync_job_id
                 if linked is False and belongs_to_upload:
                     unlinked.append(blob)
-                elif belongs_to_upload or metadata.get('reason') != BEFORE_ACCOUNT_REASON:
+                elif belongs_to_upload or metadata.get('reason') != 'before_account_created':  # Kept without a job.
                     unresolved |= not paths or belongs_to_upload
         return unlinked, unresolved
 

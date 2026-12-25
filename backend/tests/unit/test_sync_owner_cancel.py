@@ -780,9 +780,10 @@ def test_archive_erasure_keeps_originals_linked_to_conversations_and_other_uploa
 def test_an_original_kept_without_an_upload_does_not_block_another_cancel(monkeypatch):
     from types import SimpleNamespace
     from utils.other import storage
+    from utils.sync.pre_connection_gate import BEFORE_ACCOUNT_REASON
 
     path = f'raw-sync/{OWNER}/a/x.bin'
-    kept = _Blob(path, {'reason': storage.BEFORE_ACCOUNT_REASON})
+    kept = _Blob(path, {'reason': BEFORE_ACCOUNT_REASON})
     listing = lambda *, prefix, versions: [kept] if path.startswith(prefix) and kept.deleted is None else []
     bucket = SimpleNamespace(list_blobs=listing)
     monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=lambda name: bucket))
