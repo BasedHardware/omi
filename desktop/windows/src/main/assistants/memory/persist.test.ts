@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   getAbortSignal: vi.fn(() => undefined),
   insertMemory: vi.fn(() => 42),
   markMemorySynced: vi.fn(),
+  unsyncedMemories: vi.fn((_limit: number): unknown[] => []),
   fetch: vi.fn()
 }))
 
@@ -24,7 +25,8 @@ vi.mock('../core/session', () => ({
 }))
 vi.mock('../../ipc/db', () => ({
   insertMemory: h.insertMemory,
-  markMemorySynced: h.markMemorySynced
+  markMemorySynced: h.markMemorySynced,
+  unsyncedMemories: h.unsyncedMemories
 }))
 vi.mock('electron', () => ({ net: { fetch: h.fetch } }))
 
@@ -46,6 +48,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   h.getSessionEpoch.mockImplementation(() => h.epoch)
   h.insertMemory.mockReturnValue(42)
+  h.unsyncedMemories.mockReturnValue([])
   h.getBackendSession.mockReturnValue({
     apiBase: 'https://api',
     desktopApiBase: 'https://d',
@@ -127,6 +130,32 @@ describe('persistMemory — backend dual-write', () => {
     expect(id).toBe(42) // row still written
     await new Promise((r) => setTimeout(r, 0))
     expect(h.markMemorySynced).not.toHaveBeenCalled()
+  })
+
+  it('sends memories an earlier failure left behind once one gets through', async () => {
+    const unsent = { ...mem, id: 7, content: 'User plays the cello' }
+    h.unsyncedMemories.mockReturnValue([unsent])
+    h.fetch.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) })
+    persistMemory(mem, 5) // the server is down: nothing more is tried
+    await new Promise((r) => setTimeout(r, 0))
+    expect(h.fetch).toHaveBeenCalledTimes(1)
+
+    persistMemory(mem, 5)
+    await vi.waitFor(() => expect(h.markMemorySynced).toHaveBeenCalledWith(7, 'mem-1'))
+    const body = JSON.parse(h.fetch.mock.calls[2][1].body)
+    expect(body.content).toBe('User plays the cello')
+    expect('window_title' in body).toBe(false)
+  })
+
+  it('does not send a left-behind memory after the session changed', async () => {
+    h.unsyncedMemories.mockImplementation(() => {
+      h.epoch = 6
+      return [{ ...mem, id: 7 }]
+    })
+    persistMemory(mem, 5)
+    await vi.waitFor(() => expect(h.unsyncedMemories).toHaveBeenCalled())
+    await new Promise((r) => setTimeout(r, 0))
+    expect(h.fetch).toHaveBeenCalledTimes(1)
   })
 
   it('never sends window_title to the backend (privacy — raw titles are PII)', () => {
