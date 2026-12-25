@@ -1,9 +1,15 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
+import 'package:omi/services/devices/models.dart';
+import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
+import 'package:omi/services/devices/transports/native_ble_transport.dart';
 
 /// Replays [replies] on the storage data characteristic after each write.
 class _StorageTransport extends DeviceTransport {
@@ -45,6 +51,38 @@ class _StorageTransport extends DeviceTransport {
 
   @override
   Future<void> dispose() async {}
+}
+
+/// A connected pendant that answers storage commands only while the phone is subscribed to them.
+class _StorageHost extends BleHostApi {
+  int subscribes = 0;
+  int failures = 0;
+  bool _notifying = false;
+
+  @override
+  Future<bool> isPeripheralConnected(String uuid) async => true;
+
+  @override
+  Future<void> unmanageDevice(String uuid) async {}
+
+  @override
+  Future<void> subscribeCharacteristic(String uuid, String service, String characteristic) async {
+    subscribes++;
+    if (failures > 0) {
+      failures--;
+      throw StateError('BUSY');
+    }
+    _notifying = true;
+  }
+
+  @override
+  Future<void> writeCharacteristic(String uuid, String service, String characteristic, Uint8List data) async {
+    if (!_notifying) return;
+    final reply = data.first == RingProtocol.cmdInfo
+        ? (Uint8List(31)..[0] = RingProtocol.notifyInfo)
+        : Uint8List.fromList([0x01, 0x65, 0x00, 0x00, 0x10, 0x00, 0x00, 0x04, 0x00]);
+    scheduleMicrotask(() => BleBridge.instance.onCharacteristicValueUpdated(uuid, service, characteristic, reply));
+  }
 }
 
 OmiDeviceConnection _connection(DeviceTransport transport) =>
@@ -96,5 +134,23 @@ void main() {
     ];
 
     expect(await connection.performDeleteStorageFile(3), isTrue);
+  });
+
+  test('one failed storage subscribe is retried, so stored recordings answer without a reconnect', () async {
+    final host = _StorageHost()..failures = 1;
+    final native = NativeBleTransport('omi', hostApi: host);
+    addTearDown(native.dispose);
+    BleBridge.instance.onDeviceReady('omi', [
+      BleService(uuid: storageDataStreamServiceUuid, characteristicUuids: [storageDataStreamCharacteristicUuid]),
+    ]);
+    final connection = _connection(native);
+    // The listener the app keeps on stored recordings while the pendant is connected.
+    final listener = await connection.performGetBleStorageBytesListener(onStorageBytesReceived: (_) {});
+    addTearDown(() => listener?.cancel());
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+
+    expect(await connection.getRingInfo(), isNotNull);
+    expect(await connection.listStorageFiles(), hasLength(1));
+    expect(host.subscribes, 2);
   });
 }
