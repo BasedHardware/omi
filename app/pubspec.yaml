@@ -250,11 +250,21 @@ flutter:
     - assets/models/silero_vad.onnx
     - assets/images/herologo.png
     - assets/images/
+    - assets/onboarding/
     - assets/test/tts_progressive_probe.mp3
     - assets/integration_app_logos/
     - assets/agent_logos/
     - assets/competitor-logos/
     - shorebird.yaml
+  # The faces of omi.me, both SIL OFL 1.1 (licences next to the files): headlines in Electrolize,
+  # which has Latin letters only, everything else on those screens in Geist (OmiFresh).
+  fonts:
+    - family: Electrolize
+      fonts:
+        - asset: assets/fonts/Electrolize-Regular.ttf
+    - family: Geist
+      fonts:
+        - asset: assets/fonts/Geist-Variable.ttf
 
 flutter_gen:
   output: lib/gen/

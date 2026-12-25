@@ -5090,6 +5090,31 @@ final class OnboardingAiToolsAnswered extends RegisteredEvent {
   Map<String, Object> get properties => {"chatgpt": chatgpt, "claude": claude, "coding_agents": codingAgents, "personal_agents": personalAgents, "other": other, "none": none};
 }
 
+enum OnboardingAboutYouAnsweredWork {
+  founder("founder"),
+  sales("sales"),
+  manager("manager"),
+  engineer("engineer"),
+  student("student"),
+  other("other"),
+  unanswered("unanswered");
+  const OnboardingAboutYouAnsweredWork(this.wireName);
+  final String wireName;
+}
+
+final class OnboardingAboutYouAnswered extends RegisteredEvent {
+  const OnboardingAboutYouAnswered({required this.work, required this.meetings, required this.memory, required this.tasks, required this.studying});
+  final OnboardingAboutYouAnsweredWork work;
+  final bool meetings;
+  final bool memory;
+  final bool tasks;
+  final bool studying;
+  @override
+  String get wireName => "Onboarding About You Answered";
+  @override
+  Map<String, Object> get properties => {"work": work.wireName, "meetings": meetings, "memory": memory, "tasks": tasks, "studying": studying};
+}
+
 final class HomeAgentCardShown extends RegisteredEvent {
   const HomeAgentCardShown();
   @override

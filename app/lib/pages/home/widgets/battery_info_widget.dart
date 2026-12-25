@@ -182,7 +182,7 @@ class _BatteryInfoWidgetState extends State<BatteryInfoWidget> {
                     semanticLabel: l10n.phoneCallsWithOmi,
                     icon: Icon(
                       Icons.phone_in_talk_rounded,
-                      color: OmiColors.active == OmiPalette.light ? OmiColors.textPrimary : Colors.white,
+                      color: OmiColors.isLight ? OmiColors.textPrimary : Colors.white,
                       size: 16,
                     ),
                     onTap: () {

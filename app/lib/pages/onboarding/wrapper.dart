@@ -1,4 +1,5 @@
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
+import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -29,7 +30,6 @@ import 'package:omi/services/experiments/onboarding_trial_paywall_placement.dart
 import 'package:omi/services/experiments/paywall_decline_experiment.dart';
 import 'package:omi/services/experiments/paywall_experiment.dart';
 import 'package:omi/services/retention_tuning.dart';
-import 'package:omi/pages/onboarding/widgets/onboarding_step_layout.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/auth_service.dart';
@@ -475,7 +475,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
       final placement = plan == null ? _placement() : null;
       final afterConnect = placement == SignupOffers.afterConnect;
       final both = placement == SignupOffers.both;
-      final resumesPastConnect = DeviceGateFlow.savedStep(uid) != null || PocketOnboardingFlow.resumesPastPairing(uid);
+      final resumesPastConnect = DeviceGateFlow.resumesPastConnect(uid) || PocketOnboardingFlow.resumesPastPairing(uid);
       if (plan != null) {
         if (!plan.atEnd) {
           await _showPlannedPaywall(plan);
@@ -521,11 +521,11 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
     }
   }
 
-  /// Whether this run starts with an Omi ([DeviceGateFlow]). One that is under way ends in the order it
-  /// began in; a new one, or one still held at Connect, follows the tuning payload as it is here, after
+  /// Whether this run starts with an Omi ([DeviceGateFlow]). One past Connect ends in the order it
+  /// began in; a new one, or one up to Connect, follows the tuning payload as it is here, after
   /// the paywall.
   bool _connectFirst(String uid) =>
-      DeviceGateFlow.savedStep(uid) != null ||
+      DeviceGateFlow.resumesPastConnect(uid) ||
       !PocketOnboardingFlow.resumes(uid) && RetentionKnob.onboardingConnectFirst.value == 1;
 
   /// "Use a Different Account" on the consent and connect steps: sign out and start again from the
@@ -609,10 +609,7 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
         body: Stack(
           children: [
             _background(),
-            OnboardingStepLayout(
-              reserveHeader: false,
-              child: _enteringSteps || page == null ? const SizedBox.shrink() : pages[page],
-            ),
+            if (!_enteringSteps && page != null) Positioned.fill(child: pages[page]),
           ],
         ),
       ),

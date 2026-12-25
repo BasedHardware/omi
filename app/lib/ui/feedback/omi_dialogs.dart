@@ -102,7 +102,7 @@ class OmiAlertDialog extends StatelessWidget {
             style: TextButton.styleFrom(
               foregroundColor: action.isDestructive
                   ? omiDialogDangerColor
-                  : (OmiColors.active == OmiPalette.light
+                  : (OmiColors.isLight
                       ? OmiColors.textPrimary
                       : (action.isDefault ? Colors.white : Colors.white.withValues(alpha: 0.78))),
               minimumSize: const Size(64, 44),
@@ -245,7 +245,7 @@ Future<OmiConfirmResult> showOmiConfirmMenu(
         await showOmiConfirm(context, title: title, message: message, confirmLabel: confirmLabel, destructive: true);
     return OmiConfirmResult(confirmed: confirmed, dontAskAgain: false);
   }
-  final light = OmiColors.active == OmiPalette.light;
+  final light = OmiColors.isLight;
   final screen = MediaQuery.sizeOf(context);
   // Below the button unless it sits in the lower part of the screen; the menu grows from the button.
   final below = anchor.center.dy < screen.height * 0.6;
@@ -367,7 +367,7 @@ class _OmiConfirmMenuState extends State<_OmiConfirmMenu> {
 
   @override
   Widget build(BuildContext context) {
-    final light = OmiColors.active == OmiPalette.light;
+    final light = OmiColors.isLight;
     final surface = (light ? OmiColors.surface1 : OmiColors.surface2).withValues(alpha: 0.92);
     final hairline = Divider(height: 1, thickness: 0.5, color: OmiColors.border);
     final optOutLabel = widget.optOutLabel;

@@ -13,7 +13,11 @@ class _SourceOption {
   final String label;
   final FaIconData icon;
 
-  const _SourceOption(this.label, this.icon);
+  /// In the omi.me look: the brand's own colour, or a line icon for what is not a brand.
+  final Color brand;
+  final String? line;
+
+  const _SourceOption(this.label, this.icon, {this.brand = OmiFresh.ink, this.line});
 }
 
 class FoundOmiWidget extends StatefulWidget {
@@ -35,17 +39,17 @@ class _FoundOmiWidgetState extends State<FoundOmiWidget> {
   List<_SourceOption> _getSources(BuildContext context) {
     return [
       _SourceOption(context.l10n.tiktok, FontAwesomeIcons.tiktok),
-      _SourceOption(context.l10n.youtube, FontAwesomeIcons.youtube),
-      _SourceOption(context.l10n.instagram, FontAwesomeIcons.instagram),
+      _SourceOption(context.l10n.youtube, FontAwesomeIcons.youtube, brand: OmiFresh.youtube),
+      _SourceOption(context.l10n.instagram, FontAwesomeIcons.instagram, brand: OmiFresh.instagram),
       _SourceOption(context.l10n.xTwitter, FontAwesomeIcons.xTwitter),
-      _SourceOption(context.l10n.reddit, FontAwesomeIcons.reddit),
-      _SourceOption(context.l10n.linkedIn, FontAwesomeIcons.linkedin),
-      _SourceOption(context.l10n.friendWordOfMouth, FontAwesomeIcons.userGroup),
-      _SourceOption(context.l10n.coworker, FontAwesomeIcons.briefcase),
-      _SourceOption(context.l10n.event, FontAwesomeIcons.calendarDay),
-      _SourceOption(context.l10n.appStore, FontAwesomeIcons.appStore),
-      _SourceOption(context.l10n.googleSearch, FontAwesomeIcons.google),
-      _SourceOption(context.l10n.otherSource, FontAwesomeIcons.ellipsis),
+      _SourceOption(context.l10n.reddit, FontAwesomeIcons.reddit, brand: OmiFresh.reddit),
+      _SourceOption(context.l10n.linkedIn, FontAwesomeIcons.linkedin, brand: OmiFresh.linkedIn),
+      _SourceOption(context.l10n.friendWordOfMouth, FontAwesomeIcons.userGroup, line: 'users'),
+      _SourceOption(context.l10n.coworker, FontAwesomeIcons.briefcase, line: 'briefcase'),
+      _SourceOption(context.l10n.event, FontAwesomeIcons.calendarDay, line: 'calendar'),
+      _SourceOption(context.l10n.appStore, FontAwesomeIcons.appStore, brand: OmiFresh.appStore),
+      _SourceOption(context.l10n.googleSearch, FontAwesomeIcons.google, brand: OmiFresh.google),
+      _SourceOption(context.l10n.otherSource, FontAwesomeIcons.ellipsis, line: 'plus'),
     ];
   }
 
@@ -89,8 +93,79 @@ class _FoundOmiWidgetState extends State<FoundOmiWidget> {
     widget.goNext();
   }
 
+  void _pick(_SourceOption source) {
+    OmiHaptics.light();
+    setState(() {
+      _selectedSource = _selectedSource == source.label ? null : source.label;
+      if (_selectedSource != context.l10n.otherSource) _otherController.clear();
+    });
+  }
+
+  Widget _freshPage(BuildContext context) {
+    final l10n = context.l10n;
+    return OmiFreshPage(
+      content: [
+        OmiFreshHead(kicker: l10n.freshKickerOneQuestion, title: l10n.whereDidYouHearAboutOmi),
+        const SizedBox(height: OmiSpacing.xl),
+        OmiFreshChipGrid(children: [
+          for (final source in _getSources(context))
+            OmiFreshChip(
+              leading: source.line == null
+                  ? FaIcon(source.icon, size: 19, color: source.brand)
+                  : OmiFreshIcon(source.line!, size: 20, color: OmiFresh.muted),
+              label: source.label,
+              selected: _selectedSource == source.label,
+              onTap: () => _pick(source),
+            ),
+        ]),
+        if (_selectedSource == l10n.otherSource) ...[
+          const SizedBox(height: 10),
+          OmiFreshCard(
+            selected: true,
+            radius: 18,
+            child: TextField(
+              controller: _otherController,
+              style: OmiFresh.rowTitle.copyWith(fontWeight: FontWeight.w500),
+              cursorColor: OmiFresh.blue,
+              decoration: InputDecoration(
+                hintText: l10n.pleaseSpecify,
+                hintStyle: OmiFresh.rowTitle.copyWith(fontWeight: FontWeight.w400, color: OmiFresh.faint),
+                filled: false,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+          ),
+        ],
+        const SizedBox(height: OmiSpacing.md),
+      ],
+      footer: [
+        OmiButton(
+          key: const Key('found_omi_continue'),
+          label: l10n.continueButton,
+          expand: true,
+          maxLines: null,
+          onPressed: _canContinue && !_saving ? _submit : null,
+          isLoading: _saving,
+        ),
+        const SizedBox(height: 6),
+        OmiButton.tertiary(
+          key: const Key('found_omi_skip'),
+          label: l10n.skip,
+          expand: true,
+          maxLines: null,
+          onPressed: _saving ? null : _skip,
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (OmiFreshScope.of(context)) return _freshPage(context);
     final sources = _getSources(context);
     return OnboardingStep(
       card: OnboardingCard(
@@ -108,15 +183,7 @@ class _FoundOmiWidgetState extends State<FoundOmiWidget> {
                 SizedBox(
                     width: (constraints.maxWidth - OmiSpacing.sm * (columns - 1)) / columns,
                     child: _SourceTile(
-                        option: source,
-                        selected: _selectedSource == source.label,
-                        onTap: () {
-                          OmiHaptics.light();
-                          setState(() {
-                            _selectedSource = _selectedSource == source.label ? null : source.label;
-                            if (_selectedSource != context.l10n.otherSource) _otherController.clear();
-                          });
-                        })),
+                        option: source, selected: _selectedSource == source.label, onTap: () => _pick(source))),
             ]);
           }),
           if (_selectedSource == context.l10n.otherSource) ...[

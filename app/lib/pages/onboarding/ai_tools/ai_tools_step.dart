@@ -86,6 +86,9 @@ class AiToolsStep extends StatefulWidget {
 class _AiToolsStepState extends State<AiToolsStep> {
   bool _busy = false;
 
+  /// The tile the button connects, in the omi.me look: tapping a tile chooses it there.
+  AiToolChoice _choice = AiToolChoice.claude;
+
   /// The app whose example is on top, so its tile can wear a ring.
   final _sender = ValueNotifier<AiToolChoice?>(null);
 
@@ -145,8 +148,58 @@ class _AiToolsStepState extends State<AiToolsStep> {
     _continue();
   }
 
+  Widget _freshPage(BuildContext context) {
+    final l10n = context.l10n;
+    Widget tile(AiToolChoice choice) => _FreshToolTile(
+          key: ValueKey('ai_tools_${choice.id}'),
+          choice: choice,
+          label: choice.label(l10n),
+          selected: choice == _choice,
+          onTap: () {
+            OmiHaptics.selection();
+            setState(() => _choice = choice);
+          },
+        );
+    const perRow = 4;
+    return OmiFreshPage(
+      aura: OmiAura.top,
+      content: [
+        OmiFreshHead(kicker: l10n.freshKickerAiTools, title: l10n.freshAiToolsTitle),
+        const SizedBox(height: OmiSpacing.xl),
+        AgentExampleStack(random: widget.random),
+        const SizedBox(height: OmiSpacing.lg),
+        for (var row = 0; row < AiToolChoice.all.length; row += perRow) ...[
+          if (row > 0) const SizedBox(height: 22),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [for (final choice in AiToolChoice.all.skip(row).take(perRow)) Expanded(child: tile(choice))],
+          ),
+        ],
+        const SizedBox(height: OmiSpacing.lg),
+      ],
+      footer: [
+        OmiButton(
+          key: const Key('ai_tools_connect'),
+          label: _choice == AiToolChoice.other ? l10n.continueButton : l10n.freshAiToolsConnect(_choice.label(l10n)),
+          expand: true,
+          maxLines: null,
+          onPressed: _busy ? null : () => _pick(_choice),
+        ),
+        const SizedBox(height: 6),
+        OmiButton.tertiary(
+          key: const Key('ai_tools_none'),
+          label: l10n.onboardingAiToolsNone,
+          expand: true,
+          maxLines: null,
+          onPressed: _busy ? null : _noAi,
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (OmiFreshScope.of(context)) return _freshPage(context);
     final l10n = context.l10n;
     final labelStyle = OmiType.callout
         .copyWith(fontWeight: FontWeight.w600, fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily);
@@ -574,4 +627,56 @@ class _ToolTile extends StatelessWidget {
       ),
     );
   }
+}
+
+/// An app icon with its name under it; the chosen one wears a blue ring.
+class _FreshToolTile extends StatelessWidget {
+  const _FreshToolTile(
+      {super.key, required this.choice, required this.label, required this.selected, required this.onTap});
+
+  final AiToolChoice choice;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  static const double _size = 58;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        onTap: onTap,
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: OmiRadius.lgAll,
+          child: Column(
+            children: [
+              AnimatedContainer(
+                duration: OmiMotion.of(context).quick,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(_size * 0.225 + 5),
+                  border: Border.all(color: selected ? OmiFresh.blue : Colors.transparent, width: 2.5),
+                ),
+                child: choice.logo == null
+                    ? const OmiFreshCard(
+                        radius: _size * 0.225,
+                        child: SizedBox.square(dimension: _size, child: Center(child: OmiFreshIcon('plus', size: 24))),
+                      )
+                    : AgentLogo(choice.logo, size: _size),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                style: OmiFresh.label.copyWith(fontWeight: FontWeight.w500),
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
+        ),
+      );
 }

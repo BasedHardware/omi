@@ -18017,4 +18017,213 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Nemate Omi? Nabavite ga';
+
+  @override
+  String get freshKickerPrivacy => 'Privatnost';
+
+  @override
+  String get freshDataEncrypted => 'Šifrirano';
+
+  @override
+  String get freshDataEncryptedDetail => 'Pri prijenosu i pohrani';
+
+  @override
+  String get freshDataOpenSource => 'Otvoreni kod';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Svako može provjeriti šta radi';
+
+  @override
+  String get freshDataDelete => 'Izbrišite kad god želite';
+
+  @override
+  String get freshDataDeleteDetail => 'Bilo koji razgovor ili sve svoje podatke';
+
+  @override
+  String get freshDataTraining => 'Nikad se ne koristi za obuku';
+
+  @override
+  String get freshDataTrainingDetail => 'Naši AI partneri ne obučavaju modele na tome';
+
+  @override
+  String get freshKickerImportant => 'Važno';
+
+  @override
+  String get freshPermissionsTitle => 'Uključite obavještenja i lokaciju';
+
+  @override
+  String get freshPermissionsNoteIphone => 'iPhone će vas pitati za svaku dozvolu.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Telefon će vas pitati za svaku dozvolu.';
+
+  @override
+  String get freshSampleNotification => 'Razgovor sa Samom: 3 naredna zadatka';
+
+  @override
+  String get freshSamplePlace => 'Kafa sa Samom';
+
+  @override
+  String get freshSamplePlaceDetail => 'Centar grada · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Obavještenja su isključena';
+
+  @override
+  String get freshNotificationsOffBody => 'Nećete znati kada je sažetak ili zadatak spreman.';
+
+  @override
+  String get freshLocationOffTitle => 'Lokacija je isključena';
+
+  @override
+  String get freshLocationOffBody => 'Na razgovorima se neće vidjeti gdje su vođeni.';
+
+  @override
+  String get freshTurnOnInSettings => 'Uključi u Postavkama';
+
+  @override
+  String get freshContinueWithout => 'Nastavi bez toga';
+
+  @override
+  String get freshMoreLanguages => 'Više jezika';
+
+  @override
+  String get freshRedLightReady => 'Crveno svjetlo znači da je spreman za povezivanje.';
+
+  @override
+  String get freshKickerTour => 'Upoznavanje';
+
+  @override
+  String get freshTourBody => 'Kratko praktično upoznavanje. Oko 2 minute.';
+
+  @override
+  String get freshKickerAsk => 'Pitajte';
+
+  @override
+  String get freshAskTitle => 'Omi može odgovoriti na vaša pitanja';
+
+  @override
+  String get freshOneShortPress => 'Jedan kratak pritisak';
+
+  @override
+  String get freshAskOutLoud => 'Pitajte bilo šta naglas';
+
+  @override
+  String get freshPressAgain => 'Pritisnite dugme ponovo kada završite';
+
+  @override
+  String get freshVoiceOffDetail => 'Odgovori ostaju na ekranu';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Privatno, samo u vašim ušima';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Zvučnik telefona kada nema slušalica';
+
+  @override
+  String get freshKickerPower => 'Paljenje i gašenje';
+
+  @override
+  String get freshTurnOffTitle => 'Pokazat ćemo vam kako da isključite Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Svjetlo se gasi i Omi se isključuje';
+
+  @override
+  String get freshTurnOnTitle => 'Pokazat ćemo vam kako da uključite Omi';
+
+  @override
+  String get freshTurnOnPress => 'Pritisnite dugme jednom';
+
+  @override
+  String get freshTurnOnDetail => 'Omi zavibrira i ponovo počne snimati';
+
+  @override
+  String get freshLightBlue => 'Plavo';
+
+  @override
+  String get freshLightRed => 'Crveno';
+
+  @override
+  String get freshLightNone => 'Bez svjetla';
+
+  @override
+  String get freshLightReady => 'Spreman za povezivanje';
+
+  @override
+  String get freshDoubleTapTitle => 'Odaberite šta radi dupli dodir';
+
+  @override
+  String get freshMuteDetail => 'Pauzirajte snimanje kada želite privatnost';
+
+  @override
+  String get freshEndDetail => 'Sačuvajte ga i započnite novi';
+
+  @override
+  String get freshStarDetail => 'Označite ga kao važan';
+
+  @override
+  String get freshAskSummary => 'Pritisnite, govorite, pritisnite opet';
+
+  @override
+  String get freshVoiceAnswers => 'Glasovni odgovori';
+
+  @override
+  String get freshHoldButton => 'Držite dugme';
+
+  @override
+  String get freshReplay => 'Ponovite upoznavanje bilo kada u Postavkama.';
+
+  @override
+  String get freshKickerFirstRecording => 'Prvi snimak';
+
+  @override
+  String get freshWorkTitle => 'Čime se bavite?';
+
+  @override
+  String get freshWorkFounder => 'Osnivač';
+
+  @override
+  String get freshWorkManager => 'Menadžer';
+
+  @override
+  String get freshWorkEngineer => 'Inženjer';
+
+  @override
+  String get freshWhyTitle => 'Zašto Omi?';
+
+  @override
+  String get freshChooseAny => 'Možete odabrati više';
+
+  @override
+  String get freshWhyMeetings => 'Sastanci';
+
+  @override
+  String get freshWhyStudying => 'Učenje';
+
+  @override
+  String get freshKickerOneQuestion => 'Jedno pitanje';
+
+  @override
+  String get freshKickerAiTools => 'AI alati';
+
+  @override
+  String get freshAiToolsTitle => 'Neka i vaš AI čuje';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Poveži $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Još malo';
+
+  @override
+  String get freshUseOnMac => 'Koristite Omi na svom Macu';
+
+  @override
+  String get freshWhileYouWait => 'Dok čekate';
 }

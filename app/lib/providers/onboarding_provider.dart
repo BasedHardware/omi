@@ -128,6 +128,9 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   VoidCallback? _removeScanBlockedListener;
   bool _isDisposed = false;
   bool enableInstructions = false;
+
+  /// The search ran for a while and no device answered.
+  bool get foundNothing => deviceList.isEmpty && enableInstructions && pairingFailureReason == null;
   Map<String, BtDevice> foundDevicesMap = {};
 
   OnboardingProvider() {

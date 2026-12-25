@@ -18067,4 +18067,213 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Nu ai un Omi? Ia-ți unul';
+
+  @override
+  String get freshKickerPrivacy => 'Confidențialitate';
+
+  @override
+  String get freshDataEncrypted => 'Criptat';
+
+  @override
+  String get freshDataEncryptedDetail => 'La transfer și la stocare';
+
+  @override
+  String get freshDataOpenSource => 'Cod deschis';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Oricine poate verifica ce face';
+
+  @override
+  String get freshDataDelete => 'Șterge oricând';
+
+  @override
+  String get freshDataDeleteDetail => 'Orice conversație sau toate datele tale';
+
+  @override
+  String get freshDataTraining => 'Nu se folosește pentru antrenare';
+
+  @override
+  String get freshDataTrainingDetail => 'Partenerii noștri AI nu își antrenează modelele cu ele';
+
+  @override
+  String get freshKickerImportant => 'Important';
+
+  @override
+  String get freshPermissionsTitle => 'Activează notificările și locația';
+
+  @override
+  String get freshPermissionsNoteIphone => 'iPhone-ul te va întreba despre fiecare.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Telefonul te va întreba despre fiecare.';
+
+  @override
+  String get freshSampleNotification => 'Discuție cu Sam: 3 lucruri de făcut';
+
+  @override
+  String get freshSamplePlace => 'Cafea cu Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Centru · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Notificările sunt dezactivate';
+
+  @override
+  String get freshNotificationsOffBody => 'Nu vei ști când este gata un rezumat sau o sarcină.';
+
+  @override
+  String get freshLocationOffTitle => 'Locația este dezactivată';
+
+  @override
+  String get freshLocationOffBody => 'Conversațiile nu vor arăta unde au avut loc.';
+
+  @override
+  String get freshTurnOnInSettings => 'Activează din Setări';
+
+  @override
+  String get freshContinueWithout => 'Continuă fără';
+
+  @override
+  String get freshMoreLanguages => 'Mai multe limbi';
+
+  @override
+  String get freshRedLightReady => 'Lumina roșie înseamnă că este gata de conectare.';
+
+  @override
+  String get freshKickerTour => 'Tur';
+
+  @override
+  String get freshTourBody => 'Un tur rapid și practic. Aproximativ 2 minute.';
+
+  @override
+  String get freshKickerAsk => 'Întreabă';
+
+  @override
+  String get freshAskTitle => 'Omi îți poate răspunde la întrebări';
+
+  @override
+  String get freshOneShortPress => 'O apăsare scurtă';
+
+  @override
+  String get freshAskOutLoud => 'Întreabă orice cu voce tare';
+
+  @override
+  String get freshPressAgain => 'Apasă din nou butonul când ai terminat';
+
+  @override
+  String get freshVoiceOffDetail => 'Răspunsurile rămân pe ecran';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Privat, doar în urechile tale';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Difuzorul telefonului când nu ai căști';
+
+  @override
+  String get freshKickerPower => 'Pornire și oprire';
+
+  @override
+  String get freshTurnOffTitle => 'Hai să vezi cum oprești Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Lumina se stinge și Omi se oprește';
+
+  @override
+  String get freshTurnOnTitle => 'Hai să vezi cum pornești Omi';
+
+  @override
+  String get freshTurnOnPress => 'Apasă butonul o dată';
+
+  @override
+  String get freshTurnOnDetail => 'Omi vibrează și începe din nou să înregistreze';
+
+  @override
+  String get freshLightBlue => 'Albastru';
+
+  @override
+  String get freshLightRed => 'Roșu';
+
+  @override
+  String get freshLightNone => 'Fără lumină';
+
+  @override
+  String get freshLightReady => 'Gata de conectare';
+
+  @override
+  String get freshDoubleTapTitle => 'Alege ce face dublul tap';
+
+  @override
+  String get freshMuteDetail => 'Pune înregistrarea pe pauză când vrei intimitate';
+
+  @override
+  String get freshEndDetail => 'Salveaz-o și începe una nouă';
+
+  @override
+  String get freshStarDetail => 'Marcheaz-o ca importantă';
+
+  @override
+  String get freshAskSummary => 'Apasă, vorbește, apasă din nou';
+
+  @override
+  String get freshVoiceAnswers => 'Răspunsuri vocale';
+
+  @override
+  String get freshHoldButton => 'Ține butonul apăsat';
+
+  @override
+  String get freshReplay => 'Poți relua acest tur oricând din Setări.';
+
+  @override
+  String get freshKickerFirstRecording => 'Prima înregistrare';
+
+  @override
+  String get freshWorkTitle => 'Cu ce te ocupi?';
+
+  @override
+  String get freshWorkFounder => 'Fondator';
+
+  @override
+  String get freshWorkManager => 'Manager';
+
+  @override
+  String get freshWorkEngineer => 'Inginer';
+
+  @override
+  String get freshWhyTitle => 'De ce Omi?';
+
+  @override
+  String get freshChooseAny => 'Alege oricâte';
+
+  @override
+  String get freshWhyMeetings => 'Întâlniri';
+
+  @override
+  String get freshWhyStudying => 'Studiu';
+
+  @override
+  String get freshKickerOneQuestion => 'O întrebare';
+
+  @override
+  String get freshKickerAiTools => 'Instrumente AI';
+
+  @override
+  String get freshAiToolsTitle => 'Dă-i auz AI-ului tău';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Conectează $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Aproape gata';
+
+  @override
+  String get freshUseOnMac => 'Folosește Omi pe Mac';
+
+  @override
+  String get freshWhileYouWait => 'Cât timp aștepți';
 }

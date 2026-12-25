@@ -2798,6 +2798,15 @@
     "contracts/analytics/consumers/onboarding-activation-funnel.sql"
    ]
   },
+  "Onboarding About You Answered": {
+   "est_events_per_day": 155,
+   "identified": true,
+   "purpose": "product",
+   "reader": [
+    "contracts/analytics/consumers/onboarding-activation-funnel.sql"
+   ],
+   "note": "Mobile onboarding: what the reader does and why they want Omi. Pre-launch upper estimate: Onboarding Step Found Omi Completed (155 a day), the step after it. Replace with a 7-day count once a release carries it."
+  },
   "Onboarding Welcome Shown": {
    "est_events_per_day": 1,
    "identified": false,

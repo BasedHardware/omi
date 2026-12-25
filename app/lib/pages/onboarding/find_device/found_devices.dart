@@ -471,6 +471,29 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
               }
             }
           : null;
+      if (OmiFreshScope.of(context)) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: OmiFreshCard(
+            child: OmiFreshRow(
+              leading: Image.asset(
+                DeviceUtils.getDeviceImagePath(
+                  deviceType: device.type,
+                  modelNumber: device.modelNumber,
+                  deviceName: device.name,
+                ),
+                width: 40,
+                height: 40,
+              ),
+              title: label,
+              detail: provider.isSavedDevice(device) ? context.l10n.saved : null,
+              trailing: isConnecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
+              // Stays a button while another device connects; the tap is ignored then.
+              onTap: onTap ?? () {},
+            ),
+          ),
+        );
+      }
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl, vertical: OmiSpacing.xs),
         child: Semantics(

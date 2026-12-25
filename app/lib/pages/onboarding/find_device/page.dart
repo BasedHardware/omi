@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart' show PairingChecks;
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/bluetooth_readiness.dart';
@@ -90,8 +91,7 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
   Widget build(BuildContext context) {
     return Consumer<OnboardingProvider>(
       builder: (context, provider, child) {
-        final cantFind =
-            provider.deviceList.isEmpty && provider.enableInstructions && provider.pairingFailureReason == null;
+        final cantFind = provider.foundNothing;
         final notNow = widget.includeSkip
             ? OmiButton.tertiary(
                 key: const Key('find_devices_not_now'),
@@ -120,7 +120,17 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
             ),
             // Nothing found after a while: troubleshooting first, support last (onboarding-home #13).
             // The pairing guide has no support route, so Contact Support stays as a small link.
-            if (cantFind)
+            if (cantFind && OmiFreshScope.of(context)) ...[
+              const PairingChecks(),
+              const SizedBox(height: OmiSpacing.xl),
+              OmiButton(
+                key: const Key('find_devices_scan_again'),
+                label: context.l10n.tryAgain,
+                expand: true,
+                maxLines: null,
+                onPressed: _scanAgain,
+              ),
+            ] else if (cantFind)
               OmiEmptyState(
                 key: const Key('find_devices_none'),
                 glyph: Assets.images.omiWithoutRopeTurnedOff.image(width: 112, height: 112),

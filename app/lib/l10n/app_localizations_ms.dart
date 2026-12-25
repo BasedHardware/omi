@@ -18035,4 +18035,213 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Tiada Omi? Dapatkan satu';
+
+  @override
+  String get freshKickerPrivacy => 'Privasi';
+
+  @override
+  String get freshDataEncrypted => 'Disulitkan';
+
+  @override
+  String get freshDataEncryptedDetail => 'Semasa dihantar dan disimpan';
+
+  @override
+  String get freshDataOpenSource => 'Sumber terbuka';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Sesiapa boleh menyemak fungsinya';
+
+  @override
+  String get freshDataDelete => 'Padam bila-bila masa';
+
+  @override
+  String get freshDataDeleteDetail => 'Mana-mana perbualan atau semua data anda';
+
+  @override
+  String get freshDataTraining => 'Tidak digunakan untuk latihan AI';
+
+  @override
+  String get freshDataTrainingDetail => 'Rakan AI kami tidak melatih model dengannya';
+
+  @override
+  String get freshKickerImportant => 'Penting';
+
+  @override
+  String get freshPermissionsTitle => 'Hidupkan pemberitahuan dan lokasi';
+
+  @override
+  String get freshPermissionsNoteIphone => 'iPhone anda akan bertanya tentang setiap satu.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Telefon anda akan bertanya tentang setiap satu.';
+
+  @override
+  String get freshSampleNotification => 'Sembang dengan Sam: 3 tugas susulan';
+
+  @override
+  String get freshSamplePlace => 'Kopi dengan Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Pusat bandar · 10:30 pagi';
+
+  @override
+  String get freshNotificationsOffTitle => 'Pemberitahuan dimatikan';
+
+  @override
+  String get freshNotificationsOffBody => 'Anda tidak akan tahu apabila ringkasan atau tugas sudah sedia.';
+
+  @override
+  String get freshLocationOffTitle => 'Lokasi dimatikan';
+
+  @override
+  String get freshLocationOffBody => 'Perbualan anda tidak akan menunjukkan tempat ia berlaku.';
+
+  @override
+  String get freshTurnOnInSettings => 'Hidupkan dalam Tetapan';
+
+  @override
+  String get freshContinueWithout => 'Teruskan tanpa kebenaran';
+
+  @override
+  String get freshMoreLanguages => 'Lagi bahasa';
+
+  @override
+  String get freshRedLightReady => 'Lampu merah bermakna sedia untuk disambungkan.';
+
+  @override
+  String get freshKickerTour => 'Lawatan';
+
+  @override
+  String get freshTourBody => 'Lawatan praktikal ringkas. Kira-kira 2 minit.';
+
+  @override
+  String get freshKickerAsk => 'Tanya';
+
+  @override
+  String get freshAskTitle => 'Omi boleh menjawab soalan anda';
+
+  @override
+  String get freshOneShortPress => 'Satu tekanan pendek';
+
+  @override
+  String get freshAskOutLoud => 'Tanya apa sahaja dengan kuat';
+
+  @override
+  String get freshPressAgain => 'Tekan butang sekali lagi apabila selesai';
+
+  @override
+  String get freshVoiceOffDetail => 'Jawapan kekal di skrin';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Peribadi, hanya di telinga anda';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Pembesar suara telefon apabila tiada fon kepala';
+
+  @override
+  String get freshKickerPower => 'Kuasa';
+
+  @override
+  String get freshTurnOffTitle => 'Mari belajar cara mematikan Omi anda';
+
+  @override
+  String get freshTurnOffDetail => 'Lampu terpadam dan Omi dimatikan';
+
+  @override
+  String get freshTurnOnTitle => 'Mari belajar cara menghidupkan Omi anda';
+
+  @override
+  String get freshTurnOnPress => 'Tekan butang sekali';
+
+  @override
+  String get freshTurnOnDetail => 'Omi bergetar dan mula merakam semula';
+
+  @override
+  String get freshLightBlue => 'Biru';
+
+  @override
+  String get freshLightRed => 'Merah';
+
+  @override
+  String get freshLightNone => 'Tiada lampu';
+
+  @override
+  String get freshLightReady => 'Sedia untuk disambungkan';
+
+  @override
+  String get freshDoubleTapTitle => 'Pilih fungsi ketuk dua kali';
+
+  @override
+  String get freshMuteDetail => 'Jeda rakaman apabila anda mahukan privasi';
+
+  @override
+  String get freshEndDetail => 'Simpan dan mulakan yang baharu';
+
+  @override
+  String get freshStarDetail => 'Tandakan sebagai penting';
+
+  @override
+  String get freshAskSummary => 'Tekan, cakap, tekan lagi';
+
+  @override
+  String get freshVoiceAnswers => 'Jawapan suara';
+
+  @override
+  String get freshHoldButton => 'Tahan butang';
+
+  @override
+  String get freshReplay => 'Ulang lawatan ini bila-bila masa dalam Tetapan.';
+
+  @override
+  String get freshKickerFirstRecording => 'Rakaman pertama';
+
+  @override
+  String get freshWorkTitle => 'Apakah pekerjaan anda?';
+
+  @override
+  String get freshWorkFounder => 'Pengasas';
+
+  @override
+  String get freshWorkManager => 'Pengurus';
+
+  @override
+  String get freshWorkEngineer => 'Jurutera';
+
+  @override
+  String get freshWhyTitle => 'Kenapa Omi?';
+
+  @override
+  String get freshChooseAny => 'Pilih mana-mana';
+
+  @override
+  String get freshWhyMeetings => 'Mesyuarat';
+
+  @override
+  String get freshWhyStudying => 'Belajar';
+
+  @override
+  String get freshKickerOneQuestion => 'Satu soalan';
+
+  @override
+  String get freshKickerAiTools => 'Alat AI';
+
+  @override
+  String get freshAiToolsTitle => 'Beri AI anda telinga';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Sambungkan $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Hampir siap';
+
+  @override
+  String get freshUseOnMac => 'Gunakan Omi di Mac anda';
+
+  @override
+  String get freshWhileYouWait => 'Sementara menunggu';
 }

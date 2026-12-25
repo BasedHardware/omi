@@ -122,7 +122,7 @@ class _OmiMapPreviewState extends State<OmiMapPreview> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final brightness = OmiColors.active == OmiPalette.light ? Brightness.light : Brightness.dark;
+        final brightness = OmiColors.isLight ? Brightness.light : Brightness.dark;
         final pins = normalizeOmiMapPins(widget.pins);
         final fallback = _PinDotsCanvas(
           pins: pins,

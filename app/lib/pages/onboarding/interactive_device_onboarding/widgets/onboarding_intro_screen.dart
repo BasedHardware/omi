@@ -32,6 +32,21 @@ class _OnboardingIntroScreenState extends State<OnboardingIntroScreen> with Sing
 
   @override
   Widget build(BuildContext context) {
+    if (OmiFreshScope.of(context)) {
+      return OmiFreshPage(
+        aura: OmiAura.bottom,
+        hero: const OmiFreshPendant(light: OmiLight.blue, size: 276),
+        content: [
+          OmiFreshHead(
+            kicker: context.l10n.freshKickerTour,
+            title: context.l10n.deviceOnboardingIntroTitle,
+            body: context.l10n.freshTourBody,
+          ),
+          const SizedBox(height: 28),
+        ],
+        footer: [OnboardingContinueButton(label: context.l10n.getStarted, onPressed: widget.onStart)],
+      );
+    }
     final pixelRatio = MediaQuery.of(context).devicePixelRatio;
     const imageSize = 190.0;
 

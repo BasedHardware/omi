@@ -10,7 +10,7 @@ import 'package:omi/l10n/app_localizations_en.dart';
 import 'package:omi/pages/onboarding/ai_consent_widget.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
-import 'package:omi/pages/onboarding/device_gate/device_gate_page.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
 import 'package:omi/pages/onboarding/device_gate/device_waiting_room.dart';
 import 'package:omi/pages/onboarding/find_device/page.dart';
 import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';

@@ -7975,6 +7975,49 @@
       "correlation": null
     },
     {
+      "id": "onboardingAboutYouAnswered",
+      "wire_name": "Onboarding About You Answered",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "work": {
+          "type": "enum",
+          "wire_name": "work",
+          "values": [
+            "founder",
+            "sales",
+            "manager",
+            "engineer",
+            "student",
+            "other",
+            "unanswered"
+          ]
+        },
+        "meetings": {
+          "type": "bool",
+          "wire_name": "meetings"
+        },
+        "memory": {
+          "type": "bool",
+          "wire_name": "memory"
+        },
+        "tasks": {
+          "type": "bool",
+          "wire_name": "tasks"
+        },
+        "studying": {
+          "type": "bool",
+          "wire_name": "studying"
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
       "id": "homeAgentCardShown",
       "wire_name": "Home Agent Card Shown",
       "status": "active",

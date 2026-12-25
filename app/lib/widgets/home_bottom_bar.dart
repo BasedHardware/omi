@@ -48,8 +48,7 @@ double homeChatBarClearance(BuildContext context) => homeChatBarOffset(context) 
 
 /// Interpolate the light fade through transparent page-coloured pixels. A zero-alpha black stop
 /// darkens intermediate gradient colours and shows up as a grey band against the light page.
-Color get _fadeStart =>
-    OmiColors.active == OmiPalette.light ? OmiColors.surface0.withValues(alpha: 0) : Colors.transparent;
+Color get _fadeStart => OmiColors.isLight ? OmiColors.surface0.withValues(alpha: 0) : Colors.transparent;
 
 /// The backdrop behind Home's floating [Ask Omi | record] row: solid page colour from the screen
 /// edge up through the row, fading out above it, so list content never shows between the chat bar

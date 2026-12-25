@@ -50,7 +50,11 @@ enum RetentionKnob {
 
   /// 1: onboarding starts with connecting an Omi, and nobody new goes past that step without one
   /// (DeviceGateFlow). 0: today's order, with "Not Now" on Connect. A run ends in the order it began in.
-  onboardingConnectFirst('onboarding_connect_first', 0, min: 0, max: 1);
+  onboardingConnectFirst('onboarding_connect_first', 0, min: 0, max: 1),
+
+  /// 1: the omi.me look outside onboarding, in light mode: its page colour, raised pill buttons and the
+  /// colour wash behind Home. 0: today's look. Followed while the app runs, like the appearance setting.
+  freshLook('fresh_look', 0, min: 0, max: 1);
 
   const RetentionKnob(this.wireName, this.fallback, {required this.min, required this.max});
 

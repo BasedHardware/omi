@@ -20,6 +20,53 @@ class AllSetStep extends StatelessWidget {
     final doubleTapAction =
         provider.selectedDoubleTapAction == -1 ? prefs.doubleTapAction : provider.selectedDoubleTapAction;
 
+    if (OmiFreshScope.of(context)) {
+      final l10n = context.l10n;
+      Widget row(String key, Widget tile, String title, String detail, int step) => OmiFreshRow(
+            key: Key('all_set_$key'),
+            leading: tile,
+            title: title,
+            detail: detail,
+            onTap: () => provider.goToStep(step),
+          );
+      return OmiFreshPage(
+        aura: OmiAura.top,
+        content: [
+          OmiFreshHead(
+            kicker: l10n.freshKickerTour,
+            title: l10n.deviceOnboardingAllSetTitle,
+            body: l10n.deviceOnboardingAllSetSubtitle,
+          ),
+          const SizedBox(height: 26),
+          OmiFreshRows(children: [
+            row('press_once', const OmiFreshTile(text: '1×'), l10n.deviceOnboardingAskQuestionTitle,
+                l10n.freshAskSummary, DeviceOnboardingProvider.askQuestionStep),
+            row('voice_reply', const OmiFreshTile(icon: 'volume-2'), l10n.freshVoiceAnswers,
+                _voiceModeLabel(context, voiceMode), DeviceOnboardingProvider.voiceReplyStep),
+            row(
+                'double_tap',
+                const OmiFreshTile(text: '2×'),
+                provider.onDemand ? l10n.phoneOnlyRecordingPaused : l10n.doubleTap,
+                provider.onDemand ? l10n.deviceRecordingAfterSetup : _doubleTapLabel(context, doubleTapAction),
+                DeviceOnboardingProvider.doublePressStep),
+            row('hold', const OmiFreshTile(text: '3s'), l10n.deviceOnboardingTurnOffTitle, l10n.freshHoldButton,
+                DeviceOnboardingProvider.powerCycleStep),
+          ]),
+          const SizedBox(height: OmiSpacing.lg),
+        ],
+        footer: [
+          Text(l10n.freshReplay, style: OmiFresh.small, textAlign: TextAlign.center),
+          const SizedBox(height: OmiSpacing.md),
+          OmiButton(
+            key: const Key('all_set_finish'),
+            label: l10n.deviceOnboardingFinish,
+            expand: true,
+            maxLines: null,
+            onPressed: onComplete,
+          ),
+        ],
+      );
+    }
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.lg),
       child: Column(

@@ -8,11 +8,13 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
-import 'package:omi/pages/onboarding/device_gate/device_gate_page.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
 import 'package:omi/pages/onboarding/device_gate/device_waiting_room.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
+import 'package:omi/pages/settings/settings_destinations.dart';
+import 'package:omi/pages/settings/settings_search_index.dart' show SettingsDestination;
 import 'package:omi/pages/shop/omi_shop.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
@@ -44,6 +46,7 @@ class DeviceGateStep extends StatefulWidget {
     required this.onDone,
     required this.onUseDifferentAccount,
     required this.onAlreadyFinished,
+    this.onBack,
     this.mayLeave = false,
     this.readStanding = readDeviceGateStanding,
     this.refreshTuning = RetentionTuning.refresh,
@@ -56,6 +59,9 @@ class DeviceGateStep extends StatefulWidget {
 
   /// The server says this account finished onboarding before.
   final VoidCallback onAlreadyFinished;
+
+  /// Back from "turn on Omi" to the step before; no back button without it.
+  final VoidCallback? onBack;
 
   /// This reader connected an Omi here already; the step only waits for it to come back.
   final bool mayLeave;
@@ -197,11 +203,13 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
     widget.onDone(connected);
   }
 
-  /// Back (button, system back or the iOS swipe) steps to "Turn on Omi", where the step starts.
+  /// Back (button, system back or the iOS swipe) steps to "Turn on Omi", where the step starts, and
+  /// from there to the step before.
   void _back() {
     if (_done) return;
     if (_view == _GateView.waiting) return _haveOmi();
-    if (_view != _GateView.wake) setState(() => _view = _GateView.wake);
+    if (_view != _GateView.wake) return setState(() => _view = _GateView.wake);
+    widget.onBack?.call();
   }
 
   void _track(OnboardingWaitingRoomAction action) => const TypedEvents().emit(OnboardingWaitingRoom(action: action));
@@ -268,7 +276,16 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
               WidgetsBinding.instance.addPostFrameCallback((_) {
                 if (mounted) _maybeAdvanceOnReconnect();
               });
-              return KeyedSubtree(key: ValueKey(_view), child: _screen(context));
+              return OmiFreshChrome(
+                progress: switch (_view) {
+                  _GateView.wake => 0.48,
+                  _GateView.accessory || _GateView.list => 0.54,
+                  _GateView.waiting => null,
+                },
+                onBack: _view == _GateView.wake && widget.onBack == null ? null : _back,
+                trailing: DeviceGateMenu(onUseDifferentAccount: widget.onUseDifferentAccount),
+                child: KeyedSubtree(key: ValueKey(_view), child: _screen(context)),
+              );
             },
           ),
         ),
@@ -282,7 +299,6 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
     final gate = DeviceGate(
       exitLabel: mayLeave ? l10n.notNow : l10n.onboardingNoOmiYet,
       onExit: mayLeave ? () => _finish(false) : _openWaitingRoom,
-      menu: DeviceGateMenu(onUseDifferentAccount: widget.onUseDifferentAccount),
     );
     switch (_view) {
       case _GateView.wake:
@@ -295,7 +311,7 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
           gate: gate,
         );
       case _GateView.accessory:
-        return AccessoryPairingStep(onConnected: () => _finish(true), onBack: _back, gate: gate);
+        return AccessoryPairingStep(onConnected: () => _finish(true), gate: gate);
       case _GateView.list:
         // The Home Connect page itself: same scan, device list and tap-to-connect as in the app.
         return ConnectDevicePage(onConnected: () => _finish(true), gate: gate);
@@ -307,7 +323,7 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
           onTrackOrder: () => unawaited(_trackOrder()),
           onHaveOmi: _haveOmi,
           onSkip: mayLeave ? gate.onExit : null,
-          menu: gate.menu,
+          onUseMac: () => unawaited(openSettingsDestination(context, SettingsDestination.getOmiForMac)),
         );
     }
   }

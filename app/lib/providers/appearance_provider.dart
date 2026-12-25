@@ -21,7 +21,22 @@ class AppearanceProvider extends ChangeNotifier {
   final Future<void> Function(String) _write;
   late ThemeMode _mode;
 
+  /// The reader's choice, as Settings shows it.
   ThemeMode get mode => _mode;
+
+  bool _firstRun = false;
+
+  /// Connect-first onboarding is on screen: it is drawn light, in the omi.me look, and what it opens
+  /// (sheets, the store, support) has to match.
+  bool get firstRun => _firstRun;
+
+  ThemeMode get shown => _firstRun ? ThemeMode.light : _mode;
+
+  void setFirstRun(bool value) {
+    if (_firstRun == value) return;
+    _firstRun = value;
+    notifyListeners();
+  }
 
   static ThemeMode parse(String? value) => switch (value) {
         'dark' => ThemeMode.dark,

@@ -31376,6 +31376,420 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not chosen yet. Can use recent conversations'**
   String get personaSourcesStateUnanswered;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Don\'t have an Omi? Get one'**
+  String get freshNoOmiGetOne;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Privacy'**
+  String get freshKickerPrivacy;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Encrypted'**
+  String get freshDataEncrypted;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'In transit and at rest'**
+  String get freshDataEncryptedDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Open source'**
+  String get freshDataOpenSource;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Anyone can check what it does'**
+  String get freshDataOpenSourceDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Delete anytime'**
+  String get freshDataDelete;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Any conversation, or all your data'**
+  String get freshDataDeleteDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Never used for training'**
+  String get freshDataTraining;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Our AI partners don\'t train on it'**
+  String get freshDataTrainingDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Important'**
+  String get freshKickerImportant;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on notifications and location'**
+  String get freshPermissionsTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Your iPhone will ask about each one.'**
+  String get freshPermissionsNoteIphone;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Your phone will ask about each one.'**
+  String get freshPermissionsNotePhone;
+
+  /// sample notification: a chat with a person named Sam produced 3 follow-up tasks
+  ///
+  /// In en, this message translates to:
+  /// **'Chat with Sam: 3 follow-ups'**
+  String get freshSampleNotification;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Coffee with Sam'**
+  String get freshSamplePlace;
+
+  /// part of town and a time (use the locale's clock format)
+  ///
+  /// In en, this message translates to:
+  /// **'Downtown · 10:30 AM'**
+  String get freshSamplePlaceDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications are off'**
+  String get freshNotificationsOffTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'You won\'t know when a summary or a task is ready.'**
+  String get freshNotificationsOffBody;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Location is off'**
+  String get freshLocationOffTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Your conversations won\'t show where they happened.'**
+  String get freshLocationOffBody;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Turn on in Settings'**
+  String get freshTurnOnInSettings;
+
+  /// button: go on without the permission (Title Case in English)
+  ///
+  /// In en, this message translates to:
+  /// **'Continue Without'**
+  String get freshContinueWithout;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'More languages'**
+  String get freshMoreLanguages;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Red light means it\'s ready to connect.'**
+  String get freshRedLightReady;
+
+  /// small label: a tour of the device
+  ///
+  /// In en, this message translates to:
+  /// **'Tour'**
+  String get freshKickerTour;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'A quick hands-on tour. About 2 minutes.'**
+  String get freshTourBody;
+
+  /// small label above the lesson where the reader asks Omi a question (verb/noun)
+  ///
+  /// In en, this message translates to:
+  /// **'Ask'**
+  String get freshKickerAsk;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Omi can answer your questions'**
+  String get freshAskTitle;
+
+  /// how to press the button
+  ///
+  /// In en, this message translates to:
+  /// **'One short press'**
+  String get freshOneShortPress;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Ask anything out loud'**
+  String get freshAskOutLoud;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Press the button again when you\'re done'**
+  String get freshPressAgain;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Answers stay on screen'**
+  String get freshVoiceOffDetail;
+
+  /// answers are read only in headphones
+  ///
+  /// In en, this message translates to:
+  /// **'Private, only in your ears'**
+  String get freshVoiceHeadphonesDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Phone speaker when there are no headphones'**
+  String get freshVoiceAlwaysDetail;
+
+  /// small label: turning the device on and off
+  ///
+  /// In en, this message translates to:
+  /// **'Power'**
+  String get freshKickerPower;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Let\'s teach you how to turn off your Omi'**
+  String get freshTurnOffTitle;
+
+  /// the pendant's light
+  ///
+  /// In en, this message translates to:
+  /// **'The light goes off and Omi turns off'**
+  String get freshTurnOffDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Let\'s teach you how to turn on your Omi'**
+  String get freshTurnOnTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Press the button once'**
+  String get freshTurnOnPress;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Omi vibrates and starts recording again'**
+  String get freshTurnOnDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Blue'**
+  String get freshLightBlue;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Red'**
+  String get freshLightRed;
+
+  /// the device's LED is not lit
+  ///
+  /// In en, this message translates to:
+  /// **'No light'**
+  String get freshLightNone;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Ready to connect'**
+  String get freshLightReady;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Choose what a double tap does'**
+  String get freshDoubleTapTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Pause recording when you want privacy'**
+  String get freshMuteDetail;
+
+  /// it = the conversation
+  ///
+  /// In en, this message translates to:
+  /// **'Save it and start a new one'**
+  String get freshEndDetail;
+
+  /// it = the conversation
+  ///
+  /// In en, this message translates to:
+  /// **'Mark it as important'**
+  String get freshStarDetail;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Press, speak, press again'**
+  String get freshAskSummary;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Voice answers'**
+  String get freshVoiceAnswers;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Hold the button'**
+  String get freshHoldButton;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Replay this tour anytime in Settings.'**
+  String get freshReplay;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'First recording'**
+  String get freshKickerFirstRecording;
+
+  /// asks for the reader's occupation
+  ///
+  /// In en, this message translates to:
+  /// **'What do you do?'**
+  String get freshWorkTitle;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Founder'**
+  String get freshWorkFounder;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Manager'**
+  String get freshWorkManager;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Engineer'**
+  String get freshWorkEngineer;
+
+  /// why did you get Omi; answers: meetings, memory, tasks, studying
+  ///
+  /// In en, this message translates to:
+  /// **'Why Omi?'**
+  String get freshWhyTitle;
+
+  /// several answers allowed
+  ///
+  /// In en, this message translates to:
+  /// **'Choose any'**
+  String get freshChooseAny;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Meetings'**
+  String get freshWhyMeetings;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Studying'**
+  String get freshWhyStudying;
+
+  /// small label above the question How did you find us?
+  ///
+  /// In en, this message translates to:
+  /// **'One question'**
+  String get freshKickerOneQuestion;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'AI tools'**
+  String get freshKickerAiTools;
+
+  /// playful: connect Omi so your AI assistant can hear what you hear
+  ///
+  /// In en, this message translates to:
+  /// **'Give your AI ears'**
+  String get freshAiToolsTitle;
+
+  /// button; {app} is an app name such as Claude
+  ///
+  /// In en, this message translates to:
+  /// **'Connect {app}'**
+  String freshAiToolsConnect(String app);
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Almost there'**
+  String get freshKickerAlmostThere;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'Use Omi on Your Mac'**
+  String get freshUseOnMac;
+
+  /// Connect-first onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'While you wait'**
+  String get freshWhileYouWait;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

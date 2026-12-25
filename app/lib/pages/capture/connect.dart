@@ -7,7 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/pages/capture/accessory_connect_panel.dart';
 import 'package:omi/pages/home/home_navigation.dart';
-import 'package:omi/pages/onboarding/device_gate/device_gate_page.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
 import 'package:omi/pages/onboarding/find_device/page.dart';
 import 'package:omi/pages/settings/device_settings.dart';
 import 'package:omi/pages/shop/omi_shop.dart';
@@ -42,8 +42,7 @@ class ConnectDevicePage extends StatefulWidget {
   /// Onboarding's "Not now". Home passes nothing, so Home shows no skip.
   final VoidCallback? onSkip;
 
-  /// Connect-first onboarding: its account menu in place of Device Settings, which needs a device, and
-  /// its way off in place of the store link.
+  /// Connect-first onboarding: its page, and its way off in place of the store link.
   final DeviceGate? gate;
 
   @override
@@ -77,18 +76,18 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.gate case final gate?) return _gatePage(gate);
     return Scaffold(
       backgroundColor: OmiColors.surface0,
       appBar: AppBar(
         leading: const OmiBackButton(),
         title: Text(context.l10n.connect),
         actions: [
-          widget.gate?.menu ??
-              OmiIconButton.filled(
-                icon: const FaIcon(FontAwesomeIcons.gear, size: 16),
-                label: context.l10n.deviceSettings,
-                onPressed: () => routeToPage(context, const DeviceSettings()),
-              ),
+          OmiIconButton.filled(
+            icon: const FaIcon(FontAwesomeIcons.gear, size: 16),
+            label: context.l10n.deviceSettings,
+            onPressed: () => routeToPage(context, const DeviceSettings()),
+          ),
           const SizedBox(width: OmiSpacing.xxs),
         ],
       ),
@@ -113,10 +112,10 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
                   variant: OmiButtonVariant.tertiary,
                   labelStyle: OmiType.callout.copyWith(
                       fontWeight: FontWeight.w600, fontFamily: Theme.of(context).textTheme.labelLarge?.fontFamily),
-                  key: Key(widget.gate == null ? 'get_omi_device_button' : 'connect_exit'),
-                  label: widget.gate?.exitLabel ?? context.l10n.getOmiDevice,
+                  key: const Key('get_omi_device_button'),
+                  label: context.l10n.getOmiDevice,
                   maxLines: null,
-                  onPressed: widget.gate?.onExit ?? () => openOmiStoreFor(context),
+                  onPressed: () => openOmiStoreFor(context),
                 ),
                 OmiButton(
                   variant: OmiButtonVariant.tertiary,
@@ -133,6 +132,61 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
           );
         },
       ),
+    );
+  }
+
+  /// The same scan, device list and tap-to-connect in connect-first onboarding. The list stays mounted
+  /// when the Omi connected: it settles the connection and calls [ConnectDevicePage.onConnected].
+  Widget _gatePage(DeviceGate gate) {
+    return Consumer<OnboardingProvider>(
+      builder: (context, pairing, _) {
+        final l10n = context.l10n;
+        final connected = pairing.isConnected;
+        final failed = pairing.pairingFailureReason != null;
+        final none = pairing.foundNothing;
+        final around = OmiFreshChrome.of(context);
+        final page = OmiFreshPage(
+          aura: connected ? OmiAura.bottom : OmiAura.none,
+          header: [
+            OmiFreshHead(
+              kicker: l10n.connect,
+              title: connected
+                  ? l10n.pairingReadyTitle
+                  : none
+                      ? l10n.findDeviceNoneTitle
+                      : l10n.pairingHoldCloseTitle,
+            ),
+          ],
+          hero: failed
+              ? null
+              : OmiFreshPendant(
+                  light: connected ? OmiLight.blue : OmiLight.red,
+                  size: connected ? 276 : 200,
+                  listening: !connected && !none,
+                ),
+          content: [
+            FindDevicesPage(isFromOnboarding: true, goNext: _onConnected, includeSkip: false),
+            const SizedBox(height: OmiSpacing.md),
+          ],
+          footer: [
+            if (!connected)
+              OmiButton.tertiary(
+                key: const Key('connect_exit'),
+                label: gate.exitLabel,
+                expand: true,
+                maxLines: null,
+                onPressed: gate.onExit,
+              ),
+          ],
+        );
+        // Always here, or the list would be built anew as the Omi connects.
+        return OmiFreshChrome(
+          progress: connected ? 0.6 : around?.progress,
+          onBack: connected ? null : around?.onBack,
+          trailing: connected ? null : around?.trailing,
+          child: page,
+        );
+      },
     );
   }
 

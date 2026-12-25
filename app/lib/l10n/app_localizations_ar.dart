@@ -17877,4 +17877,213 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'ليس لديك Omi؟ احصل على واحد';
+
+  @override
+  String get freshKickerPrivacy => 'الخصوصية';
+
+  @override
+  String get freshDataEncrypted => 'مشفّرة';
+
+  @override
+  String get freshDataEncryptedDetail => 'أثناء النقل والتخزين';
+
+  @override
+  String get freshDataOpenSource => 'مفتوح المصدر';
+
+  @override
+  String get freshDataOpenSourceDetail => 'يمكن لأي شخص التحقق مما يفعله';
+
+  @override
+  String get freshDataDelete => 'احذف في أي وقت';
+
+  @override
+  String get freshDataDeleteDetail => 'أي محادثة، أو كل بياناتك';
+
+  @override
+  String get freshDataTraining => 'لا تُستخدم للتدريب أبدًا';
+
+  @override
+  String get freshDataTrainingDetail => 'شركاؤنا في الذكاء الاصطناعي لا يدرّبون نماذجهم عليها';
+
+  @override
+  String get freshKickerImportant => 'مهم';
+
+  @override
+  String get freshPermissionsTitle => 'فعّل الإشعارات والموقع';
+
+  @override
+  String get freshPermissionsNoteIphone => 'سيطلب iPhone موافقتك على كل منهما.';
+
+  @override
+  String get freshPermissionsNotePhone => 'سيطلب هاتفك موافقتك على كل منهما.';
+
+  @override
+  String get freshSampleNotification => 'محادثة مع Sam: 3 مهام للمتابعة';
+
+  @override
+  String get freshSamplePlace => 'قهوة مع Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'وسط المدينة · 10:30 ص';
+
+  @override
+  String get freshNotificationsOffTitle => 'الإشعارات متوقفة';
+
+  @override
+  String get freshNotificationsOffBody => 'لن تعرف متى يصبح الملخص أو المهمة جاهزًا.';
+
+  @override
+  String get freshLocationOffTitle => 'الموقع متوقف';
+
+  @override
+  String get freshLocationOffBody => 'لن يظهر في محادثاتك مكان حدوثها.';
+
+  @override
+  String get freshTurnOnInSettings => 'التفعيل من الإعدادات';
+
+  @override
+  String get freshContinueWithout => 'المتابعة بدون ذلك';
+
+  @override
+  String get freshMoreLanguages => 'المزيد من اللغات';
+
+  @override
+  String get freshRedLightReady => 'الضوء الأحمر يعني أنه جاهز للاتصال.';
+
+  @override
+  String get freshKickerTour => 'جولة';
+
+  @override
+  String get freshTourBody => 'جولة عملية سريعة. حوالي دقيقتين.';
+
+  @override
+  String get freshKickerAsk => 'اسأل';
+
+  @override
+  String get freshAskTitle => 'يمكن لـ Omi الإجابة عن أسئلتك';
+
+  @override
+  String get freshOneShortPress => 'ضغطة قصيرة واحدة';
+
+  @override
+  String get freshAskOutLoud => 'اسأل أي شيء بصوتك';
+
+  @override
+  String get freshPressAgain => 'اضغط على الزر مرة أخرى عند الانتهاء';
+
+  @override
+  String get freshVoiceOffDetail => 'تبقى الإجابات على الشاشة';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'بخصوصية، في أذنيك فقط';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'مكبر صوت الهاتف عند عدم وجود سماعات';
+
+  @override
+  String get freshKickerPower => 'التشغيل والإيقاف';
+
+  @override
+  String get freshTurnOffTitle => 'لنتعلم كيفية إيقاف تشغيل Omi';
+
+  @override
+  String get freshTurnOffDetail => 'ينطفئ الضوء ويتوقف Omi عن العمل';
+
+  @override
+  String get freshTurnOnTitle => 'لنتعلم كيفية تشغيل Omi';
+
+  @override
+  String get freshTurnOnPress => 'اضغط على الزر مرة واحدة';
+
+  @override
+  String get freshTurnOnDetail => 'يهتز Omi ويبدأ التسجيل من جديد';
+
+  @override
+  String get freshLightBlue => 'أزرق';
+
+  @override
+  String get freshLightRed => 'أحمر';
+
+  @override
+  String get freshLightNone => 'بلا ضوء';
+
+  @override
+  String get freshLightReady => 'جاهز للاتصال';
+
+  @override
+  String get freshDoubleTapTitle => 'اختر وظيفة النقر المزدوج';
+
+  @override
+  String get freshMuteDetail => 'أوقف التسجيل مؤقتًا عندما تريد الخصوصية';
+
+  @override
+  String get freshEndDetail => 'احفظها وابدأ محادثة جديدة';
+
+  @override
+  String get freshStarDetail => 'ميّزها كمهمة';
+
+  @override
+  String get freshAskSummary => 'اضغط، تحدث، ثم اضغط مجددًا';
+
+  @override
+  String get freshVoiceAnswers => 'الإجابات الصوتية';
+
+  @override
+  String get freshHoldButton => 'اضغط مع الاستمرار على الزر';
+
+  @override
+  String get freshReplay => 'يمكنك إعادة هذه الجولة في أي وقت من الإعدادات.';
+
+  @override
+  String get freshKickerFirstRecording => 'التسجيل الأول';
+
+  @override
+  String get freshWorkTitle => 'ما هو عملك؟';
+
+  @override
+  String get freshWorkFounder => 'مؤسس';
+
+  @override
+  String get freshWorkManager => 'مدير';
+
+  @override
+  String get freshWorkEngineer => 'مهندس';
+
+  @override
+  String get freshWhyTitle => 'لماذا Omi؟';
+
+  @override
+  String get freshChooseAny => 'اختر ما يناسبك';
+
+  @override
+  String get freshWhyMeetings => 'الاجتماعات';
+
+  @override
+  String get freshWhyStudying => 'الدراسة';
+
+  @override
+  String get freshKickerOneQuestion => 'سؤال واحد';
+
+  @override
+  String get freshKickerAiTools => 'أدوات الذكاء الاصطناعي';
+
+  @override
+  String get freshAiToolsTitle => 'امنح مساعدك الذكي القدرة على السمع';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'ربط $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'أوشكنا على الانتهاء';
+
+  @override
+  String get freshUseOnMac => 'استخدم Omi على جهاز Mac';
+
+  @override
+  String get freshWhileYouWait => 'أثناء انتظارك';
 }

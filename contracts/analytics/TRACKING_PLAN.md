@@ -277,6 +277,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | agentConnectOptionTapped | Agent Connect Option Tapped | surface, option | active | agent-connect |
 | agentKeyCreated | Agent Key Created | agent, method | active | agent-connect |
 | onboardingAiToolsAnswered | Onboarding AI Tools Answered | chatgpt, claude, coding_agents, personal_agents, other, none | active | agent-connect |
+| onboardingAboutYouAnswered | Onboarding About You Answered | work, meetings, memory, tasks, studying | active | onboarding-activation-funnel |
 | homeAgentCardShown | Home Agent Card Shown | none | active | agent-connect |
 | homeAgentCardTapped | Home Agent Card Tapped | none | active | agent-connect |
 | homeAgentCardDismissed | Home Agent Card Dismissed | none | active | agent-connect |

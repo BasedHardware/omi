@@ -1,9 +1,5 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
-import 'package:omi/gen/assets.gen.dart';
-import 'package:omi/pages/onboarding/device_gate/device_gate_page.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -18,7 +14,7 @@ class DeviceWaitingRoom extends StatelessWidget {
     required this.onOrderedChanged,
     required this.onTrackOrder,
     required this.onHaveOmi,
-    this.menu,
+    required this.onUseMac,
     this.onSkip,
   });
 
@@ -32,7 +28,9 @@ class DeviceWaitingRoom extends StatelessWidget {
 
   /// To "Turn on Omi" and connecting.
   final VoidCallback onHaveOmi;
-  final Widget? menu;
+
+  /// Omi for Mac works without a pendant, so it is something to do until it comes.
+  final VoidCallback onUseMac;
 
   /// "Not Now", only for a reader who may go on without an Omi.
   final VoidCallback? onSkip;
@@ -40,31 +38,43 @@ class DeviceWaitingRoom extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return DeviceGatePage(
-      heroFromTop: true,
-      menu: menu,
-      hero: _Pendant(compact: ordered),
+    return OmiFreshPage(
+      aura: ordered ? OmiAura.none : OmiAura.bottom,
+      hero: OmiFreshPendant(light: OmiLight.blue, size: ordered ? 142 : 268),
       content: [
-        Semantics(
-          header: true,
-          child: Text(
-            ordered ? l10n.waitingRoomOrderedTitle : l10n.waitingRoomTitle,
-            key: const Key('waiting_room_title'),
-            style: OmiType.title1,
-          ),
-        ),
-        const SizedBox(height: OmiSpacing.xs),
-        Text(
-          ordered ? l10n.waitingRoomOrderedBody : l10n.waitingRoomBody,
-          style: OmiType.subhead.copyWith(color: OmiColors.textSecondary, height: 1.45),
+        OmiFreshHead(
+          kicker: ordered ? l10n.freshKickerAlmostThere : l10n.getStarted,
+          title: ordered ? l10n.waitingRoomOrderedTitle : l10n.waitingRoomTitle,
+          titleKey: const Key('waiting_room_title'),
+          body: ordered ? l10n.waitingRoomOrderedBody : l10n.waitingRoomBody,
         ),
         if (ordered) ...[
-          const SizedBox(height: OmiSpacing.lg),
-          _OrderSteps(onTrackOrder: onTrackOrder),
+          const SizedBox(height: 22),
+          OmiFreshRows(children: [
+            OmiFreshRow(leading: const OmiFreshCheck(on: true), title: l10n.waitingRoomStepOrdered),
+            OmiFreshRow(
+              key: const Key('waiting_room_track_order'),
+              leading: const OmiFreshIcon('truck', size: 24),
+              title: l10n.waitingRoomTrackOrder,
+              onTap: onTrackOrder,
+            ),
+            OmiFreshRow(
+              key: const Key('waiting_room_mac'),
+              leading: const OmiFreshIcon('laptop', size: 24),
+              title: l10n.freshUseOnMac,
+              detail: l10n.freshWhileYouWait,
+              onTap: onUseMac,
+            ),
+            OmiFreshRow(
+              leading: const OmiFreshCheck(on: false),
+              title: l10n.firstCaptureConnectTitle,
+              color: OmiFresh.faint,
+            ),
+          ]),
         ],
+        const SizedBox(height: OmiSpacing.xl),
       ],
       footer: [
-        const SizedBox(height: OmiSpacing.xl),
         if (ordered) ...[
           OmiButton(
             key: const Key('waiting_room_arrived'),
@@ -89,7 +99,7 @@ class DeviceWaitingRoom extends StatelessWidget {
             maxLines: null,
             onPressed: onGetOmi,
           ),
-          const SizedBox(height: OmiSpacing.xs),
+          const SizedBox(height: 10),
           OmiButton.secondary(
             key: const Key('waiting_room_ordered'),
             label: l10n.onboardingOmiOrdered,
@@ -119,144 +129,5 @@ class DeviceWaitingRoom extends StatelessWidget {
           ),
       ],
     );
-  }
-}
-
-/// The pendant on its cord. The cord fades out under the status bar, whose clock and icons it would
-/// otherwise cross.
-class _Pendant extends StatelessWidget {
-  const _Pendant({required this.compact});
-
-  /// Smaller, to leave room for the order steps.
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final screen = MediaQuery.sizeOf(context);
-    final size = math.min(screen.width, screen.height * (compact ? 0.27 : 0.42));
-    final pixels = (size * MediaQuery.devicePixelRatioOf(context)).round();
-    return Align(
-      alignment: Alignment.topCenter,
-      heightFactor: 1,
-      child: SizedBox.square(
-        dimension: size,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Image.asset(Assets.images.omiWithRopeNoPadding.path, cacheWidth: pixels, cacheHeight: pixels),
-            Align(
-              alignment: Alignment.topCenter,
-              child: FractionallySizedBox(
-                heightFactor: 0.3,
-                widthFactor: 1,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: const [0.08, 1],
-                      colors: [OmiColors.surface0, OmiColors.surface0.withValues(alpha: 0)],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Ordered, on its way, connect: where the reader is. Only the first is known here; the parcel itself
-/// is one tap away.
-class _OrderSteps extends StatelessWidget {
-  const _OrderSteps({required this.onTrackOrder});
-
-  final VoidCallback onTrackOrder;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    return ClipRRect(
-      borderRadius: OmiRadius.lgAll,
-      child: Material(
-        color: OmiColors.surface1,
-        child: Column(
-          children: [
-            _OrderStep(
-              icon: Icon(Icons.check_circle_rounded, size: 22, color: OmiColors.textPrimary),
-              title: l10n.waitingRoomStepOrdered,
-            ),
-            _OrderStep(
-              key: const Key('waiting_room_track_order'),
-              icon: Icon(Icons.local_shipping_outlined, size: 22, color: OmiColors.textPrimary),
-              title: l10n.waitingRoomTrackOrder,
-              detail: l10n.waitingRoomTrackOrderDetail,
-              onTap: onTrackOrder,
-            ),
-            _OrderStep(
-              icon: Icon(Icons.radio_button_unchecked_rounded, size: 22, color: OmiColors.textTertiary),
-              title: l10n.firstCaptureConnectTitle,
-              muted: true,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _OrderStep extends StatelessWidget {
-  const _OrderStep({
-    super.key,
-    required this.icon,
-    required this.title,
-    this.detail,
-    this.muted = false,
-    this.onTap,
-  });
-
-  final Widget icon;
-  final String title;
-  final String? detail;
-
-  /// Not reached yet.
-  final bool muted;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final row = ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 52),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.sm),
-        child: Row(
-          children: [
-            ExcludeSemantics(child: icon),
-            const SizedBox(width: OmiSpacing.md),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: OmiType.callout.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: muted ? OmiColors.textSecondary : OmiColors.textPrimary,
-                    ),
-                  ),
-                  if (detail != null)
-                    Text(detail!, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, height: 1.35)),
-                ],
-              ),
-            ),
-            if (onTap != null) Icon(Icons.chevron_right_rounded, size: 22, color: OmiColors.textTertiary),
-          ],
-        ),
-      ),
-    );
-    if (onTap == null) return MergeSemantics(child: row);
-    return Semantics(button: true, child: InkWell(onTap: onTap, child: row));
   }
 }

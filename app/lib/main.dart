@@ -5,6 +5,7 @@
 // renders a retry surface rather than exiting -- and background entry points
 // (Firebase messaging, on-device overflow) initialize only their own slice of
 // the app instead of the full UI tree.
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
 import 'package:omi/services/app_update/patch_updates.dart';
@@ -783,56 +784,61 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: appProviders(),
-      builder: (context, child) {
-        final mode = context.watch<AppearanceProvider>().mode;
-        final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
-        final brightness = resolveAppearanceBrightness(mode, platformBrightness);
-        OmiColors.active = OmiColors.forBrightness(brightness);
-        return WithForegroundTask(
-          child: MaterialApp(
-            debugShowCheckedModeBanner: F.env == Environment.dev,
-            title: F.title,
-            navigatorKey: MyApp.navigatorKey,
-            navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
-            locale: context.watch<LocaleProvider>().locale,
-            localizationsDelegates: const [
-              RemoteCopyLocalizationsDelegate(),
-              GlobalMaterialLocalizations.delegate,
-              GlobalWidgetsLocalizations.delegate,
-              GlobalCupertinoLocalizations.delegate,
-            ],
-            supportedLocales: AppLocalizations.supportedLocales,
-            theme: buildOmiTheme(brightness: Brightness.light),
-            darkTheme: buildOmiTheme(brightness: Brightness.dark),
-            themeMode: mode,
-            builder: (context, child) {
-              syncIntlDefaultLocale(Localizations.localeOf(context));
-              ErrorWidget.builder = (errorDetails) {
-                return CustomErrorWidget(errorMessage: errorDetails.exceptionAsString());
-              };
-              final content = AnnotatedRegion<SystemUiOverlayStyle>(
-                value: brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-                child: KeyedSubtree(key: ValueKey(brightness), child: child!),
-              );
-              final guidedContent = BluetoothGuidanceListener(child: content);
-              return PrimaryLanguageSync(
-                child: ExperimentalDesignScope(
-                  child: SessionReplayScope(
-                    child: PlatformService.isIOS && Env.posthogApiKey != null
-                        ? RageClickContextTracker(child: guidedContent)
-                        : guidedContent,
-                  ),
-                ),
-              );
-            },
-            home: TalkerWrapper(
-              talker: Logger.instance.talker,
-              options: const TalkerWrapperOptions(enableErrorAlerts: false, enableExceptionAlerts: false),
-              child: const AppShell(),
+      // The payload can switch the look on or off while the app is open.
+      builder: (context, child) => ListenableBuilder(listenable: RetentionTuning.changes, builder: _buildApp),
+    );
+  }
+
+  Widget _buildApp(BuildContext context, Widget? child) {
+    final appearance = context.watch<AppearanceProvider>();
+    final mode = appearance.shown;
+    final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    final brightness = resolveAppearanceBrightness(mode, platformBrightness);
+    final fresh = appearance.firstRun || RetentionKnob.freshLook.value == 1;
+    OmiColors.active = OmiColors.forBrightness(brightness, fresh: fresh);
+    return WithForegroundTask(
+      child: MaterialApp(
+        debugShowCheckedModeBanner: F.env == Environment.dev,
+        title: F.title,
+        navigatorKey: MyApp.navigatorKey,
+        navigatorObservers: [if (!PhysicalQualification.enabled) _performanceTelemetry, _screenContext],
+        locale: context.watch<LocaleProvider>().locale,
+        localizationsDelegates: const [
+          RemoteCopyLocalizationsDelegate(),
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        theme: buildOmiTheme(brightness: Brightness.light, fresh: fresh),
+        darkTheme: buildOmiTheme(brightness: Brightness.dark),
+        themeMode: mode,
+        builder: (context, child) {
+          syncIntlDefaultLocale(Localizations.localeOf(context));
+          ErrorWidget.builder = (errorDetails) {
+            return CustomErrorWidget(errorMessage: errorDetails.exceptionAsString());
+          };
+          final content = AnnotatedRegion<SystemUiOverlayStyle>(
+            value: brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+            child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
+          );
+          final guidedContent = BluetoothGuidanceListener(child: content);
+          return PrimaryLanguageSync(
+            child: ExperimentalDesignScope(
+              child: SessionReplayScope(
+                child: PlatformService.isIOS && Env.posthogApiKey != null
+                    ? RageClickContextTracker(child: guidedContent)
+                    : guidedContent,
+              ),
             ),
-          ),
-        );
-      },
+          );
+        },
+        home: TalkerWrapper(
+          talker: Logger.instance.talker,
+          options: const TalkerWrapperOptions(enableErrorAlerts: false, enableExceptionAlerts: false),
+          child: const AppShell(),
+        ),
+      ),
     );
   }
 }

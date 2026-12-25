@@ -7,7 +7,8 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/accessory_device_list.dart';
-import 'package:omi/pages/onboarding/device_gate/device_gate_page.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/providers/device_provider.dart';
@@ -50,7 +51,7 @@ class AccessoryPairingStep extends StatefulWidget {
   /// Connect-first onboarding: its page, with the words above Apple's sheet, and its way off instead.
   final DeviceGate? gate;
 
-  /// Back to the wake screen; no back button without it.
+  /// Back to the wake screen; no back button without it. Connect-first onboarding draws its own.
   final VoidCallback? onBack;
 
   /// Tests and the visual audit replace Apple's picker and the connect.
@@ -165,12 +166,15 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
             ? l10n.findDeviceNoneTitle
             : l10n.pairingHoldCloseTitle;
     final gate = widget.gate;
-    final picture = PressLoopIllustration(animation: _loop, connected: connected);
+    final statusStyle = gate == null ? OmiType.subhead.copyWith(color: OmiColors.textSecondary) : OmiFresh.body;
     final words = [
-      Semantics(
-        header: true,
-        child: Text(title, key: const Key('pairing_accessory_title'), style: OmiType.title1),
-      ),
+      if (gate == null)
+        Semantics(
+          header: true,
+          child: Text(title, key: const Key('pairing_accessory_title'), style: OmiType.title1),
+        )
+      else
+        OmiFreshHead(kicker: l10n.connect, title: title, titleKey: const Key('pairing_accessory_title')),
       const SizedBox(height: OmiSpacing.sm),
       if (status != null)
         Semantics(
@@ -196,7 +200,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
               ],
               Expanded(
                 key: const Key('pairing_accessory_status'),
-                child: Text(status, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                child: Text(status, style: statusStyle),
               ),
             ],
           ),
@@ -204,7 +208,10 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     ];
     // The announcement above reads these out with the status.
     final checklist = pickerClosed
-        ? const ExcludeSemantics(child: AccessoryClosedChecklist(key: Key('pairing_accessory_closed_checklist')))
+        ? ExcludeSemantics(
+            key: const Key('pairing_accessory_closed_checklist'),
+            child: gate == null ? const AccessoryClosedChecklist() : const PairingChecks(),
+          )
         : null;
     // In the scrolling content, so a long list never pushes the actions off screen.
     final list = listing ? AccessoryDeviceList(flow: _flow) : null;
@@ -289,13 +296,15 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
         const SizedBox(height: OmiSpacing.xxs),
       ],
       if (!connected) ...[
-        OmiButton.tertiary(
-          key: const Key('pairing_accessory_trouble'),
-          label: l10n.pairingHavingTrouble,
-          expand: true,
-          maxLines: null,
-          onPressed: () => OmiPairingHelpSheet.show(context),
-        ),
+        // Connect-first onboarding has Help in the top corner.
+        if (gate == null)
+          OmiButton.tertiary(
+            key: const Key('pairing_accessory_trouble'),
+            label: l10n.pairingHavingTrouble,
+            expand: true,
+            maxLines: null,
+            onPressed: () => OmiPairingHelpSheet.show(context),
+          ),
         OmiButton.tertiary(
           key: Key(gate == null ? 'pairing_accessory_not_now' : 'pairing_accessory_exit'),
           label: gate?.exitLabel ?? l10n.notNow,
@@ -306,16 +315,22 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       ],
     ];
     if (gate != null) {
-      return DeviceGatePage(
-        onBack: widget.onBack,
-        backKey: const Key('pairing_accessory_back'),
-        menu: gate.menu,
-        header: words,
-        hero: picture,
-        content: [if (checklist != null) checklist, if (list != null) list],
+      if (connected) return OmiFreshConnected(title: title);
+      return OmiFreshPage(
+        // Apple's sheet covers the lower half, so while it is up the words stay above it.
+        header: pickerClosed || listing ? const [] : words,
+        hero: listing
+            ? null
+            : OmiFreshPendant(light: OmiLight.red, size: pickerClosed ? 200 : 236, pressing: _flow.isBusy),
+        content: [
+          if (pickerClosed || listing) ...words,
+          if (checklist != null) ...[const SizedBox(height: 22), checklist],
+          if (list != null) ...[const SizedBox(height: 22), list],
+        ],
         footer: buttons,
       );
     }
+    final picture = PressLoopIllustration(animation: _loop, connected: connected);
     return OnboardingStep(
       card: OnboardingCard(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -335,6 +350,37 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       ),
     );
   }
+}
+
+/// The moment the Omi connected, before the flow moves on by itself.
+class OmiFreshConnected extends StatelessWidget {
+  const OmiFreshConnected({super.key, required this.title});
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) => OmiFreshChrome(
+        progress: 0.6,
+        child: OmiFreshPage(
+          aura: OmiAura.bottom,
+          hero: const OmiFreshPendant(light: OmiLight.blue, size: 276),
+          content: [
+            Semantics(
+              liveRegion: true,
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OmiFreshPill(
+                  leading: const OmiFreshCheck(on: true, size: 18),
+                  label: context.l10n.deviceOnboardingStatusConnected,
+                ),
+              ),
+            ),
+            const SizedBox(height: OmiSpacing.md),
+            OmiFreshHead(title: title, titleKey: const Key('pairing_accessory_title')),
+            const SizedBox(height: 104),
+          ],
+        ),
+      );
 }
 
 /// What to check after Apple's picker closed without a pick: light, charge, distance.
