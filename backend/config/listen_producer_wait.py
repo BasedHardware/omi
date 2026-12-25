@@ -8,7 +8,7 @@ import os
 from config.listen_reconnect import utc
 
 # Seconds after the first ``busy`` at which the claim is tried again.
-TRY_AT = (1.0, 2.0, 3.5, 5.5, 8.0, 10.0, 12.5, 15.0)
+TRY_AT = (1.0, 2.0, 3.5, 5.5, 8.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0)
 # A holder that said ``closing`` is storing its sound; any other wait ends here.
 WAIT_SECONDS = 10.0
 # A holder that received no packet for this long has lost its phone. Asked earlier, it watches until then.
@@ -17,9 +17,14 @@ SILENT_SECONDS = 5.0
 REQUEST_SECONDS = 15.0
 # An ``in_use`` answer describes the holder at that moment only.
 ANSWER_SECONDS = 10.0
-# Per process: 32 connections of at most 512 KiB hold 16 MiB. Ten seconds of PCM16 at 16 kHz is 320 KB.
-MAX_WAITING = 32
+# Per process. The worst ten seconds of Dec 18-25, 2026 refused 114 connections on one pod.
+MAX_WAITING = 256
+# Of one connection, and of all together. Ten seconds of a pendant's Opus counts as about 240 KB.
 MAX_BYTES = 512 * 1024
+MAX_TOTAL_BYTES = 16 * 1024 * 1024
+# Earlier app builds could count sound as delivered once it was sent, so a refusal after a wait would leave a gap in
+# the phone's own file. 1789 is the first build checked not to.
+MIN_APP_BUILD = 1789
 
 
 def enabled() -> bool:

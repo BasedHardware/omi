@@ -13,14 +13,29 @@ import time
 from typing import Any, Awaitable, Callable
 
 from config import listen_producer_wait as config
+from utils.account_cutover.control import parse_client_build
 from utils.observability.listen_producer_wait import record_wait
 from utils.stt.pod_drain import is_draining
 
 logger = logging.getLogger(__name__)
 
 ARRIVAL = 'omi.arrival'
-_MESSAGE_OVERHEAD = 64
+# What Python keeps around one packet: its dict, the bytes header and the two times.
+_MESSAGE_OVERHEAD = 400
 _waiting = 0
+_total_bytes = 0
+
+
+def may_wait(host: Any) -> bool:
+    """Only while the connection is set up: a wait inside a session would stop its lifecycle checks."""
+    build = parse_client_build(getattr(host.client_device_context, 'app_version', None))
+    return (
+        config.enabled()
+        and not getattr(host, '_receive_scheduled', True)
+        and config.sends_each_packet_once(host.request.websocket.headers.get('user-agent'))
+        and build is not None
+        and build >= config.MIN_APP_BUILD
+    )
 
 
 class EarlyPackets:
@@ -33,7 +48,7 @@ class EarlyPackets:
     def __init__(self, websocket: Any):
         self._websocket = websocket
         self._read = websocket._receive
-        self._held: deque[Any] = deque()
+        self._held: deque[tuple[int, Any]] = deque()
         self._bytes = 0
         self._handing_over = False
         self._error: BaseException | None = None
@@ -48,12 +63,15 @@ class EarlyPackets:
         return bool(self._held)
 
     async def _collect(self) -> None:
+        global _total_bytes
         try:
             # At the limit it stops reading and drops nothing: the rest waits in the socket.
-            while not self._handing_over and self._bytes < config.MAX_BYTES:
+            while not self._handing_over and self._bytes < config.MAX_BYTES and _total_bytes < config.MAX_TOTAL_BYTES:
                 message = await self._read()
-                self._bytes += len(message.get('bytes') or message.get('text') or '') + _MESSAGE_OVERHEAD
-                self._held.append({**message, ARRIVAL: (time.time(), time.monotonic())})
+                size = len(message.get('bytes') or message.get('text') or '') + _MESSAGE_OVERHEAD
+                self._bytes += size
+                _total_bytes += size
+                self._held.append((size, {**message, ARRIVAL: (time.time(), time.monotonic())}))
                 self._changed.set()
                 if message.get('type') == 'websocket.disconnect':
                     self.left.set()
@@ -74,13 +92,20 @@ class EarlyPackets:
                 return await self._read()
             self._changed.clear()
             await self._changed.wait()
-        return self._held.popleft()
+        return self._take()
+
+    def _take(self) -> Any:
+        global _total_bytes
+        size, message = self._held.popleft()
+        _total_bytes -= size
+        return message
 
     async def close(self) -> None:
         """The session is over: whatever was not stored is dropped, and the phone was told nothing about it."""
         self._reader.cancel()
         await asyncio.gather(self._reader, return_exceptions=True)
-        self._held.clear()
+        while self._held:
+            self._take()
 
 
 def early_packets_pending(host: Any) -> bool:
@@ -105,7 +130,7 @@ async def wait_for_recording(
     """
     global _waiting
     started = clock()
-    if _waiting >= config.MAX_WAITING:
+    if _waiting >= config.MAX_WAITING or _total_bytes >= config.MAX_TOTAL_BYTES:
         record_wait('full', 0)
         return 'busy'
     early = getattr(host, 'early_packets', None)
@@ -131,7 +156,7 @@ async def wait_for_recording(
             if result not in {'busy', 'closing'}:
                 outcome = 'claimed' if result == 'claimed' else 'new_recording'
                 return result
-        outcome = 'timed_out'
+        outcome = 'still_storing' if result == 'closing' else 'no_answer'
         return 'busy'
     finally:
         _waiting -= 1

@@ -211,12 +211,7 @@ class LiveConversationController:
             logger.warning('event=listen_batch_reconnect code=1013 reason=rotation_limit')
             raise WebSocketException(code=1013, reason='Recording session rotation limit; reconnect')
         token = self._batch_producer_tokens.get(conversation_id) or uuid.uuid4().hex
-        # Only while the connection is set up: a wait inside a session would stop its lifecycle checks.
-        may_wait = (
-            listen_producer_wait.enabled()
-            and not getattr(self.host, '_receive_scheduled', True)
-            and listen_producer_wait.sends_each_packet_once(self.host.request.websocket.headers.get('user-agent'))
-        )
+        may_wait = producer_wait.may_wait(self.host)
         waiter = listen_producer_wait.Waiter(
             datetime.fromtimestamp(getattr(self.host, 'opened_at', 0), timezone.utc),
             holding=getattr(self.host, 'early_packets', None) is not None,

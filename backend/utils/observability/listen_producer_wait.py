@@ -4,12 +4,15 @@ from prometheus_client import Counter, Histogram
 
 # claimed: the old connection let go. new_recording: the recording had ended. in_use: the old one still gets sound.
 # overlap: another connection stored sound meanwhile, which the packets held back could repeat.
+# no_answer: the server still counts the old connection as open, and its process never answered. still_storing: it
+# answered, but had not finished storing its sound in time.
 OUTCOMES = (
     'claimed',
     'new_recording',
     'in_use',
     'overlap',
-    'timed_out',
+    'no_answer',
+    'still_storing',
     'phone_left',
     'draining',
     'full',

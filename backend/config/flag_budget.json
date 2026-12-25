@@ -1461,11 +1461,6 @@
       "review_by": "2026-12-17",
       "registry": "config/feature-flags.yaml"
     },
-    "LISTEN_PRODUCER_WAIT_ENABLED": {
-      "owner": "Goal: Pipeline",
-      "review_by": "2027-03-31",
-      "reason": "SCA-9435 ship-on kill switch: a returning phone waits up to 15 s for its old connection instead of being refused"
-    },
     "RECORD_REFUSED_SPEECH_MEASURE_ENABLED": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-01-08",

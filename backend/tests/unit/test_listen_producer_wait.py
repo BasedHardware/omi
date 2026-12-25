@@ -88,12 +88,13 @@ def clock(monkeypatch):
     return clock
 
 
-def returning(db, clock, token='new', phone=None):
+def returning(db, clock, token='new', phone=None, version='1.0.612+1789'):
     """A phone's new connection, still being set up."""
     controller = controller_for(db, token)
     controller.host.request.websocket = (phone or Phone()).websocket
     controller.host._receive_scheduled = False
     controller.host.opened_at = clock.time.timestamp()
+    controller.host.client_device_context.app_version = version
     controller.clock = lambda: clock.time
     return controller
 
@@ -154,7 +155,7 @@ async def test_a_silent_holder_is_asked_and_lets_go(batch, clock):
     clock.at(15, checks).at(23, lambda: release(batch, clock))
     assert await returning(batch, clock)._claim_batch_producer('old', deepcopy(batch.rows[ROW]))
     assert not old.host.state.active and old.host.state.close_code == 1013
-    assert clock.now == 25
+    assert clock.now == 23
 
 
 @pytest.mark.asyncio
@@ -204,11 +205,12 @@ async def test_an_unfinished_holder_keeps_its_token_and_whole_lease(batch, clock
     lease = batch.rows[ROW][PRODUCER]['lease_expires_at']
     if closing:
         clock.at(15, lambda: look(holder(batch, clock), batch))
-    before = ended('timed_out')
+    outcome = 'still_storing' if closing else 'no_answer'
+    before = ended(outcome)
     await refused(returning(batch, clock), batch)
     state = batch.rows[ROW][PRODUCER]
     assert state['token'] == 'old' and state['lease_expires_at'] == lease and state['phase'] == 'active'
-    assert clock.now == until and ended('timed_out') == before + 1
+    assert clock.now == until and ended(outcome) == before + 1
     # Its delayed flush is still accepted.
     from database.server_batch_audio import note_server_batch_audio
 
@@ -382,6 +384,38 @@ def test_only_the_apps_own_socket_vouches_for_its_packets(agent, known):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('version', ['1.0.577+1520', '1.0.612+1788', '1.0.618', 'unknown', None])
+async def test_a_build_that_may_count_sent_sound_as_delivered_never_waits(batch, clock, version):
+    assert claim(batch, 'old') == 'claimed'
+    await refused(returning(batch, clock, version=version), batch)
+    assert clock.now == 10 and 'handover' not in batch.rows[ROW][PRODUCER]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('ending', ['no_answer', 'in_use', 'overlap'])
+async def test_a_phone_refused_after_waiting_was_told_nothing_about_its_sound(batch, clock, ending):
+    assert claim(batch, 'old') == 'claimed'
+    if ending == 'in_use':
+        clock.at(11.5, lambda: look(holder(batch, clock, left_at=None), batch))
+    elif ending == 'overlap':
+        clock.at(13, lambda: release(batch, clock, None))
+    phone = Phone()
+    for _ in range(3):
+        phone.speaks(b'sound')
+    new = returning(batch, clock, phone=phone)
+    row = {key: value for key, value in batch.rows[ROW].items() if key != PRODUCER}
+    before = ended(ending)
+    await refused(new, batch)
+    early = new.host.early_packets
+    assert ended(ending) == before + 1 and early.pending and producer_wait._total_bytes > 0
+    # No confirmation of any kind, and nothing of it in the recording: the phone still owns every packet.
+    assert phone.sent == [] and new.batch_producer_token('old') is None
+    assert {key: value for key, value in batch.rows[ROW].items() if key != PRODUCER} == row
+    await early.close()
+    assert phone.sent == [] and not early.pending and producer_wait._total_bytes == 0
+
+
+@pytest.mark.asyncio
 async def test_androids_background_socket_is_refused_at_once(batch, clock):
     assert claim(batch, 'old') == 'claimed'
     await refused(returning(batch, clock, phone=Phone('okhttp/4.12.0')), batch)
@@ -417,6 +451,10 @@ async def test_the_pod_limit_the_switch_and_a_running_session_refuse_at_once(bat
     assert producer_wait._waiting == config.MAX_WAITING and clock.now == 10
     batch.rows[ROW][PRODUCER].pop('handover')
     monkeypatch.setattr(producer_wait, '_waiting', 0)
+    monkeypatch.setattr(producer_wait, '_total_bytes', config.MAX_TOTAL_BYTES)
+    await refused(returning(batch, clock), batch)
+    assert clock.now == 10 and 'handover' not in batch.rows[ROW][PRODUCER]
+    monkeypatch.setattr(producer_wait, '_total_bytes', 0)
     running = returning(batch, clock)
     running.host._receive_scheduled = True
     await refused(running, batch)
@@ -461,16 +499,19 @@ async def test_a_receive_that_times_out_loses_no_frame():
 
 
 @pytest.mark.asyncio
-async def test_early_packets_stop_reading_at_the_limit_and_drop_nothing(monkeypatch):
-    monkeypatch.setattr(config, 'MAX_BYTES', 1000)
+@pytest.mark.parametrize('limit', ['MAX_BYTES', 'MAX_TOTAL_BYTES'])
+async def test_early_packets_stop_reading_at_the_limit_and_drop_nothing(monkeypatch, limit):
+    # Of one connection, or what all of them hold together.
+    monkeypatch.setattr(config, limit, 1500)
     phone = Phone()
     early = producer_wait.EarlyPackets(phone.websocket)
     frames = [bytes([i]) * 100 for i in range(50)]
     for frame in frames:
         phone.speaks(frame)
     await asyncio.sleep(0.01)
-    assert len(early._held) == 7 and early._reader.done()
+    assert len(early._held) == 3 and early._reader.done() and producer_wait._total_bytes == 1500
     assert [(await phone.websocket.receive())['bytes'] for _ in frames] == frames
+    assert producer_wait._total_bytes == 0
 
 
 @pytest.mark.asyncio
