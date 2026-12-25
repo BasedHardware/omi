@@ -81,15 +81,20 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
     // A wrong pick gives the device back: the connect stops and the picker can list it again.
     // Tests that inject [connect] inject [release] too, or nothing is released.
     release: (device) =>
-        widget.release?.call(device) ?? (widget.connect == null ? releaseAccessory(device) : Future<void>.value()),
+        widget.release?.call(device) ??
+        (widget.connect == null ? releaseAccessory(device, _onboarding!) : Future<void>.value()),
     onPick: (pick) => PlatformManager.instance.analytics
         .track('Onboarding Accessory Picker', properties: accessoryPickAnalytics(pick)),
   )..addListener(_onFlow);
   bool _left = false;
 
+  /// Read up front: leaving the step releases a pick from [dispose], where the context is gone.
+  OnboardingProvider? _onboarding;
+
   @override
   void initState() {
     super.initState();
+    if (widget.connect == null) _onboarding = context.read<OnboardingProvider>();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (!(MediaQuery.maybeDisableAnimationsOf(context) ?? false)) _loop.repeat();
@@ -362,9 +367,15 @@ String accessoryPairingFailureText(BuildContext context, AccessoryPairingFailure
 }
 
 /// Gives up the app's access to a picked device that never connected: stops the connection attempt
-/// and removes its AccessorySetupKit authorization, so the picker lists it again later.
-Future<void> releaseAccessory(BtDevice device) async {
+/// and removes its AccessorySetupKit authorization, so the picker lists it again later. One in its
+/// settle did connect and is being saved, so it stays: removed, the app would keep a device that iOS
+/// no longer lets it reach.
+Future<void> releaseAccessory(BtDevice device, OnboardingProvider onboarding) async {
+  if (onboarding.isSettling(device)) return;
+  // A screen releases from its dispose, where nothing may be told to rebuild yet.
+  await Future<void>.value();
   try {
+    await onboarding.cancelConnect(device);
     await ServiceManager.instance().device.disconnectDevice(device.id);
   } catch (_) {} // omi-ux-allow: silent-catch -- background cleanup; the removal below frees the device
   await AccessorySetup.instance.remove(device.id);

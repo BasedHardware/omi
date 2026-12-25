@@ -113,6 +113,9 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   /// A tap-to-connect is connected and in its settle, before it persists the device and calls
   /// goNext. [isConnected] stays true afterwards, so it cannot tell a settling attempt apart.
   bool get isSettlingConnection => _connectSettleTimer != null;
+
+  /// [device] is the one in its settle: connected, and [handleTap] saves it next.
+  bool isSettling(BtDevice device) => _settlingDeviceId == device.id.toUpperCase();
   int _scanEpoch = 0;
   bool _reportNativeScanBlocks = false;
   final OnboardingPermissionDecisionLog _permissionDecisions = OnboardingPermissionDecisionLog();

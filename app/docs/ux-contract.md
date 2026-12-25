@@ -361,8 +361,10 @@ guidance.
 - A new account goes past it only with an Omi connected; it comes right after the sign-up paywall,
   and the button training follows at once. **Don't have your Omi yet?** opens the waiting room (get
   one, or wait for the parcel), kept across launches until an Omi connects.
-- Only a reader let in before, an account that already uses Omi, or a tuning payload with
-  `device_gate` ([retention-tuning.md](retention-tuning.md)) gets **Not Now** there.
+- Only a reader who already connected an Omi on this phone, an account that already uses Omi, or a
+  tuning payload with `device_gate` ([retention-tuning.md](retention-tuning.md)) gets **Not Now**
+  there. A server that did not answer says nothing about the account: the step asks again until it
+  does.
 - A held reader keeps an account menu (plan, support, sign-out, deletion): Settings is behind Home.
 
 ## 16. Accessibility

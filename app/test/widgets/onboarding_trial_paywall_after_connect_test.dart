@@ -648,6 +648,7 @@ void main() {
       expect(find.byType(TrialPaywallPage), findsNothing);
       await _deliver(tester);
       expect(world.count('Onboarding Step Pairing Completed'), 1);
+      expect(world.count('Onboarding Device Choice'), 1);
     });
 
     testWidgets('killed after the downsell was declined: straight to the next step, no plan read', (tester) async {

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:omi/pages/onboarding/ai_consent_widget.dart' show confirmUseDifferentAccount;
 import 'package:omi/pages/settings/settings_destinations.dart';
 import 'package:omi/pages/settings/settings_search_index.dart' show SettingsDestination;
 import 'package:omi/ui/ui.dart';
@@ -14,6 +15,10 @@ class DeviceGateMenu extends StatelessWidget {
   const DeviceGateMenu({super.key, required this.onUseDifferentAccount});
 
   final Future<void> Function() onUseDifferentAccount;
+
+  Future<void> _useDifferentAccount(BuildContext context) async {
+    if (await confirmUseDifferentAccount(context) && context.mounted) await onUseDifferentAccount();
+  }
 
   void _open(BuildContext context) {
     final l10n = context.l10n;
@@ -44,7 +49,7 @@ class DeviceGateMenu extends StatelessWidget {
           key: const Key('device_gate_menu_account'),
           icon: Icons.logout_rounded,
           label: l10n.useDifferentAccount,
-          onSelected: () => unawaited(onUseDifferentAccount()),
+          onSelected: () => unawaited(_useDifferentAccount(context)),
         ),
         OmiMenuAction(
           key: const Key('device_gate_menu_delete'),

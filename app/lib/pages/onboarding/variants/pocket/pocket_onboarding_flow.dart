@@ -108,6 +108,9 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   late int _index;
   bool _finishing = false;
 
+  /// This account connected an Omi on this phone before this launch.
+  final bool _pairedHere = SharedPreferencesUtil().savedDeviceOwnership?.paired == true;
+
   /// An Omi was connected when the first-memory step opened; the step listens through it.
   bool _deviceConnected = false;
 
@@ -124,7 +127,12 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     // first), so a step recovered here is stored at once: the next launch resumes there too.
     final uid = SharedPreferencesUtil().uid;
     final saved = SharedPreferencesUtil().getInt(resumeKey(uid), defaultValue: -1);
-    final start = _order.contains(saved) ? saved : kPairingPage;
+    var start = _order.contains(saved) ? saved : kPairingPage;
+    // The Omi takes a few seconds to come back after a relaunch. The first recording needs it, so the
+    // reader waits on the step before, already answered, instead of going past the recording for good.
+    if (start == kFirstMemoryPage && _pairedHere && !_canTeach && !_skipped('first_memory')) {
+      start = kPrimaryLanguagePage;
+    }
     final next = _shown(start) ? start : _after(start);
     // A resumed step that would now be left out as the last one stays: the flow ends on a tap.
     _index = next == _kDone ? start : next;
@@ -132,7 +140,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     if (_index != start) SharedPreferencesUtil().saveInt(resumeKey(uid), _index);
     // Home brings the saved Omi back after a relaunch, but the training and the first conversation need
     // it before Home. Only the one this account connected here: no search and no prompt.
-    if (SharedPreferencesUtil().savedDeviceOwnership?.paired == true) {
+    if (_pairedHere) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(context.read<DeviceProvider>().initiateConnection('Onboarding', boundDeviceOnly: true));
       });
@@ -197,11 +205,16 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   /// Out of Connect: the wrapper's offer if it has one here, then the training, then the next step.
   /// Connect stays on screen underneath, so a second call in that time does nothing: one step
   /// completion, one pass. From here on a relaunch never asks for a first connection again.
-  Future<void> _leavePairing(bool _) async {
+  Future<void> _leavePairing(bool connected) async {
     if (_leavingPairing) return;
     _leavingPairing = true;
     try {
-      if (_index == kPairingPage) PlatformManager.instance.analytics.onboardingStepCompleted('Pairing');
+      // Waiting for the training after a relaunch is not a second choice.
+      if (_index == kPairingPage) {
+        final analytics = PlatformManager.instance.analytics;
+        analytics.track('Onboarding Device Choice', properties: {'choice': connected ? 'connected' : 'skipped'});
+        analytics.onboardingStepCompleted('Pairing');
+      }
       await SharedPreferencesUtil().saveInt(resumeKey(SharedPreferencesUtil().uid), kTrainingPage);
       if (!mounted) return;
       await widget.afterPairing?.call();
@@ -247,7 +260,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
           onDone: _leavePairing,
           onUseDifferentAccount: widget.onUseDifferentAccount,
           onAlreadyFinished: widget.onAlreadyFinished,
-          mayLeave: index == kTrainingPage,
+          mayLeave: index == kTrainingPage || _pairedHere,
           readStanding: widget.readStanding,
         );
       case kPrimaryLanguagePage:

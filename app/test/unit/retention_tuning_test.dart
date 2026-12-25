@@ -10,7 +10,6 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/conversations/home/home_setup_reminder.dart';
 import 'package:omi/pages/home/widgets/quiet_payer_row.dart';
-import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/pages/voice_profile/teach_voice_view.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
@@ -276,6 +275,18 @@ void main() {
       RetentionTuning.apply({'quiet_row_days': 9}, report: report);
       await SharedPreferencesUtil().saveString('uid', 'someone-else');
       expect(RetentionKnob.quietRowDays.value, 5);
+    });
+
+    test('an open screen hears a changed answer, and nothing when it is the same one again', () {
+      var heard = 0;
+      void listener() => heard++;
+      RetentionTuning.changes.addListener(listener);
+      addTearDown(() => RetentionTuning.changes.removeListener(listener));
+      RetentionTuning.apply({'quiet_row_days': 7});
+      RetentionTuning.apply({'quiet_row_days': 7});
+      expect(heard, 1);
+      RetentionTuning.apply(null);
+      expect(heard, 2);
     });
 
     test('signed out: nothing applies and nothing is saved', () async {

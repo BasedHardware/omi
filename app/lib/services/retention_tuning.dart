@@ -193,6 +193,9 @@ abstract final class RetentionTuning {
   static String? _raw;
   static bool _started = false;
 
+  /// Moves when a fresh answer from the store changed something, for a screen that must follow it while open.
+  static final ValueNotifier<int> changes = ValueNotifier(0);
+
   static int value(RetentionKnob knob) {
     final uid = SharedPreferencesUtil().uid;
     final consent = AnalyticsManager.trackingEnabled;
@@ -258,6 +261,7 @@ abstract final class RetentionTuning {
             ? prefs.remove(cacheKey)
             : prefs.saveString(cacheKey, jsonEncode({'o': _digest(uid), 'p': payload})))
         .catchError((Object _) => false));
+    changes.value++;
   }
 
   /// Follows the flag store for the app's lifetime: one read when an account's analytics identity

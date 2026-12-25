@@ -10,9 +10,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/transcript_segment.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/onboarding/ai_tools/ai_tools_step.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
+import 'package:omi/pages/onboarding/first_memory/first_memory_step.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart';
 import 'package:omi/pages/onboarding/name/name_widget.dart';
@@ -20,11 +22,13 @@ import 'package:omi/pages/onboarding/primary_language/primary_language_widget.da
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/retention_tuning.dart';
+import 'package:omi/utils/enums.dart';
 
 const _uid = 'order-uid';
 const _resume = 'onboarding/pocket/v4/resumeStep/$_uid';
@@ -74,12 +78,26 @@ class _Pairing extends ChangeNotifier implements OnboardingProvider {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// A connected Omi streams, with nothing said yet.
 class _Capture extends ChangeNotifier implements CaptureProvider {
+  @override
+  RecordingState get recordingState => RecordingState.deviceRecord;
+  @override
+  List<TranscriptSegment> get segments => const [];
+  @override
+  bool get isPaused => false;
+  @override
+  bool suppressShortCaptureNotice = false;
   @override
   Future<void> suspendBatchModeForOnboarding() async {}
   @override
   Future<void> restoreBatchModeAfterOnboarding() async {}
 
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _Conversations extends ChangeNotifier implements ConversationProvider {
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
@@ -100,8 +118,9 @@ Future<_Devices> _open(
   WidgetTester tester, {
   Future<void> Function()? afterPairing,
   VoidCallback? onComplete,
+  double width = 393,
 }) async {
-  tester.view.physicalSize = const Size(393 * 3, 852 * 3);
+  tester.view.physicalSize = Size(width * 3, 852 * 3);
   tester.view.devicePixelRatio = 3;
   addTearDown(tester.view.reset);
   final devices = _Devices();
@@ -111,6 +130,7 @@ Future<_Devices> _open(
       ChangeNotifierProvider<DeviceProvider>.value(value: devices),
       ChangeNotifierProvider<OnboardingProvider>(create: (_) => _Pairing()),
       ChangeNotifierProvider<CaptureProvider>(create: (_) => _Capture()),
+      ChangeNotifierProvider<ConversationProvider>(create: (_) => _Conversations()),
       ChangeNotifierProvider<HomeProvider>(create: (_) => HomeProvider()),
       ChangeNotifierProvider<UsageProvider>(create: (_) => _Usage()),
     ],
@@ -214,6 +234,47 @@ void main() {
     testWidgets('leaves alone an Omi that another account connected on this phone', (tester) async {
       await _connectedHere(by: 'someone-else');
       expect((await _open(tester)).reconnects, isEmpty);
+      expect(tester.widget<PocketPairingStep>(_connect).mayLeave, isFalse);
+    });
+
+    testWidgets('never holds a reader at Connect for an Omi they connected here before', (tester) async {
+      // Killed before the step was stored, or saved by a build with the older order.
+      await _connectedHere();
+      final devices = await _open(tester);
+      expect(tester.widget<PocketPairingStep>(_connect).mayLeave, isTrue);
+      expect(devices.reconnects, [('Onboarding', true)]);
+    });
+
+    group('of the first recording', () {
+      const firstRecording = 5;
+      Future<void> chooseLanguage(WidgetTester tester) async {
+        tester.widget<PrimaryLanguageWidget>(find.byType(PrimaryLanguageWidget)).goNext();
+        await _settle(tester);
+      }
+
+      testWidgets('waits for the Omi on the language, then opens the recording', (tester) async {
+        await _connectedHere();
+        await SharedPreferencesUtil().saveInt(_resume, firstRecording);
+        // The recording's rows are laid out in the test font, whose glyphs are wider than the app's.
+        final devices = await _open(tester, width: 800);
+        expect(find.byType(PrimaryLanguageWidget), findsOneWidget);
+        expect(_saved, firstRecording, reason: 'another kill comes back to the same place');
+        devices.connect();
+        await chooseLanguage(tester);
+        expect(find.byType(FirstMemoryStep), findsOneWidget);
+      });
+
+      testWidgets('goes past it when the payload leaves it out', (tester) async {
+        await _connectedHere();
+        RetentionTuning.apply({
+          'onboarding_skip': ['first_memory']
+        });
+        await SharedPreferencesUtil().saveInt(_resume, firstRecording);
+        await _open(tester);
+        expect(find.byType(PrimaryLanguageWidget), findsNothing);
+        expect(find.byType(FirstMemoryStep), findsNothing);
+        expect(_saved, isNot(firstRecording));
+      });
     });
   });
 

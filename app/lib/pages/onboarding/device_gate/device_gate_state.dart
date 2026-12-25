@@ -35,18 +35,32 @@ enum DeviceGateStanding {
 
   /// The server says onboarding was finished: straight Home.
   finished,
+
+  /// The server did not say. Held like a [newcomer] until it does, so the step asks again: a paying
+  /// customer on a new phone must never stay held for a failed read.
+  unknown,
 }
 
-/// Reads [DeviceGateStanding] from the server, again: the sign-in read may have failed, and a paying
-/// customer on a new phone must never be held here for that. Any failure counts as [newcomer], and
-/// the next launch asks again.
+/// Reads [DeviceGateStanding] from the server, again: the read at sign-in may have failed.
 Future<DeviceGateStanding> readDeviceGateStanding() async {
-  await AuthService.instance.restoreOnboardingState();
+  final conversations = _hasConversations();
+  final answered = await AuthService.instance.restoreOnboardingState();
   if (SharedPreferencesUtil().onboardingCompleted) return DeviceGateStanding.finished;
+  return switch (await conversations) {
+    true => DeviceGateStanding.customer,
+    false when answered => DeviceGateStanding.newcomer,
+    _ => DeviceGateStanding.unknown,
+  };
+}
+
+/// Any conversation at all, with the ones Home hides: a page without those can come back empty for an
+/// account that has used Omi for months. Null when the server did not say.
+Future<bool?> _hasConversations() async {
   try {
-    final conversations = await getConversationsResult(limit: 1);
-    return conversations.items.isEmpty ? DeviceGateStanding.newcomer : DeviceGateStanding.customer;
+    final page = await getConversationsResult(limit: 1, includeDiscarded: true);
+    if (page.items.isNotEmpty) return true;
+    return page.ok && !page.truncated ? false : null;
   } catch (_) {
-    return DeviceGateStanding.newcomer;
+    return null;
   }
 }

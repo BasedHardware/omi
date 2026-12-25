@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -21,7 +22,6 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/platform/platform_manager.dart';
 
 /// The reader's orders and their tracking, behind an emailed sign-in code.
 final omiOrdersUrl = Uri.parse('https://www.omi.me/account');
@@ -35,8 +35,9 @@ final omiOrdersUrl = Uri.parse('https://www.omi.me/account');
 /// parcel. It is kept across launches and leads back here when the Omi arrives. Back steps between
 /// these screens and never past them.
 ///
-/// Three readers get "Not Now" instead: one let in before ([mayLeave]), one whose account already uses
-/// Omi ([DeviceGateStanding.customer]), and everyone while the tuning payload lists `device_gate`.
+/// Three readers get "Not Now" instead: one who connected an Omi here before ([mayLeave]), one whose
+/// account already uses Omi ([DeviceGateStanding.customer]), and everyone while the tuning payload
+/// lists `device_gate`.
 class PocketPairingStep extends StatefulWidget {
   const PocketPairingStep({
     super.key,
@@ -68,11 +69,16 @@ class PocketPairingStep extends StatefulWidget {
 
 enum _PairingView { wake, accessory, list, waiting }
 
-class _PocketPairingStepState extends State<PocketPairingStep> {
+class _PocketPairingStepState extends State<PocketPairingStep> with WidgetsBindingObserver {
   final String _uid = SharedPreferencesUtil().uid;
   late DeviceWait _wait = DeviceWait.of(_uid);
   late _PairingView _view = _wait == DeviceWait.none ? _PairingView.wake : _PairingView.waiting;
-  bool _customer = false;
+  DeviceGateStanding _standing = DeviceGateStanding.unknown;
+  bool _reading = false;
+  int _unansweredReads = 0;
+  Timer? _readAgain;
+
+  /// The reader is through, and the step only stays drawn under what comes next (an offer, the training).
   bool _done = false;
 
   /// iOS 18+ with AccessorySetupKit; resolved once (Continue waits for it if needed).
@@ -92,29 +98,48 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
       }));
     }
     if (_view == _PairingView.waiting) _track(OnboardingWaitingRoomAction.shown);
-    if (!widget.mayLeave) unawaited(_readStanding());
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_readStanding());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _maybeAdvanceOnReconnect();
     });
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    _unansweredReads = 0;
+    unawaited(_readStanding());
+  }
+
+  /// Asks who the reader is until the server says: again after 5 seconds, then at doubling intervals up
+  /// to 5 minutes, and at once when they come back to the app.
   Future<void> _readStanding() async {
+    if (_standing != DeviceGateStanding.unknown || _reading || _done) return;
+    _readAgain?.cancel();
+    _reading = true;
     final standing = await widget.readStanding();
+    _reading = false;
     if (!mounted || _done) return;
     switch (standing) {
+      case DeviceGateStanding.unknown:
+        final wait = Duration(seconds: 5 << min(_unansweredReads++, 6));
+        _readAgain = Timer(wait, () => unawaited(_readStanding()));
       case DeviceGateStanding.newcomer:
-        break;
+        _standing = standing;
       case DeviceGateStanding.customer:
-        setState(() => _customer = true);
+        setState(() => _standing = standing);
       case DeviceGateStanding.finished:
-        _done = true;
+        setState(() => _done = true);
         _uncover();
         widget.onAlreadyFinished();
     }
   }
 
   bool get _mayLeave =>
-      widget.mayLeave || _customer || RetentionList.onboardingSkip.value.contains(RetentionTuning.deviceGate);
+      widget.mayLeave ||
+      _standing == DeviceGateStanding.customer ||
+      RetentionList.onboardingSkip.value.contains(RetentionTuning.deviceGate);
 
   /// The pendant already connected, or a saved one reconnecting on its own while the step is open,
   /// completes pairing once; under a page opened from the step, when the reader is back. A
@@ -148,6 +173,8 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
   @override
   void dispose() {
     _done = true;
+    _readAgain?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -161,17 +188,16 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
   void _finish(bool connected) {
     // A connect that settles after the reader left must not advance twice.
     if (_done || !mounted) return;
-    _done = true;
+    setState(() => _done = true);
     _uncover();
     if (connected && _wait != DeviceWait.none) _track(OnboardingWaitingRoomAction.connected);
     unawaited(DeviceWait.none.save(_uid));
-    PlatformManager.instance.analytics
-        .track('Onboarding Device Choice', properties: {'choice': connected ? 'connected' : 'skipped'});
     widget.onDone(connected);
   }
 
   /// Back (button, system back or the iOS swipe) steps to "Turn on Omi", where the step starts.
   void _back() {
+    if (_done) return;
     if (_view == _PairingView.waiting) return _haveOmi();
     if (_view != _PairingView.wake) setState(() => _view = _PairingView.wake);
   }
@@ -229,14 +255,21 @@ class _PocketPairingStepState extends State<PocketPairingStep> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
-      // Rebuilds on connection and tap-settle changes, so a delayed reconnect still advances.
-      child: Consumer2<DeviceProvider, OnboardingProvider>(
-        builder: (context, devices, onboarding, _) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) _maybeAdvanceOnReconnect();
-          });
-          return KeyedSubtree(key: ValueKey(_view), child: _screen(context));
-        },
+      child: IgnorePointer(
+        ignoring: _done,
+        // The payload can open the gate while a reader waits at it.
+        child: ListenableBuilder(
+          listenable: RetentionTuning.changes,
+          // Rebuilds on connection and tap-settle changes, so a delayed reconnect still advances.
+          builder: (context, _) => Consumer2<DeviceProvider, OnboardingProvider>(
+            builder: (context, devices, onboarding, _) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) _maybeAdvanceOnReconnect();
+              });
+              return KeyedSubtree(key: ValueKey(_view), child: _screen(context));
+            },
+          ),
+        ),
       ),
     );
   }

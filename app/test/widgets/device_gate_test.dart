@@ -26,6 +26,7 @@ import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/services/devices/models.dart' show omiServiceUuid;
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -37,6 +38,9 @@ const _uid = 'gate-uid';
 final _l10n = AppLocalizationsEn();
 
 final _omi = BtDevice(id: 'omi-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
+
+/// The Omi chosen on Apple's sheet.
+const _pickedId = 'A1B2C3D4-0000-4000-8000-000000000001';
 
 /// The connection the step watches; [connect] is a pendant coming into reach.
 class _Devices extends ChangeNotifier implements DeviceProvider {
@@ -58,14 +62,42 @@ class _Devices extends ChangeNotifier implements DeviceProvider {
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
-/// No tap-to-connect is running.
+/// The tap-to-connect behind the step: none runs until an Omi is picked.
 class _Pairing extends ChangeNotifier implements OnboardingProvider {
   @override
   bool isClicked = false;
   @override
   String? connectingToDeviceId;
+
+  /// The device that is connected and in its last two seconds before it is saved.
+  String? settling;
+  final stopped = <String>[];
+  final _connected = Completer<bool>();
+
+  void settle(String? deviceId) {
+    isClicked = false;
+    connectingToDeviceId = null;
+    settling = deviceId;
+    notifyListeners();
+  }
+
   @override
-  bool get isSettlingConnection => false;
+  bool get isSettlingConnection => settling != null;
+  @override
+  bool isSettling(BtDevice device) => settling == device.id;
+  @override
+  Future<bool> connectAuthorizedDevice(BtDevice device) {
+    isClicked = true;
+    connectingToDeviceId = device.id;
+    notifyListeners();
+    return _connected.future;
+  }
+
+  @override
+  Future<void> cancelConnect(BtDevice device) async {
+    stopped.add(device.id);
+    settle(null);
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -88,6 +120,7 @@ class _Launcher extends UrlLauncherPlatform {
 
 class _Gate {
   final devices = _Devices();
+  final pairing = _Pairing();
   final analytics = RecordingAnalytics();
 
   /// What leaving the step reported: connected or not.
@@ -106,7 +139,7 @@ class _Gate {
       key: UniqueKey(), // a new launch: nothing in memory carries over
       providers: [
         ChangeNotifierProvider<DeviceProvider>.value(value: devices),
-        ChangeNotifierProvider<OnboardingProvider>(create: (_) => _Pairing()),
+        ChangeNotifierProvider<OnboardingProvider>.value(value: pairing),
       ],
       child: MaterialApp(
         theme: buildOmiTheme(brightness: Brightness.light),
@@ -178,6 +211,28 @@ void main() {
     tester.view.physicalSize = const Size(393 * 3, 852 * 3);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
+  }
+
+  /// iOS 18+: Apple's sheet, on which the reader picks [_pickedId]. Returns the devices given back to iOS.
+  List<Object?> appleSheet() {
+    final givenBack = <Object?>[];
+    final previous = AccessorySetup.instance;
+    AccessorySetup.instance = AccessorySetup(
+      isIOS: true,
+      debugLog: (_) {},
+      invoke: (method, [arguments]) async {
+        if (method == 'remove') givenBack.add((arguments as Map)['bluetoothId']);
+        return switch (method) {
+          'isSupported' => true,
+          'status' => {'active': true, 'accessories': const <Object>[]},
+          'pick' => {'outcome': 'picked', 'bluetoothId': _pickedId, 'name': 'Omi', 'serviceUuid': omiServiceUuid},
+          'remove' => {'removed': true, 'found': true},
+          _ => null,
+        };
+      },
+    );
+    addTearDown(() => AccessorySetup.instance = previous);
+    return givenBack;
   }
 
   group('a new reader', () {
@@ -252,16 +307,76 @@ void main() {
       expect(gate.done, [true]);
     });
 
-    testWidgets('is still new when the account cannot be read', (tester) async {
+    testWidgets('is held while the account is being read, and is not asked about again', (tester) async {
       phone(tester);
       final answer = Completer<DeviceGateStanding>();
       gate.standing = () => answer.future;
       await gate.open(tester);
-      expect(gate.standingReads, 1);
       expect(find.text(_l10n.notNow), findsNothing);
       answer.complete(DeviceGateStanding.newcomer);
       await _Gate.settle(tester);
       expect(find.text(_l10n.notNow), findsNothing);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(minutes: 30));
+      expect(gate.standingReads, 1);
+    });
+
+    testWidgets('goes on after the last two seconds of a connect, not in the middle of them', (tester) async {
+      phone(tester);
+      await gate.open(tester);
+      gate.pairing.settle(_omi.id);
+      gate.devices.connect();
+      await _Gate.settle(tester);
+      expect(gate.done, isEmpty);
+
+      gate.pairing.settle(null);
+      await _Gate.settle(tester);
+      expect(gate.done, [true]);
+    });
+
+    testWidgets('Back while the picked Omi is still connecting gives it back', (tester) async {
+      phone(tester);
+      final givenBack = appleSheet();
+      await gate.open(tester);
+      await gate.tap(tester, 'pairing_wake_next');
+      expect(find.text(_l10n.pairingConnecting), findsOneWidget);
+      await gate.tap(tester, 'pairing_accessory_back');
+      expect(find.byType(PocketWakeStep), findsOneWidget);
+      expect(gate.pairing.stopped, [_pickedId], reason: 'or the next pick would fail while this one still runs');
+      expect(givenBack, [_pickedId]);
+      expect(gate.done, isEmpty);
+    });
+
+    testWidgets('Back once the picked Omi connected keeps it, and the step goes on', (tester) async {
+      phone(tester);
+      final givenBack = appleSheet();
+      await gate.open(tester);
+      await gate.tap(tester, 'pairing_wake_next');
+      gate.pairing.settle(_pickedId);
+      gate.devices.connect();
+      await _Gate.settle(tester);
+      await gate.tap(tester, 'pairing_accessory_back');
+      expect(givenBack, isEmpty, reason: 'the app would keep an Omi that iOS no longer lets it reach');
+      expect(gate.pairing.stopped, isEmpty);
+
+      gate.pairing.settle(null);
+      await _Gate.settle(tester);
+      expect(gate.done, [true]);
+    });
+
+    testWidgets('once connected, nothing on the step answers while the next screen loads', (tester) async {
+      phone(tester);
+      await gate.open(tester);
+      gate.devices.connect();
+      await _Gate.settle(tester);
+      expect(gate.done, [true]);
+
+      await tester.tap(_exit('pairing_wake'), warnIfMissed: false);
+      await _Gate.settle(tester);
+      expect(find.byType(PocketWakeStep), findsOneWidget);
+      expect(DeviceWait.of(_uid), DeviceWait.none);
+      expect(gate.done, [true]);
     });
   });
 
@@ -396,6 +511,41 @@ void main() {
       expect(DeviceWait.of(_uid), DeviceWait.none);
     });
 
+    testWidgets('a customer the server did not answer about is asked about again until it does', (tester) async {
+      phone(tester);
+      gate.standing = () async => DeviceGateStanding.unknown;
+      await gate.open(tester);
+      expect(gate.standingReads, 1);
+      expect(find.text(_l10n.notNow), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+      expect(gate.standingReads, 2);
+      await tester.pump(const Duration(seconds: 5));
+      expect(gate.standingReads, 2, reason: 'a server in trouble is asked less and less often');
+      await tester.pump(const Duration(seconds: 5));
+      expect(gate.standingReads, 3);
+
+      gate.standing = () async => DeviceGateStanding.customer;
+      await tester.pump(const Duration(seconds: 20));
+      await _Gate.settle(tester);
+      expect(gate.standingReads, 4);
+      expect(_label(tester, _exit('pairing_wake')), _l10n.notNow);
+    });
+
+    testWidgets('coming back to the app asks at once, and never twice at the same time', (tester) async {
+      phone(tester);
+      gate.standing = () async => DeviceGateStanding.unknown;
+      await gate.open(tester);
+      final answer = Completer<DeviceGateStanding>();
+      gate.standing = () => answer.future;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(minutes: 1));
+      expect(gate.standingReads, 2);
+      answer.complete(DeviceGateStanding.customer);
+      await _Gate.settle(tester);
+      expect(_label(tester, _exit('pairing_wake')), _l10n.notNow);
+    });
+
     testWidgets('an account that finished onboarding before goes Home, once, without a choice', (tester) async {
       phone(tester);
       final answer = Completer<DeviceGateStanding>();
@@ -412,10 +562,10 @@ void main() {
       expect(gate.finishedBefore, 1);
     });
 
-    testWidgets('one who connected an Omi here before may go on; the account is not read again', (tester) async {
+    testWidgets('one who connected an Omi here before may go on, whatever the account says', (tester) async {
       phone(tester);
+      gate.standing = () => Completer<DeviceGateStanding>().future;
       await gate.open(tester, mayLeave: true);
-      expect(gate.standingReads, 0);
       expect(_label(tester, _exit('pairing_wake')), _l10n.notNow);
     });
 
@@ -429,9 +579,21 @@ void main() {
       await gate.tap(tester, 'pairing_wake_exit');
       expect(gate.done, [false]);
     });
+
+    testWidgets('and when it opens the gate for a reader already in the waiting room', (tester) async {
+      phone(tester);
+      await gate.open(tester);
+      await gate.tap(tester, 'pairing_wake_exit');
+      expect(_exit('waiting_room'), findsNothing);
+      RetentionTuning.apply({
+        'onboarding_skip': [RetentionTuning.deviceGate]
+      });
+      await _Gate.settle(tester);
+      expect(_label(tester, _exit('waiting_room')), _l10n.notNow);
+    });
   });
 
-  testWidgets('the account menu is on every screen, with the wrong sign-in one tap away', (tester) async {
+  testWidgets('the account menu is on every screen; a different account asks before it signs out', (tester) async {
     phone(tester);
     await gate.open(tester);
     expect(find.byKey(const Key('device_gate_menu')), findsOneWidget);
@@ -440,7 +602,19 @@ void main() {
     for (final row in ['mac', 'plan', 'support', 'account', 'delete']) {
       expect(find.byKey(Key('device_gate_menu_$row')), findsOneWidget, reason: row);
     }
+    Future<void> answer(String button) async {
+      expect(find.text(_l10n.useDifferentAccountMessage), findsOneWidget);
+      expect(gate.otherAccount, 0);
+      await tester.tap(find.text(button).last);
+      await _Gate.settle(tester);
+    }
+
     await gate.tap(tester, 'device_gate_menu_account');
+    await answer(_l10n.cancel);
+    expect(gate.otherAccount, 0);
+    await gate.tap(tester, 'device_gate_menu');
+    await gate.tap(tester, 'device_gate_menu_account');
+    await answer(_l10n.signOut);
     expect(gate.otherAccount, 1);
   });
 }

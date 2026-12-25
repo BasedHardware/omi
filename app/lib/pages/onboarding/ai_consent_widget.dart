@@ -12,6 +12,15 @@ import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
+/// "Use a Different Account" also resets this phone's settings, so it asks first (ux-contract §4, D5).
+Future<bool> confirmUseDifferentAccount(BuildContext context) => showOmiConfirm(
+      context,
+      title: context.l10n.signOutQuestion,
+      message: context.l10n.useDifferentAccountMessage,
+      confirmLabel: context.l10n.signOut,
+      destructive: true,
+    );
+
 /// The data-and-AI consent step. Agree continues; "Use a Different Account" signs out and goes
 /// back to sign-in, so someone on the wrong account (or who does not consent) is never stuck here.
 class AiConsentWidget extends StatefulWidget {
@@ -25,17 +34,8 @@ class AiConsentWidget extends StatefulWidget {
 }
 
 class _AiConsentWidgetState extends State<AiConsentWidget> {
-  /// Signing out here also resets this phone's settings, so it asks first (ux-contract §4, D5).
-  Future<void> _confirmUseDifferentAccount() async {
-    final l10n = context.l10n;
-    final confirmed = await showOmiConfirm(
-      context,
-      title: l10n.signOutQuestion,
-      message: l10n.useDifferentAccountMessage,
-      confirmLabel: l10n.signOut,
-      destructive: true,
-    );
-    if (confirmed && mounted) await widget.onUseDifferentAccount();
+  Future<void> _useDifferentAccount() async {
+    if (await confirmUseDifferentAccount(context) && mounted) await widget.onUseDifferentAccount();
   }
 
   final TapGestureRecognizer _privacyRecognizer = TapGestureRecognizer();
@@ -106,7 +106,7 @@ class _AiConsentWidgetState extends State<AiConsentWidget> {
             size: OmiButtonSize.compact,
             labelStyle: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
             maxLines: null, // wraps at the largest text sizes instead of cutting off
-            onPressed: _confirmUseDifferentAccount,
+            onPressed: _useDifferentAccount,
           ),
         ],
       ),

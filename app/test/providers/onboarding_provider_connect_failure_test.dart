@@ -1,15 +1,73 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
+import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart' show releaseAccessory;
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
+import 'package:omi/services/devices/accessory_setup.dart';
+import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/discovery/device_locator.dart';
+import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/services.dart';
 
 BtDevice _device({required String id, required String name, DeviceType type = DeviceType.omi, int rssi = -60}) =>
     BtDevice(id: id, name: name, type: type, rssi: rssi);
+
+/// A link that comes up at once.
+class _Link extends DeviceTransport {
+  _Link(this.deviceId);
+
+  @override
+  final String deviceId;
+  final _states = StreamController<DeviceTransportState>.broadcast(sync: true);
+  bool _up = false;
+
+  @override
+  Stream<DeviceTransportState> get connectionStateStream => _states.stream;
+  @override
+  Future<void> connect() async {
+    _up = true;
+    _states.add(DeviceTransportState.connected);
+  }
+
+  @override
+  Future<void> disconnect() async => _up = false;
+  @override
+  Future<bool> isConnected() async => _up;
+  @override
+  Future<bool> ping() async => _up;
+  @override
+  Stream<List<int>> getCharacteristicStream(String serviceUuid, String characteristicUuid) => const Stream.empty();
+  @override
+  Future<List<int>> readCharacteristic(String serviceUuid, String characteristicUuid) async => const [];
+  @override
+  Future<void> writeCharacteristic(String serviceUuid, String characteristicUuid, List<int> data) async {}
+  @override
+  Future<void> dispose() => _states.close();
+}
+
+/// The app's device state, as far as a connect sets it.
+class _Devices extends ChangeNotifier implements DeviceProvider {
+  @override
+  BtDevice? connectedDevice;
+  @override
+  bool isConnected = false;
+  @override
+  int get batteryLevel => -1;
+  @override
+  Future<void> setConnectedDevice(BtDevice? device) async => connectedDevice = device;
+  @override
+  void setIsConnected(bool value) => isConnected = value;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
 
 void main() {
   setUp(() async {
@@ -75,6 +133,40 @@ void main() {
 
       expect(asked, ['AA:BB:CC:DD:EE:01']);
       expect(SharedPreferencesUtil().companionAssociationPrompted, isTrue);
+    });
+
+    test('an Omi that just connected is not given back to iOS while it is being saved', () async {
+      const id = 'A1B2C3D4-0000-4000-8000-000000000001';
+      final picked = BtDevice(
+          id: id, name: 'Omi', type: DeviceType.friendPendant, rssi: 0, locator: DeviceLocator.bluetooth(deviceId: id));
+      final givenBack = <Object?>[];
+      final previous = AccessorySetup.instance;
+      AccessorySetup.instance = AccessorySetup(
+        isIOS: true,
+        debugLog: (_) {},
+        invoke: (method, [arguments]) async {
+          if (method == 'remove') givenBack.add(arguments);
+          return method == 'isSupported' ? true : null;
+        },
+      );
+      DeviceConnectionFactory.debugTransportOverride = (device) => _Link(device.id);
+      addTearDown(() {
+        AccessorySetup.instance = previous;
+        DeviceConnectionFactory.debugTransportOverride = null;
+      });
+
+      final provider = OnboardingProvider()..deviceProvider = _Devices();
+      final connect = provider.connectAuthorizedDevice(picked);
+      for (var i = 0; i < 300 && !provider.isSettlingConnection; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(provider.isSettling(picked), isTrue);
+      expect(provider.isSettling(_device(id: 'AA:BB:CC:DD:EE:05', name: 'Omi')), isFalse);
+
+      await releaseAccessory(picked, provider);
+      expect(givenBack, isEmpty);
+      expect(await connect, isTrue);
+      expect(SharedPreferencesUtil().btDevice.id, id);
     });
 
     test('a connect the pairing screen stopped ends quietly and can be tapped again', () async {
