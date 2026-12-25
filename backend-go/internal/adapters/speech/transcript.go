@@ -1,10 +1,13 @@
 package speech
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/BasedHardware/omi/backend-go/internal/platform/scriptwords"
 )
 
 type vendorReply struct {
@@ -71,7 +74,7 @@ func parseReply(body []byte, fallback string) (Transcript, error) {
 			Text: text, Start: utt.Start / 1000, End: (utt.Start + utt.Duration) / 1000,
 			Speaker: fmt.Sprintf("SPEAKER_%02d", speaker-1),
 		})
-		hasLong = hasLong || len(strings.Fields(text)) >= 3
+		hasLong = hasLong || scriptwords.Count(text) >= 3
 	}
 	if len(out.Utterances) == 0 && !raw.validSilence() {
 		return Transcript{}, errInvalidReply
@@ -100,8 +103,10 @@ func (raw vendorReply) validSilence() bool {
 func detectLanguage(utterances []*vendorUtterance, hasLong bool, fallback string) string {
 	totals := make(map[string]languageVote)
 	order := make([]string, 0)
+	byTime := false
 	for _, utt := range utterances {
-		words := len(strings.Fields(utt.Text))
+		words := scriptwords.Count(utt.Text)
+		byTime = byTime || scriptwords.Unspaced(utt.Text)
 		lang, _, _ := strings.Cut(strings.ToLower(utt.Language), "-")
 		lang, _, _ = strings.Cut(lang, "_")
 		if lang == "" || words == 0 || (hasLong && words < 3) {
@@ -120,7 +125,12 @@ func detectLanguage(utterances []*vendorUtterance, hasLong bool, fallback string
 	}
 	for _, lang := range order {
 		vote := totals[lang]
-		if vote.words > best.words || (vote.words == best.words && vote.duration > best.duration) {
+		more := cmp.Or(cmp.Compare(vote.words, best.words), cmp.Compare(vote.duration, best.duration))
+		if byTime {
+			// Letters of an unspaced script and spaced words are different units.
+			more = cmp.Or(cmp.Compare(vote.duration, best.duration), cmp.Compare(vote.words, best.words))
+		}
+		if more > 0 {
 			best, winner = vote, lang
 		}
 	}

@@ -63,3 +63,24 @@ func TestModulateLanguageUsesWordCountThenDurationThenFirstSeen(t *testing.T) {
 		t.Fatalf("language = %q, error = %v", result.Language, err)
 	}
 }
+
+// The same replies as test_unspaced_speech_keeps_its_language in Python.
+func TestModulateLanguageKeepsUnspacedSpeech(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct{ reply, want string }{
+		"thai with an english aside": {`{"utterances":[
+			{"text":"เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์","language":"th","duration_ms":9000},
+			{"text":"okay thank you","language":"en","duration_ms":1000}]}`, "th"},
+		"english with a japanese aside": {`{"utterances":[
+			{"text":"We moved the party to Saturday","language":"en","duration_ms":9000},
+			{"text":"ありがとうございました","language":"ja","duration_ms":1000}]}`, "en"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := parseReply([]byte(tc.reply), "")
+			if err != nil || got.Language != tc.want {
+				t.Fatalf("language = %q, want %q, error = %v", got.Language, tc.want, err)
+			}
+		})
+	}
+}

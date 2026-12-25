@@ -40,6 +40,7 @@ from config.stt_provider_policy import (
     soniox_accepts_language_hint,
 )
 from models.transcript_segment import TranscriptSegment
+from utils.conversations.v3.word_floor import has_unspaced_script, text_word_count
 from utils.log_sanitizer import sanitize_provider_error
 from utils.observability.fallback import record_fallback
 from utils.other.endpoints import timeit
@@ -641,7 +642,7 @@ def modulate_batch_words(
         lang = utt.get('language')
         if lang:
             lang = lang.split('-')[0].split('_')[0].lower()
-            language_votes.append((lang, len(text.split()), max(0, duration_ms)))
+            language_votes.append((lang, text_word_count(text), max(0, duration_ms)))
 
     top_text = result.get('text')
     if not words and isinstance(top_text, str) and top_text.strip():
@@ -651,14 +652,20 @@ def modulate_batch_words(
     if return_language:
         # Tiny acknowledgments are noisy detection evidence. Only use them
         # when the provider supplied no longer transcribed utterance.
-        has_long_utterance = any(len(utt.get('text', '').split()) >= 3 for utt in utterances)
+        has_long_utterance = any(text_word_count(utt.get('text', '')) >= 3 for utt in utterances)
         totals: Dict[str, Tuple[int, float]] = {}
         for lang, word_count, duration in language_votes:
             if has_long_utterance and word_count < 3:
                 continue
             count, seconds = totals.get(lang, (0, 0))
             totals[lang] = (count + word_count, seconds + duration)
-        detected_language = max(totals, key=lambda lang: totals[lang]) if totals else language or 'multi'
+        # Letters of an unspaced script and spaced words are different units, so speech time decides between them.
+        by_time = any(has_unspaced_script(word['text']) for word in words)
+        detected_language = (
+            max(totals, key=lambda lang: totals[lang][::-1] if by_time else totals[lang])
+            if totals
+            else language or 'multi'
+        )
         return words, detected_language
 
     return words

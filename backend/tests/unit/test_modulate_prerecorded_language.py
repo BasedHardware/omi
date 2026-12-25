@@ -59,6 +59,25 @@ def test_word_majority_duration_ties_and_short_noise(reply, utterances, expected
     assert words[0]['speaker'] == 'SPEAKER_00'
 
 
+@pytest.mark.parametrize(
+    'utterances,expected',
+    [
+        ([utterance('เราย้ายงานเลี้ยงในสวนไปบ่ายวันเสาร์', 'th', 9000), utterance('okay thank you', 'en', 1000)], 'th'),
+        (
+            [
+                utterance('We moved the party to Saturday', 'en', 9000),
+                utterance('ありがとうございました', 'ja', 1000),
+            ],
+            'en',
+        ),
+    ],
+)
+def test_unspaced_speech_keeps_its_language(reply, utterances, expected):
+    reply.json.return_value = {'utterances': utterances}
+    _, language = stt.modulate_prerecorded_from_bytes(b'wave', return_language=True)
+    assert language == expected
+
+
 @pytest.mark.parametrize('utterances', [[], [utterance('  ', 'en')], [utterance('words without detection', None)]])
 @pytest.mark.parametrize('requested,expected', [(None, 'multi'), ('multi', 'multi'), ('vi', 'vi')])
 def test_no_detection_never_fabricates_english(reply, utterances, requested, expected):
