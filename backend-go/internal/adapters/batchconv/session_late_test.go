@@ -2,12 +2,15 @@ package batchconv
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"cloud.google.com/go/firestore"
+	"github.com/BasedHardware/omi/backend-go/internal/batch/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -235,6 +238,111 @@ func TestLateUploadIsShownBesideRowsHomeHides(t *testing.T) {
 			b.flush(t, spokenResult(t, b.row, 100, 6, lateText))
 			if got := b.fields(t, "session"); storedField(got, "structured.title_provenance") != "historical_minimum" {
 				t.Fatalf("a row Home hides hid the only copy: %v", got["structured"])
+			}
+		})
+	}
+}
+
+// backend/tests/unit/test_go_late_uploads.py checks the same table against historical_tier.applies.
+func TestLateRuleAnswersAsPythonDoes(t *testing.T) {
+	raw, err := os.ReadFile("../../../../backend/tests/fixtures/historical_age_cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases map[string]struct {
+		Start *float64 `json:"start"`
+		Now   float64  `json:"now"`
+		Trust any      `json:"trust"`
+		Want  bool     `json:"historical"`
+	}
+	if err = json.Unmarshal(raw, &cases); err != nil || len(cases) != 10 {
+		t.Fatalf("fixture: %v %v", cases, err)
+	}
+	for name, tc := range cases {
+		var start time.Time
+		if tc.Start != nil {
+			start = partTime(*tc.Start)
+		}
+		if got := rules.LateSession(map[string]any{"capture_time_trust": tc.Trust}, start, partTime(tc.Now)); got != tc.Want {
+			t.Errorf("%s: got %v, want %v", name, got, tc.Want)
+		}
+	}
+}
+
+func TestLateUploadNeverTouchesADeletedOrMergedRow(t *testing.T) {
+	for name, edit := range map[string]map[string]any{
+		"removed": nil,
+		"deleted": {"deleted": true},
+		"merged":  {"sync_merged_into": "other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := openLate(t, lateAge, "en")
+			b.initialize(t)
+			ref := b.Raw.Collection("users").Doc(testSessionOwner).Collection("conversations").Doc("session")
+			var before map[string]any
+			if edit == nil {
+				if _, err := ref.Delete(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				before = b.fields(t, "session")
+				maps.Copy(before, edit)
+				b.set(t, "session", before)
+			}
+			err := b.writer.Flush(t.Context(), b.a, b.row, []session.Chunk{spokenResult(t, b.row, 100, 6, lateText)})
+			if err == nil {
+				t.Fatal("a late upload was published")
+			}
+			if edit == nil {
+				if b.Exists(t, "users/"+testSessionOwner+"/conversations/session") || !errors.Is(err, session.ErrDeleted) {
+					t.Fatalf("the removed row came back: %v", err)
+				}
+				return
+			}
+			if got := b.fields(t, "session"); !sameJSON(t, got, before) {
+				t.Fatalf("the row was written: %v", got)
+			}
+		})
+	}
+}
+
+// The owner's deletion arrives after the late flush has read the row and before it writes.
+func TestLateUploadLosesToADeletionBetweenReadAndWrite(t *testing.T) {
+	for name, remove := range map[string]func(*firestore.DocumentRef) error{
+		"removed": func(ref *firestore.DocumentRef) error { _, err := ref.Delete(t.Context()); return err },
+		"deleted": func(ref *firestore.DocumentRef) error {
+			_, err := ref.Update(t.Context(), []firestore.Update{{Path: "deleted", Value: true}})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := openLate(t, lateAge, "en")
+			b.initialize(t)
+			ref := b.Raw.Collection("users").Doc(testSessionOwner).Collection("conversations").Doc("session")
+			deletion := make(chan error, 1)
+			attempts := 0
+			b.writer.Count = func(path, op string, _ int) {
+				if path != "flush" || op != "write" {
+					return
+				}
+				if attempts++; attempts == 1 {
+					go func() { deletion <- remove(ref) }()
+					time.Sleep(200 * time.Millisecond) // It may finish now, or wait for the flush.
+				}
+			}
+			err := b.writer.Flush(t.Context(), b.a, b.row, []session.Chunk{spokenResult(t, b.row, 100, 6, lateText)})
+			if attempts == 0 {
+				t.Fatalf("the flush never reached its write: %v", err)
+			}
+			if failed := <-deletion; failed != nil {
+				t.Fatal(failed)
+			}
+			if name == "removed" {
+				if b.Exists(t, "users/"+testSessionOwner+"/conversations/session") {
+					t.Fatalf("the flush (%v) brought the row back", err)
+				}
+			} else if b.fields(t, "session")["deleted"] != true {
+				t.Fatalf("the flush (%v) undid the deletion", err)
 			}
 		})
 	}

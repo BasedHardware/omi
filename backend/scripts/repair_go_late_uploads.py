@@ -10,15 +10,19 @@ recording that is too short, or whose words are already on another card, stays h
 Dry run is the default and writes nothing to Firestore. Do not run this from an agent session.
 
 Usage (from backend/):
-    python scripts/repair_go_late_uploads.py --limit 5000
-    python scripts/repair_go_late_uploads.py --apply --limit 5000 --cursor-file /private/tmp/late.json
-    python scripts/repair_go_late_uploads.py --apply --start-after /private/tmp/late.json --cursor-file /private/tmp/late.json
+    python scripts/repair_go_late_uploads.py --max-reads 20000
+    python scripts/repair_go_late_uploads.py --apply --max-reads 20000 --cursor-file /private/tmp/late.json
+    python scripts/repair_go_late_uploads.py --apply --max-reads 20000 --start-after /private/tmp/late.json --cursor-file /private/tmp/late.json
 
-The output is counts only, including the document reads. The cursor file holds a document path,
-so it is private (mode 0600); use separate files for dry runs and real runs. Every write
-requires the version of the row that was read, so a row that changed meanwhile, or was deleted,
-is counted as a conflict and left alone. A dry run counts every upload of the same speech as
-``would_show``; a real run shows the first and counts the rest as ``on_another_card``.
+The first line printed is the plan: the rows to scan and the reads needed if every one of them were
+a late upload. The run never makes more than ``--max-reads``, the plan's own count included: it
+stops before the read that would pass it, with ``"stopped": "read_limit"``, and the cursor file resumes at that row.
+
+The output is counts only. The cursor file holds a document path, so it is private (mode 0600);
+use separate files for dry runs and real runs. A real run reads the row, checks it again and marks
+it in one transaction, so a row deleted, merged or edited meanwhile is judged as it is now or not
+written. A dry run counts every upload of the same speech as ``would_show``; a real run shows the
+first and counts the rest as ``on_another_card``.
 """
 
 from __future__ import annotations
@@ -39,12 +43,19 @@ from typing import Any
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
 
-from google.api_core.exceptions import FailedPrecondition, NotFound
-from google.cloud.firestore_v1 import FieldFilter, LastUpdateOption
+from google.cloud.firestore_v1 import FieldFilter
 
 from config import historical_tier
 from database import transcript_multipart
-from database.transcript_pointer import TranscriptPointerError, TranscriptSegmentsDecodeError, decode_stored_transcript
+from database._client import get_firestore_client, run_in_transaction
+from database.firestore_transaction_retry import FirestoreContentionExhausted
+from database.transcript_pointer import (
+    TranscriptPointerError,
+    TranscriptPointerUnloaded,
+    TranscriptSegmentsDecodeError,
+    decode_stored_transcript,
+    run_preloaded_operation,
+)
 from utils.conversations.deterministic_minimum import fallback_title, first_sentence, truncate_on_word_boundary
 from utils.conversations.recovery import recovery_transcript_word_count
 from utils.home_feed.projection import stamp
@@ -55,6 +66,8 @@ LATE_SECONDS = 72 * 3600
 CARD_LIMIT = 16
 ECHO = 0.8  # lateEcho in assign_late.go
 MAX_PAGE = 400
+COUNT_BATCH = 1000  # index entries Firestore counts for one read
+UNREADABLE = (TranscriptSegmentsDecodeError, TranscriptPointerError, transcript_multipart.InvalidMultipartTranscript)
 CLASSIFIER_FIELDS = (
     'summary_due_at',
     'summary_first_pending_at',
@@ -79,9 +92,38 @@ CLASSIFIER_FIELDS = (
 )
 
 
+class ReadLimitReached(Exception):
+    """The next read would pass ``--max-reads``."""
+
+
+class Reads:
+    """Document reads, reserved before each request so a run cannot pass its limit."""
+
+    def __init__(self, limit: int):
+        if limit <= 0:
+            raise ValueError('the read limit must be positive')
+        self.limit, self.used = limit, 0
+
+    @property
+    def left(self) -> int:
+        return self.limit - self.used
+
+    def reserve(self, count: int) -> None:
+        if count > self.left:
+            raise ReadLimitReached
+        self.used += count
+
+    def query(self, query: Any, limit: int, transaction: Any = None) -> list[Any]:
+        """Run a query of at most ``limit`` rows. An empty result still costs one read."""
+        self.reserve(limit)
+        rows = list(query.limit(limit).stream(transaction=transaction))
+        self.used -= limit - max(1, len(rows))
+        return rows
+
+
 def skip_reason(cid: str, row: Mapping[str, Any]) -> str | None:
     """Why a row is not a hidden late Go upload, from its stored facts alone."""
-    if row.get('deleted') or row.get('discarded') or row.get('sync_merged_into'):
+    if row.get('deleted') or row.get('is_deleted') or row.get('discarded') or row.get('sync_merged_into'):
         return 'deleted'
     if row.get('sync_batch_session_id') != cid or row.get('recording') or row.get('v3_derived'):
         return 'not_go_upload'
@@ -155,11 +197,11 @@ def worth_showing(row: Mapping[str, Any], lines: list[dict[str, Any]], cards: li
     )
 
 
-def clock_lines(uid: str, row: Mapping[str, Any], origin: datetime, reads: Counter[str]) -> list[dict[str, Any]]:
+def clock_lines(uid: str, row: Mapping[str, Any], origin: datetime, reads: Reads) -> list[dict[str, Any]]:
     """The row's lines on the clock of ``origin``. Raises when they cannot be read."""
     raw = row.get('transcript_segments')
     if transcript_multipart.is_multipart(raw):
-        reads['reads'] += len(raw.get('parts') or ())
+        reads.reserve(len(raw.get('parts') or ()))
     lines = decode_stored_transcript(uid, raw, bool(row.get('transcript_segments_compressed')), require_decryption=True)
     shift = (row['started_at'] - origin).total_seconds()
     return [
@@ -172,26 +214,26 @@ def clock_lines(uid: str, row: Mapping[str, Any], origin: datetime, reads: Count
     ]
 
 
-def other_cards(reference: Any, uid: str, row: Mapping[str, Any], reads: Counter[str]) -> list[dict[str, Any]]:
+def other_cards(
+    transaction: Any, reference: Any, uid: str, row: Mapping[str, Any], reads: Reads
+) -> list[dict[str, Any]]:
     """Lines of the cards Home shows during the recording. An unreadable card carries nothing."""
     started = row['started_at']
     ended = row.get('finished_at') or started
-    query = (
-        reference.parent.where(filter=FieldFilter('started_at', '<=', ended))
-        .order_by('started_at', direction='DESCENDING')
-        .limit(CARD_LIMIT)
+    query = reference.parent.where(filter=FieldFilter('started_at', '<=', ended)).order_by(
+        'started_at', direction='DESCENDING'
     )
-    snapshots = list(query.stream())
-    reads['reads'] += max(1, len(snapshots))
     lines = []
-    for snapshot in snapshots:
+    for snapshot in reads.query(query, CARD_LIMIT, transaction):
         card = snapshot.to_dict() or {}
         finished = card.get('finished_at')
         if snapshot.id == reference.id or not shown_card(card) or not finished or finished < started:
             continue
         try:
             lines += clock_lines(uid, card, started, reads)
-        except (TranscriptSegmentsDecodeError, TranscriptPointerError, transcript_multipart.InvalidMultipartTranscript):
+        except TranscriptPointerUnloaded:
+            raise  # The runner loads it outside the transaction and starts again.
+        except UNREADABLE:
             continue
     return lines
 
@@ -215,31 +257,37 @@ def historical_update(uid: str, row: Mapping[str, Any], lines: list[dict[str, An
     }
 
 
-def repair_row(reference: Any, *, apply: bool, reads: Counter[str]) -> str:
-    """Decide one candidate from a fresh read and, with ``apply``, mark that exact version."""
-    snapshot = reference.get()
-    reads['reads'] += 1
-    row = snapshot.to_dict() or {}
+def repair_in(transaction: Any, reference: Any, reads: Reads) -> str:
+    """Decide one row from what it holds now and, in a transaction, mark it with the same reads."""
+    reads.reserve(1)
+    snapshot = reference.get(transaction=transaction)
     if not snapshot.exists:
         return 'deleted'
+    row = snapshot.to_dict() or {}
     if reason := skip_reason(reference.id, row):
         return reason
     uid = reference.parent.parent.id
-    try:
-        lines = clock_lines(uid, row, row['started_at'], reads)
-    except (TranscriptSegmentsDecodeError, TranscriptPointerError, transcript_multipart.InvalidMultipartTranscript):
-        return 'unreadable'
+    lines = clock_lines(uid, row, row['started_at'], reads)
     if not worth_showing(row, lines, []):
         return 'too_short'
-    if not worth_showing(row, lines, other_cards(reference, uid, row, reads)):
+    if not worth_showing(row, lines, other_cards(transaction, reference, uid, row, reads)):
         return 'on_another_card'
-    if not apply:
+    if transaction is None:
         return 'would_show'
-    try:
-        reference.update(historical_update(uid, row, lines), option=LastUpdateOption(snapshot.update_time))
-    except (FailedPrecondition, NotFound):
-        return 'conflict'
+    transaction.update(reference, historical_update(uid, row, lines))
     return 'shown'
+
+
+def repair_row(client: Any, reference: Any, *, apply: bool, reads: Reads) -> str:
+    """One candidate's outcome. Every retry reads and checks the row again."""
+    try:
+        if not apply:
+            return run_preloaded_operation(repair_in, None, reference, reads)
+        return run_preloaded_operation(run_in_transaction, client, repair_in, reference, reads)
+    except UNREADABLE:
+        return 'unreadable'
+    except FirestoreContentionExhausted:
+        return 'conflict'
 
 
 def checkpoint(path: Path, due: float, name: str) -> None:
@@ -254,8 +302,40 @@ def checkpoint(path: Path, due: float, name: str) -> None:
         Path(temporary).unlink(missing_ok=True)
 
 
+def open_debts(client: Any, start_after: Mapping[str, Any] | None) -> Any:
+    """Every open summary debt, which each affected row still carries, in one resumable order."""
+    query = (
+        client.collection_group('conversations')
+        .where(filter=FieldFilter('summary_due_at', '>', 0))
+        .order_by('summary_due_at')
+        .order_by('__name__')
+    )
+    if not start_after:
+        return query
+    return query.start_after(
+        {'summary_due_at': start_after['due'], '__name__': client.document(start_after['__name__'])}
+    )
+
+
+def plan_reads(
+    client: Any, reads: Reads, *, limit: int | None = None, start_after: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The reads a run will make, counted without reading a row."""
+    bound = min(reads.left, limit or reads.left)
+    reads.reserve(max(1, -(-bound // COUNT_BATCH)))
+    rows = int(open_debts(client, start_after).limit(bound).count().get()[0][0].value)
+    per_late_upload = 1 + CARD_LIMIT
+    return {
+        'rows_to_scan': rows,
+        'reads_per_late_upload': per_late_upload,  # plus the parts of a long transcript
+        'estimated_reads': min(reads.limit, reads.used + max(1, rows) + rows * per_late_upload),
+        'read_limit': reads.limit,
+    }
+
+
 def run_repair(
     client: Any,
+    reads: Reads,
     *,
     apply: bool = False,
     page_size: int = MAX_PAGE,
@@ -263,42 +343,42 @@ def run_repair(
     start_after: Mapping[str, Any] | None = None,
     cursor_file: Path | None = None,
 ) -> dict[str, Any]:
-    """Walk every open summary debt, which each affected row still carries, in one resumable order."""
     if limit is not None and limit <= 0:
         raise ValueError('limit must be positive')
     page_size = min(max(page_size, 1), MAX_PAGE)
-    cursor = (
-        {'summary_due_at': start_after['due'], '__name__': client.document(start_after['__name__'])}
-        if start_after
-        else None
-    )
     outcomes: Counter[str] = Counter()
-    reads: Counter[str] = Counter()
     scanned = 0
-    while limit is None or scanned < limit:
-        take = page_size if limit is None else min(page_size, limit - scanned)
-        query = (
-            client.collection_group('conversations')
-            .where(filter=FieldFilter('summary_due_at', '>', 0))
-            .order_by('summary_due_at')
-            .order_by('__name__')
-            .select(CLASSIFIER_FIELDS)
-            .limit(take)
-        )
-        page = list((query.start_after(cursor) if cursor else query).stream())
-        reads['reads'] += max(1, len(page))
-        for snapshot in page:
-            reason = skip_reason(snapshot.id, snapshot.to_dict() or {})
-            outcomes[reason or repair_row(snapshot.reference, apply=apply, reads=reads)] += 1
-        scanned += len(page)
-        if page:
-            due = (page[-1].to_dict() or {})['summary_due_at']
-            cursor = {'summary_due_at': due, '__name__': page[-1].reference}
-            if cursor_file is not None:
-                checkpoint(cursor_file, due, page[-1].reference.path)
-        if len(page) < take:
+    cursor = start_after
+    stopped = None
+    while stopped is None and (limit is None or scanned < limit):
+        # Half of what is left, so the rows of this page can still be checked.
+        take = min(page_size, max(1, reads.left // 2), page_size if limit is None else limit - scanned)
+        start = scanned
+        page: list[Any] = []
+        try:
+            page = reads.query(open_debts(client, cursor).select(CLASSIFIER_FIELDS), take)
+            for snapshot in page:
+                facts = snapshot.to_dict() or {}
+                outcome = skip_reason(snapshot.id, facts) or repair_row(
+                    client, snapshot.reference, apply=apply, reads=reads
+                )
+                outcomes[outcome] += 1
+                scanned += 1
+                cursor = {'due': facts['summary_due_at'], '__name__': snapshot.reference.path}
+        except ReadLimitReached:
+            stopped = 'read_limit'
+        finally:
+            if cursor is not None and cursor_file is not None and scanned > start:
+                checkpoint(cursor_file, cursor['due'], cursor['__name__'])
+        if stopped is None and len(page) < take:
             break
-    return {'apply': apply, 'scanned': scanned, 'reads': reads['reads'], 'outcomes': dict(sorted(outcomes.items()))}
+    return {
+        'apply': apply,
+        'scanned': scanned,
+        'reads': reads.used,
+        'stopped': stopped,
+        'outcomes': dict(sorted(outcomes.items())),
+    }
 
 
 def guard_apply_project(client: Any, apply: bool, confirmation: str | None) -> None:
@@ -310,22 +390,26 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--apply', action='store_true', help='Write the mark. The default is a dry run.')
     parser.add_argument('--confirm-production-project', help='Required with --apply on the production project.')
+    parser.add_argument('--max-reads', type=int, required=True, help='Most document reads this run may make.')
     parser.add_argument('--page-size', type=int, default=MAX_PAGE, help=f'Rows per page (at most {MAX_PAGE}).')
     parser.add_argument('--limit', type=int, help='Most rows to scan, including rows left alone.')
     parser.add_argument('--start-after', type=Path, help='Resume after this cursor file.')
     parser.add_argument('--cursor-file', type=Path, help='Save the position here after each page.')
     args = parser.parse_args()
     try:
-        from database._client import get_firestore_client
-
         client = get_firestore_client()
         guard_apply_project(client, args.apply, args.confirm_production_project)
+        reads = Reads(args.max_reads)
+        start_after = json.loads(args.start_after.read_text()) if args.start_after else None
+        plan = plan_reads(client, reads, limit=args.limit, start_after=start_after)
+        print(json.dumps({'plan': plan}), flush=True)
         result = run_repair(
             client,
+            reads,
             apply=args.apply,
             page_size=args.page_size,
             limit=args.limit,
-            start_after=json.loads(args.start_after.read_text()) if args.start_after else None,
+            start_after=start_after,
             cursor_file=args.cursor_file,
         )
     except Exception:

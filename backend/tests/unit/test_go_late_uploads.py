@@ -64,6 +64,18 @@ def test_the_mark_follows_pythons_age_rule(name):
     assert (row['processing_tier'] == historical_tier.TIER) is late
 
 
+AGES = json.loads((Path(__file__).parents[1] / 'fixtures/historical_age_cases.json').read_text())
+
+
+@pytest.mark.parametrize('name', sorted(AGES))
+def test_the_age_rule_answers_as_go_does(monkeypatch, name):
+    """Go checks the same table in TestLateRuleAnswersAsPythonDoes."""
+    monkeypatch.delenv('ENRICHMENT_MAX_AGE_HOURS', raising=False)
+    case = AGES[name]
+    start, now = (value and datetime.fromtimestamp(value, timezone.utc) for value in (case['start'], case['now']))
+    assert historical_tier.applies(start, case['trust'], now) is case['historical']
+
+
 def test_without_the_mark_home_hides_the_recording():
     """What was stored before: the stand-in title and a debt whose repair window had closed on arrival."""
     pending = datetime.now(timezone.utc).timestamp()

@@ -1,0 +1,12 @@
+{
+  "one second over": {"start": 1000000.0, "now": 1259201.0, "trust": "trusted", "historical": true},
+  "a millisecond over": {"start": 1000000.0, "now": 1259200.001, "trust": "trusted", "historical": true},
+  "exactly 72 hours": {"start": 1000000.0, "now": 1259200.0, "trust": "trusted", "historical": false},
+  "a millisecond under": {"start": 1000000.001, "now": 1259200.0, "trust": "trusted", "historical": false},
+  "a year old": {"start": 1000000.0, "now": 32536000.0, "trust": "trusted", "historical": true},
+  "starts in the future": {"start": 1259200.0, "now": 1000000.0, "trust": "trusted", "historical": false},
+  "untrusted clock": {"start": 1000000.0, "now": 32536000.0, "trust": "untrusted", "historical": false},
+  "legacy clock": {"start": 1000000.0, "now": 1259201.0, "trust": "legacy", "historical": true},
+  "no trust stored": {"start": 1000000.0, "now": 1259201.0, "trust": null, "historical": true},
+  "no start": {"start": null, "now": 1259201.0, "trust": "trusted", "historical": false}
+}
