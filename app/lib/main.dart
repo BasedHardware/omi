@@ -716,7 +716,8 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
     final resumeUser = FirebaseAuth.instance.currentUser;
     final resumeOwner = (resumeUser != null && !resumeUser.isAnonymous) ? resumeUser.uid : null;
     await AccountCutoverRuntime.instance.bindAuthenticatedOwner(resumeOwner);
-    SyncReconciler.instance.onForeground();
+    // The app can close again while the check above is still in flight.
+    if (!SyncReconciler.instance.onAccountChecked(WidgetsBinding.instance.lifecycleState)) return;
     unawaited(SyncUploadGate.instance.reconcileFairUseStatus());
   }
 

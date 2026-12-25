@@ -178,4 +178,40 @@ void main() {
     await coordinator.waitUntilIdle();
     expect(reconciler.timerArmed, isTrue);
   });
+
+  for (final state in [AppLifecycleState.paused, AppLifecycleState.hidden, AppLifecycleState.detached]) {
+    test('an account check that answers after the app was closed (${state.name}) does not count as an open', () async {
+      launch(null);
+      await coordinator.wake(WakeTrigger.startup);
+      reconciler.onResumed();
+      await pumpEventQueue();
+      reconciler.onBackground();
+
+      later();
+      work.clear();
+      expect(reconciler.onAccountChecked(state), isFalse);
+      await pumpEventQueue();
+      expect(work, isEmpty);
+      expect(reconciler.timerArmed, isFalse);
+      expect(coordinator.foregroundState.value, isFalse);
+
+      // The next open checks the account again, and that answer counts.
+      reconciler.onResumed();
+      expect(reconciler.onAccountChecked(AppLifecycleState.resumed), isTrue);
+      await coordinator.waitUntilIdle();
+      expect(work, contains('receipt'));
+      expect(reconciler.timerArmed, isTrue);
+      expect(coordinator.foregroundState.value, isTrue);
+    });
+  }
+
+  test('an account check that answers behind a system alert still counts as an open', () async {
+    launch(null);
+    await coordinator.wake(WakeTrigger.startup);
+    reconciler.onResumed();
+    later();
+    expect(reconciler.onAccountChecked(AppLifecycleState.inactive), isTrue);
+    await coordinator.waitUntilIdle();
+    expect(reconciler.timerArmed, isTrue);
+  });
 }
