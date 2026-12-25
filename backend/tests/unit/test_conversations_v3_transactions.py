@@ -1032,6 +1032,9 @@ def test_dispatched_intake_purge_waits_for_its_obligation(strict, purge_world, m
     donor_obligation = ('conversation_batch_purge_jobs', purge_jobs.job_id('synthetic', 'donor'))
     # The donor owes its own obligation, behind its own tombstone.
     assert strict.rows[donor_obligation]['conversation_id'] == 'donor' and _tombstone('donor') in strict.rows
+    # Each also owes the delayed pass, which takes what a worker still writes around the first one.
+    late = [row['conversation_id'] for row in strict.rows.values() if row.get('post_window')]
+    assert sorted(late) == ['donor', 'r']
     del strict.rows[OBLIGATION]  # the obligation's owning run removes it after its last phase
     with pytest.raises(service.AudioPurgeIntakesPending):
         service.purge_audio('synthetic', 'r')

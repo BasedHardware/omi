@@ -45,6 +45,10 @@ def entries():
             base={'uid': 'synthetic-owner'},
         ),
         DriverEntry(
+            'database.batch_pipeline_privacy_queries.picture_times',
+            base={'uid': 'synthetic-owner', 'cid': 'synthetic-conversation'},
+        ),
+        DriverEntry(
             'database.batch_pipeline_privacy_queries.segment_artifacts',
             base={'segment_id': 'synthetic-segment'},
             domains={'namespace': namespaces},

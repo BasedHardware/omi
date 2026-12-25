@@ -22,6 +22,7 @@ from config.conversations_v3 import SPEECH_LANDED_FIELD
 from config.record_wal_duplicate import AUDIO_PURGE_CUSTODY_FIELDS, MERGE_TARGET_FIELD
 from database import conversations, legal_holds, transcript_multipart
 from database._client import delete_collection_recursive
+from database import batch_pipeline_privacy_queries as queries
 from database.batch_kept_files import ERASED, FILES_KEPT, KEPT_FIELD, OWED, STATE_FIELD, file_of
 from database import conversations_v3 as store
 from database.conversations_v3 import _merged_ids  # pyright: ignore[reportPrivateUsage]
@@ -92,10 +93,6 @@ ERASED_FLAGS = frozenset({'transcript_segments_compressed', 'transcript_parts_pr
 KEPT_CHILDREN = frozenset({'record_custody_recoveries'})
 
 
-# Where pictures are stored under a conversation, and the field that says when each was taken.
-PICTURES = {'photos': 'created_at', 'screen_frames': 'captured_at'}
-
-
 class WordsLanded(RuntimeError):
     """Speech reached a recording already marked for erasure: it stays, and the purge stays open."""
 
@@ -159,12 +156,10 @@ def _spoken(uid, row):
             yield origin + timedelta(seconds=start), origin + timedelta(seconds=end)
 
 
-def _taken(ref):
+def _taken(client, uid, cid):
     """When each picture under a conversation was taken; None for one that does not say."""
-    for child, field in PICTURES.items():
-        for picture in ref.collection(child).select([field]).stream():
-            at = (picture.to_dict() or {}).get(field)
-            yield at if isinstance(at, datetime) else None
+    for at in queries.picture_times(client, uid, cid):
+        yield at if isinstance(at, datetime) else None
 
 
 def _reason_to_keep(uid, row, spans, first_deletion, taken=()) -> Outcome | None:
@@ -222,11 +217,11 @@ def plan(uid, rid, *, dispatched, firestore_client=None) -> Plan:
     deletions = _deletions(user, row)
     if deletions is None:
         return Plan(kept=(Outcome.KEPT_NO_OWNER_EVIDENCE,))
-    reason = _reason_to_keep(uid, row, *deletions, taken=_taken(rows.document(rid)))
+    reason = _reason_to_keep(uid, row, *deletions, taken=_taken(client, uid, rid))
     if reason:
         return Plan(kept=(reason,))
     reasons = {
-        source: _reason_to_keep(uid, read(source).to_dict() or {}, *deletions, taken=_taken(rows.document(source)))
+        source: _reason_to_keep(uid, read(source).to_dict() or {}, *deletions, taken=_taken(client, uid, source))
         for source in _merged_sources(rid, row, read)
     }
     owners = [*(source for source, why in reasons.items() if why is None), rid]

@@ -121,3 +121,13 @@ def due_artifacts(
             .start_after({'cleanup_after': after[0], '__name__': after[1]})
         )
     return list(query.limit(max(1, min(DUE_ARTIFACTS_PAGE_MAX, limit))).stream())
+
+
+def picture_times(client: Any, uid: str, cid: str) -> list:
+    """When every photo and screen frame of one conversation was taken, and nothing else about it."""
+    conversation = client.collection('users').document(uid).collection('conversations').document(cid)
+    photos = conversation.collection('photos').select(['created_at']).stream()
+    frames = conversation.collection('screen_frames').select(['captured_at']).stream()
+    return [(photo.to_dict() or {}).get('created_at') for photo in photos] + [
+        (frame.to_dict() or {}).get('captured_at') for frame in frames
+    ]

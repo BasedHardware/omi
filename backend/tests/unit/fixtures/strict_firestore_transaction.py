@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from threading import RLock
 from typing import Any
 
-from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
+from google.cloud.firestore_v1.transforms import DELETE_FIELD, SERVER_TIMESTAMP, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
 
 
@@ -654,6 +654,10 @@ class StrictFirestoreTransaction:
             elif ref.path[0] in ('conversation_erasure_jobs', 'session_audio_purge_jobs') and len(ref.path) == 2:
                 # A delete's obligation merges flat fields into any earlier arm.
                 self._database.rows.setdefault(ref.path, {}).update(deepcopy(payload))
+            elif ref.path[0] == 'conversation_batch_purge_jobs' and len(ref.path) == 2:
+                # The delayed pass merges flat fields into any earlier arm and drops the first pass's due time.
+                prior = {**(self._database.rows.get(ref.path) or {}), **payload}
+                self._database.rows[ref.path] = {k: v for k, v in prior.items() if v is not DELETE_FIELD}
             elif ref.path[0] == 'users' and len(ref.path) == 2:
                 # Firestore merge=True recursively merges nested maps while replacing
                 # scalar/list leaves, matching emulator behavior for users/{uid} writes.
