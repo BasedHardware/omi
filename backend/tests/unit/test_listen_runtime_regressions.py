@@ -591,7 +591,7 @@ async def test_bootstrap_sends_first_onboarding_question_before_any_audio(monkey
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize('sends_redo_hint', [True, False], ids=['current app', 'app before 1.0.553'])
+@pytest.mark.parametrize('sends_redo_hint', [True, False], ids=['current app', 'app before 1.0.552'])
 async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding(monkeypatch, sends_redo_hint):
     """Re-recording an existing speech profile from Settings must always work,
     even though the account has already completed onboarding — that account

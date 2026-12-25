@@ -629,7 +629,7 @@ class ListenSessionRuntime:
             )
             self.onboarding_admitted = isinstance(self.onboarding_session_id, str)
             if not self.onboarding_admitted and not request.speech_profile_redo:
-                # Released apps before 1.0.553 re-record from Settings without the redo hint and
+                # Released apps before 1.0.552 re-record from Settings without the redo hint and
                 # wait for the questions. The stored profile proves the redo just the same.
                 self.onboarding_admitted = await self._has_stored_speech_profile()
         self.first_run_live_words = await load_first_run_live_words(

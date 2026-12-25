@@ -442,7 +442,7 @@ consume it. Subsequent answers or `{"type":"skip_question"}` advance the same
 server-owned question index.
 
 An account that has finished onboarding gets the questions only to re-record a
-profile it has stored. Apps before 1.0.553 do not send `speech_profile_redo`, so
+profile it has stored. Apps before 1.0.552 do not send `speech_profile_redo`, so
 the stored profile alone admits them once the onboarding gate has refused.
 
 ### Custom STT without raw audio

@@ -1,6 +1,6 @@
-# Re-recording a voice profile works again on apps before 1.0.553
+# Re-recording a voice profile works again on apps before 1.0.552
 
-Apps before 1.0.553 take the questions for a voice profile from the server and connect with `onboarding=enabled`
+Apps before 1.0.552 take the questions for a voice profile from the server and connect with `onboarding=enabled`
 only. An account that has finished onboarding is refused onboarding provenance, and the redo path was tried only
 with the later `speech_profile_redo` hint. Those apps therefore showed a blank question at 0% and never finished.
 
