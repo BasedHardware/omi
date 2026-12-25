@@ -72,13 +72,22 @@ class _Pairing extends ChangeNotifier implements OnboardingProvider {
   /// The device that is connected and in its last two seconds before it is saved.
   String? settling;
   final stopped = <String>[];
-  final _connected = Completer<bool>();
+  Completer<bool>? _attempt;
 
-  void settle(String? deviceId) {
+  void settle(String deviceId) {
     isClicked = false;
     connectingToDeviceId = null;
     settling = deviceId;
     notifyListeners();
+  }
+
+  /// The attempt is over: the Omi was saved, or its connect was stopped.
+  void end({required bool connected}) {
+    isClicked = false;
+    connectingToDeviceId = settling = null;
+    notifyListeners();
+    _attempt?.complete(connected);
+    _attempt = null;
   }
 
   @override
@@ -90,13 +99,13 @@ class _Pairing extends ChangeNotifier implements OnboardingProvider {
     isClicked = true;
     connectingToDeviceId = device.id;
     notifyListeners();
-    return _connected.future;
+    return (_attempt = Completer<bool>()).future;
   }
 
   @override
   Future<void> cancelConnect(BtDevice device) async {
     stopped.add(device.id);
-    settle(null);
+    end(connected: false);
   }
 
   @override
@@ -330,7 +339,7 @@ void main() {
       await _Gate.settle(tester);
       expect(gate.done, isEmpty);
 
-      gate.pairing.settle(null);
+      gate.pairing.end(connected: true);
       await _Gate.settle(tester);
       expect(gate.done, [true]);
     });
@@ -360,7 +369,7 @@ void main() {
       expect(givenBack, isEmpty, reason: 'the app would keep an Omi that iOS no longer lets it reach');
       expect(gate.pairing.stopped, isEmpty);
 
-      gate.pairing.settle(null);
+      gate.pairing.end(connected: true);
       await _Gate.settle(tester);
       expect(gate.done, [true]);
     });

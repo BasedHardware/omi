@@ -64,6 +64,8 @@ class _Devices extends ChangeNotifier implements DeviceProvider {
   Future<void> setConnectedDevice(BtDevice? device) async => connectedDevice = device;
   @override
   void setIsConnected(bool value) => isConnected = value;
+  @override
+  Future<void> scanAndConnectToDevice() async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
