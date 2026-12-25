@@ -9,7 +9,11 @@ MIN_HOME_WORDS = 150
 # Home reasons of a finished automatic conversation under the word minimum (visibility.project).
 BELOW_MINIMUM_REASONS = frozenset({'below_word_minimum', 'uncertain_background_below_word_minimum'})
 
-_SCRIPT_LETTER = regex.compile(r'(?V1)[\p{L}&&[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\p{scx=Thai}]]')
+# Scripts written without spaces between words, plus Hangul. backend-go/internal/platform/scriptwords counts the same.
+_SCRIPT_LETTER = regex.compile(
+    r'(?V1)[\p{L}&&[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}'
+    r'\p{scx=Thai}\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}\p{scx=Tibetan}]]'
+)
 
 
 def has_unspaced_script(text: str) -> bool:

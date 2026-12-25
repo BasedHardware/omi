@@ -13,6 +13,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
+import regex
+
 from models.structured import Structured
 from utils.llm.meeting_notes_presentation import enforce_static_conversation_note_presentation
 from utils.llm.notes_refactor_metrics import result
@@ -30,6 +32,9 @@ _ACTION_HEADING = re.compile(
 _TOP_BULLET = re.compile(r'^[-*+] \S', re.MULTILINE)
 _NESTED_BULLET = re.compile(r'^(?: {2,}|\t+)[-*+] \S', re.MULTILINE)
 _WORD = re.compile(r"[\w'’-]+")
+# For lengths: a vowel sign or joiner stays inside its word, as in the transcript's whitespace count. ``\w`` matches
+# neither, so it counts one Hindi, Bengali or Tamil word two or three times.
+_LENGTH_WORD = regex.compile(r"[\w\p{M}\u200c\u200d'’-]+")
 # A meeting this long is expected to nest its details.
 NESTING_MIN_WORDS = 1500
 LENGTH_TOLERANCE = 1.25
@@ -58,7 +63,7 @@ class NotesCheck:
 
 
 def body_words(sections: Iterable[Mapping[str, Any]]) -> int:
-    return sum(len(_WORD.findall(str(section.get('body_markdown') or ''))) for section in sections)
+    return sum(len(_LENGTH_WORD.findall(str(section.get('body_markdown') or ''))) for section in sections)
 
 
 def nested_bullet_count(body: str) -> int:
@@ -244,14 +249,14 @@ def repair_contract(
             if not re.match(r'^\s*[-*+]\s', line):
                 line = '- ' + line.strip()
                 repairs.append('body_bulleted')
-            count = len(_WORD.findall(line))
+            count = len(_LENGTH_WORD.findall(line))
             if count > remaining:
                 repairs.append('length_bounded')
                 if remaining <= 0:
                     continue
                 # Retain a grounded prefix, never drop an entire substantive
                 # section merely because the model made one oversized bullet.
-                tokens = list(_WORD.finditer(line))
+                tokens = list(_LENGTH_WORD.finditer(line))
                 line = line[: tokens[remaining - 1].end()].rstrip() + '…'
                 count = remaining
             # Never retain an orphaned nested detail as its own claim.
