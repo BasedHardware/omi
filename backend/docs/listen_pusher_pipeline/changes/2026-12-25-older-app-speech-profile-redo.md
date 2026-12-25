@@ -7,3 +7,5 @@ with the later `speech_profile_redo` hint. Those apps therefore showed a blank q
 When the gate refuses a connection without the hint, the runtime now looks for the stored speech profile, the same
 proof the hint asks for. The redo stays untagged as onboarding. A finished account with no stored profile is still
 refused.
+
+Contract: [`../live-listen.md`](../live-listen.md#speech-profile-onboarding-handshake).

@@ -545,7 +545,7 @@ def as_served(row: dict[str, Any]) -> dict[str, Any]:
     origin = _utc(row.get('started_at'))
     if origin is None:
         return row
-    lines = [
+    lines: list[dict[str, Any]] = [
         {
             'start': origin + timedelta(seconds=s['start']),
             'end': origin + timedelta(seconds=max(s['end'], s['start'])),
