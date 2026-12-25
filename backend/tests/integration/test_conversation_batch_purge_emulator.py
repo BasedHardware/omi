@@ -2902,7 +2902,6 @@ def test_account_wipe_fences_late_intake_mark_and_redefer(
         raise processing_hold.ProcessingDeferred('fixture_byok_retry', 900)
 
     monkeypatch.setattr(outbox, 'mark', delayed_mark)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
     monkeypatch.setattr(user_data_deletion, 'delete_generic_cache', lambda *_a, **_kw: None)
     monkeypatch.setattr(user_data_deletion, 'generation_ref', lambda _ref: SimpleNamespace(delete=lambda: None))
     monkeypatch.setattr('database.batch_pipeline_purge.purge_batch_owner', lambda _uid: None)
@@ -3321,7 +3320,9 @@ def test_developer_delete_purges_primary_audio_and_respects_legal_hold_on_emulat
 
     app = FastAPI()
     app.include_router(dev_routes.router)
-    app.dependency_overrides[dev_routes.get_uid_with_conversations_write] = lambda: plane.uid
+    app.dependency_overrides[dev_routes.get_auth_for_conversation_delete] = lambda: dev_routes.ApiKeyAuth(
+        uid=plane.uid, scopes=['conversations:write']
+    )
 
     with TestClient(app) as client:
         resp = client.delete(f'/v1/dev/user/conversations/{target_id}')
@@ -3427,7 +3428,9 @@ def test_developer_delete_arms_deferred_batch_purge_job_on_emulator(monkeypatch,
 
     app = FastAPI()
     app.include_router(dev_routes.router)
-    app.dependency_overrides[dev_routes.get_uid_with_conversations_write] = lambda: plane.uid
+    app.dependency_overrides[dev_routes.get_auth_for_conversation_delete] = lambda: dev_routes.ApiKeyAuth(
+        uid=plane.uid, scopes=['conversations:write']
+    )
 
     with TestClient(app) as client:
         resp = client.delete(f'/v1/dev/user/conversations/{target_id}')

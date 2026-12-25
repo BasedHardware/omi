@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from uuid import uuid4
 
+import httpx
 from prometheus_client import Gauge
 
 from config.batch_pipeline_vendor_health import settings
@@ -141,20 +142,56 @@ def ticket_key(service, token):
     return PREFIX + service + ':ticket:' + token
 
 
+_dispatch_check = ContextVar('batch_stt_dispatch_check', default=None)
 _attempt = ContextVar('paid_vendor_attempt', default=None)
 
 
 @contextmanager
-def attempt(token):
+def attempt(token, *, dispatch_check=None):
+    check = _dispatch_check.set(dispatch_check)
     reset = _attempt.set(token)
     try:
         yield
     finally:
         _attempt.reset(reset)
+        _dispatch_check.reset(check)
 
 
 class AdmissionRefused(RuntimeError):
     """No HTTP submission was made."""
+
+
+class AudioDispatch(httpx.Auth):
+    """Authorize *inside* send, after the HTTP privacy permit and before transport.
+
+    Provider credentials are already in the headers. A deadline expiring here
+    cannot be an ambiguous paid submission.
+    """
+
+    def __init__(self, *, billable=True):
+        self.check, self.billable = _dispatch_check.get(), billable
+        self.started = False
+
+    def options(self):
+        return {'auth': self} if self.check is not None else {}
+
+    def _authorize(self):
+        if self.check is not None:
+            self.check(self.billable)
+        self.started = True
+
+    def sync_auth_flow(self, request):
+        self._authorize()
+        yield request
+
+    async def async_auth_flow(self, request):
+        from utils.executors import db_executor, run_blocking
+
+        await run_blocking(db_executor, self._authorize)
+        yield request
+
+    def refused(self):
+        return self.check is not None and not self.started
 
 
 def before_post(service, seconds, post_number=1):
