@@ -1127,7 +1127,7 @@ def _forget_deleted_tasks(uid: str, conversation_id: str, items: List[Dict]) -> 
         logger.error(f"Error deleting task vectors for {conversation_id}: {e}")
 
 
-def _says_deleted_words(uid: str, source_ids: Sequence[str]) -> Callable[[Dict], Optional[bool]]:
+def _says_deleted_words(uid: str, merged_id: str, source_ids: Sequence[str]) -> Callable[[Dict], Optional[bool]]:
     """Whether a merged task repeats words of a source that is deleted by now. None if nobody can tell."""
 
     @functools.cache
@@ -1145,7 +1145,9 @@ def _says_deleted_words(uid: str, source_ids: Sequence[str]) -> Callable[[Dict],
         heard = task.get('provenance')
         if not heard or len(kept()) == len(source_ids):
             return False  # Its owner wrote it, or no source is deleted.
-        words = {word for ref in heard for word in ref.get('transcript_segment_ids') or []}
+        # Its owner can add the same task from an unrelated conversation to this one. It then names both.
+        here = [ref for ref in heard if ref.get('id') in (merged_id, *source_ids)]
+        words = {word for ref in here for word in ref.get('transcript_segment_ids') or []}
         return None if not words or living() is None else not words <= living()
 
     return said
@@ -1383,7 +1385,7 @@ def cleanup_failed_merge_target(uid: str, merged_conversation_id: str, source_id
         going = action_item_refresh.undo_merge(
             uid,
             merged_conversation_id,
-            from_deleted=_says_deleted_words(uid, source_ids),
+            from_deleted=_says_deleted_words(uid, merged_conversation_id, source_ids),
             firestore_client=firestore_db,
         )
         # Before the rows go, so that an attempt that stops in between is repeated with the same tasks.

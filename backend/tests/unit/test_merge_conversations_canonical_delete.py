@@ -462,6 +462,9 @@ def test_a_task_repeats_deleted_words_only_if_it_names_some_that_no_source_has(n
         patch.object(merge_mod.conversation_tombstones, 'is_deleted', lambda uid, cid: sources[cid] is None),
         patch.object(merge_mod.conversations_db, 'get_conversation', row),
     ):
-        said = merge_mod._says_deleted_words('u', list(sources))
-        assert said({'provenance': [{'id': 'merged', 'transcript_segment_ids': named}]}) is says
+        said = merge_mod._says_deleted_words('u', 'merged', list(sources))
+        here = {'id': 'merged', 'transcript_segment_ids': named}
+        assert said({'provenance': [here]}) is says
+        # The owner had this task from another conversation, and added it to the merged one too.
+        assert said({'provenance': [{'id': 'unrelated', 'transcript_segment_ids': ['u1']}, here]}) is says
         assert said({'source': 'manual'}) is False
