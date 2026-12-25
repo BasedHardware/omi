@@ -431,7 +431,7 @@ def test_people_who_repeat_after_someone_who_talks_on_are_not_a_second_upload(st
     assert [landed.count(entry['text']) for entry in echo] == [1] * len(echo)
 
 
-@pytest.mark.parametrize('starts', [(3, 11, 19.5, 28), (3, 45)], ids=['each after another delay', 'far apart'])
+@pytest.mark.parametrize('starts', [(3, 11, 19.5, 28), (2, 44)], ids=['each after another delay', 'far apart'])
 def test_phrases_somebody_repeats_while_the_other_one_talks_on_are_not_a_second_upload(starts):
     # Nobody can tell whether he is in the same piece of the upload. The server wrote only the one who talks on.
     words = [f'{word}{index // len(WORDS)}' for index, word in enumerate(WORDS * 4)]
@@ -446,8 +446,8 @@ def test_phrases_somebody_repeats_while_the_other_one_talks_on_are_not_a_second_
 @pytest.mark.parametrize('scope', [PHONE, AGAIN])
 def test_a_phrase_somebody_says_before_the_other_one_does_stays(scope):
     # The server wrote it only the second time.
-    talk = [line(PHONE, 0, 6, ' '.join(WORDS[:14])), line(PHONE, 10, 13, ' '.join(WORDS[20:27]))]
-    phrase = line(scope, 3, 6, talk[1]['text'], speaker_id=1)
+    talk = [line(PHONE, 0, 6, ' '.join(WORDS[:14])), line(PHONE, 10, 14, ' '.join(WORDS[20:28]))]
+    phrase = line(scope, 4, 8, talk[1]['text'], speaker_id=1)
     server = [{**entry, 'id': f'server-{entry["id"]}', 'speaker_id_scope': SERVER} for entry in talk]
     assert text(land(recording(*talk, phrase), server)).count(phrase['text']) == 2
 
@@ -474,6 +474,72 @@ def test_short_words_go_with_the_sentence_that_was_uploaded_twice_with_them():
     ]
     server = talk(SERVER)
     assert text(land(recording(*talk(PHONE), *talk(AGAIN, 0.2)), server)) == text({'transcript_segments': server})
+
+
+def test_short_words_of_a_second_speaker_beside_a_sentence_that_was_uploaded_twice_stay():
+    # Both answer at once, and the server wrote one of them. The sentence came again 1.5 s later, his answer did not.
+    talk = lambda scope, late, answer: [
+        line(scope, late, late + 4, 'did you call the landlord about the boiler'),
+        line(scope, answer, answer + 1, 'yes I did', speaker_id=int(scope == AGAIN)),
+    ]
+    landed = text(land(recording(*talk(PHONE, 0, 9), *talk(AGAIN, 1.5, 9.3)), talk(SERVER, 0, 9)))
+    assert landed.count('yes I did') == 2
+
+
+def test_short_words_between_the_lines_of_two_uploads_do_not_mix_them():
+    # The clocks of both uploads move by 1.5 s in the middle.
+    talk = lambda scope, late=0.0, moved=0.0: [
+        line(scope, 5 + late, 9 + late, ' '.join(WORDS[:10])),
+        line(scope, 10 + late, 11.6 + late, 'I do not know'),
+        line(scope, 14.6 + late + moved, 17.8 + late + moved, ' '.join(WORDS[20:28]), speaker_id=1),
+        line(scope, 16.3 + late + moved, 17.5 + late + moved, 'I do not know'),
+    ]
+    server = talk(SERVER)
+    phone = [*talk(PHONE, moved=1.5), *talk(AGAIN, 0.2, 1.5)]
+    assert text(land(recording(*phone), server)) == text({'transcript_segments': server})
+
+
+def test_somebody_who_repeats_a_line_that_begins_inside_another_one_is_not_a_second_upload():
+    # The clock of the phone is 5 s off, so only the words show which line is which.
+    talk = lambda scope, late: [
+        line(scope, late, late + 3, ' '.join(WORDS[:10])),
+        line(scope, late + 1.5, late + 7.5, ' '.join(WORDS[10:30])),
+    ]
+    echo = line(AGAIN, 8.5, 14.5, ' '.join(WORDS[10:30]), speaker_id=1)
+    assert text(land(recording(*talk(PHONE, 5), echo), talk(SERVER, 0))).count(echo['text']) == 2
+
+
+def unscoped(*lines):
+    # Past its limit the speaker pass leaves one scope on all lines, so nothing tells one piece from another.
+    return [{**entry, 'speaker_id_scope': 'conversation:rec', 'audio_source': {'type': 'sync'}} for entry in lines]
+
+
+@pytest.mark.parametrize('lates', [(1,), (-1,), (3, 1.5)])
+def test_a_talk_uploaded_again_does_not_stand_beside_the_server_text_without_scopes(lates):
+    talk = lambda scope, late: [
+        line(scope, 4 + late, 10 + late, ' '.join(WORDS[:20])),
+        line(scope, 11 + late, 14.2 + late, ' '.join(WORDS[20:28])),
+    ]
+    again = [{**entry, 'id': f'{late}-{entry["id"]}'} for late in lates for entry in talk(AGAIN, late)]
+    server = talk(SERVER, 0)
+    landed = land(recording(*unscoped(*talk(PHONE, 0), *again)), server)
+    assert text(landed) == text({'transcript_segments': server})
+
+
+def test_somebody_who_repeats_a_line_at_once_without_scopes_is_not_a_second_upload():
+    server = [line(SERVER, 0.6, 6.2, ' '.join(WORDS[:14])), line(SERVER, 4.7, 10.3, ' '.join(WORDS[14:28]))]
+    phone = [{**entry, 'id': f'phone-{entry["id"]}'} for entry in server]
+    echo = line(AGAIN, 6.8, 13.3, server[1]['text'], speaker_id=1)
+    assert text(land(recording(*unscoped(*phone, echo)), server)).count(echo['text']) >= 2
+
+
+def test_somebody_who_repeats_without_scopes_is_not_a_second_upload():
+    # The one line is over the first speaker, the other one is hardly.
+    server = [line(SERVER, 0, 4.2, ' '.join(WORDS[:14])), line(SERVER, 4.2, 8.2, ' '.join(WORDS[14:24]))]
+    phone = [{**entry, 'id': f'phone-{entry["id"]}'} for entry in server]
+    echo = [line(AGAIN, 2.1, 7.2, server[0]['text'], speaker_id=1), line(AGAIN, 7.2, 11.2, server[1]['text'])]
+    landed = text(land(recording(*unscoped(*phone, *echo)), server))
+    assert [landed.count(entry['text']) for entry in echo] == [2, 2]
 
 
 @pytest.mark.parametrize('start', [0.2, 1])
