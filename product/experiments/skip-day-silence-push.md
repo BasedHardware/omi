@@ -1,5 +1,7 @@
 # Pre-registration: a push on each of the first 3 silent days after an owner stops wearing Omi (`skip-day-silence-push`)
 
+**Closed 2026-12-25 by Nik: successful, goes to everyone.** Numbers are in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 **Status: mode on, nobody enrolled.** `SKIP_DAY_SILENCE_PUSH_MODE` is `on` in prod since
 2026-12-21 (`dry_run` from 2026-12-13). Nobody is enrolled until the Omi flag store rule
 `skip-day-silence-push` is set; until then nothing is sent. Dry run read 2026-12-21: 598, 740 and
