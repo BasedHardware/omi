@@ -1,0 +1,236 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/http/api/account_deletion.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/bt_device/bt_device.dart';
+import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/live_wal_receipt.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/mobile_batch_buffer.dart';
+import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/auth/finish_account_deletion.dart';
+import 'package:omi/utils/wal_file_manager.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+class _Listener implements IWalSyncListener {
+  @override
+  void onWalUpdated() {}
+  @override
+  void onWalSynced(Wal wal, {ServerConversation? conversation}) {}
+}
+
+const _owner = 'owner-a';
+const _start = 1794873600;
+
+/// An account deleted on this phone and restored since keeps what it records afterwards.
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory dir;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({'uid': _owner});
+    await SharedPreferencesUtil.init();
+    LiveWalReceipt.syncDirectoryForTesting = (_) async {};
+    WalFileManager.liveWalReceiptMaintenanceDelay = const Duration(days: 1);
+    dir = await Directory.systemTemp.createTemp('restored-account-');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (_) async => dir.path,
+    );
+    await WalFileManager.init();
+  });
+  tearDown(() async {
+    LiveWalReceipt.syncDirectoryForTesting = null;
+    WalFileManager.cancelLiveWalReceiptMaintenanceForTesting();
+    WalFileManager.liveWalReceiptMaintenanceDelay = const Duration(seconds: 30);
+    await dir.delete(recursive: true);
+  });
+
+  List<int> frames() => List.generate(50, (_) => [1, 0, 0, 0, 7]).expand((bytes) => bytes).toList();
+  Future<File> audio(String name) => File('${dir.path}/$name').writeAsBytes(frames());
+  Map<String, Object?> row(String file, String owner) => {
+        'file_path': file,
+        'timer_start': _start,
+        'codec': 'opus_fs320',
+        'storage': 'disk',
+        'status': 'miss',
+        'owner_uid': owner,
+        'seconds': 1,
+        'total_frames': 50,
+      };
+
+  /// Waiting in the list, written by the live capture but not listed yet, and saved by a recording made for later.
+  Future<Map<String, File>> record(String owner) async {
+    const listed = 'audio_pendant_opus_fs320_16000_1_fs320_$_start.bin';
+    final files = {'waiting in the list': await audio(listed)};
+    await File('${dir.path}/wals.json').writeAsString(jsonEncode({
+      'wals': [row(listed, owner)]
+    }));
+
+    final id = LiveWalReceipt.newId();
+    final live = File(
+        '${dir.path}/${LiveWalReceipt.uniqueName('audio_pendant_opus_fs320_16000_1_fs320_${_start + 60}.bin', id)}');
+    final wal = Wal(
+      codec: BleAudioCodec.opusFS320,
+      timerStart: _start + 60,
+      seconds: 1,
+      totalFrames: 50,
+      storage: WalStorage.mem,
+      status: WalStatus.miss,
+      ownerUid: owner,
+      device: 'pendant',
+    );
+    await LiveWalReceipt.prepare(live, wal, id, frames());
+    files['written, not listed yet'] = await live.writeAsBytes(frames(), flush: true);
+
+    const device = 'omimobilebatchphonemic1234567890abcdef1234567890abcdef';
+    const later = 'audio_${device}_opus_fs320_16000_1_fs320_${_start + 120}.bin';
+    files['recorded for later'] = await audio(later);
+    await File('${dir.path}/$later.batch-journal').writeAsString(jsonEncode({
+      ...row(later, owner),
+      'timer_start': _start + 120,
+      'device': device,
+    }));
+    return files;
+  }
+
+  Future<LocalWalSyncImpl> restart() async {
+    final sync = LocalWalSyncImpl(_Listener(), now: () => DateTime.fromMillisecondsSinceEpoch((_start + 600) * 1000));
+    addTearDown(() async {
+      await sync.stop();
+      (await sync.indexWorkerForTesting)?.close();
+    });
+    sync.start();
+    await sync.walReady;
+    await sync.deletedAccountReceiptPurgeForTesting;
+    return sync;
+  }
+
+  Future<Map<String, bool>> kept(Map<String, File> files) async =>
+      {for (final entry in files.entries) entry.key: await entry.value.exists()};
+
+  /// What a finished deletion leaves, then the same person signed in again.
+  Future<void> deletedThenSignedInAgain() async {
+    await SharedPreferencesUtil().clear();
+    await saveDeletedAccountUids([_owner]);
+    SharedPreferencesUtil().uid = _owner;
+  }
+
+  Matcher allKept(Map<String, File> files) => equals({for (final kind in files.keys) kind: true});
+
+  /// At launch. With the receipt purge switched off, a file that only its receipt names stays on disk, unlisted.
+  Matcher noneKept(Map<String, File> files) => equals({
+        for (final kind in files.keys) kind: kind == 'written, not listed yet' && !LiveWalReceipt.purgeEnabled,
+      });
+
+  test('deleted, restored, recorded, restarted: every kind of recording is still there', () async {
+    await deletedThenSignedInAgain();
+    final files = await record(_owner);
+
+    final sync = await restart();
+
+    expect(await kept(files), allKept(files));
+    expect(sync.testForeignWals, isEmpty);
+    expect(sync.testWals.map((wal) => wal.ownerUid), everyElement(_owner));
+    expect(sync.testWals, hasLength(3));
+  });
+
+  test('an active account is off the list, so a later launch of another account keeps its recordings too', () async {
+    await deletedThenSignedInAgain();
+    final files = await record(_owner);
+    final sync = await restart();
+
+    await settleDeletedAccount(_owner, AccountStanding.active, phone: sync);
+    expect(await readDeletedAccountUids(), isEmpty);
+    await sync.stop();
+    SharedPreferencesUtil().uid = 'owner-b';
+    await restart();
+
+    expect(await kept(files), allKept(files));
+  });
+
+  test('no answer from the server changes nothing: the recordings stay and the question stays open', () async {
+    await deletedThenSignedInAgain();
+    final files = await record(_owner);
+    final sync = await restart();
+
+    await settleDeletedAccount(_owner, AccountStanding.unknown, phone: sync);
+
+    expect(await readDeletedAccountUids(), [_owner]);
+    expect(await kept(files), allKept(files));
+  });
+
+  test('a deletion that still stands is finished', () async {
+    await deletedThenSignedInAgain();
+    final files = await record(_owner);
+    final sync = await restart();
+
+    await settleDeletedAccount(_owner, AccountStanding.deleting, phone: sync);
+
+    expect(await readDeletedAccountUids(), [_owner]);
+    expect((await kept(files)).values, everyElement(isFalse));
+    expect(sync.testWals, isEmpty);
+  });
+
+  test('an answer from before the deletion does not stop a deletion under way', () async {
+    final sync = await restart();
+    await sync.purgeAccountWals(_owner);
+    await saveDeletedAccountUids([_owner]);
+    finishingDeletionUid = _owner;
+    addTearDown(() => finishingDeletionUid = null);
+
+    await settleDeletedAccount(_owner, AccountStanding.active, phone: sync);
+
+    expect(await readErasableAccountUids(), {_owner});
+  });
+
+  test('a launch erases what a deleted account left when it is not signed in', () async {
+    await SharedPreferencesUtil().clear();
+    await saveDeletedAccountUids([_owner]);
+    final files = await record(_owner);
+
+    await restart();
+
+    expect(await kept(files), noneKept(files));
+  });
+
+  test('a launch finishes a deletion that was cut off while the account was still signed in', () async {
+    final files = await record(_owner);
+    await saveDeletedAccountUids([_owner]);
+
+    await restart();
+
+    expect(await kept(files), noneKept(files));
+  });
+
+  test('restored without a restart: new recordings are listed again', () async {
+    final sync = await restart();
+    await sync.purgeAccountWals(_owner);
+    await deletedThenSignedInAgain();
+    final file = await audio('audio_pendant_opus_fs320_16000_1_fs320_${_start + 300}.bin');
+    final wal = Wal.fromJson({...row(file.uri.pathSegments.last, _owner), 'timer_start': _start + 300});
+    sync.testForeignWals.add(wal);
+
+    await settleDeletedAccount(_owner, AccountStanding.active, phone: sync);
+    await sync.rehydrateForCurrentUser();
+
+    expect(sync.testWals, [wal]);
+    expect(sync.testForeignWals, isEmpty);
+  });
+
+  test('recordings for later are accepted again after the restore, and only then', () {
+    final buffer = MobileBatchBuffer(directory: dir, publish: (_) async {});
+    bool record() => buffer.append(const [0x55, 1],
+        uid: _owner, codec: BleAudioCodec.opusFS320, now: DateTime.fromMillisecondsSinceEpoch(_start * 1000));
+
+    buffer.blockDeletedOwner(_owner);
+    expect(record(), isFalse);
+    buffer.allowRestoredOwner(_owner);
+    expect(record(), isTrue);
+  });
+}

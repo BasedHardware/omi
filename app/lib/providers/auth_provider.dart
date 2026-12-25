@@ -23,6 +23,7 @@ import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
+import 'package:omi/utils/auth/finish_account_deletion.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -153,6 +154,7 @@ class AuthenticationProvider extends BaseProvider {
       final pending = prefs.getStringList(_pendingDeletionUidsKey).toSet();
       final changed = data.pendingDeletion ? pending.add(uid) : pending.remove(uid);
       if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
+      await settleDeletedAccount(uid, data.standing);
     }
     return result;
   }

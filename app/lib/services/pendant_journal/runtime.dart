@@ -120,7 +120,7 @@ class PendantJournal {
     if (cached != null) return cached;
     final result = () async {
       final path = await _path();
-      final deleted = await readDeletedAccountUids();
+      final deleted = await readErasableAccountUids();
       final store = PendantJournalStore.open(path);
       for (final owner in deleted) {
         store.erase(owner, pendingOnly: false);

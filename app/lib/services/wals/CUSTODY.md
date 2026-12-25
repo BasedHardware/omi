@@ -748,6 +748,20 @@ batch and releases the index-writer lock between batches. Pages refresh the
 snapshot under the lock only after an index revision change, retaining earlier
 references across refreshes; incomplete reference checks retain the audio and
 are reported. Empty receipt directories do not trigger an index-reference scan.
+
+A listed deleted account can be restored: on this phone, on another one or by support. So a listed
+account that is signed in again keeps its recordings at launch (`readErasableAccountUids`), and the
+server's deletion status settles it (`settleDeletedAccount`, on every status read):
+
+| Server's answer | What the phone does |
+|---|---|
+| Active: no deletion, cancelled, or refused by billing | Takes the account off the list and lifts the in-memory fences |
+| The deletion stands | Erases the account's audio, as at launch for an account that is not signed in |
+| No answer, an older server, or a value the app does not know | Nothing. The recordings and the list stay |
+
+A deletion this phone began and did not finish is still finished at the next launch
+(`unfinishedAccountDeletionUid`). Guard: `test/services/wals/restored_account_recordings_test.dart`.
+
 Unreadable, invalid, changed or unresolved index, journal, preference or consent
 sources prevent adoption. Wrong-typed or quarantined
 legacy preference inputs also make the census incomplete; recovery and support

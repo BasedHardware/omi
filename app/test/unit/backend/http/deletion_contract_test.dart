@@ -27,6 +27,21 @@ void main() {
         5);
   });
 
+  test('only the server says that an account is active or being deleted', () {
+    AccountStanding standing(Map<String, dynamic> json) => AccountDeletionStatus.fromJson(json).standing;
+    expect(const AccountDeletionStatus().standing, AccountStanding.unknown, reason: 'assumed offline');
+    expect(standing({}), AccountStanding.unknown);
+    expect(standing({'pending_deletion': false}), AccountStanding.unknown, reason: 'no status in the answer');
+    expect(standing({'pending_deletion': 'false', 'status': null}), AccountStanding.unknown);
+    for (final status in [null, 'cancelled', 'billing_failed']) {
+      expect(standing({'pending_deletion': false, 'status': status}), AccountStanding.active, reason: '$status');
+    }
+    expect(standing({'pending_deletion': true, 'status': 'pending_deletion'}), AccountStanding.deleting);
+    for (final status in ['pending', 'running', 'retrying', 'failed', 'completed']) {
+      expect(standing({'pending_deletion': false, 'status': status}), AccountStanding.deleting, reason: status);
+    }
+  });
+
   test('generated deletion adapter preserves legacy counts and grace aliases', () {
     final value = AccountDeletionStatus.fromJson({
       'grace_days': 7,

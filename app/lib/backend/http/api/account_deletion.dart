@@ -12,6 +12,19 @@ Map<String, dynamic> _object(String body) {
 
 int _count(Object? value) => value is num && value.isFinite && value >= 0 ? value.toInt() : 0;
 
+/// What the server said about the account itself. [unknown] for a status the app assumed (offline, an
+/// older server) or could not read.
+enum AccountStanding { unknown, active, deleting }
+
+AccountStanding _standing(Map<String, dynamic> json) {
+  final pending = json['pending_deletion'], status = json['status'];
+  if (pending is! bool || !json.containsKey('status')) return AccountStanding.unknown;
+  if (pending) return AccountStanding.deleting;
+  // A deletion the server never accepted, or one that was cancelled, lets the account work.
+  if (status == null || status == 'cancelled' || status == 'billing_failed') return AccountStanding.active;
+  return status is String ? AccountStanding.deleting : AccountStanding.unknown;
+}
+
 /// Additive owner-facing contract. Missing policy fields never imply a grace window.
 class AccountDeletionStatus {
   const AccountDeletionStatus({
@@ -20,9 +33,11 @@ class AccountDeletionStatus {
     this.gracePeriodDays = 0,
     this.heldCount = 0,
     this.processingCount = 0,
+    this.standing = AccountStanding.unknown,
   });
 
   final bool pendingDeletion;
+  final AccountStanding standing;
   final DateTime? wipeAt;
   final int gracePeriodDays;
   final int heldCount;
@@ -41,11 +56,13 @@ class AccountDeletionStatus {
         'backlog_conversations': loss is Map ? _count(loss['backlog_conversations']) : 0,
       },
     });
-    return AccountDeletionStatus.fromGenerated(value);
+    return AccountDeletionStatus.fromGenerated(value, standing: _standing(json));
   }
 
-  factory AccountDeletionStatus.fromGenerated(wire.GeneratedAccountDeletionStatusResponse value) {
+  factory AccountDeletionStatus.fromGenerated(wire.GeneratedAccountDeletionStatusResponse value,
+      {AccountStanding standing = AccountStanding.unknown}) {
     return AccountDeletionStatus(
+      standing: standing,
       pendingDeletion: value.pendingDeletion,
       wipeAt: value.wipeAt,
       gracePeriodDays: _count(value.gracePeriodDays),
