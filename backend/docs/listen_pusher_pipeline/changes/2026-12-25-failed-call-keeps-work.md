@@ -15,5 +15,6 @@ A provider or store that does not answer no longer counts as a finished step.
 - **Playback.** A stored chunk that could not be read fails the build, which the task retries. A chunk that
   is missing or cannot be decoded is still skipped.
 
-No flags, wire fields or payloads change. Tests: `tests/unit/test_failed_call_loses_no_work.py` and
-`tests/unit/test_failed_call_is_not_an_answer.py`.
+No flags, wire fields or payloads change. Tests are in `tests/unit/`: `test_merge_created_webhook.py`,
+`test_live_oversized_persist_recovery.py`, `test_listen_runtime_regressions.py`,
+`test_conversations_v3_memory_flex.py` and `test_failed_call_is_not_an_answer.py`.

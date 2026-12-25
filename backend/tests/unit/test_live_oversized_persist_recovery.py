@@ -925,3 +925,31 @@ async def test_the_shrink_floor_constant_is_a_real_bound(monkeypatch):
     assert 1 <= LEGACY_PERSIST_SHRINK_FLOOR < 100
     assert LEGACY_PERSIST_STALL_REJECTS >= 10
     assert OVERSIZED_ROLLOVER_PROBE_SECONDS > 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('fault', ['raises', 'missing'])
+async def test_live_words_survive_a_failed_read_of_their_conversation(monkeypatch, fault):
+    persisted, reads = [], []
+
+    async def update(_conversation, segments, *_args):
+        persisted.append([segment.id for segment in segments])
+        return SimpleNamespace(id='conversation-1'), [], []
+
+    rollover = AsyncMock()
+    processor, _state, clock = _processor(monkeypatch, segments=_raw_segments(3), update=update, rollover=rollover)
+
+    async def read(_conversation_id):
+        reads.append(clock[0])
+        if len(reads) > 2:
+            return {'transcript_segments': []}
+        if fault == 'raises':
+            raise TimeoutError('firestore did not answer')
+        return None
+
+    processor.cache = SimpleNamespace(get=read)
+    processor.photo_buffer = deque()
+    await _run_until(processor, clock, lambda: bool(persisted))
+
+    assert persisted == [['segment-0', 'segment-1', 'segment-2']]
+    assert rollover.await_count == (2 if fault == 'missing' else 0)

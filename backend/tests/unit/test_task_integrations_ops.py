@@ -204,3 +204,27 @@ async def test_create_task_unexpected_failure_hides_exception_text():
         "error": "Failed to create task due to an internal error",
         "error_code": "in_doubt",
     }
+
+
+@pytest.mark.asyncio
+async def test_google_tasks_connected_without_a_list_uses_the_default_one(monkeypatch):
+    response = _mock_response(200, {'id': 'g-1'})
+    client = AsyncMock(spec=httpx.AsyncClient)
+    client.post.return_value = response
+
+    async def with_token(_uid, _app, integration, post, client, **_kwargs):
+        return await post(client, integration['access_token']), integration, None
+
+    monkeypatch.setattr(ops, 'perform_request_with_token_retry', with_token)
+    result = await ops.create_task_internal(
+        uid='user-1',
+        app_key='google_tasks',
+        integration={'connected': True, 'access_token': 'token', 'expires_at': '2999-01-01T00:00:00+00:00'},
+        title='Book the table',
+        description=None,
+        due_date=None,
+        client=client,
+    )
+
+    assert result['success'] is True
+    assert '/lists/@default/tasks' in client.post.await_args.args[0]

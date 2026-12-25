@@ -127,3 +127,25 @@ def test_committed_merge_announces_the_merged_conversation_once_transfer_succeed
         ('merge_completed', merged_id),
     ]
     fail.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'durable', [{}, {'merge_job_id': 'job', 'merge_target_id': 'target'}], ids=['plain', 'durable']
+)
+def test_a_merge_whose_notes_fail_keeps_the_conversations_it_was_merging(monkeypatch, durable):
+    events, fail = _install(monkeypatch, lambda: True)
+    monkeypatch.setattr(merge.lifecycle_service.merge_jobs, 'checkpoint', lambda *_a: None)
+    monkeypatch.setattr(
+        sys.modules['utils.conversations.process_conversation'],
+        'process_conversation',
+        MagicMock(side_effect=RuntimeError('provider unavailable')),
+    )
+
+    finished = merge.perform_merge_async('u1', ['c1', 'c2'], **durable)
+
+    assert events == []
+    merge.lifecycle_service.complete.assert_not_called()
+    if durable:
+        assert finished is False  # its recovery sweep rolls the merge back
+    else:
+        assert fail.call_args.kwargs['failure_phase'] is merge.MergeFailurePhase.BEFORE_SOURCE_DELETION

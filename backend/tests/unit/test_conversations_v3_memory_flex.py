@@ -9,8 +9,12 @@ from contextlib import nullcontext  # noqa: E402
 from datetime import datetime, timedelta, timezone  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
+from unittest.mock import MagicMock  # noqa: E402
+
 import pytest  # noqa: E402
 
+from models.memory_contracts import MemoryExtractionError  # noqa: E402
+from utils.conversations import process_conversation  # noqa: E402
 from utils.conversations.v3 import memory, pass_budget  # noqa: E402
 from utils.llm import background_flex  # noqa: E402
 
@@ -184,3 +188,30 @@ def test_external_text_extraction_waits_out_the_flex_budget_only_inside_a_scope(
     with memory.flex_scope(datetime.now(timezone.utc)):
         assert memories_llm._flex_deadline() == 60.0
     assert memories_llm._flex_deadline() is None
+
+
+@pytest.mark.parametrize('days_old, owed', [(0, True), (2, False)], ids=['tried-again', 'gives-up-after-a-day'])
+def test_settled_enrichment_owes_memories_the_provider_never_gave(monkeypatch, days_old, owed):
+    save_tasks = MagicMock()
+    unavailable = SimpleNamespace(count=0, path='canonical', extractor_error=TimeoutError('no reply'))
+    monkeypatch.setattr(process_conversation, '_extract_memories_inner', lambda *_a, **_k: unavailable)
+    monkeypatch.setattr(process_conversation, 'no_side_calls', lambda _c: False)
+    monkeypatch.setattr(process_conversation, 'exclude_from_derived', lambda *_a, **_k: False)
+    monkeypatch.setattr(process_conversation, 'MemoryService', MagicMock())
+    monkeypatch.setattr(process_conversation, 'serving_for', lambda *_a: False)
+    monkeypatch.setattr(process_conversation.l1_admission, 'skip', lambda *_a: False)
+    monkeypatch.setattr(process_conversation, '_sweep_owned_writer_mode', lambda _uid: None)
+    monkeypatch.setattr(process_conversation, '_save_action_items', save_tasks)
+    monkeypatch.setattr(process_conversation, 'save_structured_vector', lambda *_a: True)
+    conversation = process_conversation.Conversation(
+        id='c1',
+        created_at=datetime.now(timezone.utc),
+        started_at=None,
+        finished_at=datetime.now(timezone.utc) - timedelta(days=days_old),
+        structured={'title': 'Talk', 'overview': 'A talk'},
+        transcript_segments=[],
+    )
+
+    with pytest.raises(MemoryExtractionError) if owed else nullcontext():
+        process_conversation.apply_settled_enrichment('user-1', conversation, people=[])
+    save_tasks.assert_called_once()
