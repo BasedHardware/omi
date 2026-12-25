@@ -426,7 +426,7 @@ async def test_wait_route_answers_with_the_detail_read_and_says_where_the_row_st
     response = Response()
     counter = metrics.SUMMARY_WAIT.labels(until, result)
     before = counter._value.get()
-    body = await conversations.wait_for_conversation_summary('c', SimpleNamespace(), response, until, 'owner')
+    body = await conversations.wait_for_conversation_summary('c', SimpleNamespace(headers={}), response, until, 'owner')
     assert asked == [('owner', 'c', until)]
     assert body == {'id': 'c', 'uid': 'owner', 'read': 'detail'}
     assert response.headers['X-Omi-Summary-Wait'] == state

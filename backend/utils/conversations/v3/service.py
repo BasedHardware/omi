@@ -96,7 +96,7 @@ from utils.conversations.v3 import manual_cuts, refinement, preview_wakes, reder
 from utils.conversations.v3 import finish_landing, handoff, pass_budget, pass_timing, triggers, wake_coalesce
 from utils.conversations.v3 import end_priority, end_record, end_requests, live_tail, locked_append, size_check
 from utils.conversations.v3 import capture_device, capture_timezone, late_absorb, outline_calls, owner_language, retitle
-from utils.conversations.v3 import outline_replay, outline_reuse, size_park
+from utils.conversations.v3 import outline_incremental, outline_replay, outline_reuse, size_park
 from utils.llm import margin_attribution
 from utils.conversations.v3.word_floor import MIN_TASK_WORDS, has_unspaced_script, text_word_count
 from utils.conversations.processing_trigger import ProcessingTrigger
@@ -354,8 +354,11 @@ async def _derive_outline(
     call_labels=None,
     save_extra=None,
     replay=None,
+    carried=None,
 ):
     keyed = {'key': key} if key != 'builder' else {}
+    # A continued outline spends its own attempts, so a reply that does not fit never uses up the full read's.
+    attempt = f'{fingerprint}:incremental' if carried else fingerprint
     source_ids = tuple(dict.fromkeys(line['conversation_id'] for line in group.get('lines', ())))
     background_attempt = False
 
@@ -372,7 +375,7 @@ async def _derive_outline(
             return 0
         await end_priority.before_model_call(end_watch)
         background_attempt = await run_blocking(
-            db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, preemptible=True
+            db_executor, store.outline_attempt, uid, token, attempt, source_ids, preemptible=True
         )
         if not background_attempt:
             return 0
@@ -384,6 +387,7 @@ async def _derive_outline(
         return budget_ms
 
     paid_digest = None
+    background = messages[2:3]
     try:
         if outline_cache_prefix_enabled():
             # Keep the existing result-cache key across prompt and transport experiments.
@@ -399,6 +403,17 @@ async def _derive_outline(
                 if repeated is not None:
                     report['outline_cache_hits'] = report.get('outline_cache_hits', 0) + 1
                     return repeated, {'replay_only': True}
+        if carried:
+            # After the digest: the stored result answers the whole stretch, however few lines this call sends.
+            messages = outline_incremental.messages(
+                group,
+                tz,
+                carried,
+                background,
+                cohesion=cohesion,
+                silence_gap=silence_gap,
+                cache_prefix=outline_cache_prefix_enabled(),
+            )
         content = None
         route = 'flex'
         if _outline_flex_budget(group, flex_owner_deadline) < OUTLINE_MIN_FLEX_BUDGET_SECONDS * 1000:
@@ -421,7 +436,7 @@ async def _derive_outline(
                 route = 'claim_refused'
         if content is None:
             await end_priority.before_model_call(end_watch)
-            if not await run_blocking(db_executor, store.outline_attempt, uid, token, fingerprint, source_ids, **keyed):
+            if not await run_blocking(db_executor, store.outline_attempt, uid, token, attempt, source_ids, **keyed):
                 return [{**entry, '_outline_failed': True} for entry in outline.fallback(group)], {}
             record_attempt(route)
             content = await leased_work(uid, key, token, llm_executor, models.outline, uid, messages)
@@ -432,7 +447,7 @@ async def _derive_outline(
 
     preview_fields = {}
     try:
-        entries = outline.parse(content, group)
+        entries = outline_incremental.merge(content, group, carried) if carried else outline.parse(content, group)
         saved: dict[str, Any] = (
             {**keyed, 'extra': save_extra(entries)} if save_extra else keyed
         )  # its lines key and growth baseline
@@ -907,24 +922,30 @@ async def _outlines_by_lines(
             messages = [*messages, ('human', context.outline_block(group, sources, titles)), *preceding]
             short = planner.word_count(group['lines']) < MIN_TASK_WORDS
             with margin_attribution.observe(input_size='short_transcript' if short else 'other_transcript'):
-                entries, preview_fields = await _derive_outline(
-                    uid,
-                    key,
-                    token,
-                    group,
-                    messages,
-                    lines_key,
-                    report,
-                    cohesion=cohesion,
-                    silence_gap=silence_gap,
-                    preview_key=preview_key,
-                    flex_owner_deadline=flex_owner_deadline,
-                    end_watch=end_watch,
-                    tz=tz,
-                    call_labels=evidence.labels(group, lines_key, lines_key, said, on_open),
-                    replay=replay,
-                    save_extra=outline_reuse.saved_fields(group, lines_key, prompt_key, reuse),
-                )
+                derive_args = (uid, key, token, group, messages, lines_key, report)
+                options = {
+                    'cohesion': cohesion,
+                    'silence_gap': silence_gap,
+                    'preview_key': preview_key,
+                    'flex_owner_deadline': flex_owner_deadline,
+                    'end_watch': end_watch,
+                    'tz': tz,
+                    'call_labels': evidence.labels(group, lines_key, lines_key, said, on_open),
+                    'replay': replay,
+                    'save_extra': outline_reuse.saved_fields(group, lines_key, prompt_key, reuse),
+                }
+                entries = None
+                if reuse and (
+                    state := outline_incremental.carried(uid, group, paid_rows.get(group['key']), prompt_key)
+                ):
+                    entries, preview_fields = await _derive_outline(*derive_args, **options, carried=state)
+                    if any(entry.get('_outline_failed') for entry in entries):
+                        entries = None
+                        pass_budget.admit_expensive_work(models.OUTLINE_DEADLINE_SECONDS)
+                    outcome = 'full_read' if entries is None else 'continued'
+                    report[f'outline_incremental_{outcome}'] = report.get(f'outline_incremental_{outcome}', 0) + 1
+                if entries is None:
+                    entries, preview_fields = await _derive_outline(*derive_args, **options)
         else:
             # First speech is visible before either the title preview or the outline is ready.
             entries = [dict(PLACEHOLDER_OUTLINE)]

@@ -12,6 +12,7 @@ Off, nothing is published and the path does not exist.
 import asyncio
 import logging
 import time
+from contextlib import asynccontextmanager
 
 from config import reliability_experiments
 from utils.sync import stage as sync_stage
@@ -84,6 +85,47 @@ def publish(uid: str, conversation_id: str) -> None:
         logger.warning('event=v3_summary_wake outcome=error exception_type=%s', type(error).__name__)
 
 
+@asynccontextmanager
+async def subscription(uid: str, conversation_id: str):
+    """Yields ``next_message(timeout)``: True when this conversation was published within ``timeout`` seconds.
+
+    Subscribe before the first read of the row, so a wake between the two is not lost. Without Redis it still
+    yields, and every call only waits.
+    """
+    from database.redis_db import get_async_redis_client
+
+    pubsub = None
+    try:
+        redis = await get_async_redis_client()
+        pubsub = redis.pubsub()
+        sub = await pubsub.__aenter__()
+        await sub.subscribe(channel(uid))
+        await sub.get_message(timeout=3)
+    except Exception as error:
+        logger.warning('event=v3_summary_wait outcome=no_wake exception_type=%s', type(error).__name__)
+        sub = None
+
+    async def next_message(timeout):
+        if sub is None:
+            await asyncio.sleep(timeout)
+            return False
+        try:
+            message = await sub.get_message(ignore_subscribe_messages=True, timeout=timeout)
+        except Exception:
+            await asyncio.sleep(timeout)
+            return False
+        return bool(message and message.get('data') == conversation_id)
+
+    try:
+        yield next_message
+    finally:
+        if pubsub is not None:
+            try:
+                await pubsub.__aexit__(None, None, None)
+            except Exception:
+                pass
+
+
 async def wait(
     uid: str,
     conversation_id: str,
@@ -102,8 +144,6 @@ async def wait(
     Subscribes before the first read so a wake between the read and the wait is not lost. Without
     Redis the waiter still works on the re-read interval.
     """
-    from database.redis_db import get_async_redis_client
-
     reached = STAGES[until]
     deadline = time.monotonic() + seconds
 
@@ -126,33 +166,5 @@ async def wait(
                     break
         return row, state(row)
 
-    subscription = None
-    try:
-        redis = await get_async_redis_client()
-        subscription = redis.pubsub()
-        sub = await subscription.__aenter__()
-        await sub.subscribe(channel(uid))
-        await sub.get_message(timeout=3)
-    except Exception as error:
-        logger.warning('event=v3_summary_wait outcome=no_wake exception_type=%s', type(error).__name__)
-        sub = None
-
-    async def next_message(timeout):
-        if sub is None:
-            await asyncio.sleep(timeout)
-            return False
-        try:
-            message = await sub.get_message(ignore_subscribe_messages=True, timeout=timeout)
-        except Exception:
-            await asyncio.sleep(timeout)
-            return False
-        return bool(message and message.get('data') == conversation_id)
-
-    try:
+    async with subscription(uid, conversation_id) as next_message:
         return await poll(next_message)
-    finally:
-        if subscription is not None:
-            try:
-                await subscription.__aexit__(None, None, None)
-            except Exception:
-                pass

@@ -470,6 +470,12 @@ def outline_policy() -> str:
     return value if value in OUTLINE_POLICIES else 'key'
 
 
+def finish_push_enabled() -> bool:
+    """``OMI_FINISH_PUSH`` (default on): ``summary/wait`` answers a client that accepts ``text/event-stream`` with one
+    stream (``utils/conversations/v3/finish_push.py``). Off: the path answers JSON to every client."""
+    return default_on('OMI_FINISH_PUSH')
+
+
 def backfill_enabled() -> bool:
     return os.getenv('CONVERSATIONS_V3_BACKFILL', 'off').strip().lower() == 'on'
 

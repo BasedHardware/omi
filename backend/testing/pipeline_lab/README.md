@@ -180,6 +180,28 @@ model's per-call latency. Day replays use upstream timing recorded in each LLM c
 cassettes remain readable and contribute to call counts, but may have no timing samples.
 Use `run --no-cache` with a warm LLM cassette for live execution without new upstream calls.
 
+### Outline reads per spoken token
+
+```bash
+ENCRYPTION_SECRET=omi_lab_only_0123456789012345678901234567 python -m testing.pipeline_lab.outline_reads [--json]
+python -m testing.pipeline_lab.outline_reads --live --days D1,D2,D3 --name NAME --budget-usd 0.30 \
+    --llm-upstream URL --token-file PRIVATE_TOKEN
+```
+
+The first runs the product's outline path on invented speech with a scripted model and prints input tokens per
+audio hour and per spoken token for three arms. It is free and offline once the tokenizer table is cached, and it
+does not judge a real model's titles or cuts. `--live` replays corpus days as two control arms and one
+`OMI_V3_OUTLINE_INCREMENTAL_PERCENT=100` arm through `experiment`, spends money, and prints that scorecard.
+
+### Finish to Home latency budget
+
+```bash
+ENCRYPTION_SECRET=omi_lab_only_0123456789012345678901234567 python -m testing.pipeline_lab.finish_latency [--lanes N]
+```
+
+It runs the real held request and stream on a virtual clock, over source timers and assumed stage times. It is a budget
+for an uncontended End, not a forecast ([results](../../docs/architecture/2026-12-22-finish-to-home-5s-physics-budget.md)).
+
 ### Hill-climb experiments
 
 ```bash

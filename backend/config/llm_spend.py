@@ -7,6 +7,7 @@ default off until their eval is accepted.
 
 import os
 
+from config.policy.batch import cohort_bucket
 from config.refactor_switches import default_on as rollout_default_on
 
 _FALSE_WORDS = frozenset({'false', '0', 'off', 'no'})
@@ -74,6 +75,22 @@ def v3_outline_compact_reuse_enabled() -> bool:
 
     OMI_V3_OUTLINE_COMPACT_REUSE=off restores the previous outline prompt, cache request and cache lookup."""
     return os.getenv('OMI_V3_OUTLINE_COMPACT_REUSE', 'on').strip().lower() not in _FALSE_WORDS
+
+
+def v3_outline_incremental_percent() -> float:
+    """OMI_V3_OUTLINE_INCREMENTAL_PERCENT (default 0): owners whose grown outlines continue from the stored one.
+
+    Anything but a number from 0 to 100 is 0, and so is compact reuse off: this continues that switch's baseline."""
+    try:
+        percent = float(os.getenv('OMI_V3_OUTLINE_INCREMENTAL_PERCENT', '0'))
+    except ValueError:
+        return 0.0
+    return percent if 0 <= percent <= 100 and v3_outline_compact_reuse_enabled() else 0.0
+
+
+def v3_outline_incremental_enabled(uid: str) -> bool:
+    percent = v3_outline_incremental_percent()
+    return percent > 0 and cohort_bucket(uid, 'v3_outline_incremental_v1') < percent
 
 
 def outline_replay_enabled() -> bool:

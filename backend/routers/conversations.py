@@ -124,7 +124,7 @@ from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.conversation_photo import ConversationPhoto
 from models.geolocation import Geolocation
 from models.app import App
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 from models.transcript_segment import TranscriptSegment
 from models.other import Person
 from models.shared import StatusResponse
@@ -231,7 +231,12 @@ CONVERSATION_SEARCH_503_RAISE_SITE = 'conversation_search_typesense_unavailable'
 CONVERSATION_SEARCH_BUDGET_RAISE_SITE = 'conversation_search_request_budget_exhausted'
 
 from config.llm_spend import background_outline_flex_enabled, pinecone_enabled, v3_summary_first_open_gating_enabled
-from config.conversations_v3 import conversations_v3_enabled, live_recap_enabled, v3_intake_held_out
+from config.conversations_v3 import (
+    conversations_v3_enabled,
+    finish_push_enabled,
+    live_recap_enabled,
+    v3_intake_held_out,
+)
 from config.app_channel import APP_CHANNEL_HEADER, app_channel
 from utils.conversations import beta_client_marker
 from models.conversation import ConversationsLiveResponse
@@ -239,6 +244,7 @@ from utils.conversations.v3 import audio as v3_audio, client_capability as v3_cl
 from utils.conversations.v3 import live as v3_live, manual_cuts as v3_manual_cuts, policy as v3_policy
 from utils.conversations.v3 import end_requests as v3_end_requests
 from utils.conversations.v3 import end_title as v3_end_title
+from utils.conversations.v3 import finish_push as v3_finish_push
 from utils.conversations.v3 import metrics as v3_metrics, summary_wake as v3_summary_wake
 from utils.conversations.v3 import end_answer as v3_end_answer
 from utils.conversations.v3 import end_record as v3_end_record
@@ -252,6 +258,7 @@ from database import conversations_v3_live, conversations_v3_processing
 from utils.conversations import list_page_headers
 
 router = APIRouter()
+_CONVERSATION = TypeAdapter(Conversation)
 
 
 @router.get('/v1/conversations/live', response_model=ConversationsLiveResponse, response_model_exclude_unset=True)
@@ -4179,6 +4186,8 @@ async def wait_for_conversation_summary(
     says where the row stands: `ready` (done or failed), `outline` (committed, summary to come) or
     `timeout` (the wait ran out first). The body is always the conversation as it stands, so the caller
     needs no second read.
+
+    A caller that accepts `text/event-stream` gets both steps on one stream instead (`finish_push.py`).
     """
     # Experiment fast_end_feedback. For an account it is off for, the path answers as an unknown route does.
     await reliability_experiments.warm(uid)
@@ -4197,11 +4206,28 @@ async def wait_for_conversation_summary(
     async def disconnected():
         return await request.is_disconnected()
 
+    def read_detail():
+        return get_conversation_by_id(conversation_id, None, None, uid, False, None, None, None)
+
+    if finish_push_enabled() and v3_finish_push.requested(request):
+
+        def body():
+            return _CONVERSATION.dump_json(_CONVERSATION.validate_python(read_detail(), from_attributes=True)).decode()
+
+        async def push_body():
+            return await run_blocking(db_executor, body)
+
+        # Read before answering: a missing or locked conversation keeps its own status code.
+        await read()
+        return StreamingResponse(
+            v3_finish_push.events(uid, conversation_id, read, push_body, disconnected),
+            media_type=v3_finish_push.MEDIA_TYPE,
+            headers={'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'},
+        )
+
     _, state = await v3_summary_wake.wait(uid, conversation_id, read, disconnected, until=until)
     response.headers['X-Omi-Summary-Wait'] = state
-    detail = await run_blocking(
-        db_executor, lambda: get_conversation_by_id(conversation_id, None, None, uid, False, None, None, None)
-    )
+    detail = await run_blocking(db_executor, read_detail)
     # A summary wait can expire with an outline on the row. The header still describes the row.
     v3_metrics.observe_summary_wait(until, 'timeout' if until == 'summary' and state == 'outline' else state)
     return detail
