@@ -23,6 +23,8 @@ from feature_flag_registry import (
     RAMP_REQUIRED_FROM,
     ROOT,
     Read,
+    SETTLED_DECISIONS,
+    SETTLEMENT_PATH,
     SHADOW_EXPIRY_PATH,
     _ramp_applies_to,
     admission_baseline_errors,
@@ -40,7 +42,9 @@ from feature_flag_registry import (
     ramp_due,
     relevant_code,
     render_admission_baseline,
+    render_settlements,
     render_shadow_expiry,
+    settlement_dates,
     shadow_expiry,
     source_text,
     validate_registry,
@@ -258,7 +262,40 @@ def check_baseline(
             errors.append(f"{BASELINE_PATH}: cannot remove still-broken key {key}")
 
 
+def check_settlements(registry, today, errors, *, base=None):
+    """Audit all rows by default. In PRs ratchet against the merge base, like review expiry."""
+    old = {row["key"]: row for row in base["flags"]} if base else {}
+    former_dates = settlement_dates(base) if base else {}
+    dates = settlement_dates(registry)
+    for row in registry["flags"]:
+        key = row["key"]
+        previous = old.get(key)
+        if previous and key in dates and row["created"] != previous["created"]:
+            errors.append(f"{key}: cannot reset the shadow or partial rollout start")
+        if key not in dates:
+            if (
+                key in former_dates
+                and row.get("lifecycle") in {"rollout", "experiment"}
+                and row.get("decision") not in SETTLED_DECISIONS
+            ):
+                errors.append(f"{key}: cannot drop partial before promotion or retirement")
+            continue
+        if date.fromisoformat(row["created"]) > today:
+            errors.append(f"{key}: shadow or partial start cannot be in the future")
+        due = dates[key]
+        if today.isoformat() < due or previous == row:
+            continue
+        # Allow just the migration from a longer readout to the seven-day ceiling.
+        if previous and row.get("shadow") and previous.get("shadow", {}).get("readout_by", "") > due:
+            shortened = {**previous["shadow"], "readout_by": due}
+            if row == {**previous, "shadow": shortened}:
+                continue
+        errors.append(f"{key}: promote or delete by {due} UTC (owner {row['owner']})")
+
+
 def check_expiry(base, registry, today, errors, *, rulings=None, base_rulings=None):
+    check_settlements(registry, today, errors, base=base)
+
     def effective_date(row, active_rulings, raw_due):
         ruling = (active_rulings or {}).get(row["key"])
         if ruling and raw_due < ruling[1] and today < ruling[1] + GRACE:
@@ -540,7 +577,9 @@ def check_fast(root: Path, changed_files: list[str], base: str, *, as_of: date |
         return [*errors, f"cannot resolve base {base}: {error}"]
     base_content = base_file(root, base_sha, REGISTRY_PATH)
     base_registry = load_base_registry(base_content) if base_content is not None else None
-    if base_registry is not None:
+    if base_registry is None:
+        check_settlements(registry, current_date, errors)
+    else:
         rulings_path = root / RULINGS_PATH
         rulings = parse_rulings(rulings_path.read_text(encoding="utf-8")) if rulings_path.is_file() else {}
         old_rulings = parse_rulings(base_file(root, base_sha, RULINGS_PATH) or "[]")
@@ -591,6 +630,10 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     if root == ROOT.resolve() and not baseline_path.is_file():
         errors.append(f"{BASELINE_PATH}: missing committed baseline")
     admission = load_admission(root, errors)
+    mirror = root / SETTLEMENT_PATH
+    if root == ROOT.resolve() or mirror.is_file():
+        if not mirror.is_file() or mirror.read_text(encoding="utf-8") != render_settlements(registry):
+            errors.append(f"{SETTLEMENT_PATH}: settlement drift; run python3 scripts/render_shadow_expiry.py")
     expiry_path = root / SHADOW_EXPIRY_PATH
     if expiry_path.is_file() or shadow_expiry(registry):
         current = expiry_path.read_text(encoding="utf-8") if expiry_path.is_file() else ""
@@ -668,6 +711,8 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
                 errors.append(f"{BASELINE_PATH}: cannot remove the registry row for still-read baseline key {key}")
                 removed_baseline_rows[key] = entry
                 touched.add(key)
+    if base is None:
+        check_settlements(registry, current_date, errors)
     for key in rulings.keys() - flags.keys():
         errors.append(f"{RULINGS_PATH}: unknown flag key {key}")
     grandfathered_reads: set[str] = set()
@@ -727,6 +772,12 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
     beyond_grace_rows: set[str] = set()
     dark_over_14d = 0
     baseline_overdue = set()
+    for key, due in sorted(settlement_dates(registry).items()):
+        if due <= current_date.isoformat():
+            print("FLAG_PAST_DUE " + json.dumps({
+                "key": key, "owner": flags[key]["owner"], "kind": "settlement", "due": due, "breaks": due,
+                "class": "deadline", "required_action": "promote or delete", "baseline": False,
+            }))
     for key, entry in sorted((flags | removed_baseline_rows).items()):
         owner = entry["owner"]
         if entry["lifecycle"] == "rollout" and entry["decision"] in {"keep", "with_legacy"}:
@@ -799,6 +850,7 @@ def check(root: Path, *, check_render: bool = True, as_of: date | None = None) -
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=ROOT)
+    parser.add_argument("--audit-expiry", action="store_true", help="check all shadow and partial deadlines, including unchanged rows")
     parser.add_argument("--skip-render", action="store_true")
     parser.add_argument("--as-of", type=date.fromisoformat, help="YYYY-MM-DD; defaults to today")
     parser.add_argument("--changed-files", type=Path, help="pre-push tier: newline-separated changed paths")
@@ -809,6 +861,16 @@ def main() -> int:
         help=f"regenerate {ADMISSION_BASELINE_PATH}; the merge-base copy still refuses any growth",
     )
     args = parser.parse_args()
+    if args.audit_expiry:
+        registry = load_registry(args.root / REGISTRY_PATH)
+        today = args.as_of or datetime.now(timezone.utc).date()
+        errors = validate_registry(registry, root=args.root, as_of=today)
+        if not errors:
+            check_settlements(registry, today, errors)
+        for error in errors:
+            print(error, file=sys.stderr)
+        print(f"feature-flag expiry: {len(errors)} errors")
+        return int(bool(errors))
     if args.write_admission_baseline:
         write_admission_baseline(args.root.resolve())
         return 0

@@ -78,7 +78,7 @@ void main() {
         'schema_version': 1,
         'census_complete': complete,
         'sources_stable': stable,
-        'offline_sync_coverage': {'proven_unsent': 0, 'ambiguous': 5, 'unknown_owner': 2},
+        'offline_sync_coverage': {'proven_unsent': 0, 'ambiguous': 5, 'unknown_owner': 2, 'sqlite_rows': 0},
       };
       await reporter.finish(docs, prefs, at, report,
           interrupted: interrupted,
@@ -97,7 +97,7 @@ void main() {
     await observe('1.0.1');
     await prefs.clear();
     await observe('1.0.1');
-    expect(reports.single, {'proven_unsent': 0, 'ambiguous': 5, 'unknown_owner': 2});
+    expect(reports.single, {'proven_unsent': 0, 'ambiguous': 5, 'unknown_owner': 2, 'sqlite_rows': 0});
     await observe('1.0.2');
     expect(reports, hasLength(2));
   });

@@ -5610,6 +5610,57 @@
       "correlation": null
     },
     {
+      "id": "walLocalFailuresDaily",
+      "wire_name": "WAL Local Failures Daily",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "unsupportedAudioCount": {
+          "type": "int",
+          "wire_name": "unsupported_audio_count"
+        },
+        "retryExhaustedCount": {
+          "type": "int",
+          "wire_name": "retry_exhausted_count"
+        },
+        "audioMinutes": {
+          "type": "int",
+          "wire_name": "audio_minutes"
+        },
+        "oldestAgeDays": {
+          "type": "int",
+          "wire_name": "oldest_age_days",
+          "optional": true
+        },
+        "age0To7Count": {
+          "type": "int",
+          "wire_name": "age_0_7_count"
+        },
+        "age8To30Count": {
+          "type": "int",
+          "wire_name": "age_8_30_count"
+        },
+        "age31To45Count": {
+          "type": "int",
+          "wire_name": "age_31_45_count"
+        },
+        "age46To60Count": {
+          "type": "int",
+          "wire_name": "age_46_60_count"
+        },
+        "ageOver60Count": {
+          "type": "int",
+          "wire_name": "age_over_60_count"
+        }
+      },
+      "consumers": [
+        "wal-local-failures"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walReconcilePollSummary",
       "wire_name": "WAL Reconcile Poll Summary",
       "status": "active",
@@ -6568,6 +6619,11 @@
         "unknownOwner": {
           "type": "int",
           "wire_name": "unknown_owner"
+        },
+        "sqliteRows": {
+          "type": "int",
+          "wire_name": "sqlite_rows",
+          "optional": true
         }
       },
       "consumers": [

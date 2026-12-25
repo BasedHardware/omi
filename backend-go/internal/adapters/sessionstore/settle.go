@@ -163,7 +163,7 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata ? 'free_period',false),
-		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s`
+		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false)`
 
 func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, metered *bool, audio *settledAudio) (bool, error) {
 	state := session.Complete
@@ -171,9 +171,9 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 		state = session.Failed
 	}
 	var sid string
-	var byok, ordinary, fresh bool
+	var byok, ordinary, fresh, counted bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, metered, &audio.route, &audio.seconds)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, metered, &audio.route, &audio.seconds, &counted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
@@ -191,6 +191,9 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	// but owner_usage meters platform funding only. A chunk is metered once, when
 	// it completes: the owner never pays for a failed or repeated send.
 	if !byok && !result.Failed {
+		if counted {
+			result.Paid = false
+		}
 		if writeErr := meterOwner(ctx, tx, uid, result); writeErr != nil {
 			return false, writeErr
 		}
