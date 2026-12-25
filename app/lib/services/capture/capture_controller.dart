@@ -835,7 +835,6 @@ class CaptureController extends ChangeNotifier
     _resumeInProgressConversationRefresh();
     unawaited(_resumeSilenceLogged());
     _recoverCaptureOnResume();
-    checkPausedReminder();
   }
 
   /// Called from the proxy provider on every upstream notify (conversations,
@@ -4969,12 +4968,14 @@ class CaptureController extends ChangeNotifier
     final wasPaused = isPaused;
     if (paused != wasPaused) await _setCaptureMuted(paused);
     _reportMuteToggled(CaptureMuteSource.pendantState, wasPaused: wasPaused);
-    checkPausedReminder();
+    // Null is also a link that could not be read; the later rounds ask again.
+    if (deviceMuted == true) checkPausedReminder();
     return isPaused;
   }
 
   /// A connected pendant left paused for hours: one reminder, and Resume on Home. Asked when the
-  /// pendant reconnects, when the app returns to the foreground, and on the sync watchdog's rounds.
+  /// pendant reconnects and, while it is linked, when the app returns to the foreground and on the
+  /// sync watchdog's rounds.
   void checkPausedReminder() {
     if (_captureControllerDisposed || !isPaused || silencePaused) return;
     if (!PendantAbsence.isPendant(_recordingDevice)) return;

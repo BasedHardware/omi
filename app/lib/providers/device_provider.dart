@@ -371,7 +371,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// Mirrors every watchdog evaluation into the wedge monitor's Needs
   /// attention row and rebuilds listeners when the stall state flips.
   void _onSyncHealthEvaluation(SyncHealthEvaluation evaluation) {
-    captureProvider?.checkPausedReminder();
+    checkPausedReminder();
     _wedgeMonitor.observeSyncSilence(
       stalled: evaluation.isStalled,
       since: DateTime.fromMillisecondsSinceEpoch(SharedPreferencesUtil().lastSyncTimestamp),
@@ -379,6 +379,11 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     if (_isSyncStalled == evaluation.isStalled) return;
     _isSyncStalled = evaluation.isStalled;
     notifyListeners();
+  }
+
+  /// Only while linked: a recovery disconnect keeps capture's recording device.
+  void checkPausedReminder() {
+    if (isConnected) captureProvider?.checkPausedReminder();
   }
 
   bool _isCurrent(int generation) => !_isDisposed && generation >= 0 && generation == _sessionGeneration;

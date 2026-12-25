@@ -37,7 +37,7 @@ reminder later than 12 hours, never earlier.
 
 ## When the notification can fire
 
-The app checks when the pendant reconnects, when the app returns to the foreground, and every 30
+While the pendant is linked, the app checks when it reconnects, when the app returns to the foreground, and every 30
 minutes while its code runs. Not between 22:00 and 08:00 on the phone's clock: a later check sends it.
 If notifications are off for Omi nothing is posted, and the reminder is kept for a later check. It is
 an ordinary notification, so Focus and Do Not Disturb apply.

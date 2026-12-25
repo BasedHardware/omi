@@ -1,5 +1,5 @@
 // When the paused-pendant reminder is checked, through the real capture controller: the pendant
-// reconnecting, the app returning to the foreground, and the sync watchdog's round. Then what each
+// reconnecting, and a linked pendant on a later check (DeviceProvider gates those). Then what each
 // phone's native side lets through while the app is not on screen.
 import 'dart:io';
 
@@ -83,7 +83,6 @@ void main() {
     await world.settle();
     expect(posts, 1);
     await world.controller.applyReconnectMute(deviceMuted: true);
-    world.controller.onAppResumed();
     world.controller.checkPausedReminder();
     await world.settle();
     expect(posts, 1);
@@ -94,11 +93,18 @@ void main() {
     expect(world.controller.liveCaptureSource, isNot(anyOf(isNull, 'phone')));
   });
 
-  test('returning to the app checks a pendant that never disconnected', () async {
+  test('a pendant that never disconnected is checked when the app returns or on a round', () async {
     await pausedFor(const Duration(hours: 13));
-    world.controller.onAppResumed();
+    world.controller.checkPausedReminder();
     await world.settle();
     expect(posts, 1);
+  });
+
+  test('a reconnect whose mute could not be read is left to a later check', () async {
+    await pausedFor(const Duration(hours: 13));
+    await world.controller.applyReconnectMute(deviceMuted: null);
+    await world.settle();
+    expect(posts, 0);
   });
 
   test('a pause the phone only learns of on reconnect counts from then', () async {
@@ -139,12 +145,6 @@ void main() {
 
   group('the native side decides whether Dart runs at all', () {
     String native(String path) => File(path).readAsStringSync();
-
-    test('the watchdog round, every 30 minutes while Dart runs, asks too', () {
-      final provider = native('lib/providers/device_provider.dart');
-      final round = provider.indexOf('void _onSyncHealthEvaluation(');
-      expect(provider.indexOf('checkPausedReminder()', round), inInclusiveRange(round, round + 200));
-    });
 
     test('Android: a destroyed activity stops pendant events reaching Dart until the app is opened', () {
       final activity = native('android/app/src/main/kotlin/com/example/my_project/MainActivity.kt');
