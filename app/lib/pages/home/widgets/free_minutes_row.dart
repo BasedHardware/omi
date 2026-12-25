@@ -110,11 +110,11 @@ class FreeMinutesWarning {
     return end.day == 1 && end.hour == 0 && end.minute == 0 && end.second == 0 ? end : null;
   }
 
-  /// An Omi is among the wearables saved on this phone, whichever one is selected now, or one of
+  /// An Omi is among the wearables this account saved on this phone, whichever one is selected now, or one of
   /// [conversations] came from an Omi (the same account on another phone). An account with
   /// neither is not a known owner.
   static bool ownsOmi(Iterable<ServerConversation>? conversations) =>
-      SharedPreferencesUtil().btDevices.any((device) => device.type.analyticsVendor == 'omi') ||
+      SharedPreferencesUtil().accountSavedDevices.any((device) => device.type.analyticsVendor == 'omi') ||
       (conversations?.any(ValueMomentPaywall.capturedByOmi) ?? false);
 
   static String _answeredKey(String uid) => 'freeMinutesWarningAnswered:$uid';

@@ -650,6 +650,21 @@ class SharedPreferencesUtil {
     return saved == null || omi == null || saved.paired != true ? null : (owner: saved.uid, device: omi);
   }
 
+  /// [btDevice] as the signed-in account sees it: empty when nobody is signed in or only another account is known to
+  /// have connected it. A pairing nobody's name is on (an older install) still counts as this account's. Anything
+  /// that speaks to a person about their Omi reads this or [accountSavedDevices], never the phone's own values.
+  BtDevice get accountSavedDevice {
+    final ownership = savedDeviceOwnership;
+    return ownership == null || ownership.paired == false ? BtDevice.empty() : btDevice;
+  }
+
+  /// [btDevices], by the same rule.
+  List<BtDevice> get accountSavedDevices {
+    final owner = uid;
+    if (owner.isEmpty) return const [];
+    return btDevices.where((device) => _everPaired(device.id, owner) != false).toList();
+  }
+
   /// The saved device's id as the signed-in account sees it. `paired`: whether that account ever connected it here;
   /// false when only others are known to have, null when nobody is. `omi`: the device, when it is one Connect can
   /// reach. Null when nobody is signed in or nothing usable is saved.

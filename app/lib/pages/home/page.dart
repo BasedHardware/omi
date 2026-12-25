@@ -755,7 +755,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       isCurrentUser: () => mounted && prefs.uid == uid,
       isOnboarded: () => prefs.onboardingCompleted,
       isForeground: () => WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
-      paired: () => prefs.btDevice,
       connected: () => deviceProvider.isConnected || deviceProvider.connectedDevice != null,
       readPlan: () => context.read<UsageProvider>().subscription?.subscription.plan,
     );
