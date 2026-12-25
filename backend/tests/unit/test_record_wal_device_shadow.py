@@ -347,6 +347,23 @@ def test_a_comparison_over_its_limits_does_not_mark_the_file(phone, monkeypatch)
     assert seen(lambda: phone.post(headers=NEW_ID)) == {('full', 'first'): 1}
 
 
+def test_a_skipped_check_does_not_mark_the_file(phone, monkeypatch):
+    binding = phone.rows.pop(session(ORIGIN))
+    assert seen(lambda: phone.post(headers=NEW_ID)) == {('skip_origin', 'first'): 1}
+    phone.rows[session(ORIGIN)] = binding
+    monkeypatch.setattr(shadow, 'cached_coverage_wait', lambda _: False)
+    assert seen(lambda: phone.post(headers=NEW_ID)) == {('full', 'first'): 1}
+
+
+def test_an_upload_with_too_many_files_is_not_linked(phone, monkeypatch):
+    before = deepcopy(phone.rows)
+    monkeypatch.setattr(shadow, 'MAX_FILES', 0)
+    monkeypatch.setattr(shadow, 'submit_with_context', lambda *_: pytest.fail('compared'))
+    response, results, _ = counted(lambda: phone.post(headers=NEW_ID))
+    refused_unchanged(phone, response, before)
+    assert results == {('over_limit', '-'): 1}
+
+
 def test_an_answer_with_a_failed_playback_check_does_not_mark_the_file(phone, listed, monkeypatch):
     listed(0, 0.24)
     with monkeypatch.context() as patch:

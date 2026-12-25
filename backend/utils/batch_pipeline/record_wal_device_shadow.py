@@ -24,6 +24,7 @@ from prometheus_client import Counter
 from config import audio_archive
 from config.batch_pipeline_record_wal_handoff import device_shadow_enabled
 from config.record_audio import record_identity
+from config.record_wal_identity import MAX_FILES
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 from database.sync_record_wait_cache import (
     cached_coverage_wait,
@@ -266,12 +267,13 @@ def _compare(store, uid, cid, paths, source, device, session_id, artifacts, dead
 def _seen(uid, cid, content_id, result, detail) -> str:
     """``first`` or ``repeat`` for this file, so rates can count each file once however often a phone offers it.
 
-    Only an answer marks the file as answered. A failed check has its own marker, so the file still counts later.
+    Only a finished comparison marks the file as answered. A skipped or failed check has its own marker, so the file
+    still counts later.
     """
-    failed = result in _RETRY or result == 'over_limit' or bool(detail and detail[-1] == 'error')
+    answered = result in _ANSWERS.values() and not (detail and detail[-1] == 'error')
     # ``content_id`` is keyed with a server secret, so the marker cannot be traced to an account or a file.
     file = hashlib.sha256(json.dumps([uid, cid, content_id]).encode()).hexdigest()
-    return claim_device_shadow_file('failed' if failed else 'answered', file)
+    return claim_device_shadow_file('answered' if answered else 'failed', file)
 
 
 @no_provider_call
@@ -330,6 +332,10 @@ def _launch(*, store, uid, cid, content_id, paths, source, device, session_id, a
     limit: a comparison no worker has started by then is cancelled, which removes its links and frees the slot.
     """
     loop, seconds = asyncio.get_running_loop(), packets.DEADLINE_SECONDS
+    if len(paths) > MAX_FILES:
+        # The links are made on the event loop, so they must stay few.
+        _count_unstarted('over_limit')
+        return
     if not _slot.acquire(blocking=False):
         # Nothing was read, and asking Redis here would hold the reply.
         _count_unstarted('skipped_busy')
