@@ -1,8 +1,6 @@
-"""Tests for conversation list pagination (issue #13950).
+"""``conversation list`` makes one request: --limit stops at the server cap of 200 (issue #13950).
 
-Server cap is now 200 (unified, matches CLI --limit max). Pagination activates
-when --limit would exceed the server cap, which keeps the loop live for
-future CLI limit increases or programmatic use.
+Pages the server cut short are covered in test_get_paging.py.
 """
 
 from __future__ import annotations
@@ -104,8 +102,6 @@ def test_conversation_list_stops_on_empty_page(authed_profile, respx_mock, cli_r
 
     respx_mock.get("/v1/dev/user/conversations").mock(side_effect=handle_request)
 
-    # Use a limit > 200 to force pagination path
-    # Note: CLI --limit max is 200, but the pagination logic handles any value
     result = cli_runner.invoke(app, ["--json", "conversation", "list", "--limit", "200"])
     assert result.exit_code == 0
     payload = json.loads(result.stdout)

@@ -145,6 +145,61 @@ def _response_json(response: requests.Response):
     return response.json()
 
 
+# A page the server cut short is continued from the server's position, this many reads at most.
+_MAX_LIST_READS = 5
+
+
+class UnfinishedRead(requests.HTTPError):
+    """The server did not finish a list. ``rows`` is the part it did return."""
+
+    def __init__(self, response: requests.Response, rows: list):
+        super().__init__(
+            "Omi API could not finish this read in time. Retry, or ask for a smaller range.", response=response
+        )
+        self.rows = rows
+
+
+def _get_list(path: str, params: dict, api_key: str) -> list:
+    """Read one list, continuing pages the server cut short. Never returns part of it as the whole."""
+    query = dict(params)
+    rows: list = []
+    for _ in range(_MAX_LIST_READS):
+        response = requests.get(
+            f"{base_url}{path}",
+            params=query,
+            headers={"Authorization": f"Bearer {api_key}"},
+        )
+        try:
+            page = _response_json(response)
+        except requests.HTTPError:
+            if not rows:
+                raise
+            break
+        if not isinstance(page, list):
+            return page
+        rows += page
+        if response.headers.get("X-Omi-List-Truncated") != "true" or len(rows) >= params["limit"]:
+            return rows
+        cursor = response.headers.get("X-Next-Cursor")
+        if not page or not cursor:
+            break
+        query.update(cursor=cursor, offset=0, limit=params["limit"] - len(rows))
+    raise UnfinishedRead(response, rows)
+
+
+def _list_content(read) -> list[TextContent]:
+    """The rows of a list, and a plain statement when they are not all of it."""
+    try:
+        return [TextContent(type="text", text=json.dumps(read(), indent=2))]
+    except UnfinishedRead as e:
+        if not e.rows:
+            raise
+        return [
+            TextContent(type="text", text=json.dumps(e.rows, indent=2)),
+            TextContent(type="text", text=f"Incomplete: only the first {len(e.rows)} results are above. {e}"),
+        ]
+
+
 def _parse_categories(categories, category_cls: type, logger: logging.Logger) -> list:
     """Parse a category filter, failing closed on any value this tool cannot use.
 
@@ -194,12 +249,7 @@ def get_memories(
         params["categories"] = ",".join([c.value for c in categories])
     logger.info(f"get_memories params: {params}")
     try:
-        response = requests.get(
-            f"{base_url}memories",
-            params=params,
-            headers={"Authorization": f"Bearer {api_key}"},
-        )
-        return _response_json(response)
+        return _get_list("memories", params, api_key)
     except Exception as e:
         logger.error(f"Error getting memories: {e}")
         raise e
@@ -265,12 +315,7 @@ def get_conversations(
         params["categories"] = ",".join([c.value for c in categories])
 
     logger.info(f"Getting conversations with params: {params}")
-    response = requests.get(
-        f"{base_url}conversations",
-        params=params,
-        headers={"Authorization": f"Bearer {api_key}"},
-    )
-    return _response_json(response)
+    return _get_list("conversations", params, api_key)
 
 
 def get_conversation_by_id(api_key: str, conversation_id: str) -> dict:
@@ -363,14 +408,15 @@ async def _execute_tool(name: str, arguments: dict, logger: logging.Logger) -> l
     if name == OmiTools.GET_MEMORIES:
         categories_enum = _parse_categories(arguments.get("categories", []), MemoryCategory, logger)
 
-        result = get_memories(
-            logger,
-            api_key,
-            offset=arguments.get("offset", 0),
-            limit=arguments.get("limit", 100),
-            categories=categories_enum,
+        return _list_content(
+            lambda: get_memories(
+                logger,
+                api_key,
+                offset=arguments.get("offset", 0),
+                limit=arguments.get("limit", 100),
+                categories=categories_enum,
+            )
         )
-        return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
     elif name == OmiTools.SEARCH_MEMORIES:
         query = arguments.get("query")
@@ -407,16 +453,17 @@ async def _execute_tool(name: str, arguments: dict, logger: logging.Logger) -> l
     elif name == OmiTools.GET_CONVERSATIONS:
         categories_enum = _parse_categories(arguments.get("categories", []), ConversationCategory, logger)
 
-        result = get_conversations(
-            logger,
-            api_key,
-            start_date=arguments.get("start_date"),
-            end_date=arguments.get("end_date"),
-            categories=categories_enum,
-            limit=arguments.get("limit", 20),
-            offset=arguments.get("offset", 0),
+        return _list_content(
+            lambda: get_conversations(
+                logger,
+                api_key,
+                start_date=arguments.get("start_date"),
+                end_date=arguments.get("end_date"),
+                categories=categories_enum,
+                limit=arguments.get("limit", 20),
+                offset=arguments.get("offset", 0),
+            )
         )
-        return [TextContent(type="text", text=json.dumps(result, indent=2))]
 
     elif name == OmiTools.GET_CONVERSATION_BY_ID:
         result = get_conversation_by_id(api_key, conversation_id=arguments["conversation_id"])

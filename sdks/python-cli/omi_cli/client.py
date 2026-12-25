@@ -42,6 +42,8 @@ USER_AGENT = f"omi-cli/{__version__} (+https://github.com/BasedHardware/omi)"
 DEFAULT_TIMEOUT = httpx.Timeout(30.0, connect=10.0)
 CHAT_STREAM_TIMEOUT = httpx.Timeout(120.0, connect=10.0)
 MAX_RETRY_ATTEMPTS = 4
+# Reads one ``list`` command may use to continue pages the server cut short.
+MAX_LIST_READS = 5
 # Maximum server-supplied Retry-After the CLI will wait before retrying. When
 # the hint exceeds this, automatic retries stop and the caller gets the mapped
 # CliError immediately instead of sleeping a truncated delay and retrying early.
@@ -123,6 +125,42 @@ class OmiClient:
 
     def get(self, path: str, *, params: Optional[Mapping[str, Any]] = None) -> Any:
         return self._request("GET", path, params=params)
+
+    def list_rows(self, path: str, params: Mapping[str, Any]) -> tuple[Any, Optional[CliError]]:
+        """Read one list, continuing pages the server cut short from the server's own position.
+
+        Returns the rows and, when they are only the first part of what was asked for, the error
+        to raise once they are printed. Without a single row the error is raised here.
+        """
+        query, rows, limit = dict(params), [], params["limit"]
+        unfinished: CliError = ServerError(
+            message="The Omi API could not finish this read; results are incomplete. Retry, or ask for a smaller range."
+        )
+        for _ in range(MAX_LIST_READS):
+            try:
+                page, headers = self._request("GET", path, params=query, with_headers=True)
+            except CliError as exc:
+                unfinished = exc
+                break
+            truncated = headers.get("X-Omi-List-Truncated", "").strip().lower() == "true"
+            if not isinstance(page, list):
+                return page, unfinished if truncated else None
+            rows += page
+            if not truncated or len(rows) >= limit:
+                return rows, None
+            cursor, resume = headers.get("X-Omi-Next-Cursor"), headers.get("X-Omi-Next-Offset", "")
+            if not page:
+                break
+            if cursor:
+                query.update(cursor=cursor, offset=0)
+            elif "cursor" not in query and resume.isdecimal() and len(resume) <= 5 and int(resume) > query["offset"]:
+                query["offset"] = int(resume)
+            else:
+                break
+            query["limit"] = limit - len(rows)
+        if not rows:
+            raise unfinished
+        return rows, unfinished
 
     def find_by_id(self, path: str, item_id: str, label: str, *, page_size: int, max_pages: int) -> dict[str, Any]:
         """Scan developer lists without treating a budget stop as proof of absence."""
