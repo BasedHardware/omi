@@ -1,8 +1,8 @@
 package supportadmin
 
 import (
+	"fmt"
 	"maps"
-	"reflect"
 	"testing"
 	"time"
 )
@@ -59,7 +59,7 @@ func TestFairUseEventLeavesOutClassifierText(t *testing.T) {
 		"misuse_score": 0.8, "usage_type": "audiobook", "confidence": 0.9,
 		"evidence": []map[string]any{{"conversation_id": "c1"}},
 	}}
-	if !reflect.DeepEqual(got, want) {
+	if fmt.Sprint(got) != fmt.Sprint(want) { // Maps print with sorted keys.
 		t.Fatalf("event %v, want %v", got, want)
 	}
 }
