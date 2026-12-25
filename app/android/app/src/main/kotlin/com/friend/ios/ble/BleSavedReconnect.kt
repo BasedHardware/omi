@@ -1,7 +1,9 @@
 package com.friend.ios.ble
 
+import android.app.ApplicationExitInfo
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.os.Build
 import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import kotlin.math.abs
@@ -100,21 +102,17 @@ internal fun updateCutLink(context: Context): Boolean {
     val address = savedDeviceToRestore(context, persistentMode = true)?.first ?: return false
     val prefs = context.getSharedPreferences("ble_diagnostics", Context.MODE_PRIVATE)
     fun json(key: String) = runCatching { JSONObject(prefs.getString(key, null) ?: "{}") }.getOrElse { JSONObject() }
-    return sessionEndedByUpdate(
-        sessionStartedAt = json("session_${address.uppercase()}").optLong("started_at"),
-        killedRunStartedAt = prefs.getLong("previous_run_started_at_ms", 0),
-        killedRunEndedAt = json("previous_run_exit").optJSONObject("exit")?.optLong("timestamp_ms") ?: 0,
-        updatedAt = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime,
-    )
+    val exit = json("previous_run_exit").optJSONObject("exit") ?: return false
+    val endedAt = exit.optLong("timestamp_ms")
+    val startedAt = prefs.getLong("previous_run_started_at_ms", 0)
+    if (startedAt <= 0 || json("session_${address.uppercase()}").optLong("started_at") !in startedAt..endedAt) return false
+    val updatedAt = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+    return exitedForUpdate(Build.VERSION.SDK_INT, exit.optInt("reason"), endedAt, updatedAt)
 }
 
-internal fun sessionEndedByUpdate(
-    sessionStartedAt: Long,
-    killedRunStartedAt: Long,
-    killedRunEndedAt: Long,
-    updatedAt: Long,
-): Boolean = killedRunStartedAt > 0 && sessionStartedAt in killedRunStartedAt..killedRunEndedAt &&
-    abs(updatedAt - killedRunEndedAt) <= UPDATE_KILL_WINDOW_MS
-
-/** Android kills the app and stamps the update in the same install step. */
-private const val UPDATE_KILL_WINDOW_MS = 60_000L
+/**
+ * Android names an update as the cause only from 14 on. Before that it kills the app and stamps
+ * the update in one step; later versions can compile the new code for minutes in between.
+ */
+internal fun exitedForUpdate(sdk: Int, reason: Int, endedAt: Long, updatedAt: Long): Boolean =
+    if (sdk >= 34) reason == ApplicationExitInfo.REASON_PACKAGE_UPDATED else abs(updatedAt - endedAt) <= 60_000L

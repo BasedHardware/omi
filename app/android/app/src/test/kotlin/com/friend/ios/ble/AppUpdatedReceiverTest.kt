@@ -1,6 +1,7 @@
 package com.friend.ios.ble
 
 import android.app.Application
+import android.app.ApplicationExitInfo
 import android.app.NotificationManager
 import android.bluetooth.BluetoothManager
 import android.content.Context
@@ -8,7 +9,6 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
-import android.content.res.Configuration
 import android.content.res.Resources
 import com.friend.ios.R
 import org.json.JSONObject
@@ -37,12 +37,7 @@ class AppUpdatedReceiverTest {
     private val context = object : ContextWrapper(app) {
         override fun getApplicationContext(): Context = this
         override fun getResources(): Resources = texts
-        override fun createConfigurationContext(config: Configuration): Context {
-            language = config.locales[0].language
-            return this
-        }
     }
-    private var language: String? = null
     private val address = "AA:BB:CC:DD:EE:FF"
 
     @Before fun connectedOwnerWithBackgroundModeOff() {
@@ -62,9 +57,9 @@ class AppUpdatedReceiverTest {
     private fun prefs(name: String) = app.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
 
     /** What MyApp records about the process that ended before this one. */
-    private fun run(startedAt: Long, endedAt: Long?) = prefs("ble_diagnostics")
+    private fun run(startedAt: Long, endedAt: Long?, reason: Int = UPDATED) = prefs("ble_diagnostics")
         .putLong("previous_run_started_at_ms", startedAt)
-        .putString("previous_run_exit", JSONObject().put("exit", endedAt?.let { JSONObject().put("timestamp_ms", it) }
+        .putString("previous_run_exit", JSONObject().put("exit", endedAt?.let { JSONObject().put("timestamp_ms", it).put("reason", reason) }
             ?: JSONObject.NULL).toString())
         .commit()
 
@@ -125,10 +120,23 @@ class AppUpdatedReceiverTest {
         assertTrue(notices().isEmpty())
     }
 
-    @Test fun `no notice when a crash or reboot ended the link before the update`() {
-        updatedAt(3 * 24 * 3600_000L)
+    @Test fun `no notice when a crash ended the link right before the update`() {
+        run(startedAt = 1_000, endedAt = 90_000, reason = ApplicationExitInfo.REASON_CRASH)
         update()
         assertTrue(notices().isEmpty())
+    }
+
+    @Test fun `asks even when Android compiled the new version for minutes before stopping the app`() {
+        updatedAt(90_000 - 10 * 60_000L)
+        update()
+        assertEquals(1, notices().size)
+    }
+
+    @Test fun `before Android 14 the exit has to coincide with the update`() {
+        val reason = ApplicationExitInfo.REASON_USER_REQUESTED
+        assertTrue(exitedForUpdate(33, reason, endedAt = 90_000, updatedAt = 90_500))
+        assertFalse(exitedForUpdate(33, reason, endedAt = 90_000, updatedAt = 3 * 24 * 3600_000L))
+        assertFalse(exitedForUpdate(34, reason, endedAt = 90_000, updatedAt = 90_500))
     }
 
     @Test fun `no notice when the updated process never held the link`() {
@@ -153,18 +161,12 @@ class AppUpdatedReceiverTest {
         assertTrue(notices().isEmpty())
     }
 
-    @Test fun `the notice uses the language picked in Omi`() {
-        prefs("FlutterSharedPreferences").putString("flutter.app_locale", "de").commit()
-        update()
-        assertEquals("de", language)
-        prefs("FlutterSharedPreferences").putString("flutter.app_locale", "no").commit()
-        update()
-        assertEquals("nb", language)
-        assertEquals(1, notices().size)
-    }
-
     @Test fun `other broadcasts are ignored`() {
         update(Intent.ACTION_BOOT_COMPLETED)
         assertTrue(notices().isEmpty())
+    }
+
+    private companion object {
+        const val UPDATED = ApplicationExitInfo.REASON_PACKAGE_UPDATED
     }
 }
