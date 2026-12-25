@@ -14,6 +14,7 @@ from testing.import_isolation import AutoMockModule, load_module_fresh, stub_mod
 # inside the call phase of the fresh-module loads below and trips the fast-unit CPU
 # duration guard, which measures the call phase only.
 import utils.memory.learned_today  # noqa: F401
+from tests.support.async_boundary import assert_loop_responsive_while_worker_waits
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
@@ -114,23 +115,6 @@ def _loaded_other_notifications() -> Iterator[tuple[ModuleType, ModuleType]]:
         yield notifications, notification_db
 
 
-async def _assert_loop_responsive_while_worker_waits(
-    awaitable: Any,
-    entered: asyncio.Event,
-    release: threading.Event,
-) -> Any:
-    task = asyncio.create_task(awaitable)
-    try:
-        await asyncio.wait_for(entered.wait(), timeout=2)
-        loop_tick = asyncio.Event()
-        asyncio.get_running_loop().call_soon(loop_tick.set)
-        await asyncio.wait_for(loop_tick.wait(), timeout=1)
-        assert not task.done()
-    finally:
-        release.set()
-    return await asyncio.wait_for(task, timeout=2)
-
-
 @pytest.mark.parametrize('paged', [False, True])
 def test_daily_summary_user_read_runs_off_loop_and_preserves_empty_result(monkeypatch, paged) -> None:
     monkeypatch.setenv('DAILY_SUMMARY_PAGED_COHORTS_ENABLED', 'true' if paged else 'false')
@@ -152,7 +136,7 @@ def test_daily_summary_user_read_runs_off_loop_and_preserves_empty_result(monkey
             notification_db.get_users_for_daily_summary_indexed = blocking_read
             notification_db.get_daily_summary_recipients_page = blocking_read
 
-            result = await _assert_loop_responsive_while_worker_waits(
+            result = await assert_loop_responsive_while_worker_waits(
                 notifications.send_daily_summary_notification(),
                 entered,
                 release,
@@ -181,7 +165,7 @@ def test_timezone_token_read_runs_off_loop_and_returns_tokens() -> None:
             notifications._get_timezones_at_time = lambda _target: ['Asia/Kolkata']
             notification_db.get_users_id_in_timezones = blocking_read
 
-            result = await _assert_loop_responsive_while_worker_waits(
+            result = await assert_loop_responsive_while_worker_waits(
                 notifications._get_wear_recipients('08:00'),
                 entered,
                 release,
