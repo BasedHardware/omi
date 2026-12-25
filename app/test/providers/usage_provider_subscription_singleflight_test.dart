@@ -119,4 +119,24 @@ void main() {
     expect(provider.subscription?.subscription.plan, PlanType.basic);
     provider.dispose();
   });
+
+  test('the next account reads its own plan while the previous read is still running', () async {
+    final gates = <Completer<UserSubscriptionResponse?>>[];
+    final provider = UsageProvider(subscriptionRequest: () {
+      gates.add(Completer());
+      return gates.last.future;
+    });
+    addTearDown(provider.dispose);
+
+    final stale = provider.fetchSubscription();
+    provider.clearUserData();
+    final next = provider.fetchSubscription();
+    expect(gates, hasLength(2));
+    gates[0].complete(_subscription(PlanType.unlimited));
+    await stale;
+    expect(identical(provider.fetchSubscription(), next), isTrue, reason: 'the late read leaves the new one alone');
+    gates[1].complete(_subscription(PlanType.basic));
+    await next;
+    expect(provider.subscription?.subscription.plan, PlanType.basic);
+  });
 }
