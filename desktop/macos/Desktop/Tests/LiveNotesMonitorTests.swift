@@ -311,6 +311,26 @@ final class LiveNotesMonitorTests: XCTestCase {
     XCTAssertEqual(monitor.notes.first?.isAiGenerated, false)
   }
 
+  func testManualNoteThatCannotBeStoredIsHandedBack() async throws {
+    let storage = FakeLiveNoteStorage(
+      createError: DatabaseError(resultCode: .SQLITE_FULL, message: "disk full"))
+    let monitor = LiveNotesMonitor(
+      noteGeneratorFactory: { FakeLiveNoteGenerator(results: []) },
+      noteStorage: storage,
+      entitlementDecision: { .allowManagedProactivity }
+    )
+    let failures = TestCounter()
+
+    monitor.addManualNote(text: "typed after the recording stopped") { failures.value += 1 }
+    XCTAssertEqual(failures.value, 1)
+
+    monitor.startSession(sessionId: 42)
+    await waitForSessionLoad(storage)
+    monitor.addManualNote(text: "typed while the disk is full") { failures.value += 1 }
+    await waitUntil("failed note reported") { failures.value == 2 }
+    XCTAssertTrue(monitor.notes.isEmpty)
+  }
+
   func testTypedPlanGatedFailureCallsGeneratorOnceAndSkipsErrorLog() async throws {
     let generator = FakeLiveNoteGenerator(results: [
       .failure(GeminiClient.GeminiClientError.planGated),
