@@ -4,11 +4,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/models/local_recording.dart';
-import 'package:omi/backend/http/clock_skew_detector.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/l10n/app_localizations.dart';
@@ -128,8 +126,9 @@ void main() {
     });
     await SharedPreferencesUtil.init();
     final old = await recording('old.bin', at: _now() - 86400);
+    final ahead = await recording('ahead.bin', at: _now() + 86400);
     await signOutAndIn('owner');
-    await automaticPass([old]);
+    await automaticPass([old, ahead]);
     expect(uploads, isEmpty);
   });
 
@@ -206,7 +205,8 @@ void main() {
     expect(autoUploadOffShown(syncing: false, rows: [omi]), isNull);
   });
 
-  test('Omi and on-device transcription record no period; an unreadable value covers what was recorded', () async {
+  test('Omi and on-device transcription record no period; an unreadable value covers every row without a mark',
+      () async {
     final prefs = await SharedPreferences.getInstance();
     await SharedPreferencesUtil().saveCustomSttConfig(CustomSttConfig.defaultConfig);
     await SharedPreferencesUtil().saveCustomSttConfig(_onPhone);
@@ -217,7 +217,8 @@ void main() {
     SharedPreferences.setMockInitialValues({'uid': 'owner', OwnProviderPeriods.key: 'broken'});
     await SharedPreferencesUtil.init();
     expect(OwnProviderPeriods.covers(_now() - 86400, 60), isTrue);
-    expect(OwnProviderPeriods.covers(_now() + 120, 60), isFalse);
+    expect(OwnProviderPeriods.covers(_now() + 86400, 60), isTrue);
+    expect(OwnProviderPeriods.stamp(_now(), 60), 0, reason: 'recorded now, with Omi');
   });
 
   test('raw audio switched off stays off for that account after a sign-out, until it is switched on', () async {
@@ -289,8 +290,8 @@ void main() {
     });
 
     test('back on Omi, a pendant clock that runs behind does not hold new recordings', () async {
-      await usedOwnProvider(endedAgo: 3600);
-      expect(OwnProviderHold.holds(await fromPendant(_now() - 600)), isFalse, reason: 'dated after the switch');
+      await usedOwnProvider(endedAgo: 2 * day);
+      expect(OwnProviderHold.holds(await fromPendant(_now() - 600)), isFalse, reason: 'dated well after the switch');
       expect(OwnProviderHold.holds(await fromPendant(_now() - 3 * day)), isTrue, reason: 'may be from the period');
       OwnProviderPeriods.pendantEmpty('pendant');
       final fresh = await fromPendant(_now() - 3 * day);
@@ -372,10 +373,10 @@ void main() {
         expect(kept.every(OwnProviderHold.holds), !sameAccount);
 
         // Omi's own sound afterwards must upload.
-        final hourAgo = _now() - 3600;
+        final ended = _now() - 2 * day;
         await (sameAccount
-            ? SharedPreferencesUtil().saveInt(OwnProviderPeriods.phoneKey, hourAgo)
-            : SharedPreferencesUtil().saveString(OwnProviderPeriods.key, '[[$hourAgo,$hourAgo]]'));
+            ? SharedPreferencesUtil().saveInt(OwnProviderPeriods.phoneKey, ended)
+            : SharedPreferencesUtil().saveString(OwnProviderPeriods.key, '[[$ended,$ended]]'));
         await SharedPreferencesUtil.init();
         final dated = await fromPendant(_now() - 600);
         OwnProviderPeriods.pendantEmpty('pendant');
@@ -417,46 +418,29 @@ void main() {
     });
 
     test('the phone clock was behind at the switch to Omi, then corrected', () async {
-      const behind = 3600;
-      final detector = ClockSkewDetector.instance;
-      addTearDown(() => detector.secondsBehind = 0);
-      final server = DateTime.now().add(const Duration(seconds: behind));
-      detector.checkResponse(http.Response('', 200, headers: {'date': HttpDate.format(server)}));
-      expect(detector.secondsBehind, closeTo(behind, 5));
-
-      final prefs = SharedPreferencesUtil();
-      for (final choice in [_own, _onPhone]) {
-        await prefs.saveCustomSttConfig(choice);
-        await prefs.saveCustomSttConfig(CustomSttConfig.defaultConfig);
-      }
-      expect(OwnProviderPeriods.stamp(_now() + 1, 60), 0, reason: 'what the phone records now is for Omi');
-
-      // The clock is set right: all that was stored lies an hour further back.
-      final [_, end] = (jsonDecode(prefs.getString(OwnProviderPeriods.key)) as List).single as List;
-      final phoneEnd = prefs.getInt(OwnProviderPeriods.phoneKey);
-      await prefs.saveString(OwnProviderPeriods.key, '[[0,${end - behind}]]');
-      await prefs.saveInt(OwnProviderPeriods.phoneKey, phoneEnd - behind);
-      await SharedPreferencesUtil.init();
-      final wal = await fromPendant(_now() - 1800);
-      expect(wal.ownProviderAt, greaterThan(0));
-      expect(wal.onDeviceOnly, isTrue);
-      await automaticPass([wal]);
+      // Switched 10 minutes ago, saved as two hours earlier. The pendant's clock is right.
+      await usedOwnProvider(endedAgo: 600 + 7200);
+      final own = await fromPendant(_now() - 3600);
+      await automaticPass([own]);
       expect(uploads, isEmpty);
+      OwnProviderPeriods.pendantEmpty('pendant');
+      final omi = await fromPendant(_now() - 60);
+      await automaticPass([own, omi]);
+      expect(uploads, [omi.filePath]);
     });
 
-    test('a server clock that is right, or no date, changes nothing', () {
-      final detector = ClockSkewDetector.instance;
-      addTearDown(() => detector.secondsBehind = 0);
-      detector.secondsBehind = 500;
-      for (final date in [null, 'broken']) {
-        detector.checkResponse(http.Response('', 200, headers: {if (date != null) 'date': date}));
-        expect(detector.secondsBehind, 500);
-      }
-      for (final ahead in [-7200, 0, 20]) {
-        final server = DateTime.now().add(Duration(seconds: ahead));
-        detector.checkResponse(http.Response('', 200, headers: {'date': HttpDate.format(server)}));
-        expect(detector.secondsBehind, 0);
-      }
+    test('the phone clock was ahead at a confirmed Sync, then corrected', () async {
+      final prefs = SharedPreferencesUtil();
+      await prefs.saveCustomSttConfig(_own);
+      OwnProviderHold.approve(const [], pendant: true);
+      Future<void> saved(int until) => prefs.saveInt('ownProviderSyncApprovedUntil:owner', until);
+      // Two hours after the date of the tap nothing more counts as confirmed.
+      await saved(_now() - 7200);
+      expect(OwnProviderHold.holds(await fromPendant(_now() - 7200 - 60)), isTrue);
+      // Corrected soon after the tap: the date is in the future, and stays unused once it has passed.
+      await saved(_now() + 7200);
+      expect(OwnProviderHold.holds(await fromPendant(_now())), isTrue);
+      expect(prefs.getInt('ownProviderSyncApprovedUntil:owner'), 0);
     });
 
     test('sound the phone saved itself keeps its mark over a restart, a sign-out and a changed period', () async {

@@ -25,21 +25,22 @@ abstract final class OwnProviderPeriods {
   static bool get onPhone => _phoneEnded == 0;
 
   /// While the last period is open its start says nothing: the phone clock can have been corrected.
+  /// A period from 0 was the choice before marks existed: it covers those rows whatever their date.
   static bool covers(int start, int seconds) =>
-      _periods.any((p) => p.$2 == null || start + (seconds > 0 ? seconds : 1) > p.$1 && start < p.$2!);
+      _periods.any((p) => p.$2 == null || p.$1 == 0 || start + (seconds > 0 ? seconds : 1) > p.$1 && start < p.$2!);
 
   /// The end of the last period for sound saved now.
   static int? get _end => switch (_periods.last.$2) { final end? => _past(end), null => null };
 
-  /// An end in the future was written while the phone clock ran ahead, or from the server's time
-  /// while it ran behind: the period is over since this app run noticed it, at the latest.
+  /// An end in the future was written while the phone clock ran ahead: the period is over since this
+  /// app run noticed it, at the latest.
   static int _past(int end) => end <= _nowSeconds() + 1 ? end : _endNoticed ??= _nowSeconds();
 
   static int? _endNoticed;
 
   /// The mark for a recording saved now: 0 when Omi transcribed, else when it was recorded. The
   /// phone dated it itself, unless it comes from the storage of [pendant]. That clock can be wrong:
-  /// until the pendant was seen empty, only a date after the last period makes sound Omi's.
+  /// until the pendant was seen empty, only a date well after the last period makes sound Omi's.
   static int stamp(int start, int seconds, {String? pendant}) {
     if (isEmpty) return 0;
     final end = _end;
@@ -49,7 +50,10 @@ abstract final class OwnProviderPeriods {
   }
 
   static bool _recordedAfter(int end, int start, String pendant) =>
-      start >= end && start <= _nowSeconds() || _emptied(pendant) >= end + _settle;
+      start >= end + _clockMargin && start <= _nowSeconds() || _emptied(pendant) >= end + _settle;
+
+  /// The phone clock can have been behind at the end of the period, and the pendant's ahead.
+  static const _clockMargin = 86400;
 
   /// Sound from the storage of [pendant] that was, or may have been, recorded while this phone
   /// transcribed: it stays phone-only like all sound from that time.
@@ -74,13 +78,16 @@ abstract final class OwnProviderPeriods {
     return approval;
   }
 
-  /// The approval for sound from the storage of [pendant], or null when no Sync named it.
+  /// The approval for sound from the storage of [pendant], or null when no Sync named it. It lasts
+  /// for that download only, and ends when its date shows that the phone clock ran ahead.
   static int? pendantApproval(int start, String pendant) {
-    final until = SharedPreferencesUtil().getInt(_pendantKey);
-    return start > 0 && start <= until && until <= _nowSeconds() && _emptied(pendant) < until + _settle
-        ? approval
-        : null;
+    final until = SharedPreferencesUtil().getInt(_pendantKey), now = _nowSeconds();
+    if (until > now) unawaited(SharedPreferencesUtil().remove(_pendantKey));
+    final downloading = now >= until && now < until + _downloadWindow;
+    return start > 0 && start <= until && downloading && _emptied(pendant) < until + _settle ? approval : null;
   }
+
+  static const _downloadWindow = 2 * 3600;
 
   /// [pendant] has nothing left on it, so all it sends later is recorded from now on, whatever its
   /// clock says. Saved once per period and once per confirmed Sync.
@@ -134,8 +141,7 @@ abstract final class OwnProviderPeriods {
   }
 
   static Future<void> _endUnless(CustomSttConfig config, int now, {required bool sameAccount}) async {
-    // With a clock known to run behind, sound on the pendant can have a later date than this end.
-    final end = now + 1 + ClockSkewDetector.instance.secondsBehind;
+    final end = now + 1;
     if (onPhone && config.provider != SttProvider.onDeviceWhisper) {
       _endNoticed = now + 1;
       // After a sign-in it is not clear whose sound the pendant still has. Transcribed here, its text

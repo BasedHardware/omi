@@ -17,7 +17,6 @@ import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:omi/backend/http/clock_skew_detector.dart';
 import 'package:omi/backend/preferences_quarantine.dart';
 import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/backend/schema/app.dart';
