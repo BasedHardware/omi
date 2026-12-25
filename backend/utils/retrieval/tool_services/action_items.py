@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from config.action_item_reminder_triggers import action_item_write_affects_reminder
 import database.action_items as action_items_db
+from utils.action_item_visibility import visible_action_items
 
 conversations_db: Any = None
 from utils.notifications import (
@@ -103,6 +104,7 @@ def get_action_items_text(
             limit=limit,
             offset=offset,
         )
+        action_items = visible_action_items(uid, action_items)
     except Exception as e:
         logger.error(f"get_action_items_text error: {e}")
         return f"Error retrieving action items: {e}"

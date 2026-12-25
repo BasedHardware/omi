@@ -372,7 +372,7 @@ async function fetchAll(
 
 /** One bucket of the ID census: `GET /v1/action-items/ids?completed=<bucket>`.
  *  Returns the NON-deleted ids in that completion bucket (backend
- *  `get_visible_action_item_ids` — an un-paged, uncapped select-projection
+ *  `get_visible_action_item_refs` — an un-paged, uncapped select-projection
  *  stream: no document bodies cross the wire, and a single response can't be
  *  "thin", which is what makes census-driven delete-by-absence safe. COST: the
  *  scan is billed 1 Firestore Read Op per collection doc per call (projection

@@ -108,6 +108,11 @@ class _Firestore:
         return _CollectionPath(self.query)
 
 
+def _ids(client, *, completed):
+    refs = action_items_db.get_visible_action_item_refs('user-9', completed=completed, firestore_client=client)
+    return [ref['id'] for ref in refs]
+
+
 def test_list_action_item_ids_returns_ids(monkeypatch):
     monkeypatch.setattr(ai_mod.action_items_db, 'get_action_item_ids', lambda uid, **kwargs: ['a1', 'a2', 'a3'])
     assert ai_mod.list_action_item_ids(completed=None, uid='u1') == {'ids': ['a1', 'a2', 'a3']}
@@ -135,9 +140,9 @@ def test_list_action_item_ids_scopes_select_all_to_completion_bucket(monkeypatch
 
     def fake(uid, *, completed, **kwargs):
         seen.update(uid=uid, completed=completed)
-        return ['done-1']
+        return [{'id': 'done-1', 'conversation_id': None}]
 
-    monkeypatch.setattr(ai_mod.action_items_db, 'get_visible_action_item_ids', fake)
+    monkeypatch.setattr(ai_mod.action_items_db, 'get_visible_action_item_refs', fake)
 
     assert ai_mod.list_action_item_ids(completed=True, uid='user-9') == {
         'ids': ['done-1'],
@@ -158,11 +163,11 @@ def test_visible_action_item_ids_matches_explicit_bucket_and_excludes_deleted():
         ]
     )
 
-    ids = action_items_db.get_visible_action_item_ids('user-9', completed=False, firestore_client=client)
+    ids = _ids(client, completed=False)
 
     assert ids == ['active']
     # `status` is never read in the function body, so it is dropped from the projection.
-    assert client.query.projected_fields == ['completed', 'deleted']
+    assert client.query.projected_fields == ['completed', 'deleted', 'conversation_id']
     # The completion bucket is filtered server-side, not in Python.
     assert client.query.applied_filters == [('completed', '==', False)]
 
@@ -175,7 +180,7 @@ def test_visible_action_item_ids_excludes_legacy_null_completion_rows():
         ]
     )
 
-    ids = action_items_db.get_visible_action_item_ids('user-9', completed=True, firestore_client=client)
+    ids = _ids(client, completed=True)
 
     assert ids == []
 
@@ -192,7 +197,7 @@ def test_visible_action_item_ids_includes_docs_with_absent_deleted_field():
         ]
     )
 
-    ids = action_items_db.get_visible_action_item_ids('user-9', completed=False, firestore_client=client)
+    ids = _ids(client, completed=False)
 
     assert sorted(ids) == ['explicitly-not-deleted', 'never-deleted']
     # No `deleted` filter was pushed to Firestore.
@@ -210,7 +215,7 @@ def test_visible_action_item_ids_records_firestore_read():
 
     before = FIRESTORE_READ_OPERATIONS.labels(family='action_items_visible_ids', mode='bounded')._value.get()
 
-    action_items_db.get_visible_action_item_ids('user-9', completed=False, firestore_client=client)
+    _ids(client, completed=False)
 
     after = FIRESTORE_READ_OPERATIONS.labels(family='action_items_visible_ids', mode='bounded')._value.get()
     assert after == before + 1
@@ -219,7 +224,7 @@ def test_visible_action_item_ids_records_firestore_read():
 def test_visible_action_item_ids_uses_bounded_cursor_pages():
     client = _Firestore([_Doc(f'task-{index:04d}', {'completed': False}) for index in range(501)])
 
-    ids = action_items_db.get_visible_action_item_ids('user-9', completed=False, firestore_client=client)
+    ids = _ids(client, completed=False)
 
     assert len(ids) == 501
     assert client.query.page_sizes == [500, 1]
@@ -308,9 +313,9 @@ def test_ids_route_marks_partial_census_with_header(monkeypatch):
         assert uid == 'user-budget'
         assert completed is False
         budget.mark_exhausted('deadline')
-        return ['verified-id']
+        return [{'id': 'verified-id', 'conversation_id': None}]
 
-    monkeypatch.setattr(action_items_db, 'get_visible_action_item_ids', slow_ids)
+    monkeypatch.setattr(action_items_db, 'get_visible_action_item_refs', slow_ids)
     app = FastAPI()
     app.include_router(ai_mod.router)
     app.dependency_overrides[endpoints.get_current_user_uid] = lambda: 'user-budget'

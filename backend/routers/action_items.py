@@ -267,6 +267,10 @@ def get_pending_sync_items(
     synced_items = [
         item for item in result["synced_items"] if not item.get('deleted', False) and not item.get('is_locked', False)
     ]
+    # One check for both lists, so a conversation they share is read once.
+    visible_ids = {item['id'] for item in visible_action_items(uid, pending_export + synced_items)}
+    pending_export = [item for item in pending_export if item['id'] in visible_ids]
+    synced_items = [item for item in synced_items if item['id'] in visible_ids]
     return {
         "pending_export": _safe_action_item_responses(pending_export, uid=uid, context='pending_export'),
         "synced_items": _safe_action_item_responses(synced_items, uid=uid, context='synced_items'),
@@ -761,9 +765,10 @@ def list_action_item_ids(
 
     With ``completed``: returns only non-deleted IDs in the requested bucket. The
     ``completed`` bucket is filtered server-side; only documents in that bucket are
-    streamed (a two-field ``completed``, ``deleted`` projection), and the ``deleted``
+    streamed (a ``completed``, ``deleted``, ``conversation_id`` projection), and the ``deleted``
     exclusion is still applied in Python since Firestore equality filters would drop
-    undeleted rows that have no ``deleted`` field.
+    undeleted rows that have no ``deleted`` field. Tasks whose source conversation was
+    deleted are left out.
 
     Declared before /v1/action-items/{action_item_id} so the static path is not
     captured as an action item id.
@@ -772,10 +777,13 @@ def list_action_item_ids(
     if completed is None:
         result = {"ids": action_items_db.get_action_item_ids(uid, budget=budget)}
     else:
-        result = {
-            "ids": action_items_db.get_visible_action_item_ids(uid, completed=completed, budget=budget),
-            "completed_scope": completed,
-        }
+        refs = action_items_db.get_visible_action_item_refs(uid, completed=completed, budget=budget)
+        scan_truncated = budget.truncated
+        refs = visible_action_items(uid, refs, budget=budget)
+        if budget.truncated and not scan_truncated:
+            # Clients delete local tasks missing from this list, so an incomplete check must fail.
+            raise HTTPException(status_code=503, detail='Action items temporarily unavailable')
+        result = {"ids": [ref['id'] for ref in refs], "completed_scope": completed}
     finish_list_budget(response, budget)
     return result
 

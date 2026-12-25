@@ -16,6 +16,7 @@ from utils.messaging.projection import surface_runtime
 from utils.messaging.turn_context import phone_reminder_confirmation
 from config.action_item_reminder_triggers import action_item_write_affects_reminder
 import database.action_items as action_items_db
+from utils.action_item_visibility import visible_action_items
 
 conversations_db: Any = None
 from utils.notifications import (
@@ -292,6 +293,9 @@ def get_action_items_tool(
         )
 
         logger.info(f"🔍 Database call completed - received {len(action_items) if action_items else 0} items")
+        # Hidden rows still fill the page, so decide this before dropping them.
+        more_in_db = len(action_items) >= limit
+        action_items = visible_action_items(uid, action_items)
     except Exception as e:
         logger.error(f"❌ Error getting action items: {e}", exc_info=True)
         return "Error retrieving action items. Please try again."
@@ -329,7 +333,6 @@ def get_action_items_tool(
     # Bound how much goes back to the chat model so a broad request cannot overflow its context
     # (issue #4927). A full page (len == limit) may mean more rows exist beyond it, so flag the
     # result as truncated in that case too, not only when the per-call row cap trims it.
-    more_in_db = len(action_items) >= limit
     action_items, capped_for_llm = _cap_action_items_for_llm(action_items)
     results_truncated = capped_for_llm or more_in_db
 
