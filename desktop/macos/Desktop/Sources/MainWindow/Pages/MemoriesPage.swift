@@ -3217,8 +3217,8 @@ struct MemoryDetailPanel: View {
     .shellConfirmation(
       isPresented: $isConfirmingPublic,
       title: "Make This Memory Public?",
-      message: "Public memories build your shareable persona, so anyone you share it with can see "
-        + "what this memory says. Everything else stays private to you.",
+      message: "Public memories build your shareable persona, so anyone who chats with it can learn "
+        + "what this memory says.",
       confirmTitle: "Make Public",
       isDestructive: false
     ) {
