@@ -107,6 +107,7 @@ from config.go_batch import byok_held_on_python, session_log_configured
 from utils.sync.admission_responses import owner_cancelled_response, sync_finalization_retrying
 from utils.sync.admission_responses import privacy_blocked_response
 from utils.batch_pipeline.intake_support import sync_unavailable_response
+from utils.analytics import record_sync_v1_usage as record_usage
 from utils.other import endpoints as auth
 from utils.account_cutover.access import should_skip_background_account_mutation
 from utils.other.storage import (

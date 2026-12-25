@@ -426,19 +426,7 @@
         "backend/database/staged_tasks.py",
         "desktop/macos/Desktop/Sources/ProactiveAssistants/Assistants/TaskExtraction/TaskPromotionService.swift"
       ],
-      "test_adapter": "legacy_reconciliation_contract",
-      "writer_anchors": [
-        {
-          "path": "backend/database/staged_tasks.py",
-          "symbol": "action_items_db.create_action_item",
-          "discover": true
-        },
-        {
-          "path": "backend/database/staged_tasks.py",
-          "symbol": "action_items_db.update_action_item",
-          "discover": true
-        }
-      ]
+      "test_adapter": "legacy_reconciliation_contract"
     },
     {
       "id": "canonical_candidate_resolution",
