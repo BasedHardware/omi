@@ -60,8 +60,8 @@ def _ref(client: Any, job: str) -> Any:
     return client.collection(SESSION_AUDIO_COLLECTION).document(job)
 
 
-def _delete_ref(client: Any, uid: str, conversation_id: str) -> Any:
-    return _ref(client, hashlib.sha256(f'delete\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40])
+def _delete_ref(client: Any, uid: str, conversation_id: str, kind: str = 'delete') -> Any:
+    return _ref(client, hashlib.sha256(f'{kind}\x00{uid}\x00{conversation_id}'.encode()).hexdigest()[:40])
 
 
 def covered_by_delete(transaction: Any, client: Any, uid: str, conversation_id: str) -> list[str]:
@@ -113,6 +113,24 @@ def owe(uid: str, conversation_id: str, *, due_in_seconds: float = PASSES[0].tot
     job = uuid4().hex
     _ref(get_firestore_client(), job).create(_row(uid, [conversation_id], timedelta(seconds=due_in_seconds)))
     return job
+
+
+def owe_originals(uid: str, conversation_id: str) -> None:
+    """Owe another look at the uploads of a deleted conversation.
+
+    A step that repeats finds the row and leaves it. Once its last look is due, that look may have begun before these
+    files had their links, so the row starts again.
+    """
+    client = get_firestore_client()
+    ref = _delete_ref(client, uid, conversation_id, 'originals')
+
+    @firestore.transactional
+    def write(transaction):
+        owed = ref.get(transaction=transaction).to_dict()
+        if not owed or owed['armed_at'] + PASSES[-1] <= _now():
+            transaction.set(ref, _row(uid, [conversation_id], PASSES[0]))
+
+    run_transactional(client, write, transient=True)
 
 
 def retire(job: str) -> None:

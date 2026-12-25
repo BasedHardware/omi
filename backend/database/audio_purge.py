@@ -55,14 +55,14 @@ def _links(blob):
 
 
 def _originals(bucket, uid, conversation_ids):
-    """Each stored original of these conversations, with its other ones or None if its links cannot be read."""
+    """Each stored original of these conversations, with all that it names or None if its links cannot be read."""
     for prefix in ('raw-sync', 'raw-mobile-batch'):
         for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
             linked, readable = _links(blob)
             if linked & conversation_ids or (
                 not readable and (blob.metadata or {}).get('conversation_id') == 'multiple'
             ):
-                yield blob, linked - conversation_ids if readable else None
+                yield blob, linked if readable else None
             elif not linked:
                 ORIGINALS.labels('unnamed').inc()
 
@@ -79,30 +79,39 @@ def _relink(blob, conversation_ids):
     blob.patch(if_metageneration_match=blob.metageneration, timeout=_DELETE_TIMEOUT, retry=retry)
 
 
-def delete_linked_originals(bucket, uid, conversation_ids, *, holder, real_gcs) -> int:
+def delete_linked_originals(bucket, uid, conversation_ids, *, holder, upload_users, real_gcs) -> int:
     """Erase the originals no other conversation uses and unlink these conversations from the rest.
 
-    ``holder`` tells which conversation now holds what another linked one recorded, or None if that is deleted too.
-    Returns how many originals were left as they are because that or their links cannot be read. The purge must run
-    again for those.
+    ``holder`` tells which conversation now holds what a linked one recorded, or None if that is deleted.
+    ``upload_users`` tells which conversations hold speech of the unfinished uploads of a stored file, because its label
+    does not name them all yet. It is None while such an upload has speech left to place. Then the file stays as it is,
+    and the end of that upload owes its erasure.
+    Returns how many originals were left as they are because one of these or their links cannot be read. The purge must
+    run again for those.
     """
     unreadable = 0
-    for blob, others in _originals(bucket, uid, set(conversation_ids)):
+    for blob, linked in _originals(bucket, uid, set(conversation_ids)):
+        others, outcome = set(), 'unreadable'
         try:
-            others = others and {holder(cid) for cid in others} - {None, *conversation_ids}
+            if linked is not None:
+                users = linked
+                others = {holder(cid) for cid in users} - {None}
+                if not others:
+                    users = upload_users(blob.name)
+                    others = {holder(cid) for cid in users or ()} - {None}
+                outcome = 'awaited' if users is None else 'still_used' if others else 'erased'
         except Exception as error:
             logger.warning('event=audio_purge_original outcome=unreadable exception_type=%s', type(error).__name__)
-            others = None
-        if others is None:
+        if outcome == 'unreadable':
             unreadable += 1
-        elif others:
+        elif outcome == 'still_used':
             holds.assert_destructive_gate_still_ours(uid, holds.AUDIO_GATE_KIND)
             _relink(blob, others)
-        elif real_gcs:
+        elif outcome == 'erased' and real_gcs:
             delete_generation(blob)
-        else:
+        elif outcome == 'erased':
             blob.delete()
-        ORIGINALS.labels('unreadable' if others is None else 'still_used' if others else 'erased').inc()
+        ORIGINALS.labels(outcome).inc()
     return unreadable
 
 
@@ -117,18 +126,21 @@ def move_linked_originals(bucket, uid, conversation_id, targets, *, write_gate):
         with write_gate():
             _relink(blob, links)
 
-    for blob, others in _originals(bucket, uid, {conversation_id}):
-        if others is None:
-            raise RuntimeError('original links cannot be read')
-        move(blob, others | set(targets))
+    for blob, linked in _originals(bucket, uid, {conversation_id}):
+        if linked is None:
+            ORIGINALS.labels('unreadable').inc()  # Nothing ever erases it, so it need not stop a merge.
+            continue
+        move(blob, linked - {conversation_id} | set(targets))
         ORIGINALS.labels('moved').inc()
 
 
 def link_originals(bucket, uid, paths, conversation_ids, *, holder, write_gate):
-    """Add conversations to the links of one upload's stored originals. Safe to repeat.
+    """Add conversations to the links of one upload's stored originals and return all links. Safe to repeat.
 
+    ``conversation_ids`` is None if nobody can say who needs the files: they lose their links, and nothing erases them.
     ``holder`` tells which conversation now holds what a linked one recorded. Its label takes that one's place.
     """
+    found = set()
     for path in paths:
         if not path.startswith((f'raw-sync/{uid}/', f'raw-mobile-batch/{uid}/')):
             raise ValueError('original link crosses owner boundary')
@@ -136,12 +148,17 @@ def link_originals(bucket, uid, paths, conversation_ids, *, holder, write_gate):
         if blob is None:
             continue
         linked, readable = _links(blob)
-        if not readable or not (linked or conversation_ids):
-            ORIGINALS.labels('unnamed' if readable else 'unreadable').inc()
-        elif (links := {holder(cid) for cid in linked | conversation_ids}) != linked:
+        if not readable:
+            ORIGINALS.labels('unreadable').inc()
+            continue
+        links = set() if conversation_ids is None else {holder(cid) for cid in linked | conversation_ids}
+        if links != linked:
             with write_gate():
                 _relink(blob, links)
-            ORIGINALS.labels('linked').inc()
+        if links != linked or not links:
+            ORIGINALS.labels('linked' if links else 'unnamed').inc()
+        found |= links
+    return found
 
 
 def _check_target(uid, path, generation, metageneration):

@@ -5,7 +5,8 @@ their speech goes to. Each stored file carries a label with the conversations th
 
 **The rule:** an original is erased only when a person has deleted every conversation linked to it. When in doubt it
 is kept. A marker that says a person deleted the conversation counts (`conversation_tombstones.deleted_by_owner`), or
-the row of a recording whose last conversation was deleted. A missing row, a merge, a rollback or the automatic
+the row of a recording whose last conversation was deleted. An upload that still has speech to place keeps its files,
+because nobody can name all its conversations yet. A missing row, a merge, a rollback or the automatic
 removal of an empty live session does not count.
 
 ## When the label is written
@@ -29,8 +30,11 @@ removal of an empty live session does not count.
   That erases the file and no memories or tasks.
 - **Conversation merged before the label:** the merged conversation is linked in its place, also where the phone had
   named the source. If the merge becomes final during that write, a second write follows.
-- **Not known exactly:** the file is not touched, only counted. This is the case for an upload without speech, or when a
-  purge removes an upload while the rows of another of its units are gone or not placed yet.
+- **Not known exactly:** the file loses its links, also the one the phone named, so nothing erases it. It is counted. This
+  is the case when a purge removes an upload while another of its units is not placed or its rows are gone, and when a
+  purge stopped after it erased where a unit's speech went. The file of an upload without speech keeps the link it has.
+- **Owed once:** a step that repeats does not add another owed erasure. A file that gets its label while the last owed
+  look runs is looked at again.
 
 ## A manual merge
 
@@ -46,6 +50,7 @@ The merge moves the label to the merged conversation (`database/audio_purge.py`,
   conversation that a person deleted, so they find what moved after the first erasure.
 - **Rolled back:** the label of an upload that finished into the merged conversation goes to its sources, before the
   merged row is removed. If that fails, the row stays and the rollback runs again.
+- **An original whose links cannot be read** is counted and left as it is. Nothing erases it, so the merge goes on.
 - **Merging the merged conversation again** is refused (409) until its own merge has removed every source, because
   until then it still receives originals.
 
@@ -59,6 +64,17 @@ The merge moves the label to the merged conversation (`database/audio_purge.py`,
 | Gone, but not by a person | The original stays, linked to it |
 | Its row, marker or merge cannot be read | The original stays as it is and the purge fails, to be repeated |
 
+If no other conversation is left on the label, the uploads that list the file decide (`batch_pipeline_purge.upload_users`):
+
+| The upload | Effect |
+| --- | --- |
+| Finished, or its row is gone | The original is erased |
+| Every unit is placed, but it did not finish | The conversations its units went to count as linked |
+| Has a unit that is not placed, also one that is held | The original stays as it is (`awaited`). Its finish or its purge links it and owes the erasure |
+| Cannot be read | The original stays as it is and the purge fails, to be repeated |
+
+- **A deleted conversation that was merged:** a person can tap a source on an old screen after its merge became final.
+  Its original then goes to the merged conversation and is not erased.
 - An original whose own links cannot be read also stays and fails the purge, after everything else is erased.
 - Conversations joined to the deleted one earlier (`sync_merged_from`) are erased with it, in the same purge. A failure
   fails the request or leaves the purge owed.
@@ -66,7 +82,7 @@ The merge moves the label to the merged conversation (`database/audio_purge.py`,
   since, it fails and the purge is repeated.
 - Storage errors leave these steps as their type only, because their text names the object.
 
-`omi_audio_purge_originals_total{outcome}` counts stored versions: `erased`, `still_used`, `moved`, `linked`,
+`omi_audio_purge_originals_total{outcome}` counts stored versions: `erased`, `still_used`, `awaited`, `moved`, `linked`,
 `unreadable` and `unnamed` (no conversation is known). A purge that is repeated counts again.
 
 The label format is unchanged: `conversation_id` (one ID, `multiple` or `unknown`) and `conversation_ids` (a sorted JSON

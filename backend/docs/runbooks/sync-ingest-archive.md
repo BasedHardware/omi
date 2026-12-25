@@ -130,7 +130,8 @@ same 7-day baseline. These counters are operation evidence, not billing dollars.
 
 Conversation deletion also purges raw-live packs, chunks, merged and playback objects in both buckets
 and all generations. An original is erased only when a person has deleted every conversation linked to
-it; until then it only loses the deleted ones' links. When its links, or the state of a linked
+it; until then it only loses the deleted ones' links. An original whose upload still has speech to place
+stays until that upload finishes or is purged. When its links, or the state of a linked
 conversation, cannot be read, it is kept and the purge fails, to be repeated. The
 [label rules](../listen_pusher_pipeline/changes/2026-12-25-original-upload-labels.md) say when an upload's
 originals get their links and what a merge does. `omi_audio_purge_originals_total` counts what became of each

@@ -700,6 +700,19 @@
       "reviewed": "2026-12-25"
     },
     {
+      "site": "backend/database/batch_pipeline_purge.py",
+      "expression": "f'{namespace}_intakes'",
+      "collection_pattern": "batch_pipeline_*_intakes",
+      "owner": "Conversation deletion",
+      "unit": "one stored original upload file that a deletion is about to erase",
+      "reads_per_unit_budget": 256,
+      "reads_per_day_budget": 500000,
+      "basis": "planning-bound",
+      "source": "upload_users looks for the uploads that list the file, one indexed equality lookup in each of the two namespaces. It runs only when no live conversation is on the file's label. A finished upload costs those 2 reads. An unfinished one also costs the result of each part, at most 128 parts for an upload. The day assumes 250,000 erased files at 2 reads, well above the deletes planned for session_audio_purge_jobs. No recurring scan. Re-measure once it serves.",
+      "retention": "Read-only: it writes and deletes no intake or result row.",
+      "reviewed": "2026-12-25"
+    },
+    {
       "site": "backend/database/batch_pipeline_detach.py",
       "expression": "f'{namespace}_{ALLOWANCE_OWNERS}'",
       "collection_pattern": "batch_pipeline_*_allowance_holds",

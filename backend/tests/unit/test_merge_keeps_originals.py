@@ -7,6 +7,7 @@ local storage adapter. Conversation rows are in memory.
 from contextlib import nullcontext
 from contextvars import Context
 from copy import deepcopy
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 from google.api_core.exceptions import PreconditionFailed, RetryError, ServiceUnavailable
@@ -16,7 +17,13 @@ from prometheus_client import REGISTRY
 import pytest
 
 import database.action_items as action_items_db
-from database import audio_purge, conversation_merge_jobs, conversation_tombstones, conversations as conversations_db
+from database import (
+    audio_purge,
+    batch_pipeline_purge,
+    conversation_merge_jobs,
+    conversation_tombstones,
+    conversations as conversations_db,
+)
 from database import legal_holds as holds
 from database import raw_live_route_writes, review_overlay_merge, session_audio_purge_jobs as later
 from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, StoragePrefixPurgeError
@@ -39,6 +46,29 @@ BY_OWNER = {'client_session_id': None}
 
 def marker(cid):
     return ('users', UID, 'deleted_conversations', cid)
+
+
+class UploadRows:
+    """The rows of the uploads, as the search for the one that lists a stored file reads them."""
+
+    def __init__(self, rows, table=None, path=None):
+        self.rows, self.table, self.path = rows, table, path
+
+    def collection(self, table):
+        return UploadRows(self.rows, table)
+
+    def where(self, *, filter):
+        assert (filter.field_path, filter.op_string) == ('raw_capture_paths', 'array_contains')
+        return UploadRows(self.rows, self.table, filter.value)
+
+    def stream(self):
+        listed = [
+            row for key, row in self.rows.items() if key[0] == self.table and self.path in row['raw_capture_paths']
+        ]
+        return [SimpleNamespace(to_dict=lambda row=row: row) for row in listed]
+
+    def document(self, key):
+        return SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: self.rows.get((self.table, key))))
 
 
 def lost_connection(blob, **_kwargs):
@@ -84,6 +114,7 @@ def world(audio_world, monkeypatch):  # noqa: F811
         (conversation_tombstones, 'db', world.firestore),
         (conversation_merge_jobs, 'merge_target', merge_target),
         (storage, 'get_firestore_client', lambda: world.firestore),
+        (batch_pipeline_purge, 'get_data_plane_firestore_client', lambda: UploadRows(markers)),
         (storage, 'audio_purge_gate', lambda uid: nullcontext()),
         (raw_live_route_writes, 'delete_conversation_routes', nothing),
     ]:
@@ -328,6 +359,18 @@ def test_a_later_pass_keeps_the_originals_of_a_conversation_that_nobody_deleted(
     assert world.run_later() == ['erased'] and world.labels() == {'from-a': ('a', None)}
 
 
+def test_a_source_deleted_after_its_merge_became_final_hands_its_original_to_the_merged_one(world):
+    """An old screen still shows the source until the merge has removed it. Its speech lives on."""
+    world.linked('m1')
+    world.merges['a'] = 'm1'
+    world.firestore.rows[marker('a')] = BY_OWNER
+    world.original('from-a', conversation_id='a')
+    storage.delete_conversation_audio_files(UID, 'a')
+    assert world.labels() == {'from-a': ('m1', '["m1"]')}
+    storage.delete_conversation_audio_files(UID, 'm1')
+    assert world.labels() == {}
+
+
 def test_a_later_pass_that_cannot_read_the_links_stays_owed(world):
     world.original('unclear', conversation_id='a', conversation_ids='{')
     world.firestore.rows[marker('a')] = BY_OWNER
@@ -438,8 +481,7 @@ def test_an_original_whose_links_cannot_be_read_is_kept_and_the_purge_fails(worl
     with pytest.raises(StoragePrefixPurgeError, match='2 kept'):
         storage.delete_conversation_audio_files(UID, 'a')
     assert world.labels() == kept and list(regional.list_blobs('')) == []  # Everything else is gone.
-    with pytest.raises(RuntimeError, match='links cannot be read'):
-        storage.delete_conversation_audio_files(UID, 'a', merged_into='m1')
+    storage.delete_conversation_audio_files(UID, 'a', merged_into='m1')  # Nothing erases it, so a merge goes on.
     assert world.labels() == kept
 
 
@@ -516,7 +558,9 @@ def test_each_stored_version_is_relabelled_and_a_label_changed_meanwhile_is_not_
 
 @pytest.mark.parametrize('gated', [False, True])
 def test_a_version_whose_label_changed_after_the_listing_is_not_erased(db, gated):  # noqa: F811
-    erase = lambda api: audio_purge.delete_linked_originals(api, UID, ['a'], holder=lambda _: None, real_gcs=True)
+    erase = lambda api: audio_purge.delete_linked_originals(
+        api, UID, ['a'], holder=lambda _: None, upload_users=lambda _: set(), real_gcs=True
+    )
     with storage.audio_purge_gate(UID) if gated else nullcontext():
         api = Api()
         erase(api)
@@ -554,7 +598,9 @@ def test_a_move_waits_for_a_running_deletion_and_then_leaves_the_retry_to_the_me
 
 def test_a_purge_that_lost_its_gate_changes_no_label_and_a_hold_stops_erasures_only(db):  # noqa: F811
     api = Api()
-    unlink = lambda: audio_purge.delete_linked_originals(api, UID, ['a'], holder=lambda cid: cid, real_gcs=True)
+    unlink = lambda: audio_purge.delete_linked_originals(
+        api, UID, ['a'], holder=lambda cid: None if cid == 'a' else cid, upload_users=pytest.fail, real_gcs=True
+    )
     with pytest.raises(holds.DestructiveGateTakeover), storage.audio_purge_gate(UID):
         unlink()
         assert api.patches == [(1, '["b"]'), (2, '["b"]')]

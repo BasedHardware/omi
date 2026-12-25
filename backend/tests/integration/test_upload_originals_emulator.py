@@ -35,9 +35,10 @@ def phone(lane, bucket, monkeypatch, tmp_path):  # noqa: F811
     audio = tmp_path / 'audio_omimobilebatch001_opus_16000_1_fs160_1000.bin'
     audio.write_bytes(b'recording')
 
-    def upload(batch):
+    def upload(batch, named=None):
         """What the upload route stored for this upload: the file, and the row that lists it."""
-        [path] = storage.archive_mobile_batch_raw_files(lane.uid, [str(audio)], {'sync_job_id': batch.binding.job_id})
+        details = {'sync_job_id': batch.binding.job_id, 'conversation_id': named}
+        [path] = storage.archive_mobile_batch_raw_files(lane.uid, [str(audio)], details)
         lane.projector.store.ref('intakes', batch.binding.job_id).set(
             {
                 'owner_id': lane.uid,
@@ -127,17 +128,19 @@ def test_a_purge_of_an_unfinished_upload_takes_its_file_in_a_later_pass(lane, ph
     assert phone.run_later() == {'erased'} and phone.label(path) is None
 
 
-def test_a_purge_of_one_part_leaves_the_file_to_the_finish_of_the_rest(lane, phone, met):  # noqa: F811
+@pytest.mark.parametrize('named', [False, True])
+def test_a_purge_of_one_part_leaves_the_file_to_the_finish_of_the_rest(lane, phone, met, named):  # noqa: F811
     batch = lane.seed(('a', 'b'), capture_at=1180.0)  # Each part belongs to its own conversation.
-    path = phone.upload(batch)
+    path = phone.upload(batch, batch.items[0].conversation_id if named else None)
     lane.finish(batch, 0)
     assert lane.projector.project(batch.ids[0]) is None
     [first] = active_rows(lane)
     phone.delete(first['id'])
     intake = lane.projector.store.ref('intakes', batch.binding.job_id).get().to_dict()
     assert intake['segment_ids'] == [batch.ids[1]] and intake['originals_also_used_by'] == [first['id']]
-    assert phone.label(path) == NONE
-    assert met() == {'unnamed': 1}  # Met by the erasure of the stored audio. The upload has not given it up.
+    # Met by the erasure of the stored audio. The upload has not given the file up.
+    assert phone.label(path) == ((first['id'], None) if named else NONE)
+    assert met() == {'awaited' if named else 'unnamed': 1}
     lane.finish(batch, 1)
     lane.projector.project(batch.ids[1])
     [rest] = active_rows(lane)

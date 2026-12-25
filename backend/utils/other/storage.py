@@ -1352,12 +1352,17 @@ def _original_errors():
 
 def delete_conversation_originals(uid: str, conversation_ids: List[str]) -> int:
     """Erase the originals that only these deleted conversations use. Returns how many must be looked at again."""
+    from database.batch_pipeline_purge import upload_users
+
     bucket = get_private_cloud_sync_bucket()
 
     @functools.cache
     def holder(cid: str) -> str | None:
+        # First: a person can tap a source on an old screen after its merge became final. The speech lives on.
         if target := conversation_merge_jobs.merge_target(uid, cid):
             return holder(target)
+        if cid in conversation_ids:
+            return None
         # A row can also go without a person: a merge that was undone, or a live session without sound.
         gone = conversation_tombstones.deleted_by_owner(uid, cid) and session_audio_purge_jobs.erasable(
             get_firestore_client(), uid, cid, conversation_ids[0]
@@ -1366,7 +1371,12 @@ def delete_conversation_originals(uid: str, conversation_ids: List[str]) -> int:
 
     with _original_errors():
         return audio_purge.delete_linked_originals(
-            bucket, uid, conversation_ids, holder=holder, real_gcs=uses_real_gcs_bucket(bucket)
+            bucket,
+            uid,
+            conversation_ids,
+            holder=holder,
+            upload_users=upload_users,
+            real_gcs=uses_real_gcs_bucket(bucket),
         )
 
 

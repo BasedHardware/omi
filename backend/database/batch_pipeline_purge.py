@@ -10,6 +10,7 @@ from typing import Any
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from database import batch_pipeline_queue_flow as flow
 from google.cloud import firestore
+from google.cloud.firestore_v1 import FieldFilter
 
 from database.batch_engine_pin import pin_fields
 from database._client import get_data_plane_firestore_client
@@ -62,6 +63,42 @@ def _belongs(data: dict, conversation_id: str | None) -> bool:
         )
     identities.add((data.get('projection') or {}).get('conversation_id'))
     return conversation_id in identities
+
+
+def placed_in(result: dict) -> set[str]:
+    """The conversations that one unit's parts went to, deleted ones included."""
+    receipts = list((result.get('projection_parts') or {}).values()) or [result.get('projection') or {}]
+    outputs = [output for receipt in receipts for output in (receipt.get('size_rollover_outputs') or [receipt])]
+    found = {row.get(key) for row in outputs for key in ('conversation_id', 'deleted_conversation_id')}
+    return {cid for cid in found if cid}
+
+
+def upload_users(path: str) -> set[str] | None:
+    """The conversations that hold speech of the unfinished uploads that list this stored file.
+
+    None: one of these uploads has speech left to place, so nobody can name them all yet. A finished one adds none,
+    because the label of the file names them.
+    """
+    client = get_data_plane_firestore_client()
+    users: set[str] = set()
+    for namespace in NAMESPACES:
+        listed = client.collection(f'{namespace}_intakes').where(
+            filter=FieldFilter('raw_capture_paths', 'array_contains', path)
+        )
+        for upload in (snapshot.to_dict() or {} for snapshot in listed.stream()):
+            if upload.get('expires_at'):
+                continue
+            results = [
+                result_document(client, namespace, unit).get().to_dict() or {}
+                for unit in upload.get('segment_ids') or ()
+            ]
+            states = {result.get('projection_state') for result in results}
+            if 'completed' in states:
+                continue
+            if states - {'ready'}:
+                return None
+            users |= set(upload.get(INTAKE_ORIGINALS_USED_BY) or ()).union(*map(placed_in, results))
+    return users
 
 
 def _references(data: dict) -> set[str]:

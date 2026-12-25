@@ -29,25 +29,20 @@ from utils.other import storage
 logger = logging.getLogger(__name__)
 
 
-def _outputs(result: dict[str, Any]) -> set[str]:
-    """The conversations that one unit's parts went to, deleted ones included."""
-    receipts = list((result.get('projection_parts') or {}).values()) or [result.get('projection') or {}]
-    outputs = [output for receipt in receipts for output in (receipt.get('size_rollover_outputs') or [receipt])]
-    found = {row.get(key) for row in outputs for key in ('conversation_id', 'deleted_conversation_id')}
-    return {cid for cid in found if cid}
-
-
 def follow(uid: str, paths: Collection[str], conversation_ids: Collection[str]) -> None:
     """Catch up with a conversation that a person deleted or merged before its link was there to be found."""
     for cid in sorted(conversation_ids):
         if conversation_tombstones.deleted_by_owner(uid, cid):
-            session_audio_purge_jobs.owe(uid, cid)
+            session_audio_purge_jobs.owe_originals(uid, cid)
         elif target := conversation_merge_jobs.merge_target(uid, cid):
             link(uid, paths, {target})
 
 
-def link(uid: str, paths: Collection[str], conversation_ids: set[str]) -> None:
-    """Add these conversations, or those they were merged into, to the links of these files. Safe to repeat."""
+def link(uid: str, paths: Collection[str], conversation_ids: set[str] | None) -> None:
+    """Add these conversations, or those they were merged into, to the links of these files. Safe to repeat.
+
+    None: nobody can say which conversations need these files. They lose their links, so nothing erases them.
+    """
 
     @functools.cache
     def holder(cid: str) -> str:
@@ -58,11 +53,11 @@ def link(uid: str, paths: Collection[str], conversation_ids: set[str]) -> None:
     bucket = storage.get_private_cloud_sync_bucket()
     gate = functools.partial(storage.owner_storage_write_gate, uid, bucket)
     try:
-        audio_purge.link_originals(bucket, uid, paths, conversation_ids, holder=holder, write_gate=gate)
+        links = audio_purge.link_originals(bucket, uid, paths, conversation_ids, holder=holder, write_gate=gate)
     except (GoogleAPICallError, RetryError) as error:
         # What it says names the file, so only its type goes on.
         raise RuntimeError(f'original uploads not linked: {type(error).__name__}') from None
-    follow(uid, paths, conversation_ids)
+    follow(uid, paths, links | (conversation_ids or set()))
 
 
 def link_finished(store: Any, binding: Any, result: dict[str, Any]) -> None:
@@ -73,10 +68,12 @@ def link_finished(store: Any, binding: Any, result: dict[str, Any]) -> None:
     paths = intake.get('raw_capture_paths')
     if not paths:
         return
+    results = [store.ref('results', unit).get().to_dict() or {} for unit in intake.get('segment_ids') or ()]
+    if any(row.get('projection_state') == 'erased' for row in results):
+        # A purge of that unit stopped before it could say on this row where the unit's speech had gone.
+        return link(binding.owner_id, paths, None)
     used = {*(result.get('new_memories') or ()), *(result.get('updated_memories') or ())}
-    if not used:
-        for segment_id in binding.segment_ids:
-            used |= _outputs(store.ref('results', segment_id).get().to_dict() or {})
+    used = used or set().union(*map(batch_pipeline_purge.placed_in, results))
     link(binding.owner_id, paths, used | set(intake.get(batch_pipeline_purge.INTAKE_ORIGINALS_USED_BY) or ()))
 
 
@@ -108,7 +105,9 @@ def _used(unit: tuple[dict[str, Any], dict[str, Any]], deleted: Collection[str])
     """The conversations of one purged unit. The purge takes a unit even before its speech is placed."""
     job, result = unit
     placed = {**job, 'projection': result.get('projection')}
-    return {cid for cid in deleted if batch_pipeline_purge.row_belongs(placed, cid)} | _outputs(result)
+    return {cid for cid in deleted if batch_pipeline_purge.row_belongs(placed, cid)} | batch_pipeline_purge.placed_in(
+        result
+    )
 
 
 def link_before_purge(
@@ -135,8 +134,7 @@ def link_before_purge(
             return  # Finished: linked then, or from before uploads were linked.
         users = _used(unit, deleted)
         if state != 'ready' and not users:
-            used = set()  # Nobody can say where this unit's speech went, or will go.
-            break
+            return link(uid, paths, None)  # Nobody can say where this unit's speech went, or will go.
         used |= users
     link(uid, paths, used)
 
