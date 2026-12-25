@@ -1463,6 +1463,9 @@ overlay:
           # SCA-9094 (#27657): set aside a v3 head that keeps tripping a closure budget or planning a deleted id.
           # Needs SIZE_QUARANTINE and BOUNDED_PENDING (default on). Rollback: 'off'.
           CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
+          # SCA-2520: the conversations-v3-sweep job on backend-sync removes expired, unreferenced transcript parts.
+          # Collection-group index on transcript_parts.transcript_retirement_oldest_at is READY. Rollback: revert this PR.
+          CONVERSATIONS_V3_MULTIPART_RECLAIM: {value: 'on', category: config}
           BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
           BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED: {value: 'true', category: config}
           BATCH_ADMISSION_LANGUAGE_SAMPLE_ENABLED: {value: 'false', category: rollout}
