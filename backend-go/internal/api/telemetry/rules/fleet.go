@@ -67,6 +67,7 @@ type FleetBacklogRegistry struct {
 	FirmwareBands []string
 	Observations  map[string][]FleetEdge
 	PassOutcomes  []string
+	UploadFiles   []string
 }
 
 type registryWire struct {
@@ -87,6 +88,7 @@ type registryWire struct {
 			Observations  map[string][]any `json:"observations"`
 			PassOutcomes  []string         `json:"pass_outcomes"`
 		} `json:"ring"`
+		UploadFiles []string `json:"upload_files"`
 	} `json:"sync_backlog"`
 }
 
@@ -106,6 +108,7 @@ func ParseFleetRegistry(raw []byte) (FleetRegistry, error) {
 			Builds: wire.SyncBacklog.Builds, Amounts: map[string][]FleetEdge{},
 			DrainCohorts: wire.SyncBacklog.Ring.DrainCohorts, FirmwareBands: wire.SyncBacklog.Ring.FirmwareBands,
 			Observations: map[string][]FleetEdge{}, PassOutcomes: wire.SyncBacklog.Ring.PassOutcomes,
+			UploadFiles: wire.SyncBacklog.UploadFiles,
 		},
 	}
 	for name, item := range wire.Histograms {
@@ -153,10 +156,12 @@ type FleetRing struct {
 	Passes       map[string]float64
 }
 
-// FleetBacklog is an accepted sync backlog snapshot.
+// FleetBacklog is an accepted sync backlog snapshot. UploadFiles is nil when the phone did
+// not report its refused recording files; an empty map is a report of none.
 type FleetBacklog struct {
-	Amounts map[string]float64
-	Ring    *FleetRing
+	Amounts     map[string]float64
+	Ring        *FleetRing
+	UploadFiles map[string]float64
 }
 
 // FleetSummary is a validated fleet beacon: closed labels and bounded counts only.
@@ -333,6 +338,14 @@ func fleetBacklog(snapshot map[string]any, registry FleetBacklogRegistry) (*Flee
 				return nil, false
 			}
 			out.Amounts[name] = value
+		}
+	}
+	if files, reported := snapshot["upload_files"].(map[string]any); reported {
+		out.UploadFiles = map[string]float64{}
+		for state, raw := range files {
+			if value, ok := numeric(raw); ok {
+				out.UploadFiles[state] = value
+			}
 		}
 	}
 	ring, present := snapshot["ring"].(map[string]any)

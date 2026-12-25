@@ -175,6 +175,38 @@ dashboard readback and the exact serving revision. Collect seven days of
 dashboard-only data before choosing warning/page thresholds, provisioning them
 through `backend/scripts/provision_monitoring_alerts.py`, and verifying alert drift.
 
+### Refused recording files
+
+Once per installation and UTC day a pilot phone adds `sync_backlog.upload_files` to its hourly
+summary: file counts for the signed-in account, by the states listed in `fleet_registry.json`.
+Zero states are omitted and `{}` reports none. The server adds them to three counters, labelled
+by platform and channel only:
+
+- `omi_client_upload_files_reports_total`: phones that reported that day.
+- `omi_client_upload_files_phones_total{state}`: phones with at least one file in the state.
+- `omi_client_upload_files_total{state}`: the files.
+
+The share of phones with such files on a day is `increase(phones[1d]) / increase(reports[1d])`.
+Do not sum longer ranges: the same phone and the same waiting file report every day.
+
+| State | Files on the phone |
+|---|---|
+| `stopped_sync_off` | never sent again: the server said cloud sync is off for the account |
+| `stopped_privacy_or_deleted` | never sent again: the server gave its privacy refusal, which is also its answer for a deleted recording |
+| `stopped_own_key` | never sent again: the recording belongs to an own-key or custom provider setup |
+| `stopped_age` | never sent again: a 503 at least 72 hours after the first refusal, only with `mobile-wal-temporary-503-retry-off` |
+| `stopped_recheck_refused` | stopped without a reason, then the permission check said no |
+| `stopped_refused_unlabelled` | an earlier build stored that the server's answer stopped the file, not which answer |
+| `stopped_unknown` | stopped by a build that stored no reason |
+| `daily_retry` | one try a day |
+| `recheck_no_answer` | part of `stopped_unknown`: the permission check was sent and got no usable answer |
+| `recheck_reopened` | running total since this account last signed in: files the permission check moved to the daily retry |
+| `refused_<status>` | files the server refused with that status for the first time since the last report; a file counts once per status, so do not add statuses up to files |
+
+The seven `stopped_*` states do not overlap. An older server answers 422 to the whole summary, so
+deploy this schema before a build that sends the field. The states add up to 328 series per
+instance, bringing the fleet ceiling to 9,234.
+
 ## Deploy and verify
 
 The existing `gcp_backend.yml` calls the shared deploy action. All four services
