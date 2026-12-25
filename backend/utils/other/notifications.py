@@ -205,7 +205,11 @@ def _generate_and_store_daily_summary(
             )
         else:
             conversations_data = conversations_db.get_conversations(
-                uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+                uid,
+                limit=recap_window.MAX_ROWS,
+                start_date=start_date_utc,
+                end_date=end_date_utc,
+                date_field='started_at',
             )
         conversations_data = [
             convo_data

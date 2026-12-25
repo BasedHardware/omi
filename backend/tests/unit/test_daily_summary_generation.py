@@ -190,6 +190,20 @@ def test_existing_day_is_one_firestore_read_and_no_llm(monkeypatch):
     gen.assert_not_called()
 
 
+def test_recap_for_a_chosen_day_reads_more_than_100_conversations(monkeypatch):
+    _install_generation_fakes(monkeypatch)
+    seen = {}
+    monkeypatch.setattr(
+        notif.conversations_db,
+        'get_conversations',
+        lambda *_a, limit=100, **_k: seen.update(limit=limit) or [{'is_locked': False, 'id': 'c1'}],
+    )
+
+    notif._generate_and_store_daily_summary('u1', '2026-08-20', datetime.utcnow(), datetime.utcnow())
+
+    assert seen['limit'] == notif.recap_window.MAX_ROWS
+
+
 # ---------------------------------------------------------------------------
 # POST /v1/users/daily-summaries
 # ---------------------------------------------------------------------------

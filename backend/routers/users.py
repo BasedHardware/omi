@@ -2077,7 +2077,7 @@ def test_daily_summary(
 
     # Get conversations for the date, excluding locked conversations
     conversations_data = conversations_db.get_conversations(
-        uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+        uid, limit=recap_window.MAX_ROWS, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
     )
     if conversations_data:
         conversations_data = [c for c in conversations_data if recap_window.may_read(c)]
@@ -2471,7 +2471,7 @@ def regenerate_daily_summary(
     conversations_data = recap_window.recorded_rows(uid, summary)
     if conversations_data is None:
         conversations_data = conversations_db.get_conversations(
-            uid, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
+            uid, limit=recap_window.MAX_ROWS, start_date=start_date_utc, end_date=end_date_utc, date_field='started_at'
         )
     else:
         start_date_utc, end_date_utc = recap_window.stored_range(summary) or (start_date_utc, end_date_utc)
