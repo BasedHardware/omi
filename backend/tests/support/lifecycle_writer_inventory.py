@@ -5147,7 +5147,7 @@ KNOWN_TERMINAL_WRITERS = {
         # Empties a deleted recording of its words. The status is on the list of kept fields, so it is never written.
         (
             'database/conversations_v3_text_erasure.py',
-            'erase_words.empty',
+            'empty_row.empty',
         ): 'known_extra_writer: deleted recording without a status field',
         # Keeps a merged Go source as a deleted redirect. It copies identity and merge fields, never a status.
         (

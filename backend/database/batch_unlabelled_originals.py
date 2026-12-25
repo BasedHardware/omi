@@ -21,7 +21,6 @@ from database._client import get_data_plane_firestore_client
 from database.batch_kept_files import KEPT_FIELD, change_links, file_of, link
 from database.batch_shared_units import SharedUnits
 from database.sync_content_documents import sync_content_document
-from database.sync_ledger import is_valid_completed_sync_content_result
 from utils.observability.recording_text_reasons import OriginalOutcome as Outcome
 
 ORIGINALS = Counter(
@@ -57,6 +56,9 @@ class UnlabelledOriginals:
 
     def _fed(self, upload: Mapping[str, Any]) -> set[str] | None:
         """Every recording an upload fed, or None if that is not known."""
+        # The ledger module loads the Redis client, which nothing else here needs.
+        from database.sync_ledger import is_valid_completed_sync_content_result
+
         content_id = upload.get('content_id')
         if not isinstance(content_id, str) or not content_id:
             return None
