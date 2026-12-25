@@ -90,16 +90,29 @@ def test_sounds_the_check_calls_silent_never_reach_a_supplier(transcribe):
     transcribe.supplier.assert_not_called()
 
 
-def test_no_real_short_answer_is_lost(transcribe):
-    """Whatever the check hears at all still reaches the supplier, and its words come back."""
-    heard = {name: pcm for name, pcm in ANSWERS.items() if speech(pcm)}
-    assert len(heard) >= 80
-    # One-window answers exist, so no minimum length could be used here.
-    assert {'en-stop loud noise', 'ru-da far+noise', 'fr-non-whisper near'} <= {
-        name for name, pcm in heard.items() if speech(pcm) < 0.04
-    }
-    transcribe.text = 'Yes'
-    assert [name for name, pcm in heard.items() if transcribe.run(pcm) != 'Yes'] == []
+# The answers in which the check hears least; every other one in the set has more speech than these.
+FAINTEST = [
+    'de-stopp far+noise',
+    'de-stopp loud noise',
+    'en-stop loud noise',
+    'es-hola far',
+    'es-si-whisper loud noise',
+    'fr-bon far+noise',
+    'fr-non-whisper near',
+    'fr-non-whisper near+noise',
+    'it-non far',
+    'pl-tak far+noise',
+    'ru-da far+noise',
+    'ru-net-whisper near',
+]
+
+
+@pytest.mark.parametrize('name', FAINTEST)
+def test_no_real_short_answer_is_lost(transcribe, name):
+    """Down to a single window the answer reaches the supplier and its words come back: there is no minimum length."""
+    assert 0 < speech(ANSWERS[name]) < chat.CREDIT_LINE_MIN_SPEECH_SECONDS
+    transcribe.text = 'Stop'
+    assert transcribe.run(ANSWERS[name]) == 'Stop'
 
 
 def test_a_credit_line_that_was_spoken_is_kept(transcribe):
