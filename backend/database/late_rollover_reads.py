@@ -11,8 +11,9 @@ DELETION_PAGE = 64
 def deletions_since(client: Any, uid: str, since: datetime) -> list[dict] | None:
     """Markers of the conversations deleted at or after ``since``. None: more than one page, so nothing is ruled out.
 
-    Audio is deleted after it is recorded, so ``since`` is the start of the audio. ``created_at`` cannot select them:
-    a conversation made from a late upload can carry another time than its audio.
+    Audio is deleted after it is recorded, so ``since`` is the start of the audio, less what the phone's clock may have
+    been off. ``created_at`` cannot select them: a conversation made from a late upload can carry another time than its
+    audio.
     """
     query = (
         client.collection('users')

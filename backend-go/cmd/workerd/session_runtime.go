@@ -124,7 +124,7 @@ func openSessionRuntime(ctx, startup context.Context, cfg config, q *queue.Store
 		ownerPending: func(ctx context.Context, uid string) (bool, error) {
 			return sessionprivacy.OwnerPending(ctx, docs, uid)
 		},
-		nativeRecord:   s.nativeRecord,
+		nativeRecord: s.nativeRecord, deletionsErase: cfg.deletionsErase(),
 		intake:         session.Intake{Queue: q, Store: store, Objects: objects},
 		observeInvalid: func(detail string) { invalid.WithLabelValues(detail).Inc() },
 		observeIntake:  func(outcome string) { intakes.WithLabelValues(outcome).Inc() },

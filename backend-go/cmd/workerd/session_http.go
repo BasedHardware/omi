@@ -51,6 +51,8 @@ type sessionHTTP struct {
 	byok bool
 	// nativeRecord admits the native_record and wal kinds (GO_BATCH_SESSION_NATIVE_RECORD).
 	nativeRecord bool
+	// deletionsErase says that whatever this service marks as deleted loses its audio too.
+	deletionsErase bool
 }
 
 // sessionOwnerProof is the signed edge claim. Funding is only present on an
@@ -127,6 +129,8 @@ func (s sessionHTTP) mount(mux *http.ServeMux) {
 			"version":               1,
 			"native_record":         s.nativeRecord,
 			"declared_server_batch": s.nativeRecord,
+			// Late uploads stop unless this is true (backend/utils/batch_pipeline/late_rollover.py).
+			"deletions_erase_audio": s.deletionsErase,
 		})
 	}))
 	mux.Handle("GET /internal/batch/session-ready", s.auth(func(w http.ResponseWriter, _ *http.Request, _ string) {

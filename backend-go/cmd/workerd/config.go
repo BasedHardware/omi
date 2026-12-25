@@ -180,6 +180,9 @@ func (c *config) readPostFenceStall(lookup lookupEnv) error {
 	return nil
 }
 
+// deletionsErase is false when a setting lets workerd mark conversations as deleted and leave their audio.
+func (c *config) deletionsErase() bool { return !c.quietRecovery && c.retractionOrigin == "" }
+
 func (c *config) readFinalizationAdapters(lookup lookupEnv) error {
 	c.summaryLedgerTTL = pipelineLedgerTTL(lookup)
 	if raw, set := lookup("WORKER_QUIET_RECOVERY_ENABLED"); set {

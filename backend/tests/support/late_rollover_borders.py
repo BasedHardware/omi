@@ -60,9 +60,15 @@ class Go:
     def __init__(self, rows):
         self.rows, self.pieces, self.receipts, self.sent, self.asked = rows, [], {}, [], []
         self.statuses, self.down = {}, False
+        self.settings, self.settings_asked = {'version': 1, 'native_record': True, 'deletions_erase_audio': True}, 0
 
     def __call__(self, method, path, uid, payload=None, **options):
         assert uid == UID
+        if path == '/internal/batch/session-native-ready':
+            self.settings_asked += 1
+            if isinstance(self.settings, Exception):
+                raise self.settings
+            return self.settings
         if method == 'GET':
             assert path.startswith('/internal/batch/session-status/')
             return self.statuses.get(path.rpartition('/')[2])
@@ -338,6 +344,7 @@ def connect(world, client, monkeypatch, request):
     monkeypatch.setattr(_client, '_data_plane_firestore_client', database)
     monkeypatch.setattr(sync_record_wait_cache, '_marker_redis', case.redis)
     monkeypatch.setattr(late_rollover, 'time', case.clock)
+    monkeypatch.setattr(late_rollover, '_go_erases_until', float('-inf'))
     monkeypatch.setattr(late_rollover, 'offline_pcm_speech_segments', loud)
     # The synthetic rows are those of the dev namespace, and only production sends recordings to Go.
     monkeypatch.setattr(go_batch, 'production_session_cohort', lambda: True)

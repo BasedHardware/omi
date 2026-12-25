@@ -94,6 +94,10 @@ LEFTOVER_SECONDS = 10.0
 # Go joins sessions of one phone up to this far apart (session.CaptureGap), and stored ends may miss trailing audio.
 NEAR_SECONDS = 120.0
 MAX_RANGE_SECONDS = 12 * 3600  # the longest recording
+# The phone's clock may have been this far off while it recorded, though it is right again at the upload. Whatever was
+# deleted this near may be this very sound.
+CLOCK_GAP_SECONDS = 12 * 3600
+GO_ASKED_SECONDS = 60.0
 MAX_CONVERSATIONS = 16
 MAX_READS = 400
 MAX_CUTS = 16
@@ -134,9 +138,12 @@ OUTCOMES = (
     'audio',
     'busy',
     'changed',
-    'clock',
+    'clock',  # nothing but a clock 1 s to 2 min off
+    'clock_far',
+    'clock_unknown',
     'deleted',
     'failed',
+    'go_deletions',
     'go_failed',
     'go_held',
     'go_recording',
@@ -172,8 +179,8 @@ seconds = Counter(
 )
 for _outcome in OUTCOMES:
     uploads.labels(_outcome)
-# Missing speech the phone keeps, because sending it could double words or grow a finished recording.
-KEPT_SPEECH = ('has_words', 'inside_recording', 'live_sound')
+# Missing speech the phone keeps, because sending it could double words, grow a finished recording or give a wrong time.
+KEPT_SPEECH = ('clock', 'has_words', 'inside_recording', 'live_sound')
 for _kind in ('covered', 'sent', 'silent', 'leftover', *KEPT_SPEECH, 'refused'):
     seconds.labels(_kind)
 # So that phones with hundreds of old files cannot fill the threads that every upload shares.
@@ -221,6 +228,22 @@ def enabled(uid: str) -> bool:
     return reliability_experiments.enabled(reliability_experiments.LATE_ROLLOVER_UPLOAD_FLAG_KEY, uid)
 
 
+_go_erases_until = float('-inf')
+
+
+def _go_erases(uid: str) -> bool:
+    """Whether Go erases the audio of whatever it marks as deleted. If not, nothing here may run.
+
+    A repeat would take an accepted upload for a deleted one and erase its original. A yes counts for a minute.
+    """
+    global _go_erases_until
+    if time.monotonic() >= _go_erases_until:
+        if not go_session.deletions_erase_audio(uid):
+            return False
+        _go_erases_until = time.monotonic() + GO_ASKED_SECONDS
+    return True
+
+
 def _at(value: float) -> datetime:
     return datetime.fromtimestamp(value, timezone.utc)
 
@@ -260,7 +283,13 @@ def _may_hold(marker: dict, files: list[Span]) -> bool:
     start = _time(marker.get('started_at'), _time(marker.get('created_at'), 0.0) - 3600)
     if marker.get('has_merged_sources') or start <= 0:
         return True
-    return any(start <= end + NEAR_SECONDS and start >= begin - MAX_RANGE_SECONDS for begin, end in files)
+    before, after = MAX_RANGE_SECONDS + CLOCK_GAP_SECONDS, CLOCK_GAP_SECONDS
+    return any(begin - before <= start <= end + after for begin, end in files)
+
+
+def _deletions(upload: Upload, start: float) -> list[dict] | None:
+    """What may have been deleted since this audio was recorded, whatever the phone's clock said then."""
+    return deletions_since(upload.store.client, upload.uid, _at(start - CLOCK_GAP_SECONDS))
 
 
 def _in_time(upload: Upload) -> None:
@@ -284,7 +313,7 @@ def compare(upload: Upload, files: list[Span]) -> Found:
     _in_time(upload)
     client, uid = upload.store.client, upload.uid
     rows = rows_touching(client, uid, _at(low - NEAR_SECONDS), _at(high + NEAR_SECONDS))
-    markers = deletions_since(client, uid, _at(low))
+    markers = _deletions(upload, low)
     if rows is None or markers is None:
         raise Refused('many_conversations')
     if any(row.get('deleted') for row in rows) or any(_may_hold(marker, files) for marker in markers):
@@ -336,7 +365,8 @@ def compare(upload: Upload, files: list[Span]) -> Found:
                 continue
             if row.get('recording') and row.get('client_device_id') == upload.device:
                 recordings.append((*span, _closed_live(row)))
-            if same_recording or ONE_IPHONE.fullmatch(upload.device) and same_phone and touches:
+            # Even a second that another recording of this iPhone has must not be sent again.
+            if same_recording or ONE_IPHONE.fullmatch(upload.device) and same_phone and _touches(span, files, 0.0):
                 if row.get('record_lane_owner') == OWNER and not row.get('record_audio_closed') and touches:
                     raise Refused('unfinished')
                 held = None
@@ -571,7 +601,7 @@ def _compare_again(upload: Upload, files: list[Span], found: Found, created: lis
     """The files are stored now. Everything must still hold, and they must be linked to every conversation there is."""
     now = compare(upload, files)
     before, after = (each.neighbours if wide else each.holding for each in (found, now))
-    if not enabled(upload.uid) or now != found or not set(after) <= set(before):
+    if not enabled(upload.uid) or not _go_erases(upload.uid) or now != found or not set(after) <= set(before):
         raise Refused('changed')
     # A deletion that ended before the files were linked has missed them, and an earlier try may have linked them.
     links = linked_conversations(upload.uid, list(upload.paths))
@@ -589,8 +619,7 @@ def _still_stored(upload: Upload) -> bool:
     links = linked_conversations(upload.uid, list(upload.paths))
     if links is None:
         return False
-    since = min(get_timestamp_from_path(path) for path in upload.paths)
-    markers = deletions_since(upload.store.client, upload.uid, _at(since))
+    markers = _deletions(upload, min(get_timestamp_from_path(path) for path in upload.paths))
     if markers is None:
         raise Refused('many_conversations')
     if any(marker['id'] in links for marker in markers):
@@ -600,7 +629,7 @@ def _still_stored(upload: Upload) -> bool:
 
 def _erase_if_deleted(upload: Upload, files: list[Span], created: list[tuple[str, int]]) -> None:
     """A deletion that began before the files were stored and linked may have missed them. The phone still has them."""
-    markers = deletions_since(upload.store.client, upload.uid, _at(min(start for start, _ in files)))
+    markers = _deletions(upload, min(start for start, _ in files))
     if markers is None or any(_may_hold(marker, files) for marker in markers):
         erase_created_originals(upload.uid, created)
 
@@ -645,6 +674,8 @@ async def accept(
         if not await run_blocking(db_executor, enabled, uid):
             return None
         outcome = 'failed'
+        if not await run_blocking(sync_executor, _go_erases, uid):
+            raise Refused('go_deletions')
         async with _turn(uid):
             try:
                 response, outcome = await _accept(upload, content_id, clock, paths, admit)
@@ -675,7 +706,7 @@ async def erase_left_behind(uid: str, paths: list[str], response: JSONResponse) 
             return
         if not str(json.loads(bytes(response.body)).get('code')).endswith('_privacy_blocked'):
             return
-        if await run_blocking(db_executor, enabled, uid):
+        if await run_blocking(db_executor, enabled, uid) and await run_blocking(sync_executor, _go_erases, uid):
             await run_blocking(storage_executor, erase_deleted_originals, uid, paths)
     except Exception as error:
         logger.warning('event=late_rollover outcome=not_erased exception_type=%s', type(error).__name__)
@@ -683,14 +714,19 @@ async def erase_left_behind(uid: str, paths: list[str], response: JSONResponse) 
 
 async def _accept(upload: Upload, content_id: str, clock, paths, admit) -> tuple[JSONResponse, str]:
     ahead = phone_clock_ahead(clock)
-    if ahead is None or abs(ahead) > CLOCK_LIMIT_SECONDS:
-        raise Refused('clock')
+    if ahead is None:
+        raise Refused('clock_unknown')
+    if abs(ahead) > NEAR_SECONDS:
+        raise Refused('clock_far')
+    wrong_clock = abs(ahead) > CLOCK_LIMIT_SECONDS
     # Under its own id: a Go receipt under the file's id would make this look like a recording that Go holds.
     late_id = hashlib.sha256(f'late-rollover-v1:{content_id}'.encode()).hexdigest()
     receipt = await run_blocking(sync_executor, go_session.committed_receipt, upload.uid, upload.pin.epoch, late_id)
     if receipt is not None:
         if receipt['status'] == 'failed':
             raise Refused('go_failed')  # the phone keeps its file either way, but a 202 marks it as uploaded
+        if wrong_clock:
+            raise Refused('clock')
         if await run_blocking(storage_executor, _still_stored, upload):
             handoff_committed()
             return start_response(receipt), 'repeated'
@@ -712,6 +748,8 @@ async def _accept(upload: Upload, content_id: str, clock, paths, admit) -> tuple
         if cuts:
             await run_blocking(db_executor, _check_target, upload, sent, found, clock[1])
             await run_blocking(storage_executor, _check_doubles, upload, sent, found)
+        if wrong_clock:  # after every other reason, so that this counts what the clock alone keeps away
+            raise Refused('clock')
         keys = [go_session.chunk_key(upload.uid.encode(), audio_unit(at, pcm).wav, at) for at, pcm in cuts]
         wide = bool(cuts) or upload.taken
         if not await run_blocking(

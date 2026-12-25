@@ -25,8 +25,8 @@ func TestWorkerdLeavesFinalizationUnclaimedWithoutServingPorts(t *testing.T) {
 		t.Fatal("workerd did not separate declaration from a complete handler")
 	}
 	cfg, err := readConfig(envLookup(fixtureEnv()), false)
-	if err != nil || cfg.summaryRepair {
-		t.Fatalf("default summary setting: %v %v", cfg.summaryRepair, err)
+	if err != nil || cfg.summaryRepair || !cfg.deletionsErase() {
+		t.Fatalf("default settings: %v %v %v", cfg.summaryRepair, cfg.deletionsErase(), err)
 	}
 	env := fixtureEnv()
 	env["WORKER_SUMMARY_REPAIR_ENABLED"], env["ENRICHMENT_MAX_AGE_HOURS"] = "true", "1.5"
@@ -50,7 +50,7 @@ func TestWorkerdValidatesArchiveAndRetractionComposition(t *testing.T) {
 	env["LISTEN_FINALIZATION_TASKS_HANDLER_URL"] = "https://backend.fixture.test/v1/conversation-finalization-jobs/run"
 	cfg, err := readConfig(envLookup(env), false)
 	if err != nil || cfg.privateArchive != "private-fixture" || cfg.derivedArchive != "regional-fixture" ||
-		cfg.retractionAudience != env["LISTEN_FINALIZATION_TASKS_HANDLER_URL"] {
+		cfg.retractionAudience != env["LISTEN_FINALIZATION_TASKS_HANDLER_URL"] || cfg.deletionsErase() {
 		t.Fatalf("adapter config: %v", err)
 	}
 	env["WORKER_MERGE_RETRACTION_ORIGIN"] = "http://backend.fixture.test"
@@ -72,8 +72,8 @@ func TestQuietRecoveryRequiresCompleteRuntime(t *testing.T) {
 	}
 	env["BUCKET_PRIVATE_CLOUD_SYNC"] = "private-fixture"
 	cfg, err := readConfig(envLookup(env), false)
-	if err != nil || !cfg.quietRecovery {
-		t.Fatalf("quiet recovery opt-in: %v %v", cfg.quietRecovery, err)
+	if err != nil || !cfg.quietRecovery || cfg.deletionsErase() {
+		t.Fatalf("quiet recovery opt-in: %v %v %v", cfg.quietRecovery, cfg.deletionsErase(), err)
 	}
 	runtime := finalizationRuntime{family: &finalization.Service{}}
 	if err := runtime.registerQuietRecovery(false, true, clock.System{}); err != nil || runtime.quiet != nil {

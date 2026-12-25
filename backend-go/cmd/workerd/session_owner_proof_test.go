@@ -30,7 +30,7 @@ func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
 	subject := base64.RawURLEncoding.EncodeToString([]byte("owner"))
 	for _, enabled := range []bool{false, true} {
 		edge := s
-		edge.nativeRecord = enabled
+		edge.nativeRecord, edge.deletionsErase = enabled, !enabled
 		mux := http.NewServeMux()
 		edge.mount(mux)
 		const readyPath = "/internal/batch/session-native-ready"
@@ -45,7 +45,8 @@ func TestSessionOwnerProofBindsMethodAndPath(t *testing.T) {
 		mux.ServeHTTP(response, req)
 		var ready map[string]any
 		if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &ready) != nil ||
-			ready["version"] != float64(1) || ready["native_record"] != enabled {
+			ready["version"] != float64(1) || ready["native_record"] != enabled ||
+			ready["deletions_erase_audio"] != !enabled {
 			t.Fatal("native readiness did not match the admission switch")
 		}
 	}

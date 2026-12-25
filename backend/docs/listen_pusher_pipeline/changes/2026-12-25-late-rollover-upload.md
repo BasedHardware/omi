@@ -9,8 +9,8 @@ With the switch `late_rollover_upload` on for an account in Go custody (`to_go` 
 
 1. The conversation must be the later part of the same recording (`external_data.recording_origin_id` is the sent
    session; same user, source and device), closed, with cloud sync on, and not deleted, locked, discarded or merged.
-   No file may lie over 12 h (the longest recording) before its start or after its end: if the phone had another clock
-   while it recorded, the time of a deletion says nothing about the files.
+   No file may lie over 12 h (the longest recording) before its start or after its end: with a clock that wrong while
+   it recorded, the time of a deletion would say nothing about the files.
 2. The files' time is compared with the sound of every conversation that overlaps it and with what Go holds
    (`POST /internal/batch/session-pieces`). Another conversation counts only from the same iPhone.
 3. Every original file is stored under the conversation, read back, and compared by size and hash.
@@ -49,6 +49,17 @@ next. So a file of which the server has nothing is sent, or refused when it is u
 recordings with old sources move to "unclear". Do not compare it with earlier days.
 
 ## Deletion
+
+The phone's clock may have been up to 12 h wrong while it recorded and be right again at the upload. So an upload is
+refused (`deleted`) when anything was deleted that may have been recorded within 12 h of the files, on either side: a
+conversation that began between 24 h before a file (12 h more, because a marker has no end) and 12 h after it, deleted
+at any time since 12 h before the file. Of 1,346 files of 120 people that would otherwise be accepted, this refuses 65.
+
+Nothing runs at all unless workerd says that its own deletions erase the audio (`deletions_erase_audio` of
+`GET /internal/batch/session-native-ready`). With `WORKER_QUIET_RECOVERY_ENABLED` or `WORKER_MERGE_RETRACTION_ENABLED`
+it marks conversations as deleted and leaves their audio. A repeat would then take an accepted upload for a deleted one
+and erase its original. A yes counts for a minute in each process. Any other answer, or none, refuses the upload
+(`go_deletions`) before anything is read or erased. See `docs/runbooks/late-rollover-upload.md`.
 
 The stored files are linked to every conversation that has sound of this time, however little: the recordings, Go
 conversations and Go sessions that touch it. If speech goes to Go, they are also linked to every conversation that may
@@ -101,7 +112,9 @@ start to the last check (`slow`), which is also made before each file is stored.
 The claim on the account ends with the request, or by itself after 120 s; the claim on the files after 180 s.
 
 The phone's clock is its send time against the arrival, so a connection that takes over a second to open looks like a
-slow clock and is refused (`clock`). The phone sends the file again the next day.
+slow clock and is refused. The phone sends the file again the next day. `clock` counts the uploads that nothing but a
+clock 1 s to 2 min off keeps away, so for these everything else is compared first. That is what a limit of 2 min would
+let in. `clock_far` is further off, and `clock_unknown` has no usable send time.
 
 ## Known limits
 
@@ -109,25 +122,19 @@ slow clock and is refused (`clock`). The phone sends the file again the next day
   stored: by another upload, by a second try with a new neighbour, or because the route had stored the file first
   (`audio_omimobilebatch…`). It then goes with the next deletion of another linked conversation or of the account. If
   the phone does send the file again, every try is refused (`deleted`), and the phone keeps it.
-- **A phone clock that was wrong by less than 12 h while it recorded** and is right again at the upload. A deletion of
-  this sound is then not found by its time, and the deleted speech can come back as a new conversation.
 - **A fast phone clock on an equally slow connection** passes the 1 s limit. The speech is then sent as much too late
   as the clock is ahead: a little at one end gets no words, a little at the other gets them twice.
 - **Too many links.** All files of one upload get the same links, and links are never taken back when a later try has
   nothing to send. Deleting a neighbour can then erase the original of a conversation that is kept. Its words and its
   live sound stay.
-- **A repeat after a lost answer** can store a file again though one of several Go sessions that got its speech was
-  deleted, if that session starts more than 120 s after the file. If all of them were deleted, Go refuses the repeat.
 - **An original stored again by a repeat** does not list its pieces. The same audio in another bundle is then refused
   (`go_unclear`) every time, and the phone keeps the file.
 - **Storing that takes longer than the claims last**, with a deletion at the same moment: a second request can be
   answered as completed while the first one erases the copy.
-
 - **A linked neighbour that the person deletes, or merges into another conversation, after the answer.** The ordinary
   clean-up then erases the original, as it does for every upload.
-- **Markers without a clean-up.** Go's `WORKER_QUIET_RECOVERY_ENABLED` and `WORKER_MERGE_RETRACTION_ENABLED`, both off
-  by default, mark a conversation as deleted without erasing its audio. Before one of them is switched on, look at this
-  path: a repeat would be refused, and would erase the original of an accepted upload that is linked to it.
+- **A setting of Go's that is switched on while late uploads are still accepted.** While workerd is rolled out, a copy
+  without the setting can still say yes for some minutes, and a repeat could erase an original in that time.
 
 ## Metrics and rollout
 

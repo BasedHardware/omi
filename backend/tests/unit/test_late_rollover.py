@@ -51,6 +51,8 @@ from utils.other import storage
 from utils.sync.capture_manifest import issue_capture_manifest
 
 DAY = 86400
+HALF_DAY = 12 * 3600
+FAR = 3 * DAY  # a deletion with this time is found by the links of the files, never by its time
 V3 = 'CONVERSATIONS_V3_UID_ALLOWLIST'
 ROWS = ('users', UID, 'conversations')
 TARGET, FIRST = (*ROWS, CID), (*ROWS, ORIGIN)
@@ -318,10 +320,10 @@ def test_a_short_hole_counts_only_for_the_file_it_is_in(late):
     assert late.seconds == {'covered': 11.7, 'sent': 8.0, 'leftover': 3.3}
 
 
-def another(case, **changes):
+def another(case, begin=0.0, end=40.0, **changes):
     """A second conversation of the person, recorded at the same time, with a finished unit for all of it."""
     row = dict(case.rows[TARGET], id='other', external_data=dict(recording_origin_id='another recording'))
-    row.update(started_at=at(case.start), finished_at=at(case.start + 40), **changes)
+    row.update(started_at=at(case.start + begin), finished_at=at(case.start + end), **changes)
     case.rows[(*ROWS, 'other')] = row
     content, segment = late_rollover.record_identity(UID, 'other')
     case.rows[(NS + '_intakes', 'bp_' + content)] = dict(segment_ids=[segment])
@@ -329,8 +331,8 @@ def another(case, **changes):
         case.rows[UNIT],
         segment_id=segment,
         audio_uri='gs://another',
-        capture_at=float(case.start),
-        duration_seconds=40.0,
+        capture_at=case.start + begin,
+        duration_seconds=end - begin,
         state='committed',
     )
 
@@ -338,6 +340,18 @@ def another(case, **changes):
 def test_another_conversation_of_the_same_iphone_counts(late):
     another(late)
     assert late.send() == 'covered'
+
+
+@pytest.mark.parametrize('begin, end, sent', [(-60.0, 1.5, (1.5, 28.5)), (28.5, 80.0, (0.0, 28.5))])
+def test_a_second_that_another_recording_has_is_not_sent_again(late, begin, end, sent):
+    late.place(7200, unit=(-300.0, -290.0))
+    another(late, begin, end)
+    assert late.send() == 'sent'
+    ((chunk,),) = [upload.chunks for upload in late.go.sent]
+    assert (chunk.at - late.start, len(chunk.pcm) / 2 / RATE) == pytest.approx(sent, abs=0.01)
+    late.claims.clear(), late.go.pieces.clear(), late.go.receipts.clear()
+    said = (int(begin > 0) * 29, voice(1, seed=3))
+    assert late.send(said) == 'covered' and len(late.go.sent) == 1
 
 
 def test_another_phone_neither_covers_nor_doubles(late):
@@ -407,9 +421,6 @@ def test_other_owners_and_removed_recordings_stay_out(late, path, change):
     assert not late.go.sent and not late.originals()
 
 
-HALF_DAY = 12 * 3600
-
-
 @pytest.mark.parametrize(
     'begins, ends, near',
     [
@@ -422,13 +433,11 @@ HALF_DAY = 12 * 3600
     ],
 )
 def test_files_over_twelve_hours_from_the_recording_are_refused(late, begins, ends, near):
-    """The phone's clock was wrong while it recorded, so the deletion of this sound has another time than the file."""
+    """The phone's clock was wrong while it recorded by more than a deletion of this sound is looked for."""
     late.place(5 * DAY)
     times = {'started_at': begins, 'finished_at': ends}
     late.rows[TARGET].update({key: None if value is None else at(late.start + value) for key, value in times.items()})
     late.rows[UNIT].update(capture_at=late.start + (begins or -600))
-    late.rows.pop(FIRST)
-    deleted(late, 'first', (begins or -HALF_DAY) - 3000)  # found by its time only near the file
     if near:
         assert late.send() == 'sent'
     else:
@@ -601,9 +610,45 @@ def test_nothing_is_accepted_unless_every_original_was_read_back(late, unit, fau
     refused(late, outcome)
 
 
-@pytest.mark.parametrize('skew', [None, 1.4, -1.4, 6.0, 900.0])
-def test_a_wrong_or_unknown_phone_clock_keeps_the_refusal(late, skew):
-    refused(late, 'clock', skew=skew)
+@pytest.mark.parametrize(
+    'skew, outcome',
+    [
+        (None, 'clock_unknown'),
+        (900.0, 'clock_unknown'),
+        (125.0, 'clock_far'),
+        (-125.0, 'clock_far'),
+        (115.0, 'clock'),
+        (-115.0, 'clock'),
+        (1.4, 'clock'),
+        (-1.4, 'clock'),
+    ],
+)
+def test_a_wrong_or_unknown_phone_clock_keeps_the_refusal(late, skew, outcome):
+    refused(late, outcome, skew=skew)
+    assert not late.originals()
+    assert late.seconds == ({'clock': 26.0, 'refused': 30.0} if outcome == 'clock' else {})
+
+
+@pytest.mark.parametrize(
+    'change, outcome',
+    [
+        (lambda case: case.rows[TARGET].update(is_locked=True), 'restricted'),
+        (lambda case: deleted(case, 'gone', 5), 'deleted'),
+        (lambda case: heard_live(case, (10, 12)), 'has_words'),
+        (lambda case: another(case, client_device_id='ios_87654321'), 'other_conversation'),
+        (lambda case: case.place(7200, unit=(-5.0, 40.0)), 'clock'),  # nothing was missing
+    ],
+)
+def test_the_clock_is_counted_only_when_nothing_else_refuses(late, change, outcome):
+    change(late)
+    refused(late, outcome, skew=1.4)
+    assert not late.originals()
+
+
+def test_a_repeat_with_a_wrong_clock_keeps_the_refusal_and_the_original(late):
+    assert late.send() == 'sent'
+    refused(late, 'clock', skew=1.4)
+    stored(late)
 
 
 @pytest.mark.parametrize('skew', [0.9, -0.9])
@@ -1012,7 +1057,7 @@ def test_a_file_in_a_row_of_pieces_is_linked_to_every_name_its_session_may_have(
         times = dict(start=late.start + start, end=late.start + end)
         late.go.pieces.append(dict(times, key=letter * 64, state='text', device=PHONE, conversation=''))
         names.append(f'bss_{letter * 64}')
-    deleted(late, names[-1], 200)
+    deleted(late, names[-1], FAR)
     assert late.send() == 'covered'
     (original,) = late.originals().values()
     links = {CID, *names[:-1], *map(go_session.successor_id, names)}
@@ -1073,10 +1118,108 @@ def test_speech_never_joins_a_session_that_belongs_to_a_live_recording(late):
     assert late.send((0, np.zeros(30 * RATE))) == 'silent'
 
 
-def deleted(case, name, start):
-    """The person deletes a conversation that began ``start`` seconds after the file."""
-    times = {'deleted_at': at(case.start + 7000), 'started_at': at(case.start + start)}
+def deleted(case, name, start, when=7000):
+    """The person deletes a conversation that began ``start`` seconds after the file, ``when`` seconds after it."""
+    times = {'deleted_at': at(case.start + when), 'started_at': at(case.start + start)}
     case.rows[(*ROWS[:2], 'deleted_conversations', name)] = times
+
+
+@pytest.mark.parametrize(
+    'start, when, outcome',
+    [
+        # It may have begun 12 h before the file, and the clock may have been 12 h off either way.
+        (5 - 2 * HALF_DAY, 7000, 'deleted'),
+        (-5 - 2 * HALF_DAY, 7000, 'sent'),
+        (30 + HALF_DAY - 5, 7000, 'deleted'),
+        (30 + HALF_DAY + 5, 7000, 'sent'),
+        # Deleted before the file's own time.
+        (-2 * HALF_DAY + 60, 5 - HALF_DAY, 'deleted'),
+        (-2 * HALF_DAY + 60, -5 - HALF_DAY, 'sent'),
+    ],
+)
+def test_anything_deleted_within_twelve_hours_keeps_the_refusal(late, start, when, outcome):
+    """The phone's clock may have been wrong while it recorded, and be right again now."""
+    late.place(5 * DAY)
+    deleted(late, 'gone', start, when)
+    if outcome == 'sent':
+        assert late.send() == 'sent'
+    else:
+        refused(late, outcome)
+        assert not late.originals()
+
+
+def test_a_deletion_before_the_files_own_time_leaves_no_new_copy(late):
+    late.once_stored(lambda: deleted(late, 'gone', -HALF_DAY, -60))
+    refused(late, 'deleted')
+    assert not late.originals()
+
+
+def test_a_repeat_after_a_deletion_before_the_files_own_time_is_refused(late):
+    neighbour = made_by_go(late, 140, 200)
+    lose_the_answer(late, lambda case: None)
+    late.rows.pop((*ROWS, neighbour))
+    deleted(late, neighbour, FAR, -60)
+    refused(late, 'deleted')
+    assert not late.originals()
+
+
+UNSAID = [
+    {'version': 1, 'native_record': True, 'deletions_erase_audio': False},
+    {'version': 1, 'native_record': True},  # a workerd from before this answer
+    {'version': 1, 'deletions_erase_audio': 'true'},
+    {'version': 2, 'deletions_erase_audio': True},
+    None,
+    go_session.GoAdmissionUnavailable('down'),
+    go_session.GoAdmissionRefused('refused'),
+]
+
+
+@pytest.mark.parametrize('answer', UNSAID)
+def test_nothing_runs_unless_go_says_that_its_deletions_erase_audio(late, answer):
+    said, late.go.settings = late.go.settings, answer
+    late.queried.clear()
+    refused(late, 'go_deletions')
+    assert not {'conversations', 'deleted_conversations'}.intersection(query.name for query in late.queried)
+    assert not late.go.asked and not late.originals() and not late.claims and not late.seconds
+    late.go.settings = said  # and goes on by itself
+    assert late.send() == 'sent'
+
+
+def test_go_is_asked_once_a_minute_while_its_deletions_erase_audio(late):
+    assert late.send() == 'sent'
+    late.go.settings = UNSAID[0]
+    late.clock.skip(50)
+    assert late.send() == 'repeated' and late.go.settings_asked == 1
+    late.clock.skip(20)
+    refused(late, 'go_deletions')
+    assert late.go.settings_asked == 2
+
+
+def test_a_setting_of_go_that_changes_before_sending_sends_nothing(late):
+    late.place(7200, unit=(-5.0, 40.0))
+    assert late.send() == 'covered'
+    late.place(7200)
+    late.go.receipts.clear(), late.claims.clear()
+    late.go.settings = UNSAID[0]
+    late.clock.skip(50)
+    late.once_stored(lambda: late.clock.skip(15))
+    refused(late, 'changed')
+
+
+@pytest.mark.parametrize('named', [False, True])
+def test_what_go_only_marks_as_deleted_erases_no_original(late, named):
+    late.place(7200, unit=(-5.0, 90.0))
+    neighbour = made_by_go(late, 10, 60)
+    assert late.send() == 'covered'
+    late.claims.clear(), late.clock.skip(70)
+    late.go.settings = UNSAID[0]
+    if named:
+        named_conversation_goes(late)
+        assert late.post().status_code == 409 and not late.outcome()
+    else:
+        deleted(late, neighbour, 10)
+        refused(late, 'go_deletions')
+    stored(late)
 
 
 @pytest.mark.parametrize(
@@ -1209,7 +1352,7 @@ def test_what_was_left_goes_even_among_too_many_deletions(late):
 
 def named_conversation_goes(case):
     case.rows[TARGET]['deleted'] = True
-    deleted(case, CID, 200)  # it starts too long after the file to be found by its time
+    deleted(case, CID, FAR)
 
 
 @pytest.mark.parametrize('manifest', [False, True])
@@ -1365,7 +1508,7 @@ def session_after_a_piece(case):
 
 def session_goes(case, name):
     """The person deletes it, and the clean-up of that deletion ends."""
-    deleted(case, name, 200)
+    deleted(case, name, FAR)
     erase(case, name)
 
 
@@ -1385,7 +1528,7 @@ def goes_before_the_files_are_stored(case, name):
 
 
 def goes_and_a_linked_copy_stays(case, name):
-    assert left_behind(case, no_delete_succeeds, lambda: deleted(case, name, 200)) == 1
+    assert left_behind(case, no_delete_succeeds, lambda: deleted(case, name, FAR)) == 1
     refused(case, 'deleted')
 
 
@@ -1426,7 +1569,7 @@ def test_an_original_from_before_the_deletion_of_a_session_goes_with_it(late, or
     if original == 'erased':
         session_goes(late, session)
     else:
-        deleted(late, session, 200)
+        deleted(late, session, FAR)
         refused(late, 'deleted')
     assert not late.originals()
 
