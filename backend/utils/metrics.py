@@ -1078,27 +1078,6 @@ DESKTOP_UPDATE_FEED_VALID = Gauge(
     ['platform', 'channel'],
 )
 
-OMI_SYNC_DISPATCH_ATTEMPTS_TOTAL = Counter(
-    'omi_sync_dispatch_attempts_total',
-    (
-        'Sync v2 dispatch attempts by selected mode and app build (denominator for fallback rates). '
-        'Counters are per-pod; alert queries must sum() across job=backend-listen-metrics.'
-    ),
-    ['mode', 'app_build'],
-)
-
-OMI_SYNC_DISPATCH_FAILURES_TOTAL = Counter(
-    'omi_sync_dispatch_failures_total',
-    'Sync v2 Cloud Tasks staging failures by closed reason',
-    ['reason'],
-)
-
-OMI_SYNC_LANE_JOBS_TOTAL = Counter(
-    'omi_sync_lane_jobs_total',
-    'Sync jobs admitted by lane, capture-time trust, and outcome',
-    ['lane', 'trust', 'outcome'],
-)
-
 OMI_SYNC_LANE_SPEECH_MS_TOTAL = Counter(
     'omi_sync_lane_speech_ms_total',
     'Successfully reserved sync speech milliseconds by lane',

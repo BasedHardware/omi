@@ -11,21 +11,9 @@ content claim. It does not start an inline worker.
 - `event=sync_dispatch outcome=enqueue_uncertain` — actionable hard delivery
   uncertainty. Inspect Cloud Tasks using the job ID from the correlated request
   log before deleting or re-enqueueing anything.
-- `omi_sync_dispatch_attempts_total{mode="enqueue_uncertain"}` — bounded
-  counter for the same condition. Divide by all dispatch attempts for a rate.
 - `omi_fallback_event component=sync_dispatch reason=byok|dispatch_disabled`
   — intentional inline modes, not an enqueue failure. BYOK cannot cross a
   task boundary; an explicitly disabled queue is configuration-controlled.
-
-**Prometheus scrape gap:** Metric definitions and emit sites live in-repo
-(`utils/metrics.py` + `routers/sync.py` on Cloud Run `backend-sync`), but GKE
-Prometheus does not currently scrape this Cloud Run service. The Grafana panel
-and alert are therefore advisory until the source-only monitoring contract in
-[#9587](https://github.com/BasedHardware/omi/issues/9587) enables verified
-delivery. Until then, use the structured Cloud Logging event above.
-
-**PromQL (when scrape exists):**
-`sum(rate(omi_sync_dispatch_attempts_total{mode="enqueue_uncertain"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)`
 
 **First checks:** Cloud Tasks queue depth/errors and the deterministic task
 name; GCS staging permissions and object presence; `SYNC_TASKS_*` runtime

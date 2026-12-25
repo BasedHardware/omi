@@ -1797,7 +1797,6 @@
     "omi_sync_backfill_daily_used_ms",
     "omi_sync_bridge_absorbed_total",
     "omi_sync_bridge_audio_copy_total",
-    "omi_sync_dispatch_attempts_total",
     "omi_sync_intake_total",
     "omi_sync_job_poll_requests_total",
     "omi_sync_job_poll_throttled_total",
@@ -2448,13 +2447,6 @@
     "omi_sync_custody_telemetry_errors_total"
   ],
   "legacy_debt": {
-    "bfobs1syncenq01": {
-      "sha256": "736f058e0b07d9e3bb29f77ffc0488a775a2cecbd88c4d306b6f9cd55eff214c",
-      "errors": [
-        "missing metrics: omi_sync_dispatch_attempts_total"
-      ],
-      "reason": "Existing rule outside this admission slice; unchanged fingerprint only, not deployment approval."
-    },
     "omi-cloud-run-metric-names-unnormalized": {
       "sha256": "3bcde82824b3134e89cb8ddd7f01cb913963c98231d1275634667125adc72e65",
       "errors": [

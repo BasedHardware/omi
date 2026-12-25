@@ -69,7 +69,6 @@ stackdriver:
       # exported_instance and the custom-metric copy per instance uuid in the
       # main release) were re-creating ~13k live series per instance generation
       # -- 158k of the 2.27M-series Prometheus head on 2026-10-21.
-      - 'prometheus.googleapis.com/omi_sync_dispatch_attempts_total/'
       - 'prometheus.googleapis.com/omi_sync_upload_total/'
       - 'prometheus.googleapis.com/omi_sync_transcription_job_total/'
       - 'prometheus.googleapis.com/omi_sync_intake'
