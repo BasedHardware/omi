@@ -36,7 +36,8 @@ To work on backend code, or to keep test data out of your real account, run the 
 
 ```bash
 make dev-init
-PROVIDER_MODE=offline make dev-up
+export PROVIDER_MODE=offline   # fake AI providers; keep it set for the commands below
+make dev-up
 make seed-memory-scenario SCENARIO=happy_path
 DESKTOP_APP_NAME=omi-local make desktop-run-local
 ```
