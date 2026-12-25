@@ -5445,5 +5445,6 @@
     "planChangedNowMessage": "Your new plan is active now.",
     "planChangedAfterTrialMessage": "Your free trial continues. Your new plan starts when it ends.",
     "planChangeScheduledMonthlyMessage": "Change scheduled! Your annual plan continues until the end of your billing period, then automatically switches to monthly.",
-    "transcriptLineChanged": "This line changed while you were editing. Open it again to correct it."
+    "transcriptLineChanged": "This line changed while you were editing. Open it again to correct it.",
+    "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon."
 }

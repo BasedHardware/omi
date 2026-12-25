@@ -18315,4 +18315,8 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get transcriptLineChanged => 'This line changed while you were editing. Open it again to correct it.';
+
+  @override
+  String get aiGenIconFailedSendAgain =>
+      'Your app is ready, but its icon failed. Send your prompt again to retry only the icon.';
 }
