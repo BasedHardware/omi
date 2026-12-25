@@ -19,6 +19,7 @@ import sys
 import types
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
+import zoneinfo  # noqa: F401  loaded here so patch.dict(sys.modules) below does not unload it again
 
 
 class Framework:
