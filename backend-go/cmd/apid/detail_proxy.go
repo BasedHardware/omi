@@ -47,7 +47,7 @@ func configureDetailProxy(cfg *apix.Config, opt options, primary docstore.Config
 func safeDetailRequest(r *http.Request) bool {
 	id, found := strings.CutPrefix(r.URL.Path, "/v1/conversations/")
 	if !found || id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\") ||
-		r.Method != http.MethodGet || r.URL.RawQuery != "" || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		r.Method != http.MethodGet || !apix.DetailQueryForwards(r.URL.RawQuery) || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
 		return false
 	}
 	h := r.Header

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -151,17 +152,22 @@ func TestDetailSyncCopyHandsOff(t *testing.T) {
 	}
 	var sent []string
 	deps.DetailFallback = detailProxyForTest(t, reg, func(r *http.Request) (*http.Response, error) {
-		sent = append(sent, r.URL.Path)
+		sent = append(sent, r.URL.RequestURI())
 		return incumbentReply(200, r.URL.Path), nil
 	})
 	h := apitest.Open(t, u, deps).Handler()
-	for _, id := range []string{"copy", "live-only", "sync-only", "v3"} {
+	// The addresses the Mac app sends (APIClient.swift getConversation, getOmiCapture).
+	copies := []string{"copy", "copy?include_discarded=true", "copy?include_discarded=false", "copy?source=omi&include_discarded=false"}
+	for _, id := range append([]string{"live-only", "sync-only", "v3", "live-only?include_discarded=true"}, copies...) {
 		if got := readDetail(h, id, auth, nil); got.Code != http.StatusOK {
 			t.Errorf("%s: %d %s", id, got.Code, got.Body)
 		}
 	}
-	if len(sent) != 1 || sent[0] != "/v1/conversations/copy" {
-		t.Errorf("handed off %v, want only the row with a copy beside live lines", sent)
+	for i := range copies {
+		copies[i] = "/v1/conversations/" + copies[i]
+	}
+	if !slices.Equal(sent, copies) {
+		t.Errorf("handed off %v, want only the row with a copy beside live lines, each with its own query", sent)
 	}
 }
 
@@ -213,7 +219,10 @@ func TestDetailFallbackFences(t *testing.T) {
 		{"note-0?status_poll=1", auth, nil, 200},
 		{"note-0?source=omi", auth, nil, 404},
 		{"note-0?include_translations=false", auth, nil, 503},
-		{"note-0?include_discarded=false", auth, nil, 503},
+		{"note-0?include_discarded=false&include_translations=false", auth, nil, 503},
+		{"note-0?include_discarded=false&include_discarded=true", auth, nil, 503},
+		{"note-0?include_discarded=false&other=1", auth, nil, 503},
+		{"note-0?include_discarded=false&%zz", auth, nil, 503},
 		{"note-0", auth, http.Header{"X-Omi-Recording-Detail": {"1"}}, 503},
 		{"note-0", auth, http.Header{conversations.DetailFallbackHeader: {"1"}}, 503},
 		{"note-4", auth, http.Header{conversations.DetailFallbackHeader: {"1"}}, 503},
