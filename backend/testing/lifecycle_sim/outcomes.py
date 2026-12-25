@@ -75,10 +75,10 @@ def _missing(journey, seen, count) -> list[str]:
     found = []
     for part in journey.parts:
         said = {(part.said.number, second) for second in part.said.spoken}
-        gone = said - set(count) - journey.deleted - _refused(journey, seen, part)
+        gone = said - set(count) - journey.deleted - journey.unsure - _refused(journey, seen, part)
         if not gone:
             continue
-        if any((part.said.number, second) in journey.deleted for second in part.said.spoken):
+        if any((part.said.number, second) in journey.deleted | journey.unsure for second in part.said.spoken):
             continue  # the person deleted part of this recording; the rest may go with it
         if recordings.POISON in part.said.voices and all(second >= part.captioned for _, second in gone):
             continue  # the recognizer fails on it every time; the bench only asks that the others go on

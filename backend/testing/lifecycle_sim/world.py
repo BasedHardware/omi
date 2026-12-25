@@ -171,7 +171,8 @@ class World:
     # --- time and expiry
 
     def wait(self, seconds: int) -> None:
-        if seconds >= 300:  # the worker keeps its own pauses in memory and on the real clock; a new one has none left
+        # The worker keeps its own pauses in memory and on the real clock; a new one has none left.
+        if seconds >= 300 or self.go.poll() is not None:
             self.kill_go()
             self.start_go()
         self.go_call('POST', f'age/{seconds}')

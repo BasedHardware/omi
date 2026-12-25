@@ -95,10 +95,13 @@ def run_journeys(root: Path, *, minutes: float, lanes: int, first: int, plans: l
         word = 'BROKEN' if result['problems'] else 'ok    '
         if still := still_open.get(result['name']):
             # A bug nobody has fixed yet has to show itself, and nothing else may.
+            still = (still,) if isinstance(still, str) else tuple(still)
             if result['problems'] and all(problem.startswith(still) for problem in result['problems']):
                 word, result['problems'] = 'open  ', []
             elif not result['problems']:
-                word, result['problems'] = 'BROKEN', [f'no longer shows "{still}": remove `open` from its case']
+                word, result['problems'] = 'BROKEN', [
+                    f'no longer shows "{", ".join(still)}": remove `open` from its case'
+                ]
         print(f"{word} {label} {result['seconds']}s {result['facts']}", flush=True)
         for line in result['problems']:
             print(f'       {line}', flush=True)

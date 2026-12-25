@@ -38,6 +38,7 @@ def travel(world: World, plan: Plan, keep: Path) -> dict:
         (keep / 'story.txt').write_text(text)
         with suppress(Exception):  # the state helps a reader; losing it must not hide the finding
             state = {'documents': world.step('home', 'rows', journey.uid), 'session log': world.go_rows(journey.uid)}
+            state['queues'] = world.step('home', 'queue_rows')
             state |= {'tasks': world.tasks.rows(), 'home': getattr(journey, 'seen', None)}
             (keep / 'state.json').write_text(json.dumps(state, indent=1, default=str))
         for name in ('steps.log', 'go.log'):

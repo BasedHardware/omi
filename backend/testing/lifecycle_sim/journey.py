@@ -21,7 +21,7 @@ GO_PASSES = ('publish', 'summary', 'session_audio', 'promote', 'compute_expiry',
 WAITS = (61, 61, 130, 310, 310, 610, 1300, 1900, 3700, 3700, 7300)  # what the calm after the faults is made of
 MOST_TURNS = 600  # then the faults end, whatever a device still has to do
 GO_TROUBLE = ('before', 'after', 'error', 'lost')
-PYTHON_TROUBLE = ('kill_before', 'kill_after', 'refused', 'lost')
+PYTHON_TROUBLE = ('kill_before', 'kill_after', 'refused', 'lost', 'audio_down')
 
 
 @dataclass
@@ -88,6 +88,7 @@ class Journey:
         self.writes: Counter = Counter()  # how many writes each step usually makes, to aim faults
         self.surprises: list[str] = []
         self.deleted: set[tuple[int, int]] = set()
+        self.unsure: set[tuple[int, int]] = set()
         self.named: set[tuple[int, int]] = set()
         self.storage_off = False
         self.parts = self._people(plan.kinds or tuple(rng.choices(('live', 'batch', 'upload'), k=rng.randint(1, 3))))
@@ -191,7 +192,7 @@ class Journey:
         if not calm and (not self.plan.only or name in self.plan.only) and self.rng.random() < self.trouble:
             trouble = self.rng.choice(GO_TROUBLE)
             commit = self.rng.random() < 0.5
-            self.w.go_faults.arm(1 if commit else self.rng.randint(1, 4), trouble, self.w.go.pid, commit)
+            self.w.go_faults.arm(self.rng.randint(1, 3 if commit else 4), trouble, self.w.go.pid, commit)
         ok = True
         try:
             self.w.go_pass(name)
@@ -297,6 +298,7 @@ class Journey:
             self.deleted |= said
             self.note('deleted', target, len(said), answer)
             return True
+        self.unsure |= said  # it broke halfway: the person sees an error, and the words may be gone or not
         return ok and answer[0] < 500
 
     def name_speaker(self) -> bool:

@@ -98,19 +98,20 @@ class Effects:
     """Counts the writes this process makes, and breaks one of them.
 
     ``kill_before`` and ``kill_after`` end the process around the write, as a lost machine does. ``refused`` never
-    makes it; ``lost`` makes it and loses the answer, as a store that times out does.
+    makes it; ``lost`` makes it and loses the answer, as a store that times out does. ``audio_down`` refuses every
+    write to the audio store in this step.
     """
 
     def __init__(self, fault: dict | None):
         self.fault, self.seen = fault, 0
 
-    def around(self, real, error=ServiceUnavailable):
+    def around(self, real, error=ServiceUnavailable, audio=False):
         def call(*args, **kwargs):
             self.seen += 1
             mode = self.fault['mode'] if self.fault and self.seen == self.fault['at'] else None
             if mode == 'kill_before':
                 os._exit(137)
-            if mode == 'refused':
+            if mode == 'refused' or audio and self.fault and self.fault['mode'] == 'audio_down':
                 raise error('injected')
             result = real(*args, **kwargs)
             if mode == 'kill_after':
@@ -223,7 +224,7 @@ def install_process(state: Path, fault: dict | None) -> Effects:
 
     FirestoreClient.begin_transaction = begin_noted
     FirestoreClient.commit = effects.around(FirestoreClient.commit)
-    LocalBlob.upload_from_string = effects.around(LocalBlob.upload_from_string)
+    LocalBlob.upload_from_string = effects.around(LocalBlob.upload_from_string, audio=True)
     LocalBlob.delete = effects.around(LocalBlob.delete)
     httpx.Client.send = effects.around(httpx.Client.send, httpx.ReadTimeout)
     queue = TaskQueue(state / 'tasks')
@@ -595,6 +596,15 @@ def rows(uid: str) -> list[dict]:
     """The person's stored conversations, for a report."""
     stored = get_firestore_client().collection('users').document(uid).collection('conversations').stream()
     return [{'id': row.id, **(row.to_dict() or {})} for row in stored]
+
+
+def queue_rows() -> dict[str, list[dict]]:
+    """Everything outside the people's own records: jobs, results, leases."""
+    return {
+        group.id: [{'id': row.id, **(row.to_dict() or {})} for row in group.limit(100).stream()]
+        for group in get_firestore_client().collections()
+        if group.id != 'users'
+    }
 
 
 def _play(uid: str, conversation_id: str) -> tuple[str, list[tuple[int, int]]]:
