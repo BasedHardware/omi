@@ -444,6 +444,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Updates only recording_sessions/{sid}.mobile_late_upload after an expired lease. No conversation write.',
     ),
+    'backend/database/recording_sessions.py::_create_or_get_recording_session_txn': _writer(
+        NOT_LIVE,
+        "Marks 'deleted' only on its local copy of the row, for the answer to a reconnect. The transaction writes the session row and external_data, never 'deleted'",
+    ),
     'backend/database/recording_sessions.py::tombstone_and_delete_empty_conversation': _writer(
         BUMP,
         'Deletes an empty in_progress row (fenced status in_progress/processing :313; transaction.delete :375)',
