@@ -23,6 +23,21 @@ extension ChatToolExecutor {
       }
   }
 
+  /// Asking for stored vectors needs the network. When that fails, words already found on this Mac
+  /// are still the answer; with no words either, the failure is reported.
+  static func historyHits(
+    words: [Screenshot], vectors: @Sendable () async throws -> [(screenshotId: Int64, similarity: Float)]
+  ) async throws -> [ScreenHistorySearchResult] {
+    do {
+      return mergedHistoryHits(words: words, vectors: try await vectors())
+    } catch {
+      guard !words.isEmpty, !(error is CancellationError) else { throw error }
+      DesktopDiagnosticsManager.shared.recordFallback(
+        area: "other", from: "stored_vectors", to: "keyword", reason: "other", outcome: .degraded)
+      return mergedHistoryHits(words: words, vectors: [])
+    }
+  }
+
   /// Vector search only sees frames that have a vector. A question about something read a moment
   /// ago ("the riddle on the first page") can miss the frame that has it. This searches the
   /// exact-text FTS index, which is written with the frame, newest first, so "seen seconds ago"

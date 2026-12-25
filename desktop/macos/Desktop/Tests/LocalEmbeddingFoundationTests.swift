@@ -240,6 +240,26 @@ final class LocalEmbeddingFoundationTests: XCTestCase {
     XCTAssertTrue(result.contains("call get_work_context"), result)
   }
 
+  /// Offline, the words are still on this Mac.
+  func testChatSemanticSearchKeepsWordMatchesWhenTheVectorLookupFails() async {
+    let runtime = LocalEmbeddingRuntime(
+      engines: [],
+      killSwitches: LocalEmbeddingKillSwitches(isDisabled: true, forcedEngineRaw: nil), record: { _, _ in })
+    let frame = Screenshot(
+      id: 5, timestamp: Date(timeIntervalSince1970: 1_789_000_000), appName: "Editor", windowTitle: "Plan",
+      ocrText: "budget")
+    let dependencies = ChatToolExecutor.SemanticSearchDependencies(
+      runtime: runtime,
+      policy: ScreenEmbeddingPolicy(
+        plan: .operator, status: .active, localRoute: .disabled, killSwitches: runtime.killSwitches),
+      legacySearch: { _, _, _, _, _ in throw URLError(.notConnectedToInternet) },
+      textSearch: { _, _, _, _, _ in [frame] },
+      screenshot: { _ in frame })
+    let result = await ChatToolExecutor.executeSemanticSearch(
+      ["query": "budget"], runID: nil, attemptID: nil, expectedOwnerID: nil, dependencies: dependencies)
+    XCTAssertTrue(result.contains("Editor - Plan (screenshot_id: 5, match: text)"), result)
+  }
+
   func testSelectedLocalQueryFailureUsesKeywordsWithoutLegacyCall() async throws {
     let (store, directory) = try fixture()
     defer { try? FileManager.default.removeItem(at: directory) }

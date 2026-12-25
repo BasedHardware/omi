@@ -1958,10 +1958,10 @@ class ChatToolExecutor {
             relevance: "hybrid: \($0.matchedBy.rawValue)", isLocal: true)
         }
       } legacy: {
-        return mergedHistoryHits(
-          words: (try? await dependencies.textSearch(query, startDate, endDate, appFilter, limit)) ?? [],
-          vectors: try await dependencies.legacySearch(
-            query, startDate, endDate, appFilter, max(limit * 2, 20)))
+        let words = (try? await dependencies.textSearch(query, startDate, endDate, appFilter, limit)) ?? []
+        return try await historyHits(words: words) {
+          try await dependencies.legacySearch(query, startDate, endDate, appFilter, max(limit * 2, 20))
+        }
       }
       guard isExpectedOwnerCurrent(expectedOwnerID) else { return authorizedOwnerChangedResult() }
 
