@@ -49,10 +49,12 @@ def card(store, monkeypatch):
         claims=[_claim('visible', 0, 3), _claim('visible', 6, 10)],
         deleted_spans=[_claim('gone', 3, 6)],
     )
-    store.written = {}
+    store.written, store.unreadable = {}, False
     read = store.get_all
 
     def get_all(references, field_paths=None, **kwargs):
+        if store.unreadable and any(ref.id == 'source' for ref in references):
+            raise ServiceUnavailable('synthetic')
         for doc in read(references, field_paths, **kwargs):
             if doc.exists:
                 doc.update_time = store.written.get(doc.reference.id)
@@ -71,17 +73,6 @@ def _delete(store):
 
 def _undelete(store):
     store._rows['source'].update(claims=[_claim('visible', 0, 10)], deleted_spans=[])
-
-
-def _unreadable(store, monkeypatch):
-    read = store.get_all
-
-    def get_all(references, field_paths=None, **kwargs):
-        if any(ref.id == 'source' for ref in references):
-            raise ServiceUnavailable('synthetic')
-        return read(references, field_paths, **kwargs)
-
-    monkeypatch.setattr(store, 'get_all', get_all)
 
 
 @pytest.fixture
@@ -160,28 +151,25 @@ def test_a_line_that_runs_out_of_the_card_into_a_deleted_piece_counts(store, car
     assert operation['state'] == 'failed' and run.read == []
 
 
-def test_a_restore_that_fails_costs_no_slot(card, run, http, released, monkeypatch):
-    card['discarded'] = True
-    failed = Mock(side_effect=routes.lifecycle_service.RestoredRecordingRegistrationUnavailable('synthetic'))
-    monkeypatch.setattr(routes.lifecycle_service, 'restore_discarded', failed)
-    answer = http.post('/v1/conversations/visible/reprocess')
-    assert answer.status_code == 503 and answer.json()['detail']['code'] == 'recording_restore_retry_required'
-    assert run.read == []
-    released.assert_called_once()
-
-
-def test_reprocess_restores_a_discarded_cut_card_without_the_model(card, run, http, monkeypatch):
+@pytest.mark.parametrize('fails', [False, True])
+def test_reprocess_restores_a_discarded_cut_card_without_the_model(card, run, http, released, monkeypatch, fails):
     card['discarded'] = True
 
     def restore(uid, cid):
+        if fails:
+            raise routes.lifecycle_service.RestoredRecordingRegistrationUnavailable('synthetic')
         card['discarded'] = False
         return True
 
     monkeypatch.setattr(routes.lifecycle_service, 'restore_discarded', restore)
     answer = http.post('/v1/conversations/visible/reprocess')
-    assert answer.status_code == 200 and answer.json()['discarded'] is False
-    assert answer.json() == http.get('/v1/conversations/visible').json()
+    if fails:
+        assert answer.status_code == 503 and answer.json()['detail']['code'] == 'recording_restore_retry_required'
+    else:
+        assert answer.status_code == 200 and answer.json()['discarded'] is False
+        assert answer.json() == http.get('/v1/conversations/visible').json()
     assert run.read == []
+    released.assert_called_once()
 
 
 @pytest.mark.parametrize('case', ['nothing_deleted', 'legacy_source_lost', 'deleted_elsewhere', 'claimed_late'])
@@ -243,7 +231,7 @@ def test_reprocess_asks_for_a_retry_when_the_deletion_state_is_unreadable(
     store, card, run, http, released, monkeypatch, case
 ):
     if case == 'source':
-        _unreadable(store, monkeypatch)
+        store.unreadable = True
     else:
         store._rows['source']['capture_time_trust'] = 'untrusted'
         failed = Mock(side_effect=ServiceUnavailable('synthetic'))
@@ -258,7 +246,7 @@ def test_reprocess_asks_for_a_retry_when_the_deletion_state_is_unreadable(
 @pytest.mark.parametrize(
     'case', ['deleted', 'instant_span', 'instant_claim', 'merged_and_erased', 'row_gone', 'unreadable']
 )
-def test_a_piece_deleted_while_the_model_works_stops_the_save(store, card, run, http, released, monkeypatch, case):
+def test_a_piece_deleted_while_the_model_works_stops_the_save(store, card, run, http, released, case):
     _undelete(store)
 
     def delete():
@@ -276,7 +264,7 @@ def test_a_piece_deleted_while_the_model_works_stops_the_save(store, card, run, 
             del store._rows['source']
             store.tombstones.add('source')
         else:
-            _unreadable(store, monkeypatch)
+            store.unreadable = True
 
     run.during = delete
     answer = http.post('/v1/conversations/visible/reprocess')
@@ -327,7 +315,7 @@ def test_attention_and_automatic_retries_never_read_deleted_lines(store, card, r
         store.tombstones.add('next')
         store.written['next'] = datetime.now(timezone.utc)
     elif case == 'unreadable':
-        _unreadable(store, monkeypatch)
+        store.unreadable = True
     _set_lines(card, lines)
     works = case in ('text_rebuilt', 'instant_word', 'claimed_late')
 
