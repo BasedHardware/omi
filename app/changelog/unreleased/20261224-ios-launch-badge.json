@@ -1,0 +1,4 @@
+{
+  "change": "Fixed a delay when opening Omi while iOS was checking the notification badge",
+  "platforms": ["ios"]
+}
