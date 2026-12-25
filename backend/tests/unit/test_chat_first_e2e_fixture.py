@@ -16,7 +16,6 @@ from config.chat_first_e2e_fixture import (
     is_chat_first_e2e_harness_runtime,
 )
 import database.chat_first_intents as intents_db
-from models.chat_first import ChatFirstSubject, ProactiveDeferral
 from models.chat_first_e2e import ChatFirstE2EFixtureCase
 from models.task_intelligence import TaskWorkflowMode
 import utils.task_intelligence.chat_first_e2e_fixture as fixture
@@ -286,22 +285,18 @@ def test_unreachable_control_case_only_affects_the_prepared_local_fixture(firest
 def test_advance_clock_makes_fixture_deferrals_due_without_changing_chat_clock(firestore):
     fixture.prepare_fixture(ENABLED_UID, fixture_case=ChatFirstE2EFixtureCase.enabled)
     now = datetime.now(timezone.utc)
-    deferred = ProactiveDeferral(
-        deferral_id='fixture-pending-deferral',
-        continuity_key='fixture-pending-deferral',
-        account_generation=1,
-        subject=ChatFirstSubject(kind='goal', id='chat-first-e2e-goal-v1'),
-        question=fixture._question(),
-        created_at=now,
-        due_at=now + timedelta(hours=24),
-    )
-    path = (
-        'users',
-        ENABLED_UID,
-        intents_db.DEFERRALS_COLLECTION,
-        deferred.deferral_id,
-    )
-    firestore.rows[path] = deferred.model_dump(mode='python')
+    path = ('users', ENABLED_UID, intents_db.DEFERRALS_COLLECTION, 'fixture-pending-deferral')
+    firestore.rows[path] = {
+        'deferral_id': 'fixture-pending-deferral',
+        'continuity_key': 'fixture-pending-deferral',
+        'account_generation': 1,
+        'subject': {'kind': 'goal', 'id': 'chat-first-e2e-goal-v1'},
+        'question': fixture._question().model_dump(mode='python'),
+        'created_at': now,
+        'due_at': now + timedelta(hours=24),
+        'state': 'pending',
+        'released_intent_id': None,
+    }
 
     snapshot = fixture.advance_fixture_clock(ENABLED_UID, seconds=86400)
 

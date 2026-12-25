@@ -58,7 +58,6 @@ from tests.support.firestore_task_filter_drivers import entries as task_filter_e
 from tests.support.firestore_conversations_v3_drivers import entries as conversations_v3_entries
 from models.announcement import AnnouncementType
 from models.candidate import CandidateStatus
-from models.chat_first import ChatFirstSubject
 from models.frame_request import FrameRequestState
 from models.goal import GoalRelationshipDisposition, GoalStatus
 from models.task_recommendation import (
@@ -1447,52 +1446,6 @@ _add(
     )
 )
 _add(DriverEntry('database.chat.update_message_rating', base={'uid': UID, 'message_id': 'msg-1', 'rating': 1}))
-
-_add(
-    DriverEntry(
-        'database.chat_first_delivery_attempts.repair_transient_dead_letters',
-        base={'uid': UID, 'account_generation': 1, 'now': T0},
-        neutrals={'limit': _LIMIT, 'requeue': _NOOP},
-    )
-)
-_add(
-    DriverEntry(
-        'database.chat_first_intents.fetch_ready_intent_batch',
-        base={'uid': UID, 'account_generation': 0},
-        domains={
-            'exclude_block_types': [None, {'block-1'}],
-            'deferred_intent_ids': [None, {'intent-1'}],
-            'now': [None, T0],
-        },
-        neutrals={'limit': _LIMIT},
-    )
-)
-_add(
-    DriverEntry(
-        'database.chat_first_intents.fetch_ready_intents',
-        base={'uid': UID, 'account_generation': 0},
-        domains={'exclude_block_types': [None, {'block-1'}], 'now': [None, T0]},
-        neutrals={'limit': _LIMIT},
-    )
-)
-_add(
-    DriverEntry(
-        'database.chat_first_intents.has_active_sparse_cold_start_sequence', base={'uid': UID, 'account_generation': 0}
-    )
-)
-_add(
-    DriverEntry(
-        'database.chat_first_intents.has_cold_start_intent_created_on',
-        base={'uid': UID, 'account_generation': 0, 'date_value': D0},
-    )
-)
-_add(
-    DriverEntry(
-        'database.chat_first_intents.release_due_deferrals',
-        base={'uid': UID, 'account_generation': 0, 'now': T0},
-        domains={'subject': [None, ChatFirstSubject(kind='task', id='sub-1')]},
-    )
-)
 
 _add(
     DriverEntry(

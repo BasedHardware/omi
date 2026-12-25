@@ -194,18 +194,6 @@ def test_publisher_emits_labeled_samples_only_after_a_sample():
     assert 'memory_outbox' in exported
 
 
-def test_chat_first_fetch_order_uses_ready_sort_key():
-    from database.chat_first_intent_queue import sort_ready_intents
-    from types import SimpleNamespace
-
-    intents = [
-        SimpleNamespace(intent_id='capture', created_at=NOW),
-        SimpleNamespace(intent_id='meeting', created_at=NOW),
-    ]
-    ordered = sort_ready_intents(intents, priority_of=lambda intent: 0 if intent.intent_id == 'meeting' else 2)
-    assert [intent.intent_id for intent in ordered] == ['meeting', 'capture']
-
-
 @pytest.mark.parametrize(
     'payload,expected',
     [
