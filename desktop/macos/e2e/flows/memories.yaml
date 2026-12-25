@@ -4,6 +4,7 @@ tier: manual
 description: Memory menu — navigate full-width Activity, Memories, Conversations, and Brain Map destinations
 app: com.omi.computer-macos
 covers:
+  - desktop/macos/Desktop/Sources/MainWindow/Pages/MemoryGraph/ForceDirectedSimulation.swift
   - desktop/macos/Desktop/Sources/MainWindow/Components/ConversationActionItemRow.swift
   - desktop/macos/Desktop/Sources/MainWindow/Components/TranscriptFindField.swift
   - desktop/macos/Desktop/Sources/MainWindow/Components/TranscriptSearchModel.swift

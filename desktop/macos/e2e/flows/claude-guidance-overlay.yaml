@@ -4,6 +4,8 @@ tier: 2
 description: Cursor-free dogfood flow for Claude and Screen Recording spatial guidance overlays.
 app: non-prod
 covers:
+  - desktop/macos/Desktop/Sources/SpatialOverlay/SpatialOverlayGeometry.swift
+  - desktop/macos/Desktop/Sources/SpatialOverlay/SpatialOverlayRenderGeometry.swift
   - desktop/macos/Desktop/Sources/CloudConnectorGuidanceOverlay.swift
   - desktop/macos/Desktop/Sources/CloudConnectorFormAutomation.swift
   - desktop/macos/Desktop/Sources/SpatialOverlay/SpatialOverlayCore.swift
