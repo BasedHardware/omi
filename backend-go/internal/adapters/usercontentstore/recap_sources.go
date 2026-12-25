@@ -42,34 +42,46 @@ func (s *Store) sharedRecap(ctx context.Context, c docstore.Live, id string) (re
 func sourceGone(tx docstore.TenantReadTx, ids []string) (bool, error) {
 	seen := make(map[string]bool)
 	for len(ids) > 0 {
-		var merged []string
+		var next []string
 		for chunk := range slices.Chunk(ids, 100) {
-			markers, err := tx.GetMany("deleted_conversations", chunk)
-			if err != nil {
-				return false, err
+			merged, gone, err := mergedInto(tx, chunk)
+			if err != nil || gone {
+				return gone, err
 			}
-			// A marker left by a merge counts too: it names the source, not the survivor.
-			if slices.ContainsFunc(markers, func(m docstore.Snapshot) bool { return m.Exists }) {
-				return true, nil
-			}
-			rows, err := tx.ExistingFields("conversations", chunk, "deleted", "sync_merged_into")
-			if err != nil {
-				return false, err
-			}
+			next = append(next, merged...)
 			for _, id := range chunk {
-				row, stored := rows[id]
-				if into, ok := row["sync_merged_into"].(string); ok && into != "" {
-					merged = append(merged, into)
-				} else if !stored || row["deleted"] == true {
-					return true, nil
-				}
 				seen[id] = true
 			}
 		}
-		slices.Sort(merged)
-		ids = slices.DeleteFunc(slices.Compact(merged), func(id string) bool { return seen[id] })
+		slices.Sort(next)
+		ids = slices.DeleteFunc(slices.Compact(next), func(id string) bool { return seen[id] })
 	}
 	return false, nil
+}
+
+// mergedInto lists the conversations that now hold the words of these, or reports that one is gone.
+func mergedInto(tx docstore.TenantReadTx, ids []string) (merged []string, gone bool, err error) {
+	markers, err := tx.GetMany("deleted_conversations", ids)
+	if err != nil {
+		return nil, false, err
+	}
+	// A marker left by a merge counts too: it names the source, not the survivor.
+	if slices.ContainsFunc(markers, func(m docstore.Snapshot) bool { return m.Exists }) {
+		return nil, true, nil
+	}
+	rows, err := tx.ExistingFields("conversations", ids, "deleted", "sync_merged_into")
+	if err != nil {
+		return nil, false, err
+	}
+	for _, id := range ids {
+		row, stored := rows[id]
+		if into, ok := row["sync_merged_into"].(string); ok && into != "" {
+			merged = append(merged, into)
+		} else if !stored || row["deleted"] == true {
+			return nil, true, nil
+		}
+	}
+	return merged, false, nil
 }
 
 // recapSources lists each conversation a recap names once, from the fields _summary_sources
