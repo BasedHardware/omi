@@ -38,13 +38,14 @@ FIELDS = (
 )
 
 
-def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging: bool = False) -> list[str]:
+def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merged_into: str | None = None) -> list[str]:
     """The sources to erase with this conversation. Each is marked deleted in the transaction that proves it.
 
     No merge moves a source that has the mark, so what is returned stays true. Every reader of the list must use
     this answer before it marks, fences or erases a source. A failed read raises: nothing is erased, and the delete
-    is repeated. ``merging``: a merge removes the conversation, not its owner. A source that Go published to is
-    then not marked, because the merge moves it on instead.
+    is repeated. ``merged_into``: a merge removes the conversation, not its owner, and the mark says where to, so that
+    a late upload for the source can follow. A source that Go published to is then not marked, because the merge moves
+    it on instead.
     """
     listed = [
         cid
@@ -72,18 +73,16 @@ def claim(uid: str, conversation_id: str, source_ids: Iterable[Any], *, merging:
             return 'unproven'
         if end not in (None, conversation_id):
             return 'moved'
-        if with_this or (merging and row.get(GO_SESSION_BINDING)):
+        if with_this or (merged_into and row.get(GO_SESSION_BINDING)):
             return None
         ref, now = user.collection(TOMBSTONES).document(source), datetime.now(timezone.utc)
         if own.exists:
             tx.update(ref, {ERASED_WITH: conversation_id})
         else:
             session = (row.get('external_data') or {}).get('from_segments_client_session_id')
-            tx.create(
-                ref,
-                {**deletion_metadata(source, row, now), 'client_session_id': session, ERASED_WITH: conversation_id},
-            )
-        if not merging:
+            mark = {**deletion_metadata(source, row, now), 'client_session_id': session, ERASED_WITH: conversation_id}
+            tx.create(ref, {**mark, 'sync_merged_into': merged_into} if merged_into else mark)
+        if not merged_into:
             arm(tx, client, uid, source, row)
         return None
 

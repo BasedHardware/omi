@@ -12,6 +12,7 @@ import pytest
 
 from database import conversation_merge_jobs, conversation_tombstones, conversations
 from database._client import get_firestore_client
+from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed
 from tests.unit.test_merge_own_audio import RATE, CaptureSegment, Storage, World
 from utils import notification_dispatch
 from utils.batch_pipeline import record_wal_erasure
@@ -19,6 +20,7 @@ from utils.conversations import merge_conversations as merge
 from utils.conversations import merge_conversations_job as coordinator
 from utils.other import storage
 from utils.sync import playback
+from utils.sync.assignment_errors import SyncAssignmentSuperseded
 
 pytestmark = pytest.mark.integration
 
@@ -84,3 +86,126 @@ def test_two_merges_in_a_row_keep_and_later_erase_every_audio_file(world):
     assert world.stored(second) == []
     recording = world.documents.document('rec').get().to_dict()
     assert recording['claims'] == [] and recording['v3_audio_purge_pending'] is True
+
+
+class LateUpload:
+    """``x`` joined ``s`` by itself. A person merges ``s`` and ``c``. Then a phone uploads audio that names ``x``."""
+
+    def __init__(self, world):
+        self.world = world
+        one, two = self.upload('one', 0, 'The first part.'), self.upload('two', 200, 'The last part.')
+        assert (one, two) == ('one', 'two')
+        self.s = self.upload('three', 100, 'What lies between them.')
+        self.x = 'two' if self.s == 'one' else 'one'
+        row = world.documents.document(self.x).get().to_dict()
+        assert row['deleted'] and row['sync_merged_into'] == self.s
+        merge.copy_sync_bridge_audio(world.uid, self.x, self.s)
+        world.ordinary('c', (2000, 10, 3))
+        world.seed()
+        self.mark = world.documents.parent.collection('deleted_conversations').document(self.x)
+
+    def upload(self, cid, start, text, **options):
+        at = {'started_at': AT + timedelta(seconds=start), 'finished_at': AT + timedelta(seconds=start + 9.5)}
+        row = {**chunk(cid, 0, text), **at, 'created_at': at['started_at']}
+        return conversations.assign_sync_conversation(self.world.uid, row, defer_index=lambda *_: None, **options)[0][
+            'id'
+        ]
+
+    def late(self, start=40, cid='late'):
+        """Both gates: the privacy check runs before the assignment."""
+        assert_batch_write_allowed(get_firestore_client(), None, self.world.uid, conversation_ids=[self.x])
+        return self.upload(cid, start, 'What the phone still had.', target_id=self.x)
+
+    def refused(self):
+        with pytest.raises(BatchPrivacyBlocked) as blocked:
+            assert_batch_write_allowed(get_firestore_client(), None, self.world.uid, conversation_ids=[self.x])
+        with pytest.raises(SyncAssignmentSuperseded):
+            self.upload('late', 40, 'What the phone still had.', target_id=self.x)
+        return (
+            blocked.value.reason.value == 'conversation_deleted'
+            and not self.world.documents.document('late').get().exists
+        )
+
+    def times_said(self, cid):
+        row = conversations.get_conversation(self.world.uid, cid)
+        return sum(segment['text'] == 'What the phone still had.' for segment in row['transcript_segments'])
+
+    def delete(self, cid):
+        conversation_tombstones.record_deletion(self.world.uid, cid)
+        conversations.delete_conversation(self.world.uid, cid)
+
+
+@pytest.fixture
+def phone(world):
+    return LateUpload(world)
+
+
+@pytest.mark.parametrize('arrives', ['before', 'words moved', 'marked', 'after'])
+def test_a_late_upload_follows_two_merges_to_the_living_conversation(phone, monkeypatch, arrives):
+    sent = []
+
+    def then_upload(module, name, first=False):
+        real = getattr(module, name)
+
+        def wrapped(*args, **kwargs):
+            if first and not sent:
+                sent.append(phone.late())
+            result = real(*args, **kwargs)
+            if not first and not sent:
+                sent.append(phone.late())
+            return result
+
+        monkeypatch.setattr(module, name, wrapped)
+
+    if arrives == 'before':
+        assert phone.late() == phone.s
+    if arrives == 'words moved':
+        then_upload(merge.merged_sources, 'claim', first=True)
+    if arrives == 'marked':
+        then_upload(merge.merged_sources, 'claim')
+    merged = phone.world.merge(phone.s, 'c')
+    assert phone.mark.get().to_dict()['sync_merged_into'] == merged
+    if arrives == 'after':
+        assert phone.late() == merged
+    assert phone.late() == merged  # The phone sends it again.
+    assert phone.times_said(merged) == 1
+    assert not phone.world.documents.document('late').get().exists
+
+
+def test_a_late_upload_from_another_time_starts_its_own_conversation(phone):
+    merged = phone.world.merge(phone.s, 'c')
+    assert phone.late(start=90000) == 'late' and phone.times_said(merged) == 0
+
+
+@pytest.mark.parametrize('deleted', ['the source', 'the result'])
+def test_a_late_upload_is_refused_after_the_owner_deletes(phone, deleted):
+    if deleted == 'the source':
+        phone.delete(phone.x)
+    merged = phone.world.merge(phone.s, 'c')
+    if deleted == 'the result':
+        phone.delete(merged)
+    assert phone.refused()
+
+
+def test_a_mark_that_does_not_say_where_the_words_are_is_the_owners(phone):
+    phone.world.merge(phone.s, 'c')
+    phone.mark.update({'sync_merged_into': DELETE_FIELD})
+    assert phone.refused()
+
+
+@pytest.mark.parametrize('then', ['kept', 'the job is gone', 'the owner deletes the last one'])
+def test_a_late_upload_follows_a_third_merge_by_its_job(phone, then):
+    merged = phone.world.merge(phone.s, 'c')
+    phone.world.ordinary('d', (2100, 10, 4))
+    phone.world.seed()
+    last = phone.world.merge(merged, 'd')
+    if then == 'kept':
+        assert phone.late() == last and phone.times_said(last) == 1
+        return
+    if then == 'the job is gone':
+        jobs = get_firestore_client().collection(conversation_merge_jobs.COLLECTION)
+        for job in jobs.where(filter=FieldFilter('merge_target_id', '==', last)).stream():
+            job.reference.delete()
+    else:
+        phone.delete(last)
+    assert phone.refused()

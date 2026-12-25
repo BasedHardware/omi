@@ -21,7 +21,7 @@ from config.conversation_smart_merge import smart_merge_flatten_chain_repair_ena
 from config.sync_live_dedupe import sync_live_dedupe_active_for
 from config.sync_safety_wal import sync_safety_wal_enabled
 from config.sync_lineage import sync_lineage_resolve_enabled
-from database import transcript_pointer
+from database import merge_trail, transcript_pointer
 from database.go_conversation_purge import MAX_MERGE_HOPS, made_by_go
 from database.home_feed_writer import note_stored_conversation
 from database._client import firestore_document_kind, firestore_error_document_path, is_document_size_limit_error
@@ -152,17 +152,32 @@ def capture_mismatch(left: dict, right: dict, uid: str | None = None) -> str:
     return '_'.join(fields) or 'none'
 
 
-def _merged_into(cid: str | None, load: Callable, tombstoned: Callable) -> tuple[str | None, dict | None]:
-    """The living conversation at the end of these redirects, or none: then the audio is matched by time alone."""
+def _merged_into(
+    cid: str | None, load: Callable, mark: Callable, merged_target: Callable
+) -> tuple[str | None, dict | None]:
+    """The living conversation at the end of these redirects, or none: then the audio is matched by time alone.
+
+    A trail that goes over a merge's deletion mark must lead to a living conversation. One that ends on the way could
+    hide the owner's delete, so its audio is refused.
+    """
     seen: set[str] = set()
+    by_mark = False
     while cid and cid not in seen and len(seen) <= MAX_MERGE_HOPS:
         seen.add(cid)
-        row = load(cid)
-        if tombstoned(cid):
-            raise SyncAssignmentSuperseded('sync target survivor was deleted')
-        if not row or not row.get('sync_merged_into'):
-            return (None, None) if not row or row.get('deleted') else (cid, row)
-        cid = row['sync_merged_into']
+        row, left = load(cid), mark(cid)
+        if left is not None:
+            by_mark, cid = True, merge_trail.marked_target(left)
+            if cid is None:
+                raise SyncAssignmentSuperseded('sync target survivor was deleted')
+        elif row and row.get('sync_merged_into'):
+            cid = row['sync_merged_into']
+        elif row and not row.get('deleted'):
+            return cid, row
+        else:
+            cid = merged_target(cid) if by_mark and not row else None
+    if by_mark:
+        merge_trail.refused('trail_ends')
+        raise SyncAssignmentSuperseded('sync target survivor was deleted')
     return None, None
 
 
@@ -321,15 +336,17 @@ def assign_in_transaction(
             read[cid] = row
         return read[cid]
 
-    tombstones: dict[str, bool] = {}
+    marks: dict[str, Any] = {}
+
+    def mark(cid: str) -> Any:
+        # Same transactional deletion authority as the batch privacy fence.
+        if cid not in marks:
+            snapshot = user_ref.collection('deleted_conversations').document(cid).get(transaction=transaction)
+            marks[cid] = snapshot if snapshot.exists else None
+        return marks[cid]
 
     def tombstoned(cid: str) -> bool:
-        # Same transactional deletion authority as the batch privacy fence.
-        if cid not in tombstones:
-            tombstones[cid] = (
-                user_ref.collection('deleted_conversations').document(cid).get(transaction=transaction).exists
-            )
-        return tombstones[cid]
+        return mark(cid) is not None
 
     user_sync_enabled: list[bool] = []
 
@@ -389,8 +406,14 @@ def assign_in_transaction(
     # never allow an absorbed chunk to resurrect its user-deleted survivor.
     own_id, own_anchor = resolve(incoming['id'], one_hop=flatten)
     target = load(target_id) if target_id else None
-    if target_id and tombstoned(target_id):
-        raise SyncAssignmentSuperseded('sync target was deleted')
+    if target_id and (left := mark(target_id)) is not None:
+        moved_to = merge_trail.marked_target(left)
+        if moved_to is None:
+            merge_trail.refused('mark_without_target')
+        if moved_to is None or redrive_target or record_span is not None:
+            raise SyncAssignmentSuperseded('sync target was deleted')
+        # A merge took it. What is left of the row says no more than the mark does.
+        target = {'id': target_id, 'deleted': True, 'sync_merged_into': moved_to}
     if require_live_target and target_id and target is None:
         # WAL can finish before listen creates its explicitly named row. A new
         # timestamp anchor here becomes a twin when listen later persists. The
@@ -483,7 +506,9 @@ def assign_in_transaction(
         target_id, target = resolve(target_id)
     if target and target.get('sync_merged_into'):
         # Merged by a person or by an earlier sync. Its audio belongs to the living conversation, if it is from that time.
-        target_id, target = _merged_into(target_id, load, tombstoned)
+        target_id, target = _merged_into(
+            target_id, load, mark, lambda cid: merge_trail.merged_target(transaction, user_ref.id, cid)
+        )
         if target and not interval_matches(target, incoming):
             target_id, target = None, None
 
