@@ -32,7 +32,11 @@ class DevicePageHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final isConnected = connectedDevice != null;
-    final stateColor = isConnected && !paused ? OmiColors.success : OmiColors.textSecondary;
+    final stateColor = isConnected && !paused
+        ? OmiColors.success
+        : isConnected && pausePending
+            ? OmiColors.textPrimary
+            : OmiColors.textSecondary;
     final stateLabel = !isConnected
         ? l10n.disconnected
         : listening

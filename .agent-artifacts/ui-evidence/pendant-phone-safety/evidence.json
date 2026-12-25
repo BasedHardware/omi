@@ -2,37 +2,58 @@
   "version": 1,
   "images": [
     {
-      "file": "001-mobile-ios-before-paused-dark.png",
+      "file": "001-mobile-ios-home-before-unconfirmed-dark.png",
       "platform": "mobile-ios",
-      "description": "Before: a pause the pendant has not confirmed reads Paused (dark)",
+      "description": "Before: Home, a pause the pendant has not confirmed reads Paused (dark)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "002-mobile-ios-after-waiting-dark.png",
+      "file": "002-mobile-ios-home-after-unconfirmed-dark.png",
       "platform": "mobile-ios",
-      "description": "After: the same pause reads Waiting for device, and Resume stays (dark)",
+      "description": "After: Home, a pause the pendant has not confirmed reads Waiting for device, Still recording (dark)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "003-mobile-ios-before-paused-light.png",
+      "file": "003-mobile-ios-home-before-unconfirmed-light.png",
       "platform": "mobile-ios",
-      "description": "Before: a pause the pendant has not confirmed reads Paused (light)",
+      "description": "Before: Home, a pause the pendant has not confirmed reads Paused (light)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "004-mobile-ios-after-waiting-light.png",
+      "file": "004-mobile-ios-home-after-unconfirmed-light.png",
       "platform": "mobile-ios",
-      "description": "After: the same pause reads Waiting for device, and Resume stays (light)",
+      "description": "After: Home, a pause the pendant has not confirmed reads Waiting for device, Still recording (light)",
       "captured_by": "agent",
       "source": "visual-audit"
     },
     {
-      "file": "005-mobile-ios-device-pause-pending.png",
+      "file": "005-mobile-ios-device-before-unconfirmed-dark.png",
       "platform": "mobile-ios",
-      "description": "After: the device page reads Still recording until the pendant confirms",
+      "description": "Before: Device page, a pause the pendant has not confirmed reads Paused (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-device-after-unconfirmed-dark.png",
+      "platform": "mobile-ios",
+      "description": "After: Device page, a pause the pendant has not confirmed reads Still recording (dark)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-device-before-unconfirmed-light.png",
+      "platform": "mobile-ios",
+      "description": "Before: Device page, a pause the pendant has not confirmed reads Paused (light)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-device-after-unconfirmed-light.png",
+      "platform": "mobile-ios",
+      "description": "After: Device page, a pause the pendant has not confirmed reads Still recording (light)",
       "captured_by": "agent",
       "source": "visual-audit"
     }

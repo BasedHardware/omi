@@ -58,13 +58,21 @@ sources into one transcription socket.
 - An Omi call (connecting, ringing, active) pauses a streaming pendant without
   touching the policy or its conversation; the pendant resumes when the call
   ends. A pendant the user paused stays paused.
-- A pause made while the pendant is away blocks capture on the phone at once, but
-  the pendant may still record: the app says it is waiting for the device, not
-  Paused, until the pendant confirms. A refusal is retried on the same link and
-  on the next. Resume drops it. So does another phone: a pendant whose stored
-  audio was released past what this phone ever held was used by somebody else
-  since, and its own state is followed. The waiting pause names its owner by a
-  digest, stays through sign-out and is never sent for another account.
+- "Paused" is a claim about the pendant, so it needs the pendant's own answer on the
+  link that is up now (`pausePending` is its negation). A failed read, a link that is
+  down and a pause nobody confirmed all read as waiting for the device. The phone
+  drops audio from the moment of the tap either way.
+- Firmware without the mute (3.0.22 and earlier) stores audio only while no phone is
+  connected. There "Paused" means: the link is up and this phone takes no audio from
+  it. It ends with the link. Only a read on this link proves such firmware.
+- On a new link the pendant's state is read before anything is written. Without a
+  request of this person it is followed, so another phone's Pause or Resume stands.
+- A Pause or Resume the pendant could not hear is saved per account (as a digest) and
+  pendant, through restarts and sign-out, and cleared only by the pendant's own answer
+  to it. If the pendant is paused although this phone last saw it recording, somebody
+  else paused it: a waiting Resume is dropped and it stays paused.
+- A request is tied to the account, pendant, link and request through the write. It is
+  tried again after 2, 5, 15 and 30 seconds, then only on a new link or a tap.
 - A phone pause mutes, releases the microphone and keeps the socket and the
   recording id; resume unmutes and restarts only the microphone, so the
   conversation continues.

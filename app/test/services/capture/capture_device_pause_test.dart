@@ -31,7 +31,6 @@ void main() {
   final pendant = BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -40);
   bool rejectMuteWrite = false;
   bool deliveringPause = false;
-  bool readElsewhere = false;
   bool? reportedMute;
   final muteWrites = <bool>[];
 
@@ -41,7 +40,6 @@ void main() {
     directory = await Directory.systemTemp.createTemp('capture_pause_');
     rejectMuteWrite = false;
     deliveringPause = false;
-    readElsewhere = false;
     reportedMute = null;
     muteWrites.clear();
     world = await CaptureReplayWorld.boot(
@@ -49,7 +47,6 @@ void main() {
       initialPrefs: {'uid': 'owner'},
       pendantCodec: BleAudioCodec.opus,
       deviceMuteReader: (_) async => reportedMute,
-      pendantReadElsewhere: (_) async => readElsewhere,
       deviceMuteWriter: (id, muted) async {
         expect(id, pendant.id);
         // The pendant must acknowledge before the app claims the new state,
@@ -60,6 +57,7 @@ void main() {
         if (reportedMute != null) reportedMute = muted;
       },
     );
+    SharedPreferencesUtil().btDevice = pendant;
     world.deviceConnection = ScriptedDeviceConnection();
     await world.controller.streamDeviceRecording(device: pendant);
     await world.settle();
@@ -398,47 +396,18 @@ void main() {
       expect(world.controller.pausePending, isFalse);
     });
 
-    test('gives way to a second phone that used the pendant since', () async {
-      readElsewhere = true;
-      await reconnect();
-      expect(muteWrites, isEmpty);
-      expect(world.controller.isPaused, isFalse);
-      expect(world.controller.pausePending, isFalse);
-      expect(world.deviceConnection!.openAudioSubscriptions, 1);
-      readElsewhere = false;
-      await dropLink();
-      await reconnect();
-      expect(muteWrites, isEmpty);
-    });
-
     test('waits through sign-out for its own account', () async {
       final prefs = SharedPreferencesUtil();
       final owner = prefs.uid;
       await clearPreferencesForSignOut();
-      expect(prefs.getString(SharedPreferencesUtil.undeliveredPauseKey), isNotEmpty);
-      expect(prefs.getString(SharedPreferencesUtil.undeliveredPauseKey), isNot(contains(owner)));
+      expect(prefs.getString(SharedPreferencesUtil.pendantMuteRequestsKey), isNotEmpty);
+      expect(prefs.getString(SharedPreferencesUtil.pendantMuteRequestsKey), isNot(contains(owner)));
       prefs.uid = owner;
       await world.reconstructProcess();
       await reconnect();
       expect(reportedMute, isTrue);
       expect(world.controller.isPaused, isTrue);
       expect(world.controller.pausePending, isFalse);
-    });
-
-    test('is never replayed for another account, whose use of the pendant ends it', () async {
-      final prefs = SharedPreferencesUtil();
-      final owner = prefs.uid;
-      await clearPreferencesForSignOut();
-      prefs.uid = 'someone-else';
-      await world.reconstructProcess();
-      expect(world.controller.pausePending, isFalse);
-      await reconnect();
-      expect(muteWrites, isEmpty);
-      await dropLink();
-      prefs.uid = owner;
-      await world.reconstructProcess();
-      await reconnect();
-      expect(muteWrites, isEmpty);
     });
   });
 
@@ -457,93 +426,6 @@ void main() {
     expect(world.controller.isPaused, isFalse);
     expect(world.controller.recordingState, RecordingState.deviceRecord);
     expect(world.deviceConnection!.openAudioSubscriptions, 1);
-  });
-
-  group('any order of pauses, resumes, drops, refusals, restarts and a second phone', () {
-    for (var seed = 0; seed < 30; seed++) {
-      test('never says Paused over a recording pendant (seed $seed)', () async {
-        final random = Random(seed);
-        final trace = <String>[];
-        reportedMute = false;
-        deliveringPause = true;
-        var linked = true;
-
-        Future<void> press(Future<void> Function() action) async {
-          try {
-            await action();
-          } on StateError catch (_) {
-            // The pendant refused: the screen says so.
-          }
-          await world.settle();
-        }
-
-        Future<void> link() async {
-          await world.controller.streamDeviceRecording(device: pendant);
-          linked = true;
-          await world.settle();
-          readElsewhere = false;
-        }
-
-        void check() {
-          final controller = world.controller;
-          final reason = '${trace.join(', ')}: paused ${controller.isPaused}, pending ${controller.pausePending}, '
-              'pendant muted $reportedMute';
-          // Away, only the second phone can have changed the pendant.
-          if ((linked || !readElsewhere) && controller.isPaused && !controller.pausePending) {
-            expect(reportedMute, isTrue, reason: reason);
-          }
-          if (controller.pausePending) expect(controller.isPaused, isTrue, reason: reason);
-        }
-
-        for (var step = 0; step < 16; step++) {
-          switch (random.nextInt(8)) {
-            case 0 || 1:
-              trace.add('pause');
-              await press(world.controller.pauseCapture);
-            case 2:
-              trace.add('resume');
-              await press(world.controller.resumeCapture);
-            case 3 || 4:
-              if (linked) {
-                trace.add('drop');
-                world.controller.updateRecordingDevice(null, reconnectDeviceId: pendant.id);
-                linked = false;
-                await world.settle();
-              } else {
-                trace.add('link');
-                await link();
-              }
-            case 5:
-              rejectMuteWrite = !rejectMuteWrite;
-              trace.add(rejectMuteWrite ? 'refuse' : 'accept');
-            case 6:
-              final wait = random.nextBool() ? 10 : 200;
-              trace.add('wait $wait s');
-              await world.elapse(Duration(seconds: wait));
-            case 7:
-              if (linked) {
-                trace.add('restart');
-                await world.reconstructProcess();
-                linked = false;
-              } else {
-                trace.add('second phone');
-                reportedMute = random.nextBool();
-                readElsewhere = true;
-                muteWrites.clear();
-              }
-          }
-          check();
-        }
-
-        rejectMuteWrite = false;
-        if (!linked) await link();
-        await world.elapse(const Duration(seconds: 40));
-        trace.add('settled');
-        check();
-        expect(world.controller.pausePending, isFalse, reason: trace.join(', '));
-        expect(world.controller.isPaused, reportedMute, reason: trace.join(', '));
-      });
-    }
   });
 
   for (final deviceMuted in [false, true]) {

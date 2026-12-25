@@ -157,7 +157,7 @@ part 'capture_phone_discard.dart';
 part 'capture_voice_questions.dart';
 part 'capture_conversation_custody.dart';
 part 'capture_microphone.dart';
-part 'capture_undelivered_pause.dart';
+part 'capture_pendant_mute.dart';
 part 'capture_frame_routing.dart';
 part 'capture_transcription_route.dart';
 part 'capture_in_progress_poll.dart';
@@ -208,7 +208,6 @@ class CaptureController extends ChangeNotifier
   final RecordingLifecycleTelemetry _recordingTelemetry;
   final Future<bool?> Function(String deviceId)? _deviceMuteReader;
   final Future<void> Function(String deviceId, bool muted)? _deviceMuteWriter;
-  final Future<bool> Function(String deviceId)? _pendantReadElsewhere;
   int _captureExplanationGeneration = 0;
   int? _deliveredExplanationGeneration;
   int? _announcedNoConversationGeneration;
@@ -392,7 +391,12 @@ class CaptureController extends ChangeNotifier
   TranscriptSegmentSocketService? _socket;
   int _socketEventGeneration = 0;
   static const _silencePausedKey = 'uplinkSilencePaused';
-  late final _undeliveredPause = _UndeliveredPause(_preferences);
+  late final _pendantMuteRequests = _PendantMuteRequests(_preferences);
+  _PendantMuteEvidence? _pendantMuteEvidence;
+  Timer? _pendantMuteRetry;
+  int _pendantMuteAttempts = 0;
+  Object? _pendantMuteAttemptsLink;
+  int _pendantLinksLost = 0;
   bool get silencePaused => _preferences.getBool(_silencePausedKey);
   late final _uplinkSilence = UplinkSilenceTimer(
     scheduling: lifetime,
@@ -654,7 +658,6 @@ class CaptureController extends ChangeNotifier
     Future<CreateConversationResponse?> Function()? processInProgressConversation,
     Future<bool?> Function(String deviceId)? deviceMuteReader,
     Future<void> Function(String deviceId, bool muted)? deviceMuteWriter,
-    Future<bool> Function(String deviceId)? pendantReadElsewhere,
     Future<InProgressProcessOutcome> Function()? processInProgressOutcome,
     @visibleForTesting InProgressConversationRequestSender? processRequestSender,
     Future<bool> Function(String conversationId)? deleteDiscardedConversation,
@@ -702,8 +705,7 @@ class CaptureController extends ChangeNotifier
         _calendarGapMonitor = calendarGapMonitor,
         _preferences = preferences ?? SharedPreferencesUtil(),
         _deviceMuteReader = deviceMuteReader,
-        _deviceMuteWriter = deviceMuteWriter,
-        _pendantReadElsewhere = pendantReadElsewhere {
+        _deviceMuteWriter = deviceMuteWriter {
     final seal = _sealSttRoute;
     SharedPreferencesUtil.beforeSttRouteChange = seal;
     lifetime.own(() {
@@ -723,6 +725,8 @@ class CaptureController extends ChangeNotifier
     lifetime.own(() => OnDeviceTranscriptionController.instance.removeListener(onOverflowChanged));
     if (mobileStandardBatch != null) installMobileStandardBatch(mobileStandardBatch);
     _isConnected = _connectivity.initiallyConnected;
+    // No link is up yet, so the widget may not say muted either.
+    if (isPaused) unawaited(BatteryWidgetService().updateMuteState(false));
     // Local mute lives in capturePolicy (isPaused). On reconnect,
     // streamDeviceRecording() reads the pendant over BLE (device wins) and
     // falls back to this policy for firmware without the mute characteristic.
@@ -1040,11 +1044,23 @@ class CaptureController extends ChangeNotifier
   /// muted — the "captured so far" timer freezes at this point.
   int? _offlineMuteStartedAt;
 
-  /// The user paused, but the pendant has not confirmed it and may still record.
+  /// The user paused, but nothing on the link that is up now says the pendant
+  /// stopped, so it may still record. True for every Omi pendant that is away.
   bool get pausePending {
     if (!isPaused || _capture.readModel.phoneOwnsCapture) return false;
-    final waiting = _undeliveredPause.waiting;
-    return waiting != null && waiting.own && (_recordingDevice?.id ?? waiting.deviceId) == waiting.deviceId;
+    final suspended = _pendantSuspension;
+    final type = _recordingDevice?.type ??
+        (suspended?.deviceId != null ? suspended!.deviceType : null) ??
+        (_preferences.btDevice.id.isEmpty ? null : _preferences.btDevice.type);
+    if (type != DeviceType.omi && type != DeviceType.openglass) return false;
+    return !_pendantHoldsPause;
+  }
+
+  /// A drop short enough to keep the recording. The pendant may still store audio meanwhile.
+  void pendantLinkInterrupted() {
+    if (_captureControllerDisposed) return;
+    _forgetPendantMute();
+    _publishCaptureChange();
   }
 
   bool get offlineMuted => _preferences.batchMuted;
@@ -1747,6 +1763,7 @@ class CaptureController extends ChangeNotifier
       _rollCaptureSession(device?.id ?? 'none');
     }
     _recordingDevice = _recordingDevicePreservingNormalizedType(device);
+    if (device == null) _forgetPendantMute();
     _syncContinuityWatch();
     notifyListeners();
     unawaited(_dispatchLogged(DeviceUpdated(device, reconnectDeviceId: reconnectDeviceId)));
@@ -3575,21 +3592,22 @@ class CaptureController extends ChangeNotifier
     _recordingTelemetry.complete(reason: 'user_stopped');
   }
 
-  Future<void> _resumeSuspendedPendantBody({required bool wasPaused}) async {
+  Future<DeviceMuteResolved?> _resumeSuspendedPendantBody({required bool wasPaused}) async {
     if (_recordingDevice == null) {
       notifyListeners();
-      return;
+      return null;
     }
-    if (wasPaused) {
-      // The pause may be from the call, when the pendant was away.
-      final device = _recordingDevice!;
-      if (_undeliveredPause.waitsFor(device.id)) await _deliverPause(device);
+    // The pendant may have been paused, resumed or away during the call.
+    final asked = _pendantMuteRequests.asked(_recordingDevice!.id) != null;
+    final resolved = asked || _pendantMute == null ? await _resolveDeviceMute() : DeviceMuteResolved(wasPaused);
+    if (resolved.paused) {
       updateRecordingState(RecordingState.pause);
       notifyListeners();
-      return;
+      return resolved;
     }
     await _ensureDeviceSocketConnection();
     await _initiateDeviceAudioStreaming(activeRecordingId);
+    return resolved;
   }
 
   @visibleForTesting
@@ -4982,6 +5000,7 @@ class CaptureController extends ChangeNotifier
         silencePaused: silencePaused,
         uplinkSilenceExpired: _uplinkSilence.expired,
         paused: isPaused,
+        pendantMuteKnown: _pendantMute != null,
         batchModeEnabled: _preferences.batchModeEnabled,
         batchModeSuspendedForOnboarding: _preferences.batchModeSuspendedForOnboarding,
         deviceSupportsTranscribeLater: deviceSupportsTranscribeLater,
@@ -5062,7 +5081,9 @@ class CaptureController extends ChangeNotifier
           StopDeviceSessionStage() => _stopDeviceSessionBody(cleanDevice: stage.cleanDevice),
           SilencePauseMarkerStage() => _preferences.saveBool(_silencePausedKey, stage.paused),
           PersistDeviceMuteStage() => _writeDeviceMute(stage.muted),
-          UndeliveredPauseStage() => _setUndeliveredPause(stage.paused),
+          AskPendantMuteStage() => _askPendantMute(stage.paused),
+          DeliverPendantPauseStage() => _deliverPauseBesideOwner(),
+          RefreshPendantMuteStage() => _refreshPendantMute(),
           PauseDeviceTailStage() => _pauseDeviceTailBody(),
           ResumeDeviceTailStage() => _resumeDeviceTailBody(),
           SuspendPendantStage() => _suspendPendantBody(reason: stage.reason, wasPaused: stage.wasPaused),

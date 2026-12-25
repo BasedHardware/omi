@@ -370,7 +370,6 @@ class CaptureReplayWorld {
   CalendarCaptureGapMonitor? calendarGapMonitor;
   Future<void> Function(String, bool)? deviceMuteWriter;
   Future<bool?> Function(String)? deviceMuteReader;
-  Future<bool> Function(String)? pendantReadElsewhere;
   CaptureWedgeMonitor? captureWedgeMonitor;
   ConversationLocationCapture? conversationLocationCapture;
 
@@ -388,7 +387,6 @@ class CaptureReplayWorld {
     CalendarCaptureGapMonitor? calendarGapMonitor,
     Future<void> Function(String, bool)? deviceMuteWriter,
     Future<bool?> Function(String)? deviceMuteReader,
-    Future<bool> Function(String)? pendantReadElsewhere,
     CaptureWedgeMonitor? captureWedgeMonitor,
     ConversationLocationCapture? conversationLocationCapture,
     Future<void> Function(List<Wal>)? phonePersistWals,
@@ -405,7 +403,6 @@ class CaptureReplayWorld {
     world.calendarGapMonitor = calendarGapMonitor;
     world.deviceMuteWriter = deviceMuteWriter;
     world.deviceMuteReader = deviceMuteReader;
-    world.pendantReadElsewhere = pendantReadElsewhere;
     world.captureWedgeMonitor = captureWedgeMonitor;
     world.conversationLocationCapture = conversationLocationCapture;
     world.phonePersistWals = phonePersistWals;
@@ -535,7 +532,6 @@ class CaptureReplayWorld {
       deviceConnectionLoader: (deviceId) async => await deviceConnectionOverride?.call(deviceId) ?? deviceConnection,
       deviceMuteWriter: deviceMuteWriter,
       deviceMuteReader: deviceMuteReader,
-      pendantReadElsewhere: pendantReadElsewhere,
       omiCallState: omiCall,
       deleteDiscardedConversation: (id) async {
         discardDeletes.add(id);
@@ -717,7 +713,6 @@ class _ReplayCaptureController extends CaptureController {
     super.calendarGapMonitor,
     super.deviceMuteWriter,
     super.deviceMuteReader,
-    super.pendantReadElsewhere,
     super.captureWedgeMonitor,
     super.bleListeners,
   });

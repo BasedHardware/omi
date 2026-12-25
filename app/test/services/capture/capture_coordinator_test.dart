@@ -215,7 +215,7 @@ class HarnessPorts {
         runStage: (stage) async {
           await _record('stage:${stage.runtimeType}');
           if (stage is SilencePauseMarkerStage) silencePaused = stage.paused;
-          if (stage is PersistDeviceMuteStage && holdDeviceMute != null) {
+          if ((stage is PersistDeviceMuteStage || stage is ResolveDeviceMuteStage) && holdDeviceMute != null) {
             final held = holdDeviceMute!;
             holdDeviceMute = null;
             await held.future;
@@ -1006,7 +1006,7 @@ void main() {
       final held = fake.holdDeviceMute = Completer<void>();
       final start = coordinator.dispatch(DeviceStartRequested(device: pendant));
       await pumpEventQueue();
-      expect(fake.log, contains('stage:PersistDeviceMuteStage'));
+      expect(fake.log, contains('stage:ResolveDeviceMuteStage'));
       call = true;
       held.complete();
       (await start).throwIfFailed();
@@ -1718,7 +1718,7 @@ void main() {
     expect(away.state.phase, CapturePhase.idle);
     expect(away.effects, [
       isA<RunStage>().having(
-          (e) => e.stage, 'stage', isA<UndeliveredPauseStage>().having((stage) => stage.paused, 'paused', isFalse)),
+          (e) => e.stage, 'stage', isA<AskPendantMuteStage>().having((stage) => stage.paused, 'paused', isFalse)),
       isA<PolicyWrite>().having((e) => e.muted, 'muted', isFalse),
     ]);
     expect(transitionCapture(idle, const DeviceResumeRequested(), environment(idle)).effects, isEmpty);
