@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:omi/utils/platform/platform_manager.dart';
+import 'package:collection/collection.dart';
 import 'package:flutter/material.dart';
 
 import 'package:omi/backend/http/api/action_items.dart' as api;
@@ -68,7 +69,9 @@ class ActionItemsProvider extends ChangeNotifier {
     Future<ExportResult> Function(ActionItemWithMetadata, TaskIntegrationApp)? exportActionItem,
     void Function(ActionItemWithMetadata item)? deleteLinkedReminder,
     TaskReminders? taskReminders,
-  })  : _deleteLinkedReminder = deleteLinkedReminder,
+    Future<bool> Function(List<Map<String, dynamic>> items)? batchUpdateRequest,
+  })  : _batchUpdateRequest = batchUpdateRequest ?? api.batchUpdateActionItems,
+        _deleteLinkedReminder = deleteLinkedReminder,
         _reminders = taskReminders ?? TaskReminders(),
         _getActionItems = getActionItems ?? api.tryGetActionItems,
         _deleteActionItemRequest = deleteActionItemRequest ?? api.deleteActionItem,
@@ -93,6 +96,7 @@ class ActionItemsProvider extends ChangeNotifier {
   final void Function(ActionItemWithMetadata item)? _deleteLinkedReminder;
 
   final TaskReminders _reminders;
+  final Future<bool> Function(List<Map<String, dynamic>> items) _batchUpdateRequest;
   final ActionItemsFetcher _getActionItems;
   final DeleteActionItemRequest _deleteActionItemRequest;
   final UpdateActionItemRequest _updateActionItemRequest;
@@ -112,6 +116,7 @@ class ActionItemsProvider extends ChangeNotifier {
   TaskCategorizationList _actionItems = TaskCategorizationList();
   int _sessionGeneration = 0;
   int _taskWriteRevision = 0;
+  int _taskEditRevision = 0;
   bool _disposed = false;
   // Only server-page identities advance pagination. Optimistic/point-read rows
   // may be visible (including after Undo) without occupying a loaded page slot.
@@ -365,11 +370,8 @@ class ActionItemsProvider extends ChangeNotifier {
       }
     }
 
-    if (sortUpdates.isNotEmpty) {
-      batchUpdateSortOrders(sortUpdates);
-      // Clear old prefs after migration
-      SharedPreferencesUtil().taskCategoryOrder = {};
-    }
+    // [_flushSortUpdates] drops the saved order once the server has it.
+    if (sortUpdates.isNotEmpty) batchUpdateSortOrders(sortUpdates);
   }
 
   void setLoading(bool value) {
@@ -431,6 +433,7 @@ class ActionItemsProvider extends ChangeNotifier {
   Future<bool> fetchActionItems({bool showShimmer = false}) async {
     final generation = _sessionGeneration;
     final writeRevision = _taskWriteRevision;
+    final editRevision = _taskEditRevision;
     final readOrdinal = ++_listReadOrdinal;
     _latestTaskListRead = readOrdinal;
     _activeListReads.add(readOrdinal);
@@ -485,11 +488,12 @@ class ActionItemsProvider extends ChangeNotifier {
     // A point-read receipt can invalidate the first snapshot before the Tasks
     // page opens. Retry that initial read so existing tasks are not stranded
     // behind the single acknowledged row. Outages do not cause retry loops.
+    // An edit discards any snapshot, and the refresh it dropped is still owed.
     if (!_disposed &&
         generation == _sessionGeneration &&
         readOrdinal == _latestTaskListRead &&
         writeRevision != _taskWriteRevision &&
-        !_initialLoadCompleted) {
+        (!_initialLoadCompleted || editRevision != _taskEditRevision)) {
       return fetchActionItems(showShimmer: showShimmer);
     }
     return loaded;
@@ -521,6 +525,7 @@ class ActionItemsProvider extends ChangeNotifier {
     // would cause removeWhere to throw in deleteActionItem/deleteSelectedItems
     // and retire tombstones prematurely.
     _actionItems = TaskCategorizationList(response.actionItems.where((item) => !_pendingDeletionIds.contains(item.id)));
+    _reapplyUnsavedOrder();
     _loadedTaskPageIds
       ..clear()
       ..addAll(serverIds);
@@ -640,6 +645,12 @@ class ActionItemsProvider extends ChangeNotifier {
     }
   }
 
+  /// Called when an edit starts and when the server has it: a list read from before must not undo it.
+  void _noteTaskEdit() {
+    _taskWriteRevision++;
+    _taskEditRevision++;
+  }
+
   /// Returns whether the change reached the server; the caller decides what to tell the user.
   Future<bool> updateActionItemState(ActionItemWithMetadata item, bool newState) async {
     final generation = _sessionGeneration;
@@ -648,6 +659,7 @@ class ActionItemsProvider extends ChangeNotifier {
       surface: ProductSurface.tasks,
       objectId: RecordReference.fromId(item.id),
     );
+    _noteTaskEdit();
     try {
       final itemInList = _findAndUpdateItemState(item.id, newState);
       if (itemInList != null) {
@@ -667,6 +679,9 @@ class ActionItemsProvider extends ChangeNotifier {
         attempt.complete(ProductOutcome.failure, failure: ProductFailure.server);
         return false;
       }
+      _noteTaskEdit();
+      // A read that began during the request can have shown the old state again.
+      if (_findAndUpdateItemState(item.id, newState) != null) notifyListeners();
       SiriIntegration.current.queueUpsertTasks([success]);
       _reminders.sync([success]);
       _pushUpdateToAppleReminder(item, completed: newState);
@@ -722,6 +737,7 @@ class ActionItemsProvider extends ChangeNotifier {
   /// Returns whether the change reached the server; the caller decides what to tell the user.
   Future<bool> updateActionItemDescription(ActionItemWithMetadata item, String newDescription) async {
     final generation = _sessionGeneration;
+    _noteTaskEdit();
     try {
       final itemInList = _findAndUpdateItemDescription(item.id, newDescription);
       if (itemInList != null) {
@@ -738,6 +754,7 @@ class ActionItemsProvider extends ChangeNotifier {
         Logger.debug('Failed to update action item description on server');
         return false;
       }
+      _noteTaskEdit();
       // Update the local item with server response
       final index = _actionItems.indexWhere((i) => i.id == item.id);
       if (index != -1) {
@@ -760,6 +777,7 @@ class ActionItemsProvider extends ChangeNotifier {
   /// Returns whether the change reached the server; the caller decides what to tell the user.
   Future<bool> updateActionItemDueDate(ActionItemWithMetadata item, DateTime? dueDate) async {
     final generation = _sessionGeneration;
+    _noteTaskEdit();
     // Optimistic update: update locally first for instant UI feedback
     final index = _actionItems.indexWhere((i) => i.id == item.id);
     ActionItemWithMetadata? originalItem;
@@ -789,6 +807,7 @@ class ActionItemsProvider extends ChangeNotifier {
       if (generation != _sessionGeneration) return false;
 
       if (updatedItem != null) {
+        _noteTaskEdit();
         final idx = _actionItems.indexWhere((i) => i.id == item.id);
         if (idx != -1) {
           _actionItems[idx] = updatedItem;
@@ -1262,21 +1281,44 @@ class ActionItemsProvider extends ChangeNotifier {
   }
 
   Future<void> _flushSortUpdates() async {
-    if (_pendingSortUpdates.isEmpty) return;
-    final updates = Map<String, int>.from(_pendingSortUpdates);
-    _pendingSortUpdates.clear();
-
-    final items = updates.entries.map((e) => {'id': e.key, 'sort_order': e.value}).toList();
-    await api.batchUpdateActionItems(items);
+    final generation = _sessionGeneration;
+    await _flushOrder(_pendingSortUpdates, 'sort_order');
+    if (generation == _sessionGeneration &&
+        _pendingSortUpdates.isEmpty &&
+        SharedPreferencesUtil().taskCategoryOrder.isNotEmpty) {
+      SharedPreferencesUtil().taskCategoryOrder = {};
+    }
   }
 
-  Future<void> _flushIndentUpdates() async {
-    if (_pendingIndentUpdates.isEmpty) return;
-    final updates = Map<String, int>.from(_pendingIndentUpdates);
-    _pendingIndentUpdates.clear();
+  Future<void> _flushIndentUpdates() => _flushOrder(_pendingIndentUpdates, 'indent_level');
 
-    final items = updates.entries.map((e) => {'id': e.key, 'indent_level': e.value}).toList();
-    await api.batchUpdateActionItems(items);
+  /// The server refuses a larger batch.
+  static const _orderBatchSize = 500;
+
+  /// Sends [pending]. Rows the server did not take go back, unless the person moved them again, and
+  /// [_reapplyUnsavedOrder] sends them after the next list read.
+  Future<void> _flushOrder(Map<String, int> pending, String field) async {
+    final generation = _sessionGeneration;
+    final updates = pending.entries.toList();
+    pending.clear();
+    for (final rows in updates.slices(_orderBatchSize)) {
+      final saved = await _batchUpdateRequest([
+        for (final row in rows) {'id': row.key, field: row.value}
+      ]);
+      if (generation != _sessionGeneration) return;
+      if (saved) continue;
+      for (final row in rows) {
+        pending.putIfAbsent(row.key, () => row.value);
+      }
+    }
+  }
+
+  /// The order the person last left, over a list read that does not have it yet.
+  void _reapplyUnsavedOrder() {
+    _pendingSortUpdates.forEach((id, order) => _updateItemInPlace(id, sortOrder: order));
+    _pendingIndentUpdates.forEach((id, level) => _updateItemInPlace(id, indentLevel: level));
+    if (_pendingSortUpdates.isNotEmpty && _sortDebounce?.isActive != true) unawaited(_flushSortUpdates());
+    if (_pendingIndentUpdates.isNotEmpty && _indentDebounce?.isActive != true) unawaited(_flushIndentUpdates());
   }
 
   ActionItemWithMetadata? _findAndUpdateItemState(String itemId, bool newState) {
