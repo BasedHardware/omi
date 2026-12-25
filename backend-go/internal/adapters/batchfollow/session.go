@@ -53,9 +53,9 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	if err != nil {
 		return session.SummaryDeferred, err
 	}
-	identity := row.ID
+	identity := row.ID + "\x00" + strconv.FormatInt(row.Revision, 10)
 	if row.Kind == session.NativeRecord {
-		identity += "\x00" + strconv.FormatInt(row.Revision, 10) + "\x00" + strconv.FormatInt(row.RetentionGeneration, 10)
+		identity += "\x00" + strconv.FormatInt(row.RetentionGeneration, 10)
 	}
 	token := digest("session\x00" + identity + "\x00" + rowID)[:32]
 	var version int64
@@ -220,8 +220,8 @@ func (s SessionOutbox) dispatchSummary(ctx context.Context, a queue.Admitting, t
 // A repair may rotate the task token within one obligation. Compare the
 // staged identity independently so only that obligation can reuse the repair.
 func sameSummary(old document, row session.Session) bool {
-	return old["go_session_summary"] == row.ID && (row.Kind != session.NativeRecord ||
-		(old["go_session_revision"] == row.Revision && old["go_retention_generation"] == row.RetentionGeneration))
+	return old["go_session_summary"] == row.ID && field[int64](old, "go_session_revision") == row.Revision &&
+		(row.Kind != session.NativeRecord || old["go_retention_generation"] == row.RetentionGeneration)
 }
 
 func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, current, old document, row session.Session, rowID, token string, now time.Time) (document, error) {
@@ -247,11 +247,10 @@ func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, cu
 	}
 	// The SQL gate has already waited the entire quiet interval.
 	patch["due_at"], patch["task_due_at"] = epochSeconds(now), epochSeconds(now)
-	patch["go_session_summary"], patch["task_token"] = row.ID, token
+	patch["go_session_summary"], patch["go_session_revision"], patch["task_token"] = row.ID, row.Revision, token
 	if row.Kind == session.NativeRecord {
-		patch["go_session_revision"], patch["go_retention_generation"] = row.Revision, row.RetentionGeneration
+		patch["go_retention_generation"] = row.RetentionGeneration
 	} else {
-		delete(patch, "go_session_revision")
 		delete(patch, "go_retention_generation")
 	}
 	kind, _ := row.Kind.Normalize()

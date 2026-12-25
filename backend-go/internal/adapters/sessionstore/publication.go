@@ -408,7 +408,8 @@ func (s *Store) flush(ctx context.Context, a queue.Admitting, prior session.Sess
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE sessions SET flushed=revision,dirty_since=NULL
+	// Notes written before this text do not cover it, so the session is due a summary again.
+	_, err = tx.Exec(ctx, `UPDATE sessions SET flushed=revision,dirty_since=NULL,summary_at=NULL,summary_retry_at=NULL
 		WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
 	if err != nil {
 		return err

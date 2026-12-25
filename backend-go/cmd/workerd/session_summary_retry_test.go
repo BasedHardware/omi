@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"cloud.google.com/go/firestore"
 	"google.golang.org/api/cloudtasks/v2"
 	"google.golang.org/api/option"
 
@@ -19,6 +21,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
+	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
 func TestSummaryRetryAfterFailedCommit(t *testing.T) {
@@ -84,6 +87,82 @@ func TestSummaryRetryAfterFailedCommit(t *testing.T) {
 	}
 }
 
+type acceptingWriter struct{ session.ConversationWriter }
+
+func (acceptingWriter) Flush(context.Context, queue.Admitting, session.Session, []session.Chunk) error {
+	return nil
+}
+
+// A phone can upload the rest of a recording after its first part was summarized.
+func TestLateSpeechIsSummarizedAgain(t *testing.T) {
+	s, _, pool, q := openSessionHTTPTestStores(t)
+	db := docstoretest.Open(t)
+	ctx := t.Context()
+	if _, err := pool.Exec(ctx, `INSERT INTO queue_tenants(uid) VALUES ('owner');
+		INSERT INTO sessions(uid,session_id,conversation_id,capture_start_s,capture_end_s,revision,flushed)
+		VALUES ('owner','sid','cid',1,2,1,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Raw.Doc("users/owner/conversations/cid").Set(ctx, map[string]any{"language": "en"}); err != nil {
+		t.Fatal(err)
+	}
+	var wakes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		wakes.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	client, err := cloudtasks.NewService(ctx, option.WithEndpoint(server.URL+"/"), option.WithoutAuthentication())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const handler = "https://example.org/v2/sync-jobs/run"
+	out := batchfollow.SessionOutbox{Docs: db.Store, Tasks: &batchfollow.NamedTasks{Client: client, Project: "test", Location: "region"}}
+	out.Policy.Default = batchfollow.Dispatch{Queue: "queue", Handler: handler, Audience: handler, InvokerSA: "tasks@example.org"}
+	idle := time.Now().Add(time.Hour)
+	summarizeDue := func(want int32) {
+		t.Helper()
+		targets, pollErr := s.SummaryTargets(ctx, idle, 5)
+		if pollErr != nil {
+			t.Fatal(pollErr)
+		}
+		for _, target := range targets {
+			if err := q.Tenant(ctx, target.UID, func(sc *queue.Scope) error {
+				return s.Summarize(ctx, sc.Admitting(), target, idle, out)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if wakes.Load() != want {
+			t.Fatalf("summary wakes: %d, want %d", wakes.Load(), want)
+		}
+	}
+	summarizeDue(1)
+	summarizeDue(1)
+	ref := db.Raw.Collection("sync_reprocess_outbox").Doc(fmt.Sprintf("%x", sha256.Sum256([]byte("owner\x00cid"))))
+	// Python finished the first notes and settled the row.
+	if _, err := ref.Set(ctx, map[string]any{"dormant": true, "summary_seen": true}, firestore.MergeAll); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE sessions SET revision=2,dirty_since=now()-interval '1 hour',last_result_at=now()-interval '1 hour'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Tenant(ctx, "owner", func(sc *queue.Scope) error {
+		return s.Publish(ctx, sc.Admitting(), "sid", idle, acceptingWriter{})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	summarizeDue(2)
+	summarizeDue(2)
+	got, err := ref.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data := got.Data(); data["dormant"] != false || data["go_session_revision"] != int64(2) || data["version"] != int64(2) {
+		t.Fatalf("outbox row: %v", data)
+	}
+}
+
 func TestParkedSummaryDrainsEpochOnRetry(t *testing.T) {
 	db := docstoretest.Open(t)
 	s, _, pool, q := openSessionHTTPTestStores(t)
@@ -95,7 +174,7 @@ func TestParkedSummaryDrainsEpochOnRetry(t *testing.T) {
 		"empty":      {"summary_blocked_reason": "empty_output_exhausted"},
 		"lifetime":   {"summary_blocked_reason": "empty_output_lifetime_exhausted"},
 		"owner":      {"dormant": true, "finalization_owner_parked": true, "go_session_summary": "other"},
-		"replay":     {"dormant": true, "go_session_summary": "sid"},
+		"replay":     {"dormant": true, "go_session_summary": "sid", "go_session_revision": int64(1)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := pool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1)", name); err != nil {
