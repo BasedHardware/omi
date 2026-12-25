@@ -18,9 +18,10 @@ from urllib.parse import parse_qsl, urlsplit
 import jsonschema
 import pytest
 
+from scripts.export_openapi import DEFAULT_INTEGRATION_PUBLIC_SPEC_PATH, DEFAULT_SPEC_PATH
+
 ROOT = Path(__file__).resolve().parents[3]
 DOCS = ROOT / 'docs' / 'doc' / 'developer'
-SPECS = ('openapi.json', 'integration-public-openapi.json')
 API_PAGES = sorted([*(DOCS / 'api').glob('*.mdx'), DOCS / 'apps' / 'Import.mdx'])
 HOST = 'https://api.omi.me'
 VERBS = 'GET|POST|PUT|PATCH|DELETE'
@@ -55,11 +56,11 @@ def _closed(schema: Any) -> Any:
 @lru_cache(maxsize=None)
 def _operations() -> tuple[Operation, ...]:
     found = []
-    for name in SPECS:
-        spec = json.loads((ROOT / 'docs' / 'api-reference' / name).read_text(encoding='utf-8'))
+    for path in (DEFAULT_SPEC_PATH, DEFAULT_INTEGRATION_PUBLIC_SPEC_PATH):
+        spec = json.loads(path.read_text(encoding='utf-8'))
         spec['components']['schemas'] = _closed(spec['components']['schemas'])
-        for path, methods in spec['paths'].items():
-            found += [Operation(method.upper(), path, spec, item) for method, item in methods.items()]
+        for route, methods in spec['paths'].items():
+            found += [Operation(method.upper(), route, spec, item) for method, item in methods.items()]
     # Literal paths win over templated ones: /memories/batch is not /memories/{memory_id}.
     return tuple(sorted(found, key=lambda op: op.path.count('{')))
 
