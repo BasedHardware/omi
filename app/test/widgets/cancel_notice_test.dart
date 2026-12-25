@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -40,10 +38,8 @@ class _Usage extends UsageProvider {
   Future<bool> cancelUserSubscription({String? reason, String? reasonDetails}) async => true;
 }
 
-RetentionOffer _answer(String? notice) => RetentionOffer.fromJson(
-      jsonDecode(jsonEncode({'eligible': false, 'percent_off': 50, 'duration_months': 3, 'cancel_notice': notice}))
-          as Map<String, dynamic>,
-    );
+RetentionOffer _answer(String? notice) =>
+    RetentionOffer(eligible: false, percentOff: 50, durationMonths: 3, notice: notice);
 
 void main() {
   late AppLocalizations l10n;

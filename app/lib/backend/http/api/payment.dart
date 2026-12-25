@@ -179,12 +179,12 @@ Future<void> reportSuperwallTransaction(String customTransactionId, {String? ses
 }
 
 /// The app's language, for the sentences the server writes itself.
-String get _localeQuery => '?locale=${Uri.encodeQueryComponent(Intl.defaultLocale ?? 'en')}';
+String get _locale => Uri.encodeQueryComponent(Intl.defaultLocale ?? 'en');
 
 /// `notice` is the server's own sentence for a cancel that does not simply run to the renewal date.
 Future<({bool ok, String? notice})> cancelSubscription({String? reason, String? reasonDetails}) async {
   var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/payments/subscription$_localeQuery',
+    url: '${Env.apiBaseUrl}v1/payments/subscription?locale=$_locale',
     headers: {},
     method: 'DELETE',
     body: reason != null ? jsonEncode({'reason': reason, 'reason_details': reasonDetails}) : '',
@@ -210,18 +210,15 @@ class RetentionOffer extends wire.GeneratedRetentionOfferResponse {
     this.notice,
   });
 
-  factory RetentionOffer.fromJson(Map<String, dynamic> json) {
-    final offer = wire.GeneratedRetentionOfferResponse.fromJson(json);
-    return RetentionOffer(
-      notice: json['cancel_notice'] as String?,
-      durationMonths: offer.durationMonths,
-      eligible: offer.eligible,
-      percentOff: offer.percentOff,
-      currency: offer.currency,
-      discountedAmount: offer.discountedAmount,
-      regularAmount: offer.regularAmount,
-    );
-  }
+  RetentionOffer.of(wire.GeneratedRetentionOfferResponse offer, {this.notice})
+      : super(
+          durationMonths: offer.durationMonths,
+          eligible: offer.eligible,
+          percentOff: offer.percentOff,
+          currency: offer.currency,
+          discountedAmount: offer.discountedAmount,
+          regularAmount: offer.regularAmount,
+        );
 
   /// Shown word for word instead of "active until <renewal date>"; null while the period is paid.
   final String? notice;
@@ -230,14 +227,16 @@ class RetentionOffer extends wire.GeneratedRetentionOfferResponse {
 /// Null when it cannot be read.
 Future<RetentionOffer?> getRetentionOffer() async {
   final response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/payments/retention-offer$_localeQuery',
+    url: '${Env.apiBaseUrl}v1/payments/retention-offer?locale=$_locale',
     headers: {},
     method: 'GET',
     body: '',
   );
   if (response == null || response.statusCode != 200) return null;
   try {
-    return RetentionOffer.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+    final json = jsonDecode(response.body) as Map<String, dynamic>;
+    final offer = wire.GeneratedRetentionOfferResponse.fromJson(json);
+    return RetentionOffer.of(offer, notice: json['cancel_notice'] as String?);
   } catch (_) {
     return null;
   }
