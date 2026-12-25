@@ -62,7 +62,7 @@ MAX_ATTEMPTS_CEILING = 3
 # 10 minutes of headroom for the parts this process does not time, so a slow
 # attempt fails cleanly here instead of being cancelled by the job ceiling.
 DEFAULT_MAX_TOTAL_SECONDS = 900.0
-MAX_TOTAL_SECONDS_CEILING = 1800.0
+MAX_TOTAL_SECONDS_CEILING = 6 * 3600.0  # lifecycle_sim runs all night
 DEFAULT_READINESS_TIMEOUT_SECONDS = 120.0
 FIREBASE_COMMAND = ('npx', '--no-install', 'firebase')
 # `run.sh` embeds this token where the caller's state root belongs; each
