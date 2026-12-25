@@ -95,6 +95,7 @@ from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamin
 from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
 from utils.sync.files import retrieve_file_paths, decode_files_to_wav
 from routers import chat_video
+from utils.stt.replay_delivery import abort_replay_socket
 from utils.stt.streaming import STTService, connect_stt_socket_with_fallback, drain_stt_socket
 from utils.stt.streaming import get_stt_service_for_language, process_audio_modulate, process_audio_parakeet
 from utils.stt.live_reason import LOCAL_DELIVERY_DEATH_REASONS
@@ -1322,6 +1323,11 @@ async def transcribe_voice_message_stream(
             scope.closed = True
             await run_blocking(db_executor, scope.billed, 0)
 
+    def route_cancelled() -> bool:
+        # Counted by the task, so a provider client that swallowed the cancellation cannot hide it.
+        task = asyncio.current_task()
+        return task is not None and task.cancelling() > 0
+
     async def drain_stt_or_close() -> bool:
         """Finalize and await the selected provider's tail before sender teardown."""
         nonlocal stt_drained
@@ -1334,6 +1340,8 @@ async def transcribe_voice_message_stream(
                 raise RuntimeError('missing STT socket')
             dg_socket.finalize()
             await drain_stt_socket(dg_socket)
+            if route_cancelled():
+                raise asyncio.CancelledError()
             undelivered = getattr(dg_socket, 'typed_death_reason', None)
             if isinstance(undelivered, str) and undelivered in LOCAL_DELIVERY_DEATH_REASONS:
                 # The provider stopped taking audio, so its text misses the end. Fail; never bill or call it done.
@@ -1482,47 +1490,53 @@ async def transcribe_voice_message_stream(
         await close_stt_failure()
     finally:
         websocket_active = False
-
-        # Flush remaining audio buffer
-        if dg_socket and not stt_send_failed and not stt_drained and len(stt_audio_buffer) > 0:
-            if await send_stt_audio_or_close(bytes(stt_audio_buffer)):
-                accepted_audio_bytes += len(stt_audio_buffer)
-                stt_audio_buffer.clear()
-
-        # Await a healthy provider's final tail before stopping the segment sender.
-        # A rejected send still gets a best-effort close but no final transcript or usage charge.
-        if dg_socket and not stt_send_failed and await drain_stt_or_close():
-            await record_stt_usage_once()
-
-        # Close the failed provider before the optional shadow settlement can
-        # yield. The peer has already received its terminal close and may
-        # cancel the route while that observer is waiting on its executor.
         try:
-            if dg_socket and not stt_drained:
-                try:
-                    await drain_stt_socket(dg_socket)
-                except Exception:
-                    try:
-                        dg_socket.finish()
-                    except Exception:
-                        pass
-        finally:
-            if not stt_drained:
-                # The synchronous daily refund must also survive cancellation
-                # during the failed provider's asynchronous close.
-                await refund_reservation_once()
-
-        # Signal sender task to drain and stop, then wait for it
-        loop.call_soon_threadsafe(segment_queue.put_nowait, _SENTINEL)
-        if sender_task is not None:
             try:
-                await asyncio.wait_for(sender_task, timeout=2.0)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
-                sender_task.cancel()
-                try:
-                    await sender_task
-                except asyncio.CancelledError:
-                    pass
+                # Nobody is left to receive a transcript once the route is cancelled: close, refund and leave.
+                if not route_cancelled():
+                    # Flush remaining audio buffer
+                    if dg_socket and not stt_send_failed and not stt_drained and len(stt_audio_buffer) > 0:
+                        if await send_stt_audio_or_close(bytes(stt_audio_buffer)):
+                            accepted_audio_bytes += len(stt_audio_buffer)
+                            stt_audio_buffer.clear()
+
+                    # Await a healthy provider's final tail before stopping the segment sender.
+                    # A rejected send still gets a best-effort close but no final transcript or usage charge.
+                    if dg_socket and not stt_send_failed and await drain_stt_or_close():
+                        await record_stt_usage_once()
+            finally:
+                # Close the failed provider before the optional shadow settlement can
+                # yield. The peer has already received its terminal close and may
+                # cancel the route while that observer is waiting on its executor.
+                if dg_socket and not stt_drained:
+                    if route_cancelled():
+                        await abort_replay_socket(dg_socket)
+                    else:
+                        try:
+                            await drain_stt_socket(dg_socket)
+                        except Exception:
+                            try:
+                                dg_socket.finish()
+                            except Exception:
+                                pass
+        finally:
+            try:
+                if not stt_drained:
+                    # The synchronous daily refund must also survive cancellation
+                    # during the failed provider's asynchronous close.
+                    await refund_reservation_once()
+            finally:
+                # Signal sender task to drain and stop, then wait for it
+                loop.call_soon_threadsafe(segment_queue.put_nowait, _SENTINEL)
+                if sender_task is not None:
+                    try:
+                        await asyncio.wait_for(sender_task, timeout=2.0)
+                    except (asyncio.TimeoutError, asyncio.CancelledError):
+                        sender_task.cancel()
+                        try:
+                            await sender_task
+                        except asyncio.CancelledError:
+                            pass
 
         if not journey_attempt.finished:
             if client_disconnected:

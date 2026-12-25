@@ -1876,26 +1876,30 @@ class SafeModulateSocket(STTSocket):
             except asyncio.QueueFull:
                 self._mark_dead('send queue full while draining', typed_reason=LOCAL_DELIVERY_SEND_QUEUE_FULL)
                 self._send_task.cancel()
-            try:
-                await asyncio.wait_for(self._send_task, timeout=PROVIDER_SEND_DRAIN_SECONDS)
-            except asyncio.TimeoutError:  # wait_for cancelled the send loop with audio unsent.
+            # asyncio.wait raises only when this drain is cancelled, never because the send loop was.
+            _, unsent = await asyncio.wait({self._send_task}, timeout=PROVIDER_SEND_DRAIN_SECONDS)
+            if unsent:
                 self._mark_dead('send queue drain timed out', typed_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
-            except asyncio.CancelledError:
-                pass
             try:
                 if not self._dead:  # No EOS reached Modulate, so no done frame is coming.
                     await asyncio.wait_for(self._done_event.wait(), timeout=60)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except asyncio.TimeoutError:
                 logger.warning('Modulate drain timed out waiting for done message')
                 self._done_timed_out = True
-            if self._prev_partial_text:
-                self._flush_partial()
-        finally:
-            self._recv_task.cancel()
+        finally:  # Also when the owner is cancelled: a blocked send must not outlive it.
+            self._send_task.cancel()
             try:
-                await close_within(self._ws, PROVIDER_CLOSE_SECONDS)
+                if self._prev_partial_text:
+                    self._flush_partial()
             finally:
-                self._record_spend_close()
+                self._recv_task.cancel()
+                try:
+                    await asyncio.wait({self._send_task})
+                finally:
+                    try:
+                        await close_within(self._ws, PROVIDER_CLOSE_SECONDS)
+                    finally:
+                        self._record_spend_close()
 
     def _record_spend_close(self) -> None:
         # A terminal provider duration has no verified billing semantics here.

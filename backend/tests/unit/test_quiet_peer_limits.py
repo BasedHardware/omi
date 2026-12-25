@@ -237,12 +237,17 @@ async def test_session_end_with_a_stalled_pusher_is_bounded_and_keeps_what_it_co
         assert took < SLACK
         assert b''.join(run.data for run in session.audio_runs) == b'\1\0' * 100
         assert [segment['id'] for segment in session.segment_buffers] == ['one']
-        assert 'audio_bytes=200 segments=1 not relayed' in caplog.text
+        assert '(not_relayed): segments=1 audio_bytes=200' in caplog.text
+        assert '(unconfirmed_end)' in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_a_pusher_that_stalls_mid_session_is_replaced_and_gets_the_retained_words_and_audio(quick_pusher):
-    """Before the limit the stalled socket stayed 'connected' for the rest of the recording."""
+async def test_a_pusher_that_stalls_mid_session_is_replaced_and_gets_no_repeats(quick_pusher, caplog):
+    """Before the limit the stalled socket stayed 'connected' for the rest of the recording.
+
+    The stalled pusher may hold the batch being sent, and would run the user's integrations for it. It is
+    reported, not sent to the replacement. What was never written goes to the replacement.
+    """
     received = []
 
     async def healthy(ws):
@@ -264,6 +269,12 @@ async def test_a_pusher_that_stalls_mid_session_is_replaced_and_gets_the_retaine
         session.transcript_send([{'id': 'one', 'text': 'kept'}])
         await timed(session._transcript_flush())
         assert not session.pusher_connected
+        assert '(uncertain_send): segments=1' in caplog.text
+        # The dropped connection refuses the next batch before writing it, so that one is kept.
+        session.transcript_send([{'id': 'two', 'text': 'never written'}])
+        session.pusher_connected = True
+        await timed(session._transcript_flush())
+        assert [segment['id'] for segment in session.segment_buffers] == ['two']
         # Accepted while disconnected, so it was never on the stalled socket.
         session.audio_bytes_send(b'\2\0' * 100, received_at=2.0)
         await asyncio.wait_for(session.reconnect_task, 5)
@@ -272,7 +283,8 @@ async def test_a_pusher_that_stalls_mid_session_is_replaced_and_gets_the_retaine
         active['active'] = False
         await session.close()
         by_type = {frame_type(frame): frame for frame in received}
-        assert b'"id": "one"' in by_type[102]
+        assert sum(frame_type(frame) == 102 for frame in received) == 1
+        assert b'"id": "two"' in by_type[102] and b'"one"' not in by_type[102]
         assert by_type[101][12:] == b'\2\0' * 100
 
 
@@ -297,3 +309,114 @@ async def test_a_voice_relay_ends_when_the_provider_stops_reading(monkeypatch):
         assert took < 2 * LIMIT + SLACK
         assert client.closed == {}
         await asyncio.wait_for(upstream.wait_closed(), 1)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('peer', ['silent', 'closed_first', 'healthy'])
+async def test_an_end_the_pusher_did_not_confirm_is_reported_with_empty_queues(peer, quick_pusher, caplog):
+    """A few small frames fit in local buffers, so every send succeeds although nobody reads them."""
+
+    async def handler(ws):
+        if peer == 'healthy':
+            await ws.wait_closed()  # The library reads and answers the close.
+
+    async with silent_peer() as connect, websockets.serve(handler, '127.0.0.1', 0) as server:
+        if peer == 'silent':
+            ws = await connect()
+        else:
+            ws = await websockets.connect('ws://127.0.0.1:%d' % server.sockets[0].getsockname()[1])
+        if peer == 'closed_first':
+            await asyncio.wait_for(ws.wait_closed(), 2)
+        session = _pusher_session(ws, {'active': True})
+        await session.connect()
+        if peer != 'closed_first':
+            session.audio_bytes_send(b'\1\0' * 100, received_at=1.0)
+            session.transcript_send([{'id': 'last', 'text': 'the end'}])
+        _, took = await timed(session.close())
+        assert took < SLACK
+        assert not session.audio_runs and not session.segment_buffers
+        assert '(not_relayed)' not in caplog.text
+        assert ('(unconfirmed_end)' in caplog.text) is (peer != 'healthy')
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_flush_is_not_sent_twice_on_the_same_connection():
+    """The frame is already in the open connection's buffer. A healthy pusher that catches up reads it once."""
+    received, read = [], asyncio.Event()
+
+    async def handler(ws):
+        await read.wait()
+        async for frame in ws:
+            if len(frame) < 65536:
+                received.append(frame)
+
+    listener = socket.create_server(('127.0.0.1', 0))
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    async with websockets.serve(handler, sock=listener, max_queue=1, read_limit=1024):
+        ws = await websockets.connect('ws://127.0.0.1:%d' % listener.getsockname()[1])
+        session = _pusher_session(ws, {'active': True})
+        await session.connect()
+        await fill(ws)
+        session.last_synced_conversation_id = 'conv-1'  # So the cancelled frame is the audio, not its announcement.
+        session.audio_bytes_send(b'\1\0' * 100, received_at=1.0)
+        session.transcript_send([{'id': 'one', 'text': 'once'}])
+        for flush in (session._transcript_flush, session._audio_bytes_flush):
+            task = asyncio.create_task(flush())
+            await asyncio.sleep(0.05)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        read.set()
+        await asyncio.wait_for(session.close(), 10)
+    assert [frame_type(frame) for frame in received].count(102) == 1
+    assert [frame_type(frame) for frame in received].count(101) == 1
+
+
+def test_segments_pushed_out_of_the_queue_are_counted(caplog):
+    session = _pusher_session(None, {'active': True})
+    session.config = type(session.config)(**{**vars(session.config), 'max_segment_buffer_size': 2})
+    session.transcript_send([{'id': 'a'}, {'id': 'b'}])
+    session._queue_segments(({'id': 'x'}, *session.segment_buffers))
+    session.transcript_send([{'id': 'c'}])
+    assert [segment['id'] for segment in session.segment_buffers] == ['b', 'c']
+    assert session.relay_evicted_segments == 2
+    assert caplog.text.count('(queue_full)') == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('kind', ['soniox', 'modulate'])
+@pytest.mark.parametrize('waiting_for', ['send', 'done'])
+async def test_a_cancelled_supplier_drain_raises_and_leaves_nothing_running(kind, waiting_for, monkeypatch):
+    """It returned as a finished drain while waiting for the last words, and kept a blocked send alive."""
+    for module in (soniox, streaming):
+        monkeypatch.setattr(module, 'PROVIDER_CLOSE_SECONDS', LIMIT)
+    async with silent_peer() as connect:
+        ws = await connect()
+        if waiting_for == 'send':
+            await fill(ws)
+        supplier = _supplier(kind, ws, [])
+        assert supplier.send(b'\1\0' * 1600)
+        await asyncio.sleep(0.05)
+        drain = asyncio.create_task(supplier.drain_and_close())
+        await asyncio.sleep(0.1)
+        assert supplier._send_task.done() is (waiting_for == 'done') and not drain.done()
+        drain.cancel()
+        done, _ = await asyncio.wait({drain}, timeout=LIMIT + SLACK)
+        assert done and drain.cancelled()
+        assert supplier._send_task.done() and not ws.open
+        await asyncio.wait_for(ws.wait_closed(), 1)
+
+
+@pytest.mark.asyncio
+async def test_a_speaker_sample_request_the_pusher_may_have_is_not_repeated(quick_pusher, caplog):
+    async with silent_peer() as connect:
+        ws = await connect()
+        session = _pusher_session(ws, {'active': False})
+        await session.connect()
+        await fill(ws)
+        assert await session.send_speaker_sample_request('person', 'conv-1', ['one']) is False
+        assert not session.pending_speaker_sample_requests
+        assert '(uncertain_speaker_sample): segments=1' in caplog.text
+        session.pusher_connected = True  # The connection is gone, so the next request is certainly unwritten.
+        assert await session.send_speaker_sample_request('person', 'conv-1', ['two']) is False
+        assert list(session.pending_speaker_sample_requests) == [('person', 'conv-1', ['two'])]

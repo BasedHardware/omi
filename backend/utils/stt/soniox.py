@@ -478,6 +478,24 @@ class SafeSonioxSocket(STTSocket):
 
     async def _drain_and_close(self) -> None:
         try:
+            await self._wait_for_tail()
+        finally:  # Also when the owner is cancelled: a blocked send must not outlive it.
+            self._closed = True
+            self._recv_task.cancel()
+            self._send_task.cancel()
+            try:
+                # Receive cleanup flushes the last committed word. Complete that callback
+                # before the owner tears down its transcript consumer, including timeout.
+                await asyncio.gather(self._recv_task, self._send_task, return_exceptions=True)
+            finally:
+                try:
+                    await close_within(self._ws, PROVIDER_CLOSE_SECONDS)
+                finally:
+                    # Idempotent: covers a receive task cancelled before it ever started.
+                    self._record_spend_close()
+
+    async def _wait_for_tail(self) -> None:
+        try:
             self.finish()
             while True:  # Any write restarts the limit: a paced backlog may take longer in all.
                 last_write = self._last_write_at
@@ -489,20 +507,11 @@ class SafeSonioxSocket(STTSocket):
             elif self._audio_sent:
                 try:
                     await asyncio.wait_for(self._done_event.wait(), timeout=60)
-                except (asyncio.TimeoutError, asyncio.CancelledError):
+                except asyncio.TimeoutError:
                     logger.warning('Soniox drain timed out waiting for finished message')
                     self._done_timed_out = True
         except Exception:
             pass
-        self._closed = True
-        self._recv_task.cancel()
-        self._send_task.cancel()
-        # Receive cleanup flushes the last committed word. Complete that callback
-        # before the owner tears down its transcript consumer, including timeout.
-        await asyncio.gather(self._recv_task, self._send_task, return_exceptions=True)
-        await close_within(self._ws, PROVIDER_CLOSE_SECONDS)
-        # Idempotent: covers a receive task cancelled before it ever started.
-        self._record_spend_close()
 
     def _record_spend_close(self) -> None:
         telemetry_call(self, '_connected_meter', 'flush', close=True)

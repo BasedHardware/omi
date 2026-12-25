@@ -59,6 +59,24 @@ async def close_within(ws: Any, seconds: float, *args: Any) -> bool:
     return closed
 
 
+def peer_confirmed_close(ws: Any) -> bool:
+    """True when the peer answered our close, so it has read every frame sent before it.
+
+    A dropped or lost connection also reads as closed, and a peer that closed first may not have read our
+    last frames. In both cases a ``send`` that returned only proves the bytes reached a local buffer.
+    """
+    return getattr(ws, 'close_rcvd', ws) is not None and not getattr(ws, 'close_rcvd_then_sent', False)
+
+
+def will_write(ws: Any) -> bool:
+    """True when the next ``send`` hands its frame to the transport before it can wait or fail.
+
+    After that a failure or cancellation leaves delivery unknown. On a connection that already ended,
+    ``send`` raises before writing, so the frame was certainly not delivered.
+    """
+    return getattr(ws, 'open', False) is True
+
+
 async def send_within(ws: Any, data: Any, seconds: float) -> None:
     """``ws.send(data)``, dropping a peer that leaves no buffer space for ``seconds``.
 

@@ -814,17 +814,13 @@ class TestDrainTailCustody(unittest.TestCase):
             await asyncio.Event().wait()
 
         self.ws.send = AsyncMock(side_effect=hang)
-        real_wait_for = asyncio.wait_for
-
-        async def short_wait_for(awaitable, timeout):
-            return await real_wait_for(awaitable, 0.05 if timeout == 10 else timeout)
 
         async def run():
             sock = SafeModulateSocket(self.ws, lambda s: None, self.loop, preseconds=0)
             sock._recv_task.cancel()
             self.assertTrue(sock.send(b'\x00\x00'))
-            with patch.object(asyncio, 'wait_for', short_wait_for):
-                await real_wait_for(sock.drain_and_close(), timeout=5)
+            with patch('utils.stt.streaming.PROVIDER_SEND_DRAIN_SECONDS', 0.05):
+                await asyncio.wait_for(sock.drain_and_close(), timeout=5)
             return sock
 
         sock = self.loop.run_until_complete(run())
