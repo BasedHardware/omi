@@ -101,6 +101,8 @@ def transfer(
                 for row in rows:
                     line = corrected_line(captured, places, row)
                     if line is None:
+                        if row['undone']:
+                            continue  # It shows nowhere, so there is nothing to lose.
                         if not row['segment_id'] or row.get('legacy_anchor') or row['segment_id'] in named:
                             # Its line may still be here, and the merge deletes the source with the only copy.
                             raise store.ReviewConflict('Transcript correction anchor changed')

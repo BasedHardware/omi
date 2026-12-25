@@ -14,7 +14,9 @@ with and the corrected ones, and times to the microsecond (`planner.present_in`)
 
 Same rule in the Python reader and in both Go readers. Undo follows it too; it can still refuse a line whose times got
 rounding noise from a move before the correction. A merge of two conversations carries a correction to its line. It
-leaves out one whose line is gone, and refuses, as before, where the line may still be there but cannot be told.
+leaves out one whose line is gone, and one that was undone and has no line. It refuses where the line may still be there
+but cannot be told: a line without an id of its own whose place or start changed. Before, such a line that kept its
+place was carried over even when its start had changed.
 
 No switch; revert to undo. Checked by `tests/unit/test_agent_transcript_overlay.py`,
 `tests/unit/test_dream_review_round_one.py`, `tests/unit/test_conversations_v3_corrected_card.py`, Go

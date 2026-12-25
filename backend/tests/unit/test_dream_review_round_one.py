@@ -296,6 +296,40 @@ def test_merge_refuses_a_correction_whose_line_may_still_be_here(store, monkeypa
     assert 'transcript_corrections_moved_to' not in source
 
 
+def test_an_undone_correction_does_not_stop_a_merge(store, monkeypatch):
+    """Nothing shows it, so a line that cannot be told from its neighbours is no reason to refuse for good."""
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    setup(store, monkeypatch)
+    source = store.rows[('users', UID, 'conversations', 'one')]
+
+    def keep(lines):
+        source.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+
+    keep([{'start': 1.0, 'end': 5.0, 'text': 'Qorby plans.'}])
+    name = transcripts.legacy_conversation_segment_id('one', 0)
+    assert 'ok' == conversations.update_conversation_segment_text(
+        UID, 'one', name, 'Corby plans.', firestore_client=store
+    )
+    (change,) = [
+        review_store.decode_doc(UID, row)['change']['change_id']
+        for path, row in store.rows.items()
+        if path[2:3] == ('review_changes',)
+    ]
+    review_changes.set_undone(UID, change, True)
+    lines = [{'start': 0.0, 'end': 2.0, 'text': 'Hello.'}, {'start': 8.0, 'end': 12.0, 'text': 'Qorby plans.'}]
+    keep(lines)
+    merged = {**deepcopy(source), 'id': 'merged', 'has_transcript_corrections': False}
+    merged.pop('transcript_correction_overlay', None)
+    store.rows[('users', UID, 'conversations', 'merged')] = merged
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    assert transfer(UID, ['one'], 'merged', firestore_client=store)
+    projected = conversations.prepare_conversation_for_read(store.rows[('users', UID, 'conversations', 'merged')], UID)
+    assert [line['text'] for line in projected['transcript_segments']] == ['Hello.', 'Qorby plans.']
+    assert source['transcript_corrections_moved_to'] == 'merged'
+
+
 def test_dynamic_kill_short_cache_and_outage_preserve_an_observed_stop(monkeypatch):
     from config import dream_control
 
