@@ -4586,43 +4586,6 @@ FIELD_SITES = {
             ('memory_id', 'reason_code', 'route', 'stage', 'status', 'uid'),
         ),
     ],
-    'utils/memory/legacy_backfill.py': [
-        (
-            '_apply_one_legacy_row',
-            'status',
-            'REQUIRED_PROMOTION_STATUS_PENDING if durable_required else ' 'ADMISSION_CANDIDATE_STATUS_PENDING',
-            (
-                'attempt_count',
-                'bucket',
-                'processing_status',
-                'processor_id',
-                'processor_version',
-                'reason',
-                'required',
-                'source_surface',
-                'status',
-                'submission',
-            ),
-        ),
-        (
-            '_upgrade_pending_admission_candidate',
-            'status',
-            'REQUIRED_PROMOTION_STATUS_PENDING',
-            (
-                'attempt_count',
-                'bucket',
-                'migration_strategy',
-                'processing_status',
-                'processor_id',
-                'processor_version',
-                'reason',
-                'required',
-                'source_surface',
-                'status',
-                'submission',
-            ),
-        ),
-    ],
     'utils/memory/memory_service.py': [
         (
             'MemoryService._historical_override_payload',

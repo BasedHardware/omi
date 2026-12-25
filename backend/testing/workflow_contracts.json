@@ -5,16 +5,6 @@
       "description": "High-risk workflow helpers should use named result objects instead of positional tuples with more than two fields.",
       "allowlist": [
         {
-          "path": "backend/utils/memory/legacy_backfill.py",
-          "function": "_bucket_counts_and_samples",
-          "reason": "Inventory helper; migrate when touching bucket reporting."
-        },
-        {
-          "path": "backend/utils/memory/legacy_backfill.py",
-          "function": "reconcile_backfill_counts",
-          "reason": "Legacy contract from issue 8786; covered by backfill contract tests until migrated."
-        },
-        {
           "path": "backend/utils/memory/product_authorization.py",
           "function": "_lookup_app_key_grant",
           "reason": "Existing app-key grant lookup tuple; covered by memory authorization tests until the response contract is migrated."
@@ -183,31 +173,6 @@
         "validated pointer LKG precedes exact-channel legacy fallback",
         "immutable manifests are registered before atomic pointer promotion",
         "beta visibility requires exact-tag T2 qualification evidence"
-      ]
-    },
-    {
-      "id": "legacy_memory_backfill",
-      "risk": "high",
-      "sources": [
-        "backend/utils/memory/legacy_backfill.py",
-        "backend/utils/memory/legacy_backfill_support.py",
-        "backend/scripts/backfill_legacy_memories.py"
-      ],
-      "tests": [
-        "tests/unit/test_ws_c_backfill.py",
-        "tests/unit/test_backfill_legacy_memories_cli.py"
-      ],
-      "checks": [
-        "no_large_tuple_results"
-      ],
-      "invariants": [
-        "completed checkpoints recognize required-processing and quarantined pending-admission destinations without derived side effects",
-        "partial checkpoints resume idempotently",
-        "repair runs are explicitly UID-scoped, resumable, and dry-run by default",
-        "inventory and structured summaries never return raw memory content",
-        "legacy/domain timestamps are preserved while rows await required processing",
-        "unreviewed bulk legacy rows remain hidden pending-admission candidates",
-        "legacy rows never reach long-term, vector, keyword, or KG without processing admission"
       ]
     },
     {

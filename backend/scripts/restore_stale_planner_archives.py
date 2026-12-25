@@ -412,9 +412,7 @@ def _tier_patch(
 ) -> tuple[Dict[str, Any], MemoryOperation, str]:
     """One archive<->short_term tier transition through the canonical apply ledger.
 
-    Mirrors the sanctioned operator remediation in
-    ``utils/memory/legacy_backfill.py``: the idempotency key, expected revision
-    and content hash, generation/head-commit fences, and promotion audit marker
+    The idempotency key, expected revision and content hash, generation/head-commit fences, and promotion audit marker
     all travel through ``apply_long_term_patch_firestore`` so the write is
     journalled in ``memory_commits`` and projects through the outbox.
     """
