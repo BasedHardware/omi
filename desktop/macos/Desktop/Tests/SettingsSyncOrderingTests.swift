@@ -145,6 +145,47 @@ final class SettingsSyncOrderingTests: XCTestCase {
     XCTAssertFalse(sync.isScreenAnalysisHeldOffByUser)
   }
 
+  /// Turning a notification switch off while offline used to last until the next pull.
+  func testAChoiceTheServerNeverGotSurvivesPullsAndIsSentAgain() async {
+    let owner = Owner()
+    owner.id = "unsent-settings-\(UUID().uuidString)"
+    let originalMemory = MemoryAssistantSettings.shared.notificationsEnabled
+    let originalTask = TaskAssistantSettings.shared.notificationsEnabled
+    defer {
+      MemoryAssistantSettings.shared.notificationsEnabled = originalMemory
+      TaskAssistantSettings.shared.notificationsEnabled = originalTask
+    }
+    var offline = true
+    var server = AssistantSettingsResponse(
+      task: TaskSettingsResponse(notificationsEnabled: false),
+      memory: MemorySettingsResponse(notificationsEnabled: true))
+    let sync = manager(
+      owner: owner, read: { _ in server },
+      write: { value, _ in
+        if offline { throw Unavailable() }
+        XCTAssertNil(value.task, "only the changed field goes out")
+        server.memory?.notificationsEnabled = value.memory?.notificationsEnabled
+        return value
+      })
+    MemoryAssistantSettings.shared.notificationsEnabled = false
+    TaskAssistantSettings.shared.notificationsEnabled = true
+    await sync.pushPartialUpdate(
+      AssistantSettingsResponse(memory: MemorySettingsResponse(notificationsEnabled: false)))?.value
+
+    await sync.syncFromServer()
+    XCTAssertFalse(MemoryAssistantSettings.shared.notificationsEnabled)
+    XCTAssertFalse(TaskAssistantSettings.shared.notificationsEnabled, "other fields still follow the server")
+
+    offline = false
+    await sync.syncFromServer()
+    XCTAssertEqual(server.memory?.notificationsEnabled, false)
+    XCTAssertFalse(MemoryAssistantSettings.shared.notificationsEnabled)
+
+    server.memory?.notificationsEnabled = true
+    await sync.syncFromServer()
+    XCTAssertTrue(MemoryAssistantSettings.shared.notificationsEnabled, "once sent, the server leads again")
+  }
+
   func testNewerCaptureChoiceWaitsForInFlightPatchAndOwnsFinalServerState() async {
     for finalChoice in [false, true] {
       let (started, signalStarted) = AsyncStream<Void>.makeStream()

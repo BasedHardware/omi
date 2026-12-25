@@ -14,6 +14,7 @@ class SettingsSyncManager {
   private var captureIntentRevision: UInt64 = 0
   private var pendingCaptureWrite: (revision: UInt64, owner: RuntimeOwnerAuthorizationSnapshot)?
   private var captureWriteTask: Task<Void, Never>?
+  private var writesInFlight = 0
 
   private convenience init() {
     self.init(
@@ -42,6 +43,10 @@ class SettingsSyncManager {
   /// Pull settings from server and apply non-nil values to local singletons.
   func syncFromServer() async {
     guard let authorization = captureAuthorization() else { return }
+    if writesInFlight == 0, let unsent = UnsentSettingsEdits.pending(ownerID: authorization.ownerID) {
+      await send(unsent, authorization: authorization)
+      guard authorizationIsCurrent(authorization) else { return }
+    }
     let revision = captureIntentRevision
     let readDuringCaptureWrite = pendingCaptureWrite?.owner == authorization
     do {
@@ -50,7 +55,7 @@ class SettingsSyncManager {
       // Activation can begin a read immediately before/after a notification click.
       // Its old account value must not undo a newer local choice or a pending PATCH.
       applyRemoteSettings(
-        remote,
+        UnsentSettingsEdits.removing(from: remote, ownerID: authorization.ownerID),
         includeScreenAnalysis: revision == captureIntentRevision
           && !readDuringCaptureWrite && pendingCaptureWrite?.owner != authorization)
       await refreshVoice()
@@ -71,6 +76,7 @@ class SettingsSyncManager {
   @discardableResult
   func pushPartialUpdate(_ settings: AssistantSettingsResponse) -> Task<Void, Never>? {
     guard let authorization = captureAuthorization() else { return nil }
+    UnsentSettingsEdits.remember(settings, ownerID: authorization.ownerID)
     let changesCapture = settings.shared?.screenAnalysisEnabled != nil
     if changesCapture {
       captureIntentRevision &+= 1
@@ -78,9 +84,11 @@ class SettingsSyncManager {
     }
     let revision = captureIntentRevision
     let previousWrite = changesCapture ? captureWriteTask : nil
+    writesInFlight += 1
     let task = Task {
       await previousWrite?.value
       defer {
+        writesInFlight -= 1
         if changesCapture, pendingCaptureWrite?.revision == revision {
           pendingCaptureWrite = nil
           captureWriteTask = nil
@@ -90,17 +98,26 @@ class SettingsSyncManager {
       guard authorizationIsCurrent(authorization),
         !changesCapture || captureIntentRevision == revision
       else { return }
-      do {
-        _ = try await writeSettings(settings, authorization)
-      } catch {
-        guard authorizationIsCurrent(authorization) else { return }
-        // Capture is local and may work offline. A failed push does not undo
-        // explicit On or release the durable Off hold; later fresh reads still apply.
-        logError("SettingsSyncManager: failed to push partial update", error: error)
-      }
+      await send(settings, authorization: authorization)
     }
     if changesCapture { captureWriteTask = task }
     return task
+  }
+
+  private func send(_ settings: AssistantSettingsResponse, authorization: RuntimeOwnerAuthorizationSnapshot) async {
+    do {
+      _ = try await writeSettings(settings, authorization)
+      UnsentSettingsEdits.forget(settings, ownerID: authorization.ownerID)
+    } catch {
+      // The server will never take these values, so its own must show again.
+      if TasksStore.isPermanentRejection(error) {
+        UnsentSettingsEdits.forget(settings, ownerID: authorization.ownerID)
+      }
+      guard authorizationIsCurrent(authorization) else { return }
+      // Capture is local and may work offline. A failed push does not undo
+      // explicit On or release the durable Off hold; later fresh reads still apply.
+      logError("SettingsSyncManager: failed to push partial update", error: error)
+    }
   }
 
   /// Builds the narrow request used by capture-default migrations. A migration of one
