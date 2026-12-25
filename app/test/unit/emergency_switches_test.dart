@@ -176,8 +176,9 @@ void main() {
     // A failed read is not a read: the next one goes out at once and counts.
     version = 4;
     switches = {stopped: false};
+    final before = requests.length;
     expect(await AnalyticsManager().reloadFeatureFlags(), isTrue);
-    expect(requests, hasLength(3));
+    expect(requests, hasLength(before + 1));
     expect(EmergencySwitches.answer(stopped), isFalse);
   });
 
