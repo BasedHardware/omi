@@ -40,6 +40,7 @@ CARRIED = Counter(
 
 WRITE_DELAY = timedelta(minutes=10)  # From the writer's own clock to the stored row.
 SUCCESSORS = 16
+MERGE_LIMIT = 10 * LIMIT  # The tasks of all its sources.
 
 
 class RefreshRevisionChanged(ValueError):
@@ -57,19 +58,16 @@ class RefreshConversationUnavailable(ValueError):
         super().__init__('refresh conversation unavailable')
 
 
-def task_refs(user: Any, conversation_id: str, transaction: Any, limit: int | None = LIMIT) -> list[Any]:
+def task_refs(user: Any, conversation_id: str, transaction: Any, limit: int = LIMIT) -> list[Any]:
     """Bounded complete conversation membership, including deleted rows; overflow fails closed."""
     query = user.collection('action_items').where(filter=FieldFilter('conversation_id', '==', conversation_id))
-    query = query.select([])
-    snapshots = list((query if limit is None else query.limit(limit + 1)).stream(transaction=transaction))
-    if limit is not None and len(snapshots) > limit:
+    snapshots = list(query.select([]).limit(limit + 1).stream(transaction=transaction))
+    if len(snapshots) > limit:
         raise ValueError('refresh task budget exceeded')
     return [snapshot.reference for snapshot in snapshots]
 
 
-def _membership(
-    uid: str, conversation_id: str, *, rows: bool, limit: int | None = LIMIT
-) -> tuple[dict, dict[str, dict]]:
+def _membership(uid: str, conversation_id: str, *, rows: bool, limit: int = LIMIT) -> tuple[dict, dict[str, dict]]:
     """The conversation and its task rows (ids only without ``rows``) in one snapshot."""
     client = get_firestore_client()
     user = client.collection('users').document(uid)
@@ -114,14 +112,14 @@ def has_unmatched(uid: str, conversation_id: str, items: list[dict]) -> bool:
 
 def are_new(uid: str, conversation_id: str, items: list[dict]) -> list[bool]:
     """For each task of a merge's notes, whether no task the conversation has or had says the same."""
-    conversation, rows = _membership(uid, conversation_id, rows=True, limit=None)
+    conversation, rows = _membership(uid, conversation_id, rows=True, limit=MERGE_LIMIT)
     receipt = conversation.get(RECEIPT) or {}
     generation = receipt.get('generation', 0)
     keys = receipt.get('keys') or {}
     receipt = {'generation': generation, 'keys': {**keys, **rewordings(rows, items, keys)}}
     return [
         not key(item.get('description'))
-        or plan(conversation_id, rows, [item], receipt, generation, limit=None)[3]['added_new'] > 0
+        or plan(conversation_id, rows, [item], receipt, generation, limit=MERGE_LIMIT)[3]['added_new'] > 0
         for item in items
     ]
 
@@ -138,8 +136,8 @@ def reconcile(
 ) -> dict | None:
     """Add the new ``items`` to the conversation's tasks, or take over a donor's.
 
-    ``merged``: the items are a manual merge's. Its owner brought every task it has so far, however many, and words
-    may have joined it since.
+    ``merged``: the items are a manual merge's. Its owner brought every task it has so far, and words may have joined it
+    since.
     """
     client = firestore_client if firestore_client is not None else get_firestore_client()
     user = client.collection('users').document(uid)
@@ -163,7 +161,7 @@ def reconcile(
         generation = int(control.get('account_generation', 0))
         if conversation.get(RECEIPT) and conversation[RECEIPT].get('generation') != generation:
             raise ValueError('refresh receipt generation changed')
-        limit = None if merged else LIMIT
+        limit = MERGE_LIMIT if merged else LIMIT
         refs = task_refs(user, conversation_id, transaction, limit)
         rows = {ref.id: typed_doc(ref.get(transaction=transaction)) for ref in refs}
         donor_rows, donor_receipt = None, None

@@ -179,7 +179,7 @@ def plan(
     *,
     donor_rows: dict[str, dict] | None = None,
     donor_receipt: dict | None = None,
-    limit: int | None = LIMIT,
+    limit: int = LIMIT,
 ) -> tuple[dict, dict[str, dict], dict[str, dict], dict[str, int]]:
     """Return receipt, creates, partial updates and bounded counters (all reads supplied)."""
     ledger = deepcopy(receipt.get('keys') or {}) if receipt.get('generation', generation) == generation else {}
@@ -258,7 +258,7 @@ def plan(
             creates[task_id] = {**item, 'account_generation': generation, 'refresh_delivery': 'pending'}
             existing_tokens[task_id] = candidate_tokens
             counts['added_new'] += 1
-    if limit is not None and (
+    if (
         len(ledger) > limit
         or sum(map(len, ledger.values())) > limit * 2
         or len(rows.keys() | creates.keys() | updates.keys()) > limit

@@ -109,7 +109,7 @@ def _source_has_memories_to_retract():
 @pytest.fixture(autouse=True)
 def _sources_without_touched_tasks():
     """No case here is about the tasks a merge keeps, but one, which replaces this."""
-    with patch("utils.conversations.merge_conversations._keep_touched_tasks"):
+    with patch("utils.conversations.merge_conversations._keep_touched_tasks", return_value=[]):
         yield
 
 
@@ -413,7 +413,7 @@ def test_a_merge_source_stays_until_its_owners_tasks_have_moved():
     ):
         with pytest.raises(RuntimeError, match='store unavailable'):
             merge_mod.delete_merged_source('owner', 'source', 'merged')
-    keep.assert_called_once_with('owner', 'source', 'merged')
+    keep.assert_called_once_with('owner', 'source', 'merged', removing=True)
     delete_audio.assert_not_called()
     delete_source.assert_not_called()
 

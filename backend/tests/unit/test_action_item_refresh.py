@@ -15,7 +15,7 @@ from google.api_core.exceptions import Aborted
 
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from database import action_item_refresh as db
-from database.action_item_refresh_policy import RECEIPT, kept_wordings, key
+from database.action_item_refresh_policy import RECEIPT, kept_wordings, key, rewordings
 from database.conversation_markers import ConversationMarkersUnavailable
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
 from utils.conversations import action_item_refresh as flow, export_marker
@@ -221,6 +221,10 @@ def test_a_merged_desktop_conversation_suggests_only_what_no_task_says(world, mo
     merged = SimpleNamespace(id='survivor', source=pc.ConversationSource.desktop, structured=notes)
     pc._save_action_items(UID, merged, trigger=Trigger.MERGE)
     assert [[task.description for task in structured.action_items] for structured in proposed] == [['Book room']]
+    notes.action_items = [SimpleNamespace(description=text) for text in ('Send report', '')]
+    monkeypatch.setattr(db, 'get_firestore_client', MagicMock(side_effect=RuntimeError('store unavailable')))
+    pc._save_action_items(UID, merged, trigger=Trigger.MERGE)
+    assert [task.description for task in proposed[-1].action_items] == ['Send report', '']  # Rather twice than never.
 
 
 A, B, C, D = (key(text) for text in ('Send the draft', 'Water the plants', 'Pay the rent', 'Send Ann the contract'))
@@ -247,6 +251,10 @@ A, B, C, D = (key(text) for text in ('Send the draft', 'Water the plants', 'Pay 
         # Nothing is known of a wording without a task, unless a task was reworded.
         ({'a': 'Water the plants'}, ['a'], ['Send the draft', 'Water the plants'], {}, {B: ['a']}),
         ({}, [], ['Send the draft'], {}, {}),
+        # The notes lack an untouched task's wording too: they were written anew, and tell nothing of the other.
+        ({'a': 'Pay the rent', 'b': 'Water the plants'}, ['a'], ['Send the draft'], {}, {C: ['a']}),
+        # The receipt knows whose the other wording is.
+        ({'a': 'Pay the rent', 'b': 'Send the draft'}, ['a'], ['Send the draft'], {A: ['b']}, {C: ['a']}),
         # A receipt remembers older wordings, and tasks removed since. The untouched task's own go with it.
         (
             {'a': 'Send the draft', 'b': 'Water the plants'},
@@ -260,6 +268,30 @@ A, B, C, D = (key(text) for text in ('Send the draft', 'Water the plants', 'Pay 
 def test_the_wordings_a_merge_must_not_repeat(rows, kept, listed, receipt, wordings):
     rows = {task_id: {'description': text, 'source': 'conversation'} for task_id, text in rows.items()}
     assert kept_wordings(rows, {i: rows[i] for i in kept}, listed, {'keys': receipt}) == wordings
+
+
+@pytest.mark.parametrize(
+    'kept, said, repeated',
+    [
+        (['Call the plumber'], ['Call the plumber about the leak'], [0]),
+        (['Call the plumber about the leak'], ['Call plumber'], [0]),
+        # Another person, another object, another number, or one common word: another task.
+        (['Call Ann'], ['Call Bob', 'Call Ann and Bob'], []),
+        (['Order 3 lamps'], ['Order lamps', 'Order 4 lamps'], []),
+        (['Call'], ['Call the plumber'], []),
+        # The first item is the task as it is, so the longer one is another.
+        (['Call the plumber'], ['Call the plumber', 'Call the plumber about the leak'], []),
+        # One task has one other wording at most.
+        (['Call the plumber'], ['Call the plumber about the leak', 'Call the plumber about the bill'], [0]),
+    ],
+)
+def test_a_merge_knows_a_kept_task_in_longer_or_shorter_words(kept, said, repeated):
+    heard = lambda text, line: {'description': text, 'provenance': [{'transcript_segment_ids': [line]}]}
+    rows = {f'k{index}': heard(text, 'line') for index, text in enumerate(kept)}
+    found = rewordings(rows, [heard(text, 'line') for text in said], {})
+    assert found == {key(said[index]): ['k0'] for index in repeated}
+    assert rewordings(rows, [heard(text, 'other') for text in said], {}) == {}
+    assert rewordings({i: {**row, 'deleted': True} for i, row in rows.items()}, [heard(said[0], 'line')], {}) == {}
 
 
 def test_edits_and_hard_deletion_after_enrollment_are_not_recreated(world):
