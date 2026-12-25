@@ -192,6 +192,7 @@ def router():
         "database.conversation_markers": conversation_markers,
         "database.conversation_merge_policy": _pkg("database.conversation_merge_policy"),
         "database.conversation_disclosure": _pkg("database.conversation_disclosure"),
+        "utils.speech_profile_deletion": _pkg("utils.speech_profile_deletion"),
         "database.hidden_noise_counts": _pkg("database.hidden_noise_counts"),
         "database.screen_frames": _pkg("database.screen_frames"),
         "database.action_items": _pkg("database.action_items"),
