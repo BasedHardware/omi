@@ -98,7 +98,7 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 			showDream = s.audience.eligible(uid, user)
 		}
 		var projectionErr error
-		page, projectionErr = projectChanges(decoded, showDream)
+		page, projectionErr = projectChanges(tx, decoded, showDream)
 		return projectionErr
 	})
 	if errors.Is(err, docstore.ErrOwnerDeleting) {
@@ -155,14 +155,44 @@ func requiresAudience(row map[string]any) bool {
 	return (!present || phase == "applied") && (strings.HasPrefix(key, "agent:") || strings.HasPrefix(key, "dream:"))
 }
 
-func projectChanges(rows []map[string]any, showDream bool) (review.ChangesPage, error) {
+// changeConversations lists the conversations a row names: in its refs, its edits and its
+// transcript correction. The row quotes them, so one deleted conversation hides the row.
+func changeConversations(row map[string]any) []string {
+	ids := []string{text(asObject(row["transcript_overlay"])["conversation_id"])}
+	for _, value := range list(asObject(row["change"])["refs"]) {
+		if ref := asObject(value); ref["type"] == "conversation" {
+			ids = append(ids, text(ref["id"]))
+		}
+	}
+	for _, value := range list(row["edits"]) {
+		if edit := asObject(value); edit["collection"] == "conversations" {
+			ids = append(ids, text(edit["document_id"]))
+		}
+	}
+	return slices.DeleteFunc(ids, func(id string) bool { return id == "" })
+}
+
+func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) (review.ChangesPage, error) {
 	page := review.ChangesPage{Changes: make([]review.Change, 0, min(journalSize, len(rows)))}
+	var shown []map[string]any
+	var sources []string
 	for _, row := range rows[:min(journalSize, len(rows))] {
 		phase, present := row["phase"]
 		if present && phase != "applied" {
 			continue
 		}
 		if !showDream && requiresAudience(row) {
+			continue
+		}
+		shown = append(shown, row)
+		sources = append(sources, changeConversations(row)...)
+	}
+	deleted, err := tx.DeletedConversations(sources)
+	if err != nil {
+		return review.ChangesPage{}, err
+	}
+	for _, row := range shown {
+		if slices.ContainsFunc(changeConversations(row), func(id string) bool { return deleted[id] }) {
 			continue
 		}
 		change, err := projectChange(row)

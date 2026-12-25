@@ -4,6 +4,7 @@ package stagedtaskstore
 import (
 	"context"
 	"path"
+	"slices"
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/api/stagedtasks"
@@ -56,13 +57,32 @@ func (s *Store) Candidate(ctx context.Context, call apix.Call, id string) (row s
 		err = s.read(ctx, call, func(tx docstore.TenantReadTx, generation int64) error {
 			var data map[string]any
 			found, readErr := tx.Get([]string{"candidates", id}, &data)
-			if found && readErr == nil {
-				row = candidateDocument(data, generation)
+			if readErr != nil || !found {
+				return readErr
+			}
+			candidate := candidateDocument(data, generation)
+			gone, readErr := sourcesDeleted(tx, candidate)
+			if readErr == nil && !gone(candidate) {
+				row = candidate
 			}
 			return readErr
 		})
 	}
 	return row, err
+}
+
+// sourcesDeleted reads the deletion markers of the conversations these rows cite. A row is
+// gone when it cites at least one conversation and none of them is left.
+func sourcesDeleted(tx docstore.TenantReadTx, rows ...stagedtasks.Document) (gone func(stagedtasks.Document) bool, err error) {
+	var ids []string
+	for _, row := range rows {
+		ids = append(ids, stagedtasks.ConversationEvidence(row)...)
+	}
+	deleted, err := tx.DeletedConversations(ids)
+	return func(row stagedtasks.Document) bool {
+		cited := stagedtasks.ConversationEvidence(row)
+		return len(cited) > 0 && !slices.ContainsFunc(cited, func(id string) bool { return !deleted[id] })
+	}, err
 }
 
 func candidateScan(generation int64) docstore.GroupScan {
@@ -119,6 +139,12 @@ func candidatePage(tx docstore.TenantReadTx, scan docstore.GroupScan, generation
 	}
 	result.More = len(result.Rows) > limit
 	result.Rows = result.Rows[:min(limit, len(result.Rows))]
+	// After More, so that a page with hidden rows does not end the paging.
+	gone, err := sourcesDeleted(tx, result.Rows...)
+	if err != nil {
+		return err
+	}
+	result.Rows = slices.DeleteFunc(result.Rows, gone)
 	return nil
 }
 
@@ -205,6 +231,9 @@ func (s *Store) Suggested(ctx context.Context, call apix.Call, now time.Time) ([
 		if len(rows) == 0 {
 			return nil
 		}
+		if err := expireDeletedSources(tx, rows, now); err != nil {
+			return err
+		}
 		return scanAll(tx, overrideScan(generation, now), maxScanRows, func(row docstore.ScanRow) {
 			if key, ok := row.Fields["dedupe_key"].(string); ok && key != "" {
 				keys[key] = true
@@ -212,6 +241,27 @@ func (s *Store) Suggested(ctx context.Context, call apix.Call, now time.Time) ([
 		})
 	})
 	return rows, keys, err
+}
+
+// expireDeletedSources closes, in this read only, the open suggestions whose conversations are
+// all deleted. The rows stay in the sample, so a mute on one still covers its duplicates.
+func expireDeletedSources(tx docstore.TenantReadTx, rows []stagedtasks.Document, now time.Time) error {
+	var open []stagedtasks.Document
+	for _, row := range rows {
+		if stagedtasks.OpenSuggestion(row, now) {
+			open = append(open, row)
+		}
+	}
+	gone, err := sourcesDeleted(tx, open...)
+	if err != nil {
+		return err
+	}
+	for _, row := range open {
+		if gone(row) {
+			row["status"] = "expired"
+		}
+	}
+	return nil
 }
 
 func overrideScan(generation int64, now time.Time) docstore.GroupScan {

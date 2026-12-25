@@ -10,7 +10,7 @@ does not register routes in apid.
 | --- | --- | --- |
 | Unit, read-only | /v1/entities?type=project | Scan the first 500 owner workstreams by document ID, then filter by workflow generation and exclude deleted or cancelled projects. |
 | Unit, read-only | /v1/review/open-loops | Resolve request zone, profile zone, then UTC. Use the producer's recap day. Fall back one day only for a missing document. Filter empty text after taking three pending cards. |
-| ChangesUnit, staging only | /v1/review/changes | Read 31 journal records within 30 days in descending creation and ID order. Project applied, eligible changes from the first 30. Cursor follows physical row 30 even if hidden. |
+| ChangesUnit, staging only | /v1/review/changes | Read 31 journal records within 30 days in descending creation and ID order. Project applied, eligible changes from the first 30. Hide a change that names a deleted conversation. Cursor follows physical row 30 even if hidden. |
 | ChangesUnit, staging only | /v1/spaces/{sid}/changes | Check personal space and active owner in the directory. Read the cell floor, head, epoch, feed and current rows in a read-only repeatable-read transaction. |
 
 ## Writes
@@ -42,4 +42,4 @@ recap cohort, Dream eligibility and database connections.
 
 ## Read-only admission and cost
 
-The journal reads the profile only when an applied Dream or agent entry in the first 30 rows needs an audience decision. The physical boundary and lookahead remain independent of eligibility. Rate counters belong to the shared admission policy.
+The journal reads the profile only when an applied Dream or agent entry in the first 30 rows needs an audience decision. A change that would be shown costs one more read per distinct conversation it names in `change.refs`, `edits` or `transcript_overlay`: its marker in `deleted_conversations`, read in the same snapshot. A marker left by a merge hides the change too. If a marker cannot be read the page fails. Python never had this check on the journal. The physical boundary and lookahead remain independent of eligibility and of deleted conversations. Rate counters belong to the shared admission policy.

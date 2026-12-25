@@ -181,7 +181,7 @@ func TestJournalChangesDecodesEnvelopeAndRefusesCorruptLookahead(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.row(t, journalOwner, id, b.now, map[string]any{"change": map[string]any{"review_encrypted_v1": sealed}})
-	page, err := b.page(t, "", 2)
+	page, err := b.page(t, "", 3)
 	assertJournalPage(t, page, err, []string{id}, "")
 	got := page.Changes[0]
 	if got.CreatedAt != "2026-12-11T07:00:00.000123Z" || got.Diff == nil ||
@@ -205,5 +205,81 @@ func TestJournalSkipsAudienceForFilteredRows(t *testing.T) {
 	assertJournalPage(t, page, err, nil, "")
 	if page.Changes == nil {
 		t.Fatal("empty changes must serialize as []")
+	}
+}
+
+func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
+	b := openJournal(t)
+	b.seed(t, "users/"+journalOwner+"/deleted_conversations/deleted", map[string]any{"deleted_at": b.now})
+	b.seed(t, "users/"+journalOwner+"/deleted_conversations/merged", map[string]any{"sync_merged_into": "live"})
+	b.seed(t, "users/uid-test-foreign/deleted_conversations/live", map[string]any{"deleted_at": b.now})
+	refs := func(kind string, ids ...string) map[string]any {
+		var out []any
+		for _, id := range ids {
+			out = append(out, map[string]any{"type": kind, "id": id, "label": "Demo"})
+		}
+		return map[string]any{"change": map[string]any{"kind": "title_conversation", "title": "Journal entry", "created_at": b.now, "refs": out}}
+	}
+	edit := func(collection, id string) map[string]any {
+		return map[string]any{"edits": []any{map[string]any{"collection": collection, "document_id": id}}}
+	}
+	for i, row := range []struct {
+		id     string
+		fields map[string]any
+	}{
+		{"ref-deleted", refs("conversation", "deleted")},
+		{"ref-live", refs("conversation", "live")},
+		{"ref-mixed", refs("conversation", "live", "deleted")},
+		{"ref-merged", refs("conversation", "merged")},
+		{"ref-task", refs("task", "deleted")},
+		{"edit-deleted", edit("conversations", "deleted")},
+		{"edit-live", edit("conversations", "live")},
+		{"edit-task", edit("action_items", "deleted")},
+		{"transcript-deleted", map[string]any{"transcript_overlay": map[string]any{"conversation_id": "deleted"}}},
+		{"transcript-live", map[string]any{"transcript_overlay": map[string]any{"conversation_id": "live"}}},
+		{"no-source", nil},
+		// Not shown for another reason, so its marker is not read.
+		{"undone", map[string]any{"phase": "undo", "transcript_overlay": map[string]any{"conversation_id": "only-undone"}}},
+	} {
+		if change, ok := row.fields["change"].(map[string]any); ok {
+			change["change_id"] = row.id
+		}
+		b.row(t, journalOwner, row.id, b.now.Add(-time.Duration(i)*time.Minute), row.fields)
+	}
+	// Twelve journal rows, the account marker, and one marker per distinct conversation.
+	page, err := b.page(t, "", 12+1+3)
+	assertJournalPage(t, page, err, []string{"ref-live", "ref-task", "edit-live", "edit-task", "transcript-live", "no-source"}, "")
+}
+
+func TestJournalPagesAcrossDeletedConversations(t *testing.T) {
+	b := openJournal(t)
+	b.seed(t, "users/"+journalOwner+"/deleted_conversations/deleted", map[string]any{"deleted_at": b.now})
+	ids := make([]string, 65)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("change-%02d", i)
+		fields := map[string]any{}
+		if i >= 25 && i < 60 { // The end of page one and all of page two.
+			fields["transcript_overlay"] = map[string]any{"conversation_id": "deleted"}
+		}
+		b.row(t, journalOwner, ids[i], b.now.Add(-time.Duration(i)*time.Minute), fields)
+	}
+	first, err := b.page(t, "", 31+1+1)
+	assertJournalPage(t, first, err, ids[:25], ids[29])
+	second, err := b.page(t, ids[29], 31+2+1)
+	assertJournalPage(t, second, err, nil, ids[59])
+	third, err := b.page(t, ids[59], 5+2)
+	assertJournalPage(t, third, err, ids[60:], "")
+}
+
+func TestJournalFailsWhenAMarkerCannotBeRead(t *testing.T) {
+	b := openJournal(t)
+	b.row(t, journalOwner, "plain", b.now, nil)
+	// Firestore refuses a reserved ID, so this marker cannot be read.
+	b.row(t, journalOwner, "unreadable", b.now, map[string]any{
+		"transcript_overlay": map[string]any{"conversation_id": "__reserved__"},
+	})
+	page, err := b.page(t, "", 3)
+	if err == nil || page.Changes != nil {
+		t.Fatalf("page = %+v, err = %v; want an error and no changes", page, err)
 	}
 }

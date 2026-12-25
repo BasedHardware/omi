@@ -2,6 +2,8 @@ package docstore
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 
 	"cloud.google.com/go/firestore"
@@ -171,6 +173,29 @@ func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, erro
 		ordered[i] = batch[positions[id]]
 	}
 	return decodeSnapshots(ordered, len(ids))
+}
+
+const maxDeletedLookups = 5000
+
+// DeletedConversations reports which of these conversations have a deletion marker in the
+// fenced snapshot, at one read per distinct ID. A marker left by a merge counts too. More
+// than 5,000 conversations is an error, because a partial answer would show deleted content.
+func (t TenantReadTx) DeletedConversations(ids []string) (map[string]bool, error) {
+	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
+	if len(ids) > maxDeletedLookups {
+		return nil, errors.New("docstore: too many conversations to check for deletion")
+	}
+	deleted := make(map[string]bool, len(ids))
+	for chunk := range slices.Chunk(ids, 100) {
+		markers, err := t.GetMany("deleted_conversations", chunk)
+		if err != nil {
+			return nil, err
+		}
+		for i, marker := range markers {
+			deleted[chunk[i]] = marker.Exists
+		}
+	}
+	return deleted, nil
 }
 
 // BatchAdmission is the projection used to distinguish a plan hold from active work.
