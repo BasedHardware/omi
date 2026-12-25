@@ -2880,14 +2880,12 @@ actor RewindDatabase {
       throw RewindError.databaseNotInitialized
     }
 
-    return try dbQueue.read { db in
-      try Screenshot
-        // A literal, so SQLite can match the partial index idx_screenshots_battery_skipped.
-        .filter(sql: "skippedForBattery = 1")
-        .order(Column("timestamp").asc)
-        .limit(limit)
-        .fetchAll(db)
-    }
+    return try dbQueue.read { db in try Self.batterySkippedRequest(limit: limit).fetchAll(db) }
+  }
+
+  /// A literal flag, so SQLite can match the partial index idx_screenshots_battery_skipped.
+  static func batterySkippedRequest(limit: Int) -> QueryInterfaceRequest<Screenshot> {
+    Screenshot.filter(sql: "skippedForBattery = 1").order(Column("timestamp").asc).limit(limit)
   }
 
   /// Clear skippedForBattery flag for a screenshot that can't be processed (e.g. missing file)

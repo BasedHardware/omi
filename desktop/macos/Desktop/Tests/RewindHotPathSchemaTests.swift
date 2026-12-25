@@ -136,4 +136,61 @@ final class RewindHotPathSchemaTests: XCTestCase {
       try $0.execute(sql: "INSERT INTO action_items_fts(action_items_fts, rank) VALUES ('integrity-check', 1)")
     }
   }
+
+  // MARK: - History reads
+
+  func testBatteryAndConversationPagesReadTheirIndexInOrder() throws {
+    try makeMigratedQueue().write { db in
+      let battery = try queryPlans(db) { _ = try RewindDatabase.batterySkippedRequest(limit: 10).fetchAll(db) }
+      XCTAssertEqual(battery, ["SCAN screenshots USING INDEX idx_screenshots_battery_skipped"])
+      let page = try queryPlans(db) {
+        _ =
+          try TranscriptionSessionRecord
+          .filter(Column("backendSynced") == true)
+          .filter(Column("deleted") == false)
+          .filter(Column("discarded") == false)
+          .order(Column("startedAt").desc)
+          .limit(50)
+          .fetchAll(db)
+      }
+      XCTAssertEqual(
+        page, ["SEARCH transcription_sessions USING INDEX idx_sessions_newest (backendSynced=? AND deleted=?)"])
+    }
+  }
+
+  // MARK: - Vector gaps
+
+  /// The gap query looks only at rows the sweep kept, so it must agree with ranking every row.
+  func testVectorGapQueryAgreesWithRankingTheWholeHistory() throws {
+    try makeMigratedQueue().write { db in
+      let texts = [
+        "short", "exactly twenty chars", "a longer piece of made-up screen text", String(repeating: "word ", count: 20),
+      ]
+      for index in 0..<600 {
+        try insertFrame(
+          db, secondsAgo: Double(1_000 + index * 17), title: "Window \(index % 3)",
+          ocr: index % 4 == 0 ? nil : texts[index * 7 % texts.count], embedded: index % 5 == 0)
+      }
+      let cutoff = Int64(Self.now.timeIntervalSince1970) - 300
+      let ranked = """
+        WITH ranked AS (\(RewindDatabase.compactedScreenshotRankingSQL))
+        SELECT id FROM ranked WHERE bucketRank = 1 AND embedding IS NULL ORDER BY id
+        """
+      let gap = "SELECT c.id \(RewindDatabase.compactedScreenshotVectorGapSQL) ORDER BY c.id"
+
+      let expected = try Int64.fetchAll(db, sql: ranked, arguments: [cutoff])
+      XCTAssertGreaterThan(expected.count, 10)
+      XCTAssertEqual(try Int64.fetchAll(db, sql: gap, arguments: [cutoff]), expected, "before the sweep")
+      try ScreenActivitySyncService.compactClosedBuckets(db: db, now: Self.now, slack: 300)
+      XCTAssertEqual(try Int64.fetchAll(db, sql: gap, arguments: [cutoff]), expected, "after the sweep")
+
+      let plans = try queryPlans(db) { _ = try Int64.fetchAll(db, sql: gap, arguments: [cutoff]) }
+      XCTAssertEqual(
+        plans.filter { $0.contains("screenshots") || $0.hasPrefix("SCAN c") || $0.hasPrefix("SEARCH b") },
+        [
+          "SCAN c USING INDEX idx_screenshots_missing_winner_vector",
+          "SEARCH b USING INDEX idx_screenshots_timestamp (timestamp>? AND timestamp<?)",
+        ])
+    }
+  }
 }

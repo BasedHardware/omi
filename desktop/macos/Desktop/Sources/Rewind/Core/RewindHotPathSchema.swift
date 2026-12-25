@@ -17,6 +17,9 @@ enum RewindHotPathSchema {
     migrator.registerMigration("indexHistoryReads") { db in
       try installHistoryReadIndexes(db)
     }
+    migrator.registerMigration("indexMissingWinnerVectors") { db in
+      try installMissingVectorIndex(db)
+    }
   }
 
   /// The delivery sweep runs once a minute. Two of every three frames never get OCR and so stay
@@ -61,6 +64,16 @@ enum RewindHotPathSchema {
         CREATE INDEX idx_screenshots_battery_skipped ON screenshots(timestamp)
         WHERE skippedForBattery = 1;
         CREATE INDEX idx_sessions_newest ON transcription_sessions(backendSynced, deleted, startedAt, discarded);
+        """)
+  }
+
+  /// Frames the sweep kept that still lack a vector, for the five-minute recovery check.
+  /// See `RewindDatabase.compactedScreenshotVectorGapSQL`.
+  static func installMissingVectorIndex(_ db: Database) throws {
+    try db.execute(
+      sql: """
+        CREATE INDEX idx_screenshots_missing_winner_vector ON screenshots(id)
+        WHERE embedding IS NULL AND ocrText IS NOT NULL AND screenActivitySyncState <> 3;
         """)
   }
 }
