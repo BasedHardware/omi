@@ -5621,6 +5621,24 @@ for _entry in (
         },
     ),
     DriverEntry(
+        'utils.batch_pipeline.archive_followup.due',
+        base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
+    ),
+    DriverEntry(
+        'utils.batch_pipeline.archive_followup.report',
+        base={'work': ref_collection('sync_archive_links'), 'now': T0.timestamp()},
+    ),
+    DriverEntry(
+        'database.archive_links.resolve',
+        base={'uid': UID, 'cid': 'conv-1'},
+        domains={'tx': [None, ref_transaction()]},
+        neutrals={'edges': (None, 'remembered destinations affect resolution only after the same lookup')},
+    ),
+    DriverEntry(
+        'database.archive_links.manual_target',
+        base={'uid': UID, 'cid': 'conv-1', 'tx': ref_transaction()},
+    ),
+    DriverEntry(
         'database.conversation_merge_jobs.merged_away',
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
     ),
