@@ -9,6 +9,8 @@ import re
 from datetime import date, timedelta
 from pathlib import Path
 
+from routers import desktop_realtime
+
 ROOT = Path(__file__).resolve().parents[3]
 NOTICE = timedelta(days=120)
 
@@ -80,6 +82,12 @@ def test_no_app_carries_a_model_name_that_is_about_to_end():
     for root in SOURCES:
         assert any(file.startswith(root) for files in names.values() for file in files), root
     assert not _ending(names, date.today()), f'compiled names: {sorted(names)}'
+
+
+def test_the_server_names_no_voice_model_that_is_about_to_end():
+    named = (desktop_realtime._OPENAI_REALTIME_MODEL, desktop_realtime._GEMINI_LIVE_MODEL)
+    names = {name.removeprefix('models/'): {'backend/routers/desktop_realtime.py'} for name in named}
+    assert not _ending(names, date.today())
 
 
 def test_a_name_fails_from_120_days_before_its_end():
