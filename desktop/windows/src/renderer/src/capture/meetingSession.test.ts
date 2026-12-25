@@ -199,7 +199,7 @@ describe('startMeetingSession', () => {
 })
 
 // WIN-MEET-001: a quiet system lane closes 1008 `Idle timeout`; restart it in place
-// up to three times before reporting. Quota and source errors still report at once.
+// every time. Quota and source errors still report at once.
 describe('always-on resume while the meeting owns the mic', () => {
   it('is held from the mic lane opening until stop', async () => {
     live.health = 'failed'
@@ -239,21 +239,18 @@ describe('meeting system lane idle restart', () => {
     await session.stop()
   })
 
-  it('reports the fourth idle close', async () => {
+  it('keeps reopening however many quiet minutes the meeting has', async () => {
     const { session, onError } = await startMeeting()
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 10; i++) {
       laneCbs.system!.onError(new Error(IDLE))
       await flush()
     }
-    expect(systemStops).toHaveLength(4)
+    expect(systemStops).toHaveLength(11)
     expect(onError).not.toHaveBeenCalled()
-    laneCbs.system!.onError(new Error(IDLE))
-    await flush()
-    expect(onError).toHaveBeenCalledOnce()
-    expect(onError.mock.calls[0][0]).toContain('Idle timeout: no audio for 60s')
-    expect(onError.mock.calls[0][0]).not.toContain('free Omi transcription quota')
-    expect(systemStops).toHaveLength(4)
+    // The lane is still live after all of them.
+    laneCbs.system!.onLine({ id: 's', speaker: 'Alex', text: 'back from the demo' })
     await session.stop()
+    expect(insertLocalConversation.mock.calls[0][0].transcript).toContain('back from the demo')
   })
 
   it('a quota close reports at once', async () => {

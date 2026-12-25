@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "A meeting recording no longer stops with an error after a few quiet minutes."
+  ]
+}

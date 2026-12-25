@@ -48,10 +48,10 @@ export function formatMeetingTranscript(system: TranscriptLine[]): string {
 }
 
 // The transcribe stream closes 1008 `Idle timeout: no audio for 60s` when the
-// system lane is quiet (nobody speaking, VAD gate closed). That is not a failure:
-// reopen the lane in place a few times before reporting it.
+// system lane is quiet (nobody speaking, VAD gate closed). That is not a failure,
+// and a meeting can be quiet for any length of time: reopen the lane in place every
+// time. The server's own 60s wait is what paces the reopens.
 const IDLE_CLOSE = /Idle timeout: no audio for \d+s/
-const MAX_IDLE_RESTARTS = 3
 
 export async function startMeetingSession(args: {
   appName: string
@@ -63,7 +63,6 @@ export async function startMeetingSession(args: {
   let stopped = args.signal?.aborted ?? false
   const startingHandles = new Set<TranscriptionHandle>()
   let systemHandle: TranscriptionHandle | null = null
-  let idleRestarts = 0
   let releaseMicHold = (): void => {}
 
   const stopStartingHandles = (): void => {
@@ -99,12 +98,7 @@ export async function startMeetingSession(args: {
         onError: (e) => {
           console.warn(`[meeting-session] ${source} lane error:`, e.message)
           if (stopped) return
-          if (
-            source === 'system' &&
-            IDLE_CLOSE.test(e.message) &&
-            idleRestarts < MAX_IDLE_RESTARTS
-          ) {
-            idleRestarts++
+          if (source === 'system' && IDLE_CLOSE.test(e.message)) {
             const idle = systemHandle
             systemHandle = null
             if (idle) {
