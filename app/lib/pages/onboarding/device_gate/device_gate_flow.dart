@@ -28,7 +28,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/device.dart';
-import 'package:omi/utils/logger.dart';
+import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
@@ -227,8 +227,10 @@ class _DeviceGateFlowState extends State<DeviceGateFlow> {
     if (!capture.isPaused) return;
     try {
       await capture.resumeCapture();
-    } catch (e) {
-      Logger.debug('Could not lift the earlier pause: ${e.runtimeType}'); // The first recording offers Resume.
+    } catch (_) {
+      if (!mounted) return;
+      OmiFeedback.error(context, context.l10n.somethingWentWrong,
+          actionLabel: context.l10n.tryAgain, onAction: () => unawaited(_startRecording()));
     }
   }
 

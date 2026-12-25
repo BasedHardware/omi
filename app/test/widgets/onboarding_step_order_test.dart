@@ -97,8 +97,10 @@ class _Capture extends ChangeNotifier implements CaptureProvider {
   @override
   bool isPaused = false;
   int resumes = 0;
+  bool failResume = false;
   @override
   Future<void> resumeCapture({CaptureMuteSource source = CaptureMuteSource.other}) async {
+    if (failResume) throw StateError('the pendant did not answer');
     resumes++;
     isPaused = false;
   }
@@ -482,6 +484,22 @@ void main() {
       expect(_training, findsOneWidget);
       expect(capture.isPaused, isFalse);
       expect(capture.resumes, 1);
+    });
+
+    testWidgets('a pause that cannot be lifted says so and can be tried again', (tester) async {
+      await _save(DeviceGateFlowStep.connect);
+      final capture = _Capture()
+        ..isPaused = true
+        ..failResume = true;
+      final devices = await _open(tester, capture: capture);
+      devices.connect();
+      await _settle(tester);
+      expect(_training, findsOneWidget);
+      expect(capture.isPaused, isTrue);
+      capture.failResume = false;
+      await tester.tap(find.text('Try Again'));
+      await _settle(tester);
+      expect(capture.isPaused, isFalse);
     });
 
     testWidgets('a pause made after Connect stays when the Omi comes back', (tester) async {
