@@ -1664,16 +1664,11 @@ def migrate_memories_level_batch(
             continue
 
         # Decrypt the data first (if needed) to get a clean slate.
-        plain_data = _prepare_memory_for_read(memory_data, uid)
-
-        plain_content = cast(Dict[str, Any], plain_data).get('content')
-        migrated_content = plain_content
-        if target_level == 'enhanced':
-            if isinstance(plain_content, str):
-                migrated_content = encryption.encrypt(plain_content, uid)
+        plain_data = cast(Dict[str, Any], _prepare_memory_for_read(memory_data, uid) or {})
+        content = {key: plain_data[key] for key in ('content', 'evidence') if key in plain_data}
 
         # Update the document with the migrated data and the new protection level.
-        update_data = {'data_protection_level': target_level, 'content': migrated_content}
+        update_data = {'data_protection_level': target_level, **_prepare_data_for_write(content, uid, target_level)}
         batch.update(doc_snapshot.reference, update_data)
         batch_count += 1
         if batch_count >= BATCH_LIMIT:
