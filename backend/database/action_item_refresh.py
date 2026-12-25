@@ -20,6 +20,7 @@ from database.action_items import typed_doc
 from database.action_items import _prepare_action_item_for_write  # pyright: ignore[reportPrivateUsage]
 from database.action_items_cache import bump_action_items_list_version
 from database.action_item_refresh_policy import LIMIT, RECEIPT, plan
+from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION
 
 
 class RefreshRevisionChanged(ValueError):
@@ -44,6 +45,49 @@ def task_refs(user: Any, conversation_id: str, transaction: Any) -> list[Any]:
     if len(snapshots) > LIMIT:
         raise ValueError('refresh task budget exceeded')
     return [snapshot.reference for snapshot in snapshots]
+
+
+def _membership(uid: str, conversation_id: str, *, rows: bool) -> tuple[dict, dict[str, dict]]:
+    """The conversation and its task rows (ids only without ``rows``) in one snapshot."""
+    client = get_firestore_client()
+    user = client.collection('users').document(uid)
+
+    @firestore.transactional
+    def read(transaction):
+        conversation = user.collection('conversations').document(conversation_id).get(transaction=transaction)
+        refs = task_refs(user, conversation_id, transaction)
+        return typed_doc(conversation), {
+            ref.id: typed_doc(ref.get(transaction=transaction)) if rows else {} for ref in refs
+        }
+
+    return run_transactional(client, read)
+
+
+def keeps_tasks(uid: str, conversation_id: str, *, earlier_notes_made_any: bool, effects_only: bool) -> bool:
+    """Whether a late-words rebuild leaves the conversation's tasks exactly as they are.
+
+    Any task row counts, a hand-added or soft-deleted one too. Rows also settle a retry that stopped after it
+    made the tasks. ``earlier_notes_made_any`` was read before the rebuild wrote, so it covers deleted rows.
+    Lazy effects alone may still owe the first tasks: there it counts only once effects have run.
+    """
+    if earlier_notes_made_any and not effects_only:
+        return True
+    try:
+        conversation, rows = _membership(uid, conversation_id, rows=False)
+    except ValueError:
+        return True  # Over the budget: it has tasks.
+    effects_ran = earlier_notes_made_any and conversation.get('demand_enrichment_applied_hash')
+    return bool(rows or conversation.get(RECEIPT) or conversation.get(ACTION_ITEMS_EDIT_REVISION) or effects_ran)
+
+
+def has_unmatched(uid: str, conversation_id: str, items: list[dict]) -> bool:
+    """Whether the refresh matcher would add any item: no task, stored or deleted, matches it."""
+    conversation, rows = _membership(uid, conversation_id, rows=True)
+    # The notes still list tasks whose rows the owner deleted.
+    listed = (conversation.get('structured') or {}).get('action_items') or []
+    rows.update({f'listed-{index}': task for index, task in enumerate(listed)})
+    receipt = conversation.get(RECEIPT) or {}
+    return plan(conversation_id, rows, items, receipt, receipt.get('generation', 0))[3]['added_new'] > 0
 
 
 def reconcile(

@@ -25,6 +25,7 @@ from utils.batch_pipeline.scheduler import owner_key, _OwnWrites
 def switches(monkeypatch):
     monkeypatch.delenv(METER, raising=False)
     monkeypatch.delenv(RELEASE, raising=False)
+    monkeypatch.setattr(gate, 'paid_owner', lambda owner_id: True)
 
 
 def authority(store, *, now=NOW, config=None):
