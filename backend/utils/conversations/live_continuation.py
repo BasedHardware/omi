@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Optional
 
 from database import listen_continuations
+from database.conversation_markers import ConversationMarkersUnavailable
 from utils.conversations import lifecycle
+from utils.conversations.process_conversation import retrieve_in_progress_conversation
 from utils.observability.fallback import record_fallback
 
 
@@ -48,3 +50,22 @@ def resolve_live_continuation(
             outcome='degraded',
         )
     return result
+
+
+def conversation_to_resume(uid: str) -> Optional[dict[str, Any]]:
+    """The recording a socket without its own id may continue.
+
+    If we cannot tell whether the user deleted it, the speech starts a new conversation: one card too many
+    is better than speech that disappears with a deleted one.
+    """
+    try:
+        return retrieve_in_progress_conversation(uid)
+    except ConversationMarkersUnavailable:
+        record_fallback(
+            component='other',
+            from_mode='recording_continuation',
+            to_mode='new_generation',
+            reason='unavailable',
+            outcome='degraded',
+        )
+        return None

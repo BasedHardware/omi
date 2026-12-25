@@ -20,7 +20,9 @@ from google.cloud.firestore_v1 import transactional
 from database._client import get_firestore_client, run_transactional
 
 USER_FIELD = 'flag_experiments'
-_USER_FIELDS = [USER_FIELD, 'subscription', 'first_device_paired_at', 'paired_pendants']
+# What the audience reads (``utils.flag_experiments.Facts``); the enrolment preview selects them too.
+AUDIENCE_FIELDS = ['subscription', 'first_device_paired_at', 'paired_pendants', 'paywall_tests', 'onboarding']
+_USER_FIELDS = [USER_FIELD, *AUDIENCE_FIELDS]
 READ_TIMEOUT_SECONDS = 3.0
 
 

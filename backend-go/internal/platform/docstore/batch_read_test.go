@@ -3,8 +3,10 @@ package docstore_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -112,6 +114,59 @@ func TestTenantGetPaths(t *testing.T) {
 	})
 	want := map[string]int{"account_deletions:not_found": 1, "users/conversations:lookup": 1, "users/deleted_conversations:lookup": 1, "users/deleted_conversations:not_found": 1}
 	if err != nil || !maps.Equal(reads, want) {
+		t.Fatalf("reads %v, err %v", reads, err)
+	}
+}
+
+// The masked read keeps the caller's order and duplicates across more ids than one
+// query takes, and returns no field outside the mask.
+func TestTenantGetMasked(t *testing.T) {
+	b := open(t)
+	store, reads := meteredStore(t, b)
+	ids := make([]string, 0, 36)
+	for i := range 35 {
+		id := fmt.Sprintf("r%02d", i)
+		ids = append(ids, id)
+		owner := "owner"
+		if i == 3 {
+			owner = "other"
+		}
+		row := map[string]any{"path": id, "text": "private"}
+		if _, err := b.Raw.Doc("users/"+owner+"/conversations/"+id).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	slices.Reverse(ids)
+	ids = append(ids, "r07")
+	err := store.ReadTenant(t.Context(), &alive{tenant: "owner"}, func(tx docstore.TenantReadTx) error {
+		for _, bad := range []string{"", ".", "..", "a/b"} {
+			if _, err := tx.GetMasked("conversations", []string{"r01", bad}, []string{"path"}); !errors.Is(err, docstore.ErrPath) {
+				t.Errorf("id %q: %v", bad, err)
+			}
+		}
+		if _, err := tx.GetMasked("conversations", ids, nil); !errors.Is(err, docstore.ErrPath) {
+			t.Errorf("no mask: %v", err)
+		}
+		rows, err := tx.GetMasked("conversations", ids, []string{"path"})
+		if err != nil {
+			return err
+		}
+		if len(rows) != len(ids) {
+			t.Fatalf("%d rows", len(rows))
+		}
+		for i, id := range ids {
+			switch {
+			case id == "r03":
+				if rows[i].Exists || rows[i].Fields != nil {
+					t.Errorf("another owner's row: %+v", rows[i])
+				}
+			case !rows[i].Exists || !maps.Equal(rows[i].Fields, map[string]any{"path": id}) || rows[i].UpdateTime.IsZero():
+				t.Errorf("%s: %+v", id, rows[i])
+			}
+		}
+		return nil
+	})
+	if err != nil || reads["users/conversations:query"] != 34 {
 		t.Fatalf("reads %v, err %v", reads, err)
 	}
 }

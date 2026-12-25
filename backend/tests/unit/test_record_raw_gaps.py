@@ -330,6 +330,18 @@ async def test_an_older_refusal_of_the_end_does_not_outlive_a_new_gap(world, mon
     assert (await world.pass_(READY + 300 + 7200))['partial_coordinator']
 
 
+async def test_a_missing_end_is_counted_from_the_end_of_the_named_gap(world, monkeypatch):
+    ends, labels = [], live.tail_labels
+    monkeypatch.setattr(
+        live, 'tail_labels', lambda row, end, *finishes: ends.append(end) or labels(row, end, *finishes)
+    )
+    del world.chunks[1]
+    world.bad = [(104.0, 106.0, UNCOVERED_RAW_INVALID, 'frame_overlap')]
+    await world.pass_(NOW)
+    assert not (await world.pass_(READY)).get('partial_coordinator')
+    assert ends == [106.0]
+
+
 @pytest.mark.parametrize('table', ['content', 'intakes'])
 async def test_a_recording_that_was_admitted_before_is_not_admitted_again(world, table):
     content = record_identity('synthetic', 'record')[0]

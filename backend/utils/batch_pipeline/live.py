@@ -42,6 +42,7 @@ from config.record_audio import (
     require_record_audio_barrier,
 )
 from config.record_partial import (
+    INVENTORY_IDLE_SECONDS,
     INVENTORY_POLL_SECONDS,
     UNIT_REFERENCES,
     UNIT_SECONDS,
@@ -98,6 +99,7 @@ from utils.batch_pipeline.source_audio import (
 )
 from utils.batch_pipeline.record_drain_page import select_records
 from utils.batch_pipeline.record_barrier import precheck_fragment_tail, validate_record_tail
+from utils.batch_pipeline.record_tail_refusal import listed_end, tail_labels
 from utils.batch_pipeline.record_wal_source import attest
 from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
 from utils.batch_pipeline.language_receipt import admission as language_admission_receipt
@@ -243,9 +245,10 @@ def _tail_refusal_fingerprint(chunks, *finishes) -> str | None:
     return hashlib.sha256(json.dumps([identity, finishes, release], default=str).encode()).hexdigest()
 
 
-def _tail_tagged(error, fingerprint):
+def _tail_tagged(error, fingerprint, labels=None):
     """Mark a tail refusal in place: its original frame still names the refusing check."""
     setattr(error, 'tail_fingerprint', fingerprint)
+    setattr(error, 'tail_labels', labels)
     return error
 
 
@@ -270,6 +273,15 @@ def _observe_barrier_refusal(counter, error) -> None:
             blocker if blocker in BARRIER_BLOCKERS else 'unknown',
             kind if kind in TOKEN_KINDS else 'unknown',
         ).inc()
+    except Exception:
+        pass  # Observability never changes a drain outcome.
+
+
+def _observe_tail_refusal(metrics, error) -> None:
+    try:
+        labels = getattr(error, 'tail_labels', None)
+        if labels is not None and str(error) == TAIL_NOT_DURABLE:
+            metrics.record_tail_refusals.labels(*labels).inc()
     except Exception:
         pass  # Observability never changes a drain outcome.
 
@@ -973,13 +985,14 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     finish_route = await run_blocking(
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
-    tail_fingerprint = _tail_refusal_fingerprint(chunks, row.get('finished_at'), current.get('finished_at'), *raw_gaps)
+    finishes = row.get('finished_at'), current.get('finished_at')
+    tail_fingerprint = _tail_refusal_fingerprint(chunks, *finishes, *raw_gaps)
     if default_on('RECORD_READ_CUT_ENABLED') and not raw_gaps:
         _admission_stage.set('tail')
         try:
-            precheck_fragment_tail(chunks, row.get('finished_at'), current.get('finished_at'))
+            precheck_fragment_tail(chunks, *finishes)
         except ValueError as error:
-            _tail_tagged(error, tail_fingerprint)
+            _tail_tagged(error, tail_fingerprint, tail_labels(current, listed_end(chunks), *finishes))
             raise
     refusals = pending.get('record_tail_refusals')
     if (
@@ -994,7 +1007,9 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         _admission_stage.set('tail_reuse')
         avoided('tail_refusal', 'payload', payload_bytes=sum(chunk.get('size') or 0 for chunk in chunks))
         # Exactly ValueError: failure_backs_off matches type(error) is ValueError.
-        raise _tail_tagged(ValueError(TAIL_NOT_DURABLE), tail_fingerprint)
+        raise _tail_tagged(
+            ValueError(TAIL_NOT_DURABLE), tail_fingerprint, tail_labels(current, listed_end(chunks), *finishes)
+        )
     _admission_stage.set('sources')
     iterator = retained_record_units(
         uid,
@@ -1022,12 +1037,13 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
     # Never claim a successful record whose final recognized speech is missing
     # from the durable upload. The pending obligation has no TTL.
     _admission_stage.set('tail')
+    proven = record_raw_gaps.proven_to(units, raw_gaps)
     try:
-        proven = record_raw_gaps.proven_to(units, raw_gaps)
         validate_record_tail(proven, row.get('finished_at'))
         validate_record_tail(proven, current.get('finished_at'))
     except ValueError as error:
-        _tail_tagged(error, tail_fingerprint)
+        end = proven[-1][0] + proven[-1][1] if proven else None
+        _tail_tagged(error, tail_fingerprint, tail_labels(current, end, *finishes))
         raise
     if raw_gaps:
         refused = await run_blocking(db_executor, admit_with_gaps, store, pending, record_barrier, now=now)
@@ -1295,7 +1311,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
     async def admit_and_defer(segment, pending, lease):
         nonlocal partial_count, privacy_blocked, admitted
         partial_count += bool(pending.get('partial_coordinator'))
-        failed = barrier_open = not_ready = inventory_limit = False
+        failed = barrier_open = not_ready = inventory_limit = receipt_expired = False
         barrier_error = None
         lookup = pending.get(go_native_record.MARKER) == {'lookup': True}
         if lookup:
@@ -1316,6 +1332,7 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
                 # Atomic transfer consumed this lease. A later seal owns its own wake.
                 admitted += 1
                 return 'advanced', 'none'
+            receipt_expired = isinstance(result, dict) and bool(result.get('page_receipt_expired'))
             if lookup and (result or {}).get('outcome') in ('go', 'go_pending'):
                 # The original lease already schedules a retry. Do not overwrite a seal wake.
                 return 'deferred', 'none'
@@ -1421,6 +1438,9 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             delay = 60
             if not failed and (latest.get('partial_run') or {}).get('complete'):
                 delay = INVENTORY_POLL_SECONDS
+            elif receipt_expired:
+                # Nothing on this row changes by itself; a new upload still pulls it forward.
+                delay = INVENTORY_IDLE_SECONDS
             elif barrier_open and record_drain_barrier_backoff_enabled():
                 # The capture is not finalized yet: back off by how long it has waited.
                 delay = barrier_retry_delay(age)
@@ -1470,6 +1490,8 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             _observe_barrier_refusal(metrics.record_barrier_refusals, barrier_error)
             if expired:
                 _observe_barrier_refusal(metrics.record_barrier_aged, barrier_error)
+        if failed and metrics is not None and barrier_cause_metrics_enabled():
+            _observe_tail_refusal(metrics, barrier_error)
         if expired:
             return 'expired', 'barrier_open' if barrier_open else _attempt_reason(barrier_error)
         if failed:

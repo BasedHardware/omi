@@ -12,7 +12,7 @@ from utils.batch_pipeline import live_receipt_overlap, record_raw_gaps
 from utils.batch_pipeline.record_provider import admit_record_units
 from database.batch_pipeline_policy import load_job_policy
 from database.batch_pipeline_privacy import BatchPrivacyReason
-from database.record_partial import update_run, continuation_refusal
+from database.record_partial import continuation_refusal, renew_page_receipt, update_run
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.held_terminal import held_without_recovery
 from utils.batch_pipeline.record_partial_audio import digest, inventory_digest, missing_units, union
@@ -41,6 +41,7 @@ class PartialRerunOutcome(StrEnum):
     UNCHANGED = 'unchanged'
     NO_NEW_AUDIO = 'no_new_audio'
     WAITING = 'waiting'
+    RECEIPT_EXPIRED = 'receipt_expired'
     STATE_CHANGED = 'state_changed'
     BOUNDED = 'bounded'
     RETRY = 'retry'
@@ -97,6 +98,11 @@ def seed_for(pending):
 
 def page_content(run):
     return digest([run['fingerprint'], run['generation'], run['page'], run['plan_digest']])
+
+
+def page_admitted(store, content, count):
+    """Whether any unit of this page already exists. Unit identities derive from the page content."""
+    return store.run(lambda tx: any(tx.get('jobs', digest([content, i])) for i in range(count)))
 
 
 def unit_coverage(units):
@@ -274,6 +280,8 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     )
     recognized = bool(ledger) and ledger.get('status') == 'completed'
     rescan = run.get('rescan_pending')
+    if ledger and not recognized and config.receipt_expiring(ledger, now):
+        await run_blocking(db_executor, renew_page_receipt, store, pending['owner_id'], content, now)
     if ledger and not recognized and (not rescan or now < run.get('rescan_check_at', 0)):
         event('waiting', late=run['generation'] > 1)
         return {'outcome': 'partial'}
@@ -281,6 +289,13 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     if refusal:
         event(refusal, late=run['generation'] > 1)
         return {'outcome': 'partial'}
+    if not ledger:
+        # The content ledger expires before the units it admitted. Admission would refuse those units again,
+        # but only after every manifest of the page was staged, so look before staging.
+        count = min(config.PAGE_UNITS, run['units'] - run['page'] * config.PAGE_UNITS)
+        if await run_blocking(db_executor, page_admitted, store, content, count):
+            event('receipt_expired', late=run['generation'] > 1)
+            return {'outcome': 'partial', 'page_receipt_expired': True}
     seed = seed_for(pending)
     plan = await run_blocking(storage_executor, artifacts.load_record_plan, seed, run['plan_uri'])
     if digest(plan) != run['plan_digest'] or plan['fingerprint'] != run['fingerprint']:

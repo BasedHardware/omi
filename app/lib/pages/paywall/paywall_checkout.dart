@@ -111,14 +111,7 @@ abstract final class PaywallCheckout {
           if (!context.mounted || provider.accountSession != account) return PaywallCheckoutOutcome.failed;
           if (paid) return PaywallCheckoutOutcome.alreadyPaid;
         }
-        // Checkout's 409 is an existing subscription, not a pending cancellation.
-        report(
-          paymentRefusalMessage(session) ??
-              (session['status_code'] == 409
-                  ? l10n.checkoutExistingSubscription
-                  : session['detail'] as String? ?? l10n.couldNotProcessSubscription),
-          error: true,
-        );
+        report(refusalText(session, l10n), error: true);
         // The server now sells this client through Google Play: read the plan again so the paywall shows Play.
         if (session['code'] == useGooglePlayCode) await provider.fetchSubscription(fresh: true);
         return PaywallCheckoutOutcome.failed;
@@ -189,10 +182,24 @@ abstract final class PaywallCheckout {
     }
   }
 
-  /// Existing Stripe subscriptions can return an uncoded 400 or a trial refusal.
+  /// Existing Stripe subscriptions can return a 409, an uncoded 400 or a trial refusal.
   /// Google Play refusals have their own provider-specific handling.
   static bool shouldRecheckPlan(Map<String, dynamic> refusal) =>
-      refusal['status_code'] == 400 && (refusal['code'] == null || refusal['code'] == 'trial_unavailable');
+      const [400, 409].contains(refusal['status_code']) &&
+      (refusal['code'] == null || refusal['code'] == 'trial_unavailable');
+
+  /// The server's exact answer when Stripe already holds a paid plan its record does not show yet.
+  static const _pendingSyncDetail = 'User already has an active subscription (pending sync)';
+
+  /// What the reader is told about a refused checkout. An existing subscription, answered as a 409 or
+  /// as [_pendingSyncDetail], is said in the app's language and is never a pending cancellation.
+  static String refusalText(Map<String, dynamic> refusal, AppLocalizations l10n) {
+    final message = paymentRefusalMessage(refusal);
+    if (message != null) return message;
+    final detail = refusal['detail'] as String?;
+    if (refusal['status_code'] == 409 || detail == _pendingSyncDetail) return l10n.checkoutExistingSubscription;
+    return detail ?? l10n.couldNotProcessSubscription;
+  }
 
   /// Reconcile a refused checkout with the server. A failed read can retain a cached plan.
   static Future<bool> refreshPaidPlan(UsageProvider provider) async {
