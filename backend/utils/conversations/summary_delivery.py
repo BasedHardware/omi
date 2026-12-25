@@ -84,6 +84,30 @@ PROCESS_CONTEXT: ContextVar[Row | None] = ContextVar('summary_process', default=
 ACCEPT_CONTEXT: ContextVar[float | None] = ContextVar('summary_accept', default=None)
 LANE_CONTEXT: ContextVar[str | None] = ContextVar('summary_lane', default=None)
 REPAIR_CONTEXT: ContextVar[Row | None] = ContextVar('summary_repair', default=None)
+LATE_CONTEXT: ContextVar[Row | None] = ContextVar('summary_late_words', default=None)
+
+
+def late_rebuild(conversation_id: str) -> Row:
+    """The rules of a rebuild that Go's late words asked for (utils.enrichment.late_words), else empty."""
+    late = LATE_CONTEXT.get()
+    return late if late and late['conversation_id'] == conversation_id else {}
+
+
+def unmarked_owner_overview(existing: Row) -> str | None:
+    """A summary the owner rewrote before the edit route stored ``user_overview``.
+
+    That route drops the notes' ``sections`` key, and every writer of generated notes stores it.
+    """
+    structured = existing.get('structured')
+    if existing.get('user_overview') or not isinstance(structured, dict) or 'sections' in structured:
+        return None
+    overview = structured.get('overview')
+    return overview if isinstance(overview, str) and overview.strip() else None
+
+
+def late_reminder_passed(conversation_id: str, due_at: Any) -> bool:
+    """Words that landed over a day after the conversation ended never remind about a time already passed."""
+    return bool(due_at and late_rebuild(conversation_id).get('quiet') and due_at <= datetime.now(timezone.utc))
 
 
 def processing_fenced(existing: Row) -> bool:

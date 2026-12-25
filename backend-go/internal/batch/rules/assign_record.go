@@ -196,6 +196,16 @@ func assignAutomaticDiscard(row AssignmentRow) bool {
 		!assignTruthy(row["jev_discard_restored"]) && !assignCurated(row)
 }
 
+// RearmSummary gives notes that stayed empty another budget with a content write that
+// adds words. Like Python, it does so at most twice. It leaves no debt for Python's
+// repair: the session outbox owns the retry.
+func RearmSummary(stored, fields AssignmentRow, now time.Time) {
+	if assignText(stored, "summary_blocked_reason") == "empty_output_exhausted" && assignText(stored, "processing_tier") != "historical" {
+		assignRearmSummary(stored, fields, now, AssignmentPolicy{})
+		delete(fields, "summary_due_at")
+	}
+}
+
 func assignRearmSummary(current, result AssignmentRow, now time.Time, policy AssignmentPolicy) {
 	if assignText(current, "summary_blocked_reason") != "empty_output_exhausted" ||
 		assignNumber(result, "sync_content_revision") <= assignNumber(current, "sync_content_revision") ||

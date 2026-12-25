@@ -2418,8 +2418,22 @@ def persist_processing_result_with_lifecycle(
                 write_data['structured'] = structured
             structured['title'] = user_title
 
+        late = summary_delivery.late_rebuild(conversation_data['id'])
+        if late and (rewritten := summary_delivery.unmarked_owner_overview(existing)):
+            existing = {**existing, 'user_overview': rewritten}
+            write_data['user_overview'] = rewritten
+        if late and existing.get('user_overview') and isinstance(write_data.get('structured'), dict):
+            # The owner's notes stay whole. Only a first task list may join them.
+            items = write_data['structured'].get('action_items') or []
+            write_data['structured'] = {**(existing.get('structured') or {}), 'action_items': items}
         if existing.get('user_overview'):
             write_data.setdefault('structured', {})['overview'] = existing['user_overview']
+
+        if late.get('keep_tasks') and isinstance(write_data.get('structured'), dict):
+            # The notes list the same tasks as before, because the rebuild makes no rows for new ones.
+            write_data['structured']['action_items'] = (existing.get('structured') or {}).get('action_items') or []
+        if late.get('quiet'):
+            write_data['go_late_quiet'] = True  # Read by the summary-ready push.
 
         _quality_processing_notes(uid, write_data, existing)
 
@@ -4211,6 +4225,10 @@ def update_conversation_summary(uid: str, conversation_id: str, app_id: Optional
                 conversation_ref,
                 {
                     'structured.overview': content,
+                    # Later processing keeps the user's own words, and a first summary is no longer
+                    # owed; clearing the text hands the overview back to Omi.
+                    'user_overview': content if content.strip() else None,
+                    **({'summary_due_at': None} if content.strip() else {}),
                     'structured.sections': firestore.DELETE_FIELD,
                     'updated_at': updated_at,
                     **cleared_native_visibility(doc_snapshot.to_dict() or {}, has_notes=bool(content.strip())),
