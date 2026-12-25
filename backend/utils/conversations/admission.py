@@ -16,6 +16,8 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
+import regex
+
 from config.conversations_v3 import quality_guards_enabled, r20261026_02_gate_enabled
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.user_authority import protected_from_stored_media
@@ -33,6 +35,8 @@ FRAGMENT_TITLE_REASON = 'fragment_title'
 HOLLOW_MIN_SECONDS = 600
 HOLLOW_MAX_WORDS = 50
 FRAGMENT_MAX_WORDS = 60
+# Scripts whose voice notes are measured in spaced phrases: 150 letters are only a few sentences.
+_PHRASE_LETTER = regex.compile(r'(?V1)[\p{L}&&[\p{scx=Lao}\p{scx=Khmer}\p{scx=Myanmar}\p{scx=Tibetan}]]')
 # Home hide reasons this rule owns: a later automatic write that no longer finds the card hollow or a fragment
 # (a WAL append brought real speech) shows it again. Other rules' hide reasons are never touched.
 OWNED_HIDE_REASONS = frozenset({HOLLOW_REASON, FRAGMENT_TITLE_REASON})
@@ -116,7 +120,7 @@ def short_manual_self_note(conversation: Any) -> bool:
     voices = {
         _field(s, 'speaker_id') if _field(s, 'speaker_id') is not None else _field(s, 'speaker') for s in segments
     }
-    words = sum(text_word_count(str(_field(s, 'text') or '')) for s in segments)
+    words = sum(text_word_count(_PHRASE_LETTER.sub('a', str(_field(s, 'text') or ''))) for s in segments)
     return len(voices) == 1 and words < MIN_HOME_WORDS
 
 

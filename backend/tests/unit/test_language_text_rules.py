@@ -9,6 +9,7 @@ from config.memory_l1_admission import L1_MIN_OWNER_WORDS
 from models.transcript_segment import TranscriptSegment
 from tests.unit.test_process_conversation_free_tier_branch import _existing_desktop
 from utils.conversations import l1_admission
+from utils.conversations.admission import blocks_personal_extraction
 from utils.conversations.v3.word_floor import text_word_count
 from utils.stt.transcript_admission import hallucination_rule
 
@@ -74,3 +75,27 @@ def test_a_single_statement_is_never_a_repeat_loop():
     for row in TEXTS:
         if not row['repeats']:
             assert hallucination_rule({'text': row['text']}) is None, row['id']
+
+
+def _voice_note(text):
+    """A manual one-voice note whose voiceprint missed the owner: only its shortness keeps its tasks and memories."""
+    return {
+        'manual_end': True,
+        'transcript_segments': [
+            {'text': text, 'is_user': False, 'speaker_id': 0, 'speaker_identity_status': 'no_match'},
+        ],
+        'speaker_resolution': {'status': 'resolved', 'owner_profile_compared': True},
+    }
+
+
+@pytest.mark.parametrize('lang', ['lo', 'km', 'my', 'bo'])
+def test_a_few_dictated_sentences_keep_their_tasks_and_memories(lang):
+    note = ' '.join(row['text'] for row in PARAGRAPHS if row['lang'] == lang for _ in range(2))
+    assert text_word_count(note) >= 150
+    assert not blocks_personal_extraction(_voice_note(note), 'memories')
+
+
+def test_a_long_voice_note_is_still_held():
+    assert blocks_personal_extraction(_voice_note('ຄຳ ' * 150), 'memories')
+    assert blocks_personal_extraction(_voice_note('ไทย' * 50), 'memories')
+    assert blocks_personal_extraction(_voice_note('word ' * 150), 'memories')
