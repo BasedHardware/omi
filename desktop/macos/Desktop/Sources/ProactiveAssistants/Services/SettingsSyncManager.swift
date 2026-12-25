@@ -21,7 +21,10 @@ class SettingsSyncManager {
       authorizationIsCurrent: { RuntimeOwnerIdentity.isAuthorizationCurrent($0) },
       readSettings: { try await APIClient.shared.getAssistantSettings(authorizationSnapshot: $0) },
       writeSettings: { try await APIClient.shared.updateAssistantSettings($0, authorizationSnapshot: $1) },
-      refreshVoice: { await AssistantVoiceStore.shared.refresh() })
+      refreshVoice: {
+        await AssistantVoiceStore.shared.refresh()
+        await AccountTranscriptionLanguage.adoptIfOwnerChanged()
+      })
   }
 
   init(
