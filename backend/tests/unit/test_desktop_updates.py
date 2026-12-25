@@ -19,6 +19,7 @@ from routers.updates import (
     _get_installer_download_url,
     _get_sparkle_zip_download_url,
     _get_windows_installer_download_url,
+    _get_windows_update_feed_url,
     _parse_changelog_to_changes,
     _parse_desktop_version,
     _xml_attr,
@@ -364,6 +365,23 @@ class TestAssetHelpers:
         }
         assert _get_windows_installer_download_url(release) is None
 
+    def test_windows_update_feed_uses_immutable_release_directory(self):
+        release = {
+            "tag_name": "v1.0.19-windows",
+            "assets": [{"name": "latest.yml", "browser_download_url": "https://untrusted.example/latest.yml"}],
+        }
+        assert (
+            _get_windows_update_feed_url(release)
+            == "https://github.com/BasedHardware/omi/releases/download/v1.0.19-windows/"
+        )
+
+    def test_windows_update_feed_requires_windows_tag_and_metadata(self):
+        assert _get_windows_update_feed_url({"tag_name": "v1.0.19-windows", "assets": []}) is None
+        assert (
+            _get_windows_update_feed_url({"tag_name": "v0.12.123+12123-macos", "assets": [{"name": "latest.yml"}]})
+            is None
+        )
+
     def test_installer_dispatch_by_platform(self):
         release = {
             "assets": [
@@ -438,6 +456,13 @@ def _dmg_asset(url="https://example.com/omi.dmg"):
 
 def _exe_asset(url="https://example.com/omi-setup.exe"):
     return {"name": "omi-setup.exe", "browser_download_url": url}
+
+
+def _update_feed_asset(url="https://example.com/latest.yml"):
+    return {"name": "latest.yml", "browser_download_url": url}
+
+
+# --- _get_legacy_live_desktop_releases ---
 
 
 class TestGetLiveDesktopReleases:
@@ -1231,6 +1256,223 @@ class TestDownloadEndpoint:
             async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
                 resp = await client.get("/v2/desktop/download/latest?platform=windows&channel=stable")
         assert resp.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_windows_update_feed_is_platform_and_stable_channel_scoped(self):
+        mock_releases = [
+            {
+                "channel": "beta",
+                "version_info": {"version": "1.0.19", "build": "0"},
+                "release": {
+                    "tag_name": "v1.0.19-windows",
+                    "assets": [_update_feed_asset()],
+                },
+            },
+            {
+                "channel": "stable",
+                "version_info": {"version": "1.0.1", "build": "0"},
+                "release": {
+                    "tag_name": "v1.0.1-windows",
+                    "assets": [_update_feed_asset()],
+                },
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/update-feed/windows")
+        assert resp.status_code == 200
+        assert resp.headers["cache-control"] == "no-store"
+        assert resp.json() == {
+            "requested_channel": "stable",
+            "served_channel": "stable",
+            "version": "1.0.1",
+            "feed_url": "https://github.com/BasedHardware/omi/releases/download/v1.0.1-windows/",
+        }
+
+    @pytest.mark.asyncio
+    async def test_windows_update_feed_beta_prefers_prerelease_channel(self):
+        mock_releases = [
+            {
+                "channel": "beta",
+                "version_info": {"version": "1.0.19", "build": "0"},
+                "release": {
+                    "tag_name": "v1.0.19-windows",
+                    "assets": [_update_feed_asset()],
+                },
+            },
+            {
+                "channel": "stable",
+                "version_info": {"version": "1.0.1", "build": "0"},
+                "release": {
+                    "tag_name": "v1.0.1-windows",
+                    "assets": [_update_feed_asset()],
+                },
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/update-feed/windows?channel=beta")
+        assert resp.status_code == 200
+        assert resp.json()["served_channel"] == "beta"
+        assert resp.json()["feed_url"].endswith("/v1.0.19-windows/")
+
+    @pytest.mark.asyncio
+    async def test_windows_update_feed_beta_falls_back_to_stable(self):
+        mock_releases = [
+            {
+                "channel": "stable",
+                "version_info": {"version": "1.0.1", "build": "0"},
+                "release": {
+                    "tag_name": "v1.0.1-windows",
+                    "assets": [_update_feed_asset()],
+                },
+            },
+        ]
+        with (
+            patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases),
+            patch("routers.updates.record_fallback") as mock_fallback,
+        ):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/update-feed/windows?channel=beta")
+        assert resp.status_code == 200
+        assert resp.json()["served_channel"] == "stable"
+        assert resp.json()["feed_url"].endswith("/v1.0.1-windows/")
+        mock_fallback.assert_called_once()
+        assert mock_fallback.call_args.kwargs["outcome"] == "recovered"
+
+    @pytest.mark.asyncio
+    async def test_windows_update_feed_stable_never_falls_through_to_beta(self):
+        mock_releases = [
+            {
+                "channel": "beta",
+                "version_info": {"version": "1.0.19", "build": "0"},
+                "release": {
+                    "tag_name": "v1.0.19-windows",
+                    "assets": [_update_feed_asset()],
+                },
+            },
+        ]
+        with (
+            patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases),
+            patch("routers.updates.record_fallback") as mock_fallback,
+        ):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/update-feed/windows?channel=stable")
+        assert resp.status_code == 404
+        assert resp.headers["cache-control"] == "no-store"
+        assert "channel: stable" in resp.json()["detail"]
+        mock_fallback.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_windows_convenience_route_defaults_to_stable(self):
+        mock_releases = [
+            {
+                "channel": "beta",
+                "version_info": {"version": "2.0.0", "build": "0"},
+                "release": {"assets": [_exe_asset("https://example.com/beta-setup.exe")]},
+            },
+            {
+                "channel": "stable",
+                "version_info": {"version": "1.0.1", "build": "0"},
+                "release": {"assets": [_exe_asset("https://example.com/omi-setup.exe")]},
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/windows")
+        assert resp.status_code == 200
+        assert "https://example.com/omi-setup.exe" in resp.text
+
+    @pytest.mark.asyncio
+    async def test_windows_beta_falls_back_to_stable_when_beta_empty(self):
+        # After a prerelease is promoted, the beta slot is empty until the next
+        # cut; the public windows.omi.me/beta link must keep serving stable.
+        mock_releases = [
+            {
+                "channel": "stable",
+                "version_info": {"version": "1.0.1", "build": "0"},
+                "release": {"assets": [_exe_asset("https://example.com/omi-setup.exe")]},
+            },
+        ]
+        with (
+            patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases),
+            patch("routers.updates.record_fallback") as mock_fallback,
+        ):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/windows?channel=beta")
+        assert resp.status_code == 200
+        assert "https://example.com/omi-setup.exe" in resp.text
+        # Landing page reflects the channel actually served, not the requested
+        # one, and says why out loud (the download auto-starts, so the title
+        # alone is easy to miss).
+        assert "Omi Beta" not in resp.text
+        assert "serving the latest stable release instead" in resp.text
+        mock_fallback.assert_called_once()
+        assert mock_fallback.call_args.kwargs["outcome"] == "recovered"
+
+    @pytest.mark.asyncio
+    async def test_windows_stable_falls_back_to_beta_when_no_stable(self):
+        # Launch-day shape: only prereleases exist, windows.omi.me must still serve.
+        mock_releases = [
+            {
+                "channel": "beta",
+                "version_info": {"version": "1.0.2", "build": "0"},
+                "release": {"assets": [_exe_asset("https://example.com/beta-setup.exe")]},
+            },
+        ]
+        with (
+            patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases),
+            patch("routers.updates.record_fallback") as mock_fallback,
+        ):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/windows")
+        assert resp.status_code == 200
+        assert "https://example.com/beta-setup.exe" in resp.text
+        assert "Omi Beta for Windows" in resp.text
+        mock_fallback.assert_called_once()
+        # Serving a prerelease to the public stable link is a hit, not a heal.
+        assert mock_fallback.call_args.kwargs["outcome"] == "degraded"
+
+    @pytest.mark.asyncio
+    async def test_windows_beta_prefers_beta_when_present(self):
+        mock_releases = [
+            {
+                "channel": "stable",
+                "version_info": {"version": "1.0.1", "build": "0"},
+                "release": {"assets": [_exe_asset("https://example.com/omi-setup.exe")]},
+            },
+            {
+                "channel": "beta",
+                "version_info": {"version": "1.0.2", "build": "0"},
+                "release": {"assets": [_exe_asset("https://example.com/beta-setup.exe")]},
+            },
+        ]
+        with (
+            patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases),
+            patch("routers.updates.record_fallback") as mock_fallback,
+        ):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/windows?channel=beta")
+        assert resp.status_code == 200
+        assert "https://example.com/beta-setup.exe" in resp.text
+        mock_fallback.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_windows_404_when_both_channels_empty(self):
+        # Releases exist but neither channel has a resolvable installer asset;
+        # the 404 must name the channel the caller asked for, not the fallback.
+        mock_releases = [
+            {
+                "channel": "stable",
+                "version_info": {"version": "1.0.1", "build": "0"},
+                "release": {"assets": [_dmg_asset()]},
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/windows?channel=beta")
+        assert resp.status_code == 404
+        assert "channel: beta" in resp.json()["detail"]
 
 
 # --- Clear cache endpoint ---

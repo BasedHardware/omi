@@ -211,6 +211,9 @@ backend-main:http:GET:/v2/desktop/appcast.xml
 backend-main:http:GET:/v2/desktop/download/beta
 backend-main:http:GET:/v2/desktop/download/latest
 backend-main:http:GET:/v2/desktop/messages
+backend-main:http:GET:/v2/firmware/latest
+backend-main:http:GET:/v2/firmware/stable
+backend-main:http:GET:/v2/firmware/version
 backend-main:http:GET:/v2/integrations/asana/callback
 backend-main:http:GET:/v2/integrations/clickup/callback
 backend-main:http:GET:/v2/integrations/google-tasks/callback
