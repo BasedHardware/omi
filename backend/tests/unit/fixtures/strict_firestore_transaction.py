@@ -189,6 +189,7 @@ class StrictFirestoreDocument:
                     'record_audio_partial',
                 ],
                 ['processing_tier'],
+                ['action_item_refresh'],
                 ['cloud_admission_grace', 'first_device_paired_at'],
                 ['deleted'],
                 ['sync_merged_into'],

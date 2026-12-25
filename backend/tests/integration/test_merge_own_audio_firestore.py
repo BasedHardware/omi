@@ -10,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 
+from database.action_item_refresh_policy import RECEIPT
 from database import conversation_merge_jobs, conversation_tombstones, conversations, review_overlay_merge
 from database._client import get_firestore_client
 from models.structured import ActionItem, Structured
@@ -241,3 +242,14 @@ def test_deleting_the_merged_conversation_during_cleanup_also_deletes_the_source
     asyncio.run(coordinator.run(job['job_id'], job['dispatch_generation']))
     assert not any(world.documents.document(cid).get().exists for cid in ('a', 'b', job['merge_target_id']))
     assert all(conversation_tombstones.is_deleted(world.uid, cid) for cid in ('a', 'b'))
+
+
+def test_the_merged_conversation_knows_the_tasks_that_were_deleted_from_its_sources(world):
+    for cid, offset in (('a', 0), ('b', 100)):
+        world.ordinary(cid, (offset, 10, 1))
+    world.seed()
+    receipts = {'a': {'paint': ['deleted-task']}, 'b': {'paint': ['task'], 'plumber': ['other']}}
+    for cid, keys in receipts.items():
+        world.documents.document(cid).update({RECEIPT: {'generation': 0, 'keys': keys}})
+    target = world.documents.document(world.merge('a', 'b')).get().to_dict()
+    assert target[RECEIPT] == {'generation': 0, 'keys': {'paint': ['deleted-task', 'task'], 'plumber': ['other']}}

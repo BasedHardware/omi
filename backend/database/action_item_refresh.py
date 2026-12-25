@@ -19,7 +19,7 @@ from database._client import get_firestore_client, run_transactional
 from database.action_items import typed_doc
 from database.action_items import _prepare_action_item_for_write  # pyright: ignore[reportPrivateUsage]
 from database.action_items_cache import bump_action_items_list_version
-from database.action_item_refresh_policy import LIMIT, RECEIPT, plan
+from database.action_item_refresh_policy import LIMIT, RECEIPT, key, plan
 
 
 class RefreshRevisionChanged(ValueError):
@@ -123,6 +123,29 @@ def reconcile(
     if result is not None:
         bump_action_items_list_version(uid)
     return result
+
+
+def begin_replacement(uid: str, conversation_id: str, items: list[dict], replaced_ids: set[str]) -> list[dict]:
+    """The items to write once the ``replaced_ids`` are gone: all but those that a person deleted or reworded.
+
+    The replaced tasks leave the receipt before they are deleted, so that a rewrite that dies halfway does not
+    look like a person who deleted them.
+    """
+    client = get_firestore_client()
+    ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
+
+    @firestore.transactional
+    def commit(transaction):
+        receipt = (typed_doc(ref.get(field_paths=[RECEIPT], transaction=transaction)) or {}).get(RECEIPT) or {}
+        keys, left = receipt.get('keys') or {}, {}
+        for identity, task_ids in keys.items():
+            if kept := [task_id for task_id in task_ids if task_id not in replaced_ids]:
+                left[identity] = kept
+        if left != keys:
+            transaction.update(ref, {RECEIPT: {**receipt, 'keys': left}})
+        return [item for item in items if key(item.get('description')) not in left]
+
+    return run_transactional(client, commit)
 
 
 def claim_delivery(uid: str, conversation_id: str, task_ids: list[str], *, firestore_client: Any = None) -> list[dict]:

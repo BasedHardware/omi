@@ -242,6 +242,7 @@ class World:
 
         pc = process_conversation
         monkeypatch.setattr(pc.conversation_capture, 'canonical_conversation_fields', lambda *a, **k: {})
+        monkeypatch.setattr(pc, 'begin_replacement', lambda uid, cid, items, replaced: items)
         monkeypatch.setattr(pc, 'emit_product_event', lambda **k: self.events.append(('event', k['event'])))
         monkeypatch.setattr(pc, 'delete_action_item_vectors_batch', lambda uid, ids: self.events.append(('unvec', ids)))
         monkeypatch.setattr(pc, 'upsert_action_item_vectors_batch', self._upsert_vectors)

@@ -33,3 +33,7 @@ Found by checking every order of events in a conversation's life. See the
   Once the merge has them, the delete answers 409 and the app tries again; it used to say "deleted" while the words stayed
   in the merged conversation. Deleting the merged conversation during the cleanup now also marks the sources that the
   cleanup had not reached, so late audio of a deleted conversation no longer brings a new one.
+- The first notes of a conversation now enroll their tasks in its `action_item_refresh` receipt, which only the second
+  notes used to do. So a task that a person deletes or rewords no longer comes back in its first words when late speech
+  or a reprocess brings new notes. A manual merge gives the merged conversation the receipts of its sources. Tasks made
+  before this change are enrolled by the next notes, as before.

@@ -40,6 +40,7 @@ from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from database.action_item_refresh_policy import RECEIPT, enrolled
 from database.action_items_cache import bump_action_items_list_version
 from database.conversation_effect_fence import TOMBSTONES
 from database.conversation_tombstones import COLLECTION as TOMBSTONES
@@ -1593,9 +1594,28 @@ class FirestoreActionItems:
             if check_undo_removals:
                 _check_undo_removals(user_ref, prepared_items, write_transaction)
             # Extraction can end after the owner deleted the conversation and its tasks.
+            receipts = {}
             for cid in {item.get('conversation_id') for item in prepared_items if item.get('source') == 'conversation'}:
-                if cid and user_ref.collection(TOMBSTONES).document(cid).get(transaction=write_transaction).exists:
+                if not cid:
+                    continue
+                if user_ref.collection(TOMBSTONES).document(cid).get(transaction=write_transaction).exists:
                     return []
+                # Later notes must know these tasks even after a person rewords or deletes them.
+                conversation_ref = user_ref.collection('conversations').document(cid)
+                conversation = conversation_ref.get(field_paths=[RECEIPT], transaction=write_transaction)
+                receipt = enrolled(
+                    (typed_doc(conversation) if conversation.exists else {}).get(RECEIPT) or {},
+                    account_generation,
+                    {
+                        ref.id: item
+                        for ref, item in zip(document_refs, prepared_items)
+                        if item.get('source') == 'conversation' and item.get('conversation_id') == cid
+                    },
+                )
+                if conversation.exists and receipt is not None:
+                    receipts[conversation_ref] = receipt
+            for conversation_ref, receipt in receipts.items():
+                write_transaction.update(conversation_ref, {RECEIPT: receipt})
             for doc_ref, item in zip(document_refs, prepared_items):
                 self._transaction_write(
                     write_transaction, 'set', doc_ref, {**item, 'account_generation': account_generation}

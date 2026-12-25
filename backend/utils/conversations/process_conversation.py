@@ -274,6 +274,7 @@ from utils.notifications import send_action_item_data_message, sync_action_item_
 from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
+from database.action_item_refresh import begin_replacement
 from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
 from utils.conversations.action_item_identity import (
@@ -2321,6 +2322,8 @@ def _write_action_items(
         for item in kept:
             if item.get('completed'):  # The new notes list it as open.
                 action_items_db.mirror_completion_to_conversation(uid, item['id'], True, item)
+    replaced_ids = {item['id'] for item in old_items}
+    action_items_data = begin_replacement(uid, conversation.id, action_items_data, replaced_ids)
     # A task that survives re-extraction keeps its id and export marker (no re-send).
     identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
     old_ids = [item['id'] for item in old_items]

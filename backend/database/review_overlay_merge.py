@@ -1,6 +1,7 @@
 """Explicit conversation merge moves correction anchors and their Undo receipts atomically."""
 
 from database import transcript_pointer
+from database.action_item_refresh_policy import RECEIPT, merged
 from config.record_wal_duplicate import MERGE_PLAN_FIELD
 from database.record_wal_merge import publication
 
@@ -20,7 +21,7 @@ def transfer(
     placements: list[list[int]] | None = None,
     firestore_client=None,
     merge_job_id: str | None = None,
-    merge_lease_epoch: int = 0
+    merge_lease_epoch: int = 0,
 ):
     """``placements[k][i]`` is the destination index of segment ``i`` of ``source_ids[k]``.
 
@@ -54,6 +55,9 @@ def transfer(
             retention_plan = job.get(MERGE_PLAN_FIELD) or {}
 
         def seal():
+            # The tasks move over in the cleanup. Late words can bring new notes before that.
+            if tasks := merged([source.get(RECEIPT) or {} for source in source_rows.values()]):
+                tx.update(target, {RECEIPT: tasks})
             if merge_ref is not None:
                 tx.update(merge_ref, {'phase': 'source_cleanup', 'updated_at': datetime.now(timezone.utc)})
 

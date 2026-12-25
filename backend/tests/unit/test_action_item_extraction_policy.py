@@ -147,6 +147,7 @@ def test_writer_filters_owner_and_status_before_refresh(world, monkeypatch, trig
 def test_first_processing_writer_uses_the_same_guards(monkeypatch):
     monkeypatch.setattr(pc.conversation_capture, 'canonical_conversation_fields', lambda *a: {})
     monkeypatch.setattr(pc, 'preserve_refresh_tasks', lambda *a: False)
+    monkeypatch.setattr(pc, 'begin_replacement', lambda uid, cid, items, replaced: items)
     monkeypatch.setattr(pc.action_items_db, 'get_action_items_by_conversation', lambda *a, **k: [])
     monkeypatch.setattr(pc.action_items_db, 'delete_action_items_for_conversation', lambda *a: None)
     create = MagicMock(return_value=[])

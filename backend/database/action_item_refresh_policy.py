@@ -2,7 +2,8 @@
 
 No anchor matching. An edited task is never overwritten; its prior normalized key
 remains an alias once enrolled. Missing receipt targets are deletion intent, not
-permission to recreate. Pre-enrollment hard deletes/edits cannot be reconstructed.
+permission to recreate. The first notes enroll their tasks in the commit that creates them;
+deletes/edits of older, never enrolled tasks cannot be reconstructed.
 """
 
 from __future__ import annotations
@@ -28,6 +29,29 @@ def enroll(ledger: dict[str, list[str]], rows: dict[str, dict]) -> None:
         identity = key(row.get('description'))
         if identity and task_id not in ledger.setdefault(identity, []):
             ledger[identity].append(task_id)
+
+
+def enrolled(receipt: dict, generation: int, rows: dict[str, dict]) -> dict | None:
+    """The receipt with ``rows`` added, or None when it would outgrow the budget that ``plan`` enforces."""
+    keys = deepcopy(receipt.get('keys') or {}) if receipt.get('generation', generation) == generation else {}
+    enroll(keys, rows)
+    if len(keys) > LIMIT or sum(map(len, keys.values())) > LIMIT * 2:
+        return None
+    return {'generation': generation, 'keys': keys}
+
+
+def merged(receipts: list[dict]) -> dict | None:
+    """One receipt for the conversation that takes over the tasks of several, or None if nothing can be kept."""
+    receipts = [receipt for receipt in receipts if receipt.get('keys')]
+    if len({receipt.get('generation') for receipt in receipts}) != 1:
+        return None
+    keys: dict[str, list[str]] = {}
+    for receipt in receipts:
+        for identity, task_ids in receipt['keys'].items():
+            keys.setdefault(identity, []).extend(i for i in task_ids if i not in keys.get(identity, []))
+    if len(keys) > LIMIT or sum(map(len, keys.values())) > LIMIT * 2:
+        return None
+    return {'generation': receipts[0].get('generation'), 'keys': keys}
 
 
 def protected_donor(row: dict, aliases: list[str]) -> bool:

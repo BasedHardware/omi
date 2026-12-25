@@ -3,6 +3,7 @@
 from typing import Any, cast
 
 from database._client import get_firestore_client
+from database.action_item_refresh_policy import RECEIPT, enrolled
 from database.ports.action_items import ActionItemDraft
 from database.ports.base import SpaceTx
 from database.space_store import FirestoreSpaceStore, FirestoreSpaceTx
@@ -32,8 +33,12 @@ def commit_capture(
             or row.get('discarded')
         ):
             return []
+        control = client.collection('users').document(uid).collection('task_intelligence_control').document('state')
+        generation = int((control.get(transaction=transaction).to_dict() or {}).get('account_generation', 0))
         ids = tx.action_items.create_batch([ActionItemDraft(data=item) for item in items])
-        transaction.update(ref, {PENDING_JOB: None})
+        # Later notes must know these tasks even after a person rewords or deletes them.
+        receipt = enrolled(row.get(RECEIPT) or {}, generation, dict(zip(ids, items))) if ids else None
+        transaction.update(ref, {PENDING_JOB: None, **({RECEIPT: receipt} if receipt else {})})
         return ids
 
     return FirestoreSpaceStore(uid, firestore_client=client).run(write)
