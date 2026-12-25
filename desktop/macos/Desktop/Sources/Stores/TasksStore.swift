@@ -1200,12 +1200,7 @@ class TasksStore: ObservableObject {
       openTaskIdsFailedAt = Date()
       log("TasksStore: Kept local tasks: open task ID list unavailable: \(error.localizedDescription)")
       DesktopDiagnosticsManager.shared.recordFallback(
-        area: "task_reconcile",
-        from: "id_census",
-        to: "none",
-        reason: "other",
-        outcome: .degraded
-      )
+        area: "task_reconcile", from: "id_census", to: "none", reason: "other", outcome: .degraded)
       return nil
     }
   }
