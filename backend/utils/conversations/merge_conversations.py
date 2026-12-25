@@ -36,7 +36,7 @@ from models.audio_file import AudioFile
 from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
-from models.structured import Structured
+from models.structured import ActionItem, Structured
 from utils.memory.memory_service import MemoryService
 from utils.metrics import OMI_SYNC_BRIDGE_AUDIO_COPY_TOTAL
 from utils.memory.retraction_scope import (
@@ -1084,6 +1084,32 @@ def _sync_source_task_reminder(
     )
 
 
+def _hand_over_conversation_tasks(uid: str, conversation_id: str, target_id: str) -> None:
+    """Move a source's task rows to the merged conversation, which then lists them instead of its own wording."""
+    import database.action_items as action_items_db
+
+    if not action_items_db.move_action_items_to_conversation(uid, conversation_id, target_id):
+        return
+    try:
+        rows = [
+            ActionItem(
+                **{
+                    name: task.get(name)
+                    for name in ('description', 'created_at', 'updated_at', 'due_at', 'completed_at')
+                },
+                completed=bool(task.get('completed')),
+                conversation_id=target_id,
+                target_task_id=task['id'],
+            ).model_dump()
+            for task in action_items_db.get_action_items_by_conversation(uid, target_id)
+            if task.get('status') in (None, 'active', 'completed')
+        ]
+        conversations_db.update_conversation_action_items(uid, target_id, rows)
+    except Exception as e:
+        # The tasks themselves are safe; only the merged notes keep the extraction's list.
+        logger.error(f"Error listing handed-over tasks for {target_id}: {e}")
+
+
 def _delete_conversation_tasks(uid: str, conversation_id: str) -> None:
     """Delete a conversation's task rows, then best-effort what else each row owned."""
     import database.action_items as action_items_db
@@ -1226,7 +1252,7 @@ def _delete_conversation_and_related_data(
 
     Deletes:
     - Memories linked to this conversation
-    - Action items linked to this conversation (standalone collection)
+    - Action items linked to this conversation (standalone collection), unless ``merged_into`` takes them
     - Photos subcollection
     - Audio chunks in GCS
     - Vector embedding
@@ -1271,6 +1297,12 @@ def _delete_conversation_and_related_data(
         # stop if that authority is unavailable or active memories could retain
         # evidence that points at a deleted conversation.
         raise
+
+    if merged_into:
+        # The tasks are the user's, not the source's: ticks, edits, hand-added rows and task-app links
+        # go to the merged conversation, with their reminders and vectors. A failure stops this source's
+        # deletion, and the merge cleanup is retried.
+        _hand_over_conversation_tasks(uid, conversation_id, merged_into)
 
     try:
         _delete_conversation_tasks(uid, conversation_id)
