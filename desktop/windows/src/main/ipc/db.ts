@@ -82,6 +82,7 @@ import {
   type ActionItemListOpts,
   type TaskStoreDb
 } from './taskStore'
+import { rewindAppTimeOn, type RewindAppTime } from './rewindAppTime'
 import {
   INSIGHTS_SCHEMA,
   insertInsightOn,
@@ -1805,6 +1806,10 @@ export function runReadonlySelect(sql: string): { columns: string[]; rows: unkno
  *  assistants layer; sql.ts has its own copy for the execute_sql closure). */
 function escapeLikeTerm(term: string): string {
   return term.replace(/[\\%_]/g, (c) => `\\${c}`)
+}
+
+export function rewindAppTime(from: number, to: number): RewindAppTime[] {
+  return rewindAppTimeOn(taskStoreDb(), from, to)
 }
 
 /** Mac's `buildActivitySummary` aggregate over the frame timeline: per (app,
