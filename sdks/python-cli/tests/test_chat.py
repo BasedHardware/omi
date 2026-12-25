@@ -55,6 +55,19 @@ def test_chat_streams_and_uses_shared_default_thread(config_path, cli_runner, re
     assert request.url.query == b""
 
 
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x0c", "\x85", "\r"])
+def test_chat_keeps_unusual_line_separators_inside_a_message(separator, config_path, cli_runner, respx_mock) -> None:
+    _oauth_profile(config_path)
+    text = f"one{separator}two"
+    body = (f"data: {text}\r\n\r\n" + _done(text)).encode()
+    # Small chunks, so frames and characters are cut in the middle.
+    chunks = [body[i : i + 3] for i in range(0, len(body), 3)]
+    respx_mock.post("/v2/messages").mock(return_value=httpx.Response(200, content=iter(chunks)))
+    result = cli_runner.invoke(app, ["--json", "chat", "Hi"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["text"] == text
+
+
 def test_chat_json_is_one_final_document(config_path, cli_runner, respx_mock) -> None:
     _oauth_profile(config_path)
     respx_mock.post("/v2/messages").mock(return_value=httpx.Response(200, text=f"data: partial\n\n{_done('final')}"))
