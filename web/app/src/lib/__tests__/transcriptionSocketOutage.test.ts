@@ -134,10 +134,10 @@ describe('recording through a dropped connection', () => {
     FakeWebSocket.online = true;
     await capture(5000);
     FakeWebSocket.last.ready();
-    await capture(1000);
+    await capture(60_000);
 
     expect(FakeWebSocket.delivered).toEqual(range(0, nextChunk));
-    expect(nextChunk).toBe(270);
+    expect(nextChunk).toBe(860);
     expect(onError).not.toHaveBeenCalled();
     expect(onOutageEnd).toHaveBeenCalledOnce();
     expect(onOutageEnd.mock.calls[0][0]).toMatchObject({
@@ -180,6 +180,7 @@ describe('recording through a dropped connection', () => {
     await start();
     FakeWebSocket.last.drop(1006);
     await capture(17_000);
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(FakeWebSocket.delivered).toEqual(range(0, 170));
   });
 
@@ -192,6 +193,7 @@ describe('recording through a dropped connection', () => {
     FakeWebSocket.hang = false;
     await capture(2000);
     FakeWebSocket.last.ready();
+    await vi.advanceTimersByTimeAsync(15_000);
     expect(FakeWebSocket.last.sent).toEqual(range(0, 185));
   });
 
@@ -269,7 +271,7 @@ describe('recording through a dropped connection', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('reports the lost prefix when a slow token refresh recovers', async () => {
+  it('keeps everything when a slow token refresh recovers', async () => {
     await start();
     const finish = holdToken();
     await vi.advanceTimersByTimeAsync(50 * 60 * 1000);
@@ -278,13 +280,13 @@ describe('recording through a dropped connection', () => {
     await vi.advanceTimersByTimeAsync(10);
     FakeWebSocket.last.ready();
     await vi.advanceTimersByTimeAsync(300_000);
-    expect(FakeWebSocket.delivered).toEqual(range(300, 1500));
+    expect(FakeWebSocket.delivered).toEqual(range(0, 1500));
     expect(onReconnecting).toHaveBeenCalledOnce();
     expect(onOutageEnd).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         outcome: 'recovered',
-        unsavedSeconds: 30,
-        deliveredSeconds: 120,
+        unsavedSeconds: 0,
+        deliveredSeconds: 150,
       }),
     );
     expect(onError).not.toHaveBeenCalled();
@@ -321,23 +323,75 @@ describe('recording through a dropped connection', () => {
     FakeWebSocket.online = true;
     await capture(3000);
     FakeWebSocket.last.ready();
+    await vi.advanceTimersByTimeAsync(1000);
     expect(FakeWebSocket.delivered).toEqual(range(0, 60));
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it('keeps the newest 120 seconds and counts the rest', async () => {
+  it('delivers a four-minute outage whole, no faster than live transcription takes it', async () => {
     await start();
     FakeWebSocket.online = false;
     FakeWebSocket.last.drop(1006);
-    await capture(150_000);
+    await capture(240_000);
     FakeWebSocket.online = true;
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(FakeWebSocket.last.sent).toEqual(range(300, 1500));
-    expect(onOutageEnd.mock.calls[0][0]).toMatchObject({
-      outcome: 'recovered',
-      deliveredSeconds: 120,
-      unsavedSeconds: 30,
-    });
+    const sockets = FakeWebSocket.all.length;
+    while (FakeWebSocket.all.length === sockets) await capture(100);
+    await capture(100);
+    FakeWebSocket.last.ready();
+    expect(FakeWebSocket.last.sent).toHaveLength(50); // 5 s
+    for (let second = 1; second <= 60; second++) {
+      await capture(1000);
+      expect(FakeWebSocket.last.sent.length).toBeLessThanOrEqual(50 + second * 15); // 1.5x
+    }
+    await capture(600_000);
+    expect(FakeWebSocket.last.sent).toEqual(range(0, nextChunk));
+    expect(onOutageEnd.mock.calls[0][0]).toMatchObject({ unsavedSeconds: 0 });
+  });
+
+  it('keeps order when the connection drops again mid-replay', async () => {
+    await start();
+    FakeWebSocket.last.drop(1006);
+    await capture(1500);
+    await capture(12_000);
+    FakeWebSocket.last.ready();
+    await capture(2000);
+    FakeWebSocket.last.drop(1006);
+    await capture(1500);
+    FakeWebSocket.last.ready();
+    await capture(60_000);
+    expect(FakeWebSocket.delivered).toEqual(range(0, nextChunk));
+  });
+
+  it('hands over the rest when the user stops mid-replay', async () => {
+    await start();
+    FakeWebSocket.last.drop(1006);
+    await capture(14_000);
+    FakeWebSocket.last.ready();
+    expect(FakeWebSocket.last.sent).toHaveLength(50);
+    client.disconnect();
+    expect(FakeWebSocket.delivered).toEqual(range(0, 140));
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('says what was lost when a second long outage passes the memory limit', async () => {
+    await start();
+    FakeWebSocket.online = false;
+    FakeWebSocket.last.drop(1006);
+    await capture(200_000);
+    FakeWebSocket.online = true;
+    await capture(25_000);
+    FakeWebSocket.last.ready();
+    await capture(1000);
+    FakeWebSocket.online = false;
+    FakeWebSocket.last.drop(1006);
+    await capture(200_000);
+    FakeWebSocket.online = true;
+    await capture(25_000);
+    FakeWebSocket.last.ready();
+    const lost = onOutageEnd.mock.calls[1][0].unsavedSeconds;
+    expect(lost).toBeGreaterThan(80);
+    await capture(1_200_000);
+    expect(FakeWebSocket.delivered).toHaveLength(nextChunk - lost * 10);
   });
 
   it('stops after five minutes and says how much was not saved', async () => {
