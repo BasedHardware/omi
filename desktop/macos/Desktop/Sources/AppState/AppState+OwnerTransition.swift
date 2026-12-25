@@ -50,6 +50,27 @@ extension AppState {
     return writes
   }
 
+  /// Finish the current conversation and keep recording for a new one.
+  /// Disconnects the WebSocket (triggers backend conversation processing) then reconnects.
+  func finishConversation(
+    finalizationReason: TranscriptionFinalizationReason = .finishAndContinue,
+    allowEmptyRotation: Bool = false,
+    nextConversationRole: MeetingConversationBoundaryPolicy.Role? = nil,
+    finishedAt: Date? = nil
+  ) async -> FinishConversationResult {
+    // Tracked as a whole: a rotation registers its last write only after it has
+    // resumed, and an account change must not get ahead of that.
+    await RecordingOwnerScope.$ownerID.withValue(RecordingOwnerScope.binding) {
+      await trackStopWrites(
+        Task {
+          await rotateConversation(
+            finalizationReason: finalizationReason, allowEmptyRotation: allowEmptyRotation,
+            nextConversationRole: nextConversationRole, finishedAt: finishedAt)
+        }
+      ).value
+    }
+  }
+
   /// A stop may register its follow-up write while it is being waited for.
   func waitForStopWrites() async {
     await flushTranscriptPersistence()

@@ -64,6 +64,7 @@ covers:
   - desktop/macos/Desktop/Sources/WAL/StorageSyncView.swift
   - desktop/macos/Desktop/Sources/WAL/WifiSyncService.swift
   - desktop/macos/Desktop/Sources/WAL/WALCloudSyncLogic.swift
+  - desktop/macos/Desktop/Sources/WAL/WALOwnerStores.swift
   - desktop/macos/Desktop/Sources/WAL/WALService.swift
   - desktop/macos/Desktop/Sources/WAL/WALSyncReconciler.swift
   - desktop/macos/Desktop/Sources/TranscriptionService.swift

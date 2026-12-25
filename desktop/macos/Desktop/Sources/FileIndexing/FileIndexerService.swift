@@ -168,6 +168,13 @@ actor FileIndexerService {
     retentionProtectedPrefixes: Set<String> = [],
     shouldContinue: @escaping @Sendable () -> Bool = { !Task.isCancelled }
   ) async -> Int {
+    // An account change waits for running scans, so a scan ends with its session.
+    let session = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    guard session != nil || !RuntimeOwnerIdentity.effectiveOwnerTransitionInProgress else { return 0 }
+    let mayContinue = shouldContinue
+    let shouldContinue: @Sendable () -> Bool = {
+      mayContinue() && (session.map { RuntimeOwnerIdentity.isAuthorizationCurrent($0) } ?? true)
+    }
     activeScanOperations += 1
     defer { finishScanOperation() }
     guard shouldContinue() else { return 0 }

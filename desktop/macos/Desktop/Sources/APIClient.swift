@@ -83,11 +83,11 @@ actor APIClient {
     set { transport.testAuthHeader = newValue }
   }
 
-  // Short-lived caches to deduplicate simultaneous calls from multiple services
-  private var goalsCacheTime: Date?
-  private var goalsCache: [Goal]?
-  // Keyed by the query parameters so a cached total for one filter set is never
-  // returned for a different one (e.g. includeDiscarded / statuses).
+  // Short-lived caches to deduplicate simultaneous calls from multiple services,
+  // answered only to the account they were loaded for.
+  private var goalsCache: (owner: String?, goals: [Goal], time: Date)?
+  // Keyed by the account and the query parameters so a cached total for one filter
+  // set is never returned for a different one (e.g. includeDiscarded / statuses).
   private var conversationsCountCache: [String: (count: Int, time: Date)] = [:]
 
   init() {
@@ -593,6 +593,7 @@ actor APIClient {
     authPolicy: RequestAuthPolicy = .default,
     retriedAuth: Bool = false
   ) async throws -> (Data, HTTPURLResponse) {
+    let authPolicy = boundToCredentialOwner(authPolicy, of: request)
     try validateExpectedOwner(authPolicy)
     let endpoint = endpointLabel(for: request)
     let (data, response) = try await session.data(for: request)
@@ -664,6 +665,7 @@ actor APIClient {
     onChunk: @Sendable (Data) -> Void
   ) async throws -> (Data, HTTPURLResponse) {
     precondition(chunkSize > 0)
+    let authPolicy = boundToCredentialOwner(authPolicy, of: request)
     try validateExpectedOwner(authPolicy)
     let endpoint = endpointLabel(for: request)
     let (bytes, response) = try await session.bytes(for: request)
@@ -726,14 +728,15 @@ actor APIClient {
       try Task.checkCancellation()
       chunk.append(byte)
       if chunk.count == chunkSize {
+        try validateExpectedOwner(authPolicy)
         onChunk(chunk)
         chunk.removeAll(keepingCapacity: true)
       }
     }
+    try validateExpectedOwner(authPolicy)
     if !chunk.isEmpty {
       onChunk(chunk)
     }
-    try validateExpectedOwner(authPolicy)
     return (Data(), httpResponse)
   }
 
@@ -1172,7 +1175,10 @@ extension APIClient {
       starred: starred
     )
 
-    if let cache = conversationsCountCache[endpoint], Date().timeIntervalSince(cache.time) < 5 {
+    try RecordingOwnerScope.requireAuthorization()
+    let owner = RuntimeOwnerIdentity.currentOwnerId()
+    let cacheKey = "\(owner ?? "") \(endpoint)"
+    if owner != nil, let cache = conversationsCountCache[cacheKey], Date().timeIntervalSince(cache.time) < 5 {
       return cache.count
     }
 
@@ -1181,7 +1187,9 @@ extension APIClient {
     }
 
     let response: CountResponse = try await get(endpoint)
-    conversationsCountCache[endpoint] = (count: response.count, time: Date())
+    if owner != nil, owner == RuntimeOwnerIdentity.currentOwnerId() {
+      conversationsCountCache[cacheKey] = (count: response.count, time: Date())
+    }
     return response.count
   }
 
@@ -1289,18 +1297,18 @@ extension APIClient {
   func getGoals(authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot? = nil) async throws
     -> [Goal]
   {
-    // The short-lived shared cache is not owner-validated; owner-bound callers
-    // must always hit the network under their snapshot.
-    if authorizationSnapshot == nil, let cache = goalsCache, let time = goalsCacheTime,
-      Date().timeIntervalSince(time) < 5
+    try RecordingOwnerScope.requireAuthorization()
+    // Owner-bound callers must always hit the network under their snapshot.
+    let owner = RuntimeOwnerIdentity.currentOwnerId()
+    if authorizationSnapshot == nil, owner != nil, let cache = goalsCache, cache.owner == owner,
+      Date().timeIntervalSince(cache.time) < 5
     {
-      return cache
+      return cache.goals
     }
     let goals: [Goal] = try await get(
       "v1/goals/all", authorizationSnapshot: authorizationSnapshot)
-    if authorizationSnapshot == nil {
-      goalsCache = goals
-      goalsCacheTime = Date()
+    if authorizationSnapshot == nil, owner != nil, owner == RuntimeOwnerIdentity.currentOwnerId() {
+      goalsCache = (owner, goals, Date())
     }
     return goals
   }

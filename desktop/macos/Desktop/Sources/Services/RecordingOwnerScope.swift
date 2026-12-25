@@ -39,6 +39,30 @@ enum RecordingOwnerScope {
     guard isAuthorized else { throw CancellationError() }
   }
 
+  /// Run a long operation, such as an import, for the session it starts in: its
+  /// requests stop when that session ends.
+  nonisolated(nonsending) static func forCurrentSession<Value>(
+    _ operation: () async throws -> Value
+  ) async rethrows -> Value {
+    try await $authorization.withValue(authorization ?? RuntimeOwnerIdentity.captureAuthorizationSnapshot()) {
+      try await operation()
+    }
+  }
+
+  /// Start detached work for the enclosing scope's session, otherwise for the
+  /// current one. Nothing starts without a session, or when `ownerID` is given
+  /// and is not the signed-in account.
+  @discardableResult
+  static func detached(
+    ownerID: String? = nil,
+    priority: _Concurrency.TaskPriority? = nil,
+    _ operation: @escaping @Sendable () async -> Void
+  ) -> Task<Void, Never>? {
+    guard let session = authorization ?? RuntimeOwnerIdentity.captureAuthorizationSnapshot(expectedOwnerID: ownerID)
+    else { return nil }
+    return Task.detached(priority: priority) { await $authorization.withValue(session) { await operation() } }
+  }
+
   /// Start main-actor work bound to `binding`.
   @MainActor
   @discardableResult

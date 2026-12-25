@@ -64,15 +64,18 @@ private final class HeldNoteGenerator: LiveNoteGenerating {
 private final class UploadStub: URLProtocol {
   private static let lock = NSLock()
   private nonisolated(unsafe) static var uploads = 0
+  private nonisolated(unsafe) static var bodies: [String] = []
   private nonisolated(unsafe) static var isHolding = false
   private nonisolated(unsafe) static var held: [() -> Void] = []
   private nonisolated(unsafe) static var onUpload: (@Sendable () -> Void)?
 
   static var uploadCount: Int { lock.withLock { uploads } }
+  static var uploadedBodies: [String] { lock.withLock { bodies } }
 
   static func reset() {
     lock.withLock {
       uploads = 0
+      bodies = []
       isHolding = false
       held = []
       onUpload = nil
@@ -103,8 +106,10 @@ private final class UploadStub: URLProtocol {
       respond(statusCode: 404, body: #"{"detail":"not found"}"#)
       return
     }
+    let body = request.httpBodyStream.map(Self.text(of:)) ?? ""
     let (isHeld, notify) = Self.lock.withLock { () -> (Bool, (@Sendable () -> Void)?) in
       Self.uploads += 1
+      Self.bodies.append(body)
       if Self.isHolding { Self.held.append { self.accept() } }
       return (Self.isHolding, Self.onUpload)
     }
@@ -113,6 +118,17 @@ private final class UploadStub: URLProtocol {
   }
 
   override func stopLoading() {}
+
+  private static func text(of stream: InputStream) -> String {
+    stream.open()
+    defer { stream.close() }
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 {
+      data.append(buffer, count: count)
+    }
+    return String(decoding: data, as: UTF8.self)
+  }
 
   private func accept() {
     respond(statusCode: 200, body: #"{"id":"backend-row","status":"processing","discarded":false}"#)
@@ -266,6 +282,60 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
     XCTAssertEqual(stored?.status, .pendingUpload)
     let segments = try await TranscriptionStorage.shared.getSegments(sessionId: row)
     XCTAssertEqual(segments.map(\.text), ["first words"])
+  }
+
+  func testAccountChangeWaitsForASplitThatIsStillReconnecting() async throws {
+    _ = try await beginRecording()
+    state.handleBackendSegments([segment("opening", text: "first words")])
+    let reconnecting = expectation(description: "the split is preparing the next recording")
+    let reconnect = Gate()
+    var openAccount: String?
+    state.localRotationRearmOverrideForTesting = {
+      reconnecting.fulfill()
+      await reconnect.wait()
+      openAccount = RewindDatabase.currentUserId
+    }
+    let split = Task { await state.finishConversation() }
+    await fulfillment(of: [reconnecting], timeout: 10)
+
+    let change = Task { try await changeOwner(to: ownerB) }
+    try await waitUntil { !state.isTranscribing }
+    // omi-test-quality: wall-clock-wait -- gives a change that does not wait the time to get ahead of the split
+    try await Task.sleep(for: .milliseconds(300))
+    await reconnect.open()
+    try await change.value
+    _ = await split.value
+    XCTAssertEqual(openAccount, ownerA)
+  }
+
+  func testARecordingLeftUnfinishedIsUploadedWhenItsAccountReturns() async throws {
+    let row = try await beginRecording()
+    state.handleBackendSegments([segment("opening", text: "first words"), segment("closing", text: "last words")])
+    await state.flushTranscriptPersistence()
+    try await startAMinuteAgo(row: row)
+    // The recording ends, and the account changes before its row is marked finished.
+    state.clearTranscriptionState(finalizationReason: .sessionEnded, runFinalizer: false, finishSession: false)
+    state.isTranscribing = false
+    let tenMinutesLater = Date().addingTimeInterval(11 * 60)
+
+    try await changeOwner(to: ownerB)
+    try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(now: tenMinutesLater)
+    try await TranscriptionRetryService.shared.recoverOpenAccount()
+    XCTAssertEqual(UploadStub.uploadCount, 0)
+
+    try await changeOwner(to: ownerA)
+    let left = try await TranscriptionStorage.shared.getSession(id: row)
+    XCTAssertEqual(left?.status, .recording)
+    try await TranscriptionRetryService.shared.recoverAbandonedRecordingSessions(now: tenMinutesLater)
+    try await TranscriptionRetryService.shared.recoverOpenAccount()
+
+    let stored = try await TranscriptionStorage.shared.getSession(id: row)
+    XCTAssertEqual(stored?.status, .completed)
+    XCTAssertEqual(stored?.backendId, "backend-row")
+    XCTAssertEqual(UploadStub.uploadedBodies.count, 1)
+    let uploaded = try XCTUnwrap(UploadStub.uploadedBodies.first)
+    XCTAssertTrue(uploaded.contains("first words"))
+    XCTAssertTrue(uploaded.contains("last words"))
   }
 
   func testAccountChangeEndsAFourHourSplit() async throws {
@@ -666,6 +736,17 @@ final class RecordingOwnerBoundaryTests: XCTestCase {
       try database.execute(
         sql: "UPDATE transcription_sessions SET startedAt = ?, createdAt = ? WHERE id = ?",
         arguments: [earlier, earlier, row])
+    }
+  }
+
+  /// Recovery accepts only words that ended before it runs.
+  private func startAMinuteAgo(row: Int64) async throws {
+    let pool = await RewindDatabase.shared.getDatabaseQueue()
+    let database = try XCTUnwrap(pool)
+    try await database.write { database in
+      try database.execute(
+        sql: "UPDATE transcription_sessions SET startedAt = ? WHERE id = ?",
+        arguments: [Date().addingTimeInterval(-60), row])
     }
   }
 

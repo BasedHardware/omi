@@ -33,9 +33,20 @@ extension AuthService {
     let userId = storedTokenUserId ?? configuredFirebaseAuth()?.currentUser?.uid
     guard await commitRestoredSession(userId: userId, email: AuthState.shared.userEmail, attempt: attempt)
     else { return false }
-    // A Mac that lost its session before this check existed still sends under the previous account.
+    // Analytics follows the validated account.
     if let userId, AnalyticsManager.shared.forgetPerson(unless: userId) { AnalyticsManager.shared.identify() }
     return true
+  }
+
+  /// End the session whose refresh token was rejected, and report it as lost. One
+  /// that is already ending was not cleared by the rejection.
+  func endRejectedSession(httpStatusCode: Int) async {
+    let isEnding = endingSessionAttempt != nil
+    await invalidateSession(reason: .definitiveRefreshFailure)
+    guard !isEnding else { return }
+    // The account may be deleted, so its id is dropped before this is sent.
+    DesktopDiagnosticsManager.shared.recordAuthSessionCleared(
+      reason: "refresh_token_rejected", httpStatusCode: httpStatusCode)
   }
 
   /// Owner uid preserved after light invalidation: signed-out boolean cleared but

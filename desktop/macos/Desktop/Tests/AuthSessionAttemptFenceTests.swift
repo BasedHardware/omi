@@ -34,16 +34,16 @@ private actor AuthCommitLeaseGate {
 private actor AuthRefreshResponseGate {
   private var reached = false
   private var reachedWaiters: [CheckedContinuation<Void, Never>] = []
-  private var responseContinuation: CheckedContinuation<(Data, URLResponse), Never>?
+  private var response: (Data, URLResponse)?
+  private var responseWaiters: [CheckedContinuation<(Data, URLResponse), Never>] = []
 
   func waitForResponse() async -> (Data, URLResponse) {
     reached = true
     let waiters = reachedWaiters
     reachedWaiters.removeAll()
     waiters.forEach { $0.resume() }
-    return await withCheckedContinuation { continuation in
-      responseContinuation = continuation
-    }
+    if let response { return response }
+    return await withCheckedContinuation { responseWaiters.append($0) }
   }
 
   func waitUntilReached() async {
@@ -62,8 +62,9 @@ private actor AuthRefreshResponseGate {
       statusCode: 200,
       httpVersion: nil,
       headerFields: nil)!
-    responseContinuation?.resume(returning: (data, response))
-    responseContinuation = nil
+    self.response = (data, response)
+    for waiter in responseWaiters { waiter.resume(returning: (data, response)) }
+    responseWaiters = []
   }
 }
 
@@ -394,10 +395,10 @@ final class AuthSessionAttemptFenceTests: XCTestCase {
     XCTAssertEqual(AuthState.shared.sessionPhase, .authenticated)
     await ending.release()
     await lateRejection.value
-    await retry.value
     let signedOut = try await signOut.value
     XCTAssertTrue(signedOut)
     await response.release(ownerID: ownerA)
+    await retry.value
     let token = try? await refresh.value
 
     XCTAssertNil(token)

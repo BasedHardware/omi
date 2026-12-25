@@ -116,6 +116,30 @@ final class FileIndexerServiceTests: XCTestCase {
     XCTAssertTrue(try fetchIndexedRecords().isEmpty)
   }
 
+  @MainActor
+  func testAScanEndsWithItsSession() async throws {
+    let owner = RuntimeOwnerAuthorityTestFixture()
+    await owner.establish(authOwnerID: "file-scan-owner")
+    let root = temporaryRoot.appendingPathComponent("Documents", isDirectory: true)
+    for name in ["one.md", "two.md", "three.md"] {
+      _ = try writeFile("text", at: root.appendingPathComponent(name))
+    }
+    let service = FileIndexerService(databasePool: databasePool, batchSize: 1)
+    let gate = ScanContinuationGate(allowedChecks: 5)
+
+    let count = await service.scanFolders(
+      [root],
+      shouldContinue: {
+        // The session ends once the scan is under way; this caller would go on.
+        if !gate.shouldContinue() { RuntimeOwnerAuthorizationAuthority.shared.beginTransition() }
+        return true
+      })
+    await owner.restore()
+
+    XCTAssertEqual(count, 0)
+    XCTAssertLessThan(try fetchIndexedRecords().count, 3)
+  }
+
   func testPartialIncrementalScanPreservesRowsUnderAnIntentionallyOmittedRoot() async throws {
     let documents = temporaryRoot.appendingPathComponent("Documents", isDirectory: true)
     let projects = temporaryRoot.appendingPathComponent("Projects", isDirectory: true)

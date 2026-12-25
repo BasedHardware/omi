@@ -1167,22 +1167,7 @@ extension AppState {
     }
   }
 
-  /// Finish the current conversation and keep recording for a new one.
-  /// Disconnects the WebSocket (triggers backend conversation processing) then reconnects.
-  func finishConversation(
-    finalizationReason: TranscriptionFinalizationReason = .finishAndContinue,
-    allowEmptyRotation: Bool = false,
-    nextConversationRole: MeetingConversationBoundaryPolicy.Role? = nil,
-    finishedAt: Date? = nil
-  ) async -> FinishConversationResult {
-    await RecordingOwnerScope.$ownerID.withValue(RecordingOwnerScope.binding) {
-      await rotateConversation(
-        finalizationReason: finalizationReason, allowEmptyRotation: allowEmptyRotation,
-        nextConversationRole: nextConversationRole, finishedAt: finishedAt)
-    }
-  }
-
-  private func rotateConversation(
+  func rotateConversation(
     finalizationReason: TranscriptionFinalizationReason, allowEmptyRotation: Bool,
     nextConversationRole: MeetingConversationBoundaryPolicy.Role?, finishedAt: Date?
   ) async -> FinishConversationResult {
@@ -1630,6 +1615,9 @@ extension AppState {
         ]
       }
       return ["error": "real capture session already active"]
+    }
+    guard RuntimeOwnerIdentity.currentOwnerId() == RecordingOwnerScope.binding, RecordingOwnerScope.isCurrent else {
+      return ["error": "no current account for this recording"]
     }
     do {
       let sessionId = try await TranscriptionStorage.shared.startSession(
