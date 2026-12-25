@@ -10,6 +10,11 @@ import { anonymousSpeakerName } from '@/lib/speakerLabel';
 import type { Person } from '@/types/user';
 import { PostHogManager } from '@/lib/analytics/posthog';
 import { selectConversationSummary } from '@/lib/conversationSummarySelection';
+import {
+  isNotTranscribed,
+  NOT_TRANSCRIBED_BODY,
+  NOT_TRANSCRIBED_TITLE,
+} from '@/lib/conversationHome';
 
 interface ConversationActionsMenuProps {
   conversation: Conversation;
@@ -205,7 +210,13 @@ export function ConversationActionsMenu({
             )}
 
             {/* Reprocess */}
-            {!conversation.discarded && (
+            {!conversation.discarded && isNotTranscribed(conversation) && (
+              <div className="max-w-[240px] px-4 py-2.5">
+                <p className="text-sm text-text-secondary">{NOT_TRANSCRIBED_TITLE}</p>
+                <p className="mt-1 text-xs text-text-tertiary">{NOT_TRANSCRIBED_BODY}</p>
+              </div>
+            )}
+            {!conversation.discarded && !isNotTranscribed(conversation) && (
               <button
                 onClick={handleReprocess}
                 disabled={isReprocessing}

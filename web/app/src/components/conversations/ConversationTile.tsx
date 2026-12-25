@@ -9,7 +9,13 @@ import { reprocessConversation } from '@/lib/api';
 import { formatTime, formatDuration } from '@/lib/utils';
 import { conversationSignals } from '@/lib/conversationTimeline';
 import { conversationDisplayTitle } from '@/lib/conversationTitle';
-import { isConversationProcessing, isFailedConversation } from '@/lib/conversationHome';
+import {
+  isConversationProcessing,
+  isFailedConversation,
+  isNotTranscribed,
+  NOT_TRANSCRIBED_BODY,
+  NOT_TRANSCRIBED_TITLE,
+} from '@/lib/conversationHome';
 import type { Conversation } from '@/types/conversation';
 import { PostHogManager } from '@/lib/analytics/posthog';
 
@@ -213,12 +219,18 @@ export const ConversationTile = memo(function ConversationTile({
 
         <h3 className="line-clamp-2 min-w-0 flex-1 text-sm font-medium leading-snug text-text-primary">
           {isFailed
-            ? "Omi couldn't finish"
+            ? isNotTranscribed(conversation)
+              ? NOT_TRANSCRIBED_TITLE
+              : "Omi couldn't finish"
             : conversationDisplayTitle(conversation) || 'Untitled conversation'}
         </h3>
       </div>
 
-      {isFailed && (
+      {isFailed && isNotTranscribed(conversation) && (
+        <p className="mt-3 text-xs text-text-secondary">{NOT_TRANSCRIBED_BODY}</p>
+      )}
+
+      {isFailed && !isNotTranscribed(conversation) && (
         <div
           className="mt-3 flex flex-wrap items-center gap-2"
           onClick={(event) => event.stopPropagation()}
