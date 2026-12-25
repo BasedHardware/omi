@@ -13,6 +13,7 @@ from services.frame_request_retention import run_frame_request_retention_mainten
 from utils.env_loader import firebase_admin_options
 
 logging.basicConfig(level=logging.INFO)
+logging.getLogger('httpx').setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 
