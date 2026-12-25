@@ -73,6 +73,7 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
           _showPressAgain = false;
         }
 
+        if (OmiFreshScope.of(context)) return _freshPage(provider);
         final listening = provider.voiceSessionActive;
         final waiting = !listening && !provider.questionSent && provider.aiResponse == null;
         final String title;
@@ -107,6 +108,137 @@ class _SinglePressStepState extends State<SinglePressStep> with TickerProviderSt
                   : null,
         );
       },
+    );
+  }
+
+  /// Press, ask, press again, answer: one page whose picture and card follow the Omi.
+  Widget _freshPage(DeviceOnboardingProvider provider) {
+    final l10n = context.l10n;
+    final answer = provider.aiResponse;
+    final question = provider.userQuestion;
+    final listening = provider.voiceSessionActive;
+    final Widget card;
+    if (answer != null) {
+      card = OmiFreshCard(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (question != null && question.isNotEmpty) ...[
+              Text(question, style: OmiFresh.rowDetail, maxLines: 3, overflow: TextOverflow.ellipsis),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 13),
+                child: Divider(height: 1, thickness: 1, color: OmiFresh.hairline),
+              ),
+            ],
+            Text(
+              _stripMarkdown(answer),
+              style: OmiFresh.speech,
+              maxLines: 10,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      );
+    } else if (provider.questionSent) {
+      card = OmiFreshCard(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+        child: Row(
+          children: [
+            const OmiSpinner(size: OmiSpinnerSize.small),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(l10n.deviceOnboardingProcessingQuestion, style: OmiFresh.rowTitle),
+                  if (question != null && question.isNotEmpty)
+                    Text(question, style: OmiFresh.rowDetail, maxLines: 2, overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    } else if (listening) {
+      card = OmiFreshCard(
+        selected: true,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text(l10n.freshAskOutLoud, style: OmiFresh.rowTitle)),
+                const SizedBox(width: OmiSpacing.sm),
+                Text(l10n.deviceOnboardingListening, style: OmiFresh.label.copyWith(color: OmiFresh.blue)),
+              ],
+            ),
+            const SizedBox(height: OmiSpacing.sm),
+            AnimatedBuilder(
+              animation: _animController,
+              builder: (context, _) => OmiFreshWave(color: OmiFresh.blue, phase: _animController.value * 3, height: 36),
+            ),
+            const SizedBox(height: 10),
+            // Bold once they had time to speak: the second press is what readers miss.
+            Text(
+              l10n.freshPressAgain,
+              style: _showPressAgain
+                  ? OmiFresh.rowDetail.copyWith(color: OmiFresh.ink, fontWeight: FontWeight.w600)
+                  : OmiFresh.rowDetail,
+            ),
+          ],
+        ),
+      );
+    } else {
+      card = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OmiFreshAction(press: '1×', title: l10n.deviceOnboardingPressButtonTitle, detail: l10n.freshOneShortPress),
+          if (provider.questionFailed) ...[
+            const SizedBox(height: OmiSpacing.md),
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                switch (provider.questionFailure) {
+                  VoiceQuestionFailure.noSpeech => l10n.voiceQuestionNoSpeech,
+                  VoiceQuestionFailure.quota => l10n.chatLimitReachedUpgrade,
+                  _ => l10n.chatReplyFailed,
+                },
+                style: OmiFresh.rowDetail,
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
+        ],
+      );
+    }
+    return OmiFreshPage(
+      aura: answer != null ? OmiAura.bottom : OmiAura.none,
+      hero: OmiFreshPendant(
+        light: OmiLight.blue,
+        size: answer != null ? 218 : (listening ? 196 : 268),
+        pressing: answer == null && !listening && !provider.questionSent,
+        listening: listening,
+      ),
+      content: [
+        OmiFreshHead(kicker: l10n.freshKickerAsk, title: l10n.freshAskTitle),
+        const SizedBox(height: OmiSpacing.xl),
+        card,
+        const SizedBox(height: 26),
+      ],
+      footer: [
+        if (answer != null)
+          OnboardingContinueButton(onPressed: widget.onComplete)
+        else if (provider.questionFailed)
+          OmiButton.tertiary(
+            key: const Key('device_onboarding_skip_step'),
+            label: l10n.deviceOnboardingSkipStep,
+            expand: true,
+            maxLines: null,
+            onPressed: widget.onComplete,
+          ),
+      ],
     );
   }
 

@@ -3240,6 +3240,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get public => 'Publiska';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Šī transkripcija ir sasniegusi labojumu limitu. Jūsu izmaiņas netika saglabātas.';
+
+  @override
   String get failedToSaveCheckConnection => 'Neizdevās saglabāt. Lūdzu, pārbaudiet savienojumu.';
 
   @override
@@ -13146,7 +13150,7 @@ class AppLocalizationsLv extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Man ir Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13303,10 +13307,13 @@ class AppLocalizationsLv extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Ierakstiet savus tālruņa zvanus ar Omi';
+
+  @override
   String get paywallTrialHeadline => 'Lūk, kā darbojas jūsu bezmaksas izmēģinājums.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited kopsavilkumi, saglabāti uz visiem laikiem';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited kopsavilkumi, vienmēr atvērti ar Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -13580,13 +13587,38 @@ class AppLocalizationsLv extends AppLocalizations {
   String get onboardingConnectTapToConnect => 'Pieskarieties savam Omi, lai savienotu.';
 
   @override
+  String get waitingRoomTitle => 'Lai sāktu, jums vajag Omi';
+
+  @override
+  String get waitingRoomBody => 'Tas ir mazs kulons, ko nēsājat. Tas pārvērš jūsu sarunas kopsavilkumos un uzdevumos.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Jūsu Omi ir ceļā';
+
+  @override
+  String get waitingRoomOrderedBody =>
+      'Kad tas pienāk, atgriezieties šeit un savienojiet to. Tas aizņem apmēram minūti.';
+
+  @override
+  String get waitingRoomArrived => 'Mans Omi ir klāt';
+
+  @override
+  String get waitingRoomStepOrdered => 'Pasūtīts';
+
+  @override
+  String get waitingRoomTrackOrder => 'Izsekot pasūtījumu';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Pierakstieties ar e-pastu, ar kuru pasūtījāt';
+
+  @override
   String get onboardingNoOmiYet => 'Vēl nav Omi?';
 
   @override
-  String get onboardingOmiNotOrdered => 'Vēl neesmu pasūtījis';
+  String get onboardingOmiNotOrdered => 'Vēl nav pasūtīts';
 
   @override
-  String get onboardingOmiOrdered => 'Esmu to pasūtījis';
+  String get onboardingOmiOrdered => 'Jau pasūtīts';
 
   @override
   String get onboardingPermissionTapToFix => 'Pieskarieties, lai labotu';
@@ -16110,6 +16142,39 @@ class AppLocalizationsLv extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'Droši saglabāts · apstrāde apturēta';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Vecākas piezīmes: $count',
+      one: '1 vecāka piezīme',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Vecāka par 30 dienām · nav dzēsta';
+
+  @override
+  String get olderNotesTitle => 'Vecākas par 30 dienām';
+
+  @override
+  String get olderNotesPlan => 'Bezmaksas plāns rāda pēdējo 30 dienu piezīmes. Pro atkal parāda vecākās.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Vecākām piezīmēm būs vajadzīgs Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Sākuma datums: $date. No šīs dienas bezmaksas plāns rāda pēdējo $days dienu piezīmes. Vecākās piezīmes tiek paslēptas, nevis dzēstas. Pro atkal parāda tās visas. Visu jebkurā laikā varat eksportēt iestatījumos, sadaļā “$page”.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Nekas nav dzēsts. Visu varat eksportēt iestatījumos, sadaļā “$page”.';
+  }
+
+  @override
   String get homeTakingLonger => 'Aizņem vairāk laika nekā parasti';
 
   @override
@@ -18000,4 +18065,210 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Nav Omi? Iegādājieties';
+
+  @override
+  String get freshKickerPrivacy => 'Privātums';
+
+  @override
+  String get freshDataEncrypted => 'Šifrēts';
+
+  @override
+  String get freshDataEncryptedDetail => 'Pārsūtot un glabājot';
+
+  @override
+  String get freshDataOpenSource => 'Atvērtais kods';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Ikviens var pārbaudīt, ko tas dara';
+
+  @override
+  String get freshDataDelete => 'Dzēsiet jebkurā laikā';
+
+  @override
+  String get freshDataDeleteDetail => 'Jebkuru sarunu vai visus savus datus';
+
+  @override
+  String get freshKickerImportant => 'Svarīgi';
+
+  @override
+  String get freshPermissionsTitle => 'Ieslēdziet paziņojumus un atrašanās vietu';
+
+  @override
+  String get freshPermissionsNoteIphone => 'Jūsu iPhone jautās par katru atsevišķi.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Tālrunis jautās par katru atsevišķi.';
+
+  @override
+  String get freshSampleNotification => 'Saruna ar Sam: 3 turpmākie darbi';
+
+  @override
+  String get freshSamplePlace => 'Kafija ar Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Pilsētas centrs · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Paziņojumi ir izslēgti';
+
+  @override
+  String get freshNotificationsOffBody => 'Jūs neuzzināsiet, kad kopsavilkums vai uzdevums ir gatavs.';
+
+  @override
+  String get freshLocationOffTitle => 'Atrašanās vieta ir izslēgta';
+
+  @override
+  String get freshLocationOffBody => 'Pie sarunām nebūs redzams, kur tās notika.';
+
+  @override
+  String get freshTurnOnInSettings => 'Ieslēgt iestatījumos';
+
+  @override
+  String get freshContinueWithout => 'Turpināt bez atļaujas';
+
+  @override
+  String get freshMoreLanguages => 'Citas valodas';
+
+  @override
+  String get freshRedLightReady => 'Sarkana gaisma nozīmē, ka var savienot.';
+
+  @override
+  String get freshKickerTour => 'Ievads';
+
+  @override
+  String get freshTourBody => 'Īsa praktiska pamācība. Apmēram 2 minūtes.';
+
+  @override
+  String get freshKickerAsk => 'Jautājumi';
+
+  @override
+  String get freshAskTitle => 'Omi var atbildēt uz jūsu jautājumiem';
+
+  @override
+  String get freshOneShortPress => 'Viens īss spiediens';
+
+  @override
+  String get freshAskOutLoud => 'Skaļi jautājiet jebko';
+
+  @override
+  String get freshPressAgain => 'Beigās nospiediet pogu vēlreiz';
+
+  @override
+  String get freshVoiceOffDetail => 'Atbildes paliek ekrānā';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Privāti, tikai jūsu ausīs';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Tālruņa skaļrunis, ja nav austiņu';
+
+  @override
+  String get freshKickerPower => 'Barošana';
+
+  @override
+  String get freshTurnOffTitle => 'Iemācīsimies izslēgt Omi';
+
+  @override
+  String get freshTurnOffDetail => 'Gaisma nodziest, un Omi izslēdzas';
+
+  @override
+  String get freshTurnOnTitle => 'Iemācīsimies ieslēgt Omi';
+
+  @override
+  String get freshTurnOnPress => 'Nospiediet pogu vienu reizi';
+
+  @override
+  String get freshTurnOnDetail => 'Omi novibrē un atkal sāk ierakstīt';
+
+  @override
+  String get freshLightBlue => 'Zila';
+
+  @override
+  String get freshLightRed => 'Sarkana';
+
+  @override
+  String get freshLightNone => 'Nedeg';
+
+  @override
+  String get freshLightReady => 'Gatavs savienošanai';
+
+  @override
+  String get freshDoubleTapTitle => 'Izvēlieties, ko dara dubultpieskāriens';
+
+  @override
+  String get freshMuteDetail => 'Apturiet ierakstīšanu, kad vēlaties privātumu';
+
+  @override
+  String get freshEndDetail => 'Saglabāt un sākt jaunu';
+
+  @override
+  String get freshStarDetail => 'Atzīmēt kā svarīgu';
+
+  @override
+  String get freshAskSummary => 'Nospiediet, runājiet, nospiediet vēlreiz';
+
+  @override
+  String get freshVoiceAnswers => 'Balss atbildes';
+
+  @override
+  String get freshHoldButton => 'Turiet pogu nospiestu';
+
+  @override
+  String get freshReplay => 'Šo pamācību jebkurā laikā var atkārtot iestatījumos.';
+
+  @override
+  String get freshKickerFirstRecording => 'Pirmais ieraksts';
+
+  @override
+  String get freshWorkTitle => 'Ar ko jūs nodarbojaties?';
+
+  @override
+  String get freshWorkFounder => 'Dibinātājs';
+
+  @override
+  String get freshWorkManager => 'Vadītājs';
+
+  @override
+  String get freshWorkEngineer => 'Inženieris';
+
+  @override
+  String get freshWhyTitle => 'Kāpēc Omi?';
+
+  @override
+  String get freshChooseAny => 'Var izvēlēties vairākus';
+
+  @override
+  String get freshWhyMeetings => 'Sapulces';
+
+  @override
+  String get freshWhyStudying => 'Mācības';
+
+  @override
+  String get freshKickerOneQuestion => 'Viens jautājums';
+
+  @override
+  String get freshKickerAiTools => 'AI rīki';
+
+  @override
+  String get freshAiToolsTitle => 'Dodiet savam AI dzirdi';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Savienot $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Gandrīz gatavs';
+
+  @override
+  String get freshUseOnMac => 'Lietojiet Omi savā Mac';
+
+  @override
+  String get freshWhileYouWait => 'Kamēr gaidāt';
+
+  @override
+  String get freshTrialReminder => 'Mēs atgādināsim, pirms beigsies izmēģinājuma periods.';
 }
