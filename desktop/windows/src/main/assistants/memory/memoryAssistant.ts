@@ -26,6 +26,10 @@ import type { MemoryExtractionResult } from './models'
 
 const IDENTIFIER = 'memory'
 
+/** Minimum confidence an extracted memory must clear to be kept (Mac
+ *  `memoryMinConfidence`). */
+const MIN_CONFIDENCE = 0.7
+
 export class MemoryAssistant implements ProactiveAssistant {
   readonly identifier = IDENTIFIER
   readonly displayName = 'Memory'
@@ -143,12 +147,11 @@ export class MemoryAssistant implements ProactiveAssistant {
       return
     }
 
-    // Confidence gate (Mac's 0.7 default), applied before any write.
-    const minConfidence = getAppSettings().memoryMinConfidence
-    if (mem.confidence < minConfidence) {
+    // Confidence gate, applied before any write.
+    if (mem.confidence < MIN_CONFIDENCE) {
       console.log(
         `[memory] filtered: ${Math.round(mem.confidence * 100)}% < ${Math.round(
-          minConfidence * 100
+          MIN_CONFIDENCE * 100
         )}%`
       )
       return

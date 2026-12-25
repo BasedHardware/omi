@@ -32,6 +32,10 @@ import type { ScreenAnalysis } from './models'
 
 const IDENTIFIER = 'focus'
 
+/** Analysis cooldown after a distraction verdict (Mac `focusCooldownInterval`,
+ *  10 min). A context switch bypasses it. */
+const COOLDOWN_MS = 10 * 60_000
+
 // Windows lock screen / secure desktop / screensaver hosts. Capture already
 // drops lock-screen frames (rewind/captureDecision), so this is defence in
 // depth — never judge (or bill for) the sign-in screen.
@@ -240,10 +244,7 @@ export class FocusAssistant implements ProactiveAssistant {
       )
     }
 
-    if (action.startCooldown) {
-      const minutes = getAppSettings().focusCooldownMinutes
-      this.cooldownEndsAt = Date.now() + minutes * 60_000
-    }
+    if (action.startCooldown) this.cooldownEndsAt = Date.now() + COOLDOWN_MS
 
     if (action.glow) showGlow(action.glow)
 

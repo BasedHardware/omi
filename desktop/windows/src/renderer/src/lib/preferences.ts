@@ -125,7 +125,7 @@ const defaults: Preferences = {
   chatHistoryMode: 'infinite',
   // Warm realtime hub is ON by default (flipped after live end-to-end verification):
   // a PTT press routes to the hub when available, with cascade fallback and its text
-  // recorded to the one chat timeline. Users can opt out in Settings (sets false).
+  // recorded to the one chat timeline. Set false to turn it off.
   pttHubEnabled: true
 }
 

@@ -8,7 +8,6 @@ const h = vi.hoisted(() => ({
   settings: {
     focusEnabled: true,
     focusNotificationsEnabled: true,
-    focusCooldownMinutes: 10,
     focusExcludedApps: [] as string[]
   },
   showGlow: vi.fn(),

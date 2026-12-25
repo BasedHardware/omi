@@ -12,8 +12,6 @@ const h = vi.hoisted(() => ({
   settings: {
     taskEnabled: true,
     taskExcludedApps: [] as string[],
-    taskFallbackIntervalMin: 10,
-    taskMinConfidence: 0.75,
     screenAnalysisEnabled: true
   } as Record<string, unknown>,
   getSessionEpoch: vi.fn(() => h.epoch),
@@ -90,8 +88,6 @@ beforeEach(() => {
   h.settings = {
     taskEnabled: true,
     taskExcludedApps: [],
-    taskFallbackIntervalMin: 10,
-    taskMinConfidence: 0.75,
     screenAnalysisEnabled: true
   }
   h.getSessionEpoch.mockImplementation(() => h.epoch)
@@ -185,7 +181,7 @@ describe('analyze — confidence gate', () => {
     expect((t as ExtractedTask).confidence).toBe(0.9)
     expect((frame as RewindFrame).app).toBe('Slack')
     expect(epoch).toBe(5)
-    expect(minConf).toBe(0.75) // the user threshold is threaded to create too
+    expect(minConf).toBe(0.75) // the threshold is threaded to create too
   })
 
   it('drops a sub-threshold task with no save', async () => {

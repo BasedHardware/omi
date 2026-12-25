@@ -11,7 +11,7 @@
 // coordinator's two seams):
 //   * analyze()        — the coordinator's cadence path. shouldAnalyze gates it
 //                        with the effective interval (15s for a messaging app,
-//                        else taskFallbackIntervalMin·60s), realizing both the
+//                        else FALLBACK_INTERVAL_MS), realizing both the
 //                        messaging fast-path and the 600s fallback tick.
 //   * onContextSwitch()— the PRIMARY trigger. Extracts from the DEPARTING frame
 //                        the moment the user leaves a context. Fires fire-and-
@@ -40,6 +40,13 @@ const IDENTIFIER = 'tasks'
 /** The messaging fast-path effective interval (Mac `messagingFastPathDelay`, 15s):
  *  a hot chat window re-analyzes ~every 15s instead of the 600s fallback. */
 const MESSAGING_INTERVAL_MS = 15_000
+
+/** Time between fallback extraction attempts (Mac `extractionInterval`, 600s). */
+const FALLBACK_INTERVAL_MS = 600_000
+
+/** Minimum confidence an extracted task must clear to be staged (Mac
+ *  `minConfidence`). */
+const MIN_CONFIDENCE = 0.75
 
 /** Per-window dedupe TTL (Mac `analysisDelay`, 60s) for non-messaging apps; the
  *  same window analyzed within this window is skipped. Distinct from the fallback
@@ -116,12 +123,9 @@ export class TaskAssistant implements ProactiveAssistant {
   }
 
   /** Fallback cadence (spec §3c) with the messaging fast-path folded in: the
-   *  effective interval is 15s for a messaging app, else `taskFallbackIntervalMin`
-   *  minutes (Mac's 600s default). */
+   *  effective interval is 15s for a messaging app, else 600s. */
   private effectiveIntervalMs(app: string): number {
-    if (isMessagingApp(app)) return MESSAGING_INTERVAL_MS
-    const min = getAppSettings().taskFallbackIntervalMin
-    return Math.max(1, Number.isFinite(min) ? min : 10) * 60_000
+    return isMessagingApp(app) ? MESSAGING_INTERVAL_MS : FALLBACK_INTERVAL_MS
   }
 
   shouldAnalyze(_frameNumber: number, timeSinceLastAnalysisMs: number): boolean {
@@ -263,13 +267,11 @@ export class TaskAssistant implements ProactiveAssistant {
       }
       this.lastCommittedSeq = mySeq
 
-      // Confidence gate (spec §5 step 1) + stage each task. The user's threshold is
-      // applied here AND passed to create.ts so the two gates agree (create's own
-      // default is 0.75; a user who lowered the bar must not be double-filtered).
-      const minConfidence = getAppSettings().taskMinConfidence
+      // Confidence gate (spec §5 step 1) + stage each task. The threshold is
+      // applied here AND passed to create.ts so the two gates agree.
       let staged = 0
       for (const task of results) {
-        if (task.confidence < minConfidence) continue
+        if (task.confidence < MIN_CONFIDENCE) continue
         try {
           validateWork()
         } catch {
@@ -278,7 +280,7 @@ export class TaskAssistant implements ProactiveAssistant {
         // Bail the whole batch if the session departed mid-loop — don't write a
         // departed user's tasks (create.ts also re-checks, belt-and-suspenders).
         if (getSessionEpoch() !== sessionEpoch) return
-        await createStagedTaskFromExtraction(task, frame, sessionEpoch, undefined, minConfidence)
+        await createStagedTaskFromExtraction(task, frame, sessionEpoch, undefined, MIN_CONFIDENCE)
         staged++
       }
       console.log(`[tasks] staged ${staged}/${results.length} extracted task(s)`)
