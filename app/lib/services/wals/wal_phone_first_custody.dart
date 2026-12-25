@@ -85,7 +85,7 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
     return true;
   }
 
-  /// Reclaims uploaded WALs parked behind the monthly allowance (`allowanceHeldUntil > 0`) for
+  /// Reclaims uploaded WALs parked behind the monthly allowance ([Wal.allowanceHeldByServer]) for
   /// local on-device transcription when the owner chooses local processing.
   ///
   /// Preserves local bytes on disk and saves each WAL's server `jobId` in
@@ -101,7 +101,7 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
     for (final wal in _wals) {
       if (wal.storage != WalStorage.disk) continue;
       if (wal.status != WalStatus.uploaded) continue;
-      if (wal.allowanceHeldUntil <= 0 || wal.serverHeld || wal.isSyncing) continue;
+      if (!wal.allowanceHeldByServer || wal.serverHeld || wal.isSyncing) continue;
       if (wal.onDeviceConversation != null) continue;
       if (wal.conversationId != null || wal.keptForTranscriptRecovery || wal.recordWaitCopy) continue;
       if (owner.isNotEmpty && wal.ownerUid != null && wal.ownerUid != 'legacy' && wal.ownerUid != owner) {

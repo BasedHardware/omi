@@ -204,6 +204,23 @@ void main() {
     await sync.stop();
   });
 
+  test('reclaims a hold the server reports by its reason alone, with no retry time', () async {
+    final bytes = writePcmWal('held.bin').readAsBytesSync();
+    writePcmWal('transcribing.bin');
+    final held = heldUploadedWal('held.bin', jobId: 'bp_held')
+      ..allowanceHeldUntil = 0
+      ..allowanceHeld = true;
+    final transcribing = heldUploadedWal('transcribing.bin', jobId: 'bp_busy', start: nowSeconds - 1800)
+      ..allowanceHeldUntil = 0;
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [held, transcribing];
+
+    expect(await sync.reclaimAllowanceHeldForOnDevice(), 1);
+    expect((held.status, held.onDeviceOnly, held.keptForAllowance), (WalStatus.miss, true, true));
+    expect((held.allowanceHeldByServer, held.reclaimedServerJobId), (false, 'bp_held'));
+    expect(File('${dir.path}/held.bin').readAsBytesSync(), bytes);
+    expect((transcribing.status, transcribing.jobId), (WalStatus.uploaded, 'bp_busy'));
+  });
+
   test('server job is cancelled ONLY after ALL sibling WALs sharing that bp job commit confirmed transcripts',
       () async {
     writePcmWal('s1.bin');
