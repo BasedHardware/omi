@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 
 from fastapi import BackgroundTasks, Request, Response, Header, HTTPException, APIRouter, Depends, Query
 from google.api_core.exceptions import NotFound as FirestoreNotFound
+import redis
 import stripe
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing import Callable, List, Mapping, Optional
@@ -3035,7 +3036,11 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                 if app_id and uid:
                     if await _deletion_webhook_blocks_entitlement(uid, subscription_id):
                         return {"status": "success", "message": "Account deletion is in progress."}
-                    await run_blocking(db_executor, paid_app, app_id, uid, subscription.get('current_period_end'))
+                    try:
+                        await run_blocking(db_executor, paid_app, app_id, uid, subscription.get('current_period_end'))
+                    except redis.exceptions.RedisError as error:
+                        # Redis is the only record of this right, so Stripe must send the event again.
+                        raise HTTPException(503, f"Paid app renewal: {type(error).__name__}") from None
                     logger.info(f"Paid app entitlement renewed for user {uid}. App: {app_id}")
                 if not app_id:
                     try:
