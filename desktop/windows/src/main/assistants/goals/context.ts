@@ -20,6 +20,7 @@
 //  2. Task linking is NOT persisted (no backend goal_id field) — see generate.ts.
 import { net } from 'electron'
 import { noteBackendStatus } from '../../observability/backendDegraded'
+import { withTimeout } from '../core/request'
 import { getAbortSignal, getBackendSession, type BackendSession } from '../core/session'
 
 /** Mac's per-source caps (GoalsAIService.swift:150-247). No truncation beyond these. */
@@ -63,24 +64,6 @@ export type GoalContextFetchers = {
 }
 
 // --- HTTP transport (net.fetch + relayed session + timeout/abort) ------------
-
-async function withTimeout<T>(
-  ms: number,
-  fn: (signal: AbortSignal) => Promise<T>,
-  external?: AbortSignal
-): Promise<T> {
-  const ctrl = new AbortController()
-  const onExternalAbort = (): void => ctrl.abort()
-  const timer = setTimeout(() => ctrl.abort(), ms)
-  if (external?.aborted) ctrl.abort()
-  else external?.addEventListener('abort', onExternalAbort, { once: true })
-  try {
-    return await fn(ctrl.signal)
-  } finally {
-    clearTimeout(timer)
-    external?.removeEventListener('abort', onExternalAbort)
-  }
-}
 
 /** GET `path` (relative to the Python backend base) with the relayed bearer.
  *  Returns the parsed JSON, or null on non-OK / any error — the caller's fail-open
