@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "With multiple chats on, a message with a file is now saved in the chat you sent it from."
+  ]
+}
