@@ -17993,4 +17993,146 @@ class AppLocalizationsBs extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get setupChoiceTitle => 'How will you use Omi?';
+
+  @override
+  String get setupChoicePendant => 'With My Omi Pendant';
+
+  @override
+  String get setupChoicePendantDetail => 'It remembers your conversations for you.';
+
+  @override
+  String get setupChoiceAi => 'With the AI I Already Use';
+
+  @override
+  String get setupChoiceAiDetail => 'ChatGPT, Claude and others get a memory you control. No pendant needed.';
+
+  @override
+  String get aiProofTitle => 'See It Work';
+
+  @override
+  String aiProofBody(String agent) {
+    return 'Tell Omi one thing. Then ask $agent about it.';
+  }
+
+  @override
+  String get aiProofExample => 'I am training for a 10K in May';
+
+  @override
+  String aiProofAsk(String agent) {
+    return 'Save and Ask $agent';
+  }
+
+  @override
+  String aiProofAskAgain(String agent) {
+    return 'Ask $agent Again';
+  }
+
+  @override
+  String get aiProofCopy => 'Save and Copy the Question';
+
+  @override
+  String aiProofCopied(String agent) {
+    return 'Question copied. Paste it into $agent.';
+  }
+
+  @override
+  String get aiProofQuestion => 'Look in my Omi. What is the newest thing you know about me?';
+
+  @override
+  String aiProofWaiting(String agent) {
+    return 'Waiting for $agent to read it…';
+  }
+
+  @override
+  String aiProofRead(String agent) {
+    return '$agent just read your Omi';
+  }
+
+  @override
+  String aiProofReadDetail(String agent) {
+    return 'It works. Whatever Omi knows, $agent can now use.';
+  }
+
+  @override
+  String get aiProofSaveFailed => 'Couldn\'t save that. Try again.';
+
+  @override
+  String get aiProofNotConnected => 'No AI is connected yet';
+
+  @override
+  String get aiProofPickAi => 'Pick Your AI';
+
+  @override
+  String aiSavesLetSave(String agent) {
+    return 'Let $agent Save';
+  }
+
+  @override
+  String get aiSavesLetSaveDetail => 'Decisions and facts you tell it. You can see and undo each one.';
+
+  @override
+  String get aiSavesTitle => 'What Your AI Saved';
+
+  @override
+  String get aiSavesSubtitle => 'See it, change it or undo it';
+
+  @override
+  String get aiSavesMaySave => 'Who May Save';
+
+  @override
+  String get aiSavesMaySaveFooter => 'An AI that is off can still read. What it saved stays until you undo it.';
+
+  @override
+  String get aiSavesWaiting => 'Waiting for Your OK';
+
+  @override
+  String get aiSavesWaitingFooter =>
+      'These did not come from you, or they hold a link or an instruction. No AI can read them unless you keep them.';
+
+  @override
+  String get aiSavesSaved => 'Saved';
+
+  @override
+  String get aiSavesUndone => 'Undone';
+
+  @override
+  String get aiSavesKeep => 'Keep';
+
+  @override
+  String get aiSavesDiscard => 'Discard';
+
+  @override
+  String get aiSavesRestore => 'Restore';
+
+  @override
+  String get aiSavesEdit => 'Edit What It Saved';
+
+  @override
+  String aiSavesQuote(String quote) {
+    return 'From: “$quote”';
+  }
+
+  @override
+  String get aiSavesUndoneToast => 'Undone. No AI can read it now.';
+
+  @override
+  String get aiSavesKnownBefore => 'Omi knew this already';
+
+  @override
+  String get aiSavesEmpty => 'Nothing Saved Yet';
+
+  @override
+  String get aiSavesEmptyDetail => 'Facts and decisions your AI saves show up here.';
+
+  @override
+  String get aiSavesLoadFailed => 'Couldn\'t load what your AI saved.';
+
+  @override
+  String get aiSavesYourAi => 'Your AI';
+
+  @override
+  String get aiSavesMore => 'Show More';
 }

@@ -31328,6 +31328,252 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not chosen yet. Can use recent conversations'**
   String get personaSourcesStateUnanswered;
+
+  /// Question at the start of onboarding
+  ///
+  /// In en, this message translates to:
+  /// **'How will you use Omi?'**
+  String get setupChoiceTitle;
+
+  /// Onboarding choice for people who have an Omi pendant
+  ///
+  /// In en, this message translates to:
+  /// **'With My Omi Pendant'**
+  String get setupChoicePendant;
+
+  /// Under setupChoicePendant
+  ///
+  /// In en, this message translates to:
+  /// **'It remembers your conversations for you.'**
+  String get setupChoicePendantDetail;
+
+  /// Onboarding choice for people without a pendant
+  ///
+  /// In en, this message translates to:
+  /// **'With the AI I Already Use'**
+  String get setupChoiceAi;
+
+  /// Under setupChoiceAi
+  ///
+  /// In en, this message translates to:
+  /// **'ChatGPT, Claude and others get a memory you control. No pendant needed.'**
+  String get setupChoiceAiDetail;
+
+  /// Title of the onboarding step that proves the AI can read Omi
+  ///
+  /// In en, this message translates to:
+  /// **'See It Work'**
+  String get aiProofTitle;
+
+  /// Instruction on the proof step
+  ///
+  /// In en, this message translates to:
+  /// **'Tell Omi one thing. Then ask {agent} about it.'**
+  String aiProofBody(String agent);
+
+  /// Example of something to remember, shown as the text field hint
+  ///
+  /// In en, this message translates to:
+  /// **'I am training for a 10K in May'**
+  String get aiProofExample;
+
+  /// Button: saves the text to Omi, then opens the AI with a question filled in
+  ///
+  /// In en, this message translates to:
+  /// **'Save and Ask {agent}'**
+  String aiProofAsk(String agent);
+
+  /// Button: opens the AI with the question again
+  ///
+  /// In en, this message translates to:
+  /// **'Ask {agent} Again'**
+  String aiProofAskAgain(String agent);
+
+  /// Button for an AI that cannot be opened with a question filled in
+  ///
+  /// In en, this message translates to:
+  /// **'Save and Copy the Question'**
+  String get aiProofCopy;
+
+  /// Confirms the question was copied
+  ///
+  /// In en, this message translates to:
+  /// **'Question copied. Paste it into {agent}.'**
+  String aiProofCopied(String agent);
+
+  /// Question sent to the AI
+  ///
+  /// In en, this message translates to:
+  /// **'Look in my Omi. What is the newest thing you know about me?'**
+  String get aiProofQuestion;
+
+  /// Shown while waiting for the AI
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for {agent} to read it…'**
+  String aiProofWaiting(String agent);
+
+  /// Shown when the AI has read Omi
+  ///
+  /// In en, this message translates to:
+  /// **'{agent} just read your Omi'**
+  String aiProofRead(String agent);
+
+  /// Under aiProofRead
+  ///
+  /// In en, this message translates to:
+  /// **'It works. Whatever Omi knows, {agent} can now use.'**
+  String aiProofReadDetail(String agent);
+
+  /// Saving the text to Omi failed
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t save that. Try again.'**
+  String get aiProofSaveFailed;
+
+  /// Proof step when the person came back without connecting
+  ///
+  /// In en, this message translates to:
+  /// **'No AI is connected yet'**
+  String get aiProofNotConnected;
+
+  /// Button back to the list of AIs
+  ///
+  /// In en, this message translates to:
+  /// **'Pick Your AI'**
+  String get aiProofPickAi;
+
+  /// Switch that lets an AI save facts and decisions to Omi
+  ///
+  /// In en, this message translates to:
+  /// **'Let {agent} Save'**
+  String aiSavesLetSave(String agent);
+
+  /// Under aiSavesLetSave
+  ///
+  /// In en, this message translates to:
+  /// **'Decisions and facts you tell it. You can see and undo each one.'**
+  String get aiSavesLetSaveDetail;
+
+  /// Title of the page listing what connected AIs saved
+  ///
+  /// In en, this message translates to:
+  /// **'What Your AI Saved'**
+  String get aiSavesTitle;
+
+  /// Under aiSavesTitle in Connect an Agent
+  ///
+  /// In en, this message translates to:
+  /// **'See it, change it or undo it'**
+  String get aiSavesSubtitle;
+
+  /// Header over one switch per connected AI
+  ///
+  /// In en, this message translates to:
+  /// **'Who May Save'**
+  String get aiSavesMaySave;
+
+  /// Footer under the switches
+  ///
+  /// In en, this message translates to:
+  /// **'An AI that is off can still read. What it saved stays until you undo it.'**
+  String get aiSavesMaySaveFooter;
+
+  /// Header over saves that need approval
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for Your OK'**
+  String get aiSavesWaiting;
+
+  /// Footer under aiSavesWaiting
+  ///
+  /// In en, this message translates to:
+  /// **'These did not come from you, or they hold a link or an instruction. No AI can read them unless you keep them.'**
+  String get aiSavesWaitingFooter;
+
+  /// Header over saved items
+  ///
+  /// In en, this message translates to:
+  /// **'Saved'**
+  String get aiSavesSaved;
+
+  /// Header over items the person undid
+  ///
+  /// In en, this message translates to:
+  /// **'Undone'**
+  String get aiSavesUndone;
+
+  /// Button: approve a waiting save
+  ///
+  /// In en, this message translates to:
+  /// **'Keep'**
+  String get aiSavesKeep;
+
+  /// Button: refuse a waiting save
+  ///
+  /// In en, this message translates to:
+  /// **'Discard'**
+  String get aiSavesDiscard;
+
+  /// Button: bring back a save the person undid
+  ///
+  /// In en, this message translates to:
+  /// **'Restore'**
+  String get aiSavesRestore;
+
+  /// Title of the edit sheet
+  ///
+  /// In en, this message translates to:
+  /// **'Edit What It Saved'**
+  String get aiSavesEdit;
+
+  /// The words a save came from
+  ///
+  /// In en, this message translates to:
+  /// **'From: “{quote}”'**
+  String aiSavesQuote(String quote);
+
+  /// Shown after undoing a save
+  ///
+  /// In en, this message translates to:
+  /// **'Undone. No AI can read it now.'**
+  String get aiSavesUndoneToast;
+
+  /// On a save that cannot be undone here
+  ///
+  /// In en, this message translates to:
+  /// **'Omi knew this already'**
+  String get aiSavesKnownBefore;
+
+  /// Empty state title
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing Saved Yet'**
+  String get aiSavesEmpty;
+
+  /// Empty state text
+  ///
+  /// In en, this message translates to:
+  /// **'Facts and decisions your AI saves show up here.'**
+  String get aiSavesEmptyDetail;
+
+  /// Load error
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t load what your AI saved.'**
+  String get aiSavesLoadFailed;
+
+  /// Name for a connected AI Omi does not recognize
+  ///
+  /// In en, this message translates to:
+  /// **'Your AI'**
+  String get aiSavesYourAi;
+
+  /// Button: load older saves
+  ///
+  /// In en, this message translates to:
+  /// **'Show More'**
+  String get aiSavesMore;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

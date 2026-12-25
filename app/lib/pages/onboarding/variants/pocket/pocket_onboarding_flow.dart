@@ -16,6 +16,8 @@ import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.da
 import 'package:omi/pages/onboarding/permissions/permission_priming_step.dart';
 import 'package:omi/pages/onboarding/primary_language/primary_language_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
+import 'package:omi/pages/onboarding/without_pendant/ai_proof_step.dart';
+import 'package:omi/pages/onboarding/without_pendant/setup_choice_step.dart';
 import 'package:omi/pages/voice_profile/activation_capture.dart';
 import 'package:omi/providers/device_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
@@ -45,6 +47,9 @@ int pocketOnboardingAfterSkips(int index, List<String> skip) {
 /// when an Omi CV1 connected, how did you find us, and which AI they use, with live examples of what a connected one can do. The name comes first, and only when sign-in
 /// did not provide one, so every later step (Omi's spoken greeting included) already uses it. The
 /// wrapper still owns completion through [onComplete].
+///
+/// The first question is whether there is a pendant at all. Without one the flow is two steps: pick
+/// the AI and connect it, then see it read Omi. None of the pendant's steps or permissions show.
 class PocketOnboardingFlow extends StatefulWidget {
   const PocketOnboardingFlow({super.key, required this.onComplete, this.afterPairing});
 
@@ -56,7 +61,10 @@ class PocketOnboardingFlow extends StatefulWidget {
   /// A relaunch that resumes at a step after pairing.
   static bool resumesPastPairing(String uid) {
     final saved = SharedPreferencesUtil().getInt(_PocketOnboardingFlowState.resumeKey(uid), defaultValue: -1);
-    return saved > _PocketOnboardingFlowState.kPairingPage && _PocketOnboardingFlowState.isResumable(saved);
+    return saved > _PocketOnboardingFlowState.kPairingPage &&
+        saved != _PocketOnboardingFlowState.kSetupChoicePage &&
+        !SharedPreferencesUtil().getBool(_PocketOnboardingFlowState.withoutPendantKey(uid)) &&
+        _PocketOnboardingFlowState.isResumable(saved);
   }
 
   @override
@@ -76,8 +84,14 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   /// After Found Omi; numbered last so a saved step from before it shipped still means the same page.
   static const int kAgentsPage = 8;
 
+  /// With a pendant or without; before the first permission.
+  static const int kSetupChoicePage = 9;
+
+  /// The last step without a pendant.
+  static const int kAiProofPage = 10;
+
   /// A saved step a relaunch resumes at: any page but the name, which only ever comes first.
-  static bool isResumable(int saved) => saved >= kNotificationsPage && saved <= kAgentsPage && saved != kNamePage;
+  static bool isResumable(int saved) => saved >= kNotificationsPage && saved <= kAiProofPage && saved != kNamePage;
 
   /// Not a page: the step after the last one, which finishes the flow.
   static const int _kDone = -1;
@@ -96,6 +110,11 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
   /// opens. Kept on disk so Back takes the same path after a relaunch.
   static String voiceStepBypassedKey(String uid) => 'onboarding/pocket/v3/voiceStepBypassed/$uid';
 
+  /// Set by the first question when the person has no pendant.
+  static String withoutPendantKey(String uid) => 'onboarding/pocket/v3/withoutPendant/$uid';
+
+  bool get _withoutPendant => SharedPreferencesUtil().getBool(withoutPendantKey(SharedPreferencesUtil().uid));
+
   bool get _voiceStepBypassed => SharedPreferencesUtil().getBool(voiceStepBypassedKey(SharedPreferencesUtil().uid));
 
   /// Sign-in usually brings a name; the name step only runs when it did not.
@@ -110,7 +129,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     // first), so a step recovered here is stored at once: the next launch resumes there too.
     final uid = SharedPreferencesUtil().uid;
     final saved = SharedPreferencesUtil().getInt(resumeKey(uid), defaultValue: -1);
-    final first = needsName ? kNamePage : kNotificationsPage;
+    final first = needsName ? kNamePage : kSetupChoicePage;
     final resumed = isResumable(saved);
     // A resumed step that would now be left out as the last one stays: the flow ends on a tap.
     final start = resumed ? saved : first;
@@ -136,8 +155,10 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
 
   /// The page to show for [index]: a step left out by the payload gives way to the next one, and
   /// leaving out the last one finishes the flow ([_kDone]).
-  int _resolve(int index) => pocketOnboardingAfterSkips(
-      index == kFirstMemoryPage ? _resolveFirstMemory() : index, RetentionList.onboardingSkip.value);
+  int _resolve(int index) => _withoutPendant
+      ? index // Picking an AI is the whole flow here, so the payload cannot leave it out.
+      : pocketOnboardingAfterSkips(
+          index == kFirstMemoryPage ? _resolveFirstMemory() : index, RetentionList.onboardingSkip.value);
 
   int _resolveFirstMemory() {
     final teach = _canTeach && !_skipped('first_memory');
@@ -169,6 +190,12 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     } else {
       _show(next);
     }
+  }
+
+  void _chooseSetup({required bool withoutPendant}) {
+    SharedPreferencesUtil().saveBool(withoutPendantKey(SharedPreferencesUtil().uid), withoutPendant);
+    _step(withoutPendant ? 'Setup Without Pendant' : 'Setup With Pendant',
+        withoutPendant ? kAgentsPage : kNotificationsPage);
   }
 
   /// Background activity is an Android-only ask; iOS goes from location straight to language.
@@ -236,6 +263,7 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
     if (saved) {
       SharedPreferencesUtil().remove(resumeKey(uid));
       SharedPreferencesUtil().remove(voiceStepBypassedKey(uid));
+      SharedPreferencesUtil().remove(withoutPendantKey(uid));
     }
     _finishing = false;
   }
@@ -281,9 +309,16 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
       case kFoundOmiPage:
         return FoundOmiWidget(goNext: () => _step('Found Omi', kAgentsPage));
       case kAgentsPage:
-        return AiToolsStep(goNext: () => _step('AI Tools', _kDone));
+        return AiToolsStep(goNext: () => _step('AI Tools', _withoutPendant ? kAiProofPage : _kDone));
+      case kSetupChoicePage:
+        return SetupChoiceStep(
+          onPendant: () => _chooseSetup(withoutPendant: false),
+          onAi: () => _chooseSetup(withoutPendant: true),
+        );
+      case kAiProofPage:
+        return AiProofStep(onDone: () => _step('AI Proof', _kDone), onPickAi: () => _show(kAgentsPage));
       default:
-        return NameWidget(goNext: () => _step('Name', kNotificationsPage));
+        return NameWidget(goNext: () => _step('Name', kSetupChoicePage));
     }
   }
 
@@ -292,9 +327,13 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
 
   /// System back and the iOS swipe step back one page and never leave the flow. Pairing owns its
   /// own back (to its wake screen, then the same guarded skip as its visible button); the first
-  /// permission has nowhere to go, and the first-memory step goes back to pairing.
+  /// question has nowhere to go, and the first-memory step goes back to pairing.
   void _systemBack() {
     switch (_index) {
+      case kNotificationsPage:
+        _show(kSetupChoicePage);
+      case kAiProofPage:
+        _show(kAgentsPage);
       case kLocationPage:
         _show(kNotificationsPage);
       case kBackgroundPage:
@@ -309,7 +348,11 @@ class _PocketOnboardingFlowState extends State<PocketOnboardingFlow> {
         _show(_beforeFoundOmi);
       case kAgentsPage:
         // Back over a left-out Found Omi lands where Found Omi's own back would.
-        _show(_skipped('found_omi') ? _beforeFoundOmi : kFoundOmiPage);
+        _show(_withoutPendant
+            ? kSetupChoicePage
+            : _skipped('found_omi')
+                ? _beforeFoundOmi
+                : kFoundOmiPage);
       default:
         break;
     }

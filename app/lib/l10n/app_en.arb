@@ -22391,5 +22391,264 @@
     "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
     "@personaSourcesStateUnanswered": {
         "description": "State of one persona in the settings list when its owner has not answered."
+    },
+    "setupChoiceTitle": "How will you use Omi?",
+    "@setupChoiceTitle": {
+        "description": "Question at the start of onboarding",
+        "allowEnglishFallback": true
+    },
+    "setupChoicePendant": "With My Omi Pendant",
+    "@setupChoicePendant": {
+        "description": "Onboarding choice for people who have an Omi pendant",
+        "allowEnglishFallback": true
+    },
+    "setupChoicePendantDetail": "It remembers your conversations for you.",
+    "@setupChoicePendantDetail": {
+        "description": "Under setupChoicePendant",
+        "allowEnglishFallback": true
+    },
+    "setupChoiceAi": "With the AI I Already Use",
+    "@setupChoiceAi": {
+        "description": "Onboarding choice for people without a pendant",
+        "allowEnglishFallback": true
+    },
+    "setupChoiceAiDetail": "ChatGPT, Claude and others get a memory you control. No pendant needed.",
+    "@setupChoiceAiDetail": {
+        "description": "Under setupChoiceAi",
+        "allowEnglishFallback": true
+    },
+    "aiProofTitle": "See It Work",
+    "@aiProofTitle": {
+        "description": "Title of the onboarding step that proves the AI can read Omi",
+        "allowEnglishFallback": true
+    },
+    "aiProofBody": "Tell Omi one thing. Then ask {agent} about it.",
+    "@aiProofBody": {
+        "description": "Instruction on the proof step",
+        "placeholders": {
+            "agent": {
+                "type": "String",
+                "example": "ChatGPT"
+            }
+        },
+        "allowEnglishFallback": true
+    },
+    "aiProofExample": "I am training for a 10K in May",
+    "@aiProofExample": {
+        "description": "Example of something to remember, shown as the text field hint",
+        "allowEnglishFallback": true
+    },
+    "aiProofAsk": "Save and Ask {agent}",
+    "@aiProofAsk": {
+        "description": "Button: saves the text to Omi, then opens the AI with a question filled in",
+        "placeholders": {
+            "agent": {
+                "type": "String",
+                "example": "ChatGPT"
+            }
+        },
+        "allowEnglishFallback": true
+    },
+    "aiProofAskAgain": "Ask {agent} Again",
+    "@aiProofAskAgain": {
+        "description": "Button: opens the AI with the question again",
+        "placeholders": {
+            "agent": {
+                "type": "String",
+                "example": "ChatGPT"
+            }
+        },
+        "allowEnglishFallback": true
+    },
+    "aiProofCopy": "Save and Copy the Question",
+    "@aiProofCopy": {
+        "description": "Button for an AI that cannot be opened with a question filled in",
+        "allowEnglishFallback": true
+    },
+    "aiProofCopied": "Question copied. Paste it into {agent}.",
+    "@aiProofCopied": {
+        "description": "Confirms the question was copied",
+        "placeholders": {
+            "agent": {
+                "type": "String",
+                "example": "ChatGPT"
+            }
+        },
+        "allowEnglishFallback": true
+    },
+    "aiProofQuestion": "Look in my Omi. What is the newest thing you know about me?",
+    "@aiProofQuestion": {
+        "description": "Question sent to the AI",
+        "allowEnglishFallback": true
+    },
+    "aiProofWaiting": "Waiting for {agent} to read it…",
+    "@aiProofWaiting": {
+        "description": "Shown while waiting for the AI",
+        "placeholders": {
+            "agent": {
+                "type": "String",
+                "example": "ChatGPT"
+            }
+        },
+        "allowEnglishFallback": true
+    },
+    "aiProofRead": "{agent} just read your Omi",
+    "@aiProofRead": {
+        "description": "Shown when the AI has read Omi",
+        "placeholders": {
+            "agent": {
+                "type": "String",
+                "example": "ChatGPT"
+            }
+        },
+        "allowEnglishFallback": true
+    },
+    "aiProofReadDetail": "It works. Whatever Omi knows, {agent} can now use.",
+    "@aiProofReadDetail": {
+        "description": "Under aiProofRead",
+        "placeholders": {
+            "agent": {
+                "type": "String",
+                "example": "ChatGPT"
+            }
+        },
+        "allowEnglishFallback": true
+    },
+    "aiProofSaveFailed": "Couldn't save that. Try again.",
+    "@aiProofSaveFailed": {
+        "description": "Saving the text to Omi failed",
+        "allowEnglishFallback": true
+    },
+    "aiProofNotConnected": "No AI is connected yet",
+    "@aiProofNotConnected": {
+        "description": "Proof step when the person came back without connecting",
+        "allowEnglishFallback": true
+    },
+    "aiProofPickAi": "Pick Your AI",
+    "@aiProofPickAi": {
+        "description": "Button back to the list of AIs",
+        "allowEnglishFallback": true
+    },
+    "aiSavesLetSave": "Let {agent} Save",
+    "@aiSavesLetSave": {
+        "description": "Switch that lets an AI save facts and decisions to Omi",
+        "placeholders": {
+            "agent": {
+                "type": "String",
+                "example": "ChatGPT"
+            }
+        },
+        "allowEnglishFallback": true
+    },
+    "aiSavesLetSaveDetail": "Decisions and facts you tell it. You can see and undo each one.",
+    "@aiSavesLetSaveDetail": {
+        "description": "Under aiSavesLetSave",
+        "allowEnglishFallback": true
+    },
+    "aiSavesTitle": "What Your AI Saved",
+    "@aiSavesTitle": {
+        "description": "Title of the page listing what connected AIs saved",
+        "allowEnglishFallback": true
+    },
+    "aiSavesSubtitle": "See it, change it or undo it",
+    "@aiSavesSubtitle": {
+        "description": "Under aiSavesTitle in Connect an Agent",
+        "allowEnglishFallback": true
+    },
+    "aiSavesMaySave": "Who May Save",
+    "@aiSavesMaySave": {
+        "description": "Header over one switch per connected AI",
+        "allowEnglishFallback": true
+    },
+    "aiSavesMaySaveFooter": "An AI that is off can still read. What it saved stays until you undo it.",
+    "@aiSavesMaySaveFooter": {
+        "description": "Footer under the switches",
+        "allowEnglishFallback": true
+    },
+    "aiSavesWaiting": "Waiting for Your OK",
+    "@aiSavesWaiting": {
+        "description": "Header over saves that need approval",
+        "allowEnglishFallback": true
+    },
+    "aiSavesWaitingFooter": "These did not come from you, or they hold a link or an instruction. No AI can read them unless you keep them.",
+    "@aiSavesWaitingFooter": {
+        "description": "Footer under aiSavesWaiting",
+        "allowEnglishFallback": true
+    },
+    "aiSavesSaved": "Saved",
+    "@aiSavesSaved": {
+        "description": "Header over saved items",
+        "allowEnglishFallback": true
+    },
+    "aiSavesUndone": "Undone",
+    "@aiSavesUndone": {
+        "description": "Header over items the person undid",
+        "allowEnglishFallback": true
+    },
+    "aiSavesKeep": "Keep",
+    "@aiSavesKeep": {
+        "description": "Button: approve a waiting save",
+        "allowEnglishFallback": true
+    },
+    "aiSavesDiscard": "Discard",
+    "@aiSavesDiscard": {
+        "description": "Button: refuse a waiting save",
+        "allowEnglishFallback": true
+    },
+    "aiSavesRestore": "Restore",
+    "@aiSavesRestore": {
+        "description": "Button: bring back a save the person undid",
+        "allowEnglishFallback": true
+    },
+    "aiSavesEdit": "Edit What It Saved",
+    "@aiSavesEdit": {
+        "description": "Title of the edit sheet",
+        "allowEnglishFallback": true
+    },
+    "aiSavesQuote": "From: “{quote}”",
+    "@aiSavesQuote": {
+        "description": "The words a save came from",
+        "placeholders": {
+            "quote": {
+                "type": "String",
+                "example": "We open in March"
+            }
+        },
+        "allowEnglishFallback": true
+    },
+    "aiSavesUndoneToast": "Undone. No AI can read it now.",
+    "@aiSavesUndoneToast": {
+        "description": "Shown after undoing a save",
+        "allowEnglishFallback": true
+    },
+    "aiSavesKnownBefore": "Omi knew this already",
+    "@aiSavesKnownBefore": {
+        "description": "On a save that cannot be undone here",
+        "allowEnglishFallback": true
+    },
+    "aiSavesEmpty": "Nothing Saved Yet",
+    "@aiSavesEmpty": {
+        "description": "Empty state title",
+        "allowEnglishFallback": true
+    },
+    "aiSavesEmptyDetail": "Facts and decisions your AI saves show up here.",
+    "@aiSavesEmptyDetail": {
+        "description": "Empty state text",
+        "allowEnglishFallback": true
+    },
+    "aiSavesLoadFailed": "Couldn't load what your AI saved.",
+    "@aiSavesLoadFailed": {
+        "description": "Load error",
+        "allowEnglishFallback": true
+    },
+    "aiSavesYourAi": "Your AI",
+    "@aiSavesYourAi": {
+        "description": "Name for a connected AI Omi does not recognize",
+        "allowEnglishFallback": true
+    },
+    "aiSavesMore": "Show More",
+    "@aiSavesMore": {
+        "description": "Button: load older saves",
+        "allowEnglishFallback": true
     }
 }

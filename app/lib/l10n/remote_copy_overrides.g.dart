@@ -187,6 +187,33 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'aiGenPleaseGenerateAppFirst',
     'aiGenRegenerateIcon',
     'aiPrompts',
+    'aiProofCopy',
+    'aiProofExample',
+    'aiProofNotConnected',
+    'aiProofPickAi',
+    'aiProofQuestion',
+    'aiProofSaveFailed',
+    'aiProofTitle',
+    'aiSavesDiscard',
+    'aiSavesEdit',
+    'aiSavesEmpty',
+    'aiSavesEmptyDetail',
+    'aiSavesKeep',
+    'aiSavesKnownBefore',
+    'aiSavesLetSaveDetail',
+    'aiSavesLoadFailed',
+    'aiSavesMaySave',
+    'aiSavesMaySaveFooter',
+    'aiSavesMore',
+    'aiSavesRestore',
+    'aiSavesSaved',
+    'aiSavesSubtitle',
+    'aiSavesTitle',
+    'aiSavesUndone',
+    'aiSavesUndoneToast',
+    'aiSavesWaiting',
+    'aiSavesWaitingFooter',
+    'aiSavesYourAi',
     'all',
     'allCaughtUp',
     'allDataErased',
@@ -3570,6 +3597,11 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'settings',
     'settingsHeader',
     'setupAnswerAllQuestions',
+    'setupChoiceAi',
+    'setupChoiceAiDetail',
+    'setupChoicePendant',
+    'setupChoicePendantDetail',
+    'setupChoiceTitle',
     'setupCompleted',
     'setupCompletedUrl',
     'setupInstructions',
@@ -4569,6 +4601,15 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'addingToService': ['serviceName'],
     'additionalSampleIndex': ['index'],
     'aiGenErrorOccurredWithDetails': ['message'],
+    'aiProofAsk': ['agent'],
+    'aiProofAskAgain': ['agent'],
+    'aiProofBody': ['agent'],
+    'aiProofCopied': ['agent'],
+    'aiProofRead': ['agent'],
+    'aiProofReadDetail': ['agent'],
+    'aiProofWaiting': ['agent'],
+    'aiSavesLetSave': ['agent'],
+    'aiSavesQuote': ['quote'],
     'alreadyExportedTo': ['platform'],
     'annualBillingSummary': ['months', 'price'],
     'appDataAccessMessage': ['appName'],
@@ -5800,6 +5841,130 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get aiPrompts => RemoteCopy.active?.text('aiPrompts', localeName) ?? super.aiPrompts;
+
+  @override
+  String aiProofAsk(String agent) =>
+      RemoteCopy.active?.format('aiProofAsk', localeName, [agent]) ?? super.aiProofAsk(agent);
+
+  @override
+  String aiProofAskAgain(String agent) =>
+      RemoteCopy.active?.format('aiProofAskAgain', localeName, [agent]) ?? super.aiProofAskAgain(agent);
+
+  @override
+  String aiProofBody(String agent) =>
+      RemoteCopy.active?.format('aiProofBody', localeName, [agent]) ?? super.aiProofBody(agent);
+
+  @override
+  String aiProofCopied(String agent) =>
+      RemoteCopy.active?.format('aiProofCopied', localeName, [agent]) ?? super.aiProofCopied(agent);
+
+  @override
+  String get aiProofCopy => RemoteCopy.active?.text('aiProofCopy', localeName) ?? super.aiProofCopy;
+
+  @override
+  String get aiProofExample => RemoteCopy.active?.text('aiProofExample', localeName) ?? super.aiProofExample;
+
+  @override
+  String get aiProofNotConnected =>
+      RemoteCopy.active?.text('aiProofNotConnected', localeName) ?? super.aiProofNotConnected;
+
+  @override
+  String get aiProofPickAi => RemoteCopy.active?.text('aiProofPickAi', localeName) ?? super.aiProofPickAi;
+
+  @override
+  String get aiProofQuestion => RemoteCopy.active?.text('aiProofQuestion', localeName) ?? super.aiProofQuestion;
+
+  @override
+  String aiProofRead(String agent) =>
+      RemoteCopy.active?.format('aiProofRead', localeName, [agent]) ?? super.aiProofRead(agent);
+
+  @override
+  String aiProofReadDetail(String agent) =>
+      RemoteCopy.active?.format('aiProofReadDetail', localeName, [agent]) ?? super.aiProofReadDetail(agent);
+
+  @override
+  String get aiProofSaveFailed => RemoteCopy.active?.text('aiProofSaveFailed', localeName) ?? super.aiProofSaveFailed;
+
+  @override
+  String get aiProofTitle => RemoteCopy.active?.text('aiProofTitle', localeName) ?? super.aiProofTitle;
+
+  @override
+  String aiProofWaiting(String agent) =>
+      RemoteCopy.active?.format('aiProofWaiting', localeName, [agent]) ?? super.aiProofWaiting(agent);
+
+  @override
+  String get aiSavesDiscard => RemoteCopy.active?.text('aiSavesDiscard', localeName) ?? super.aiSavesDiscard;
+
+  @override
+  String get aiSavesEdit => RemoteCopy.active?.text('aiSavesEdit', localeName) ?? super.aiSavesEdit;
+
+  @override
+  String get aiSavesEmpty => RemoteCopy.active?.text('aiSavesEmpty', localeName) ?? super.aiSavesEmpty;
+
+  @override
+  String get aiSavesEmptyDetail =>
+      RemoteCopy.active?.text('aiSavesEmptyDetail', localeName) ?? super.aiSavesEmptyDetail;
+
+  @override
+  String get aiSavesKeep => RemoteCopy.active?.text('aiSavesKeep', localeName) ?? super.aiSavesKeep;
+
+  @override
+  String get aiSavesKnownBefore =>
+      RemoteCopy.active?.text('aiSavesKnownBefore', localeName) ?? super.aiSavesKnownBefore;
+
+  @override
+  String aiSavesLetSave(String agent) =>
+      RemoteCopy.active?.format('aiSavesLetSave', localeName, [agent]) ?? super.aiSavesLetSave(agent);
+
+  @override
+  String get aiSavesLetSaveDetail =>
+      RemoteCopy.active?.text('aiSavesLetSaveDetail', localeName) ?? super.aiSavesLetSaveDetail;
+
+  @override
+  String get aiSavesLoadFailed => RemoteCopy.active?.text('aiSavesLoadFailed', localeName) ?? super.aiSavesLoadFailed;
+
+  @override
+  String get aiSavesMaySave => RemoteCopy.active?.text('aiSavesMaySave', localeName) ?? super.aiSavesMaySave;
+
+  @override
+  String get aiSavesMaySaveFooter =>
+      RemoteCopy.active?.text('aiSavesMaySaveFooter', localeName) ?? super.aiSavesMaySaveFooter;
+
+  @override
+  String get aiSavesMore => RemoteCopy.active?.text('aiSavesMore', localeName) ?? super.aiSavesMore;
+
+  @override
+  String aiSavesQuote(String quote) =>
+      RemoteCopy.active?.format('aiSavesQuote', localeName, [quote]) ?? super.aiSavesQuote(quote);
+
+  @override
+  String get aiSavesRestore => RemoteCopy.active?.text('aiSavesRestore', localeName) ?? super.aiSavesRestore;
+
+  @override
+  String get aiSavesSaved => RemoteCopy.active?.text('aiSavesSaved', localeName) ?? super.aiSavesSaved;
+
+  @override
+  String get aiSavesSubtitle => RemoteCopy.active?.text('aiSavesSubtitle', localeName) ?? super.aiSavesSubtitle;
+
+  @override
+  String get aiSavesTitle => RemoteCopy.active?.text('aiSavesTitle', localeName) ?? super.aiSavesTitle;
+
+  @override
+  String get aiSavesUndone => RemoteCopy.active?.text('aiSavesUndone', localeName) ?? super.aiSavesUndone;
+
+  @override
+  String get aiSavesUndoneToast =>
+      RemoteCopy.active?.text('aiSavesUndoneToast', localeName) ?? super.aiSavesUndoneToast;
+
+  @override
+  String get aiSavesWaiting => RemoteCopy.active?.text('aiSavesWaiting', localeName) ?? super.aiSavesWaiting;
+
+  @override
+  String get aiSavesWaitingFooter =>
+      RemoteCopy.active?.text('aiSavesWaitingFooter', localeName) ?? super.aiSavesWaitingFooter;
+
+  @override
+  String get aiSavesYourAi => RemoteCopy.active?.text('aiSavesYourAi', localeName) ?? super.aiSavesYourAi;
 
   @override
   String get all => RemoteCopy.active?.text('all', localeName) ?? super.all;
@@ -20063,6 +20228,24 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get setupAnswerAllQuestions =>
       RemoteCopy.active?.text('setupAnswerAllQuestions', localeName) ?? super.setupAnswerAllQuestions;
+
+  @override
+  String get setupChoiceAi => RemoteCopy.active?.text('setupChoiceAi', localeName) ?? super.setupChoiceAi;
+
+  @override
+  String get setupChoiceAiDetail =>
+      RemoteCopy.active?.text('setupChoiceAiDetail', localeName) ?? super.setupChoiceAiDetail;
+
+  @override
+  String get setupChoicePendant =>
+      RemoteCopy.active?.text('setupChoicePendant', localeName) ?? super.setupChoicePendant;
+
+  @override
+  String get setupChoicePendantDetail =>
+      RemoteCopy.active?.text('setupChoicePendantDetail', localeName) ?? super.setupChoicePendantDetail;
+
+  @override
+  String get setupChoiceTitle => RemoteCopy.active?.text('setupChoiceTitle', localeName) ?? super.setupChoiceTitle;
 
   @override
   String get setupCompleted => RemoteCopy.active?.text('setupCompleted', localeName) ?? super.setupCompleted;

@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/pages/settings/connect_agent/add_agent_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/agent_key_sheet.dart';
+import 'package:omi/pages/settings/connect_agent/ai_saves_page.dart';
 import 'package:omi/pages/settings/connect_agent/chatgpt_connect_sheet.dart';
 import 'package:omi/pages/settings/connect_agent/chatgpt_page.dart';
 import 'package:omi/pages/settings/connect_agent/claude_connect_sheet.dart';
@@ -275,6 +276,18 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.md, OmiSpacing.xxl),
                 children: [
+                  OmiSettingsGroup(
+                    children: [
+                      OmiSettingsRow(
+                        key: const ValueKey('connect_agent_saves'),
+                        leading: const Icon(Icons.bookmark_added_outlined),
+                        title: l10n.aiSavesTitle,
+                        subtitle: l10n.aiSavesSubtitle,
+                        onTap: () => routeToPage(context, const AiSavesPage()),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: OmiSpacing.xl),
                   OmiSettingsGroup(
                     header: l10n.connectAgentChatApps,
                     children: [
