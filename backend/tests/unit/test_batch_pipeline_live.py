@@ -706,6 +706,32 @@ def test_projection_replaces_provisional_instead_of_appending_and_keeps_id(visib
         assert result['transcript_segments'][0]['text'] == 'Synthetic speech.'
 
 
+def test_final_pass_keeps_words_a_phone_upload_put_in_a_hole():
+    # The live audio is 0-10 and 30-40 s. The phone had 8-32 s, and Go added it first.
+    line = {'speaker_id': 0, 'speaker': 'SPEAKER_00', 'is_user': False}
+    phone = {**line, 'speaker_id_scope': 'final:batch:phone'}
+    stored = [
+        {**line, 'id': 'live', 'text': 'Live wording', 'start': 0, 'end': 8, 'speaker_id_scope': 'live'},
+        {**phone, 'id': 'heard by both', 'text': 'Edge', 'start': 8, 'end': 9.5},
+        {**phone, 'id': 'into the hole', 'text': 'Edge and more', 'start': 9.5, 'end': 14},
+        {**phone, 'id': 'in the hole', 'text': 'Only the phone heard', 'start': 15, 'end': 29},
+        {**phone, 'id': 'short', 'text': 'Yes', 'start': 29, 'end': 29.6},
+    ]
+    final = {**line, 'speaker_id_scope': 'final:batch:unit'}
+    heard = [
+        {**final, 'id': 'before', 'text': 'Final wording', 'start': 0, 'end': 10},
+        {**final, 'id': 'after', 'text': 'Final wording', 'start': 30, 'end': 40},
+    ]
+
+    def passed(**row):
+        update = {**incoming(), 'transcript_segments': heard}
+        result, _ = replace_record(recording(transcript_segments=stored, **row), update, {'start': 100, 'end': 140})
+        return [segment['id'] for segment in result['transcript_segments']]
+
+    assert passed(sync_batch_session_id='session') == ['before', 'into the hole', 'in the hole', 'short', 'after']
+    assert passed() == ['before', 'after']
+
+
 def test_final_batch_projection_fences_a_delayed_modulate_preview_flush():
     from database import conversations
     from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore

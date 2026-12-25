@@ -7,6 +7,7 @@ import math
 
 from config.record_audio import restore_pending
 from config.server_batch import manual_end_marker_enabled
+from database.go_conversation_purge import GO_SESSION_BINDING
 from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
 from utils.batch_pipeline import empty_transcription
 from utils.conversations.final_pass_remap import remap_final_record
@@ -22,6 +23,8 @@ from utils.observability.fallback import record_fallback
 from utils.stt.speaker_identity import ConversationSpeakerIdAllocator
 from utils.sync.assignment_errors import SyncAssignmentConflict
 from utils.sync.assignment_errors import SyncAssignmentConflictReason as Reason
+
+LINE_BREAK = 1.0  # seconds
 
 
 def replace_record(
@@ -47,7 +50,6 @@ def replace_record(
     old = current.get('transcript_segments') or []
     # Every partial pass fills empty spans, including the initial generation.
     covered = [] if span.get('preserve_existing') else [s for s in old if start <= (s['start'] + s['end']) / 2 < end]
-    retained = [s for s in old if s not in covered]
     new = deepcopy(incoming['transcript_segments'])
     shift = incoming['started_at'].timestamp() - origin
     allocator = ConversationSpeakerIdAllocator()
@@ -71,6 +73,18 @@ def replace_record(
         allocator.assign(segment)
         placed.append(segment)
     new = placed
+    if current.get(GO_SESSION_BINDING):
+        # Go added a phone upload's words to this recording. The live audio has a hole where they were said, so
+        # only lines this pass heard from end to end are its to replace. The phone may have deleted its copy.
+        own = {segment.get('speaker_id_scope') for segment in new}
+        covered = [
+            s
+            for s in covered
+            if not str(s.get('speaker_id_scope') or '').startswith('final:batch:')
+            or s['speaker_id_scope'] in own
+            or _heard(s, new)
+        ]
+    retained = [s for s in old if s not in covered]
     receipt = current.get('manual_speaker_assignments') or {}
     # IDs can be referenced by summaries, corrections and translation caches.
     # Preserve those anchors and the user's text verbatim; fail closed when a
@@ -173,6 +187,16 @@ def replace_record(
         # can stamp the first-summary debt Home and the repair read.
         stamp_projection_debt(result)
     return result, new
+
+
+def _heard(line, heard):
+    """Whether ``heard`` speaks over all of the line. Breaths between two of its lines count as speech."""
+    at = line['start']
+    heard = [s for s in heard if _placed(s) and s['start'] < line['end'] and line['start'] < s['end']]
+    for segment in sorted(heard, key=lambda segment: segment['start']):
+        if segment['start'] <= at + LINE_BREAK:
+            at = max(at, segment['end'])
+    return bool(heard) and at + LINE_BREAK >= line['end']
 
 
 def _placed(segment):
