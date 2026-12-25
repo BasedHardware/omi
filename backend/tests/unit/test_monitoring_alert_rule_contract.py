@@ -2363,3 +2363,14 @@ def test_recovery_rules_require_repeated_failures_with_demand():
         retry = rules['omi-summary-auto-retry-failing']['data'][0]['model']['expr']
         assert 'omi_summary_auto_retry_total' in retry and 'failed|error' in retry
         assert 'omi_recovery_attempted_total' in retry and '>= 3' in retry
+
+
+def test_go_audio_conflict_needs_no_minimum_volume():
+    for rules in _all_rule_exports().values():
+        rule = rules['omi-go-session-audio-conflict']
+        nodes = {node['refId']: node['model'] for node in rule['data']}
+        assert (
+            nodes['A']['expr']
+            == 'sum(increase(omi_go_session_audio_chunks_total{cluster="__run__",outcome="conflict"}[30m])) or vector(0)'
+        )
+        assert nodes['C']['expression'] == '$A > 0'
