@@ -16,14 +16,18 @@ import time
 
 from prometheus_client import Counter
 
+from config import audio_archive
 from config.batch_pipeline_record_wal_handoff import device_shadow_enabled
 from config.record_audio import record_identity
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 from database.sync_record_wait_cache import cached_coverage_wait, remember_coverage_wait
+from utils.audio_timeline import covered_window, spans_known
 from utils.batch_pipeline import record_wal_packet_diff as packets
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, ArtifactReadLimit
+from utils.batch_pipeline.record_wal_alignment import CLOCK_RATE
 from utils.batch_pipeline.record_wal_rollover import lifecycle_blocked
 from utils.executors import db_executor, run_blocking, sync_executor
+from utils.other import storage
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +46,14 @@ audio_seconds = Counter(
     'omi_record_wal_handoff_device_shadow_audio_seconds_total',
     'Audio seconds in those compared uploads that the record holds (matched) or lacks (unmatched)',
     ['outcome'],
+)
+details = Counter(
+    'omi_record_wal_handoff_device_shadow_detail_total',
+    'The same compared uploads. overlap: frame times overlap in the live packs (none, empty: at a packet without '
+    'audio, audio). For full only, order: the packets follow each other with nothing between (exact, broken), and '
+    'playback: the recording lists every second of it and those pieces are stored now (listed), the list lacks some '
+    '(missing), a listed piece is not stored (gone), the list has no spans (unknown), or the check failed (error)',
+    ['result', 'overlap', 'order', 'playback'],
 )
 for _result in _ANSWERS.values():
     for _session in ('bound', 'rollover'):
@@ -97,8 +109,59 @@ def _authorize(view, uid, cid, source, device, session_id):
     return None, session, (stored, jobs, packets.current_attestation(intake, row), bool(intake.get('coalesce_group')))
 
 
+def _playback(uid, cid, files, windows, budget) -> str:
+    """Can the person hear every one of these seconds? A listed piece whose object is gone plays as silence."""
+    if not spans_known(files):
+        return 'unknown'
+    if not all(covered_window(files, start, end) for start, end in windows):
+        return 'missing'
+    named = {round(float(stamp), 3) for file in files for stamp in file.get('chunk_timestamps') or ()}
+    stored = [
+        {'start': span['start'], 'end': span['start'] + span['samples'] / span['sample_rate']}
+        for chunk in storage.list_audio_chunks(
+            uid,
+            cid,
+            timeout=budget.timeout(2),
+            deadline=budget.deadline,
+            max_count=packets.MAX_SLICES,
+            require_archive=True,
+            include_raw=audio_archive.admitted(uid, 'READ'),
+        )
+        if round(chunk['timestamp'], 3) in named and (span := chunk.get('span'))
+    ]
+    pieces = [{'chunk_spans': stored}]
+    return 'listed' if all(covered_window(pieces, start, end) for start, end in windows) else 'gone'
+
+
+def _detail(uid, cid, result, evidence, budget) -> tuple[str, str, str]:
+    """``(overlap, order, playback)`` for one compared upload. A full match alone is not yet safe to confirm."""
+    overlap = 'none' if not evidence.overlaps else 'audio' if 'audio' in evidence.overlaps else 'empty'
+    if result != 'full':
+        return overlap, '-', '-'
+    runs, windows = evidence.runs, []
+    for placed in evidence.placed.values():
+        where = [placed[index] for index in sorted(placed)]
+        for (run, position), after in zip(where, where[1:]):
+            if after != ((run, position + 1) if position + 1 < len(runs[run]) else (run + 1, 0)):
+                return overlap, 'broken', '-'
+        spans: list[list[int]] = []
+        for run, position in where:
+            packet = runs[run][position]
+            if spans and abs(packet.start - spans[-1][1]) <= 96:
+                spans[-1][1] = packet.start + packet.ticks
+            else:
+                spans.append([packet.start, packet.start + packet.ticks])
+        # Listed spans are rounded to the millisecond.
+        windows += [(start / CLOCK_RATE + 0.002, end / CLOCK_RATE - 0.002) for start, end in spans]
+    try:
+        return overlap, 'exact', _playback(uid, cid, evidence.row.get('audio_files'), windows, budget)
+    except Exception as error:
+        logger.info('event=record_wal_device_shadow outcome=playback_failed exception_type=%s', type(error).__name__)
+        return overlap, 'exact', 'error'
+
+
 def _compare(store, uid, cid, paths, source, device, session_id, artifacts, deadline):
-    """``(result, session kind, packet verdict)``. Never raises."""
+    """``(result, session kind, packet verdict, detail)``. Never raises."""
     session = '-'
     budget = ArtifactReadBudget(deadline, packets.MAX_MANIFEST_TOTAL, packets.MAX_OBJECTS)
     try:
@@ -106,8 +169,9 @@ def _compare(store, uid, cid, paths, source, device, session_id, artifacts, dead
             lambda view: _authorize(view, uid, cid, source, device, session_id), deadline=budget.deadline
         )
         if inputs is None:
-            return skipped, session, None
+            return skipped, session, None, None
         stored, jobs, attestation, coalesced = inputs
+        evidence = packets.Evidence()
         # Read as the record's own device: every other authority check in the verdict still applies.
         verdict = packets.verdict(
             paths,
@@ -121,15 +185,18 @@ def _compare(store, uid, cid, paths, source, device, session_id, artifacts, dead
             jobs=jobs,
             artifacts=artifacts,
             coalesced=coalesced,
+            evidence=evidence,
         )
-        return _ANSWERS.get(verdict.state, verdict.state), session, verdict
+        result = _ANSWERS.get(verdict.state, verdict.state)
+        detail = _detail(uid, cid, result, evidence, budget) if result in _ANSWERS.values() else None
+        return result, session, verdict, detail
     except BatchPrivacyBlocked:
-        return 'skip_privacy', session, None
+        return 'skip_privacy', session, None, None
     except ArtifactReadLimit:
-        return 'timed_out', session, None
+        return 'timed_out', session, None, None
     except Exception as error:
         logger.info('event=record_wal_device_shadow outcome=check_failed exception_type=%s', type(error).__name__)
-        return 'check_failed', session, None
+        return 'check_failed', session, None, None
 
 
 async def observe(**upload) -> str | None:
@@ -165,22 +232,25 @@ async def _observe(*, store, uid, cid, content_id, paths, source, device, sessio
     )
     # A cancelled or timed-out request must not free the slot while its thread still reads.
     task.add_done_callback(lambda _: _slot.release())
-    result, session, verdict = await asyncio.shield(task)
+    result, session, verdict, detail = await asyncio.shield(task)
     if result not in _RETRY:
         # Before the count: a timeout here must not count one upload twice.
         await run_blocking(db_executor, remember_coverage_wait, key)
     results.labels(result, session).inc()
+    if detail is not None:
+        details.labels(result, *detail).inc()
     matched = unmatched = 0.0
     if verdict is not None and result in _ANSWERS.values():
         matched, unmatched = verdict.matched_seconds, verdict.unmatched_seconds
         audio_seconds.labels('matched').inc(matched)
         audio_seconds.labels('unmatched').inc(unmatched)
     logger.info(
-        'event=record_wal_device_shadow result=%s session=%s record=%s matched_seconds=%.1f unmatched_seconds=%.1f',
+        'event=record_wal_device_shadow result=%s session=%s matched_seconds=%.1f unmatched_seconds=%.1f '
+        'overlap=%s order=%s playback=%s',
         result,
         session,
-        record_identity(uid, cid)[0][:16],
         matched,
         unmatched,
+        *(detail or ('-', '-', '-')),
     )
     return result

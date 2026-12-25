@@ -152,6 +152,18 @@ class PacketDiff:
         }
 
 
+@dataclass
+class Evidence:
+    """What a read-only caller learns besides the verdict. Asking for it also reads packs whose frame times overlap:
+    packets still match only by hash, in order, and never across a break in the live times."""
+
+    overlaps: list[str] = field(default_factory=list)
+    row: Mapping = field(default_factory=dict)
+    runs: Sequence[Sequence[Packet]] = ()
+    # File name -> uploaded packet index -> (run, packet) in ``runs``.
+    placed: dict[str, dict[int, tuple[int, int]]] = field(default_factory=dict)
+
+
 def _extend(
     wal: Sequence[Packet], runs: Sequence[Sequence[Packet]], anchored, check, *, repeats_only=False
 ) -> dict[int, tuple[int, int]]:
@@ -200,7 +212,7 @@ def _holes(count: int, placed) -> tuple[tuple[int, int], ...]:
     return tuple(holes)
 
 
-def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, qualify=None) -> PacketDiff:
+def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, qualify=None, placements=None) -> PacketDiff:
     """Compare staged ``(name, size, packets)`` files with live packet runs.
 
     With ``admitted`` (``(run, packet)`` indexes the record jobs admitted), a packet placed on a
@@ -228,6 +240,8 @@ def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, quali
         if claimed.intersection(placed.values()):
             placed = {}  # Two uploaded packets cannot both be one live packet.
         claimed.update(placed.values())
+        if placements is not None:
+            placements[name] = placed
         matched += sum(wal[index].ticks for index in placed)
         unmatched += sum(packet.ticks for index, packet in enumerate(wal) if index not in placed)
         if len(placed) != len(wal):
@@ -479,6 +493,7 @@ def verdict(
     original_only=False,
     recover_frame_overlap=False,
     proof=None,
+    evidence: Evidence | None = None,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
 
@@ -548,6 +563,7 @@ def verdict(
             max_listed=MAX_LISTED_OBJECTS,
             max_packs=MAX_PACKS,
             strict_s1=source_claims is not None or retained is not None,
+            overlaps=None if evidence is None else evidence.overlaps,
         )
         # Owner, consent and privacy must not have moved while the manifests were read.
         authority_reads.authority(store, uid, cid, source, device, budget, reads, expected_generation=generation)
@@ -561,7 +577,16 @@ def verdict(
             qualify = retained.qualifier(source_claims, runs, admitted, ordered, budget)
         elif source_claims is not None:
             qualify = rollover_qualifier(source_claims, runs, admitted, ordered, budget, proof=proof)
-        result = diff(files, runs, budget.timeout, admitted, qualify=qualify)
+        if evidence is not None:
+            evidence.row, evidence.runs = row, runs
+        result = diff(
+            files,
+            runs,
+            budget.timeout,
+            admitted,
+            qualify=qualify,
+            placements=None if evidence is None else evidence.placed,
+        )
         if enforce and result.state == 'matched':
             # The answer releases the phone's copy: the live objects it relies on must be unchanged.
             if retained is not None and not retained.verify(ordered, budget):

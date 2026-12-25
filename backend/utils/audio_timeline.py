@@ -144,6 +144,11 @@ def _validated_chunk_spans(audio_files: Optional[Sequence]) -> Optional[List[Tup
     return merged
 
 
+def spans_known(audio_files: Optional[Sequence]) -> bool:
+    """Whether these files carry valid ``chunk_spans``, so ``covered_window`` can answer at all."""
+    return _validated_chunk_spans(audio_files) is not None
+
+
 def covered_window(
     audio_files: Optional[Sequence], abs_start: float, abs_end: float, *, tolerance: float = COVERAGE_TOLERANCE_SECONDS
 ) -> bool:

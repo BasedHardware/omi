@@ -11,7 +11,7 @@ import pytest
 from config.policy import BatchUnitPolicy
 from database import sync_record_wait_cache
 from tests.unit.test_record_wal_handoff import CID, ROW_PATH, UID, world  # noqa: F401
-from tests.unit.test_record_wal_packet_diff import _make_opus_pack_bytes
+from tests.unit.test_record_wal_packet_diff import _add_custom_opus_pack, _make_opus_pack_bytes
 from tests.unit.test_record_wal_rollover import (
     LATEST,
     ORIGIN,
@@ -273,3 +273,139 @@ def test_only_an_expired_upload_whose_device_alone_differs_is_compared(phone, mo
 )
 def test_same_platform(stored, sent, same):
     assert shadow.same_platform(stored, sent) is same
+
+
+def described(action):
+    before = counts(shadow.details, 'result', 'overlap', 'order', 'playback')
+    response = action()
+    after = counts(shadow.details, 'result', 'overlap', 'order', 'playback')
+    return response, [key for key, value in after.items() if value != before.get(key, 0)]
+
+
+def store_live(phone, entries):
+    """Replace the live pack with one whose frame times the test chooses."""
+    bucket = phone.pack.bucket
+    bucket.blobs.clear()
+    bucket._gen = phone.pack.generation - 1  # The record's job names this exact object and generation.
+    pack = _add_custom_opus_pack(bucket, UID, CID, 'pack', entries)
+    assert (pack.name, pack.generation) == (phone.pack.name, phone.pack.generation)
+
+
+def start_of(phone):
+    return float(phone.name.rsplit('_', 1)[1].removesuffix('.bin'))
+
+
+@pytest.fixture
+def listed(phone, monkeypatch):
+    """List ``[start, end)`` of the pack for playback; ``stored`` False: the piece itself is gone."""
+    pieces = []
+    monkeypatch.setattr(shadow.storage, 'list_audio_chunks', lambda *_, **__: pieces)
+
+    def put(first, last, stored=True):
+        start, end = start_of(phone) + first, start_of(phone) + last
+        phone.rows[ROW_PATH]['audio_files'] = [
+            dict(id='a', chunk_timestamps=[start], chunk_spans=[dict(start=start, end=end)])
+        ]
+        if stored:
+            span = dict(start=start, samples=round((last - first) * 16000), sample_rate=16000)
+            pieces.append(dict(timestamp=start, span=span))
+
+    return put
+
+
+def test_an_empty_frame_stamped_on_arrival_does_not_hide_held_audio(phone, listed):
+    """A packet the server could not decode has no samples and an arrival time inside the audio before it."""
+    start = start_of(phone)
+    entries = [(payload, 320, start + i * 0.02) for i, payload in enumerate(phone.payloads)]
+    entries.insert(6, (b'\xf8\xff', 0, start + 0.05))
+    store_live(phone, entries)
+    listed(0, 0.24)
+    before = deepcopy(phone.rows)
+    (response, results, _), detail = described(lambda: counted(lambda: phone.post(headers=NEW_ID)))
+    refused_unchanged(phone, response, before)
+    assert results == {('full', 'rollover'): 1}
+    assert detail == [('full', 'empty', 'exact', 'listed')]
+
+
+def test_overlapping_audio_never_matches_across_the_break(phone):
+    start = start_of(phone)
+    # From packet 6 on, every live time is 10 ms early.
+    store_live(phone, [(p, 320, start + i * 0.02 - (0.01 if i >= 6 else 0)) for i, p in enumerate(phone.payloads)])
+    before = deepcopy(phone.rows)
+    (response, results, _), detail = described(lambda: counted(lambda: phone.post(headers=NEW_ID)))
+    refused_unchanged(phone, response, before)
+    assert results in ({('partial', 'rollover'): 1}, {('none', 'rollover'): 1})
+    assert [row[:2] for row in detail] in ([('partial', 'audio')], [('none', 'audio')])
+
+
+@pytest.mark.parametrize(
+    'spans, stored, playback',
+    [
+        ((0, 0.24), True, 'listed'),
+        ((0, 0.24), False, 'gone'),
+        ((0, 0.1), True, 'missing'),
+        ((0.1, 0.24), True, 'missing'),
+        (None, False, 'unknown'),
+    ],
+)
+def test_held_audio_the_person_cannot_play_is_counted_apart(phone, listed, spans, stored, playback):
+    if spans:
+        listed(*spans, stored=stored)
+    _, detail = described(lambda: phone.post(headers=NEW_ID))
+    assert detail == [('full', 'none', 'exact', playback)]
+
+
+def test_a_failed_playback_check_is_an_error_not_an_answer(phone, listed, monkeypatch):
+    listed(0, 0.24)
+    monkeypatch.setattr(shadow.storage, 'list_audio_chunks', lambda *_, **__: 1 / 0)
+    _, detail = described(lambda: phone.post(headers=NEW_ID))
+    assert detail == [('full', 'none', 'exact', 'error')]
+
+
+def test_a_live_packet_the_phone_lacks_is_not_exact_order(phone, listed):
+    start = start_of(phone)
+    entries = [(payload, 320, start + i * 0.02) for i, payload in enumerate(phone.payloads)]
+    entries.insert(6, (b'\xf8\xfe', 320, start + 0.12))
+    store_live(phone, entries)
+    listed(0, 0.24)
+    _, detail = described(lambda: phone.post(headers=NEW_ID))
+    assert not any(row[0] == 'full' and row[2] == 'exact' for row in detail)
+
+
+def _silence(count):
+    return [b'\xf8\xff\xfe'] * count
+
+
+NEAR_MISSES = {
+    'shifted one packet later': lambda p: p[2:12],
+    'shifted one packet earlier': lambda p: p[0:10],
+    'one packet missing': lambda p: p[1:5] + p[6:11],
+    'one packet more': lambda p: p[1:6] + [b'\xf8\xf0'] + p[6:11],
+    'one packet changed': lambda p: p[1:6] + [b'\xf8\xf0'] + p[7:11],
+    'two packets swapped': lambda p: p[1:5] + [p[6], p[5]] + p[7:11],
+    'a repeated stretch': lambda p: p[1:6] + p[1:6],
+    'silence': lambda p: _silence(10),
+}
+
+
+@pytest.mark.parametrize('build', NEAR_MISSES.values(), ids=NEAR_MISSES)
+def test_a_near_miss_is_never_called_held(phone, build):
+    before = deepcopy(phone.rows)
+    response, results, _ = counted(lambda: phone.post(_make_opus_pack_bytes(build(phone.payloads)), headers=NEW_ID))
+    refused_unchanged(phone, response, before)
+    assert sum(results.values()) == 1 and ('full', 'rollover') not in results
+
+
+def test_silence_and_repeats_in_the_live_audio_are_never_called_held(phone):
+    start = start_of(phone)
+    # Silence looks the same everywhere, and packets 1..4 of the second pack are stored twice.
+    for payloads, sent in ((_silence(12), slice(1, 11)), (phone.payloads[:6] * 2, slice(1, 5))):
+        store_live(phone, [(payload, 320, start + i * 0.02) for i, payload in enumerate(payloads)])
+        phone.memo.clear()
+        _, results, _ = counted(lambda: phone.post(_make_opus_pack_bytes(payloads[sent]), headers=NEW_ID))
+        assert results == {('none', 'rollover'): 1}
+
+
+def test_a_file_cut_inside_a_packet_is_never_called_held(phone):
+    _, results, _ = counted(lambda: phone.post(_make_opus_pack_bytes(phone.payloads[1:11])[:-1], headers=NEW_ID))
+    assert ('full', 'rollover') not in results

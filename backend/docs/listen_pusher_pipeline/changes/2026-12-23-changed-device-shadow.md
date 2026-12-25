@@ -24,10 +24,24 @@ id, so a shared platform cannot prove one phone. Nothing is archived, appended, 
   files also need the [rollover identity rule](https://github.com/BasedHardware/omi/pull/29719).
 - `omi_record_wal_handoff_device_shadow_audio_seconds_total{outcome}`: `unmatched` is audio not proven to be
   on the server. It is an upper bound on missing audio.
+- `omi_record_wal_handoff_device_shadow_detail_total{result,overlap,order,playback}` describes the same compared
+  files. Only `full` with `order="exact"` and `playback="listed"` could ever be confirmed.
+  - `overlap`: frame times overlap in the live packs. `empty` is at a packet without audio, stamped on arrival
+    before [2026-12-18](2026-12-18-empty-archive-frame-clock.md); `audio` is between two packets with audio.
+  - `order`: `exact` means the packets follow each other in the live packs with nothing between them.
+  - `playback`: `listed` means the recording's `chunk_spans` cover every second of the file and the pieces they name
+    are stored now. `missing`: the list lacks some seconds. `gone`: a listed piece isn't stored, so it would play as
+    silence. `unknown`: the list has no spans. `error`: the check failed.
 - `skip_not_ready` means the record was still transcribing or open. It and the errors count every attempt, because
   the next retry checks again.
 - Other counts are comparisons, not people. A file is compared again after the coverage memo expires (6 hours by
-  default). The `record` hash prefix in the log line groups files by recording.
+  default).
+
+## Overlapping frame times
+
+One pack with overlapping frame times used to fail the whole comparison (`check_failed`, 92% of all results on
+2026-12-24). This count now reads such a pack: packets still match only by hash and in order, and never across a break
+in the live times. Playback and the paths that answer a phone keep refusing it.
 
 Recordings held by Go never reach this path. `omi_record_wal_handoff_go_mismatch_total{cause="device"}` counts them.
 
@@ -35,6 +49,7 @@ Recordings held by Go never reach this path. `omi_record_wal_handoff_go_mismatch
 
 One comparison per process with its own slot, so it cannot make a real upload's packet proof busy. At most
 5 seconds, 48 MiB and 600 objects, plus about 25 Firestore reads and two per unit. The refusal waits for it, and
-the 5 seconds include time queued for a worker or on Redis.
+the 5 seconds include time queued for a worker or on Redis. A full match adds one listing of the recording's `chunks/`
+and `raw-live/` files.
 
 Set the switch to `false` to stop it. Tests: `tests/unit/test_record_wal_device_shadow.py`.
