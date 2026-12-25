@@ -2,6 +2,8 @@ package docstore
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 
 	"cloud.google.com/go/firestore"
@@ -135,6 +137,25 @@ func (t TenantReadTx) StreamChildren(q Stream, fn func(ScanRow) (bool, error)) e
 	return t.tx.each(query, fn)
 }
 
+// GetPaths reads tenant documents of any collections in one batch of the fenced
+// snapshot, each path as Get takes it. Results follow paths; a missing document
+// is a zero Snapshot.
+func (t TenantReadTx) GetPaths(paths ...[]string) ([]Snapshot, error) {
+	docs := make([]*firestore.DocumentRef, len(paths))
+	for i, path := range paths {
+		ref, err := Doc("users", t.tx.owner, path...)
+		if err != nil {
+			return nil, err
+		}
+		docs[i] = t.tx.store.client.Doc(ref.path)
+	}
+	batch, err := t.tx.tx.GetAll(docs)
+	if err != nil {
+		return nil, classifyMarkerRead(err)
+	}
+	return decodeSnapshots(batch, len(paths))
+}
+
 // GetMany reads a direct subcollection in the fenced snapshot. Accounting
 // meters one read per distinct ID (including misses) in the single batch.
 // Results follow ids, including duplicates. Missing documents are zero Snapshots.
@@ -171,6 +192,43 @@ func (t TenantReadTx) GetMany(collection string, ids []string) ([]Snapshot, erro
 		ordered[i] = batch[positions[id]]
 	}
 	return decodeSnapshots(ordered, len(ids))
+}
+
+// maxMasked is the largest set of ids Firestore takes in one "in" filter.
+const maxMasked = 30
+
+// GetMasked is GetMany with a field mask, for rows whose other fields are large. The
+// batch lookup takes no mask in a transaction, so each 30 distinct ids are one query.
+func (t TenantReadTx) GetMasked(collection string, ids, fields []string) ([]Snapshot, error) {
+	if !validSegment(collection) || len(fields) == 0 {
+		return nil, ErrPath
+	}
+	client := t.tx.store.client
+	var refs []*firestore.DocumentRef
+	positions := make(map[string][]int, len(ids))
+	for i, id := range ids {
+		ref, err := Doc("users", t.tx.owner, collection, id)
+		if err != nil {
+			return nil, err
+		}
+		if positions[id] = append(positions[id], i); len(positions[id]) == 1 {
+			refs = append(refs, client.Doc(ref.path))
+		}
+	}
+	out := make([]Snapshot, len(ids))
+	for batch := range slices.Chunk(refs, maxMasked) {
+		query := batch[0].Parent.Select(fields...).Where(firestore.DocumentID, "in", batch)
+		err := t.tx.each(query, func(row ScanRow) (bool, error) {
+			for _, i := range positions[row.Path[strings.LastIndex(row.Path, "/")+1:]] {
+				out[i] = Snapshot{Exists: true, Fields: maps.Clone(row.Fields), UpdateTime: row.UpdateTime}
+			}
+			return false, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // BatchAdmission is the projection used to distinguish a plan hold from active work.

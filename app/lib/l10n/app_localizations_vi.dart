@@ -34,6 +34,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get deleteConversationTitle => 'Xóa cuộc trò chuyện?';
 
   @override
+  String get conversationDeleteCloudWarning =>
+      'Các bản sao trên đám mây sẽ bị xóa khỏi tài khoản và tất cả thiết bị đã đồng bộ của bạn. Sau khi hết thời gian hoàn tác, thao tác xóa sẽ có hiệu lực vĩnh viễn.';
+
+  @override
   String get deleteConversationMessage => 'Thao tác này cũng sẽ xóa các kỷ niệm, nhiệm vụ và tệp âm thanh liên quan.';
 
   @override
@@ -9069,7 +9073,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncStatusRetrying => 'Không xử lý được — đang thử lại';
 
   @override
-  String get syncStatusFailed => 'Thất bại — nhấn Thử lại';
+  String get syncStatusFailed => 'Tải lên thất bại';
 
   @override
   String get syncStatusFileUnavailable => 'Tệp không khả dụng';
@@ -9347,6 +9351,28 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get deviceOnboardingStatusTurningOff => 'Đang tắt…';
+
+  @override
+  String get deviceRecordingAfterSetup => 'Sau khi thiết lập, nhấn nút Omi hai lần để bắt đầu ghi âm.';
+
+  @override
+  String get deviceRecordingAutomatic => 'Luôn bật';
+
+  @override
+  String get deviceRecordingAutomaticHint => 'Omi tự động ghi âm.';
+
+  @override
+  String get deviceRecordingChoiceFailed => 'Không thể xác nhận trạng thái ghi âm. Hãy kiểm tra kết nối rồi thử lại.';
+
+  @override
+  String get deviceRecordingChoiceTitle => 'Khi nào Omi nên ghi âm?';
+
+  @override
+  String get deviceRecordingOnDemand => 'Khi cần';
+
+  @override
+  String get deviceRecordingOnDemandHint =>
+      'Khi điện thoại đã kết nối, nhấn nút trên Omi hai lần để bắt đầu hoặc tạm dừng ghi âm.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Tùy chỉnh nhấn đúp';
@@ -13087,7 +13113,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get firstCaptureDescription => 'Choose how you want to capture your first conversation.';
 
   @override
-  String get firstCaptureOmi => 'I Have an Omi';
+  String get firstCaptureOmi => 'Tôi có Omi';
 
   @override
   String get firstCapturePhone => 'This Phone';
@@ -13242,6 +13268,9 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get paywallTrialBrand => 'Omi Pro';
+
+  @override
+  String get paywallPhoneCallsHeadline => 'Ghi âm cuộc gọi điện thoại của bạn với Omi';
 
   @override
   String get paywallTrialHeadline => 'Đây là cách dùng thử miễn phí của bạn hoạt động.';
@@ -13518,6 +13547,31 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get onboardingConnectTapToConnect => 'Chạm vào Omi của bạn để kết nối.';
+
+  @override
+  String get waitingRoomTitle => 'Bạn cần có Omi để bắt đầu';
+
+  @override
+  String get waitingRoomBody =>
+      'Đây là mặt dây chuyền nhỏ bạn đeo trên người. Nó biến các cuộc trò chuyện của bạn thành bản tóm tắt và nhiệm vụ.';
+
+  @override
+  String get waitingRoomOrderedTitle => 'Omi của bạn đang trên đường đến';
+
+  @override
+  String get waitingRoomOrderedBody => 'Khi nhận được, hãy quay lại đây và kết nối. Chỉ mất khoảng một phút.';
+
+  @override
+  String get waitingRoomArrived => 'Omi của tôi đã đến';
+
+  @override
+  String get waitingRoomStepOrdered => 'Đã đặt hàng';
+
+  @override
+  String get waitingRoomTrackOrder => 'Theo dõi đơn hàng';
+
+  @override
+  String get waitingRoomTrackOrderDetail => 'Đăng nhập bằng email bạn đã dùng để đặt hàng';
 
   @override
   String get onboardingNoOmiYet => 'Bạn chưa có Omi?';
@@ -14406,7 +14460,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get syncRejectionTooLarge => 'Quá lớn';
 
   @override
-  String get syncCardUploadsPaused => 'Tải lên tạm dừng trong chốc lát — sẽ tự động tiếp tục';
+  String get syncCardUploadsPaused => 'Tải lên tạm dừng trong chốc lát. Sẽ tự động tiếp tục.';
 
   @override
   String episodeContinues(Object title) {
@@ -15313,7 +15367,7 @@ class AppLocalizationsVi extends AppLocalizations {
   }
 
   @override
-  String get freeCapBody => 'Omi vẫn đang ghi âm.';
+  String get freeCapBody => 'Tính năng chép lời miễn phí trên đám mây đã tạm dừng.';
 
   @override
   String get omiProPlanName => 'Omi Pro';
@@ -15328,10 +15382,10 @@ class AppLocalizationsVi extends AppLocalizations {
   String get freeCapProWaiting => 'Chép lời các bản ghi đang chờ';
 
   @override
-  String get planChoiceRowTitle => 'Omi vẫn đang ghi âm';
+  String get planChoiceRowTitle => 'Chọn cách tiếp tục chép lời';
 
   @override
-  String get planChoiceRowSubtitle => 'Chọn cách tiếp tục chép lời';
+  String get planChoiceRowSubtitle => 'Omi Pro hoặc trên điện thoại này';
 
   @override
   String get freeCapPhoneSubtitle => 'Miễn phí. Giữ nguyên cho đến khi bạn chuyển lại.';
@@ -16049,7 +16103,40 @@ class AppLocalizationsVi extends AppLocalizations {
   String get homeLockedSubtitle => 'Được lưu an toàn · Mở khóa để đọc';
 
   @override
-  String get homeLockedSubtitleNoPlans => 'Được lưu trữ an toàn · Nâng cấp để xử lý';
+  String get homeLockedSubtitleNoPlans => 'Được lưu an toàn · tạm dừng xử lý';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ghi chú cũ hơn',
+      one: '1 ghi chú cũ hơn',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Hơn 30 ngày · không bị xóa';
+
+  @override
+  String get olderNotesTitle => 'Cũ hơn 30 ngày';
+
+  @override
+  String get olderNotesPlan => 'Gói miễn phí hiển thị ghi chú trong 30 ngày qua. Pro hiển thị lại các ghi chú cũ hơn.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Ghi chú cũ hơn sẽ cần Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Từ $date, gói miễn phí hiển thị ghi chú trong $days ngày qua. Ghi chú cũ hơn sẽ bị ẩn, không bị xóa. Pro hiển thị lại tất cả. Bạn có thể xuất mọi thứ bất cứ lúc nào trong Cài đặt, ở mục $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Không có gì bị xóa. Bạn có thể xuất mọi thứ trong Cài đặt, ở mục $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Mất lâu hơn bình thường';
@@ -16428,7 +16515,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Đã vượt quá số phút đám mây của tháng này. Điện thoại sẽ phiên âm miễn phí khi đang sạc.';
+      'Omi đã giữ bản ghi âm này trên điện thoại của bạn. Điện thoại sẽ chép lời miễn phí khi đang sạc.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Đang phiên âm trên điện thoại này…';
@@ -16441,10 +16528,10 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Điện thoại này không thể phiên âm nội dung này. Hãy dùng số phút của tháng này hoặc nâng cấp.';
+      'Điện thoại này không thể chép lời trực tiếp trên thiết bị. Nâng cấp lên Omi Pro để chép lời trên đám mây.';
 
   @override
-  String get processOnPhoneNow => 'Xử lý ngay trên điện thoại';
+  String get processOnPhoneNow => 'Chép lời trên điện thoại này';
 
   @override
   String get useThisMonthsMinutes => 'Dùng số phút của tháng này';
@@ -17548,6 +17635,173 @@ class AppLocalizationsVi extends AppLocalizations {
   String get diagnosticsHistoryUnavailable => 'Lịch sử kết nối không khả dụng';
 
   @override
+  String get beeAudioKeyTitle => 'Khóa âm thanh Bee';
+
+  @override
+  String get beeAudioKeyIntro =>
+      'Firmware Bee 0.6.1 trở lên mã hóa âm thanh. Omi giải mã âm thanh trên điện thoại này bằng khóa của vòng đeo tay của bạn. Vòng đeo tay đã có khóa sẽ không nhận khóa mới, vì vậy Omi cần khóa mà vòng đang dùng. Hãy lấy khóa bằng thông tin đăng nhập Bee hoặc dán khóa nếu bạn đã có. Khóa chỉ cần lấy một lần và sau đó được dùng lại.';
+
+  @override
+  String get beeAudioKeyStoredNone => 'Chưa lưu khóa nào cho vòng đeo tay này';
+
+  @override
+  String get beeAudioKeyStoredToken => 'Đã lưu: token khóa Bee đầy đủ';
+
+  @override
+  String get beeAudioKeyStoredBareKey => 'Đã lưu: khóa âm thanh 16 byte';
+
+  @override
+  String beeAudioKeyLastConnection(String status) {
+    return 'Kết nối gần nhất: $status';
+  }
+
+  @override
+  String get beeAudioKeyFetchTitle => 'Lấy khóa bằng tài khoản Bee của bạn';
+
+  @override
+  String get beeAudioKeyFetchBody =>
+      'Omi gửi các yêu cầu giống như ứng dụng Bee. Dán token phiên của bạn (tiêu đề x-bee-token từ một yêu cầu của ứng dụng Bee) và cụm mật khẩu khôi phục, hoặc các giá trị x-bee-proof và x-bee-secret từ cùng yêu cầu đó. Chúng chỉ được gửi đến máy chủ của Bee và không được lưu. Chỉ khóa lấy được mới được giữ lại, trong bộ nhớ an toàn của điện thoại này.';
+
+  @override
+  String get beeAudioKeyConnectFirst => 'Hãy kết nối vòng đeo tay trước để Omi có thể đọc ID thiết bị của nó.';
+
+  @override
+  String get beeAudioKeySessionTokenLabel => 'Token phiên (x-bee-token)';
+
+  @override
+  String get beeAudioKeyPassphraseLabel => 'Cụm mật khẩu khôi phục';
+
+  @override
+  String get beeAudioKeyOrProofSecret => 'Hoặc, thay cho cụm mật khẩu:';
+
+  @override
+  String get beeAudioKeyProofLabel => 'Bằng chứng (x-bee-proof)';
+
+  @override
+  String get beeAudioKeySecretLabel => 'Bí mật (x-bee-secret)';
+
+  @override
+  String get beeAudioKeyFetchButton => 'Lấy khóa';
+
+  @override
+  String get beeAudioKeyFetching => 'Đang lấy...';
+
+  @override
+  String get beeAudioKeyPasteTitle => 'Dán khóa bạn đã có';
+
+  @override
+  String get beeAudioKeyPasteBody =>
+      'Dán khóa âm thanh 16 byte hoặc token khóa Bee đầy đủ 108 byte, ở dạng hex hoặc base64. Cũng có thể dán cả khung cài đặt khóa, phần 18 C0 ở đầu sẽ tự động được xóa.';
+
+  @override
+  String get beeAudioKeyPasteLabel => 'Khóa hoặc token khóa';
+
+  @override
+  String get beeAudioKeyInvalid => 'Cần khóa 16 byte hoặc token khóa Bee 108 byte, ở dạng hex hoặc base64.';
+
+  @override
+  String get beeAudioKeyWrongBracelet => 'Token khóa này được cấp cho một vòng đeo tay khác.';
+
+  @override
+  String get beeAudioKeySave => 'Lưu khóa';
+
+  @override
+  String get beeAudioKeyReplace => 'Thay khóa';
+
+  @override
+  String get beeAudioKeyCopy => 'Sao chép khóa';
+
+  @override
+  String get beeAudioKeyRemove => 'Xóa khóa';
+
+  @override
+  String get beeAudioKeyRemoveTitle => 'Xóa khóa âm thanh Bee?';
+
+  @override
+  String get beeAudioKeyRemoveBody =>
+      'Omi sẽ không thể giải mã âm thanh từ vòng đeo tay này cho đến khi bạn thêm lại khóa. Khóa trên vòng đeo tay không thay đổi. Hãy sao chép khóa trước nếu bạn muốn giữ lại.';
+
+  @override
+  String get beeAudioKeySaved => 'Đã lưu khóa. Ngắt kết nối rồi kết nối lại vòng đeo tay để sử dụng khóa.';
+
+  @override
+  String get beeAudioKeyCopied => 'Đã sao chép khóa. Hãy cất giữ ở nơi riêng tư.';
+
+  @override
+  String get beeAudioKeySaveFailed => 'Không thể lưu khóa.';
+
+  @override
+  String get beeAudioKeyFetchFailed => 'Không thể lấy khóa. Hãy thử lại.';
+
+  @override
+  String get beeFetchSessionRejected => 'Bee không chấp nhận token phiên. Hãy sao chép token mới và thử lại.';
+
+  @override
+  String get beeFetchRecoveryNotFound => 'Bee không trả về khóa khôi phục cho tài khoản này.';
+
+  @override
+  String get beeFetchWrongPassphrase => 'Cụm mật khẩu khôi phục không khớp. Hãy kiểm tra các từ và thử lại.';
+
+  @override
+  String get beeFetchCredentialsRejected => 'Bee không chấp nhận bằng chứng và bí mật.';
+
+  @override
+  String get beeFetchUnreadableResponse => 'Phản hồi của Bee không chứa token khóa cho vòng đeo tay này.';
+
+  @override
+  String get beeFetchNetwork => 'Không thể kết nối tới máy chủ của Bee. Hãy kiểm tra kết nối và thử lại.';
+
+  @override
+  String get beeFetchServerError => 'Máy chủ của Bee trả về lỗi. Hãy thử lại sau.';
+
+  @override
+  String get beeEncryptionReady => 'Âm thanh được mã hóa đang hoạt động.';
+
+  @override
+  String get beeEncryptionAwaitingAudio => 'Đã đặt khóa. Đang chờ âm thanh từ vòng tay để xác nhận.';
+
+  @override
+  String get beeEncryptionOpus => 'Vòng đeo tay gửi âm thanh Opus, loại mà Omi chưa giải mã được từ Bee.';
+
+  @override
+  String get beeEncryptionNoSecureIds => 'Vòng đeo tay không phản hồi yêu cầu ID bảo mật.';
+
+  @override
+  String get beeEncryptionSealedNoKey => 'Vòng đeo tay đã có khóa. Hãy lấy hoặc dán khóa tại đây, rồi kết nối lại.';
+
+  @override
+  String get beeEncryptionNeedsFullToken =>
+      'Vòng đeo tay chưa có khóa và cần token khóa Bee đầy đủ 108 byte. Hãy lấy token bằng tài khoản Bee của bạn.';
+
+  @override
+  String get beeEncryptionInstallNoReply => 'Vòng đeo tay không phản hồi việc cài đặt khóa.';
+
+  @override
+  String get beeEncryptionInstallRejected => 'Vòng đeo tay đã từ chối token khóa.';
+
+  @override
+  String get beeEncryptionNoSessionNonce => 'Vòng đeo tay không gửi nonce phiên.';
+
+  @override
+  String get beeEncryptionKeyDoesNotDecrypt =>
+      'Âm thanh đã đến nhưng không giải mã được. Có lẽ khóa đã lưu không phải của vòng đeo tay này.';
+
+  @override
+  String get beeEncryptionSetupFailed => 'Thiết lập âm thanh mã hóa thất bại. Hãy kết nối lại để thử lại.';
+
+  @override
+  String beeFirmwareNeedsKey(String name, String version) {
+    return '$name của bạn đang chạy firmware v$version, phiên bản mã hóa âm thanh.\n\nOmi có thể giải mã khi có khóa âm thanh của vòng đeo tay: mở Cài đặt thiết bị, nhấn Khóa âm thanh Bee, lấy khóa bằng tài khoản Bee hoặc dán khóa bạn đã có, rồi kết nối lại.\n\nCho đến khi thêm khóa, tính năng thu âm sẽ không hoạt động với firmware này.';
+  }
+
+  @override
+  String get beeAudioKeyCopyTitle => 'Sao chép khóa?';
+
+  @override
+  String get beeAudioKeyCopyBody =>
+      'Bất kỳ ai có khóa này đều có thể giải mã âm thanh từ vòng đeo tay của bạn, và các ứng dụng khác có thể đọc bảng nhớ tạm. Hãy dán khóa vào một nơi riêng tư ngay. Omi sẽ xóa bảng nhớ tạm sau 1 phút.';
+
+  @override
   String get restoreNoPlanHint =>
       'Không tìm thấy gói đang hoạt động. Lần mua của bạn có bao gồm Pro không? Hãy kiểm tra email đơn hàng để xem liên kết hoặc mã.';
 
@@ -17579,4 +17833,400 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Khôi phục chưa hoàn tất';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'Gói miễn phí của bạn chép lời trên điện thoại. Nâng cấp để chép lời trên đám mây.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Mỗi lần nhấn sẽ chuyển một bản ghi âm thành bản chép lời, không kèm tóm tắt và dùng số phút của tháng này.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Bản ghi âm này thuộc về các cuộc trò chuyện đã lưu, nên điện thoại không thể chép lời. Nâng cấp lên Omi Pro để chép lời trên đám mây.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Điện thoại sẽ chép lời miễn phí phần âm thanh dài $freeAmount khi đang sạc. Phần còn lại ($linkedAmount) thuộc về các cuộc trò chuyện đã lưu và cần Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Tiếp tục trên điện thoại này';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Tính năng chép lời trên đám mây kết thúc vào $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Tính năng chép lời trên đám mây hoạt động đến hết $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Tiếp tục nhận bản chép lời tức thì trên đám mây với Omi Pro. Nếu không, Omi sẽ chuyển sang chế độ chép lời miễn phí không giới hạn trên thiết bị — tự động qua đêm khi điện thoại đang sạc hoặc theo yêu cầu bất cứ lúc nào (tốn pin).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Điện thoại này không thể chép lời trực tiếp trên thiết bị. Nâng cấp lên Omi Pro để tiếp tục chép lời sau $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Vì sao điện thoại này không thể chép lời';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Tính năng chép lời ngoại tuyến tạm thời bị tạm dừng trên Android 17 để tránh sự cố ứng dụng. Bản ghi âm của bạn vẫn được lưu an toàn trên điện thoại — hoặc nâng cấp lên Omi Pro để chép lời tức thì trên đám mây.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Tính năng chép lời trên thiết bị cần bộ xử lý điện thoại 64-bit được hỗ trợ. Bản ghi âm của bạn vẫn được lưu an toàn trên điện thoại — hoặc nâng cấp lên Omi Pro để chép lời tức thì trên đám mây.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Tính năng chép lời trên thiết bị chưa khả dụng cho điện thoại hoặc ngôn ngữ này. Bản ghi âm của bạn vẫn được lưu an toàn trên điện thoại — hoặc nâng cấp lên Omi Pro để chép lời tức thì trên đám mây.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Vì sao điện thoại của bạn không thể chép lời bản ghi này';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Bản ghi âm này chứa phần lời nói bổ sung cho các cuộc trò chuyện đã lưu trên đám mây. Chép lời trên điện thoại sẽ tạo ra các cuộc trò chuyện trùng lặp. Nâng cấp lên Omi Pro để tự động gộp phần này vào các cuộc trò chuyện đã lưu.';
+
+  @override
+  String get phoneHelpHowTitle => 'Cách tính năng chép lời trên điện thoại hoạt động';
+
+  @override
+  String get phoneHelpChargingTitle => 'Miễn phí qua đêm khi sạc';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi tự động chép lời các bản ghi âm đã giữ lại khi điện thoại được cắm sạc (cần Wi-Fi một lần để tải mô hình nhận dạng giọng nói).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Theo yêu cầu bất cứ lúc nào';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Nhấn $button để xử lý ngay (tốn pin).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Tức thì với Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Nâng cấp để có bản chép lời trên đám mây theo thời gian thực và nhãn người nói, không cần chờ sạc.';
+
+  @override
+  String get leadAgentTitle => 'Agent chính';
+
+  @override
+  String leadAgentDescription(String name) {
+    return 'Chạm vào Pendant và nói. $name sẽ nhận được những gì bạn nói và trả lời trong cuộc trò chuyện riêng của nó.';
+  }
+
+  @override
+  String leadAgentNeedsSetup(String name) {
+    return '$name chưa thiết lập giọng nói. Hãy sao chép prompt này và dán cho $name. Mọi thứ bạn nói trước đó sẽ đợi nó.';
+  }
+
+  @override
+  String get leadAgentCopySetupPrompt => 'Sao chép prompt thiết lập giọng nói';
+
+  @override
+  String get leadAgentStatusListening => 'Chính · Đang nghe';
+
+  @override
+  String get leadAgentStatusWebhook => 'Chính · Webhook';
+
+  @override
+  String get leadAgentStatusQueuing => 'Chính · Đang xếp hàng khi ngoại tuyến';
+
+  @override
+  String get leadAgentStatusVoiceReady => 'Giọng nói đã sẵn sàng';
+
+  @override
+  String leadAgentSentTo(String name) {
+    return 'Đã gửi tới $name';
+  }
+
+  @override
+  String leadAgentSentDelivered(String name) {
+    return 'Đã gửi tới $name · Đã nhận';
+  }
+
+  @override
+  String leadAgentSentQueued(String name) {
+    return 'Đã gửi tới $name · Đang chờ';
+  }
+
+  @override
+  String get personaSourcesTitle => 'Let Your Persona Use Private Data?';
+
+  @override
+  String get personaSourcesPublishTitle => 'Make Your Persona Public?';
+
+  @override
+  String personaSourcesPublicBody(String name) {
+    return '“$name” is public. People who chat with it can learn from anything it uses.';
+  }
+
+  @override
+  String get personaSourcesNow => 'Right now that can include your private memories and recent conversations.';
+
+  @override
+  String personaSourcesPublishBody(String name) {
+    return 'Once “$name” is public, people who chat with it can learn from anything it uses. Choose what that is.';
+  }
+
+  @override
+  String get personaSourcesPublicOnly => 'Use Public Data Only';
+
+  @override
+  String get personaSourcesPublicOnlyDetail =>
+      'Only memories set to public and your connected X posts. Omi rewrites your persona and its description to match.';
+
+  @override
+  String get personaSourcesAllow => 'Allow Private Data';
+
+  @override
+  String get personaSourcesAllowDetail =>
+      'Also your private memories and recent conversations. Other people may find out what\'s in them.';
+
+  @override
+  String get personaSourcesLater =>
+      'Nothing changes until you choose. You can answer or change this in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesChangeLater => 'You can change this later in Settings, under Data & Privacy.';
+
+  @override
+  String get personaSourcesSavedPublicOnly => 'Saved. Omi is rewriting your persona.';
+
+  @override
+  String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
+
+  @override
+  String get personaSourcesSetting => 'Public Persona';
+
+  @override
+  String get personaSourcesSettingDetail => 'What people can learn from your persona';
+
+  @override
+  String get personaSourcesStatePublicOnly => 'Uses public memories and X posts only';
+
+  @override
+  String get personaSourcesStateAllowed => 'Can use private memories and conversations';
+
+  @override
+  String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
+
+  @override
+  String get freshNoOmiGetOne => 'Chưa có Omi? Mua ngay';
+
+  @override
+  String get freshKickerPrivacy => 'Quyền riêng tư';
+
+  @override
+  String get freshDataEncrypted => 'Được mã hóa';
+
+  @override
+  String get freshDataEncryptedDetail => 'Khi truyền và khi lưu trữ';
+
+  @override
+  String get freshDataOpenSource => 'Mã nguồn mở';
+
+  @override
+  String get freshDataOpenSourceDetail => 'Ai cũng có thể kiểm tra cách hoạt động';
+
+  @override
+  String get freshDataDelete => 'Xóa bất cứ lúc nào';
+
+  @override
+  String get freshDataDeleteDetail => 'Từng cuộc trò chuyện hoặc toàn bộ dữ liệu';
+
+  @override
+  String get freshKickerImportant => 'Quan trọng';
+
+  @override
+  String get freshPermissionsTitle => 'Bật thông báo và vị trí';
+
+  @override
+  String get freshPermissionsNoteIphone => 'iPhone sẽ hỏi bạn về từng quyền.';
+
+  @override
+  String get freshPermissionsNotePhone => 'Điện thoại sẽ hỏi bạn về từng quyền.';
+
+  @override
+  String get freshSampleNotification => 'Trò chuyện với Sam: 3 việc cần làm tiếp';
+
+  @override
+  String get freshSamplePlace => 'Cà phê với Sam';
+
+  @override
+  String get freshSamplePlaceDetail => 'Trung tâm · 10:30';
+
+  @override
+  String get freshNotificationsOffTitle => 'Thông báo đang tắt';
+
+  @override
+  String get freshNotificationsOffBody => 'Bạn sẽ không biết khi có bản tóm tắt hoặc nhiệm vụ mới.';
+
+  @override
+  String get freshLocationOffTitle => 'Vị trí đang tắt';
+
+  @override
+  String get freshLocationOffBody => 'Cuộc trò chuyện sẽ không hiển thị nơi diễn ra.';
+
+  @override
+  String get freshTurnOnInSettings => 'Bật trong Cài đặt';
+
+  @override
+  String get freshContinueWithout => 'Tiếp tục mà không bật';
+
+  @override
+  String get freshMoreLanguages => 'Ngôn ngữ khác';
+
+  @override
+  String get freshRedLightReady => 'Đèn đỏ nghĩa là đã sẵn sàng kết nối.';
+
+  @override
+  String get freshKickerTour => 'Hướng dẫn';
+
+  @override
+  String get freshTourBody => 'Làm quen nhanh qua thực hành. Khoảng 2 phút.';
+
+  @override
+  String get freshKickerAsk => 'Hỏi';
+
+  @override
+  String get freshAskTitle => 'Omi có thể trả lời câu hỏi của bạn';
+
+  @override
+  String get freshOneShortPress => 'Nhấn nhanh một lần';
+
+  @override
+  String get freshAskOutLoud => 'Hỏi thành tiếng bất cứ điều gì';
+
+  @override
+  String get freshPressAgain => 'Nhấn nút lần nữa khi bạn nói xong';
+
+  @override
+  String get freshVoiceOffDetail => 'Câu trả lời chỉ hiện trên màn hình';
+
+  @override
+  String get freshVoiceHeadphonesDetail => 'Riêng tư, chỉ mình bạn nghe';
+
+  @override
+  String get freshVoiceAlwaysDetail => 'Loa điện thoại khi không có tai nghe';
+
+  @override
+  String get freshKickerPower => 'Bật và tắt';
+
+  @override
+  String get freshTurnOffTitle => 'Cùng tìm hiểu cách tắt Omi của bạn';
+
+  @override
+  String get freshTurnOffDetail => 'Đèn tắt và Omi tắt theo';
+
+  @override
+  String get freshTurnOnTitle => 'Cùng tìm hiểu cách bật Omi của bạn';
+
+  @override
+  String get freshTurnOnPress => 'Nhấn nút một lần';
+
+  @override
+  String get freshTurnOnDetail => 'Omi rung và bắt đầu ghi âm lại';
+
+  @override
+  String get freshLightBlue => 'Xanh dương';
+
+  @override
+  String get freshLightRed => 'Đỏ';
+
+  @override
+  String get freshLightNone => 'Không có đèn';
+
+  @override
+  String get freshLightReady => 'Sẵn sàng kết nối';
+
+  @override
+  String get freshDoubleTapTitle => 'Chọn chức năng khi nhấn đúp';
+
+  @override
+  String get freshMuteDetail => 'Tạm dừng ghi âm khi bạn cần riêng tư';
+
+  @override
+  String get freshEndDetail => 'Lưu lại và bắt đầu cuộc trò chuyện mới';
+
+  @override
+  String get freshStarDetail => 'Đánh dấu là quan trọng';
+
+  @override
+  String get freshAskSummary => 'Nhấn, nói, rồi nhấn lại';
+
+  @override
+  String get freshVoiceAnswers => 'Trả lời bằng giọng nói';
+
+  @override
+  String get freshHoldButton => 'Giữ nút';
+
+  @override
+  String get freshReplay => 'Xem lại hướng dẫn này bất cứ lúc nào trong Cài đặt.';
+
+  @override
+  String get freshKickerFirstRecording => 'Bản ghi âm đầu tiên';
+
+  @override
+  String get freshWorkTitle => 'Bạn làm nghề gì?';
+
+  @override
+  String get freshWorkFounder => 'Nhà sáng lập';
+
+  @override
+  String get freshWorkManager => 'Quản lý';
+
+  @override
+  String get freshWorkEngineer => 'Kỹ sư';
+
+  @override
+  String get freshWhyTitle => 'Vì sao bạn chọn Omi?';
+
+  @override
+  String get freshChooseAny => 'Có thể chọn nhiều mục';
+
+  @override
+  String get freshWhyMeetings => 'Cuộc họp';
+
+  @override
+  String get freshWhyStudying => 'Học tập';
+
+  @override
+  String get freshKickerOneQuestion => 'Một câu hỏi';
+
+  @override
+  String get freshKickerAiTools => 'Công cụ AI';
+
+  @override
+  String get freshAiToolsTitle => 'Cho AI của bạn đôi tai';
+
+  @override
+  String freshAiToolsConnect(String app) {
+    return 'Kết nối $app';
+  }
+
+  @override
+  String get freshKickerAlmostThere => 'Sắp xong rồi';
+
+  @override
+  String get freshUseOnMac => 'Dùng Omi trên máy Mac';
+
+  @override
+  String get freshWhileYouWait => 'Trong lúc chờ đợi';
+
+  @override
+  String get freshTrialReminder => 'Chúng tôi sẽ nhắc bạn trước khi thời gian dùng thử kết thúc.';
 }

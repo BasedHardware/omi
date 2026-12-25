@@ -184,17 +184,10 @@ class PaymentMethodProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clearUserData() {
+  @override
+  void dispose() {
     _sessionGeneration++;
-    _activeMethod = null;
     _isStripePolling = false;
-    _isLoading = false;
-    _stripeConnectionState = PaymentConnectionState.notConnected;
-    _payPalConnectionState = PaymentConnectionState.notConnected;
-    _filteredCountries = _supportedCountries;
-    _searchQuery = '';
-    _selectedCountryId = null;
-    paypalDetails = null;
-    notifyListeners();
+    super.dispose();
   }
 }

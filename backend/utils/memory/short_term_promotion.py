@@ -20,6 +20,7 @@ from database.memory_collections import MemoryCollections
 from database.memory_outbox_worker import (
     CanonicalMemoryOutboxSideEffects,
     CanonicalMemoryOutboxWorkerConfig,
+    ExactCandidate,
     run_canonical_memory_outbox_worker_tick,
 )
 from database.review_queue import purge_stale_review_conflicts_for_memories
@@ -186,6 +187,20 @@ def _canonical_outbox_worker_config(*, run_id: str, event_limit: int = 100) -> C
     )
 
 
+def drain_canonical_outbox_candidate(
+    uid: str, *, db_client: Any, run_id: str, candidate: ExactCandidate
+) -> Dict[str, Any]:
+    """Deliver a single authorized event using its reservation guard and clock."""
+    return _drain_canonical_outbox(
+        uid,
+        db_client=db_client,
+        run_id=run_id,
+        now=candidate.clock(),
+        candidate=candidate,
+        job_budget_guard=candidate.guard,
+    )
+
+
 def _drain_canonical_outbox(
     uid: str,
     *,
@@ -193,6 +208,7 @@ def _drain_canonical_outbox(
     run_id: str,
     now: datetime,
     max_ticks: int = 5,
+    candidate: Optional[ExactCandidate] = None,
     job_budget_guard: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
     """Drain a bounded pass, not just one page, so one maintenance run projects its own commits."""
@@ -200,6 +216,8 @@ def _drain_canonical_outbox(
     # checked between vector deletes instead of after a 100-event page.
     event_limit = 1 if job_budget_guard is not None else 100
     tick_limit = 500 if job_budget_guard is not None else max_ticks
+    if candidate is not None:
+        event_limit = tick_limit = 1
     config = _canonical_outbox_worker_config(run_id=run_id, event_limit=event_limit)
     aggregate: Dict[str, Any] = {
         "uid": uid,
@@ -225,6 +243,7 @@ def _drain_canonical_outbox(
             config=config,
             side_effects=side_effects,
             now=now,
+            candidate=candidate,
         )
         aggregate["ticks"] += 1
         for key in (

@@ -9,6 +9,12 @@ import type { BackendSegment, SyncSegment } from '../../../shared/types'
 // brief network blip must not end the recording. (Previously any close was
 // terminal: 3 attempts, no resume, then error-stop.)
 export const MAX_RECONNECT_ATTEMPTS = 10
+// Once that budget is spent, always-on capture makes one attempt about once a minute.
+export const RESUME_INTERVAL_MS = 60_000
+export const RESUME_JITTER_MS = 10_000
+// The network returning or the PC waking brings that attempt forward, but never
+// closer than this to the last failure, so a flapping network cannot cause a storm.
+export const RESUME_MIN_GAP_MS = 10_000
 const RECONNECT_MAX_MS = 32_000
 // A 429 is the server explicitly saying "slow down", so a rate-limited drop backs
 // off from at least this floor rather than the usual 2s first step.
@@ -81,6 +87,16 @@ const PERMANENT_SOURCE_ERROR_NAMES = new Set([
 export function isRetryableDropError(message: string, name?: string): boolean {
   if (name && PERMANENT_SOURCE_ERROR_NAMES.has(name)) return false
   return !isQuotaExhaustedMessage(message) && !/not signed in|requires sign-in/i.test(message)
+}
+
+// The server refused this account's sign-in: an HTTP rejection of the handshake, an
+// auth close from /v4/listen, or a Firebase session that is permanently dead.
+const SIGN_IN_REFUSAL =
+  /Unexpected server response: 40[123]\b|\((400[14]\)|1008\) (Invalid|Auth|Bad u))|auth\/(user-token-expired|user-disabled|user-not-found|invalid-user-token)/i
+
+/** Whether always-on capture may keep trying after the reconnect budget is spent. */
+export function canResumeAfterOutage(message: string, name?: string): boolean {
+  return isRetryableDropError(message, name) && !SIGN_IN_REFUSAL.test(message)
 }
 
 /** Whether a retryable drop was a backend rate-limit. The ws handshake surfaces a

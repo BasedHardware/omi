@@ -27,8 +27,8 @@ from utils.batch_pipeline.go_transport import (
 logger = logging.getLogger(__name__)
 # Never expose arbitrary remote headers or exception text to Cloud Logging.
 _REJECTION_TAGS = frozenset(
-    'owner_proof byok_disabled wire envelope manifest expired deleted privacy receipt_conflict invalid_input '
-    'epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
+    'owner_proof byok_disabled wire envelope manifest expired deleted privacy privacy_pending receipt_conflict '
+    'invalid_input epoch_sealed store wav epoch generation funding route capture vendor_spans metadata'.split()
 )
 
 
@@ -78,6 +78,7 @@ class Upload:
 
     def __init__(self, uid):
         self.uid = uid
+        self._capture = None
         self._owner = uid.encode()
         self._file = TemporaryFile()
         self._journal = {}
@@ -110,10 +111,17 @@ class Upload:
     def handle(self):
         return upload_handle(self.keys())
 
+    def bind_capture(self, facts):
+        """Upload-wide facts for the new conversation. Facts workerd would refuse never cost the audio."""
+        encoded = _json_bytes(facts)
+        if len(encoded) > MAX_CAPTURE_BYTES:  # An oversized place must not cost the v3 verdict.
+            encoded = _json_bytes({'v3': True}) if facts.get('v3') else None
+        self._capture = encoded
+
     def bind_journal(self, bucket, claim):
         self._journal = {'journal_bucket': bucket, 'journal_claim': claim}
 
-    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False):
+    def submit(self, total_files, lane, *, content_id=None, record=None, send_by=None, byok=False, grant=None):
         """``record`` carries native_record evidence: ``ranges`` and an optional ``finish``.
 
         A record admission is one request or none. Splitting it would stage early
@@ -128,6 +136,10 @@ class Upload:
 
         ``byok`` signs BYOK funding into every request's owner proof; workerd
         stamps it on each chunk (#27933). No key is sent.
+
+        ``grant`` is ``('funded' | seconds, 'YYYY-MM')``: the edge's one allowance
+        decision. Workerd admits what it allows instead of reading the plan again; it
+        is signed in its own header and ignored by an older workerd.
         """
         keys = self.keys()
         handle = self.handle()
@@ -167,6 +179,8 @@ class Upload:
                         allow_staged=True,
                         send_by=send_by,
                         byok=byok,
+                        grant=grant,
+                        capture=self._capture,
                     )
                     or accepted
                 )
@@ -175,13 +189,26 @@ class Upload:
             part.append(self._file.read(length))
             remaining -= length + (len(part) > 1)
         accepted = (
-            _submit(self.uid, b''.join([head, b','.join(part), tail]), handle, send_by=send_by, byok=byok) or accepted
+            _submit(
+                self.uid,
+                b''.join([head, b','.join(part), tail]),
+                handle,
+                send_by=send_by,
+                byok=byok,
+                grant=grant,
+                capture=self._capture,
+            )
+            or accepted
         )
         return {'upload_id': handle, 'disposition': 'accepted' if accepted else 'cache_hit'}
 
 
 class AdmissionPrivacyBlocked(GoAdmissionUnavailable):
     """Only an explicit workerd privacy fence. Native record custody remains ambiguous."""
+
+
+class AdmissionPrivacyPending(GoAdmissionUnavailable):
+    """Workerd refused the audio only until a running privacy cleanup settles. The same upload may retry."""
 
 
 class AdmissionEpochSealed(GoAdmissionUnavailable):
@@ -236,12 +263,35 @@ def _submit_failure(status, phase, error, detail=None):
     return AdmissionFailure.TRANSPORT
 
 
+# A workerd built before these facts ignores the header. Its body decoder would refuse them.
+CAPTURE_HEADER = 'X-Omi-Session-Capture'
+MAX_CAPTURE_BYTES = 4096
+AUDIO_PATH = '/internal/batch/session-audio'
+AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
+AUDIO_OWNED_PATH = '/internal/batch/session-audio-owned'
+AUDIO_PIECES_PER_CALL = 5000
+EVIDENCE_PATH = '/internal/batch/session-evidence'
+MAX_EVIDENCE_BYTES = 64 << 20  # workerd stops adding results at 4 MiB, but always sends the first one.
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
+COVER_DUE_PATH = '/internal/batch/session-cover-due'
+USAGE_PATH = '/internal/batch/session-usage'
 PAID_RELEASE_STATES = frozenset({'processing', 'none', 'capped', 'unpaid'})
 
 
 def _call(
-    method, path, uid, payload=None, *, byok=None, send_by=None, timeout=HTTP_TIMEOUT_SECONDS, token_timeout=None
+    method,
+    path,
+    uid,
+    payload=None,
+    *,
+    byok=None,
+    send_by=None,
+    timeout=HTTP_TIMEOUT_SECONDS,
+    token_timeout=None,
+    grant=None,
+    capture=None,
+    replay=False,
+    limit=65536,
 ):
     origin, audience = workerd_endpoint()
     secret = session_edge_key().encode()
@@ -266,6 +316,14 @@ def _call(
     if byok is not None:
         subject += ":byok" if byok else ":platform"
     proof = _b64(hmac.digest(secret, f'{method}\n{path}\n{subject}'.encode(), hashlib.sha256))
+    grant_header = {}
+    if grant is not None and (byok is False or path == PAID_RELEASE_PATH):
+        # Its own header, signed over the proof's subject: an older workerd never reads it.
+        claim = f'{grant[0]}:{grant[1]}'
+        signature = _b64(
+            hmac.digest(secret, f'allowance\n{method}\n{path}\n{subject}\n{claim}'.encode(), hashlib.sha256)
+        )
+        grant_header = {'X-Omi-Allowance': f'{claim}.{signature}'}
     status = 0
     reason = 'identity'
     detail = None
@@ -285,12 +343,17 @@ def _call(
             headers={
                 'Authorization': 'Bearer ' + token,
                 'X-Omi-Session-Owner': f'{subject}.{proof}',
+                **grant_header,
+                **({'X-Omi-Session-Replay': '1'} if replay else {}),
                 'Content-Type': 'application/json',
+                **({CAPTURE_HEADER: _b64(capture)} if capture else {}),
             },
             timeout=httpx.Timeout(timeout, connect=min(3, timeout)),
             follow_redirects=False,
         ) as response:
             status = response.status_code
+            if status == 409 and (replay or path == '/internal/batch/session-receipt'):
+                raise AdmissionPrivacyBlocked('deleted session receipt')
             # A paid release must not read a workerd without the route as done: only 410 is final there.
             if path != ADMISSION_PATH and (status == 410 or (status == 404 and path != PAID_RELEASE_PATH)):
                 return None
@@ -301,10 +364,12 @@ def _call(
                     detail = response.headers.get('X-Omi-Session-Rejection-Detail')
                 raise ValueError
             reason = 'receipt'
-            reply = json.loads(read_workerd_receipt(response, 65536))
+            reply = json.loads(read_workerd_receipt(response, limit))
             if not isinstance(reply, dict):
                 raise ValueError
             return reply
+    except AdmissionPrivacyBlocked:
+        raise
     except Exception as error:
         if isinstance(error, _NotSent):
             raise AdmissionNotSent('session admission send deadline passed before sending') from None
@@ -316,6 +381,8 @@ def _call(
             if status == 503 and reason == 'epoch_sealed':
                 # Only a single-request native claim can hand back on this proof.
                 raise AdmissionEpochSealed('session epoch sealed', reason=failure) from None
+            if status == 503 and reason == 'privacy_pending':
+                raise AdmissionPrivacyPending('session admission waits for a privacy cleanup', reason=failure) from None
             if status == 410 and reason in {'deleted', 'privacy'}:
                 raise AdmissionPrivacyBlocked('session admission blocked by privacy fence') from None
         # Workerd answers 401 only before admission or after an expired admission rolled back.
@@ -324,14 +391,39 @@ def _call(
         raise GoAdmissionUnavailable('session workerd request unavailable', reason=failure) from None
 
 
-def release_paid_held(uid, key, *, timeout, dry_run=False):
-    """Run workerd's ProcessHeld for an owner whose paid plan is saved; workerd reads the plan itself.
+def cover_due(after, limit):
+    """Look at the next owners by ID: ``([[oldest arrival, uid], ...] of those at risk, where to go on)``.
+
+    At risk is held audio that expires within a day, or expired and is still stored. An empty
+    second value is the end. The list spans owners, so workerd checks this service's identity and there is no owner proof.
+    """
+    origin, audience = workerd_endpoint()
+    try:
+        token = fetch_id_token(partial(GoogleRequest(), timeout=2), audience)
+        response = httpx.post(
+            origin + COVER_DUE_PATH,
+            json={'version': 1, 'after': after, 'limit': limit},
+            headers={'Authorization': f'Bearer {token}'},
+            timeout=30,
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+        reply = response.json()
+        if reply['version'] != 1:
+            raise ValueError
+        return [[float(owner['oldest']), str(owner['uid'])] for owner in reply['owners'] or []], str(reply['next'])
+    except Exception as error:
+        raise GoAdmissionUnavailable(f'cover listing unavailable: {type(error).__name__}') from None
+
+
+def release_paid_held(uid, key, *, timeout, dry_run=False, grant=None):
+    """Release a covered owner's held audio under the signed allowance decision; without one workerd reads the plan.
 
     A dry run answers what the release would do and writes nothing. None when workerd has
     erased the owner. Raises GoAdmissionUnavailable when the call may be retried.
     """
     body = {'key': key, 'dry_run': True} if dry_run else {'key': key}
-    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2)
+    reply = _call('POST', PAID_RELEASE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2, grant=grant)
     if reply is None:
         return None
     if (
@@ -342,6 +434,20 @@ def release_paid_held(uid, key, *, timeout, dry_run=False):
     ):
         raise GoAdmissionUnavailable('paid release receipt mismatch')
     return reply
+
+
+def usage(uid):
+    """``{'periods': {period: seconds}, 'fresh': {...}, 'metered': {...}}`` of ordinary speech workerd settled for the owner, or None."""
+    reply = _call('GET', USAGE_PATH, uid, timeout=5, token_timeout=2)
+    if not (isinstance(reply, dict) and reply.get('version') == 1 and isinstance(reply.get('periods'), dict)):
+        return None
+    fresh = reply.get('fresh')
+    metered = reply.get('metered')
+    return {
+        'periods': reply['periods'],
+        'fresh': fresh if isinstance(fresh, dict) else {},
+        'metered': metered if isinstance(metered, dict) else {},
+    }
 
 
 def native_record_ready(uid: str, *, declared_server_batch=False) -> bool:
@@ -372,8 +478,12 @@ def require_ready_transport(uid):
         raise GoCohortRefused('Go session readiness probe failed', cause=RefusalCause.READINESS)
 
 
-def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
+def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False, grant=None, capture=None):
     bound = {} if send_by is None else {'send_by': send_by}
+    if grant is not None:
+        bound['grant'] = grant
+    if capture:
+        bound['capture'] = capture
     reply = _call('POST', ADMISSION_PATH, uid, body, byok=byok, **bound)
     dispositions = {'accepted', 'cache_hit', 'staged'} if allow_staged else {'accepted', 'cache_hit'}
     if (
@@ -388,6 +498,78 @@ def _submit(uid, body, handle, *, allow_staged=False, send_by=None, byok=False):
             failure = AdmissionFailure.STAGED
         raise GoAdmissionUnavailable('session admission has no accepted receipt', reason=failure)
     return reply['disposition'] == 'accepted'
+
+
+def _session_call(path, uid, body):
+    """A missing route answers 404. Only a versioned 200 says the session itself is gone."""
+    reply = _call('POST', path, uid, _json_bytes(body), timeout=15)
+    if reply is None or reply.get('version') != 1:
+        raise GoAdmissionUnavailable('session route unavailable')
+    return reply
+
+
+def unsaved_audio(uid, session):
+    """``(conversation_id, pieces)``: a published session's pieces without saved audio, or None once it is gone."""
+    pieces, after = [], ''
+    while True:
+        reply = _session_call(AUDIO_PATH, uid, {'session': session, 'after': after})
+        if reply.get('gone') is True:
+            return None
+        page = reply['chunks']
+        pieces.extend(page)
+        if not reply['more']:
+            return reply['conversation_id'], pieces
+        if not page or page[-1]['key'] <= after:
+            raise GoAdmissionUnavailable('session audio page did not advance')
+        after = page[-1]['key']
+
+
+def owns_pieces(uid, session, keys):
+    """Whether every key names a transcribed piece of this session. None: workerd is too old to say.
+
+    A piece settled while the owner had cloud sync off is a no.
+    """
+    keys = sorted(keys)
+    if not all(re.fullmatch('[0-9a-f]{64}', key) for key in keys):
+        return False  # Python batch names its units differently, and workerd refuses a malformed key.
+    for i in range(0, len(keys), AUDIO_PIECES_PER_CALL):
+        body = {'session': session, 'keys': keys[i : i + AUDIO_PIECES_PER_CALL]}
+        reply = _call('POST', AUDIO_OWNED_PATH, uid, _json_bytes(body), timeout=15)
+        if reply is None:
+            return None
+        if reply.get('version') != 1 or type(reply.get('owned')) is not bool:
+            raise GoAdmissionUnavailable('session piece ownership unavailable')
+        if not reply['owned']:
+            return False
+    return True
+
+
+def unit_evidence(uid, keys, *, results=False, timeout):
+    """The owner's published pieces among ``keys``, with their words when ``results``.
+
+    None when workerd is too old to say; an erased owner has none.
+    """
+    body = {'keys': keys, 'results': True} if results else {'keys': keys}
+    reply = _call(
+        'POST', EVIDENCE_PATH, uid, _json_bytes(body), timeout=timeout, token_timeout=2, limit=MAX_EVIDENCE_BYTES
+    )
+    if reply is None:
+        return None
+    if reply.get('version') != 1 or not (reply.get('gone') is True or isinstance(reply.get('pieces'), list)):
+        raise GoAdmissionUnavailable('session evidence unavailable')
+    return reply.get('pieces') or []
+
+
+def settle_audio(uid, session, states, *, finished):
+    """Record ``{piece key: state}``. ``finished`` frees the session for its next save."""
+    keys = sorted(states)
+    batches = [keys[i : i + AUDIO_PIECES_PER_CALL] for i in range(0, len(keys), AUDIO_PIECES_PER_CALL)] or [[]]
+    for number, batch in enumerate(batches, 1):
+        pieces = {}
+        for key in batch:
+            pieces.setdefault(states[key], []).append(key)
+        done = finished and number == len(batches)
+        _session_call(AUDIO_SAVED_PATH, uid, {'session': session, 'pieces': pieces, 'finished': done})
 
 
 def backfill_receipt(uid, content_id):
@@ -417,12 +599,12 @@ def committed_receipt(uid, epoch, content_id):
     return receipt
 
 
-def status(uid, handle):
+def status(uid, handle, *, replay=False):
     if not is_handle(handle):
         return None
-    reply = _call('GET', '/internal/batch/session-status/' + handle, uid)
+    reply = _call('GET', '/internal/batch/session-status/' + handle, uid, **({'replay': True} if replay else {}))
     if reply is not None and reply.get('job_id') != handle:
-        raise GoAdmissionUnavailable('session status receipt mismatch')
+        raise GoAdmissionUnavailable('session status receipt mismatch', reason=AdmissionFailure.RECEIPT_MISMATCH)
     return reply
 
 
@@ -430,10 +612,24 @@ class GoEpochDraining(GoAdmissionUnavailable):
     """Workerd acknowledged the seal but still has work in this epoch."""
 
 
-def sealed_receipts(uid, epoch, after):
+SEAL_PATH = '/internal/batch/session-seal'
+
+
+def sealed_receipts(uid, epoch, after, *, early=False):
+    """One page of the epoch's receipts. ``early`` does not wait for the epoch's work to settle.
+
+    A workerd built before the early form refuses its field with 422 and seals nothing; the page is then
+    asked for in the old form, which waits for the drain.
+    """
     if type(epoch) is not int or not 0 < epoch < 2**63 - 1:
         raise ValueError('invalid Go Batch engine epoch')
-    reply = _call('POST', '/internal/batch/session-seal', uid, _json_bytes({'epoch': epoch, 'after': after}))
+    request = {'epoch': epoch, 'after': after}
+    try:
+        reply = _call('POST', SEAL_PATH, uid, _json_bytes({**request, 'early': True} if early else request))
+    except GoAdmissionRefused as error:
+        if not early or error.reason is not AdmissionFailure.INVALID:
+            raise
+        reply = _call('POST', SEAL_PATH, uid, _json_bytes(request))
     if (
         reply is None
         or type(reply.get('version')) is not int

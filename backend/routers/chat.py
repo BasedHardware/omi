@@ -59,6 +59,7 @@ from pydantic import BaseModel
 import database.chat as chat_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.notifications as notification_db
+from utils.chat_screen_text import drop_screen_text
 from utils.chat_session_target import resolve_chat_target
 import database.llm_usage as llm_usage_db
 from database.apps import record_app_usage
@@ -89,6 +90,7 @@ from utils.chat import (
     transcribe_voice_message_segment,
     transcribe_pcm_bytes,
 )
+from utils.voice_inbox import resolve_lead_agent
 from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamingResponse
 from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
 from utils.sync.files import retrieve_file_paths, decode_files_to_wav
@@ -254,6 +256,7 @@ def send_message(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "chat:send_message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
+    data.text = drop_screen_text(data.text)
     return run_chat_turn(
         uid,
         'app',
@@ -428,10 +431,14 @@ def get_messages(
 def create_voice_message_stream(
     files: List[UploadFile] = File(...),
     language: Optional[str] = Form(None),
+    source: Optional[str] = Form(None),
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "voice:message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
-    enforce_chat_quota(uid, platform=x_app_platform, required_llm_provider=_required_chat_quota_provider())
+    # A pendant prompt for the user's own Lead Agent calls no Omi model, so it uses no chat quota.
+    lead_agent = resolve_lead_agent(uid) if source == 'pendant' else None
+    if lead_agent is None:
+        enforce_chat_quota(uid, platform=x_app_platform, required_llm_provider=_required_chat_quota_provider())
 
     resolved_language = resolve_voice_message_language(uid, language)
     stt_provider, _, _stt_model = get_prerecorded_service(resolved_language)
@@ -515,12 +522,13 @@ def create_voice_message_stream(
                     language=resolved_language,
                     platform=x_app_platform,
                     register_answer=delivery.register,
+                    lead_agent=lead_agent,
                 )
             ) as stream:
                 async for chunk in stream:
                     if chunk.startswith('message: '):
                         attempt.finish(TranscriptionOutcome.SUCCESS)
-                    if not quota_recorded and chunk.startswith('message: '):
+                    if lead_agent is None and not quota_recorded and chunk.startswith('message: '):
                         payload = chunk.removeprefix('message: ').strip()
                         try:
                             message_data = json.loads(base64.b64decode(payload).decode('utf-8'))
@@ -1848,14 +1856,18 @@ def get_shared_chat_messages(token: str):
     try:
         if account_deletion_blocks_user_work(sender_uid):
             raise HTTPException(status_code=404, detail='Share link expired or not found')
+        found = [chat_db.get_message(sender_uid, mid, public=True) for mid in message_ids]
     except HTTPException:
         raise
+    except chat_db.SourceRemoved as exc:
+        # Hide the whole share: the messages around that answer can repeat what it said.
+        raise HTTPException(status_code=404, detail='Share link expired or not found') from exc
     except Exception as exc:
+        logger.warning('shared chat unavailable error_type=%s', type(exc).__name__)
         raise HTTPException(status_code=503, detail='Shared chat unavailable') from exc
 
     messages = []
-    for mid in message_ids:
-        msg_result = chat_db.get_message(sender_uid, mid)
+    for msg_result in found:
         if msg_result:
             message, _ = msg_result
             messages.append(

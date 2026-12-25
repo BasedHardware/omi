@@ -32,6 +32,7 @@ def read_account_deletion_projection_fence(
     uid: str,
     *,
     db_client: Any,
+    transaction: Any = _UNSET,
     retry: Any = _UNSET,
     timeout: Any = _UNSET,
 ) -> AccountDeletionProjectionFence:
@@ -44,6 +45,8 @@ def read_account_deletion_projection_fence(
     if not uid.strip():
         raise ValueError("uid is required")
     read_kwargs = {}
+    if transaction is not _UNSET:
+        read_kwargs["transaction"] = transaction
     if retry is not _UNSET:
         read_kwargs["retry"] = retry
     if timeout is not _UNSET:

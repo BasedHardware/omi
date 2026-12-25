@@ -17,6 +17,7 @@ import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/analytics/device_dropoff_signals.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
+import 'package:omi/utils/analytics/secure_link_telemetry.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 
 /// Aggregates only. The local device id is used for deduplication and never emitted.
@@ -111,11 +112,13 @@ class DeviceHealthTelemetry {
     }
     final epoch = AnalyticsManager.identityEpoch;
     final pending = List<Future<void>>.from(_writes.values);
+    final pendingSecureLink = SecureLinkTelemetry.settled;
     final delivered = Completer<bool>();
     _policyWrites = _policyWrites.catchError((Object _) {}).then((_) async {
       try {
         delivered.complete(await _invokeSetPolicy(enabled: enabled, epoch: epoch, retire: retire));
         await Future.wait(pending.map((write) => write.catchError((Object _) {})));
+        await pendingSecureLink.catchError((Object _) {});
         final prefs = await _availablePreferences();
         if (prefs == null) return;
         if (retire) {
@@ -125,7 +128,8 @@ class DeviceHealthTelemetry {
                   key.startsWith('device_health_outage_') ||
                   key.startsWith('device_health_day_') ||
                   key.startsWith(_recordingSincePrefix) ||
-                  key.startsWith(CaptureStallLedger.keyPrefix))
+                  key.startsWith(CaptureStallLedger.keyPrefix) ||
+                  key.startsWith(SecureLinkTelemetry.keyPrefix))
               .toList()) {
             await prefs.remove(key);
           }
@@ -787,6 +791,7 @@ class DeviceHealthTelemetry {
         await recordOutage(device.id, at: DateTime.fromMillisecondsSinceEpoch(nativeStart));
       }
       await (_writes[outageKey(device.id)] ?? Future.value());
+      await SecureLinkTelemetry.settled.catchError((Object _) {});
       final stored = jsonDecode(prefs.getString(outageKey(device.id)) ?? '{}') as Map;
       final outage = stored['identity_epoch'] == identityEpoch ? stored : {};
       diagnostics['outage_open_since'] = outage['open_since'];
@@ -821,6 +826,7 @@ class DeviceHealthTelemetry {
       while (!day.isAfter(yesterday) &&
           AnalyticsManager.deviceHealthRecordingEnabled &&
           identityEpoch == AnalyticsManager.identityEpoch) {
+        final secureLinkDay = SecureLinkTelemetry.readDay(prefs, device.id, day, identityEpoch);
         Map<String, dynamic>? daily;
         if (hasObservation(diagnostics, day)) {
           daily = rollup(diagnostics, day, dropoff: dropoff);
@@ -830,7 +836,11 @@ class DeviceHealthTelemetry {
           // at all (an open link from an earlier day still counts as linked).
           if (candidate['connection_history_incomplete'] != true && candidate['connected_time_fraction'] == 0) {
             daily = candidate..['no_link_evidence'] = true;
+          } else if (secureLinkDay != null) {
+            daily = candidate;
           }
+        } else if (secureLinkDay != null) {
+          daily = rollup(diagnostics, day, dropoff: dropoff);
         }
         if (daily == null) {
           if (device.type == DeviceType.omi) unobserved = true;
@@ -852,6 +862,9 @@ class DeviceHealthTelemetry {
           // SCA-6567: the capture-stall day record (fired A/B, cleared within 24 h, variant).
           // Absent when the detector never ran that day: unobserved, never reported as false.
           ...?CaptureStallLedger.readDay(prefs, day, identityEpoch)?.toDailyProperties(),
+          // Daily link-readiness outcome counts and max admission time.
+          // Absent when no link-readiness outcomes were recorded for this device that day.
+          ...?secureLinkDay?.toDailyProperties(),
         };
         if (emit != null) {
           emit(eventName, properties);

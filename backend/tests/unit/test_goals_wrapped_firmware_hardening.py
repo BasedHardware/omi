@@ -1,8 +1,7 @@
-"""Unit tests for goals suggest/advice/progress null hardening, Wrapped 2025 locked filtering, and BLE firmware padding."""
+"""Unit tests for goals suggest/advice/progress null hardening, Wrapped 2025 locked filtering."""
 
 import contextlib
 import os
-import re
 from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -19,20 +18,6 @@ def _empty_pkg(name: str) -> ModuleType:
     pkg = ModuleType(name)
     pkg.__path__ = []  # type: ignore[attr-defined]
     return pkg
-
-
-def _parse_kv(body):
-    if not body:
-        return {}
-    m = re.search(r"<!-- KEY_VALUE_START\s*(.*?)\s*KEY_VALUE_END -->", body, re.DOTALL)
-    if not m:
-        return {}
-    out = {}
-    for line in m.group(1).splitlines():
-        if ":" in line:
-            k, v = line.split(":", 1)
-            out[k.strip()] = v.strip()
-    return out
 
 
 @pytest.fixture(scope="module")
@@ -99,10 +84,6 @@ def modules():
     notif_mod = ModuleType("utils.notifications")
     notif_mod.send_notification = MagicMock()
 
-    gh_releases_mod = ModuleType("utils.github_releases")
-    gh_releases_mod.get_omi_github_releases = MagicMock(return_value=[])
-    gh_releases_mod.extract_key_value_pairs = _parse_kv
-
     fakes = {
         "utils": _empty_pkg("utils"),
         "utils.llm": _empty_pkg("utils.llm"),
@@ -127,7 +108,6 @@ def modules():
         "models.conversation": conv_model_mod,
         "utils.conversations.factory": conv_factory_mod,
         "utils.notifications": notif_mod,
-        "utils.github_releases": gh_releases_mod,
     }
     with stub_modules(fakes):
         goals_llm = load_module_fresh(
@@ -138,14 +118,9 @@ def modules():
             "utils.wrapped.generate_2025",
             os.path.join(str(BACKEND_DIR), "utils", "wrapped", "generate_2025.py"),
         )
-        firmware_router = load_module_fresh(
-            "routers.firmware",
-            os.path.join(str(BACKEND_DIR), "routers", "firmware.py"),
-        )
         yield SimpleNamespace(
             goals_llm=goals_llm,
             wrapped_2025=wrapped_2025,
-            firmware_router=firmware_router,
         )
 
 
@@ -249,33 +224,3 @@ class TestWrapped2025Hardening:
         phrases = wrapped_2025._find_signature_phrases([locked_conv, unlocked_conv])
         assert "let's do this" not in phrases
         assert phrases.get("makes sense") == 1
-
-
-class TestFirmwareVersionPaddingAndValidation:
-    def test_parse_firmware_version_strips_null_bytes_and_whitespace(self, modules):
-        firmware_router = modules.firmware_router
-        assert firmware_router._parse_firmware_version("v2.1.3\x00\x00") == (2, 1, 3)
-        assert firmware_router._parse_firmware_version("  v3.0.15\x00 ") == (3, 0, 15)
-        assert firmware_router._parse_firmware_version("\x00  \x00") is None
-
-    def test_find_candidate_releases_skips_unparseable_release_version_when_current_is_none(self, modules):
-        firmware_router = modules.firmware_router
-        releases = [
-            {
-                "tag_name": "Omi_CV1_v3.0.15",
-                "draft": False,
-                "prerelease": False,
-                "published_at": "2025-10-01T00:00:00Z",
-                "body": "<!-- KEY_VALUE_START\nrelease_firmware_version: invalid_ver\nKEY_VALUE_END -->",
-            },
-            {
-                "tag_name": "Omi_CV1_v3.0.14",
-                "draft": False,
-                "prerelease": False,
-                "published_at": "2025-09-01T00:00:00Z",
-                "body": "<!-- KEY_VALUE_START\nrelease_firmware_version: v3.0.14\nKEY_VALUE_END -->",
-            },
-        ]
-        candidates = firmware_router._find_candidate_releases(releases, "Omi_CV1", current_firmware_tuple=None)
-        assert len(candidates) == 1
-        assert candidates[0]["tag_name"] == "Omi_CV1_v3.0.14"

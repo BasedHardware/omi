@@ -29,6 +29,12 @@ PHONE_SYNC_SCENARIO=path/to/scenario.json PHONE_SYNC_REPORT=out.json \
 Add `PHONE_SYNC_PER_RECORDING=1` to include per-recording lags. Keep any scenario built from a real account's data
 under a private 0700 directory, never in the repository.
 
+## Against the real server
+
+`real_server_test.dart` drives the same upload code against the real API instead of the model above. It skips
+without a server: start it with `backend/testing/phone_upload_stack/run.sh` (see the README there).
+`real_server_explore.dart` is a sweep for finding new stuck states, not a test.
+
 ## Scenario format
 
 Epoch seconds throughout. See `example_scenario.json`.

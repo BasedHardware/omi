@@ -9,9 +9,9 @@ shift 3
 args=()
 case "$platform" in
   ios)
-    # Earlier 3.44 builds (including the first 3.44.9) can crash on patched
-    # async returns. The fix ships in the base engine and cannot be patched in.
-    flutter_version=0cae2fc0a4b0c190d9f9090ad731b28cc6fb85df # Shorebird 3.44.9
+    # 3.44.9 aborts if a worker engine cannot load a patch (shorebirdtech/shorebird#3851).
+    # The fallback to the base snapshot must ship in the store binary.
+    flutter_version=1e52a892ab205ac8e6a0f3305efb206a2a08ff55 # Shorebird 3.50.2
     args+=("--export-options-plist=$HOME/export_options.plist")
     ;;
   android)

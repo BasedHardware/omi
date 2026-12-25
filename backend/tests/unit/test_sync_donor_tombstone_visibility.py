@@ -75,7 +75,7 @@ class _ListingQuery:
 
     def count(self) -> SimpleNamespace:
         n = len(self._matching())
-        return SimpleNamespace(get=lambda: [[SimpleNamespace(value=n)]])
+        return SimpleNamespace(get=lambda **kwargs: [[SimpleNamespace(value=n)]])
 
     def stream(self, **_kwargs: Any):
         docs = self._matching()
@@ -210,6 +210,7 @@ def _install_listing(monkeypatch: pytest.MonkeyPatch, rows: dict[str, dict[str, 
     from database import conversations as conversations_db
 
     monkeypatch.setattr(conversations_db, 'db', _ListingDb(rows))
+    monkeypatch.setattr(conversations_db.conversation_markers, 'deleted_ids', lambda *a, **kw: set())
     monkeypatch.setattr(conversations_db, 'document_data_with_revision', lambda doc: doc.to_dict())
 
 
@@ -336,6 +337,7 @@ def test_detail_redirect_follows_only_live_survivor(monkeypatch: pytest.MonkeyPa
         '_hydrate_sync_conversation_snapshot',
         lambda uid, row, **_: _rows_from_store(store).get(row['id']) if uid == 'u' else None,
     )
+    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     result = routes._get_valid_conversation_by_id('u', donor_id, follow_sync_bridge=True)
     assert result['id'] == survivor_id
     assert conversations_db.resolve_sync_conversation_redirect('other', donor_id) is None

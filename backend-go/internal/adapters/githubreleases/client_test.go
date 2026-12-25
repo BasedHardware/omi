@@ -311,3 +311,36 @@ func TestNullPageFailsButEmptyListEndsPagination(t *testing.T) {
 		}
 	}
 }
+
+func TestOneReleaseIsReadByItsExactTagAndAMissingOneDoesNotOpenTheBreaker(t *testing.T) {
+	const tag = "v0.12.600+12600-macos"
+	c := newClock()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path != "/repos/BasedHardware/omi/releases/tags/"+tag {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if _, err := w.Write([]byte(`{"tag_name":"` + tag + `"}`)); err != nil {
+			t.Errorf("write: %v", err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	client, err := githubreleases.New(githubreleases.Config{Base: server.URL}, safehttp.NewBreakers(c), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	for range 20 {
+		if raw, found := client.ByTag(t.Context(), "v0.0.0+0-macos"); found {
+			t.Fatalf("found %s", raw)
+		}
+	}
+	if raw, found := client.ByTag(t.Context(), tag); !found || string(raw) != `{"tag_name":"`+tag+`"}` {
+		t.Errorf("ByTag = %s, %t", raw, found)
+	}
+	server.Close()
+	if _, found := client.ByTag(t.Context(), tag); found {
+		t.Error("an unreachable GitHub answered")
+	}
+}

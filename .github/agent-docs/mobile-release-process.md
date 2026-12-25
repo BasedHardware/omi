@@ -25,6 +25,17 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    an ancestor with unchanged `app/`, `codemagic.yaml` and `.github/scripts/`.
    Only distribution evidence advances the baseline. A failed build can
    retry on the next batch. Manual runs remain independent.
+   Both iOS publishers run `python3 scripts/verify_ios_system_imports.py build/ios/ipa/*.ipa`
+   from `app/` before collecting verified exports in `build/ios/testflight/`.
+   If a strong system import is unknown, check its iOS availability before updating
+   the inventory. Use weak linking and runtime availability checks for newer APIs.
+   During an upload key change, set the repository variable
+   `ANDROID_INTERNAL_BUILD_PAUSED=true` to omit Android from scheduled, push
+   and manual dispatches through this workflow. iOS and production continue.
+   For signer verification, dispatch only Codemagic `android-internal-auto`
+   with the usual source pin and `OMI_ANDROID_BUILD_ONLY=true`. It retains
+   the AAB without uploading or issuing a distribution receipt. Verify its
+   public certificate fingerprint before restoring the previous variable state.
 2. **iOS review and release** (`mobile_daily_train.yml`, mode `ios-cycle`).
    At :17 and :47 UTC the train checks for the newest processed build and
    submits it for `MANUAL` release on the first eligible run. It promotes the
@@ -46,12 +57,24 @@ before review on the regular train. `IOS_PHASED_JUMP_HOURS` defaults to 6
 metrics on both platforms and defaults to 12 hours per published stage.
 Use positive whole hours. Removing overrides restores the defaults.
 
+To hold one approved iOS build before rollout, set repository variable
+`IOS_PENDING_RELEASE_HOLD` to its exact `X.Y.Z/build` (for example `1.0.621/1926`)
+before the run queues. Confirm `ios=hold (operator hold on approved X.Y.Z/build)`
+in the train summary once admission passes. Only a matching approved build
+stops before phase attachment and release. Android, TestFlight, App Review
+and active rollouts keep their usual checks. Delete the variable to restore
+normal admission on the next run. It is unset by default.
+
 ### Urgent iOS fix and optional must-have notice
 
 For a declared production incident or customer blocker (ruling: R-20261211-01),
 dispatch `train` with `platform=ios`, `pin_ios=X.Y.Z/build` and `ios_urgent`
-set to `production-incident` or `customer-blocking`. The exact build supersedes
-an unfinished phase on Apple approval (`AFTER_APPROVAL`, no new phase).
+set to `production-incident` or `customer-blocking`. Urgent submissions still use `MANUAL` because
+the submission receipt can hide the paywall after the urgent precheck. The
+approved build needs normal soak, health, phase and paywall admission.
+On a paywall hold, Release checks the exact ASC version/build against
+`omi-uc1` before release and again at first live observation. Preserve active
+review hides. Clear only a confirmed matching stale hide and verify again.
 Request expedited review at https://developer.apple.com/contact/app-store/?topic=expedite
 after submission. Never withdraw another submission.
 
@@ -95,12 +118,12 @@ Set these secrets in the GitHub `release` environment before enabling the route.
 | `APP_STORE_CONNECT_ISSUER_ID` | ASC integration issuer ID |
 | `APP_STORE_CONNECT_KEY_ID` | ASC integration key ID |
 | `APP_STORE_CONNECT_PRIVATE_KEY` | ASC integration private key, as multiline `.p8` PEM |
-| `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` | Service account JSON for Android Publisher and Play Vitals. Android also requires BigQuery job creation and read access to the Android Firebase export tables. |
+| `GCLOUD_SERVICE_ACCOUNT_CREDENTIALS` | Service account JSON for Android Publisher and Play Vitals. Android also requires BigQuery job creation and read access to the Android and iOS Firebase export tables. |
 | `POSTHOG_PERSONAL_API_KEY` | Release-health queries and updates to the three release sampling functions |
 | `APP_REVIEW_CONFIG_SUBMISSION_TOKEN` (optional) | Authenticates store-submission receipts sent by the daily production train |
 
-Optional variables are `CRASHLYTICS_BQ_PROJECT` for the iOS Crashlytics BigQuery
-export and `APP_REVIEW_CONFIG_ENDPOINT` for the receipt destination on
+Set `CRASHLYTICS_BQ_PROJECT=based-hardware` for the iOS realtime Firebase exports.
+Optionally set `APP_REVIEW_CONFIG_ENDPOINT` for the receipt destination on
 `https://api.omi.me`. An unset endpoint uses the app-review hook's default.
 The receipt sender rejects redirects. Set `TRAIN_ANDROID_AUTO_SUBMIT`
 to `false` to restore Play held mode on the direct route.
@@ -206,8 +229,14 @@ The candidate also carries current `main`'s copy of the patch workflow and
 admission tooling (`RELEASE_TOOLING` in that script), because Codemagic runs the
 candidate's own `codemagic.yaml`. None of those files reaches the app binary.
 To ship that candidate as a production patch, push the `release/ota-*` branch
-to `BasedHardware/omi` and run **Mobile App Checks** on it with
-`workflow_dispatch` (once; reruns do not count). The patch workflows read the
+to `BasedHardware/omi` and start **Mobile App Checks** on it once (reruns do
+not count), one candidate at a time:
+`python3 .github/scripts/prepare_mobile_patch.py --dispatch BRANCH --wait-minutes 240`.
+The command waits until no other `release/ota-*` run is queued or running and
+never cancels one. Without `--wait-minutes` it refuses at once. A rehearsal
+starts eight jobs at once and takes about 55 minutes, and four together delayed
+the merge queue (SCA-9202). `gh workflow run` and the Actions page skip this check,
+so do not use them for candidates. The patch workflows read the
 store source from the tag's `Omi OTA base` line and pass it to admission as
 `--patch-base`. A source on `main` keeps the main proofs. A source off `main`
 needs the base to be an ancestor of both current `main` and the source, plus
@@ -271,7 +300,7 @@ static setting broke publishing as soon as Play disagreed with it:
   changes for manual review submission — Codemagic publishing via
   `changes_not_sent_for_review: true` in `codemagic.yaml`, and our own
   scripts via the `changesNotSentForReview` commit parameter
-  (`mobile_store_promote.py`, `mobile_rollout_brake.py`; the flag is the
+  (`mobile_store_promote.py`; the flag is the
   `CHANGES_NOT_SENT_FOR_REVIEW` constant there, read by the train below).
 - 2026-10-27: Play reverted — it auto-sends changes for review again and
   rejects any commit that sets the parameter ("The query parameter
@@ -313,12 +342,14 @@ newest distributed build is `held`, the dispatcher prints the reminder below.
 A normal-mode build reaches internal testers at once. A held one is committed
 but not installable until Send for review is pressed.
 
-Manual promotion and the brake retain the held setting introduced on 2026-11-21.
+Manual promotion retains the held setting introduced on 2026-11-21. The brake always
+commits immediately and fails without committing when Play requires manual review.
 The daily train uses the guarded automatic path described below. Its only
-held fallback is for a fresh 10% submission after Play explicitly rejects
-automatic review submission. Exposure increases always use a single guarded commit.
+held fallbacks are for a fresh 10% submission and an automatic halt, each after
+Play explicitly rejects automatic review submission. Exposure increases always
+use a single guarded commit.
 
-For manual promotion and the brake,
+For manual promotion,
 `mobile_store_promote.py`'s
 `CHANGES_NOT_SENT_FOR_REVIEW` is `True` (every commit carries
 `changesNotSentForReview=true`) and the `android-prod-internal` upload passes
@@ -377,14 +408,13 @@ While a mode is held, the consequences below apply:
   tool is still the path: `BRAKE_ACTION=stage` in
   `app/scripts/mobile_rollout_brake.md`.
 
-To change the legacy manual promotion, tagged and brake lanes when Play changes
+To change the legacy manual promotion and tagged lanes when Play changes
 mode, set `mobile_store_promote.py`'s `CHANGES_NOT_SENT_FOR_REVIEW`,
 set or drop `--changes-not-sent-for-review` in the `android-prod-internal` upload
 step of `codemagic.yaml` to match (and regenerate the workflow-contract
 fixture digests), and update the tests that pin the mode
 (`test_check_release_process_guards.py`, `app/scripts/mobile_store_promote_test.py`,
-`app/scripts/mobile_daily_train_test.py`,
-`backend/tests/unit/test_mobile_rollout_brake.py`). The guarded daily train
+`app/scripts/mobile_daily_train_test.py`). The guarded daily train, the brake
 and `android-internal-auto` choose their review mode separately.
 
 ## Release notes
@@ -448,7 +478,16 @@ time window. A watch that starts within 30 seconds of its next window waits
 until the window has fully elapsed.
 The train parks operator-owned and legacy staged releases. Set
 `TRAIN_ANDROID_AUTO_SUBMIT=false` on the active route to restore held mode.
-Play Console halt remains the emergency brake for live rollouts.
+That variable never disables the brake. A health breach on a parked rollout
+still commits an immediate halt. If Play demands a held commit, the train
+reports `AUTO_HALT_QUEUED` and the rollout stays live until Send for review is
+pressed. On 2026-12-24 a parked train sent the halt of 1927 held, Play refused
+it, and the rollout stayed at 10% for 22 more minutes.
+A failed Play lifecycle read raises an alert and blocks observation stamps
+and increases. The train still checks health and can submit a confirmed halt
+at the existing fraction with `ERROR_IF_IN_REVIEW`. A known pending review
+stays parked. If Play rejects the halt, check the exact release in Play
+Console under Production → Releases → Manage release → Halt rollout.
 
 Apple's native phased release runs from 1% on day 1 to 100% on day 7.
 The Android ladder takes about eight hours from first observed publication
@@ -460,13 +499,18 @@ existing releases:
 
 - On iOS, complete only an active phase after six hours. Pause immediately
   for a confirmed crash regression versus the nearest sampled older build.
-  A thin sample alone never delays the jump. A failed Crashlytics read holds.
+  A small nonzero sample alone never delays the jump. A failed Crashlytics read holds.
 - Android: the staged rollout hops one ladder step
   (`STAGED_ROLLOUT_LADDER`: 10% → 50% → 100%) per
   `ROLLOUT_HOP_MIN_HOURS` (4h) window. An existing train-owned release below
   10% can reach 10% after the same window under the thin-sample admission
-  gate. Each later hop requires at least 20 distinct Play Vitals users for
-  the staged build in either the daily or hourly window, regardless of stage age.
+  gate. Each later hop normally requires 20 distinct Play Vitals users in
+  either window. Play rounds hourly users to tens, so small cohorts may
+  stay below 20. If both windows are thin, one step can use 20 non-test
+  Firebase installs of that build in 24h with zero fatal crashes or ANRs.
+  Both Firebase feeds and the latest non-test session must be at most 2h old.
+  Play reads must succeed with no issues or nonzero rates, and capture must
+  pass. Recheck all evidence at every step after its own observation window.
   Crash or ANR breaches and Play Vitals read errors do not expire. A `halted` rollout always waits for a human.
 - Publication observations stamp the time into the Play release name
   (`1.0.554 (gate 2026-10-17-130710) (daily rollout)`).
@@ -512,7 +556,10 @@ before a session arrives. Compare distinct affected installs against the higher
 of twice baseline and 1.5% for ANRs or 2.5% for fatal crashes. Use 1727 as
 the reference for 1776 and 1783. Below 20 installs a rate breach holds.
 Initial admission may have zero non-test sessions. A hop requires non-test
-sessions. Stale or unreadable exports hold both stages. These checks cannot
+sessions. Both tables must have a Firebase receipt (`received_timestamp`)
+within 120 minutes. A delayed report counts for feed freshness. Its original
+`event_timestamp` determines whether it contributes to the 24-hour rates.
+Missing, stale or unreadable receipts hold both stages. These checks cannot
 expire or be bypassed with a train override.
 
 ### Ladder liveness and automatic brakes (SCA-6956)
@@ -527,7 +574,7 @@ each active rollout is evaluated directly through `app/scripts/mobile_release_he
   observation is stamped) or **AUTO-PAUSE** (App Store
   Connect `phasedReleaseState=PAUSED`), exiting non-zero so GitHub Actions and
   the `omi-control-01` backstop in `omi-workspace` escalate immediately.
-- **Crashlytics or Play Vitals read error or fewer than 20 Play Vitals users on an Android hop (`action="hold"`):** the worker
+- **Crashlytics or Play Vitals read error or insufficient samples in both sources (`action="hold"`):** the worker
   holds the Android ladder step or skips the iOS jump. Apple continues
   native progression for an active phase. A later clean watch leaves a paused
   phase untouched for the operator.
@@ -550,8 +597,9 @@ default) from the iOS phase start or Android stage publication receipt.
 This clock runs alongside the six-hour iOS minimum. Once the deadline passes,
 the train can expand on store health alone and prints `CAPTURE HEALTH UNREADABLE`
 in the run summary. Store read failures and confirmed breaches do not expire.
-Without `CRASHLYTICS_BQ_PROJECT`, the iOS crash check reports disabled and
-cannot auto-pause a rollout.
+iOS holds admission and expansion if the project is unset, either realtime
+feed has no events across all builds in two hours, or the candidate has no
+sessions. Admission requires at least 20 distinct installations.
 
 The Android watch reconciles the observed staged version code into PostHog
 `canaryBuilds` before evaluating advancement, including when health holds the

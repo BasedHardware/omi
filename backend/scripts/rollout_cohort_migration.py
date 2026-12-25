@@ -21,7 +21,6 @@ KEYS = {
     'batch-pipeline': 'BATCH_PIPELINE_UID_ALLOWLIST',
     'batch-pipeline-recovery': 'BATCH_PIPELINE_RECOVERY_UID_ALLOWLIST',
     'dream-agent': 'DREAM_AGENT_UID_ALLOWLIST',
-    'speaker-grouping-shadow': 'SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST',
     'stt-live-demand': 'STT_LIVE_DEMAND_UID_ALLOWLIST',
     'sync-lineage-resolve': 'SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST',
     'transcription-final-pass': 'TRANSCRIPTION_FINAL_PASS_UID_ALLOWLIST',

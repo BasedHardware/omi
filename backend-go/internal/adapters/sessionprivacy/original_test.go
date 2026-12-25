@@ -44,7 +44,7 @@ func TestOriginalRollbackAndPurge(t *testing.T) {
 		return nil
 	}
 	for range 2 {
-		if ok, err := s.Purge(ctx, purge, nil); err != nil || !ok {
+		if ok, err := s.Purge(ctx, noHold(purge)); err != nil || !ok {
 			t.Fatal(ok, err)
 		}
 	}

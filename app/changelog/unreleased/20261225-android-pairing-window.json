@@ -1,0 +1,6 @@
+{
+  "change": "Connecting an Omi on Android no longer fails when the phone's own question about the device stays open for a while, and a link Android drops at once is tried again.",
+  "platforms": [
+    "android"
+  ]
+}

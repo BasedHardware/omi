@@ -583,6 +583,7 @@ def test_dev_webhook_privacy_refusal_never_retries_dlqs_or_records_failure(monke
     from unittest.mock import MagicMock
     import utils.webhooks as webhooks
 
+    monkeypatch.setattr(webhooks, 'deleted_ids', lambda uid, ids: set())
     dlq_calls: list[dict] = []
     failure_calls: list[tuple] = []
     post_attempts: list[str] = []
@@ -595,6 +596,10 @@ def test_dev_webhook_privacy_refusal_never_retries_dlqs_or_records_failure(monke
     class FakeBreaker:
         def __init__(self):
             self.failures = 0
+            self.released = 0
+
+        def release_unused_probe(self):
+            self.released += 1
 
         def allow_request(self):
             return True
@@ -639,6 +644,7 @@ def test_dev_webhook_privacy_refusal_never_retries_dlqs_or_records_failure(monke
     asyncio.run(webhooks.conversation_created_webhook('u1', MagicMock(id='c1', is_locked=False, client_platform=None)))
     assert len(post_attempts) == 1
     assert dlq_calls == []
+    assert breaker.released == 1
     assert failure_calls == [] and breaker.failures == 0, 'privacy refusal must not penalize webhook health'
 
 

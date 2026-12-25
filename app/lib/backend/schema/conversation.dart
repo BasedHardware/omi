@@ -434,6 +434,12 @@ class ServerConversation {
   bool get isMergedDonor => syncMergedInto != null && syncMergedInto!.isNotEmpty;
   bool get isHiddenFromDefaultList => discarded || deleted || isMergedDonor;
   final bool isLocked;
+
+  /// Why the server answered this row as locked; null for the plan's recording limit.
+  final String? lockReason;
+
+  /// Hidden only because the free plan shows recent notes. Nothing waits to be processed.
+  bool get isOlderThanPlan => isLocked && lockReason == 'history';
   bool starred;
   String? folderId;
   ConversationVisibility visibility;
@@ -521,6 +527,7 @@ class ServerConversation {
     this.calendarEvent,
     this.status = ConversationStatus.completed,
     this.isLocked = false,
+    this.lockReason,
     this.starred = false,
     this.folderId,
     this.visibility = ConversationVisibility.private_,
@@ -588,6 +595,7 @@ class ServerConversation {
         calendarEvent: calendarEvent,
         status: status,
         isLocked: isLocked,
+        lockReason: lockReason,
         starred: starred,
         folderId: folderId,
         visibility: visibility,
@@ -647,6 +655,7 @@ class ServerConversation {
       transcriptSegmentsLoaded: json['transcript_segments'] is List,
       homeListTranscriptEvidence: HomeListTranscriptEvidence.fromJson(json['home_list_transcript_evidence']),
       homeStep: json['home_step'] is String ? json['home_step'] as String : null,
+      lockReason: json['lock_reason'] is String ? json['lock_reason'] as String : null,
       transcriptionWait: json['transcription_wait'] is String ? json['transcription_wait'] as String : null,
       transcriptionAdmission:
           json['transcription_admission'] is String ? json['transcription_admission'] as String : null,
@@ -671,6 +680,7 @@ class ServerConversation {
     Map<String, dynamic>? onDeviceProvenance,
     Map<String, dynamic>? clientProcessing,
     String? homeStep,
+    String? lockReason,
     String? transcriptionWait,
     String? transcriptionAdmission,
     ConversationV3Fields? v3,
@@ -712,6 +722,7 @@ class ServerConversation {
           ? ConversationStatus.values.asNameMap()[generated.status] ?? ConversationStatus.completed
           : ConversationStatus.completed,
       isLocked: generated.isLocked,
+      lockReason: lockReason,
       starred: generated.starred,
       folderId: generated.folderId,
       visibility: ConversationVisibility.fromString(generated.visibility),
@@ -762,6 +773,7 @@ class ServerConversation {
       'calendar_event': calendarEvent?.toJson(),
       'status': status.toString().split('.').last,
       'is_locked': isLocked,
+      if (lockReason != null) 'lock_reason': lockReason,
       'starred': starred,
       'folder_id': folderId,
       'visibility': visibility.value,
@@ -928,6 +940,7 @@ class ServerConversation {
 }
 
 class SyncLocalFilesResponse {
+  final bool heldAudio;
   final List<wire.GeneratedFrameProcessingRange>? frameOutcomes;
   final bool speechDetectedNoText;
   List<String> newConversationIds = [];
@@ -936,13 +949,10 @@ class SyncLocalFilesResponse {
   int totalSegments;
   List<String> errors;
 
-  /// Client-side batches that could not be uploaded. Unlike [failedSegments],
-  /// these failures leave WALs retryable locally and must re-arm foreground
-  /// recovery rather than presenting a completed sync.
+  /// Failed local batches require foreground recovery.
   int localUploadFailures;
 
-  /// Subset of [localUploadFailures] that are permanent server refusals
-  /// (HTTP 400/413, etc.). Soft-retry only applies when this stays zero.
+  /// Permanent [localUploadFailures] (HTTP 400/413, etc.) prevent soft retry.
   int localUploadPermanentFailures;
 
   /// Last permanent upload error message for SyncStatus.error surfacing.
@@ -952,6 +962,7 @@ class SyncLocalFilesResponse {
   bool localUploadHeldOnly;
 
   SyncLocalFilesResponse({
+    this.heldAudio = false,
     this.frameOutcomes,
     this.speechDetectedNoText = false,
     required this.newConversationIds,
@@ -973,6 +984,7 @@ class SyncLocalFilesResponse {
 
   factory SyncLocalFilesResponse.fromGenerated(wire.GeneratedSyncLocalFilesResultResponse generated) {
     return SyncLocalFilesResponse(
+      heldAudio: generated.heldAudio == true,
       frameOutcomes: generated.frameOutcomesV1,
       speechDetectedNoText: generated.speechDetectedNoText == true,
       newConversationIds: generated.newMemories ?? [],
@@ -1017,6 +1029,7 @@ class SyncJobStartResponse {
 class SyncJobStatusResponse {
   final String jobId;
   final String status;
+  final int totalFiles;
   final int totalSegments;
   final int processedSegments;
   final int successfulSegments;
@@ -1031,6 +1044,7 @@ class SyncJobStatusResponse {
   SyncJobStatusResponse({
     required this.jobId,
     required this.status,
+    this.totalFiles = 0,
     this.totalSegments = 0,
     this.processedSegments = 0,
     this.successfulSegments = 0,
@@ -1049,13 +1063,10 @@ class SyncJobStatusResponse {
   /// recording and transcribes it on device.
   bool get keptOnDevice => status == 'kept_on_device' || reasonCode == 'keep_on_device';
 
-  /// The server finished every unit it could and holds the rest for good (it heard audio, no
-  /// recognizer produced words). It keeps answering `processing` so the phone keeps its copy
-  /// (batch pipeline contract, held partial uploads); a later answer can still settle the job.
+  /// A held partial upload stays processing so the phone keeps its copy until settlement.
   bool get serverHeld => status == 'processing' && reasonCode == 'batch_unit_held';
 
-  /// The server's last word on this job, which a receipt wait may return: a terminal status, or
-  /// `kept_on_device` (contract §2: the receipt answers it like a poll does).
+  /// A receipt wait returns terminal statuses and keep-on-device decisions.
   bool get isSettled => isTerminal || keptOnDevice;
   bool get isSuccess => status == 'completed';
   bool get isPartialFailure => status == 'partial_failure';
@@ -1067,6 +1078,7 @@ class SyncJobStatusResponse {
     return SyncJobStatusResponse(
       jobId: generated.jobId,
       status: generated.status,
+      totalFiles: generated.totalFiles,
       totalSegments: generated.totalSegments,
       processedSegments: generated.processedSegments,
       successfulSegments: generated.successfulSegments,

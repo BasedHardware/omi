@@ -1,9 +1,9 @@
-"""No in-cluster reader depends on a Cloud Run family the exporters stopped copying back.
+"""No in-cluster reader depends on a Cloud Run family dev stopped copying back.
 
 The two Cloud Run stackdriver exporters copy GMP families into in-cluster Prometheus
 as job="cloud-run-application-metrics", billed per time series returned on every
-scrape (SCA-3881). The families below are no longer copied; each stays in GMP and
-is read through the gmp-cloud-run datasource. This test fails if an alert rule,
+scrape (SCA-3881). Production keeps the live SCA-3881 W2A-2 imports pending reader parity.
+Readers of these families should query gmp-cloud-run. This test fails if an alert rule,
 dashboard panel or recording rule that runs on in-cluster Prometheus could still
 select one of them from the copy-back job.
 """
@@ -79,6 +79,8 @@ NO_LONGER_COPIED = (
     'omi_held_content_staging_retry_total',
     'omi_held_content_transition_tail_total',
     'omi_held_content_undated_pending_count',
+)
+DEV_ONLY_DROPS = (
     # SCA-3881 W2A-2: families read only by dashboards, an unused recording rule, the
     # pending vertex rule, or nothing; their readers query gmp-cloud-run.
     'omi_capture_finalization_reconciliations_total',
@@ -157,22 +159,24 @@ def _selects_copyback_job(selector: str | None) -> bool:
     return True
 
 
-def _imported_prefixes() -> list[str]:
+def _imported_prefixes(env: str) -> list[str]:
     prefixes = []
-    for path in EXPORTERS.glob('*_cloud_run_metrics_exporter.yaml'):
+    for profile in ('', 'sync_'):
+        path = EXPORTERS / f'{env}_{profile}omi_cloud_run_metrics_exporter.yaml'
         values = yaml.safe_load(path.read_text(encoding='utf-8'))
         prefixes += [p.split('/', 1)[1] for p in values['stackdriver']['metrics']['prefixes']]
     return prefixes
 
 
-@pytest.mark.parametrize('family', NO_LONGER_COPIED)
-def test_family_is_no_longer_pinned_by_either_exporter(family):
-    # Blanket sync prefixes (omi_journey_, omi_client_journey_) still copy their
-    # families from the sync services; this pins only the dropped one-family imports.
-    assert f'{family}/' not in _imported_prefixes()
+@pytest.mark.parametrize('env', ('prod', 'dev'))
+def test_exporters_omit_retired_family_pins(env):
+    prefixes = _imported_prefixes(env)
+    retired = NO_LONGER_COPIED + DEV_ONLY_DROPS if env == 'dev' else NO_LONGER_COPIED
+    for family in retired:
+        assert f'{family}/' not in prefixes
 
 
-@pytest.mark.parametrize('family', NO_LONGER_COPIED)
+@pytest.mark.parametrize('family', NO_LONGER_COPIED + DEV_ONLY_DROPS)
 def test_no_in_cluster_reader_selects_a_family_that_is_no_longer_copied(family):
     pattern = re.compile(
         r'(?<![A-Za-z0-9_:])' + re.escape(family) + r'(?:_bucket|_sum|_count)?(?![A-Za-z0-9_:])\s*(\{[^}]*\})?'
@@ -197,9 +201,9 @@ def test_no_in_cluster_reader_selects_a_family_that_is_no_longer_copied(family):
         'omi_batch_pipeline_fresh_ambient_',
     ),
 )
-def test_blanket_prefixes_stay_pinned_to_alerted_families(prefix):
+def test_dev_blanket_prefixes_stay_pinned_to_alerted_families(prefix):
     # A blanket prefix re-imports every family under it on every scrape; pin alerted families instead.
-    assert prefix not in _imported_prefixes()
+    assert prefix not in _imported_prefixes('dev')
 
 
 def test_the_reader_scan_sees_a_known_in_cluster_reader():

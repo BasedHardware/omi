@@ -228,19 +228,19 @@ actor MemoryAssistant: ProactiveAssistant {
 
     // Check confidence threshold
     guard memory.confidence >= threshold else {
-      log("Memory: [\(confidencePercent)% < \(Int(threshold * 100))%] Filtered: \"\(memory.content)\"")
+      log("Memory: [\(confidencePercent)% < \(Int(threshold * 100))%] Filtered")
       await recordAnalysisOutcome(.filteredLowConfidence, confidence: memory.confidence, ownerID: ownerID)
       return
     }
 
     let subjectGateEnabled = await MainActor.run { NegativeFeedbackRemediationFeature.isEnabled }
     if subjectGateEnabled, !MemoryAdmissionGate.admits(memory) {
-      log("Memory: subject-admission refused: \"\(memory.content)\"")
+      log("Memory: subject-admission refused")
       await recordAnalysisOutcome(.filteredSubjectAdmission, confidence: memory.confidence, ownerID: ownerID)
       return
     }
 
-    log("Memory: [\(confidencePercent)% conf.] [\(memory.category.rawValue)] \"\(memory.content)\"")
+    log("Memory: [\(confidencePercent)% conf.] [\(memory.category.rawValue)]")
 
     // Add to previous memories (keep last 20 for deduplication context)
     previousMemories.insert(memory, at: 0)

@@ -3,6 +3,7 @@ package crypt
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -76,5 +77,31 @@ func TestOpenIgnoresAssociatedData(t *testing.T) {
 	}
 	if _, err := codec.OpenAAD("uid", sealed, []byte("aad")); !errors.Is(err, ErrUnreadable) {
 		t.Fatalf("OpenAAD with foreign associated data = %v, want ErrUnreadable", err)
+	}
+}
+
+// TestOwnerMACMatchesPython: hmac.digest(derive_key('synthetic-uid-1'),
+// b'["owner_encrypted_binary_v2",[]]', 'sha256') under the synthetic secret, from Python.
+func TestOwnerMACMatchesPython(t *testing.T) {
+	mac, err := New("omi-synthetic-test-secret-0123456789abcdef").OwnerMAC("synthetic-uid-1", []byte(`["owner_encrypted_binary_v2",[]]`))
+	if err != nil || hex.EncodeToString(mac) != "efe2935e998ee41b1431ec90a474037d629c05d519ad734c1d78715b36d1f586" {
+		t.Fatalf("got %x, %v", mac, err)
+	}
+}
+
+func TestSealBinaryAADOpensOnlyInItsContext(t *testing.T) {
+	c := New("omi-synthetic-test-secret-0123456789abcdef")
+	sealed, err := c.SealBinaryAAD("owner", []byte("words"), []byte("context"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain, err := c.OpenBinaryAAD("owner", sealed, []byte("context")); err != nil || string(plain) != "words" {
+		t.Fatalf("open: %q %v", plain, err)
+	}
+	if _, err := c.OpenBinaryAAD("owner", sealed, []byte("other")); err == nil {
+		t.Fatal("opened under another context")
+	}
+	if _, err := c.OpenBinaryAAD("other-owner", sealed, []byte("context")); err == nil {
+		t.Fatal("opened for another owner")
 	}
 }

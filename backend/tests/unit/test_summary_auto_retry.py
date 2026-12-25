@@ -295,8 +295,8 @@ def test_one_pass_runs_claimed_retries_first_party_and_meters_tokens(database, m
     monkeypatch.setattr(sweep, 'account_deletion_blocks_user_work', lambda uid, fresh: False)
     calls = []
 
-    def runner(uid, item_id, operation, tasks, *, first_party_only):
-        calls.append((uid, item_id, first_party_only))
+    def runner(uid, item_id, operation, tasks, *, first_party_only, automatic):
+        calls.append((uid, item_id, first_party_only, automatic))
         usage_tracker._token_meter.get().append(('gpt-6-luna', 1000, 200))
         store.finish(uid, operation, 'succeeded', item_id)
         operation['state'] = 'succeeded'
@@ -304,7 +304,7 @@ def test_one_pass_runs_claimed_retries_first_party_and_meters_tokens(database, m
     before = sweep.SUMMARY_AUTO_RETRY_LLM_TOKENS_TOTAL.labels(model='gpt-6-luna', kind='input')._value.get()
     summary = asyncio.run(sweep.run_pass(runner, now=now))
     assert summary['candidates'] == 1 and summary['claimed'] == 1 and summary['succeeded'] == 1
-    assert calls == [(UID, store.item_id('c1', ROW), True)]
+    assert calls == [(UID, store.item_id('c1', ROW), True, True)]
     after = sweep.SUMMARY_AUTO_RETRY_LLM_TOKENS_TOTAL.labels(model='gpt-6-luna', kind='input')._value.get()
     assert after - before == 1000
     assert QUEUE_PATH not in database.rows  # Succeeded and not re-armed: the queue document is dropped.

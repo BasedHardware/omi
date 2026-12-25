@@ -2,10 +2,11 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from fastapi import WebSocketException
+from fastapi import WebSocket, WebSocketException
 
 from routers import transcribe
 from routers.listen.contracts import ListenRequest
+from utils.ws_drain import LISTEN_DRAIN, ListenDrainMiddleware
 
 
 def test_active_listen_session_closes_and_cancels_when_deletion_is_admitted(monkeypatch):
@@ -91,42 +92,45 @@ def test_stream_handler_keeps_legacy_positional_client_device_context(monkeypatc
 
 
 def test_drain_closes_with_1012_and_lets_the_session_finish_its_own_teardown(monkeypatch):
-    from utils.ws_drain import LISTEN_DRAIN
-
     LISTEN_DRAIN.reset_for_test()
+    started = asyncio.Event()
     closed = asyncio.Event()
-    teardown_ran = asyncio.Event()
+    writes = []
 
-    class WebSocket:
-        def __init__(self):
-            self.closes = []
-
-        async def close(self, *, code, reason):
-            self.closes.append((code, reason))
+    async def send(message):
+        if message['type'] == 'websocket.close':
+            writes.append((message['code'], message['reason']))
             closed.set()
 
-    websocket = WebSocket()
+    async def receive():
+        return {'type': 'websocket.connect'}
 
-    async def run_session(_request):
-        await closed.wait()  # the client's echoed close ends the receive loop
-        teardown_ran.set()
+    async def run_session(request):
+        started.set()
+        await closed.wait()
+        writes.append('flush')
+        await request.websocket.close()  # ordinary teardown cannot send a second close
 
-    async def never_recheck():
-        await asyncio.Event().wait()
+    async def app(scope, receive, send):
+        websocket = WebSocket(scope, receive, send)
+        await websocket.accept()
+        await transcribe._run_listen_session_with_deletion_fence(ListenRequest(uid='uid', websocket=websocket))
 
     async def roll():
         monkeypatch.setattr(transcribe, 'run_listen_session', run_session)
-        monkeypatch.setattr(transcribe, '_wait_for_account_deletion_recheck', never_recheck)
+        monkeypatch.setattr(LISTEN_DRAIN, '_sleep', lambda _: asyncio.sleep(0))
+        monkeypatch.setattr(LISTEN_DRAIN, '_uniform', lambda low, high: 0)
         session = asyncio.create_task(
-            transcribe._run_listen_session_with_deletion_fence(ListenRequest(uid='uid', websocket=websocket))
+            ListenDrainMiddleware(app)({'type': 'websocket', 'path': '/v4/listen'}, receive, send)
         )
-        await asyncio.sleep(0)
+        await asyncio.wait_for(started.wait(), 2)
         assert LISTEN_DRAIN.open_sockets == 1
-        for close in list(LISTEN_DRAIN._sockets.values()):
-            await close()
-        await session
+        await LISTEN_DRAIN.begin()
+        await asyncio.wait_for(session, 2)
 
-    asyncio.run(roll())
-    assert websocket.closes == [(1012, 'server restart')]
-    assert teardown_ran.is_set()  # not cancelled: the ordinary teardown ran
-    assert LISTEN_DRAIN.open_sockets == 0
+    try:
+        asyncio.run(roll())
+        assert writes == [(1012, 'server restart'), 'flush']
+        assert LISTEN_DRAIN.open_sockets == 0
+    finally:
+        LISTEN_DRAIN.reset_for_test()

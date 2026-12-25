@@ -90,6 +90,26 @@ class McpApi {
     }
   }
 
+  static String get _leadAgentUrl => '${Env.apiBaseUrl}v1/users/lead-agent';
+
+  /// The key of the agent that receives pendant voice questions, or null when Omi answers them.
+  static Future<String?> getLeadAgentKeyId() async {
+    final response = await makeApiCall(url: _leadAgentUrl, headers: {}, body: '', method: 'GET');
+    return _leadAgentKeyId(response?.statusCode, response?.body);
+  }
+
+  /// Sets the Lead Agent (null clears it) and returns the one the server kept.
+  static Future<String?> setLeadAgentKeyId(String? keyId) async {
+    final response =
+        await makeApiCall(url: _leadAgentUrl, headers: {}, body: jsonEncode({'key_id': keyId}), method: 'PUT');
+    return _leadAgentKeyId(response?.statusCode, response?.body);
+  }
+
+  static String? _leadAgentKeyId(int? status, String? body) {
+    if (status != 200 || body == null) throw Exception('Lead Agent request failed: $status');
+    return (jsonDecode(body) as Map<String, dynamic>)['lead_agent_key_id'] as String?;
+  }
+
   static Future<void> deleteMcpApiKey(String keyId) async {
     final response = await makeApiCall(url: '$_baseUrl/keys/$keyId', headers: {}, body: '{}', method: 'DELETE');
 

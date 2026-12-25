@@ -215,7 +215,6 @@ NON_FIRESTORE_IMAGE_EXCLUSIONS = {
     'models': 'Modal GPU inference image serves VAD only and queries no Firestore collections',
     'diarizer': 'speaker embedding service with its own source root; queries no Firestore collections',
     'parakeet': 'self-hosted STT service with its own source root; queries no Firestore collections',
-    'nllb-translation': 'self-hosted translation service with its own source root; queries no Firestore collections',
     'plugins': 'built from the plugins tree, not backend source',
 }
 NON_BACKEND_DOCKERFILE_EXCLUSIONS = {
@@ -1098,21 +1097,7 @@ def workflow_gate_violations(
             continue
         job_uses = str(job.get('uses', ''))
         if job_uses:
-            # The protected mobile test call receives no secrets or cloud credentials.
-            # Its local counterpart is scanned independently in every candidate tree.
-            protected_mobile_tests = (
-                name == '.github/workflows/mobile-pr-checks.yml'
-                and job_id == 'priority'
-                and job_uses == 'BasedHardware/omi/.github/workflows/mobile-app-checks.yml@main'
-                and job.get('permissions')
-                in (
-                    {'contents': 'read', 'issues': 'write'},
-                    {'actions': 'write', 'contents': 'read', 'issues': 'write'},
-                    {'contents': 'read', 'issues': 'read'},
-                )
-                and 'secrets' not in job
-            )
-            if not job_uses.startswith('./.github/workflows/') and not protected_mobile_tests:
+            if not job_uses.startswith('./.github/workflows/'):
                 errors.append(f'{name}:{job_id}: cannot prove Firestore gate coverage for reusable workflow {job_uses}')
             continue
         steps = job.get('steps')

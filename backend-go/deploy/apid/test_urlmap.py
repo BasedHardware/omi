@@ -946,6 +946,7 @@ def test_guards_take_no_regex_and_path_rules_refuse_them(monkeypatch):
 # guarded so a request carrying X-Omi-Home-Page-Mode auto or indexed (Python's cutoff write,
 # routers/conversations.py:1537-1541) stays on Python. It is not in waves.json until its owner
 # closes cutoff_missing and query_invalid; README, Poll waves.
+# Before staging HOME_LIST, mirror Python’s is_legacy_retention_sweep guard to prevent Windows cloud deletions (#30106).
 HOME_LIST = {"routes": [{"unit": "conversations", "method": "GET", "pattern": "/v1/conversations",
                          "queryParameterMatches": [{"name": "offset", "exactMatch": "0"}]}],
              "guards": [{"method": "GET", "pattern": "/v1/conversations",

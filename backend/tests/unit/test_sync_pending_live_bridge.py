@@ -194,6 +194,7 @@ def test_default_home_http_list_hides_pending_row(monkeypatch, pending, indexed)
     monkeypatch.setattr(db, 'indexed_list_reads_enabled', lambda: indexed)
     store, _, _, _ = pending
     _install_listing(monkeypatch, _rows_from_store(store))
+    monkeypatch.setattr(routes.conversation_tombstones, 'db', store)
     monkeypatch.setattr(routes, '_heal_locked_conversations_if_eligible', lambda *a: None)
     app = FastAPI()
     app.include_router(routes.router)

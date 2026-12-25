@@ -90,6 +90,7 @@ def merge():
 
     cloud_tasks_stub = ModuleType("utils.cloud_tasks")
     cloud_tasks_stub.is_audio_merge_dispatch_enabled = MagicMock(return_value=False)
+    cloud_tasks_stub.is_conversation_batch_purge_dispatch_configured = MagicMock(return_value=False)
 
     models_pkg = ModuleType("models")
     models_pkg.__path__ = []  # type: ignore[attr-defined]

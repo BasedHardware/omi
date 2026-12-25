@@ -108,7 +108,8 @@ def test_rendered_query_service_remains_pinned_and_recording_rules_stay_enabled(
         for group in obj['spec']['groups']
         for rule in group['rules']
     ]
-    assert len(rules) == 81 and all('record' in rule and 'alert' not in rule for rule in rules)
+    # 81 chart rules plus the 6 batch GPU floor rules in additionalPrometheusRulesMap.
+    assert len(rules) == 81 + 6 and all('record' in rule and 'alert' not in rule for rule in rules)
 
 
 def _readiness_objects():

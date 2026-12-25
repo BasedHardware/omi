@@ -1477,7 +1477,8 @@ const FAST_PATH_MS = 40_000;
 // exempt author, Git-on-my-level not involved, or no gated UI file) and
 // dispatches the worker otherwise. Its pending status supersedes any earlier
 // decision at once; the inline success is published only while that status is
-// still the latest, so any later request (a /reject-ui, a new review) wins.
+// still the latest, so any later request (a /reject-ui, a new review) wins;
+// otherwise the worker decides.
 async function requestHead({github, context, pr, sha}) {
   const repo = context.repo;
   // The status belongs to the SHA. An exempt opener can share it with a
@@ -1505,10 +1506,11 @@ async function requestHead({github, context, pr, sha}) {
   const verdict = admitted.candidates.length && admitted.requestId
     ? await fastVerdict(github,repo,sha,admitted.candidates,trigger) : null;
   return withStatusLock(github,context,sha,async () => {
-    if (verdict) {
-      if ((await latestStatus(github,repo,sha))?.node_id === admitted.requestId) {
-        await publishStatus(github,repo,sha,'success',verdict);
-      }
+    // A status read can lag its write, so a mismatch is either a newer request
+    // or this one unseen. The worker re-judges current evidence in both cases;
+    // returning here would leave the status pending with nothing to conclude it.
+    if (verdict && (await latestStatus(github,repo,sha))?.node_id === admitted.requestId) {
+      await publishStatus(github,repo,sha,'success',verdict);
       return true;
     }
     try {

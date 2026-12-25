@@ -744,6 +744,12 @@ def test_mcp_read_post_requires_direct_origin_and_matching_search_mode(tmp_path)
     assert any("OMI_PINECONE_ENABLED" in err for err in wave_plan.backend_drift(w, serving)[0])
 
 
+def test_chart_accepts_the_mcp_search_forward_kill_switch(tmp_path):
+    env = [*wave_plan.wave("mcp-read-post")["env"], {"name": "OMI_GO_MCP_SEARCH_FORWARD", "value": "false"}]
+    objects = render(*PROD_INSTALL[:2], *wave_values(tmp_path, "mcp-read-post", env=env), *PROD_INSTALL[2:])
+    assert env[-1] in container(objects)["env"]
+
+
 def test_plan_keeps_other_services_rules_untouched():
     live = snapshot()
     after = apply(live, wave_plan.plan(live, "2B", 0, 10))
@@ -1133,6 +1139,26 @@ def test_transcript_percent_is_safe_only_for_the_exact_capture_poll():
         broader["name"] = name
         broader["routes"][0]["queryParameterMatches"][0]["exactMatch"] = "completed"
         assert "outside the capture poll" in wave_plan.backend_drift(broader, serving)[0][0]
+
+
+@pytest.mark.parametrize("name, value", [
+    ("OMI_HOME_VISIBILITY_INDEX_PERCENT", "1"), ("OMI_HOME_VISIBILITY_INDEX_ENABLED", "false")])
+def test_the_home_index_ramp_and_its_rollback_hold_only_the_default_home_list(name, value):
+    for wave in ("P1", "P2", "D1"):
+        serving = matching_backend(wave_plan.wave(wave))
+        serving["backend-prod-00001"].append({"name": name, "value": value})
+        problems, notes = wave_plan.backend_drift(wave_plan.wave(wave), serving)
+        assert problems == [] and any(name in n and "reported" in n for n in notes)
+        assert name not in wave_plan.apid_compared_names(wave_plan.wave(wave))
+    broader = deepcopy(wave_plan.wave("P1"))
+    del broader["routes"][0]["queryParameterMatches"]
+    problems, _ = wave_plan.backend_drift(broader, serving)
+    assert any(f"{name} is {value!r} on backend, None in apid" in p for p in problems)
+    # A chart that carries the value is not enough: the installed release must carry it too.
+    broader["env"] = [*broader["env"], {"name": name, "value": value}]
+    assert not any(name in p for p in wave_plan.backend_drift(broader, serving)[0])
+    stale = installed_manifest([e for e in broader["env"] if e["name"] != name])
+    assert wave_plan.apid_install_drift(broader, stale) == [f"{name} is None in the installed apid, {value!r} in the wave"]
 
 
 def test_transcript_certified_owners_still_hold_p1():

@@ -22,12 +22,14 @@ from dataclasses import dataclass, field
 import functools
 import logging
 import math
+import re
 import threading
 import time
 from typing import Any
 
 from config.audio_archive import derived_audio_bucket
-from config.record_wal_storage import private_archive_bucket
+from config.record_wal_duplicate import SOURCE_FIELD
+from config.record_wal_storage import private_archive_bucket, raw_live_regional_bucket
 from database import record_wal_sample as authority_reads
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.record_wal_handoff import HandoffConflict
@@ -47,6 +49,7 @@ from utils.batch_pipeline.record_wal_sample import (
 )
 from utils.batch_pipeline.source_audio import InvalidRetainedManifest
 from utils.executors import run_blocking, start_background_task, storage_executor, sync_executor
+from utils.other.audio_frame_table import CaptureFrameOverlap
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +91,8 @@ _CHECK_FAILED_REASONS = {
     'manifest does not bind capture geometry': 'manifest_binding',
     'unsupported live capture geometry': 'manifest_binding',
     'conflicting live manifests': 'manifest_conflict',
+    'regional raw-live inventory scope mismatch': 'regional_receipt',
+    'regional raw-live object differs from its receipt': 'regional_receipt',
     'missing canonical WAL sample evidence': 'media_evidence',
     'capture pack owner mismatch': 'media_evidence',
     'live object metadata generation missing': 'media_evidence',
@@ -131,6 +136,20 @@ class PacketDiff:
     unmatched_seconds: float = 0.0
     # File name -> ((first_packet_index, packet_count), ...) of packets the live capture lacks.
     unmatched_runs: dict[str, tuple[tuple[int, int], ...]] = field(default_factory=dict)
+    only_processed_chunks: bool = False
+    capture_start: float | None = field(default=None, compare=False)
+
+    def receipt(self) -> dict[str, dict[str, float | None]]:
+        """Ledger fields for a copy released by this match, so an audit can check its span. Empty for any other state."""
+        if self.state != 'matched':
+            return {}
+        return {
+            'packet_match': {
+                'capture_start': self.capture_start,
+                'file_seconds': round(self.matched_seconds + self.unmatched_seconds, 3),
+                'matched_seconds': round(self.matched_seconds, 3),
+            }
+        }
 
 
 def _extend(
@@ -219,7 +238,14 @@ def diff(files, runs: Sequence[Sequence[Packet]], check, admitted=None, *, quali
         state = 'matched'
     else:
         state = 'unmatched' if not matched else 'partial'
-    return PacketDiff(state, matched / CLOCK_RATE, unmatched / CLOCK_RATE, holes)
+    starts = [wal[0].start for _, _, wal in files if wal]
+    return PacketDiff(
+        state,
+        matched / CLOCK_RATE,
+        unmatched / CLOCK_RATE,
+        holes,
+        capture_start=min(starts) / CLOCK_RATE if starts else None,
+    )
 
 
 def _eligible_jobs(uid: str, cid: str, jobs) -> bool:
@@ -259,6 +285,20 @@ def _load_job_source_tables(
     except InvalidRetainedManifest:
         return None
     return [(item, capture_at, refs) for item, (capture_at, refs) in zip(items, tables)]
+
+
+def current_attestation(intake, row):
+    """The intake's admitted-slice attestation, only while it describes this record revision and
+    exactly these units (the duplicate ledger's own test); otherwise None."""
+    attestation = intake.get(SOURCE_FIELD)
+    if (
+        not isinstance(attestation, dict)
+        or intake.get('coalesce_group')
+        or attestation.get('revision') != row.get('record_upload_revision')
+        or intake.get('segment_ids') != attestation.get('units')
+    ):
+        return None
+    return attestation
 
 
 def _derive_slices(
@@ -304,10 +344,13 @@ def _derive_slices(
     chunk_prefix = f'chunks/{uid}/{cid}/'
     allowed_chunk_buckets = {name for name in (archive_bucket, derived_audio_bucket()) if name}
     saw_raw = saw_chunk = False
+    valid_chunks = True
     raw_slices = []
     chunk_windows: list[tuple[int, int]] = []
     slice_count = 0
     for item, capture_at, refs in loaded:
+        if not refs:
+            valid_chunks = False
         if (
             isinstance(capture_at, bool)
             or not isinstance(capture_at, (int, float))
@@ -335,7 +378,8 @@ def _derive_slices(
                 return None
             if path.startswith(raw_prefix):
                 saw_raw = True
-                if ref.get('bucket') != archive_bucket:
+                bucket = ref.get('bucket')
+                if not bucket or bucket not in {archive_bucket, raw_live_regional_bucket()}:
                     continue
                 ref_gen = ref.get('generation')
                 first = ref.get('offset_frame')
@@ -359,26 +403,50 @@ def _derive_slices(
                         'generation': ref_gen,
                         'first': first,
                         'count': count,
+                        **({} if bucket == archive_bucket else {'bucket': bucket}),
                     }
                 )
             elif path.startswith(chunk_prefix):
-                if not allow_chunk_windows:
-                    saw_chunk = True
-                    continue
-                if ref.get('bucket') not in allowed_chunk_buckets:
-                    return None
                 start_frame = ref.get('start_frame')
                 frames = ref.get('frames')
-                if type(start_frame) is not int or start_frame < 0 or type(frames) is not int or frames <= 0:
-                    return None
+                if (
+                    ref.get('bucket') not in allowed_chunk_buckets
+                    or type(start_frame) is not int
+                    or start_frame < 0
+                    or type(frames) is not int
+                    or frames <= 0
+                ):
+                    if allow_chunk_windows:
+                        return None
+                    saw_chunk = True
+                    valid_chunks = False
+                    continue
+                if not allow_chunk_windows:
+                    saw_chunk = True
+                    if (
+                        type(ref.get('generation')) is not int
+                        or ref['generation'] <= 0
+                        or type(ref.get('offset_frame')) is not int
+                        or ref['offset_frame'] < 0
+                        or not math.isfinite(item.duration_seconds)
+                        or start_frame + frames > round(item.duration_seconds * 16000)
+                        or not isinstance(ref.get('pcm_sha256'), str)
+                        or not re.fullmatch('[0-9a-f]{64}', ref['pcm_sha256'])
+                    ):
+                        valid_chunks = False
+                    continue
                 if slice_count >= MAX_SLICES:
                     raise ArtifactReadLimit('WAL packet diff slice limit')
                 slice_count += 1
                 chunk_windows.append((base_tick + start_frame * 3, base_tick + (start_frame + frames) * 3))
             else:
                 return None
-    if proof is not None and saw_chunk and not saw_raw:
-        proof.reason = 'chunks_only'
+    if saw_chunk and not saw_raw:
+        if proof is not None:
+            proof.reason = 'chunks_only'
+        # An empty list distinguishes a complete inspection with no original
+        # references from a failed inspection (None). Neither proves coverage.
+        return [] if valid_chunks else None
     merged_windows: list[tuple[int, int]] = []
     for lo, hi in sorted(chunk_windows):
         if merged_windows and lo <= merged_windows[-1][1] + 1:
@@ -408,6 +476,8 @@ def verdict(
     source_claims=None,
     retained=None,
     allow_chunk_windows=True,
+    original_only=False,
+    recover_frame_overlap=False,
     proof=None,
 ) -> PacketDiff:
     """Hash every uploaded packet and diff it against the record's admitted live slices. Never raises.
@@ -458,6 +528,9 @@ def verdict(
             if not derived:
                 if proof is not None and proof.reason is None:
                     proof.reason = 'missing_raw_slices'
+                return PacketDiff('not_attested', only_processed_chunks=derived == [] and not has_attested)
+            if original_only:
+                # Only a chunks-only manifest qualifies. Do not load or compare raw archives.
                 return PacketDiff('not_attested')
             if has_attested and derived != slices:
                 if proof is not None:
@@ -500,12 +573,15 @@ def verdict(
     except ArtifactReadLimit:
         return PacketDiff('timed_out' if time.monotonic() >= budget.deadline else 'over_limit')
     except Exception as error:
+        # Only strict uploads have PCM and bounded exact-file recovery after a failed proof.
+        state = 'frame_overlap' if recover_frame_overlap and isinstance(error, CaptureFrameOverlap) else 'check_failed'
         logger.info(
-            'event=record_wal_packet_diff outcome=check_failed exception_type=%s reason=%s',
+            'event=record_wal_packet_diff outcome=%s exception_type=%s reason=%s',
+            state,
             type(error).__name__,
             _check_failed_reason(error),
         )
-        return PacketDiff('check_failed')
+        return PacketDiff(state)
 
 
 def _read_local_files(paths) -> list[tuple[str, int, list[Packet]]]:
@@ -665,8 +741,8 @@ async def evaluate(
     jobs=None,
     artifacts_factory=None,
     coalesced=False,
-) -> str:
-    """Count one verdict for ``mode`` (shadow or enforce) and return its state. Never raises."""
+) -> PacketDiff:
+    """Count one verdict for ``mode`` (shadow or enforce) and return it. Never raises."""
 
     def check(budget):
         result = verdict(
@@ -682,11 +758,12 @@ async def evaluate(
             jobs=jobs,
             artifacts=artifacts_factory,
             coalesced=coalesced,
+            recover_frame_overlap=mode == 'enforce',
         )
         return result, None
 
     result, _ = await bounded_check(mode, check)
-    return result.state
+    return result
 
 
 async def bounded_check(mode, check):

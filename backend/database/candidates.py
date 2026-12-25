@@ -14,7 +14,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 import database.action_items as action_items_db
-from database._client import db
+from database._client import db, get_firestore_client
 from database.action_items_cache import bump_action_items_list_version
 from database.firestore_index_registry import CANDIDATES_COMPATIBILITY_QUERY
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
@@ -740,6 +740,56 @@ def get_candidate(uid: str, candidate_id: str, *, budget: Optional[ListReadBudge
     return parse_snapshot_or_none(CandidateRecord, snapshot)
 
 
+def is_staged_compatibility_candidate(candidate: CandidateRecord) -> bool:
+    return (
+        candidate.subject_kind == CandidateSubjectKind.task
+        and candidate.proposed_action == CandidateAction.create
+        and (
+            candidate.source_surface == 'legacy_staged'
+            or any(
+                evidence.kind.value == 'external' and evidence.id.startswith('legacy-staged-')
+                for evidence in candidate.evidence_refs
+            )
+        )
+    )
+
+
+@invalidate_after_write
+def update_staged_scores(
+    uid: str, scores: dict[str, int], *, account_generation: int, firestore_client=None
+) -> set[str]:
+    """Return recognized public IDs, including immutable terminal Candidates.
+
+    BatchGet has no ordering guarantee. Read control and records in the same
+    transaction and consume the stream before issuing any writes.
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    user = client.collection('users').document(uid)
+    control = user.collection(TASK_INTELLIGENCE_CONTROL_COLLECTION).document(TASK_INTELLIGENCE_CONTROL_DOCUMENT)
+    collection = user.collection(CANDIDATES_COLLECTION)
+    refs = [control, *(collection.document(key) for key in scores)]
+
+    @firestore.transactional
+    def apply(transaction):
+        snapshots = {snap.reference.path: snap for snap in client.get_all(refs, transaction=transaction)}
+        _validate_write_control(snapshots[control.path], uid=uid, account_generation=account_generation)
+        matched = set()
+        for ref in refs[1:]:
+            candidate = parse_snapshot_or_none(CandidateRecord, snapshots[ref.path])
+            if candidate is None or candidate.account_generation != account_generation:
+                continue
+            if not is_staged_compatibility_candidate(candidate):
+                continue
+            matched.add(ref.id)
+            if candidate.status == CandidateStatus.pending:
+                metadata = candidate.compatibility or CandidateCompatibilityMetadata()
+                updated = metadata.model_copy(update={'relevance_score': scores[ref.id]})
+                transaction.update(ref, {'compatibility': updated.model_dump(mode='python')})
+        return matched
+
+    return apply(client.transaction())
+
+
 @invalidate_after_write
 def update_candidate_compatibility_score(
     uid: str,
@@ -764,18 +814,7 @@ def update_candidate_compatibility_score(
         candidate = parse_snapshot_strict(CandidateRecord, snapshot)
         if candidate.account_generation != account_generation:
             raise CandidateGenerationMismatchError(candidate_id)
-        is_staged_compatibility_candidate = (
-            candidate.subject_kind == CandidateSubjectKind.task
-            and candidate.proposed_action == CandidateAction.create
-            and (
-                candidate.source_surface == 'legacy_staged'
-                or any(
-                    evidence.kind.value == 'external' and evidence.id.startswith('legacy-staged-')
-                    for evidence in candidate.evidence_refs
-                )
-            )
-        )
-        if candidate.status != CandidateStatus.pending or not is_staged_compatibility_candidate:
+        if candidate.status != CandidateStatus.pending or not is_staged_compatibility_candidate(candidate):
             raise CandidateConflictError('Candidate is not an active staged-task compatibility proposal')
         existing = candidate.compatibility or CandidateCompatibilityMetadata()
         compatibility = existing.model_copy(update={'relevance_score': relevance_score})

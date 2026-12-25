@@ -1,14 +1,16 @@
 """Tests for desktop update system (appcast XML, channel filtering, download endpoint)."""
 
 from datetime import timedelta
+from types import SimpleNamespace
 import xml.etree.ElementTree as ET
 from unittest.mock import ANY, AsyncMock, call, patch
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 
 from fastapi import FastAPI
 
+from routers import updates as updates_module
 from routers.updates import (
     VALID_CHANNELS,
     _format_changelog_html,
@@ -17,10 +19,8 @@ from routers.updates import (
     _get_installer_download_url,
     _get_sparkle_zip_download_url,
     _get_windows_installer_download_url,
-    _get_windows_update_feed_url,
     _parse_changelog_to_changes,
     _parse_desktop_version,
-    _preview_download_landing_html,
     _xml_attr,
     router as updates_router,
 )
@@ -30,11 +30,37 @@ from desktop_download_page import (
     install_steps_html,
     product_hunt_badge_html,
 )
+from database.desktop_update_channels import normalize_release_manifest
+from utils import github_releases
 from tests.unit.fixtures.desktop_release_manifest import make_desktop_release_manifest
 
 # Minimal test app mounting only the updates router
 _test_app = FastAPI()
 _test_app.include_router(updates_router)
+
+
+@pytest.mark.asyncio
+async def test_stable_appcast_renders_manifest_without_publish_date():
+    manifest = make_desktop_release_manifest(created_at="2026-07-10T12:00:00Z")
+    del manifest["published_at"]
+    manifest = normalize_release_manifest(manifest)
+
+    def resolve(platform, channel):
+        if channel == "stable":
+            return {"manifest": manifest}, "pointer", None
+        return None, "none", "pointer_missing"
+
+    with (
+        patch("routers.updates.resolve_pointer_release", side_effect=resolve),
+        patch("routers.updates._get_legacy_live_desktop_releases", new_callable=AsyncMock, return_value=[]),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+            response = await client.get("/v2/desktop/appcast.xml")
+
+    assert response.status_code == 200
+    item = ET.fromstring(response.text).find("./channel/item")
+    assert item is not None
+    assert item.findtext("pubDate") == manifest["created_at"]
 
 
 @pytest.mark.asyncio
@@ -338,23 +364,6 @@ class TestAssetHelpers:
         }
         assert _get_windows_installer_download_url(release) is None
 
-    def test_windows_update_feed_uses_immutable_release_directory(self):
-        release = {
-            "tag_name": "v1.0.19-windows",
-            "assets": [{"name": "latest.yml", "browser_download_url": "https://untrusted.example/latest.yml"}],
-        }
-        assert (
-            _get_windows_update_feed_url(release)
-            == "https://github.com/BasedHardware/omi/releases/download/v1.0.19-windows/"
-        )
-
-    def test_windows_update_feed_requires_windows_tag_and_metadata(self):
-        assert _get_windows_update_feed_url({"tag_name": "v1.0.19-windows", "assets": []}) is None
-        assert (
-            _get_windows_update_feed_url({"tag_name": "v0.12.123+12123-macos", "assets": [{"name": "latest.yml"}]})
-            is None
-        )
-
     def test_installer_dispatch_by_platform(self):
         release = {
             "assets": [
@@ -429,13 +438,6 @@ def _dmg_asset(url="https://example.com/omi.dmg"):
 
 def _exe_asset(url="https://example.com/omi-setup.exe"):
     return {"name": "omi-setup.exe", "browser_download_url": url}
-
-
-def _update_feed_asset(url="https://example.com/latest.yml"):
-    return {"name": "latest.yml", "browser_download_url": url}
-
-
-# --- _get_legacy_live_desktop_releases ---
 
 
 class TestGetLiveDesktopReleases:
@@ -557,6 +559,43 @@ class TestResolveDesktopReleases:
         assert {entry["channel"] for entry in result} == {"stable", "beta"}
         assert all(entry["source"] == "pointer" for entry in result)
         legacy.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_pending_pointer_skips_legacy_channel(self):
+        from routers.updates import _get_live_desktop_releases
+
+        with (
+            patch(
+                "routers.updates.resolve_pointer_release",
+                side_effect=[
+                    (None, "none", "pointer_missing"),
+                    (None, "none", "publication_pending"),
+                ],
+            ),
+            patch(
+                "routers.updates._get_legacy_live_desktop_releases",
+                return_value=[
+                    {"channel": "beta", "release": {"published_at": "2026-07-10T12:00:00Z"}},
+                ],
+            ),
+        ):
+            assert await _get_live_desktop_releases("macos") == []
+
+    @pytest.mark.asyncio
+    async def test_unavailable_stores_do_not_restore_legacy_beta(self):
+        from routers.updates import _get_live_desktop_releases
+
+        legacy = {
+            "channel": "beta",
+            "release": {"published_at": "2026-07-10T12:00:00Z"},
+            "version_info": {"build": "12084"},
+        }
+        with (
+            patch("database.redis_db.request_deadline_redis_client", side_effect=ConnectionError),
+            patch("utils.desktop_update_resolver.get_channel_release", side_effect=ConnectionError),
+            patch("routers.updates._get_legacy_live_desktop_releases", return_value=[legacy]),
+        ):
+            assert await _get_live_desktop_releases("macos") == []
 
     @pytest.mark.asyncio
     async def test_missing_pointer_falls_back_only_to_same_legacy_channel(self):
@@ -762,15 +801,410 @@ class TestLegacyDesktopReleaseFiltering:
 # --- Appcast XML endpoint ---
 
 
-class TestDownloadEndpoint:
+class TestAppcastEndpoint:
     @pytest.mark.asyncio
-    async def test_windows_convenience_route_defaults_to_stable(self):
+    async def test_returns_xml_with_items(self):
+        mock_releases = [
+            {
+                "channel": "stable",
+                "release": {
+                    "published_at": "2026-03-01T00:00:00Z",
+                    "body": "",
+                    "assets": [_zip_asset()],
+                },
+                "version_info": {"version": "1.0.0+100", "build": "100"},
+                "metadata": {"edSignature": "sig123"},
+            }
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/appcast.xml")
+        assert resp.status_code == 200
+        assert resp.headers["content-type"] == "application/xml"
+        assert "<item>" in resp.text
+        assert "<sparkle:channel>" not in resp.text
+
+    @pytest.mark.asyncio
+    async def test_404_when_no_releases(self):
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=[]):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/appcast.xml")
+        assert resp.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_appcast_handles_null_release_and_metadata_fields(self):
+        mock_releases = [
+            {
+                "channel": "stable",
+                "release": {"published_at": None, "body": None, "assets": [_zip_asset()]},
+                "version_info": {"version": "1.0.0+100", "build": "100"},
+                "metadata": {"mandatory": None, "edSignature": None, "changelog": None},
+            }
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/appcast.xml")
+        assert resp.status_code == 200
+        ET.fromstring(resp.text)
+
+    @pytest.mark.asyncio
+    async def test_deduplicates_by_channel(self):
+        mock_releases = [
+            {
+                "channel": "stable",
+                "release": {
+                    "published_at": "2026-03-02T00:00:00Z",
+                    "body": "",
+                    "assets": [_zip_asset("https://a.com/Omi.zip")],
+                },
+                "version_info": {"version": "2.0.0+200", "build": "200"},
+                "metadata": {},
+            },
+            {
+                "channel": "stable",
+                "release": {
+                    "published_at": "2026-03-01T00:00:00Z",
+                    "body": "",
+                    "assets": [_zip_asset("https://b.com/Omi.zip")],
+                },
+                "version_info": {"version": "1.0.0+100", "build": "100"},
+                "metadata": {},
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/appcast.xml")
+        assert resp.status_code == 200
+        assert resp.text.count("<item>") == 1
+
+    @pytest.mark.asyncio
+    async def test_skips_release_without_zip(self):
+        mock_releases = [
+            {
+                "channel": "stable",
+                "release": {"published_at": "2026-03-01T00:00:00Z", "body": "", "assets": [_dmg_asset()]},
+                "version_info": {"version": "1.0.0+100", "build": "100"},
+                "metadata": {},
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/appcast.xml")
+        assert resp.status_code == 200
+        assert "<item>" not in resp.text
+
+    @pytest.mark.asyncio
+    async def test_cache_control_header(self):
+        mock_releases = [
+            {
+                "channel": "stable",
+                "release": {"published_at": "2026-03-01T00:00:00Z", "body": "", "assets": [_zip_asset()]},
+                "version_info": {"version": "1.0.0+100", "build": "100"},
+                "metadata": {},
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/appcast.xml")
+        assert resp.headers.get("cache-control") == "max-age=300"
+
+    @pytest.mark.asyncio
+    async def test_appcast_never_exposes_implicit_stable_item_when_only_beta_resolves(self):
+        """A beta-only resolved feed must tag every <item> with sparkle:channel=beta
+        so no untagged item can be mistaken for stable. That contract lives on
+        identity=beta; the default feed must not include the beta item at all.
+        """
         mock_releases = [
             {
                 "channel": "beta",
-                "version_info": {"version": "2.0.0", "build": "0"},
-                "release": {"assets": [_exe_asset("https://example.com/beta-setup.exe")]},
+                "release": {
+                    "published_at": "2026-03-01T00:00:00Z",
+                    "body": "",
+                    "assets": [
+                        _zip_asset("https://example.com/Omi-beta.zip"),
+                        _beta_zip_asset("https://example.com/Omi.Beta.zip"),
+                    ],
+                },
+                "version_info": {"version": "2.0.0+200", "build": "200"},
+                "metadata": {"edSignature": "beta-sig", "betaEdSignature": "beta-id-sig"},
             },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                default_resp = await client.get("/v2/desktop/appcast.xml")
+                beta_resp = await client.get("/v2/desktop/appcast.xml", params={"identity": "beta"})
+        assert default_resp.status_code == 200
+        assert default_resp.text.count("<item>") == 0
+        assert beta_resp.status_code == 200
+        assert beta_resp.text.count("<item>") == 1
+        assert beta_resp.text.count("<sparkle:channel>beta</sparkle:channel>") == 1
+        assert beta_resp.text.count("<item>") == beta_resp.text.count("<sparkle:channel>beta</sparkle:channel>")
+
+    @pytest.mark.asyncio
+    async def test_appcast_stable_identity_omits_beta_channel_items(self):
+        """Stable.app must not Sparkle-install beta-channel Omi.zip (Mechanism 2 freeze)."""
+        mock_releases = [
+            {
+                "channel": "stable",
+                "release": {
+                    "published_at": "2026-03-01T00:00:00Z",
+                    "body": "",
+                    "assets": [_zip_asset("https://example.com/Omi-stable.zip")],
+                },
+                "version_info": {"version": "1.0.0+100", "build": "100"},
+                "metadata": {"edSignature": "stable-sig"},
+            },
+            {
+                "channel": "beta",
+                "release": {
+                    "published_at": "2026-03-02T00:00:00Z",
+                    "body": "",
+                    "assets": [_zip_asset("https://example.com/Omi-beta.zip")],
+                },
+                "version_info": {"version": "1.1.0+110", "build": "110"},
+                "metadata": {"edSignature": "beta-sig"},
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/appcast.xml")
+        assert resp.status_code == 200
+        assert resp.text.count("<item>") == 1
+        assert "https://example.com/Omi-stable.zip" in resp.text
+        assert "https://example.com/Omi-beta.zip" not in resp.text
+        assert "<sparkle:channel>" not in resp.text
+
+
+# --- Sparkle key-rotation bridge ---
+
+
+class TestSparkleBridge:
+    TAG = "v0.12.600+12600-macos"
+    OLD_STABLE = "Omi/0.12.585 Sparkle/2.9.4"
+    OLD_BETA = "Omi Beta/0.12.599 Sparkle/2.9.4"
+
+    @pytest.fixture(autouse=True)
+    def _bridge(self, monkeypatch):
+        monkeypatch.setenv("OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", "12600")
+        monkeypatch.setenv("OMI_DESKTOP_SPARKLE_BRIDGE_TAG", self.TAG)
+        monkeypatch.setattr(github_releases, "_release_by_tag_cache", {})
+
+    @classmethod
+    def _bridge_release(cls, **overrides):
+        release = _make_github_release(
+            cls.TAG,
+            body_kv={"isLive": "true", "edSignature": "bridge-sig", "betaEdSignature": "bridge-beta-sig"},
+            assets=[_zip_asset("https://b.com/Omi.zip"), _beta_zip_asset("https://b.com/Omi.Beta.zip")],
+        )
+        return {**release, **overrides}
+
+    @staticmethod
+    async def _get(user_agent=None, releases=(), latest_tag="v0.12.620+12620-macos", **params):
+        latest = [
+            {
+                **_beta_live_entry(
+                    channel=channel,
+                    assets=[_zip_asset("https://l.com/Omi.zip"), _beta_zip_asset("https://l.com/Omi.Beta.zip")],
+                    metadata={"edSignature": "latest-sig", "betaEdSignature": "latest-beta-sig"},
+                    tag=latest_tag,
+                ),
+                "version_info": updates_module._parse_desktop_version(latest_tag),
+            }
+            for channel in ("stable", "beta")
+        ]
+        headers = {"User-Agent": user_agent} if user_agent is not None else {}
+        with (
+            patch.object(updates_module, "_get_live_desktop_releases", AsyncMock(return_value=latest)),
+            patch.object(updates_module, "get_omi_github_releases", AsyncMock(return_value=list(releases))),
+        ):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                if user_agent is None:
+                    del client.headers["user-agent"]
+                resp = await client.get("/v2/desktop/appcast.xml", params=params, headers=headers)
+        assert resp.status_code == 200
+        assert resp.text.count("<item>") == 1
+        return resp.text
+
+    @pytest.mark.asyncio
+    async def test_unset_env_is_unchanged(self, monkeypatch):
+        monkeypatch.delenv("OMI_DESKTOP_SPARKLE_BRIDGE_BUILD")
+        monkeypatch.delenv("OMI_DESKTOP_SPARKLE_BRIDGE_TAG")
+        text = await self._get(self.OLD_STABLE, [self._bridge_release()])
+        assert text == await self._get(None)
+        assert 'edSignature="latest-sig"' in text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("user_agent", [OLD_STABLE, "Omi/12599 Sparkle/2.9.4"])
+    async def test_old_stable_client_gets_the_bridge(self, user_agent):
+        text = await self._get(user_agent, [self._bridge_release()])
+        assert 'url="https://b.com/Omi.zip"' in text
+        assert 'edSignature="bridge-sig"' in text
+        assert "<sparkle:version>12600</sparkle:version>" in text
+        assert "<sparkle:shortVersionString>0.12.600</sparkle:shortVersionString>" in text
+        assert "<sparkle:channel>" not in text
+
+    @pytest.mark.asyncio
+    async def test_old_beta_client_gets_the_beta_bridge(self):
+        text = await self._get(self.OLD_BETA, [self._bridge_release()], identity="beta")
+        assert 'url="https://b.com/Omi.Beta.zip"' in text
+        assert 'edSignature="bridge-beta-sig"' in text
+        assert "<sparkle:channel>beta</sparkle:channel>" in text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "user_agent",
+        [
+            "Omi/0.12.600 Sparkle/2.9.4",
+            "Omi/0.12.601 Sparkle/2.9.4",
+            "Omi/1.0.0 Sparkle/2.9.4",
+            "Omi/? Sparkle/2.9.4",
+            "curl/8.7.1",
+            "",
+            None,
+        ],
+    )
+    async def test_rotated_and_non_sparkle_clients_get_the_latest(self, user_agent):
+        text = await self._get(user_agent, [self._bridge_release()])
+        assert 'edSignature="latest-sig"' in text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("latest_tag", ["v0.12.590+12590-macos", TAG])
+    @pytest.mark.parametrize("identity, signature", [("stable", "latest-sig"), ("beta", "latest-beta-sig")])
+    async def test_channel_not_past_the_bridge_serves_its_own_latest(self, latest_tag, identity, signature):
+        text = await self._get(self.OLD_STABLE, [self._bridge_release()], latest_tag=latest_tag, identity=identity)
+        assert f'edSignature="{signature}"' in text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("platform", ["windows", "linux"])
+    async def test_other_platforms_ignore_the_bridge(self, platform):
+        text = await self._get(self.OLD_STABLE, [self._bridge_release()], platform=platform)
+        assert 'edSignature="latest-sig"' in text
+
+    @pytest.mark.asyncio
+    async def test_bridge_missing_from_the_list_is_fetched_by_tag_once(self):
+        fetch = AsyncMock(return_value=Response(200, json=self._bridge_release()))
+        with patch.object(github_releases, "get_web_fetch_client", return_value=SimpleNamespace(get=fetch)):
+            for _ in range(3):
+                assert 'edSignature="bridge-sig"' in await self._get(self.OLD_STABLE)
+            assert 'edSignature="bridge-beta-sig"' in await self._get(self.OLD_BETA, identity="beta")
+        assert fetch.await_count == 1
+        assert fetch.await_args.args[0].endswith("/releases/tags/v0.12.600%2B12600-macos")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("failure", [{"return_value": Response(404, text="{}")}, {"side_effect": OSError("down")}])
+    async def test_fetch_failure_serves_the_latest_and_is_cached(self, failure):
+        fetch = AsyncMock(**failure)
+        with patch.object(github_releases, "get_web_fetch_client", return_value=SimpleNamespace(get=fetch)):
+            for _ in range(2):
+                assert 'edSignature="latest-sig"' in await self._get(self.OLD_STABLE)
+        assert fetch.await_count == 1
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("spoiled", [{"body": ""}, {"assets": []}, {"draft": True}])
+    @pytest.mark.parametrize("identity, signature", [("stable", "latest-sig"), ("beta", "latest-beta-sig")])
+    async def test_unservable_bridge_serves_the_latest(self, spoiled, identity, signature):
+        text = await self._get(self.OLD_STABLE, [self._bridge_release(**spoiled)], identity=identity)
+        assert f'edSignature="{signature}"' in text
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("build, tag", [("12601", TAG), ("x", TAG), ("12600", ""), ("", TAG), ("12600", "main")])
+    async def test_env_that_does_not_name_one_release_is_off(self, monkeypatch, build, tag):
+        monkeypatch.setenv("OMI_DESKTOP_SPARKLE_BRIDGE_BUILD", build)
+        monkeypatch.setenv("OMI_DESKTOP_SPARKLE_BRIDGE_TAG", tag)
+        assert 'edSignature="latest-sig"' in await self._get(self.OLD_STABLE, [self._bridge_release()])
+
+
+# --- Download endpoint ---
+
+
+class TestDownloadEndpoint:
+    @pytest.mark.asyncio
+    async def test_redirects_to_dmg(self):
+        mock_releases = [
+            {
+                "channel": "stable",
+                "version_info": {"version": "1.0.0+100", "build": "100"},
+                "release": {"assets": [_dmg_asset("https://example.com/Omi-stable.dmg")]},
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/latest?channel=stable")
+        assert resp.status_code == 200
+        assert "https://example.com/Omi-stable.dmg" in resp.text
+
+    @pytest.mark.asyncio
+    async def test_404_no_releases(self):
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=[]):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/latest")
+        assert resp.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_stable_never_falls_back_to_beta(self):
+        mock_releases = [
+            {
+                "channel": "beta",
+                "version_info": {"version": "1.0.0+100", "build": "100"},
+                "release": {"assets": [_dmg_asset("https://example.com/beta.dmg")]},
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/latest?channel=stable")
+        assert resp.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_beta_never_falls_back_to_stable(self):
+        mock_releases = [
+            {
+                "channel": "stable",
+                "version_info": {"version": "1.0.0+100", "build": "100"},
+                "release": {"assets": [_dmg_asset("https://example.com/stable.dmg")]},
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/latest?channel=beta")
+        assert resp.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_beta_uses_explicit_beta_release(self):
+        mock_releases = [
+            {
+                "channel": "stable",
+                "version_info": {"version": "2.0.0+200", "build": "200"},
+                "release": {"assets": [_dmg_asset("https://example.com/latest.dmg")]},
+            },
+            {
+                "channel": "beta",
+                "version_info": {"version": "1.0.0+100", "build": "100"},
+                "release": {"assets": [_beta_dmg_asset("https://example.com/older-beta.dmg")]},
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/latest?channel=beta")
+        assert resp.status_code == 200
+        assert "https://example.com/older-beta.dmg" in resp.text
+
+    @pytest.mark.asyncio
+    async def test_404_when_no_dmg_asset(self):
+        mock_releases = [
+            {
+                "channel": "stable",
+                "release": {"assets": [_zip_asset()]},
+            },
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/latest?channel=stable")
+        # Fallback loop also finds no DMG, so 404
+        assert resp.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_windows_platform_serves_exe_installer(self):
+        mock_releases = [
             {
                 "channel": "stable",
                 "version_info": {"version": "1.0.1", "build": "0"},
@@ -779,88 +1213,13 @@ class TestDownloadEndpoint:
         ]
         with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
             async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                resp = await client.get("/v2/desktop/download/windows")
+                resp = await client.get("/v2/desktop/download/latest?platform=windows&channel=stable")
         assert resp.status_code == 200
         assert "https://example.com/omi-setup.exe" in resp.text
+        assert "for Windows" in resp.text
 
     @pytest.mark.asyncio
-    async def test_windows_beta_falls_back_to_stable_when_beta_empty(self):
-        # After a prerelease is promoted, the beta slot is empty until the next
-        # cut; the public windows.omi.me/beta link must keep serving stable.
-        mock_releases = [
-            {
-                "channel": "stable",
-                "version_info": {"version": "1.0.1", "build": "0"},
-                "release": {"assets": [_exe_asset("https://example.com/omi-setup.exe")]},
-            },
-        ]
-        with (
-            patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases),
-            patch("routers.updates.record_fallback") as mock_fallback,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                resp = await client.get("/v2/desktop/download/windows?channel=beta")
-        assert resp.status_code == 200
-        assert "https://example.com/omi-setup.exe" in resp.text
-        # Landing page reflects the channel actually served, not the requested
-        # one, and says why out loud (the download auto-starts, so the title
-        # alone is easy to miss).
-        assert "Omi Beta" not in resp.text
-        assert "serving the latest stable release instead" in resp.text
-        mock_fallback.assert_called_once()
-        assert mock_fallback.call_args.kwargs["outcome"] == "recovered"
-
-    @pytest.mark.asyncio
-    async def test_windows_stable_falls_back_to_beta_when_no_stable(self):
-        # Launch-day shape: only prereleases exist, windows.omi.me must still serve.
-        mock_releases = [
-            {
-                "channel": "beta",
-                "version_info": {"version": "1.0.2", "build": "0"},
-                "release": {"assets": [_exe_asset("https://example.com/beta-setup.exe")]},
-            },
-        ]
-        with (
-            patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases),
-            patch("routers.updates.record_fallback") as mock_fallback,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                resp = await client.get("/v2/desktop/download/windows")
-        assert resp.status_code == 200
-        assert "https://example.com/beta-setup.exe" in resp.text
-        assert "Omi Beta for Windows" in resp.text
-        mock_fallback.assert_called_once()
-        # Serving a prerelease to the public stable link is a hit, not a heal.
-        assert mock_fallback.call_args.kwargs["outcome"] == "degraded"
-
-    @pytest.mark.asyncio
-    async def test_windows_beta_prefers_beta_when_present(self):
-        mock_releases = [
-            {
-                "channel": "stable",
-                "version_info": {"version": "1.0.1", "build": "0"},
-                "release": {"assets": [_exe_asset("https://example.com/omi-setup.exe")]},
-            },
-            {
-                "channel": "beta",
-                "version_info": {"version": "1.0.2", "build": "0"},
-                "release": {"assets": [_exe_asset("https://example.com/beta-setup.exe")]},
-            },
-        ]
-        with (
-            patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases),
-            patch("routers.updates.record_fallback") as mock_fallback,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                resp = await client.get("/v2/desktop/download/windows?channel=beta")
-        assert resp.status_code == 200
-        assert "https://example.com/beta-setup.exe" in resp.text
-        mock_fallback.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_windows_404_when_both_channels_empty(self):
-        # Releases exist but neither channel has a resolvable installer asset;
-        # the 404 must name the channel the caller asked for, not the fallback.
+    async def test_windows_platform_404_when_only_dmg_asset(self):
         mock_releases = [
             {
                 "channel": "stable",
@@ -870,9 +1229,8 @@ class TestDownloadEndpoint:
         ]
         with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=mock_releases):
             async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                resp = await client.get("/v2/desktop/download/windows?channel=beta")
+                resp = await client.get("/v2/desktop/download/latest?platform=windows&channel=stable")
         assert resp.status_code == 404
-        assert "channel: beta" in resp.json()["detail"]
 
 
 # --- Clear cache endpoint ---
@@ -1135,23 +1493,6 @@ class TestDesktopUpdateAdminEndpoints:
         assert "immutable" in resp.json()["detail"]
 
     @pytest.mark.asyncio
-    async def test_reads_the_retained_manifest_with_a_canonical_identity(self):
-        payload = _pointer_release()["manifest"]
-        with (
-            patch.dict("os.environ", {"ADMIN_KEY": "real-secret"}),
-            patch("routers.updates.get_release_manifest", return_value=payload) as read_manifest,
-        ):
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                resp = await client.get(
-                    f"/v2/desktop/releases/{payload['release_id']}", headers={"secret-key": "real-secret"}
-                )
-
-        assert resp.status_code == 200
-        assert resp.json()["manifest"] == payload
-        assert len(resp.json()["manifest_sha256"]) == 64
-        read_manifest.assert_called_once_with(payload["release_id"])
-
-    @pytest.mark.asyncio
     async def test_generic_admin_route_rejects_beta_before_db_or_cache(self):
         pointer = {
             "platform": "macos",
@@ -1268,41 +1609,6 @@ class TestDesktopUpdateAdminEndpoints:
 
 
 class TestDesktopPreviewEndpoints:
-    def test_landing_page_escapes_publisher_supplied_text(self):
-        html = _preview_download_landing_html(
-            _preview_manifest(
-                app_name='<img src=x onerror="alert(1)">',
-                notes='<script>alert("xss")</script>',
-            )
-        )
-
-        assert '<script>alert("xss")</script>' not in html
-        assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in html
-        assert "onerror=&quot;alert(1)&quot;" in html
-
-    @pytest.mark.asyncio
-    async def test_current_preview_landing_uses_only_preview_registry(self):
-        preview = {"pointer": {"generation": 1}, "manifest": _preview_manifest()}
-        with patch("routers.updates.get_current_preview", return_value=preview) as get_current:
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                response = await client.get(f"/v2/desktop/previews/{PREVIEW_SLUG}")
-
-        assert response.status_code == 200
-        assert PREVIEW_SHA in response.text
-        assert "Omi-Preview.dmg" in response.text
-        assert response.headers["cache-control"] == "no-store"
-        get_current.assert_called_once_with(PREVIEW_SLUG)
-
-    @pytest.mark.asyncio
-    async def test_immutable_preview_landing_uses_slug_and_full_sha(self):
-        with patch("routers.updates.get_preview_manifest", return_value=_preview_manifest()) as get_manifest:
-            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                response = await client.get(f"/v2/desktop/previews/{PREVIEW_SLUG}/{PREVIEW_SHA}")
-
-        assert response.status_code == 200
-        assert PREVIEW_SHA in response.text
-        get_manifest.assert_called_once_with(PREVIEW_SLUG, PREVIEW_SHA)
-
     @pytest.mark.asyncio
     async def test_preview_publish_rejects_admin_key_and_accepts_preview_only_key(self):
         payload = _preview_manifest(expected_generation=0)
@@ -1377,7 +1683,82 @@ def _beta_live_entry(channel="beta", assets=None, metadata=None, tag="v1.0.0+100
 
 class TestBetaIdentityServing:
     @pytest.mark.asyncio
-    async def test_download_beta_serves_beta_dmg(self):
+    async def test_appcast_identity_beta_serves_beta_enclosure_and_drops_stable_items(self):
+        entries = [
+            _beta_live_entry(
+                channel="stable", assets=[_zip_asset(), _dmg_asset()], metadata={"edSignature": "stable-sig"}
+            ),
+            _beta_live_entry(
+                channel="beta",
+                assets=[_zip_asset(), _beta_zip_asset(), _beta_dmg_asset()],
+                metadata={"edSignature": "stable-sig", "betaEdSignature": "beta-sig"},
+            ),
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=entries):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/appcast.xml", params={"identity": "beta"})
+
+        assert resp.status_code == 200
+        xml = resp.text
+        assert xml.count("<item>") == 1
+        assert "Omi.Beta.zip" in xml
+        assert 'edSignature="beta-sig"' in xml
+        assert "stable-sig" not in xml
+
+    @pytest.mark.asyncio
+    async def test_appcast_default_identity_omits_beta_channel_entirely(self):
+        entries = [
+            _beta_live_entry(
+                channel="beta",
+                assets=[_zip_asset(), _beta_zip_asset()],
+                metadata={"edSignature": "stable-sig", "betaEdSignature": "beta-sig"},
+            ),
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=entries):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/appcast.xml")
+
+        assert resp.status_code == 200
+        assert resp.text.count("<item>") == 0
+        assert "Omi.Beta.zip" not in resp.text
+        assert "https://example.com/Omi.zip" not in resp.text
+
+    @pytest.mark.asyncio
+    async def test_appcast_identity_beta_omits_releases_without_beta_artifacts(self):
+        entries = [_beta_live_entry(channel="beta", assets=[_zip_asset()], metadata={"edSignature": "sig"})]
+        with (
+            patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=entries),
+            patch("routers.updates.get_omi_github_releases", new_callable=AsyncMock, return_value=[]),
+        ):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/appcast.xml", params={"identity": "beta"})
+
+        assert resp.status_code == 200
+        assert resp.text.count("<item>") == 0
+
+    @pytest.mark.asyncio
+    async def test_appcast_identity_beta_resolves_pointer_entries_from_release_by_tag(self):
+        entries = [_beta_live_entry(channel="beta", assets=[_zip_asset()], metadata={"edSignature": "sig"})]
+        gh_release = {
+            "tag_name": "v1.0.0+100-macos",
+            "draft": False,
+            "published_at": "2026-03-01T00:00:00Z",
+            "body": "<!-- KEY_VALUE_START\nbetaEdSignature: beta-sig-from-body\nKEY_VALUE_END -->",
+            "assets": [_zip_asset(), _beta_zip_asset("https://example.com/by-tag/Omi.Beta.zip")],
+        }
+        with (
+            patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=entries),
+            patch("routers.updates.get_omi_github_releases", new_callable=AsyncMock, return_value=[gh_release]),
+        ):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/appcast.xml", params={"identity": "beta"})
+
+        assert resp.status_code == 200
+        assert "https://example.com/by-tag/Omi.Beta.zip" in resp.text
+        assert 'edSignature="beta-sig-from-body"' in resp.text
+
+    @pytest.mark.asyncio
+    async def test_download_latest_identity_beta_serves_beta_dmg(self):
         entries = [
             _beta_live_entry(
                 channel="beta",
@@ -1387,10 +1768,50 @@ class TestBetaIdentityServing:
         ]
         with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=entries):
             async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
-                resp = await client.get("/v2/desktop/download/beta")
+                resp = await client.get("/v2/desktop/download/latest", params={"identity": "beta"})
 
         assert resp.status_code == 200
         assert "https://example.com/dl/omi-beta.dmg" in resp.text
+
+    @pytest.mark.asyncio
+    async def test_channel_beta_alone_serves_beta_identity_dmg(self):
+        # The exact request shape macos.omi.me/beta produces: the URL-map redirect carries
+        # only channel=beta and cannot append identity=beta. With identity defaulting to
+        # "stable", the public beta link served the stable-identity omi.dmg (production
+        # bundle id + production services) from the beta pointer — so "download the beta"
+        # installed a prod build. The channel a user asks for implies its identity.
+        entries = [
+            _beta_live_entry(
+                channel="beta",
+                assets=[_zip_asset(), _dmg_asset(), _beta_dmg_asset("https://example.com/dl/omi-beta.dmg")],
+                metadata={"edSignature": "sig"},
+            ),
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=entries):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/latest", params={"channel": "beta"})
+
+        assert resp.status_code == 200
+        assert "https://example.com/dl/omi-beta.dmg" in resp.text
+        assert "https://example.com/omi.dmg" not in resp.text
+
+    @pytest.mark.asyncio
+    async def test_explicit_identity_stable_on_beta_channel_is_preserved(self):
+        # Tooling may genuinely want the cross product; deriving identity only applies
+        # when the parameter is absent.
+        entries = [
+            _beta_live_entry(
+                channel="beta",
+                assets=[_zip_asset(), _dmg_asset(), _beta_dmg_asset("https://example.com/dl/omi-beta.dmg")],
+                metadata={"edSignature": "sig"},
+            ),
+        ]
+        with patch("routers.updates._get_live_desktop_releases", new_callable=AsyncMock, return_value=entries):
+            async with AsyncClient(transport=ASGITransport(app=_test_app), base_url="http://test") as client:
+                resp = await client.get("/v2/desktop/download/latest", params={"channel": "beta", "identity": "stable"})
+
+        assert resp.status_code == 200
+        assert "https://example.com/omi.dmg" in resp.text
 
     @pytest.mark.asyncio
     async def test_download_beta_endpoint_does_not_fall_back_to_stable_dmg(self):

@@ -12,6 +12,8 @@ from services.users import data_export
 def _isolate_firestore_collection_iterators(monkeypatch):
     monkeypatch.setattr(data_export, "_iter_user_subcollection", MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export, "_iter_user_nested_subcollection", MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export, "_list_user_collections", lambda _uid: [])
+    monkeypatch.setattr(data_export, "_iter_user_child_collections", lambda *_args, **_kwargs: iter(()))
     monkeypatch.setattr(data_export.conversations_db, "iter_all_conversation_photos", MagicMock(return_value=[]))
     monkeypatch.setattr(data_export, "export_plugin_user_state", MagicMock(return_value={}))
 
@@ -222,7 +224,7 @@ def test_streaming_late_chat_iteration_failure_yields_no_completion_marker(monke
 def test_streaming_iterator_close_closes_underlying_seams(monkeypatch):
     closed = []
 
-    def _conversations(_uid, *, include_discarded=True, include_recordings=False):
+    def _conversations(_uid, *, include_discarded=True, include_recordings=False, on_read=None):
         try:
             yield {"id": "conv1"}
         finally:
@@ -286,6 +288,9 @@ def test_streaming_export_complete_marker_is_last_section_content(monkeypatch):
         "plugin_integrations",
         "action_items",
         "task_data",
+        "other_data",
         "chat_messages",
+        "nested_records",
+        "export_manifest",
         "export_complete",
     ]

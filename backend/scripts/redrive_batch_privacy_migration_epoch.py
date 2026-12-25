@@ -23,8 +23,7 @@ Exit 0 means custody is complete: nothing eligible and nothing unresolved.
 Exit 2 means rerun; exit 3 means the drive is done but unresolved rows remain
 for reconciliation (an intent relabelled with another cause is never done).
 
-Run with the backend runtime env (``JOBSTORE_PG_*``, ``BUCKET_*``,
-``FIRESTORE_READ_LEVERS`` with ``bpp_late_erasure_execute``) and an identity
+Run with the backend runtime env (``JOBSTORE_PG_*``, ``BUCKET_*``) and an identity
 that can write the target and read the source. Output is counts only.
 
   python scripts/redrive_batch_privacy_migration_epoch.py --project based-hardware \\
@@ -41,6 +40,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 import sys
 import threading
@@ -162,10 +162,6 @@ class HistoryLostOrigin(sweeps.MigrationOrigin):
             if snapshot.reference.path not in times and self.epoch is not None and snapshot.create_time < self.epoch:
                 times[snapshot.reference.path] = EARLIEST
         return times
-
-
-class Paused(Exception):
-    """The bpp_late_erasure_execute kill switch is off."""
 
 
 class BudgetExceededError(RuntimeError):
@@ -691,8 +687,6 @@ def drive(target: Any, source: Any, reference: Any, epoch: datetime, report: Rep
         finally:
             report.read('source', origin.reads - before)
             report.read('receipts', origin.receipts - receipts)
-        if last == 'paused':
-            raise Paused()
         if last in TERMINAL or last in STOP_FOR_NOW:
             return last
     return 'step_limit'
@@ -769,6 +763,8 @@ def main(argv: list[str] | None = None) -> int:
         '--custody-manifest', type=Path, help='optional custody manifest to reconcile verified dispositions'
     )
     args = parser.parse_args(argv)
+    if args.apply and (os.getenv('GCP_AGENT_TIER') != 'prod-operator' or sweeps.migration_epoch() != args.epoch):
+        parser.error('apply requires the operator tier and exact runtime epoch')
     if args.claim_only and not args.apply:
         parser.error('--claim-only needs --apply')
     if not 1 <= args.workers <= 128:
@@ -828,8 +824,6 @@ def main(argv: list[str] | None = None) -> int:
                     outcome = drive(target, source, row.reference, args.epoch, report, args.max_steps)
                 else:
                     outcome = plan(target, source, row, args.epoch, report)
-            except Paused:
-                raise
             except Exception as error:  # noqa: BLE001 - count, keep going with other owners
                 outcome = f'error:{type(error).__name__}'
             report.outcome(outcome)
@@ -839,13 +833,7 @@ def main(argv: list[str] | None = None) -> int:
         with ThreadPoolExecutor(args.workers) as pool:
             futures = [pool.submit(run_uid, group) for group in eligible]
             for done, future in enumerate(as_completed(futures), 1):
-                try:
-                    future.result()
-                except Paused:
-                    status = 'paused_bpp_late_erasure_execute_off'
-                    for pending in futures:
-                        pending.cancel()
-                    break
+                future.result()
                 if done % 500 == 0:
                     progress = {'progress_owners': done, 'of': len(futures), 'rows_scanned': sum(report.reads.values())}
                     print(json.dumps(progress), file=sys.stderr, flush=True)

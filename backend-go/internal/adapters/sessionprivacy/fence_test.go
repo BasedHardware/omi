@@ -1,10 +1,15 @@
 package sessionprivacy
 
 import (
+	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 )
@@ -103,6 +108,25 @@ func TestRefusalErasesUnpublishedVendorText(t *testing.T) {
 			if err := s.Apply(ctx, notice); err != nil {
 				t.Fatal(err)
 			}
+			want := []string{"fenced", "receipt"}
+			if policy {
+				want = append(want, "unflushed")
+			}
+			if got := withheldKeys(t, s); !slices.Equal(got, want) {
+				t.Errorf("withheld %v, want %v", got, want)
+			}
+			free := Eraser{
+				Begin: func(context.Context, string) (bool, func(context.Context) error, error) {
+					return false, func(context.Context) error { return nil }, nil
+				},
+				Remove: func(context.Context, string, string) error { return nil },
+			}
+			if err := s.PurgeDue(ctx, free); err != nil {
+				t.Fatal(err)
+			}
+			if got := withheldKeys(t, s); len(got) != 0 {
+				t.Errorf("cleanup kept %v", got)
+			}
 			rows, err := s.pool.Query(ctx, `SELECT uid||'/'||chunk_key,state,result IS NOT NULL FROM session_chunks ORDER BY 1`)
 			if err != nil {
 				t.Fatal(err)
@@ -124,13 +148,101 @@ func TestRefusalErasesUnpublishedVendorText(t *testing.T) {
 			}
 			// E2EE and sync-off also erase settled text the session never
 			// flushed. A deletion grace keeps it for a restore.
-			want := map[string]bool{"owner/receipt": false, "owner/fenced": false, "owner/published": true,
+			kept := map[string]bool{"owner/receipt": false, "owner/fenced": false, "owner/published": true,
 				"owner/flushed": true, "owner/unflushed": !policy, "other/fenced": true, "other/unflushed": true}
-			for key, text := range want {
+			for key, text := range kept {
 				if got[key] != text {
 					t.Errorf("%s keeps text = %t, want %t", key, got[key], text)
 				}
 			}
 		})
+	}
+}
+
+func withheldKeys(t *testing.T, s Store) []string {
+	t.Helper()
+	rows, err := s.pool.Query(t.Context(), `SELECT item->>'chunk_key' FROM session_owner_privacy,
+		jsonb_array_elements(withheld_text) item WHERE item->'result'->>'text'='secret' ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return keys
+}
+
+// Text under a hold, or an unreadable one, leaves publication and is kept. Neither delays another
+// owner's erase, and a release or a repair lets it finish.
+func TestWithheldTextWaitsForLegalHold(t *testing.T) {
+	s := openTestStore(t)
+	ctx := t.Context()
+	state := map[string]error{"held": errHeld, "unreadable": errors.New("no hold authority"), "free": nil}
+	e := Eraser{
+		Begin: func(_ context.Context, uid string) (bool, func(context.Context) error, error) {
+			release := func(context.Context) error { return nil }
+			if errors.Is(state[uid], errHeld) {
+				return true, release, nil
+			}
+			return false, release, state[uid]
+		},
+		Remove: func(context.Context, string, string) error { return nil },
+	}
+	// The stuck owners come first in the queue.
+	for _, uid := range []string{"unreadable", "held", "free"} {
+		if _, err := s.pool.Exec(ctx, "INSERT INTO queue_tenants(uid) VALUES ($1)", uid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(ctx, `INSERT INTO sessions(uid,session_id,capture_start_s,capture_end_s,revision,dirty_since)
+			VALUES ($1,'s',1,20,1,statement_timestamp())`, uid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(ctx, `INSERT INTO session_chunks(uid,chunk_key,session_id,capture_start_s,capture_end_s,state,result,result_revision,settled_at)
+			VALUES ($1,$1,'s',1,2,'complete','{"text":"secret"}',1,statement_timestamp())`, uid); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Apply(ctx, Notice{UID: uid, Revision: time.Unix(1234, 0), Refused: true, PurgeStaging: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var publishable int
+	if err := s.pool.QueryRow(ctx, "SELECT count(*) FROM session_chunks WHERE result IS NOT NULL").Scan(&publishable); err != nil || publishable != 0 {
+		t.Fatalf("%d refused results stay publishable: %v", publishable, err)
+	}
+	if _, err := s.pool.Exec(ctx, "UPDATE session_owner_privacy SET withheld_since=withheld_since-interval '1 day'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PurgeDue(ctx, e); err == nil {
+		t.Error("an unreadable hold was not reported")
+	}
+	if got := withheldKeys(t, s); !slices.Equal(got, []string{"held", "unreadable"}) {
+		t.Fatalf("withheld %v", got)
+	}
+	backlog, err := s.Backlog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int64{}
+	for _, group := range backlog {
+		if group.Kind == "text" && group.Oldest >= 24*time.Hour {
+			seen[string(group.Reason)] = group.Rows
+		}
+	}
+	if len(seen) != 2 || seen[string(WaitHeld)] != 1 || seen[string(WaitUnknown)] != 1 {
+		t.Fatalf("waiting text = %v", seen)
+	}
+	if ages := AgesOf(backlog); ages.Text < 24*time.Hour || ages.Oldest() != ages.Text {
+		t.Fatalf("late text is missing from the alert age: %+v", ages)
+	}
+	state["held"], state["unreadable"] = nil, nil
+	if _, err = s.pool.Exec(ctx, "UPDATE session_owner_privacy SET withheld_retry_at=clock_timestamp()"); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.PurgeDue(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	if got := withheldKeys(t, s); len(got) != 0 {
+		t.Fatalf("release kept %v", got)
 	}
 }

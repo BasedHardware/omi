@@ -45,7 +45,6 @@ from routers import (
     pushd_app_integrations,
     chat,
     chat_video,
-    firmware,
     static_map,
     transcribe,
     omni_relay,
@@ -87,6 +86,7 @@ from routers import (
     memories,
     api_key_management,
     mcp,
+    voice_inbox,
     mcp_sse,
     oauth,
     auth,
@@ -137,7 +137,6 @@ from routers import (
     frame_requests,
     retired_app_client_contracts,
     desktop_tts_updates,
-    scores,
     stt,
     tts,
     memory_admin,
@@ -253,7 +252,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(episodes),  # main #22877 via sync 15 (same position as main.py)
     Mount(trends),
     Mount(other, roles=EVERY),  # health and readiness
-    Mount(firmware),
     Mount(updates),
     Mount(sync, roles=API_WORKERS),  # uploads (api) and Cloud Tasks /v2/sync-jobs/run (workers)
     Mount(batch_pipeline, roles=API_WORKERS),  # GPU worker RPC pull and recovery tasks
@@ -281,6 +279,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(storefront),
     Mount(api_key_management, attr='mcp_router'),
     Mount(mcp),
+    Mount(voice_inbox),
     Mount(mcp_sse),
     Mount(api_key_management, attr='developer_router'),
     Mount(developer),
@@ -306,7 +305,6 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(advice),
     Mount(chat_sessions),
     Mount(chat_generation),
-    Mount(scores),
     Mount(stt),
     Mount(tts),
     Mount(memory_admin),

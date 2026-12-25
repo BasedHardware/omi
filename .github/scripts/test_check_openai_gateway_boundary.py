@@ -2,8 +2,11 @@
 
 import ast
 import unittest
+from unittest.mock import patch
 
-from check_openai_gateway_boundary import ROOT, OpenAISignals
+import check_openai_gateway_boundary as boundary
+
+from check_openai_gateway_boundary import ROOT, OpenAISignals, bindings, go_signals, python_signals
 
 
 class OpenAIGatewayBoundaryTest(unittest.TestCase):
@@ -84,6 +87,90 @@ class OpenAIGatewayBoundaryTest(unittest.TestCase):
                 tree = ast.parse(f'{import_line}\n{client}(model="gpt-4o-mini")\n')
                 signals = OpenAISignals(tree).locations
                 self.assertEqual(signals, {('<module>', 'langchain_openai.ChatOpenAI'): [(2, 0)]})
+
+    def test_sdk_aliases_and_grandfathered_scope(self):
+        for module, client in (
+            ('openai', 'OpenAI'),
+            ('anthropic', 'AsyncAnthropic'),
+            ('google.genai', 'Client'),
+            ('google.generativeai', 'GenerativeModel'),
+            ('soniox', 'SonioxClient'),
+            ('modulate', 'Client'),
+            ('deepgram', 'DeepgramClient'),
+            ('pinecone', 'Pinecone'),
+        ):
+            with self.subTest(module=module):
+                old = f'from {module} import {client} as Direct\ndef legacy(): return Direct()'
+                self.assertTrue(python_signals(old))
+                self.assertFalse(python_signals(old) - python_signals(old))
+                self.assertTrue(python_signals(old + '\ndef extra(): return Direct()') - python_signals(old))
+        self.assertFalse(
+            python_signals(
+                'from google import genai\nclient = genai.Client(vertexai=True)\nclient.models.generate_content()'
+            )
+        )
+        self.assertFalse(python_signals('os.getenv("GOOGLE_CALENDAR_API_KEY")'))
+
+    def test_direct_key_bindings_and_hosts(self):
+        for vendor, host in (
+            ('OPENAI', 'api.openai.com'),
+            ('ANTHROPIC', 'api.anthropic.com'),
+            ('GEMINI', 'generativelanguage.googleapis.com'),
+            ('SONIOX', 'stt-rt.soniox.com'),
+            ('MODULATE', 'platform.modulate.ai'),
+            ('DEEPGRAM', 'api.deepgram.com'),
+            ('PINECONE', 'example.svc.us-east1.pinecone.io'),
+        ):
+            with self.subTest(vendor=vendor):
+                key = vendor + '_API_KEY'
+                self.assertTrue(python_signals(f'os.environ["{key}"]'))
+                self.assertTrue(go_signals(f'os.LookupEnv("{key}")'))
+                self.assertTrue(bindings(f'env: [{{name: {key}}}]'))
+                self.assertTrue(python_signals(f'get("https://{host}/v1")'))
+                self.assertTrue(go_signals(f'get("https://{host}/v1")'))
+        self.assertFalse(bindings('llm_gateway: {env: {OPENAI_API_KEY: secret}}'))
+        self.assertFalse(go_signals('// get("https://api.deepgram.com/")'))
+
+    def test_paid_modulate_endpoint_is_grandfathered_only_in_its_original_scope(self):
+        for path, old, extra in (
+            (
+                'backend/modulate.py',
+                'url = "https://modulate-developer-apis.com/api/velma-2-stt-batch"',
+                'def fresh(): return "wss://modulate-developer-apis.com/api/velma-2-stt-streaming"',
+            ),
+            (
+                'backend-go/modulate.go',
+                'const origin = "https://modulate-developer-apis.com"',
+                'func fresh() { dial("wss://modulate-developer-apis.com/api/velma-2-stt-streaming") }',
+            ),
+        ):
+            with self.subTest(path=path), patch.object(
+                boundary, 'changed', return_value=[(path, old, old + '\n' + extra)]
+            ):
+                errors = list(boundary.new_access('base'))
+                self.assertEqual(len(errors), 1)
+                self.assertIn('fresh', errors[0])
+                self.assertIn('modulate-developer-apis.com', errors[0])
+
+    def test_go_gateway_exemption_is_directory_scoped(self):
+        files = {
+            'backend-go/cmd/gatewayd/main.go': 'os.Getenv("OPENAI_API_KEY")',
+            'backend-go/deploy/gatewayd/values-prod.yaml': 'env: [ANTHROPIC_API_KEY]',
+            'backend-go/cmd/gatewayd-other/main.go': 'os.Getenv("OPENAI_API_KEY")',
+            'backend-go/deploy/workerd/values-prod.yaml': 'env: [ANTHROPIC_API_KEY]',
+        }
+        with patch.object(boundary, 'changed', return_value=[(path, None, text) for path, text in files.items()]):
+            self.assertEqual([item.split(':')[0] for item in boundary.new_access('base')], list(files)[2:])
+        # The legacy OpenAI inventory must use the same exception.
+        with patch.object(boundary.subprocess, 'check_output', return_value='\0'.join(files).encode()), patch.object(
+            boundary.Path, 'is_file', return_value=True
+        ):
+            self.assertEqual(list(boundary.source_paths()), ['backend-go/cmd/gatewayd-other/main.go'])
+
+    def test_go_sdk_reuse(self):
+        old = 'import direct "github.com/anthropics/anthropic-sdk-go"\nfunc old() { direct.NewClient() }'
+        self.assertTrue(go_signals(old + '\nfunc fresh() { direct.NewClient() }') - go_signals(old))
+        self.assertTrue(go_signals('import "google.golang.org/genai"'))
 
 
 if __name__ == '__main__':

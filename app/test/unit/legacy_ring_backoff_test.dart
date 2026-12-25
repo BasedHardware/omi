@@ -176,6 +176,15 @@ void main() {
         reason: 'a cooldown ending more than 60 minutes ahead means the clock jumped back');
   });
 
+  test('a suffixed build is legacy exactly when its base version is', () {
+    for (final version in ['3.0.20', '3.0.21', '3.0.20-name.22', '3.0.21+pr1']) {
+      expect(isLegacyRingFirmware(version), isTrue, reason: version);
+    }
+    for (final version in ['3.0.19+tap7', '3.0.26+pr27714', '3.0.2', '3.0.20 x', null]) {
+      expect(isLegacyRingFirmware(version), isFalse, reason: '$version');
+    }
+  });
+
   test('only legacy firmware is gated, and the kill switch admits everything', () async {
     for (var i = 0; i < 3; i++) {
       await earlyLoss(t0);

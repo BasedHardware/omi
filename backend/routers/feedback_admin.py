@@ -82,7 +82,8 @@ def get_feedback_event_context(
     attributable after the fact.
     """
     event = feedback_db.get_feedback_event(event_id)
-    if event is None:
+    # A rating kept after account deletion has no owner or target to open.
+    if event is None or event.uid is None or event.target_id is None:
         raise HTTPException(status_code=404, detail=f'No feedback event {event_id}')
 
     pointer = None

@@ -336,6 +336,8 @@ class _RecordingDetailSheetState extends State<_RecordingDetailSheet> with Widge
     switch (outcome) {
       case LocalUploadOutcome.fairUseLimited:
         OmiFeedback.error(context, context.l10n.fairUseBudgetExhausted);
+      case LocalUploadOutcome.planRefused:
+        OmiFeedback.error(context, context.l10n.phoneKeptAudioUnsupported);
       case LocalUploadOutcome.backendBusy:
         unawaited(AppReviewService().recordBadExperience(AppReviewBadExperience.captureFailure));
         OmiFeedback.error(context, context.l10n.msgUploadFileFailed);

@@ -1,3 +1,4 @@
+import '../../support/wal_audio_proof.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -265,6 +266,8 @@ void main() {
           status: status,
           storage: storage,
           fileNum: fileNum,
+          custodyDigest: confirmedDigest(),
+          audioEvidence: status == WalStatus.synced ? WalAudioEvidence.serverAudio : null,
           device: 'pendant',
         );
 

@@ -155,24 +155,7 @@ extension AppState {
 
       if sttSession.useLocalSTT {
         log("Transcription: ON-DEVICE Parakeet mode (OMI_LOCAL_STT) — no cloud STT")
-        // Segments are delivered on the main actor by the service, so no Task hop here.
-        let onLocalSegments: LocalTranscriptionService.SegmentsHandler = { [weak self] segments in
-          self?.handleBackendSegments(segments)
-        }
-        // If the on-device model can't load, fall back to cloud STT instead of recording
-        // into a void (the failure is otherwise silent — a blank transcript).
-        let onModelLoadFailed: @MainActor () -> Void = { [weak self] in
-          self?.handleLocalSTTModelLoadFailure()
-        }
-        // Mic = the user; system audio = another speaker. Transcribed separately for diarization.
-        let mic = LocalTranscriptionService(language: languageSelection, isUser: true)
-        mic.start(onSegments: onLocalSegments, onModelLoadFailed: onModelLoadFailed)
-        localMicService = mic
-        // PCM the previous session could not send (WS-1): mic lane only.
-        if !replayPCM.isEmpty { mic.appendAudio(replayPCM) }
-        let system = LocalTranscriptionService(language: languageSelection, isUser: false)
-        system.start(onSegments: onLocalSegments, onModelLoadFailed: onModelLoadFailed)
-        localSystemService = system
+        startLocalTranscription(languageSelection, replayPCM: replayPCM)
       } else {
         // Always streaming via Python backend /v4/listen
         transcriptionService = try TranscriptionService(
@@ -357,32 +340,7 @@ extension AppState {
           guard self.bindCreatedSession(sessionId, recordingGeneration: sessionGeneration) else {
             return sessionId
           }
-          let pendingMeetingState = await MainActor.run { () -> Bool? in
-            let pending = self.pendingMeetingState
-            self.pendingMeetingState = nil
-            return pending
-          }
-          if let pendingMeetingState {
-            await self.handleMeetingObservation(active: pendingMeetingState)
-            guard self.recordingGeneration == sessionGeneration else { return sessionId }
-          }
-          if let backendId = await MainActor.run(body: { () -> String? in
-            let candidate = self.pendingBackendConversationId ?? self.currentBackendConversationId
-            guard let candidate else { return nil }
-            return DesktopConversationMatchPolicy.shouldBindConversationSession(
-              incomingBackendId: candidate,
-              expectedBackendId: self.currentClientConversationId,
-              activeBackendId: self.currentBackendConversationId,
-              ignoredRotatedBackendIds: self.ignoredRotatedBackendConversationIds
-            ) ? candidate : nil
-          }) {
-            try await TranscriptionStorage.shared.bindBackendConversation(id: sessionId, backendId: backendId)
-            await MainActor.run {
-              self.currentBackendConversationId = backendId
-              self.pendingBackendConversationId = nil
-              self.ignoredRotatedBackendConversationIds = []
-            }
-          }
+          try await self.finishCreatedSessionBinding(sessionId, generation: sessionGeneration)
           log("Transcription: Created DB session \(sessionId)")
         } catch {
           logError("Transcription: Failed to create DB session", error: error)
@@ -955,7 +913,7 @@ extension AppState {
       let attempt = captureAttempt?.attemptId
       return Task { @MainActor in
         guard self.isTranscribing, self.captureAttempt?.attemptId == attempt else { return }
-        let drain = self.drainLocalCapture(reason: finalizationReason, stoppedAt: meetingCaptureEnd ?? Date()) {
+        let drain = self.drainCapture(reason: finalizationReason, stoppedAt: meetingCaptureEnd ?? Date()) {
           sessionId in
           // Same stop contract as cloud: hold the Live card's slot with the
           // Saving card until the finalized conversation is loaded as a row.
@@ -1043,6 +1001,32 @@ extension AppState {
     return nil
   }
 
+  var matchingBackendConversationId: String? {
+    guard let candidate = pendingBackendConversationId ?? currentBackendConversationId,
+      DesktopConversationMatchPolicy.shouldBindConversationSession(
+        incomingBackendId: candidate, expectedBackendId: currentClientConversationId,
+        activeBackendId: currentBackendConversationId, ignoredRotatedBackendIds: ignoredRotatedBackendConversationIds)
+    else { return nil }
+    return candidate
+  }
+
+  private func finishCreatedSessionBinding(_ id: Int64, generation: UInt64) async throws {
+    func stillCurrent() -> Bool {
+      isTranscribing && recordingGeneration == generation && currentSessionId == id
+    }
+    guard stillCurrent() else { return }
+    if let pending = pendingMeetingState {
+      pendingMeetingState = nil
+      await handleMeetingObservation(active: pending)
+    }
+    guard stillCurrent(), let backendId = matchingBackendConversationId else { return }
+    try await TranscriptionStorage.shared.bindBackendConversation(id: id, backendId: backendId)
+    guard stillCurrent() else { return }
+    currentBackendConversationId = backendId
+    pendingBackendConversationId = nil
+    ignoredRotatedBackendConversationIds = []
+  }
+
   /// Move a stopped recording's row out of `recording` with a short bounded
   /// retry: one transient DB error here used to strand the row (and its
   /// conversation) until the next launch. Rows that still fail are swept by
@@ -1077,6 +1061,29 @@ extension AppState {
       }
     }
     return false
+  }
+
+  private func startLocalTranscription(_ language: STTLanguageCapability.Selection, replayPCM: Data = Data()) {
+    var reportedGap = false
+    let onGap: @MainActor (Range<Double>) -> Void = { _ in
+      guard !reportedGap else { return }
+      reportedGap = true
+      OmiToastCenter.shared.notice(
+        "Part of this recording couldn't be transcribed on this Mac.", systemImage: "exclamationmark.triangle")
+    }
+    func start(isUser: Bool) -> LocalTranscriptionService {
+      let service = LocalTranscriptionService(language: language, isUser: isUser, onWindowGap: onGap)
+      service.start(
+        onSegments: { [weak self] in self?.handleBackendSegments($0) },
+        onModelLoadFailed: { [weak self] in self?.handleLocalSTTModelLoadFailure() }
+      )
+      return service
+    }
+    let mic = start(isUser: true)
+    localMicService = mic
+    // PCM the previous session could not send (WS-1): mic lane only.
+    if !replayPCM.isEmpty { mic.appendAudio(replayPCM) }
+    localSystemService = start(isUser: false)
   }
 
   /// On-device Parakeet failed to load — fall back to cloud STT instead of silently recording a
@@ -1402,34 +1409,7 @@ extension AppState {
         guard self.isTranscribing,
           self.bindCreatedSession(sessionId, recordingGeneration: sessionGeneration)
         else { return sessionId }
-        let pendingMeetingState = await MainActor.run { () -> Bool? in
-          let pending = self.pendingMeetingState
-          self.pendingMeetingState = nil
-          return pending
-        }
-        if let pendingMeetingState {
-          await self.handleMeetingObservation(active: pendingMeetingState)
-          guard self.recordingGeneration == sessionGeneration else { return sessionId }
-        }
-        if let backendId = await MainActor.run(body: { () -> String? in
-          guard self.isTranscribing, self.recordingGeneration == sessionGeneration else { return nil }
-          let candidate = self.pendingBackendConversationId ?? self.currentBackendConversationId
-          guard let candidate else { return nil }
-          return DesktopConversationMatchPolicy.shouldBindConversationSession(
-            incomingBackendId: candidate,
-            expectedBackendId: self.currentClientConversationId,
-            activeBackendId: self.currentBackendConversationId,
-            ignoredRotatedBackendIds: self.ignoredRotatedBackendConversationIds
-          ) ? candidate : nil
-        }) {
-          try await TranscriptionStorage.shared.bindBackendConversation(id: sessionId, backendId: backendId)
-          await MainActor.run {
-            guard self.isTranscribing, self.recordingGeneration == sessionGeneration else { return }
-            self.currentBackendConversationId = backendId
-            self.pendingBackendConversationId = nil
-            self.ignoredRotatedBackendConversationIds = []
-          }
-        }
+        try await self.finishCreatedSessionBinding(sessionId, generation: sessionGeneration)
         log("Transcription: Created new DB session \(sessionId) for next conversation")
       } catch {
         logError("Transcription: Failed to create DB session for next conversation", error: error)
@@ -1446,22 +1426,7 @@ extension AppState {
         if let rearm = localRotationRearmOverrideForTesting {
           await rearm()
         } else {
-          let onLocalSegments: LocalTranscriptionService.SegmentsHandler = { [weak self] segments in
-            self?.handleBackendSegments(segments)
-          }
-          // Mirror startTranscription: wire onModelLoadFailed so a Parakeet model
-          // load failure on the re-armed instances falls back to cloud instead of
-          // recording into a void (a silent blank transcript). Without this, every
-          // conversation after the first in a session loses that protection.
-          let onModelLoadFailed: @MainActor () -> Void = { [weak self] in
-            self?.handleLocalSTTModelLoadFailure()
-          }
-          let mic = LocalTranscriptionService(language: languageSelection, isUser: true)
-          mic.start(onSegments: onLocalSegments, onModelLoadFailed: onModelLoadFailed)
-          localMicService = mic
-          let system = LocalTranscriptionService(language: languageSelection, isUser: false)
-          system.start(onSegments: onLocalSegments, onModelLoadFailed: onModelLoadFailed)
-          localSystemService = system
+          startLocalTranscription(languageSelection)
           // CoreAudio callbacks capture their local transcription sinks when the
           // tap starts. Rebuild them so audio reaches these fresh services rather
           // than the retired instances whose tails were just flushed.

@@ -64,6 +64,7 @@ permissions:
 
 env:
   TRAIN_IOS_URGENT: ${{ inputs.ios_urgent != 'normal' && inputs.ios_urgent || '' }}
+  IOS_PENDING_RELEASE_HOLD: ${{ vars.IOS_PENDING_RELEASE_HOLD }}
   IOS_PHASED_JUMP_HOURS: ${{ vars.IOS_PHASED_JUMP_HOURS || '6' }}
   ANDROID_THIN_LIMIT_HOURS: ${{ vars.ANDROID_THIN_LIMIT_HOURS || '12' }}
   IOS_SUBMIT_IMMEDIATELY: ${{ vars.IOS_SUBMIT_IMMEDIATELY || 'true' }}

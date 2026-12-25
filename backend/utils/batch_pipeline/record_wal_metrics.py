@@ -5,8 +5,7 @@ import time
 
 from prometheus_client import Counter, Gauge, Histogram
 
-from database.record_wal_handoff import pending_sample
-from database.record_wal_capacity import sample as capacity_sample
+from database.record_wal_capacity import pending_sample, sample as capacity_sample
 
 _fresh_until = 0.0
 

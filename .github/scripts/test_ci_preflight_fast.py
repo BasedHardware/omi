@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import os
 import re
 import subprocess
@@ -10,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parents[1]
@@ -111,7 +114,8 @@ class WorkflowBootstrapTests(unittest.TestCase):
         """A sparse first job must materialize the helper before it can widen itself (#27906 mobile run)."""
         workflows = sorted((REPO_ROOT / ".github/workflows").glob("*.y*ml"))
         callers = [path for path in workflows if "ci_preflight_fast.py" in path.read_text(encoding="utf-8")]
-        self.assertGreaterEqual(len(callers), 5)
+        # Not backend-emulator-proofs.yml: it starts no heavy job on a pull request.
+        self.assertGreaterEqual(len(callers), 4)
         for path in callers:
             jobs = re.split(r"^  (?=[A-Za-z0-9_-]+:$)", path.read_text(encoding="utf-8").split("\njobs:\n", 1)[1], flags=re.M)
             text = next(job for job in jobs if "ci_preflight_fast.py" in job)
@@ -120,6 +124,180 @@ class WorkflowBootstrapTests(unittest.TestCase):
                     self.assertIn(f"/{bootstrap}", text, f"{path.name} must sparse-check-out {bootstrap}")
             elif "sparse-checkout:" in text:
                 self.assertRegex(text, r"sparse-checkout: \|\n\s+\.github\n", path.name)
+
+    def test_checkout_fetch_retry_deadline_fits_inside_every_stage1_step_ceiling(self) -> None:
+        """The 240 s fetch-retry window must leave 60 s for the fast checks in every caller."""
+        self.assertGreaterEqual(ci_preflight_fast.CHECKOUT_FETCH_RETRY_DEADLINE_SECONDS, 240)
+        workflows = sorted((REPO_ROOT / ".github/workflows").glob("*.y*ml"))
+        callers = [path for path in workflows if "ci_preflight_fast.py" in path.read_text(encoding="utf-8")]
+        matched = 0
+        for path in callers:
+            ceilings = re.findall(
+                r"(?ms)^ {6}- name: Stage 1 preflight[^\n]*\n(?:(?!^ {6}- ).)*?^ {8}timeout-minutes:\s*(\d+)\b",
+                path.read_text(encoding="utf-8"),
+            )
+            self.assertTrue(ceilings, f"{path.name} must give its Stage 1 preflight step a timeout")
+            for ceiling_minutes in ceilings:
+                matched += 1
+                self.assertGreaterEqual(
+                    int(ceiling_minutes) * 60 - ci_preflight_fast.CHECKOUT_FETCH_RETRY_DEADLINE_SECONDS,
+                    60,
+                    f"{path.name} Stage 1 step ceiling must leave 60s beyond the fetch-retry deadline",
+                )
+        self.assertGreaterEqual(matched, 4)
+
+
+class FetchRetryTests(unittest.TestCase):
+    def test_a_transient_fetch_failure_is_retried(self) -> None:
+        calls: list[list[str]] = []
+        sleeps: list[float] = []
+
+        def fake_run(command, **kwargs):
+            calls.append(list(command))
+            if len(calls) == 1:
+                return subprocess.CompletedProcess(
+                    command, 128, "",
+                    "fatal: unable to access 'https://github.com/BasedHardware/omi/': "
+                    "Failed to connect to github.com port 443 after 4 ms: Couldn't connect to server\n"
+                    "fatal: could not fetch 21c308a from promisor remote\n",
+                )
+            return subprocess.CompletedProcess(command, 0, "ok\n", "")
+
+        with mock.patch.object(ci_preflight_fast.subprocess, "run", side_effect=fake_run), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            output = ci_preflight_fast.git_with_fetch_retry(
+                Path("/nonexistent"), "sparse-checkout", "set", "--no-cone", "--stdin",
+                stdin="/app/file\n", sleep=sleeps.append, monotonic=lambda: 0, deadline_seconds=240,
+            )
+        self.assertEqual(output, "ok\n")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(sleeps, [10])
+
+    def test_a_deterministic_git_failure_is_not_retried(self) -> None:
+        calls: list[list[str]] = []
+        sleeps: list[float] = []
+
+        def fake_run(command, **kwargs):
+            calls.append(list(command))
+            return subprocess.CompletedProcess(command, 128, "", "fatal: bad revision 'missing'\n")
+
+        with mock.patch.object(ci_preflight_fast.subprocess, "run", side_effect=fake_run), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(subprocess.CalledProcessError):
+                ci_preflight_fast.git_with_fetch_retry(
+                    Path("/nonexistent"), "checkout", "missing", sleep=sleeps.append, monotonic=lambda: 0,
+                )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(sleeps, [])
+
+    def test_retry_stops_at_the_wall_clock_deadline(self) -> None:
+        calls: list[list[str]] = []
+        timeouts: list[float] = []
+        sleeps: list[float] = []
+        now = [0.0]
+
+        def fake_run(command, **kwargs):
+            calls.append(list(command))
+            timeouts.append(kwargs["timeout"])
+            return subprocess.CompletedProcess(
+                command, 128, "", "fatal: unable to access 'https://github.com/': Couldn't connect to server\n"
+            )
+
+        def fake_sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            now[0] += seconds
+
+        with mock.patch.object(ci_preflight_fast.subprocess, "run", side_effect=fake_run), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(subprocess.CalledProcessError):
+                ci_preflight_fast.git_with_fetch_retry(
+                    Path("/nonexistent"), "fetch", "origin",
+                    sleep=fake_sleep, monotonic=lambda: now[0], deadline_seconds=15,
+                )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(timeouts, [15, 5])
+        self.assertEqual(sleeps, [10, 5])
+
+    def test_a_shared_deadline_cannot_be_restarted_by_a_later_call(self) -> None:
+        calls: list[list[str]] = []
+        now = [0.0]
+        deadline = 15.0
+
+        def fake_run(command, **kwargs):
+            calls.append(list(command))
+            return subprocess.CompletedProcess(
+                command, 128, "", "fatal: unable to access 'https://github.com/': Couldn't connect to server\n"
+            )
+
+        def fake_sleep(seconds: float) -> None:
+            now[0] += seconds
+
+        with mock.patch.object(ci_preflight_fast.subprocess, "run", side_effect=fake_run), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(subprocess.CalledProcessError):
+                ci_preflight_fast.git_with_fetch_retry(
+                    Path("/nonexistent"), "sparse-checkout", "set",
+                    deadline=deadline, sleep=fake_sleep, monotonic=lambda: now[0],
+                )
+            with self.assertRaises(subprocess.TimeoutExpired):
+                ci_preflight_fast.git_with_fetch_retry(
+                    Path("/nonexistent"), "diff", "--numstat",
+                    deadline=deadline, sleep=fake_sleep, monotonic=lambda: now[0],
+                )
+        self.assertEqual(len(calls), 2)
+
+    def test_a_subprocess_timeout_is_retried_as_transient(self) -> None:
+        calls: list[list[str]] = []
+        sleeps: list[float] = []
+
+        def fake_run(command, **kwargs):
+            calls.append(list(command))
+            if len(calls) == 1:
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            return subprocess.CompletedProcess(command, 0, "ok\n", "")
+
+        with mock.patch.object(ci_preflight_fast.subprocess, "run", side_effect=fake_run), \
+                contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            output = ci_preflight_fast.git_with_fetch_retry(
+                Path("/nonexistent"), "fetch", "origin",
+                sleep=sleeps.append, monotonic=lambda: 0, deadline_seconds=60,
+            )
+        self.assertEqual(output, "ok\n")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(sleeps, [10])
+
+    def test_main_creates_one_deadline_for_all_preparation_commands(self) -> None:
+        seen: list[tuple[str, float | None]] = []
+
+        def fake_ensure(root, base, *, deadline=None):
+            seen.append(("ensure_base", deadline))
+
+        def fake_refresh(root, base, head, *, deadline=None):
+            seen.append(("refresh_stale_merge_ref", deadline))
+            return head, None
+
+        def fake_widen(root, base, head, *, deadline=None):
+            seen.append(("widen_sparse_checkout", deadline))
+            return 0
+
+        def fake_hydrate(root, base, head, *, deadline=None):
+            seen.append(("hydrate_base_blobs", deadline))
+
+        completed = subprocess.CompletedProcess(["run_checks.py"], 0, "", "")
+        with mock.patch.object(ci_preflight_fast, "ensure_base", side_effect=fake_ensure), \
+                mock.patch.object(ci_preflight_fast, "refresh_stale_merge_ref", side_effect=fake_refresh), \
+                mock.patch.object(ci_preflight_fast, "widen_sparse_checkout", side_effect=fake_widen), \
+                mock.patch.object(ci_preflight_fast, "hydrate_base_blobs", side_effect=fake_hydrate), \
+                mock.patch.object(ci_preflight_fast.subprocess, "run", return_value=completed), \
+                mock.patch.object(ci_preflight_fast.time, "monotonic", return_value=1000.0):
+            returncode = ci_preflight_fast.main(["--root", "/nonexistent", "--base", "origin/main"])
+        self.assertEqual(returncode, 0)
+        self.assertEqual(
+            [name for name, _ in seen],
+            ["ensure_base", "refresh_stale_merge_ref", "widen_sparse_checkout", "hydrate_base_blobs"],
+        )
+        expected = 1000.0 + ci_preflight_fast.CHECKOUT_FETCH_RETRY_DEADLINE_SECONDS
+        self.assertEqual({deadline for _, deadline in seen}, {expected})
 
 
 class SparseCheckoutTests(unittest.TestCase):
@@ -231,6 +409,58 @@ class SparseCheckoutTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(has_local_blob(f"{base}:app/lib/main.dart"), "changed base blob is hydrated without a sparse tree")
             self.assertTrue(has_local_blob(f"{base}:docs/removed.md"), "deleted base blob is hydrated without a sparse tree")
+
+    def test_transient_promisor_failures_during_checkout_preparation_are_retried(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            origin, base = self.make_repo(Path(temp))
+            git(origin, "config", "uploadpack.allowFilter", "true")
+            clone = Path(temp) / "clone"
+            git(Path(temp), "clone", "-q", "--no-checkout", "--filter=blob:none", origin.as_uri(), str(clone))
+            git(clone, "sparse-checkout", "set", "--cone", ".github")
+            git(clone, "checkout", "-q", "main")
+            real_run = subprocess.run
+            pending = {"widen": True, "hydrate": True}
+            calls: list[list[str]] = []
+            transient = (
+                "fatal: unable to access 'https://github.com/BasedHardware/omi/': "
+                "Failed to connect to github.com port 443 after 4 ms: Couldn't connect to server\n"
+                "fatal: could not fetch 21c308a from promisor remote\n"
+            )
+
+            def flaky_run(command, *args, **kwargs):
+                calls.append(list(command))
+                if pending["widen"] and list(command)[:3] == ["git", "sparse-checkout", "set"]:
+                    pending["widen"] = False
+                    return subprocess.CompletedProcess(command, 128, "", transient)
+                if pending["hydrate"] and list(command)[:3] == ["git", "--literal-pathspecs", "diff"]:
+                    pending["hydrate"] = False
+                    return subprocess.CompletedProcess(command, 128, "", transient)
+                return real_run(command, *args, **kwargs)
+
+            stdout = io.StringIO()
+            with mock.patch.object(ci_preflight_fast.subprocess, "run", side_effect=flaky_run), \
+                    mock.patch.object(ci_preflight_fast.time, "sleep", return_value=None), \
+                    contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
+                added = ci_preflight_fast.widen_sparse_checkout(clone, base, "HEAD")
+                ci_preflight_fast.hydrate_base_blobs(clone, base, "HEAD")
+
+            self.assertFalse(pending["widen"])
+            self.assertFalse(pending["hydrate"])
+            self.assertGreater(added, 0)
+            self.assertIn("attempt 1 failed during a git fetch", stdout.getvalue())
+            self.assertEqual(
+                sum(1 for call in calls if call[:3] == ["git", "sparse-checkout", "set"]), 2
+            )
+            self.assertEqual(
+                sum(1 for call in calls if call[:3] == ["git", "--literal-pathspecs", "diff"]), 2
+            )
+            self.assertTrue((clone / "app/lib/main.dart").is_file())
+            no_fetch_env = {**clean_env(), "GIT_NO_LAZY_FETCH": "1"}
+            for spec in (f"{base}:app/lib/main.dart", f"{base}:docs/removed.md"):
+                local = subprocess.run(
+                    ["git", "cat-file", "-e", spec], cwd=clone, env=no_fetch_env, check=False
+                )
+                self.assertEqual(local.returncode, 0, f"{spec} should be hydrated after retry")
 
     def test_a_missing_origin_base_is_fetched_once(self) -> None:
         with tempfile.TemporaryDirectory() as temp:

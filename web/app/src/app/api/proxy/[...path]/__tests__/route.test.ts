@@ -6,6 +6,29 @@ afterEach(() => {
 });
 
 describe('authenticated proxy handler', () => {
+  it('keeps the no-store policy on separate phone audio downloads', async () => {
+    const bytes = new Uint8Array([82, 73, 70, 70, 255, 0]);
+    const upstream = new Response(bytes, {
+      headers: {
+        'Content-Disposition':
+          'attachment; filename=conversation_phone_audio_original.wav',
+        'Content-Type': 'audio/wav',
+        'Cache-Control': 'private, no-store',
+      },
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(upstream));
+    const response = await GET(
+      new Request(
+        'https://app.example.com/api/proxy/v1/sync/audio/c/bp_wh_original?format=wav',
+        {
+          headers: { Authorization: 'Bearer test-token' },
+        },
+      ),
+    );
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(bytes);
+  });
+
   it.each([
     ['GET', 'conversations/c', '1', '1'],
     ['GET', 'conversations/c', '', null],

@@ -167,6 +167,7 @@ def assert_batch_write_allowed(
     verified_out: set | None = None,
     live_version_out: list | None = None,
     cert_site: str | None = None,
+    live: bool = False,
 ) -> int:
     """Measure the authorizing decision; shadow always runs after live authority.
 
@@ -185,6 +186,7 @@ def assert_batch_write_allowed(
     distinct-document budget across several checks without an export.
     ``live_version_out`` receives the token revision only after a successful
     live walk that issued its reads without the negative cache.
+    ``live`` keeps every memo out of the decision.
     """
     metrics.called('batch')
     # SCA-3508 (c'): the shared owner certificate (BPP_CERT_MODE off|shadow|on).
@@ -230,7 +232,8 @@ def assert_batch_write_allowed(
     # never serve a decision the comparison cohort has not validated.
     shadow = lever_enabled('privacy_checks_shadow', uid) and not negative_shadow
     enforce = (
-        (
+        not live
+        and (
             cert is not None
             or lever_enabled('bpp_generation_memo', uid)
             or (lever_enabled('bpp_owner_memo', uid) and lever_enabled('bpp_owner_memo_enforce', uid))

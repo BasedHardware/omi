@@ -46,6 +46,7 @@ async def _sync_upload_response(monkeypatch, uid, store, owner, *, lookup, recei
     monkeypatch.delenv('GO_BATCH_SESSION_UID_ALLOWLIST', raising=False)
     monkeypatch.delenv('GO_BATCH_NATIVE_RECORD_ROUTE', raising=False)
     monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 100)
+    monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
     monkeypatch.setattr(intake, 'FirestoreStore', lambda namespace: store)
     monkeypatch.setattr(intake, 'shadow_from_env', lambda store: store)
     monkeypatch.setattr(intake.legacy_dark, 'current_mode', lambda uid: intake.LegacySyncMode.DARK)
@@ -216,6 +217,7 @@ async def test_external_go_sync_and_reserved_live_record_finish_independently(mo
     if rollback != 'open':
         # No further sync upload to finish handback.
         monkeypatch.setattr(go_batch, 'runtime_percent', lambda *a, **kw: 0)
+        monkeypatch.setattr(go_batch, 'go_intake_open', lambda: True)
         assert go_batch.external_batch_rollback_active()
 
     def park():

@@ -44,7 +44,7 @@ Reserve the raw-live route before create-only media and manifest writes.
 Verify both exact generations and their plaintext digests. Keep the private
 or regional destination on retry, including after rollback. Recheck deletion
 after uploads and remove only the generation just created on a confirmed
-destructive gate or tombstone. Commit monotone audio bounds, projection
+destructive gate, tombstone or account deletion. Commit monotone audio bounds, projection
 repair and regional discovery together under the same producer token.
 The first verified decoded pack replaces the fresh creation point with its
 frame span. Later Go and Python packs extend only a matching frame clock. This keeps
@@ -113,6 +113,7 @@ reversal of an existing producer token is required.
 | Original Opus, encrypted manifest, projection and Python wire validation agree. | `TestBatchMobileOriginalReceiptAndProjection` |
 | No ACK on incomplete objects, tombstone, privacy revocation, stale producer or pusher failure. | `TestBatchMobileNeverAcknowledgesPartialCustody` |
 | Retry obeys the reserved destination and published generations. | `TestBatchMobileRouteRetryPinsOriginalDestinationAndGenerations` |
+| Account deletion that starts during an upload erases the generation just created, keeps an earlier one and leaves an unreadable authority to the purge. | `TestAccountDeletionDuringUploadErasesOnlyTheNewGeneration` |
 | Only an active destructive operation blocks a well-formed owner gate. | `TestBatchMobileDeletionGateHistory` |
 | A 1012 restart requires a fresh v2 handshake and rebind before the next PCM. | `TestBatchMobileRebindsAfterPusherRestart` |
 | An upload taking over four seconds can still produce an original receipt. | `TestBatchMobileStorageHasIndependentBudget` |

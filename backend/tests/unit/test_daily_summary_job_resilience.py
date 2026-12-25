@@ -50,13 +50,6 @@ def _recipient_engine(request, monkeypatch):
     monkeypatch.setenv('DAILY_SUMMARY_PAGED_COHORTS_ENABLED', 'true' if request.param == 'paged' else 'false')
 
 
-@pytest.fixture(autouse=True)
-def _calendar_day_recap_window(monkeypatch):
-    # These cases pin the calendar-day window (the RECAP_WINDOW_MODE kill switch);
-    # test_recap_window and test_recap_window_cron cover the since-last default.
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
-
-
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
@@ -112,6 +105,19 @@ class RecordedFallbacks:
 
     def reasons(self) -> List[str]:
         return [event['reason'] for event in self.events]
+
+
+def _stub_recap_inputs(module) -> None:
+    """Input selection is covered by test_recap_window; these cases stub the conversation read."""
+    real = module.recap_window
+
+    def inputs(uid, date_str, start, now):
+        read = module.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
+
+    module.recap_window = SimpleNamespace(
+        uncovered_inputs=inputs, window_fields=real.window_fields, COVERAGE_BASIS=real.COVERAGE_BASIS
+    )
 
 
 @contextmanager
@@ -203,6 +209,7 @@ def _loaded_job() -> Iterator[Tuple[ModuleType, ModuleType, FakeRedis, RecordedF
             'utils.other.notifications',
             str(BACKEND_DIR / 'utils' / 'other' / 'notifications.py'),
         )
+        _stub_recap_inputs(notifications)
         yield notifications, notification_db, fake_redis, fallbacks
 
 
@@ -772,6 +779,7 @@ def _loaded_send_path(
         # The selection itself is a Firestore read; the job's obligation under
         # test is that it makes the call and threads the result through.
         notifications.memories_learned_payload = select_payload
+        _stub_recap_inputs(notifications)
         yield notifications, sends, seen
 
 
@@ -1129,7 +1137,7 @@ def test_recipient_metrics_and_appended_summary_fields(caplog) -> None:
     'created,retry,expected',
     [(True, False, 'generated'), (True, True, 'generated_retry'), (False, False, 'suppressed_existing')],
 )
-def test_current_day_generation_metric_excludes_backfill(created, retry, expected) -> None:
+def test_current_day_generation_metric(created, retry, expected) -> None:
     with _loaded_job() as (notifications, _db, _redis, _fallbacks):
         metrics = notifications.daily_summary_metrics
         before = {
@@ -1140,7 +1148,6 @@ def test_current_day_generation_metric_excludes_backfill(created, retry, expecte
             created,
             None,
         )
-        notifications._backfill_recent_daily_summaries = lambda *_a: None
         notifications._send_summary_notification(('uid', [], 'UTC', None, False, retry))
         assert {
             outcome: metrics.RECIPIENTS.labels(outcome=outcome)._value.get() - before[outcome] for outcome in before
@@ -1196,7 +1203,6 @@ def test_generated_log_line_feeds_the_recap_log_metric(caplog, created, retry) -
             created,
             None,
         )
-        notifications._backfill_recent_daily_summaries = lambda *_a: None
         with caplog.at_level('INFO'):
             notifications._send_summary_notification(('uid-7', [], 'UTC', None, False, retry))
     payloads = [_text_payload(r) for r in caplog.records if token in _text_payload(r)]

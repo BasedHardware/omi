@@ -14,6 +14,7 @@ from database._client import db as firestore_db
 from utils.memory.memory_service import MemoryService, truncate_locked_memory_preview
 from database.redis_db import get_enabled_apps
 import database.action_items as action_items_db
+from utils.action_item_visibility import visible_action_items
 import models.integrations as integration_models
 import models.conversation as conversation_models
 from models.shared import EmptyResponse
@@ -698,7 +699,7 @@ def get_tasks_via_integration(
     )
 
     task_items: List[integration_models.TaskItem] = []
-    for task in tasks:
+    for task in visible_action_items(uid, tasks):
         task_data = task.copy()
         if task_data.get('is_locked', False):
             description = task_data.get('description') or ''

@@ -58,7 +58,7 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
         );
         w.stageCloudRelease();
         if (selected[w] == WalProcessing.phoneDrain) w.capturedOnDeviceOnly = false;
-        if (selected[w] == WalProcessing.phoneAllowance) {
+        if (selected[w] == WalProcessing.phoneAllowance || selected[w] == WalProcessing.phoneBackup) {
           w.keptForAllowance = false;
           w.reclaimedServerJobId = null;
           w.retryCount = 0;

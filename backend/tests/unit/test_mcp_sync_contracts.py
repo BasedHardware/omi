@@ -16,7 +16,7 @@ os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7
 import jsonschema
 import pytest
 
-from database import mcp_conversation_pages
+from database import conversation_markers, mcp_conversation_pages
 from database.transcript_search import TranscriptScanPage, TranscriptScanRow
 from utils import mcp_dates
 from utils.mcp_server.constants import MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
@@ -39,6 +39,7 @@ def _validate(result, tool):
 
 @pytest.fixture
 def feed(monkeypatch):
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     now = datetime.now(timezone.utc)
     rows = {}
     client = MagicMock()
@@ -275,6 +276,8 @@ def item_store(monkeypatch):
         state['lookups'].append(list(ids))
         return [{'id': cid, **state['sources'][cid]} for cid in ids if cid in state['sources']]
 
+    state['removed'] = set()
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda uid, ids, **kw: state['removed'])
     monkeypatch.setattr(action_items.action_items_db, 'get_action_items', get_action_items)
     monkeypatch.setattr(action_items.action_item_sync_db, 'get_action_items_sync_page', sync_page)
     monkeypatch.setattr(action_items.conversations_db, 'get_mcp_conversations_by_id', lookup)
@@ -428,6 +431,7 @@ def test_partial_scan_with_matches_reports_reach_without_a_warning(scan):
 
 @pytest.fixture
 def cards(monkeypatch):
+    monkeypatch.setattr(mcp_conversation_pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     rows = {}
     client = MagicMock()
     query = client.collection.return_value.document.return_value.collection.return_value
@@ -554,3 +558,49 @@ def test_ingest_feed_leaves_out_hidden_cards_unless_asked(feed):
 def test_kind_schema_enum_matches_the_card_kinds():
     schema = TOOLS_BY_NAME['get_conversations'].input_schema['properties']['kind']
     assert tuple(schema['enum']) == CONVERSATION_KINDS
+
+
+@pytest.mark.parametrize('sync', [False, True])
+def test_action_item_marker_pages_advance_over_hidden_rows(item_store, sync):
+    item_store['items'] = _items(5)
+    item_store['removed'] = {'conv-1'}
+    args = {'limit': 1}
+    if sync:
+        args['updated_since'] = T0.isoformat()
+    seen = []
+    for _ in range(5):
+        out = action_items.get_action_items(OWNER, args)
+        seen.extend(item['id'] for item in out['action_items'])
+        if 'next_cursor' not in out:
+            break
+        args['cursor'] = out['next_cursor']
+    assert seen == ['item-000', 'item-002', 'item-003', 'item-004']
+    assert 'next_cursor' not in out
+    assert all('conv-1' not in lookup for lookup in item_store['lookups'])
+
+
+def test_action_item_marker_search_and_unavailable_checks(item_store, monkeypatch):
+    item_store['items'] = _items(2)
+    item_store['removed'] = {'conv-1'}
+    monkeypatch.setattr(action_items.mcp_action_items, 'search_action_items', lambda *a, **kw: item_store['items'])
+    result = action_items.search_action_items(OWNER, {'query': 'test'})
+    assert [row['id'] for row in result['action_items']] == ['item-000']
+    monkeypatch.setattr(
+        conversation_markers,
+        'deleted_ids',
+        MagicMock(side_effect=conversation_markers.ConversationMarkersUnavailable()),
+    )
+    with pytest.raises(ToolExecutionError) as error:
+        action_items.get_action_items(OWNER, {})
+    assert error.value.http_status == 503
+
+
+def test_action_item_size_cursor_skips_removed_source_before_first_omitted_item(item_store):
+    item_store['items'] = _items(4)
+    item_store['removed'] = {'conv-1'}
+    page = dict(completed=None, due_start=None, due_end=None, limit=4, cursor_kind='get_action_items')
+    first, cursor = action_items.action_items_list_page_core(OWNER, **page, max_response_chars=1)
+    rest, final = action_items.action_items_list_page_core(OWNER, **page, cursor_token=cursor)
+    assert [row['id'] for row in first + rest] == ['item-000', 'item-002', 'item-003']
+    assert item_store['list_calls'] == [0, 2]
+    assert final is None

@@ -1,0 +1,4 @@
+{
+  "change": "Fixed a case where the Android sync service could keep running after a recording transfer ended.",
+  "platforms": ["android"]
+}

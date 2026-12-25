@@ -279,6 +279,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   bool _isDisposed = false;
   final Debouncer _disconnectDebouncer = Debouncer(delay: const Duration(milliseconds: 500));
   final Debouncer _connectDebouncer = Debouncer(delay: const Duration(milliseconds: 100));
+  final DateTime Function() _clock;
 
   void Function(BtDevice device)? onDeviceConnected;
   void Function(BtDevice device, int fileCount, int totalBytes)? onOfflineDataDetected;
@@ -327,9 +328,10 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         _diagnosticsConnectionLookup =
             diagnosticsConnectionLookup ?? ((deviceId) => ServiceManager.instance().device.connectionFor(deviceId)),
         _chargingConnectionLoader = chargingConnectionLoader ?? ServiceManager.instance().device.ensureConnection,
-        _wedgeMonitor = captureWedgeMonitor ?? CaptureWedgeMonitor.instance {
+        _wedgeMonitor = captureWedgeMonitor ?? CaptureWedgeMonitor.instance,
+        _clock = clock ?? DateTime.now {
     _fullyChargedAlert = FullyChargedAlertGate(
-      now: clock ?? DateTime.now,
+      now: _clock,
       monotonicNow: monotonicNow,
       minimumDwell: fullyChargedMinimumDwell ?? FullyChargedAlertGate.minimumOnChargerDwell,
       onFullyCharged: (level) {
@@ -389,6 +391,21 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       // Tests and early construction may not have WAL ready.
     }
     captureProvider?.updateRecordingDevice(null);
+  }
+
+  /// The live link was made for the account signed in now. [clearUserData] leaves a link up, and one from
+  /// before records for nobody.
+  bool get isConnectedForAccount =>
+      isConnected &&
+      connectedDevice != null &&
+      _admittedConnectGeneration == _sessionGeneration &&
+      _connectedFor?.uid == SharedPreferencesUtil().uid;
+
+  /// Drops a link that is not [isConnectedForAccount], so the device can be found and connected again.
+  Future<void> dropLinkOfPreviousAccount() async {
+    final device = connectedDevice;
+    if (device == null || isConnectedForAccount) return;
+    await ServiceManager.instance().device.disconnectDevice(device.id);
   }
 
   /// Invalidates in-flight connect, firmware, and auto-sync work. The BLE link
@@ -508,6 +525,11 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     if (isNewConnection || device == null) {
       _resetBatteryState();
       _resetOfflineStorageCapability();
+    }
+    if (device != null) {
+      SharedPreferencesUtil().recordPendantLink(device);
+    } else {
+      _recordPendantLoss();
     }
     connectedDevice = device;
     pairedDevice = device;
@@ -1170,9 +1192,16 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   /// Hardware connect is not account publication; `_handleDeviceConnected` is.
   Future<void> initiateConnection(String caller, {bool boundDeviceOnly = false}) async {
     if (_isDisposed) return;
-    final pairedDeviceId = SharedPreferencesUtil().btDevice.id;
+    final preferences = SharedPreferencesUtil();
+    final savedDevice = preferences.btDevice;
+    final pairedDeviceId = savedDevice.id;
+    // An older pairing may have no link history on this build. Begin the
+    // observation window now so a missing stamp cannot imply 72 hours away.
+    if (connectedDevice == null && !isConnected && preferences.savedDeviceOwnership?.paired == true) {
+      preferences.recordPendantLink(savedDevice, disconnectedAt: _clock());
+    }
     if (pairedDeviceId.isNotEmpty) {
-      unawaited(DeviceHealthTelemetry.maybeEmit(SharedPreferencesUtil().btDevice));
+      unawaited(DeviceHealthTelemetry.maybeEmit(savedDevice));
     }
 
     if (ServiceManager.instance().device.staleBondRecoveryRequired) {
@@ -1181,7 +1210,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
 
     // Arm recovery even if native restoration connected before the home frame.
-    if (pairedDeviceId.isNotEmpty && SharedPreferencesUtil().btDevice.locator?.kind == TransportKind.bluetooth) {
+    if (pairedDeviceId.isNotEmpty && savedDevice.locator?.kind == TransportKind.bluetooth) {
       await ServiceManager.instance().device.reconnectSavedDevice('launch');
       return;
     }
@@ -1361,7 +1390,21 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
 
   int _userReconnects = 0;
 
+  void _recordPendantLoss() {
+    final device = capabilityNormalizedDevice;
+    if (_isDisposed || device == null || connectedDevice?.id != device.id) return;
+    final prefs = SharedPreferencesUtil();
+    if (_connectedFor != null && _connectedFor!.uid != prefs.uid) return;
+    prefs.recordPendantLink(device, disconnectedAt: _clock());
+  }
+
   void setIsConnected(bool value) {
+    final device = capabilityNormalizedDevice;
+    if (value && device != null) {
+      SharedPreferencesUtil().recordPendantLink(device);
+    } else if (isConnected && !value) {
+      _recordPendantLoss();
+    }
     isConnected = value;
     // Every path that drops the mirror must allow the live link to be re-admitted.
     if (!value) {
@@ -1534,7 +1577,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       currentFirmware: device.firmwareRevision,
       latestFirmwareDetails: latestFirmwareDetails,
     );
-    if (hasUpdate && await FirmwareUpdateHold.heldFor(device.id, version)) hasUpdate = false;
+    if (hasUpdate && await FirmwareUpdateHold.heldFor(device, version)) hasUpdate = false;
     return (message, hasUpdate, version, latestFirmwareDetails);
   }
 
@@ -2121,6 +2164,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         // Check if this is the paired device or currently connected device
         // Coz connectedDevice and pairedDevice are the same but connectedDevice becomes null after disconnect
         if (deviceId == connectedDevice?.id || deviceId == pairedDevice?.id) {
+          // Record when the live pendant link ended, before any UI debounce.
+          if (connectedDevice?.id == deviceId) _recordPendantLoss();
           // Capture sees the loss before a sub-500ms reconnect can cancel the
           // UI debounce. Native published its reason before this callback.
           _notifyCaptureLinkLost(deviceId);

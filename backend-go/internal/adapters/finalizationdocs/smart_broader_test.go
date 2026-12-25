@@ -43,6 +43,14 @@ func TestF22EnhancedAbsorbFlattensLineageAndContinuesSurvivor(t *testing.T) {
 		t.Fatalf("repointed deleted ancestor: %v", err)
 	}
 	delete(hop, "is_deleted")
+	for _, mark := range []string{"record_wal_original_v1", "record_wal_device_original_v1"} {
+		hop[mark] = int64(1)
+		put(t, bench, path, hop)
+		if _, err := store.Absorb(t.Context(), g, claim, plan); !errors.Is(err, finalization.ErrStale) {
+			t.Fatalf("repointed an ancestor marked %s: %v", mark, err)
+		}
+		delete(hop, mark)
+	}
 	put(t, bench, path, hop)
 	first, err := store.Absorb(t.Context(), g, claim, plan)
 	if err != nil || first.Revision != 1 || first.AlreadyApplied {
