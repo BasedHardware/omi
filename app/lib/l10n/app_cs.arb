@@ -4080,6 +4080,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/rok} other{/měsíc}}",
     "billingTrialPrice": "{days} dní zdarma, poté {price}{interval, select, year{/rok} other{/měsíc}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Nahrávejte své telefonní hovory s Omi",
     "paywallTrialHeadline": "Takto funguje vaše bezplatná zkušební verze.",
     "paywallTrialSlideSummariesTitle": "Neomezené souhrny, uchované navždy",
     "paywallTrialSlideSummariesBody": "Každá konverzace se stane přehledným souhrnem s dalšími kroky, takže nic neunikne.",

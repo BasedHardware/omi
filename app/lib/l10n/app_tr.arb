@@ -4115,6 +4115,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/yıl} other{/ay}}",
     "billingTrialPrice": "{days} gün ücretsiz, ardından {price}{interval, select, year{/yıl} other{/ay}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Telefon görüşmelerinizi Omi ile kaydedin",
     "paywallTrialHeadline": "Ücretsiz deneme sürümünüz böyle çalışır.",
     "paywallTrialSlideSummariesTitle": "Sınırsız özetler, sonsuza dek saklanır",
     "paywallTrialSlideSummariesBody": "Her konuşma, sonraki adımlarla birlikte düzenli bir özete dönüşür, böylece hiçbir şey gözden kaçmaz.",

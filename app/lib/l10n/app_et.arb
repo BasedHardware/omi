@@ -4080,6 +4080,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/aasta} other{/kuu}}",
     "billingTrialPrice": "{days} päeva tasuta, seejärel {price}{interval, select, year{/aasta} other{/kuu}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Salvesta oma telefonikõned Omiga",
     "paywallTrialHeadline": "Nii töötab sinu tasuta prooviperiood.",
     "paywallTrialSlideSummariesTitle": "Piiramatult kokkuvõtteid, hoitud igavesti",
     "paywallTrialSlideSummariesBody": "Iga vestlusest saab selge kokkuvõte koos järgmiste sammudega, et midagi ei ununeks.",
