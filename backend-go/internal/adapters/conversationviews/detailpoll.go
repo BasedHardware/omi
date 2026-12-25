@@ -98,17 +98,23 @@ func (s *Store) detailBody(ctx context.Context, call apix.Call, q conversations.
 // repeats (utils/conversations/v3/sync_repeats.py as_served), so it answers where the handoff is on; without the
 // handoff Go serves the row as stored. Scopes are as_served's own test for a row it may change.
 func mayRepeatSync(row readmodel.Row) bool {
-	if derived, _ := row["v3_derived"].(bool); derived {
+	if derived, ok := row["v3_derived"].(bool); ok && derived {
 		return false
 	}
-	segments, _ := row["transcript_segments"].([]any)
+	segments, ok := row["transcript_segments"].([]any)
+	if !ok {
+		return false
+	}
 	synced, live := false, false
 	for _, item := range segments {
 		segment, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
-		scope, _ := segment["speaker_id_scope"].(string)
+		scope, ok := segment["speaker_id_scope"].(string)
+		if !ok {
+			scope = "" // a line without a scope is a live line
+		}
 		switch {
 		case strings.HasPrefix(scope, "sync:"),
 			strings.HasPrefix(scope, "final:batch:") && !strings.HasPrefix(scope, "final:batch:conversation:"):
