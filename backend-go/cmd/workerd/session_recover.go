@@ -106,7 +106,7 @@ func recoverListed(ctx context.Context, logger *slog.Logger, store *sessionstore
 		}
 		people[p.UID], recordings[[2]string{p.UID, p.SessionID}] = true, true
 		seconds += p.Seconds
-		expires[p.Copied.Add(14*24*time.Hour).UTC().Format(time.DateOnly)]++
+		expires[p.Copied.Add(21*24*time.Hour).UTC().Format(time.DateOnly)]++
 		if outcome == sessionstore.RecoverySent {
 			sent++
 			if err = pauseRecovery(ctx, every); err != nil {
