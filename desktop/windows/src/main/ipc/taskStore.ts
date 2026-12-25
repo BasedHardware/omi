@@ -1098,13 +1098,12 @@ export function getTopRelevanceActionItemsOn(
   }[]
 }
 
-// FTS5 query sanitizer (Mac's): keep letters/digits/`*`/space, collapse the rest to
-// spaces, split on whitespace, rejoin single-spaced. Empty → no query.
+// FTS5 query sanitizer (Mac's): keep letters/digits of every alphabet/`*`/space,
+// collapse the rest to spaces, split on whitespace, rejoin single-spaced. Empty → no
+// query.
 function sanitizeFtsQuery(query: string): string {
   return query
-    .split('')
-    .map((c) => (/[A-Za-z0-9*]/.test(c) ? c : ' '))
-    .join('')
+    .replace(/[^\p{L}\p{M}\p{N}*]/gu, ' ')
     .split(/\s+/)
     .filter((t) => t.length > 0)
     .join(' ')
