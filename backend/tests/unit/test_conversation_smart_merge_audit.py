@@ -532,22 +532,24 @@ def test_survivor_age_bucket_falls_back_to_the_newest_fragment_end():
     [
         {},
         {'smart_merge': {'role': 'donor', 'merged_at': NOW}},
-        {'smart_merge': {'role': 'survivor', 'last_merged_at': NOW}, 'deleted': True},
+        {'smart_merge': {'role': 'survivor', 'last_merged_at': NOW}, 'deleted': True, 'sync_merged_into': 'q'},
         {'smart_merge': 'not-a-map'},
     ],
 )
-def test_only_live_survivors_are_counted(row):
+def test_only_survivors_that_were_not_merged_away_are_counted(row):
     assert smart_merge_audit.survivor_age_bucket(row, now=NOW) is None
 
 
 def test_survivor_purge_counts_once_after_the_delete(recorded, monkeypatch):
     row = {
         'id': 'p',
+        'deleted': True,  # the delete hides the row before it purges it
         'sync_merged_from': ['n'],
         'smart_merge': {'role': 'survivor', 'last_merged_at': datetime.now(timezone.utc) - timedelta(minutes=5)},
     }
     purged = []
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(merge_conversations.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
     monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation', lambda uid, cid: row)
     # Donor tombstone writes bind to their own module-level client; keep the
     # purge hermetic and assert the intent was recorded before the donor purge.

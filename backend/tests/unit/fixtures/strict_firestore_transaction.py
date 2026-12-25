@@ -383,6 +383,16 @@ class StrictFirestoreDocument:
                     'manual_speaker_assignments',
                     'manual_speaker_assignments_compressed',
                 ],
+                # merged_sources.claim: where a listed merge source now belongs.
+                [
+                    'deleted',
+                    'sync_merged_into',
+                    'sync_merged_from',
+                    'created_at',
+                    'started_at',
+                    'external_data',
+                    'sync_batch_session_id',
+                ],
                 # conversation_idle_policy: the idle and operator title claims.
                 [
                     'idle_backlog',

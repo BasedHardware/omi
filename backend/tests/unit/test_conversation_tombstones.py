@@ -26,6 +26,7 @@ from database.legal_holds import (
     LegalHoldAuthorityUnavailable,
 )
 from google.api_core.exceptions import Aborted, AlreadyExists, InvalidArgument
+from google.cloud.firestore_v1 import DELETE_FIELD
 from testing.import_isolation import stub_modules, AutoMockModule
 from utils.log_sanitizer import sanitize
 
@@ -35,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[2]
 class Store:
     def __init__(self):
         self.rows = {}
+        self.full = False  # the conversation row is at the document size ceiling
 
     def collection(self, name):
         return Ref(self, name)
@@ -58,6 +60,12 @@ class Transaction:
             self.store.rows.setdefault(ref.path, {}).update(data)
         else:
             self.store.rows[ref.path] = data
+
+    def update(self, ref, data):
+        row = {**self.store.rows[ref.path], **data}
+        if self.store.full and 'deleted' in data and DELETE_FIELD not in data.values():
+            raise InvalidArgument('The document exceeds the maximum allowed size of 1,048,576 bytes.')
+        self.store.rows[ref.path] = {key: value for key, value in row.items() if value is not DELETE_FIELD}
 
 
 class Batch:
@@ -194,6 +202,40 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     assert row['client_session_id'] == 'session'
     assert tombstones.is_deleted('u', 'c')
     assert not tombstones.is_deleted('other-user', 'c')
+
+
+@pytest.mark.parametrize('expected_exists', [False, True])
+@pytest.mark.parametrize('deferred', [False, True])
+def test_recorded_delete_hides_the_row_before_any_later_step(store, monkeypatch, deferred, expected_exists):
+    monkeypatch.setattr('database.session_audio_purge_jobs.covered_by_delete', lambda *args: [])
+    monkeypatch.setattr('database.session_audio_purge_jobs.schedule', lambda *args: None)
+    monkeypatch.setattr(
+        'database.from_segments_chunks.purge_chunks', MagicMock(side_effect=RuntimeError('stopped here'))
+    )
+    with tombstones.defer_batch_purges('u') if deferred else nullcontext():
+        with pytest.raises(RuntimeError, match='stopped here'):
+            tombstones.record_deletion('u', 'c', expected_exists=expected_exists)
+    assert tombstones.is_deleted('u', 'c')
+    row = store.rows['users/u/conversations/c']
+    assert row['deleted'] is True
+    assert row['transcript_segments'] == [{'text': 'private'}]
+
+
+def test_recorded_delete_of_a_missing_row_adds_no_row(store):
+    del store.rows['users/u/conversations/c']
+    tombstones.record_deletion('u', 'c')
+    assert tombstones.is_deleted('u', 'c')
+    assert 'users/u/conversations/c' not in store.rows
+
+
+@pytest.mark.parametrize('segments', [[{'text': 'private'}], {'format': 'multipart', 'parts': ['p1']}])
+def test_recorded_delete_hides_a_row_at_the_size_ceiling(store, segments):
+    store.full = True
+    store.rows['users/u/conversations/c']['transcript_segments'] = segments
+    tombstones.record_deletion('u', 'c')
+    row = store.rows['users/u/conversations/c']
+    assert row['deleted'] is True and 'structured' not in row
+    assert row.get('transcript_segments') == (segments if isinstance(segments, dict) else None)
 
 
 def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_intent(store):

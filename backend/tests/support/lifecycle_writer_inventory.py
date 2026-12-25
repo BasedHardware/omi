@@ -2131,7 +2131,7 @@ FIELD_SITES = {
         ),
     ],
     'database/conversation_tombstones.py': [
-        ('accept_deletion.body', 'status', "'completed'", ('status',)),
+        ('hide_row', 'status', "'completed'", ('status',)),
     ],
     'database/conversation_terminal_title.py': [
         (
@@ -5155,7 +5155,7 @@ KNOWN_TERMINAL_WRITERS = {
             '_terminalize_exhausted_requeued_job_txn',
         ): 'known_extra_writer: dead_letter',
         ('database/conversation_merge_jobs.py', 'finish_recovery.commit'): 'unclassified',
-        ('database/conversation_tombstones.py', 'accept_deletion.body'): 'known_extra_writer: deletion_tombstone',
+        ('database/conversation_tombstones.py', 'hide_row'): 'known_extra_writer: deletion_tombstone',
         # Keeps a merged Go source as a deleted redirect. It copies identity and merge fields, never a status.
         (
             'database/go_conversation_purge.py',
