@@ -1,4 +1,5 @@
-"""Serialize separate Checkout events for one account, independent of the event-id ledger."""
+"""Serialize separate Checkout events for one account, independent of the event-id ledger, and list the
+checkouts an account still waits for."""
 
 from datetime import datetime, timedelta, timezone
 
@@ -6,8 +7,12 @@ from google.cloud import firestore
 
 from config.refactor_modes import cohort_bucket, uid_digest
 from database._client import get_data_plane_firestore_client, get_firestore_client, run_transactional
+from database.fsr_read_cache import user_snapshot
+from models.stripe_subscription_write import open_checkouts
 
 FIELD = 'stripe_checkout_state'
+INTENT_FIELD = 'stripe_checkout_intent'
+OPEN_FIELD = 'stripe_open_checkouts'
 LEASE = timedelta(minutes=3)
 
 
@@ -35,6 +40,17 @@ def rollout(uid: str, document: str) -> str:
     if percent == 10 and cohort_bucket(uid, document) < 10:
         return 'canary'
     return 'legacy'
+
+
+def pending_sessions(uid: str) -> list[str]:
+    """The checkouts to look up for this account, newest first. Shares the request's user read."""
+    data = user_snapshot(uid, get_firestore_client(), [INTENT_FIELD, OPEN_FIELD]).to_dict() or {}
+    return open_checkouts(data)[::-1]
+
+
+def close_session(uid: str, session: str) -> None:
+    """This session can no longer become a first purchase: nobody asks Stripe about it again."""
+    get_firestore_client().collection('users').document(uid).update({OPEN_FIELD: firestore.ArrayRemove([session])})
 
 
 class CheckoutBusy(Exception):

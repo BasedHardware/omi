@@ -55,6 +55,23 @@ def project_subscription(
     )
 
 
+def subscription_write_data(
+    subscription: Subscription,
+    stripe_sub: dict,
+    previous_attributes: Mapping | None = None,
+) -> dict:
+    """Add private, provider-authoritative first-week payment context to a write."""
+    result = subscription.model_dump()
+    status = stripe_sub.get('status')
+    if isinstance(status, str):
+        result['_first_week_payment_status'] = status
+        if status == 'active':
+            result['_first_week_paid_since'] = stripe_sub.get('current_period_start') or stripe_sub.get('trial_end')
+            if isinstance(previous_attributes, Mapping) and previous_attributes.get('status') == 'trialing':
+                result['_first_week_trial_conversion'] = True
+    return result
+
+
 def preserves_current_paid_subscription(
     current: Subscription | None, event_subscription_id: str | None, now: int
 ) -> bool:

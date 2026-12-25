@@ -51,7 +51,7 @@ def _client(
     )
     stripe_calls = []
 
-    def retrieve_sub(sub_id):
+    def retrieve_sub(sub_id, expand=None):
         stripe_calls.append(sub_id)
         return _Obj(
             {
@@ -92,9 +92,7 @@ def _client(
     monkeypatch.setattr(
         users_router, 'reconcile_basic_plan_with_stripe', subscription_module.reconcile_basic_plan_with_stripe
     )
-    monkeypatch.setattr(
-        subscription_module, '_find_active_paid_subscription_for_customer', lambda uid, customer_id: None
-    )
+    monkeypatch.setattr(subscription_module, '_listed_paid_subscription', lambda uid, customer_id: None)
     monkeypatch.setattr(users_router, 'get_monthly_usage_for_subscription', lambda uid: {'transcription_seconds': 10})
     monkeypatch.setattr(users_router, 'get_paid_plan_definitions', lambda *args, **kwargs: [])
     monkeypatch.setattr(users_router, 'should_hide_subscription_ui', lambda *args: hide_subscription_ui)

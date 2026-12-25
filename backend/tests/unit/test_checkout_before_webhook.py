@@ -401,8 +401,19 @@ def test_attribution_follows_the_new_showing(buyer):
     assert args['metadata']['superwall'] == args['subscription_data']['metadata']['superwall'] == '1'
 
 
+@pytest.mark.parametrize('lane', ['legacy', 'qa'])
+def test_a_link_that_could_not_be_kept_is_not_handed_out(buyer, monkeypatch, lane):
+    monkeypatch.setattr(checkout_intents, 'rollout', lambda _: lane)
+    remember = checkout_intents.remember
+    monkeypatch.setattr(checkout_intents, 'remember', MagicMock(side_effect=RuntimeError('firestore')))
+    refused = buy(buyer)
+    assert refused.status_code == 409 and 'url' not in refused.json()
+    monkeypatch.setattr(checkout_intents, 'remember', remember)
+    assert buy(buyer).status_code == 200
+
+
 @pytest.mark.parametrize('outage', [True, False])
-def test_switch_off_is_legacy_checkout_with_no_intent_or_probes(buyer, monkeypatch, outage):
+def test_switch_off_is_legacy_checkout_that_only_lists_its_session(buyer, monkeypatch, outage):
     switch = MagicMock(return_value='legacy')
     if outage:
         switch.side_effect = RuntimeError('flag unavailable')
@@ -411,7 +422,7 @@ def test_switch_off_is_legacy_checkout_with_no_intent_or_probes(buyer, monkeypat
         assert buy(buyer).status_code == 200
         assert 'customer' not in buyer.create.call_args.kwargs
         assert 'omi_attempt' not in buyer.create.call_args.kwargs['metadata']
-    assert buyer.store.rows['users', UID] == {}
+    assert buyer.store.rows['users', UID] == {'stripe_open_checkouts': ['cs_test']}
     assert len({call.kwargs['idempotency_key'] for call in buyer.create.call_args_list}) == 2
     buyer.sessions.assert_not_called()
     buyer.expire.assert_not_called()
@@ -512,7 +523,7 @@ def test_request_starts_after_receipt_preparation_but_before_commit(buyer, monke
     prepared, commit, started, read = Event(), Event(), Event(), Event()
 
     def pause_before_write(transaction, ref, patch):
-        if patch[checkout_intents.CHECKOUT_INTENT_FIELD].get('session'):
+        if patch.get(checkout_intents.CHECKOUT_INTENT_FIELD, {}).get('session'):
             prepared.set()
             assert commit.wait(timeout=5)
         return write(transaction, ref, patch)

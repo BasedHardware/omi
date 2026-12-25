@@ -69,7 +69,8 @@ Read-only drift reporting: [billing reconciliation](runbooks/billing-reconciliat
 
 The data-plane document `ops_kill_switches/stripe_checkout_guard` is read
 once at each new subscription checkout. Absent, unreadable or disabled rules
-select the existing checkout behavior. There is no checkout rule cache.
+select the existing checkout behavior. Either way a first checkout's session
+ID is listed for the app-open repair below, or the link is not handed out. There is no checkout rule cache.
 Set `disabled: true` to stop new guarded admissions, including QA. Requests
 already in progress may finish. No customer links or subscriptions are
 reverted.
@@ -110,3 +111,32 @@ increase above 0.5 percentage points or a p95 increase above one second.
   webhooks. Use `receipt="ledger"` for deduplicated events. With the event
   ledger off, `receipt="delivery"` includes retries and cannot prove unique
   purchases. These counts exclude renewals and creator-app payments.
+
+## First purchase without its webhook
+
+`utils/checkout_repair.py` runs on the subscription read of an account with no
+linked Stripe customer. It retrieves the sessions listed in
+`users/{uid}.stripe_open_checkouts`, newest first, and stores the plan through
+the same fenced write the webhook uses, with the same first-week payment facts.
+It only reads Stripe.
+
+| Session | Next lookup |
+| --- | --- |
+| None listed | Never |
+| Open, or Stripe could not answer | At most one a minute |
+| Completed and paid, plan running | None: the customer is linked |
+| Expired, or its purchase was canceled, refunded in full or disputed | Never: it leaves the list |
+| Completed but not grantable (owner, price, declined charge) | One a day |
+
+The list holds five sessions. A sixth checkout first closes the oldest link at
+Stripe. If that link was paid, the checkout is refused as already subscribed.
+If Stripe cannot confirm, the new link is refused with a 409.
+
+Each lookup is one Stripe call; a second follows only if the account changed
+between the read and the write. An open session lives 24 hours, so one link
+causes at most 1,440 calls, by opening the app every minute for a day, and five
+links at most 7,200.
+
+Every app-open repair (this one, the stored subscription, the linked customer
+and the daily search) reads the latest payment with its last Stripe call before
+the write. A full refund or a dispute never gives access.

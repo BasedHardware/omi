@@ -2216,8 +2216,7 @@ def update_user_subscription(
         except ConversationEffectFenced:
             return 'deleting'
         if stripe_write is not None:
-            # A checkout or another event may have committed during provider reads.
-            if data.get('stripe_customer_id') != stripe_write.previous_customer:
+            if stripe_write.overtaken(data):
                 return 'changed'
             current = None
             if raw is not None:
@@ -2255,6 +2254,7 @@ def update_user_subscription(
             fields = ['subscription']
             if stripe_write is not None:
                 fields.extend([STRIPE_RENEWAL_FIELD, 'stripe_customer_id'])
+                fields.extend(['stripe_checkout_intent', 'stripe_open_checkouts'] if stripe_write.checkout else [])
             if checkout_token:
                 fields.append(stripe_checkout.FIELD)
             if feature_enabled:

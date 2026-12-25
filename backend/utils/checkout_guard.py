@@ -10,6 +10,7 @@ from uuid import uuid4
 import stripe
 
 from database import checkout_intents
+from utils import stripe_uid_heal
 from utils.observability.fallback import record_fallback
 from utils.observability import checkout as metrics
 
@@ -68,17 +69,6 @@ def _check_legacy(uid: str) -> None:
                 raise AlreadySubscribed
 
 
-def _owned(session: Any, uid: str, customer: str | None) -> bool:
-    meta = session.get('metadata') or {}
-    return (
-        session.get('mode') == 'subscription'
-        and session.get('client_reference_id') == uid
-        and meta.get('uid') == uid
-        and not meta.get('app_id')
-        and (not customer or session.get('customer') == customer)
-    )
-
-
 def _check_completed(session: Any) -> None:
     if session.get('status') != 'complete' and session.get('payment_status') != 'paid':
         return
@@ -92,25 +82,27 @@ def _check_completed(session: Any) -> None:
     raise AlreadySubscribed
 
 
-def _expire(session_id: str, uid: str, customer: str | None, lane: str) -> None:
+def _expire(session_id: str, uid: str, customer: str | None, lane: str) -> bool:
+    """Close a link. True only when Stripe confirms it can no longer be paid."""
     try:
         expired = stripe.checkout.Session.expire(session_id)
         _check_completed(expired)
         if expired.get('status') == 'expired':
-            return
+            return True
     except stripe.StripeError as error:
         logger.warning('Checkout expiry requires verification: %s', type(error).__name__)
     # Payment may have won the race, or Stripe may have applied the expiry and lost its response.
     try:
         current = stripe.checkout.Session.retrieve(session_id, expand=['subscription'])
-        if not _owned(current, uid, customer):
+        if not stripe_uid_heal.owned(current, uid, customer):
             raise checkout_intents.AccountChanged
         _check_completed(current)
-        if current.get('status') == 'expired':
-            return
+        if current.get('status') in ('expired', 'complete'):
+            return True
     except stripe.StripeError as error:
         _degraded(error)
     metrics.UNCERTAIN.labels(lane).inc()
+    return False
 
 
 def _replace(
@@ -138,7 +130,7 @@ def _replace(
     opened = []
     current = None
     for session in sessions.values():
-        if not _owned(session, uid, customer):
+        if not stripe_uid_heal.owned(session, uid, customer):
             continue
         _check_completed(session)
         meta = session.get('metadata') or {}
@@ -228,6 +220,24 @@ def _guarded(uid: str, params: dict[str, Any], lane: str) -> tuple[stripe.checko
     return session, outcome
 
 
+def _remember(uid: str, session: str, lane: str) -> None:
+    """Never hand out a link that app open could not find again if its webhook is lost."""
+    oldest = None
+    try:
+        for _ in range(checkout_intents.MAX_OPEN_CHECKOUTS):
+            oldest = checkout_intents.remember(uid, session, settled=oldest)
+            if oldest is None:
+                return
+            if not _expire(oldest, uid, None, lane):
+                break
+    except (AlreadySubscribed, checkout_intents.AccountChanged):
+        raise
+    except Exception as error:
+        logger.warning('Checkout reference not saved: %s', type(error).__name__)
+        raise checkout_intents.AccountChanged from error
+    raise checkout_intents.AccountChanged
+
+
 def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
     try:
         lane = checkout_intents.rollout(uid)
@@ -242,12 +252,17 @@ def create(uid: str, params: dict[str, Any]) -> stripe.checkout.Session:
         )
         lane = 'legacy'
     metrics.mark(lane, 'error')
+    first_purchase = not params.get('customer')
     if lane == 'legacy':
         session = stripe.checkout.Session.create(idempotency_key=str(uuid4()), **params)
+        if first_purchase:
+            _remember(uid, session.id, lane)
         metrics.mark(lane, 'created')
         return session
     try:
         session, outcome = _guarded(uid, params, lane)
+        if first_purchase:
+            _remember(uid, session.id, lane)
     except AlreadySubscribed:
         metrics.mark(lane, 'guard_400')
         raise

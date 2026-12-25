@@ -55,6 +55,7 @@ from utils.subscription_state_machine import (
     ResolvedStripeEvent,
     transition,
     schedule_transition,
+    subscription_write_data,
 )
 from utils.billing_currency import (
     BillingCurrencyUnavailable,
@@ -492,23 +493,6 @@ def _build_subscription_from_stripe_object(
     return project_subscription(stripe_sub, plan, get_plan_limits(plan))
 
 
-def _subscription_write_data(
-    subscription: Subscription,
-    stripe_sub: dict,
-    previous_attributes: Mapping | None = None,
-) -> dict:
-    """Add private, provider-authoritative first-week payment context to a write."""
-    result = subscription.model_dump()
-    status = stripe_sub.get('status')
-    if isinstance(status, str):
-        result['_first_week_payment_status'] = status
-        if status == 'active':
-            result['_first_week_paid_since'] = stripe_sub.get('current_period_start') or stripe_sub.get('trial_end')
-            if isinstance(previous_attributes, Mapping) and previous_attributes.get('status') == 'trialing':
-                result['_first_week_trial_conversion'] = True
-    return result
-
-
 def _confirm_checkout_replacement(
     uid: str, token: str, incoming: str, old_ids: set[str], canceling: set[str], stored_id: str | None
 ) -> str | None:
@@ -601,7 +585,7 @@ def _confirm_checkout_replacement(
             plan.cancel_at_period_end = True
         users_db.update_user_subscription(
             uid,
-            _subscription_write_data(plan, snapshot),
+            subscription_write_data(plan, snapshot),
             checkout_token=token,
             checkout_customer=snapshot.get('customer'),
         )
@@ -625,7 +609,7 @@ def _update_subscription_from_session(uid: str, session: stripe.checkout.Session
                         return False
                     users_db.update_user_subscription(
                         uid,
-                        _subscription_write_data(new_subscription, stripe_sub.to_dict()),
+                        subscription_write_data(new_subscription, stripe_sub.to_dict()),
                         checkout_token=token,
                         checkout_customer=customer_id,
                     )
@@ -1295,7 +1279,7 @@ def _store_modified_subscription(
 
     new_subscription = _build_subscription_from_stripe_object(updated_sub_dict)
     if new_subscription:
-        users_db.update_user_subscription(uid, _subscription_write_data(new_subscription, updated_sub_dict))
+        users_db.update_user_subscription(uid, subscription_write_data(new_subscription, updated_sub_dict))
         set_credits_invalidation_signal(uid)
         if is_paid_plan(new_subscription.plan):
             conversations_db.unlock_all_conversations(uid)
@@ -2794,7 +2778,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             db_executor,
                             users_db.update_user_subscription,
                             uid,
-                            _subscription_write_data(
+                            subscription_write_data(
                                 new_subscription,
                                 replacement_snapshot or subscription_obj,
                                 None if adopted_active_paid else event.get('data', {}).get('previous_attributes'),
@@ -2823,7 +2807,7 @@ async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | 
                             db_executor,
                             users_db.update_user_subscription,
                             uid,
-                            _subscription_write_data(
+                            subscription_write_data(
                                 new_subscription,
                                 subscription_obj,
                                 event.get('data', {}).get('previous_attributes'),
