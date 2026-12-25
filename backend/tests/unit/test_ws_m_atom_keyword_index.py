@@ -409,7 +409,7 @@ class TestIndexability:
     def test_long_term_active_processed_is_indexable(self):
         assert is_indexable_long_term_atom(_long_term_item()) is True
 
-    def test_short_term_excluded(self):
+    def test_short_term_never_becomes_a_graph_citation(self):
         item = _long_term_item(tier=MemoryTier.short_term, memory_id="mem_st")
         assert is_indexable_long_term_atom(item) is False
 
@@ -1310,11 +1310,11 @@ class TestPurgeAndRebuild:
 
         report = rebuild_atom_keyword_index(CANONICAL_UID)
         assert isinstance(report, AtomKeywordRebuildReport)
-        assert report.expected_count == 2
-        assert report.indexed_count == 2
+        assert report.expected_count == 3
+        assert report.indexed_count == 3
         assert report.verified is True
         assert set(docs_store) == {
-            *(_provider_id(item) for item in items[:2]),
+            *(_provider_id(item) for item in items),
             other_doc["id"],
         }
 
@@ -1395,15 +1395,45 @@ class TestPurgeAndRebuild:
         assert report.verified is True
         assert docs_store == {}
 
-    def test_sync_removes_short_term_from_index(self, mock_typesense):
+    @pytest.mark.parametrize(
+        "left_state",
+        [
+            {"status": MemoryItemStatus.superseded, "superseded_by": "mem_newer"},
+            {"status": MemoryItemStatus.tombstoned},
+            {"tier": MemoryTier.archive, "expires_at": None},
+            {"source_state": SourceState.missing},
+            {"sensitivity_labels": ["financial"]},
+            {"promotion": {"user_review": False}},
+        ],
+        ids=["replaced", "deleted", "expired_to_archive", "source_gone", "became_restricted", "rejected"],
+    )
+    def test_short_term_is_indexed_until_it_leaves_the_searchable_state(self, mock_typesense, left_state):
         _, docs_store = mock_typesense
-        long_item = _long_term_item(memory_id="mem_lt")
-        upsert_atom_keyword_doc(long_item)
-        assert _provider_id(long_item) in docs_store
+        item = _long_term_item(memory_id="mem_st", tier=MemoryTier.short_term, content="Locker code is 4471")
 
-        short_item = _long_term_item(memory_id="mem_lt", tier=MemoryTier.short_term, content="gone")
-        sync_atom_keyword_index_for_item(short_item)
-        assert _provider_id(long_item) not in docs_store
+        assert sync_atom_keyword_index_for_item(item)
+        assert docs_store[_provider_id(item)]["layer"] == MemoryTier.short_term.value
+        assert keyword_search_memory_ids(CANONICAL_UID, "locker") == ["mem_st"]
+
+        assert sync_atom_keyword_index_for_item(item.model_copy(update=left_state))
+        assert docs_store == {}
+
+    def test_promotion_rewrites_the_same_document(self, mock_typesense):
+        _, docs_store = mock_typesense
+        for tier in (MemoryTier.short_term, MemoryTier.long_term):
+            sync_atom_keyword_index_for_item(_long_term_item(memory_id="mem_same", tier=tier))
+
+        assert [doc["layer"] for doc in docs_store.values()] == [MemoryTier.long_term.value]
+
+    def test_the_index_accepts_exactly_what_the_outbox_worker_sends_it_to_write(self):
+        from itertools import product
+
+        from database.memory_outbox_worker import _is_search_projection_indexable
+        from utils.memory.atom_keyword_index import is_indexable_atom
+
+        for tier, status, labels in product(MemoryTier, MemoryItemStatus, ([], ["financial"])):
+            item = _long_term_item().model_copy(update={"tier": tier, "status": status, "sensitivity_labels": labels})
+            assert is_indexable_atom(item) == _is_search_projection_indexable(item), (tier, status, labels)
 
 
 class TestDocumentShape:
