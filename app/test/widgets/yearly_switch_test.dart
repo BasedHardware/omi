@@ -300,7 +300,7 @@ void main() {
       expect(find.byKey(const Key('yearly_switch_plans_row')), findsNothing);
     });
 
-    for (final way in ['a swipe down', 'the handle of a screen reader'])
+    for (final way in ['a swipe down', 'the handle of a screen reader']) {
       testWidgets('$way cannot hide the sheet while the card is being charged', (tester) async {
         final backend = _Backend(offer: _offer());
         final charge = Completer<Map<String, dynamic>?>();
@@ -339,6 +339,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('yearly_switch_confirm')), findsNothing, reason: 'after the answer it closes');
       });
+    }
 
     testWidgets('a declined card keeps the reader on monthly and lets them try again', (tester) async {
       final backend = _Backend(

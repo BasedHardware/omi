@@ -191,9 +191,12 @@ class SherpaOnDeviceModel extends OnDeviceModel {
   /// a Wi-Fi or charger wait is kept because its retry downloads whatever the choice is then.
   Future<void> _check(AsrModelSpec? spec, {required bool keepFailure}) async {
     _statusFor = _keyOf(spec);
+    final installed = spec != null && await _isInstalled(spec);
+    // A download that started while the disk was read is the newer answer.
+    if (_isDownloading) return;
     if (spec == null) {
       _set(const OnDeviceModelStatus(phase: OnDeviceModelPhase.unsupported, sizeBytes: 0));
-    } else if (await _isInstalled(spec)) {
+    } else if (installed) {
       _set(OnDeviceModelStatus(phase: OnDeviceModelPhase.installed, sizeBytes: spec.sizeBytes));
     } else if ((keepFailure && _status.phase == OnDeviceModelPhase.failed) || _waiting != null) {
       // Keep the failure, or the Wi-Fi/charger wait, visible; only the size follows the choice.

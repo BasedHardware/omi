@@ -20,6 +20,8 @@ const _kept = <String, _Owner>{
   'btDevice': _Owner.pendant,
   'btDevices': _Owner.pendant,
   SharedPreferencesUtil.pairedDeviceReceiptsKey: _Owner.pendant,
+  // Each request is filed under a digest of the pendant and the account that asked.
+  SharedPreferencesUtil.pendantMuteRequestsKey: _Owner.pendant,
   'deviceName': _Owner.pendant,
   'deviceIsV2': _Owner.pendant,
   'deviceSupportsMultiFileSync': _Owner.pendant,
@@ -62,6 +64,8 @@ const _handlesTheHardware = {
   'lib/providers/device_provider.dart',
   'lib/providers/native_link_reconciler.dart',
   'lib/providers/onboarding_provider.dart',
+  // Asks the pendant itself to pause or resume.
+  'lib/services/capture/capture_pendant_mute.dart',
   'lib/services/devices.dart',
   'lib/services/devices/battery_stuck_store.dart',
   'lib/services/devices/connectors/omi_connection.dart',
