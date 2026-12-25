@@ -286,6 +286,7 @@ def assign_in_transaction(
     require_live_target = incoming.pop('_batch_require_live_target', False)
     redrive_target = incoming.pop('_batch_redrive_target', False)
     record_span = incoming.pop('_batch_replace_live', None)
+    record_target = redrive_target or record_span is not None
     # Reliability experiment end_open_conversation: the Ends around this unit's first speech (None when off).
     end_cuts = incoming.pop(END_CUTS_KEY, None)
     collection = user_ref.collection('conversations')
@@ -303,6 +304,11 @@ def assign_in_transaction(
                     decode(row)
                 except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
                     row = {**row, 'deleted': True, 'transcript_segments': [], 'transcript_segments_compressed': False}
+            survivor = (row or {}).get('transcript_corrections_moved_to')
+            if row and survivor and not row.get('deleted') and not (cid == initial_target_id and record_target):
+                # A merge has copied this row's words and will replace it. Words written now would go with it.
+                # A record target stays as it is: its `merging` status already makes the unit wait.
+                row = {**row, 'deleted': True, 'sync_merged_into': survivor}
             read[cid] = row
         return read[cid]
 
