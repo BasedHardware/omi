@@ -11,8 +11,6 @@ include: package:flutter_lints/flutter.yaml
 
 analyzer:
   exclude:
-    # Visual audit suites for older app revisions: they compile against that revision, not this one.
-    - integration_test/visual_audit/compat/**
     # Vendored third-party plugin copies keep upstream code as is.
     - packages/**
   errors:

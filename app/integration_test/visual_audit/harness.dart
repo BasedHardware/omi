@@ -7,8 +7,8 @@ import 'package:omi/ui/ui.dart';
 //   * test/visual_audit/visual_audit_smoke_test.dart renders every scenario and writes nothing,
 //     so a scenario that stops compiling or throws fails the ordinary app test suite.
 //
-// This file is copied over older revisions (see compat/README.md), so it imports nothing from the
-// app beyond what every supported revision has: the theme and providers come from the suite.
+// This file is copied over both revisions, so it imports little from the app: the theme and
+// providers come from the suite.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -27,9 +27,8 @@ import '../journeys/support/fixture_backend.dart';
 import '../journeys/support/hermetic_boot.dart';
 import 'image_precache.dart';
 
-/// The scenarios for one family of app revisions, with the theme and default providers they pump
-/// into. `registry.dart` is the suite for current main; `compat/<name>/registry.dart` holds the
-/// equivalent pages for older revisions, under the same ids where an equivalent exists.
+/// The scenarios, with the theme and default providers they pump into. `registry.dart` is the
+/// suite for current main.
 class AuditSuite {
   const AuditSuite({
     required this.name,

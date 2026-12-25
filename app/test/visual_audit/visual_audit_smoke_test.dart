@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../integration_test/visual_audit/harness.dart';
 import '../../integration_test/visual_audit/registry.dart';
-import '../../integration_test/visual_audit/suite.dart' as active;
+import '../../integration_test/visual_audit/registry.dart' as active;
 
 void main() {
   test('scenario ids are unique, lowercase and hyphenated, and every field is filled', () {
