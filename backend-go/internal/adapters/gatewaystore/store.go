@@ -107,7 +107,10 @@ func (s *Store) Claim(ctx context.Context, call apix.Call, op gateway.Operation,
 	attempt := func(create bool) func(*docstore.Tx) error {
 		return func(tx *docstore.Tx) error {
 			out = gateway.Claimed{Token: token}
-			stored, found, readErr := s.read(tx, at, op, canonical)
+			stored, found, readErr := s.read(tx, at, op, canonical, token)
+			if errors.Is(readErr, errOwnClaim) {
+				return nil
+			}
 			if readErr != nil || found {
 				out.Replay, out.HasReplay = stored, found
 				return readErr
@@ -142,7 +145,7 @@ func (s *Store) Lookup(ctx context.Context, call apix.Call, op gateway.Operation
 	}
 	var out gateway.Stored
 	err = s.db.FencedRead(ctx, call, op.Owner, func(tx *docstore.Tx) error {
-		stored, found, readErr := s.read(tx, at, op, nil)
+		stored, found, readErr := s.read(tx, at, op, nil, "")
 		if readErr == nil && !found {
 			return &gateway.KeyedError{Code: rules.KeyedNotFound}
 		}
@@ -152,13 +155,20 @@ func (s *Store) Lookup(ctx context.Context, call apix.Call, op gateway.Operation
 	return out, refusal(err)
 }
 
+// errOwnClaim: the commit that created this call's claim landed and its reply was lost.
+var errOwnClaim = errors.New("gateway store: the claim is this call's own")
+
 // read decides what an existing claim means for a request. found is false when there is no
-// claim. canonical is nil for a lookup, which matches any request.
-func (s *Store) read(tx *docstore.Tx, at refs, op gateway.Operation, canonical []byte) (gateway.Stored, bool, error) {
+// claim. canonical is nil for a lookup, which matches any request. token names the calling
+// claim, so that it is not refused by itself.
+func (s *Store) read(tx *docstore.Tx, at refs, op gateway.Operation, canonical []byte, token string) (gateway.Stored, bool, error) {
 	var claim claimDoc
 	found, err := tx.Get(at.claim, &claim)
 	if err != nil || !found {
 		return gateway.Stored{}, false, err
+	}
+	if token != "" && claim.ClaimToken == token {
+		return gateway.Stored{}, true, errOwnClaim
 	}
 	matches := true
 	if canonical != nil {
