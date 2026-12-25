@@ -554,11 +554,11 @@ async def execute_independent_tool_calls(
         tool_name = name_of(call)
         outcomes = watch_outcome()
         try:
-            result = await _execute_tool(tool_name, input_of(call), tool_registry, configurable)
+            text = await _execute_tool(tool_name, input_of(call), tool_registry, configurable)
         except Exception as error:
             logger.error('Tool execution error (%s): %s', tool_name, error)
             return f'Error executing tool: {str(error)}', None
-        return result, outcomes[-1] if outcomes else None
+        return text, outcomes[-1] if outcomes else None
 
     results: list[tuple[str, Optional[str]]] = []
     if validated:
