@@ -2374,7 +2374,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=~\"no_player|missing_audio\"}[7d])) / (sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=\"checked\"}[7d])) > 0)",
+      "expression": "sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=~\"no_player|missing_audio|card_without_player|words_without_audio\"}[7d])) / (sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=\"checked\"}[7d])) > 0)",
       "file": "alerts/playback-repair.json",
       "issues": [],
       "metrics": [

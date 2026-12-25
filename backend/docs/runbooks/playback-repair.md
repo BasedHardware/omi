@@ -28,8 +28,9 @@ conversations, and refuses a list that would lose audio the saved one has (`woul
 
 Set these under `recordProjectionRebuild` in the chart values, one step at a time:
 
-1. `enabled: true`, `mode: count`. The job classifies markers and writes only its own place.
-2. `mode: apply`, `markerLimit: 2000`. It stops with `limit_reached`. Compare the repaired conversations before and
+1. `enabled: true`, `mode: count`, `markerLimit: 2000`. The job classifies markers, writes only its own place and
+   stops with `limit_reached`.
+2. `mode: apply`, `markerLimit: 2000`. Each mode counts its own markers. Compare the repaired conversations before and
    after: player present, duration no shorter, notes and tasks identical.
 3. `markerLimit: 0`.
 

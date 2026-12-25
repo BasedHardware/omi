@@ -153,7 +153,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=~\"no_player|missing_audio\"}[7d])) / (sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=\"checked\"}[7d])) > 0)",
+          "expr": "sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=~\"no_player|missing_audio|card_without_player|words_without_audio\"}[7d])) / (sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=\"checked\"}[7d])) > 0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,
