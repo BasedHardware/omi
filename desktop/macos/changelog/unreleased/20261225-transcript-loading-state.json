@@ -1,0 +1,3 @@
+{
+  "change": "Fixed \"Nothing was transcribed\" showing while a transcript was still loading or could not be loaded"
+}

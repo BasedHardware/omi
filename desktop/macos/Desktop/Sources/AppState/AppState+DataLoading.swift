@@ -39,12 +39,19 @@ extension AppState {
     await conversationRepository.loadMore()
   }
 
+  /// Say that a change was not saved. A cancelled one was replaced by a newer action or account.
+  private func noticeFailedChange(_ message: String, _ error: Error) {
+    guard !(error is CancellationError) else { return }
+    OmiToastCenter.shared.notice(message, systemImage: "exclamationmark.triangle")
+  }
+
   /// Optimistically update star state, then settle from the canonical mutation response.
   func setConversationStarred(_ conversationId: String, starred: Bool) async {
     do {
       try await conversationRepository.setStarred(id: conversationId, starred: starred)
     } catch {
       logError("Conversations: Failed to update starred state", error: error)
+      noticeFailedChange("Couldn't change the star. Try again.", error)
     }
   }
 
@@ -132,6 +139,7 @@ extension AppState {
       return folder
     } catch {
       logError("Folders: Failed to create folder", error: error)
+      if generation == ownerScopeGeneration { noticeFailedChange("Couldn't create the folder. Try again.", error) }
       return nil
     }
   }
@@ -149,6 +157,7 @@ extension AppState {
       log("Folders: Deleted folder \(folderId)")
     } catch {
       logError("Folders: Failed to delete folder", error: error)
+      if generation == ownerScopeGeneration { noticeFailedChange("Couldn't delete the folder. Try again.", error) }
     }
   }
 
@@ -165,6 +174,7 @@ extension AppState {
       log("Folders: Updated folder \(folderId)")
     } catch {
       logError("Folders: Failed to update folder", error: error)
+      if generation == ownerScopeGeneration { noticeFailedChange("Couldn't change the folder. Try again.", error) }
     }
   }
 
@@ -175,6 +185,7 @@ extension AppState {
       log("Folders: Moved conversation \(conversationId) to folder \(folderId ?? "none")")
     } catch {
       logError("Folders: Failed to move conversation to folder", error: error)
+      noticeFailedChange("Couldn't move the conversation. Try again.", error)
     }
   }
 
@@ -184,6 +195,7 @@ extension AppState {
       try await conversationRepository.updateTitle(id: conversationId, title: title)
     } catch {
       logError("Conversations: Failed to update title", error: error)
+      noticeFailedChange("Couldn't rename the conversation. Try again.", error)
     }
   }
 
@@ -232,7 +244,13 @@ extension AppState {
   func deleteConversation(_ conversationId: String) async -> ConversationDeleteOutcome {
     do {
       let outcome = try await conversationRepository.delete(id: conversationId)
-      if outcome.succeeded { HomeFailurePlacementStore.shared.forget(conversationId) }
+      if outcome.succeeded {
+        HomeFailurePlacementStore.shared.forget(conversationId)
+        // The server removes this conversation's memories with it.
+        NotificationCenter.default.post(
+          name: .conversationDeleted, object: nil,
+          userInfo: ["conversationId": conversationId, "localOnly": true])
+      }
       return outcome
     } catch {
       logError("Conversations: Failed to delete conversation", error: error)
@@ -400,6 +418,15 @@ extension AppState {
         end: old.end, translations: old.translations)
     }
     return updated
+  }
+
+  /// Give segments shown under a placeholder person the id the server created for them.
+  static func replacingSpeaker(
+    _ placeholderId: String, with personId: String, in conversation: ServerConversation
+  ) -> ServerConversation {
+    let targets = conversation.transcriptSegments.filter { $0.personId == placeholderId }.map(\.id)
+    guard !targets.isEmpty else { return conversation }
+    return assigningSpeaker(conversation, targets: targets, personId: personId, isUser: false)
   }
 
   /// The local SQLite cache survives restarts and carries assignments for pending sessions.

@@ -10,7 +10,6 @@ class TranscriptionRetryService: @unchecked Sendable {
   private let retryInterval: TimeInterval = 60  // Check every 60 seconds
   private var consecutiveDBFailures = 0
   private let maxConsecutiveDBFailures = 3
-  private var isPausedForDBErrors = false
 
   private init() {}
 
@@ -19,7 +18,6 @@ class TranscriptionRetryService: @unchecked Sendable {
   /// Start the retry service (call on app launch)
   func start() {
     guard retryTimer == nil else { return }
-    isPausedForDBErrors = false
     scheduleRetryTimer()
   }
 
@@ -35,7 +33,6 @@ class TranscriptionRetryService: @unchecked Sendable {
   /// Resume the retry timer after database recovery (e.g. ViewModelContainer retry).
   func resumeAfterDatabaseRecovery() {
     consecutiveDBFailures = 0
-    isPausedForDBErrors = false
     start()
   }
 
@@ -174,36 +171,29 @@ class TranscriptionRetryService: @unchecked Sendable {
 
     do {
       _ = try await TranscriptionStorage.shared.getStats()
-      if consecutiveDBFailures > 0 || isPausedForDBErrors {
-        log("TranscriptionRetryService: DB healthy again — resuming retry timer")
-      }
+      if consecutiveDBFailures > 0 { log("TranscriptionRetryService: DB healthy again") }
       consecutiveDBFailures = 0
-      if isPausedForDBErrors {
-        isPausedForDBErrors = false
-        start()
-      }
       try await recoverAbandonedRecordingSessions()
       await ConversationFinalizationService.shared.recoverPendingFinalizations()
 
     } catch {
       consecutiveDBFailures += 1
       await RewindDatabase.shared.reportQueryError(error)
-      if consecutiveDBFailures >= maxConsecutiveDBFailures {
+      // The timer keeps running: nothing restarts it before the next launch, and each
+      // tick only repeats this one cheap read until the database answers again.
+      if consecutiveDBFailures == maxConsecutiveDBFailures {
         log(
-          "TranscriptionRetryService: \(consecutiveDBFailures) consecutive DB failures, pausing timer "
-            + "(failure_class=db_backoff recovery_action=pause_timer recovery_result=degraded)")
+          "TranscriptionRetryService: \(consecutiveDBFailures) consecutive DB failures, uploads wait "
+            + "(failure_class=db_backoff recovery_action=retry_next_tick recovery_result=degraded)")
         DesktopDiagnosticsManager.shared.recordFallback(
           area: "transcription_retry",
           from: "timer_active",
-          to: "timer_paused",
+          to: "waiting_for_db",
           reason: "db_backoff",
           outcome: .degraded,
           extra: ["consecutive_failures": consecutiveDBFailures]
         )
-        retryTimer?.invalidate()
-        retryTimer = nil
-        isPausedForDBErrors = true
-      } else {
+      } else if consecutiveDBFailures < maxConsecutiveDBFailures {
         logError(
           "TranscriptionRetryService: Queue processing failed (\(consecutiveDBFailures)/\(maxConsecutiveDBFailures))",
           error: error)

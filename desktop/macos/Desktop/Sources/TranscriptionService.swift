@@ -205,6 +205,8 @@ class TranscriptionService: @unchecked Sendable {
     let sendCompletionQueueForTesting = DispatchQueue(label: "TranscriptionService.sendCompletionForTesting")
     /// Test seam: when set, `connect()` calls this instead of fetching auth and opening a socket.
     var connectHookForTesting: (() -> Void)?
+    /// DEBUG test seam: replaces the auth-header lookup made before each connect.
+    var authHeaderHookForTesting: (() async throws -> String)?
     /// Test seam: replaces the exponential reconnect backoff delay.
     var reconnectDelayOverrideForTesting: TimeInterval?
   #endif
@@ -701,12 +703,20 @@ class TranscriptionService: @unchecked Sendable {
     Task { [weak self] in
       guard let self = self else { return }
       do {
+        #if DEBUG
+          if let hook = self.authHeaderHookForTesting { _ = try await hook() }
+        #endif
         let authService = await MainActor.run { AuthService.shared }
         let authHeader = try await authService.getAuthHeader(forceRefresh: self.reconnectAttempts > 0)
         self.connectToBackend(authHeader: authHeader)
+      } catch AuthError.notSignedIn {
+        logError("TranscriptionService: Failed to get auth token", error: AuthError.notSignedIn)
+        self.onError?(TranscriptionError.connectionFailed(AuthError.notSignedIn))
       } catch {
+        // Offline, the token refresh fails before the socket is even tried. That is the
+        // same outage as an unreachable socket and gets the same reconnect budget.
         logError("TranscriptionService: Failed to get auth token", error: error)
-        self.onError?(TranscriptionError.connectionFailed(error))
+        self.cleanupAndReconnect()
       }
     }
   }

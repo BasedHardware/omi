@@ -239,6 +239,7 @@ class AuthService {
     return ""
   }
 
+  private var restoredSessionRetry: Task<Void, Never>?
   private let sessionCoordinator = AuthSessionCoordinator.shared
   let sessionAttemptFence = AuthSessionAttemptFence()
 
@@ -577,6 +578,19 @@ class AuthService {
     await validateRestoredSessionNow(attempt: attempt)
   }
 
+  /// A launch before the network is up leaves the session waiting for recovery, and
+  /// recording cannot start until it resolves. Keep trying without the user.
+  private func scheduleRestoredSessionRetry() {
+    restoredSessionRetry?.cancel()
+    restoredSessionRetry = Task { [weak self] in
+      await NetworkReachability.waitForRetry(seconds: 30)
+      guard !Task.isCancelled, let self, self.sessionCoordinator.phase == .recoveryRequired,
+        !AuthState.shared.isLoading, UserDefaults.standard.bool(forKey: .authIsSignedIn)
+      else { return }
+      await self.validateRestoredSessionNow(attempt: self.currentSessionAttempt())
+    }
+  }
+
   private func validateRestoredSessionNow(attempt: AuthSessionAttempt) async {
     guard sessionAttemptFence.isCurrent(attempt) else { return }
     let hasFirebaseUser = !DesktopLocalProfile.isEnabled && configuredFirebaseAuth()?.currentUser != nil
@@ -614,11 +628,13 @@ class AuthService {
       } else {
         NSLog("OMI AUTH: Restored session validation deferred - preserving credentials for retry")
         AuthState.shared.transition(to: .recoveryRequired)
+        scheduleRestoredSessionRetry()
       }
     } catch {
       guard sessionAttemptFence.isCurrent(attempt) else { return }
       NSLog("OMI AUTH: Restored session validation deferred (transient): %@", error.localizedDescription)
       AuthState.shared.transition(to: .recoveryRequired)
+      scheduleRestoredSessionRetry()
     }
   }
 
@@ -700,7 +716,9 @@ class AuthService {
     } catch {
       guard sessionAttemptFence.isCurrent(attempt) else { return }
       log("AUTH_LISTENER: saved REST session validation deferred: \(error.localizedDescription)")
-      AuthState.shared.transition(to: .recoveryRequired)
+      if sessionCoordinator.phase != .authenticated {
+        AuthState.shared.transition(to: .recoveryRequired)
+      }
     }
   }
 

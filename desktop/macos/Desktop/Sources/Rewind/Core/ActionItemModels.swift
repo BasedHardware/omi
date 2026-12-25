@@ -3,6 +3,10 @@ import Foundation
 
 // MARK: - Action Item Record
 
+enum TaskEditField: String {
+  case description, dueAt, priority, recurrenceRule, metadata, completed
+}
+
 /// Database record for action items/tasks with bidirectional sync support
 /// Stores tasks from both local extraction (screenshots) and backend API
 struct ActionItemRecord: Codable, FetchableRecord, PersistableRecord, Identifiable {
@@ -65,6 +69,9 @@ struct ActionItemRecord: Codable, FetchableRecord, PersistableRecord, Identifiab
 
   // Chat session (local-only, not synced to backend)
   var chatSessionId: String?  // Firestore chat session ID for task-scoped chat
+
+  // User edits the server has not acknowledged (local-only), as `TaskEditField` names.
+  var pendingEditFields: String?
 
   // Promotion tracking
   var fromStaged: Bool  // Whether this task was promoted from staged_tasks
@@ -215,6 +222,38 @@ struct ActionItemRecord: Codable, FetchableRecord, PersistableRecord, Identifiab
       let sub = meta["source_subcategory"] as? String
     else { return nil }
     return TaskSourceClassification.from(category: cat, subcategory: sub)
+  }
+
+  /// Sent with every attempt to create this task, so a retry after a lost reply is not a second
+  /// task. Read it from the stored row: the database rounds `createdAt`.
+  var creationKey: String? {
+    id.map { "mac-task-\($0)-\(Int64((createdAt.timeIntervalSince1970 * 1000).rounded()))" }
+  }
+
+  // MARK: - Pending Edits
+
+  var pendingEdits: Set<TaskEditField> {
+    get { Set((pendingEditFields ?? "").split(separator: ",").compactMap { TaskEditField(rawValue: String($0)) }) }
+    set { pendingEditFields = newValue.isEmpty ? nil : newValue.map(\.rawValue).sorted().joined(separator: ",") }
+  }
+
+  /// The user-editable fields in which this row differs from what the server just created from it.
+  func edits(since created: TaskActionItem) -> Set<TaskEditField> {
+    var fields: Set<TaskEditField> = []
+    if description.trimmingCharacters(in: .whitespacesAndNewlines)
+      != created.description.trimmingCharacters(in: .whitespacesAndNewlines)
+    {
+      fields.insert(.description)
+    }
+    if completed != created.completed { fields.insert(.completed) }
+    if let priority, priority != created.priority { fields.insert(.priority) }
+    if (recurrenceRule ?? "") != (created.recurrenceRule ?? "") { fields.insert(.recurrenceRule) }
+    switch (dueAt, created.dueAt) {
+    case (nil, nil): break
+    case (let local?, let remote?) where abs(local.timeIntervalSince(remote)) < 1: break
+    default: fields.insert(.dueAt)
+    }
+    return fields
   }
 
   // MARK: - Tag Helpers
@@ -373,6 +412,8 @@ extension ActionItemRecord {
   /// Note: Agent fields (agentStatus, agentSessionName, etc.) are NOT overwritten here.
   /// They are local-only state managed by TaskAgentManager and persisted separately.
   mutating func updateFrom(_ item: TaskActionItem) {
+    let beforeSync = self
+    defer { restorePendingEdits(from: beforeSync) }
     self.backendId = item.id
     self.backendSynced = true
     self.description = item.description
@@ -438,6 +479,17 @@ extension ActionItemRecord {
     if let apiIndentLevel = item.indentLevel {
       self.indentLevel = apiIndentLevel
     }
+  }
+
+  /// An edit still waiting to be sent outranks the server's older value for that field.
+  private mutating func restorePendingEdits(from local: ActionItemRecord) {
+    let pending = local.pendingEdits
+    if pending.contains(.description) { description = local.description }
+    if pending.contains(.dueAt) { dueAt = local.dueAt }
+    if pending.contains(.priority) { priority = local.priority }
+    if pending.contains(.recurrenceRule) { recurrenceRule = local.recurrenceRule }
+    if pending.contains(.metadata) { metadataJson = local.metadataJson }
+    if pending.contains(.completed) { completed = local.completed }
   }
 
   /// Convert to ActionItem for UI display (simplified)

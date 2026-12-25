@@ -906,7 +906,6 @@ extension SettingsContentView {
     let transcriptionVocabularyRevisionAtLoadStart =
       AssistantSettings.shared.transcriptionVocabularyRevision
     let dailySummaryDepthRevisionAtLoadStart = dailySummaryDepthRevision
-    vadGateEnabled = AssistantSettings.shared.vadGateEnabled
     Task {
       do {
         // Load all settings in parallel
@@ -933,6 +932,7 @@ extension SettingsContentView {
           savedDailySummaryEnabled = dailySummary.enabled
           dailySummaryEnabledError = nil
           dailySummaryHour = dailySummary.hour
+          savedDailySummaryHour = dailySummary.hour
           if dailySummaryDepthRevision == dailySummaryDepthRevisionAtLoadStart {
             savedDailySummaryDepth = dailySummary.depth
             dailySummaryDepth = dailySummary.depth

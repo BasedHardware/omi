@@ -167,8 +167,9 @@ final class AuthSessionCoordinator {
     } catch {
       guard auth.isSessionAttemptCurrent(attempt) else { return false }
       NSLog("OMI AUTH: ensureValidSession(%@) deferred: %@", trigger.rawValue, error.localizedDescription)
-      AuthState.shared.transition(to: .recoveryRequired)
-      return false
+      // A failed refresh is no evidence against a session that already validated in
+      // this launch: being offline must not take local data off the screen.
+      return phase == .authenticated
     }
   }
 

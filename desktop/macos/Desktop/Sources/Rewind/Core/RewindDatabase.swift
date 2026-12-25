@@ -893,7 +893,7 @@ actor RewindDatabase {
 
   /// Rebuild a usable database at `recoveredPath` from the corrupted file moved aside to
   /// `corruptedPath`: first with a bounded `sqlite3 .recover`, then, if that fails, by
-  /// copying the screenshots table directly.
+  /// copying screenshots, recordings, tasks and memories directly.
   private func attemptDataRecovery(from corruptedPath: String?, to recoveredPath: String) async -> DataRecoveryResult {
     Self.removeDatabaseFiles(at: recoveredPath)
     guard let corruptedPath else {
@@ -925,10 +925,11 @@ actor RewindDatabase {
     Self.removeDatabaseFiles(at: recoveredPath)
     let salvaged = await Self.rebuildScreenshotsFromCorruptedDatabase(
       at: corruptedPath, into: recoveredPath, ownerID: ownerID)
-    guard salvaged > 0 else {
+    let records = Self.salvageUserRecords(from: corruptedPath, into: recoveredPath, ownerID: ownerID)
+    guard salvaged > 0 || records > 0 else {
       return DataRecoveryResult(screenshotCount: nil, method: "fresh_db", failureReason: failureReason)
     }
-    log("RewindDatabase: Salvaged \(salvaged) screenshot records from corrupted database")
+    log("RewindDatabase: Salvaged \(salvaged) screenshots and \(records) other records from corrupted database")
     return DataRecoveryResult(screenshotCount: salvaged, method: "salvaged_screenshots", failureReason: failureReason)
   }
 
@@ -2463,6 +2464,14 @@ actor RewindDatabase {
     Self.registerConversationSummarySectionsMigration(on: &migrator)
     Self.registerConversationLocalSummaryMigration(on: &migrator)
     Self.registerConversationCaptureGroupMigration(on: &migrator)
+    migrator.registerMigration("addActionItemPendingEditFields") { db in
+      try db.alter(table: "action_items") { t in t.add(column: "pendingEditFields", .text) }
+    }
+    migrator.registerMigration("addMemoryDeletePending") { db in
+      try db.alter(table: "memories") { t in
+        t.add(column: "deletePending", .boolean).notNull().defaults(to: false)
+      }
+    }
     SiriMemoryExpirySchema.registerMigration(on: &migrator)
     LocalEmbeddingStore.registerMigration(on: &migrator)
     ProactivityRetirementMigration.registerMigration(on: &migrator)
@@ -2791,6 +2800,23 @@ actor RewindDatabase {
       }
 
       return screenshots.count
+    }
+  }
+
+  /// Whether a chunk has rows with more than a rebuild from its video could restore.
+  func hasDescribedScreenshots(videoChunkPath: String) throws -> Bool {
+    guard let dbQueue = dbQueue else {
+      throw RewindError.databaseNotInitialized
+    }
+    return try dbQueue.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS(
+            SELECT 1 FROM screenshots
+            WHERE videoChunkPath = ? AND (appName <> 'Unknown' OR ocrText IS NOT NULL))
+          """,
+        arguments: [videoChunkPath]) ?? false
     }
   }
 
@@ -3147,7 +3173,10 @@ actor RewindDatabase {
     // (the suggestion grounding path) never saw this; the Rewind search UI passes raw titles
     // and did. Splitting here makes the expansion safe for both rather than relying on every
     // caller to clean up first.
-    let words = trimmed.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    // AND, OR, NOT and NEAR are FTS5 operators only in capitals, and matching ignores case.
+    let words = trimmed.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map {
+      ["AND", "OR", "NOT", "NEAR"].contains($0) ? $0.lowercased() : String($0)
+    }
 
     let expandedWords = words.compactMap { word -> String? in
       var parts: [String] = [word]

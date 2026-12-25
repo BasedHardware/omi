@@ -1,0 +1,3 @@
+{
+  "change": "Adding or removing an MCP server no longer erases your other servers when mcp.json has a mistake in it"
+}

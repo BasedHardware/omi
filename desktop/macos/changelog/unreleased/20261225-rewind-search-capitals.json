@@ -1,0 +1,3 @@
+{
+  "change": "Fixed Rewind search failing for words like AND, OR or NOT in capitals"
+}

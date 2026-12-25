@@ -26,7 +26,6 @@ class AssistantSettings {
   private let transcriptionAutoDetectKey = "transcriptionAutoDetect"
   private let voiceLanguagesKey = "voiceAssistantLanguages"
   private let transcriptionVocabularyKey = "transcriptionVocabulary"
-  private let vadGateEnabledKey = "vadGateEnabled"
   private let batchTranscriptionEnabledKey = "batchTranscriptionEnabled"
   private let legacyTranscriptionEnabledKey = "transcriptionEnabled"
   private let legacySystemAudioCaptureModeKey = "systemAudioCaptureMode"
@@ -45,7 +44,6 @@ class AssistantSettings {
   private let defaultTranscriptionLanguage = "en"
   private let defaultTranscriptionAutoDetect = true
   private let defaultTranscriptionVocabulary: [String] = []
-  private let defaultVadGateEnabled = false
   private let defaultBatchTranscriptionEnabled = false
   private let defaultAudioRecordingMode: AudioRecordingMode = .onlyMeetings
   private(set) var transcriptionVocabularyRevision: UInt64 = 0
@@ -67,7 +65,6 @@ class AssistantSettings {
       transcriptionLanguageKey: defaultTranscriptionLanguage,
       transcriptionAutoDetectKey: defaultTranscriptionAutoDetect,
       transcriptionVocabularyKey: defaultTranscriptionVocabulary,
-      vadGateEnabledKey: defaultVadGateEnabled,
       batchTranscriptionEnabledKey: defaultBatchTranscriptionEnabled,
       wakeWordEnabledKey: defaultWakeWordEnabled,
       wakeWordPhraseKey: defaultWakeWordPhrase,
@@ -403,15 +400,6 @@ class AssistantSettings {
     }
   }
 
-  /// Whether local VAD gate is enabled to skip silence and reduce Deepgram usage
-  var vadGateEnabled: Bool {
-    get { UserDefaults.standard.bool(forKey: vadGateEnabledKey) }
-    set {
-      UserDefaults.standard.set(newValue, forKey: vadGateEnabledKey)
-      NotificationCenter.default.post(name: .transcriptionSettingsDidChange, object: nil)
-    }
-  }
-
   /// Returns vocabulary with "Omi" always included (for DeepGram)
   var effectiveVocabulary: [String] {
     var vocab = Set(transcriptionVocabulary)
@@ -429,7 +417,6 @@ class AssistantSettings {
     transcriptionLanguage = defaultTranscriptionLanguage
     transcriptionAutoDetect = defaultTranscriptionAutoDetect
     transcriptionVocabulary = defaultTranscriptionVocabulary
-    vadGateEnabled = defaultVadGateEnabled
     batchTranscriptionEnabled = defaultBatchTranscriptionEnabled
   }
 

@@ -28,8 +28,15 @@ extension SettingsContentView {
       Task {
         do {
           try await APIClient.shared.updateDailySummarySettings(hour: hour)
+          savedDailySummaryHour = hour
         } catch {
           logError("Failed to update daily summary settings", error: error)
+          // A newer choice has its own save.
+          guard let saved = savedDailySummaryHour, hour == dailySummaryHour else { return }
+          dailySummaryHour = saved
+          dailySummaryTime = SettingsControlMetrics.dailySummaryDate(forHour: saved, referenceDate: Date())
+          OmiToastCenter.shared.notice(
+            "Couldn't save the recap time. Try again.", systemImage: "exclamationmark.triangle")
         }
       }
       return
@@ -92,18 +99,6 @@ extension SettingsContentView {
       enabled: NotificationService.areNotificationsEnabled(),
       frequency: NotificationService.currentFrequencyLevel(),
       revision: syncRevision)
-  }
-
-  func updateLanguage(_ language: String) {
-    Task {
-      // Track language change
-      AnalyticsManager.shared.languageChanged(language: language)
-      do {
-        let _ = try await APIClient.shared.updateUserLanguage(language)
-      } catch {
-        logError("Failed to update language", error: error)
-      }
-    }
   }
 
   func updateRecordingPermission(_ enabled: Bool) {

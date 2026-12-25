@@ -280,6 +280,8 @@ struct SettingsContentView: View {
   @State var savedDailySummaryEnabled: Bool?
   @State var dailySummaryEnabledError: String?
   @State var dailySummaryHour: Int = 22
+  /// The hour the account last confirmed; a failed save puts it back.
+  @State var savedDailySummaryHour: Int?
   @State var dailySummaryDepth: DailySummaryDepth = .brief
   @State var savedDailySummaryDepth: DailySummaryDepth = .brief
   @State var dailySummaryDepthSaving = false
@@ -390,7 +392,6 @@ struct SettingsContentView: View {
   // Language auto-detect state (from local settings)
   @State var transcriptionAutoDetect: Bool = true
   @State var transcriptionLanguage: String = "en"
-  @State var vadGateEnabled: Bool = false
 
   @AppStorage("conversationsCompactView") var conversationsCompactView = true
   @AppStorage("speakNotificationsAloud") var speakNotificationsAloud = false
@@ -623,7 +624,6 @@ struct SettingsContentView: View {
     _meetingSummaryNotificationsEnabled = State(
       initialValue: MeetingSummaryNotificationSettings.isEnabled)
     _memoryExcludedApps = State(initialValue: MemoryAssistantSettings.shared.excludedApps)
-    _vadGateEnabled = State(initialValue: settings.vadGateEnabled)
     _transcriptionLanguage = State(initialValue: settings.transcriptionLanguage)
     _transcriptionAutoDetect = State(initialValue: settings.transcriptionAutoDetect)
   }

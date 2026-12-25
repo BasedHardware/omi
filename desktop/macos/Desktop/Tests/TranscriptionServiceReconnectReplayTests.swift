@@ -207,6 +207,33 @@ import XCTest
       XCTAssertEqual(log.bytes, chunks(0..<2))
     }
 
+    func testOfflineTokenRefreshKeepsReconnectingInsteadOfEndingTheRecording() async throws {
+      let service = try makeService(FrameLog())
+      service.reconnectDelayOverrideForTesting = 0
+      let retried = expectation(description: "connect is tried again after an offline token refresh")
+      var attempts = 0
+      service.authHeaderHookForTesting = {
+        attempts += 1
+        if attempts == 3 { retried.fulfill() }
+        if attempts >= 3 { try await Task.sleep(nanoseconds: 60_000_000_000) }
+        throw URLError(.notConnectedToInternet)
+      }
+      service.start(
+        onSegments: { _ in }, onEvent: { _ in },
+        onError: { XCTFail("an outage inside the reconnect budget ended the recording: \($0)") })
+      await fulfillment(of: [retried], timeout: 10)
+      XCTAssertEqual(service.reconnectAttempts, 2)
+    }
+
+    func testSignedOutConnectFailsAtOnce() async throws {
+      let service = try makeService(FrameLog())
+      let failed = expectation(description: "signed out is surfaced")
+      service.authHeaderHookForTesting = { throw AuthError.notSignedIn }
+      service.start(onSegments: { _ in }, onEvent: { _ in }, onError: { _ in failed.fulfill() })
+      await fulfillment(of: [failed], timeout: 10)
+      XCTAssertEqual(service.reconnectAttempts, 0)
+    }
+
     func testReplayFramesThatFailToSendAreKeptForTheNextOpen() throws {
       let log = FrameLog()
       let service = try makeService(log)

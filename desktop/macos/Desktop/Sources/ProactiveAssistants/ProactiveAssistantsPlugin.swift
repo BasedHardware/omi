@@ -882,9 +882,8 @@ public class ProactiveAssistantsPlugin: NSObject {
       _hasScreenRecordingPermission = permissionGranted
       if !permissionGranted {
         log("ProactiveAssistantsPlugin: Screen recording permission revoked — stopping monitoring")
-        // Send user-visible notification about lost permission
         sendEvent(type: "permissionLost", data: ["permission": "screenRecording"])
-        stopMonitoring(reason: .permissionRevoked)
+        stopForLostPermission(ownerID: RuntimeOwnerIdentity.currentOwnerId())
         return
       }
     }
@@ -1668,24 +1667,23 @@ public class ProactiveAssistantsPlugin: NSObject {
       }
 
       log("ProactiveAssistantsPlugin: Screen recording permission lost (confirmed by second test)")
+      self.stopForLostPermission(ownerID: ownerID)
+    }
+  }
 
-      // Post notification for AppState to update UI
-      NotificationCenter.default.post(name: .screenCapturePermissionLost, object: nil)
-
-      // Stop monitoring since we can't capture
-      self.stopMonitoring(reason: .permissionRevoked)
-
-      // Send user notification
-      if let ownerID {
-        NotificationService.shared.sendNotification(
-          ownerID: ownerID,
-          title: "Screen Recording Permission Required",
-          message:
-            "omi needs screen recording permission to continue monitoring. Please re-enable it in System Settings.",
-          deliverSystemBanner: true,
-          respectFrequency: false
-        )
-      }
+  /// Stop capturing and say why: update the app's own status and notify the user.
+  private func stopForLostPermission(ownerID: String?) {
+    NotificationCenter.default.post(name: .screenCapturePermissionLost, object: nil)
+    stopMonitoring(reason: .permissionRevoked)
+    if let ownerID {
+      NotificationService.shared.sendNotification(
+        ownerID: ownerID,
+        title: "Screen Recording Permission Required",
+        message:
+          "omi needs screen recording permission to continue monitoring. Please re-enable it in System Settings.",
+        deliverSystemBanner: true,
+        respectFrequency: false
+      )
     }
   }
 

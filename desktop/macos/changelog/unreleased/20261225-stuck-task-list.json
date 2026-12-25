@@ -1,0 +1,3 @@
+{
+  "change": "Fixed the task list sometimes not updating again until Omi was restarted"
+}

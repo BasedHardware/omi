@@ -1,0 +1,3 @@
+{
+  "change": "Fixed nothing being recorded when the Mac started before its network was up"
+}
