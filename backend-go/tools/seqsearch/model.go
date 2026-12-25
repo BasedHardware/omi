@@ -127,6 +127,11 @@ type View struct {
 	Again *View
 }
 
+// Lacks reports that no card shows the token.
+func (v View) Lacks(token string) bool {
+	return !slices.ContainsFunc(v.Cards, func(c Card) bool { return c.Has(token) > 0 })
+}
+
 // Broken is one promise that does not hold.
 type Broken struct{ Promise, Detail string }
 

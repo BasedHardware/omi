@@ -80,6 +80,7 @@ type world struct {
 	q    *queue.Store
 	ctx  context.Context
 	stop context.CancelFunc
+	shut func() error
 
 	// One sequence.
 	m       *seqsearch.Model
@@ -90,6 +91,7 @@ type world struct {
 	begun   map[int]bool
 	closed  map[int]bool
 	routes  map[[2]int]string // every piece the phone ever tried to send
+	handles map[[2]int]string // what the phone polls for a piece
 	edits   int
 }
 
@@ -100,7 +102,29 @@ func must[T any](v T, err error) T {
 	return v
 }
 
+// sealOff makes sure that nothing leaves this machine. A client that dials past the fakes
+// goes to a closed local port instead of the real service.
+func sealOff(t *testing.T) {
+	for _, name := range []string{"HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"} {
+		t.Setenv(name, "http://127.0.0.1:1")
+	}
+	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
+	t.Setenv("no_proxy", "127.0.0.1,localhost")
+	for _, outside := range []string{"firestore.googleapis.com", "storage.googleapis.com"} {
+		to := must(http.ProxyFromEnvironment(httptest.NewRequest(http.MethodGet, "https://"+outside, nil)))
+		if to == nil || to.Host != "127.0.0.1:1" {
+			t.Fatalf("%s is still reachable", outside)
+		}
+	}
+	for _, name := range []string{"TEST_DATABASE_URL", docstoretest.HostEnv} {
+		if !strings.Contains(os.Getenv(name), "127.0.0.1") && !strings.Contains(os.Getenv(name), "localhost") {
+			t.Fatalf("%s must name this machine", name)
+		}
+	}
+}
+
 func openWorld(t *testing.T) *world {
+	sealOff(t)
 	ctx := context.Background()
 	w := &world{t: t, base: ctx, project: fmt.Sprintf("%s-%d", project, os.Getpid()), codec: crypt.New(secret),
 		host: os.Getenv(docstoretest.HostEnv), faults: &faults{conns: map[net.Conn]struct{}{}}}
@@ -160,6 +184,7 @@ func openWorld(t *testing.T) *world {
 		"GO_BATCH_SESSION_SUMMARY_HANDLER": "https://example.com/v2/enrichment/run",
 		"GO_BATCH_SESSION_SUMMARY_INVOKER": "tasks@example.iam.gserviceaccount.com",
 	}
+	w.env["emulator"] = fs.Addr().String()
 	for _, setting := range strings.Fields(*settings) {
 		k, v, _ := strings.Cut(setting, "=")
 		w.env[k] = v
@@ -220,6 +245,10 @@ func (w *world) start() {
 	slog.SetDefault(logger)
 	w.rt = must(openSessionRuntime(w.ctx, w.ctx, cfg, w.q, prometheus.NewRegistry(), logger))
 	w.rt.gpu.shutdownCall = time.Millisecond
+	// This reader's client library ignores the emulator variable and would dial Google.
+	deletions := must(docstore.OpenDeletionReader(w.ctx, docstore.Config{Project: w.project, Emulator: w.env["emulator"]}))
+	w.rt.store.ReadDeletion = deletions.Deleted
+	w.shut = deletions.Close
 }
 
 func (w *world) halt() {
@@ -227,6 +256,7 @@ func (w *world) halt() {
 		return
 	}
 	w.stop()
+	w.shut()
 	w.rt.close()
 	w.q.Close()
 	w.rt = nil
@@ -244,7 +274,7 @@ func (w *world) reset() {
 	w.m, w.hear, w.reports = seqsearch.NewModel(), map[[2]int]string{}, nil
 	w.noted, w.runs = map[string]map[string]struct{}{}, map[string]int{}
 	w.begun, w.closed, w.routes = map[int]bool{}, map[int]bool{}, map[[2]int]string{}
-	w.edits = 0
+	w.handles, w.edits = map[[2]int]string{}, 0
 	w.serial.Store(0)
 	must(w.raw.Doc("users/"+uid).Set(w.base, map[string]any{"data_protection_level": "standard"}))
 	w.start()
@@ -363,10 +393,11 @@ func (w *world) upload(rec, first, n int, route string) {
 			body["finish"] = map[string]any{"job_id": "seal", "revision": 1, "upload_revision": 1, "sealed_at": ends(rec)}
 		}
 	}
-	code, _ := w.edge(http.MethodPost, sessionAdmissionPath, ":platform", body)
+	code, out := w.edge(http.MethodPost, sessionAdmissionPath, ":platform", body)
 	if code == http.StatusOK {
 		for piece := first; piece < last; piece++ {
 			w.m.Accepted(rec, piece)
+			w.handles[[2]int{rec, piece}] = out["upload_id"].(string)
 		}
 	} else if code < 500 {
 		w.t.Fatalf("the worker refused recording %d piece %d with %d", rec, first, code)
@@ -512,10 +543,13 @@ func (w *world) view() seqsearch.View {
 			if !w.m.IsAccepted(rec, piece) {
 				continue
 			}
-			key := session.Key(uid, captureAt(rec, piece), sha256.Sum256(pieceWAV(rec, piece)))
-			code, out := w.edge(http.MethodGet, sessionStatusPath+"bp_go_"+string(key), "", nil)
+			code, out := w.edge(http.MethodGet, sessionStatusPath+w.handles[[2]int{rec, piece}], "", nil)
 			failed, _ := out["failed_segments"].(float64)
+			total, _ := out["total_segments"].(float64)
 			state, _ := out["status"].(string)
+			if failed < total && !v.Lacks(seqsearch.Token(rec, piece)) {
+				failed = 0 // pieces sent together share one count, and this one has its words
+			}
 			v.Uploads[[2]int{rec, piece}] = seqsearch.UploadState{Missing: code == http.StatusNotFound, Failed: failed > 0,
 				Busy: code == http.StatusOK && !slices.Contains([]string{"completed", "failed", "partial_failure"}, state)}
 		}
