@@ -94,6 +94,8 @@ export function useConversations(
   const [offset, setOffset] = useState(cachedEntry?.offset || 0);
   const [hasMore, setHasMore] = useState(cachedEntry?.hasMore ?? true);
   const [hasProcessing, setHasProcessing] = useState(false);
+  const listRef = useRef({ conversations, hasMore });
+  listRef.current = { conversations, hasMore };
 
   // Track previous params to detect changes
   const prevStartDate = useRef(params.startDate?.getTime());
@@ -180,15 +182,29 @@ export function useConversations(
           return dateB.getTime() - dateA.getTime();
         });
 
-        // Use functional update to avoid conversations in dependency array
-        const hasMoreData = data.length === limit;
-        setHasMore(hasMoreData);
-        setOffset(currentOffset);
+        // A background refresh only fetched the newest page. Keep the older pages the
+        // user already loaded: everything after the last row both lists share.
+        const loaded = listRef.current;
+        const newestIds = new Set(sorted.map((row) => row.id));
+        const lastShared = loaded.conversations.findLastIndex((row) =>
+          newestIds.has(row.id),
+        );
+        const older =
+          backgroundRefresh && data.length === limit && lastShared >= 0
+            ? loaded.conversations.slice(lastShared + 1)
+            : [];
 
+        const hasMoreData = older.length > 0 ? loaded.hasMore : data.length === limit;
+        const newOffset =
+          older.length > 0 ? sorted.length + older.length - limit : currentOffset;
+        setHasMore(hasMoreData);
+        setOffset(newOffset);
+
+        // Use functional update to avoid conversations in dependency array
         setConversations((prev) => {
-          const newConversations = append ? [...prev, ...sorted] : sorted;
+          const newConversations = append ? [...prev, ...sorted] : [...sorted, ...older];
           // Save to cache
-          setToCache(key, newConversations, currentOffset, hasMoreData);
+          setToCache(key, newConversations, newOffset, hasMoreData);
           return newConversations;
         });
       } catch (err) {
