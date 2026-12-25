@@ -340,8 +340,10 @@ def test_true_daily_count_is_an_aggregation_without_list_limit(monkeypatch):
     # Hidden recordings are their own aggregation and are subtracted, never listed.
     recordings = MagicMock()
     recordings.count.return_value.get.return_value = [[SimpleNamespace(value=7)]]
+    deleted = MagicMock()
+    deleted.count.return_value.get.return_value = [[SimpleNamespace(value=0)]]
     query.where.side_effect = lambda *a, filter=None, **kw: (
-        recordings if getattr(filter, 'field_path', None) == 'recording' else query
+        {'recording': recordings, 'deleted': deleted}.get(getattr(filter, 'field_path', None), query)
     )
     client = MagicMock()
     client.collection.return_value.document.return_value.collection.return_value = query
@@ -350,6 +352,7 @@ def test_true_daily_count_is_an_aggregation_without_list_limit(monkeypatch):
     recordings.limit.assert_not_called()
     query.count.assert_called_once()
     recordings.count.assert_called_once()
+    deleted.count.assert_called_once()
 
 
 def test_missing_days_have_stubs_and_day_based_continuation(monkeypatch):
