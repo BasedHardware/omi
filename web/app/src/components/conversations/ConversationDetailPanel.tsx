@@ -17,6 +17,7 @@ import {
   ChevronUp,
   RefreshCw,
 } from 'lucide-react';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import { formatTime, formatDuration } from '@/lib/utils';
 import ReactMarkdown from 'react-markdown';
@@ -63,6 +64,7 @@ import type {
   NoteInsight,
   StructuredActionItem,
 } from '@/types/conversation';
+import { mergeChanges, type ConversationChanges } from '@/lib/conversationChanges';
 import { isFirstPartyNoteSelection, meetingTypeLabel } from '@/lib/meetingNotes';
 import { conversationDisplayTitle } from '@/lib/conversationTitle';
 import {
@@ -86,7 +88,11 @@ interface ConversationDetailPanelProps {
   loading: boolean;
   userName?: string;
   onBack?: () => void;
-  onConversationUpdate?: (conversation: Conversation) => void;
+  /** `changes` names what was edited. Without it the whole answer of a reprocess is new. */
+  onConversationUpdate?: (
+    conversation: Conversation,
+    changes?: ConversationChanges,
+  ) => void;
   onDelete?: () => void;
 }
 
@@ -555,6 +561,8 @@ export function ConversationDetailPanel({
   const audioPlayerRef = useRef<AudioPlayerRef>(null);
   const [originals, setOriginals] = useState<{ sourceKey: string; ids: string[] }>();
   const [audioAvailable, setAudioAvailable] = useState(false);
+  const [audioFailed, setAudioFailed] = useState(false);
+  const [audioAttempt, setAudioAttempt] = useState(0);
   const [playback, setPlayback] = useState<{ id: string; files: PlaybackFile[] }>();
 
   const [currentPlaybackTime, setCurrentPlaybackTime] = useState<number | undefined>(
@@ -583,6 +591,7 @@ export function ConversationDetailPanel({
     setOriginals(undefined);
     setPlayback(undefined);
     setAudioAvailable(false);
+    setAudioFailed(false);
     setCurrentPlaybackTime(undefined);
     if (!sourceKey) return;
     const id = sourceKey;
@@ -645,9 +654,14 @@ export function ConversationDetailPanel({
       setAudioAvailable(false);
     }
 
-    checkAudioAvailability();
+    checkAudioAvailability().catch((err) => {
+      if (signal.aborted) return;
+      console.error('Error fetching audio URLs:', err);
+      setAudioAvailable(false);
+      setAudioFailed(true);
+    });
     return () => abortController.abort();
-  }, [conversationId, sourceKey, hasAudioFiles]);
+  }, [conversationId, sourceKey, hasAudioFiles, audioAttempt]);
 
   const handleAudioTimeUpdate = useCallback((time: number | undefined) => {
     setCurrentPlaybackTime(time);
@@ -679,10 +693,8 @@ export function ConversationDetailPanel({
         return seg;
       });
 
-      onConversationUpdate({
-        ...conversation,
-        transcript_segments: updatedSegments,
-      });
+      const changes = { transcript_segments: updatedSegments };
+      onConversationUpdate({ ...conversation, ...changes }, changes);
     },
     [conversation, onConversationUpdate],
   );
@@ -693,12 +705,12 @@ export function ConversationDetailPanel({
     (segmentId: string, text: string) => {
       const latest = conversationRef.current;
       if (!latest || !onConversationUpdate) return;
-      onConversationUpdate({
-        ...latest,
+      const changes = {
         transcript_segments: (latest.transcript_segments ?? []).map((seg) =>
           seg.id === segmentId ? { ...seg, text } : seg,
         ),
-      });
+      };
+      onConversationUpdate({ ...latest, ...changes }, changes);
     },
     [onConversationUpdate],
   );
@@ -814,13 +826,8 @@ export function ConversationDetailPanel({
   const handleTitleChange = useCallback(
     (newTitle: string) => {
       if (conversation && onConversationUpdate) {
-        onConversationUpdate({
-          ...conversation,
-          structured: {
-            ...conversation.structured,
-            title: newTitle,
-          },
-        });
+        const changes = { structured: { title: newTitle } };
+        onConversationUpdate(mergeChanges(conversation, changes), changes);
       }
     },
     [conversation, onConversationUpdate],
@@ -1084,6 +1091,12 @@ export function ConversationDetailPanel({
                     audioFiles={fetchedAudioFiles}
                     onTimeUpdate={handleAudioTimeUpdate}
                     className="sticky top-0 z-10"
+                  />
+                )}
+                {audioFailed && (
+                  <LoadError
+                    what="The recording"
+                    onRetry={() => setAudioAttempt((n) => n + 1)}
                   />
                 )}
                 {/* Loading state while fetching signed URLs */}

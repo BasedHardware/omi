@@ -6,6 +6,7 @@ import { MoreVertical, Copy, FileText, RefreshCw, Trash2, Check } from 'lucide-r
 import { cn } from '@/lib/utils';
 import { deleteConversation, reprocessConversation } from '@/lib/api';
 import type { Conversation, TranscriptSegment } from '@/types/conversation';
+import { anonymousSpeakerName } from '@/lib/speakerLabel';
 import type { Person } from '@/types/user';
 import { PostHogManager } from '@/lib/analytics/posthog';
 import { selectConversationSummary } from '@/lib/conversationSummarySelection';
@@ -33,11 +34,11 @@ function generateTranscript(segments: TranscriptSegment[], people?: Person[]): s
         const person = people.find((p) => p.id === segment.person_id);
         speaker = person
           ? person.name
-          : segment.speaker_name || `Speaker ${segment.speaker_id}`;
+          : segment.speaker_name || anonymousSpeakerName(segment);
       } else if (segment.speaker_name) {
         speaker = segment.speaker_name;
       } else {
-        speaker = `Speaker ${segment.speaker_id}`;
+        speaker = anonymousSpeakerName(segment);
       }
       return `${speaker}: ${segment.text}`;
     })

@@ -26,6 +26,7 @@ import {
   Square,
   Sparkles,
 } from 'lucide-react';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import { summarizeMemoryActivity } from '@/lib/memoryActivity';
 import { matchesCategories } from '@/lib/memoryCategory';
@@ -92,6 +93,8 @@ export function MemoriesPage() {
     setCategories,
     activeCategories,
   } = useMemories();
+  // No page has arrived yet, so there is no telling how many memories there are.
+  const unknown = error !== null && !loading && hasMore && memories.length === 0;
 
   // Chat context for passing selected memory info
   const { setContext } = useChatContext();
@@ -560,7 +563,7 @@ export function MemoriesPage() {
                 )}
 
                 {/* Error state */}
-                {error && (
+                {error && !unknown && (
                   <div className="rounded-lg border border-error/30 bg-error/10 p-3 text-sm text-error">
                     {error}
                   </div>
@@ -602,7 +605,14 @@ export function MemoriesPage() {
                 {/* Memory list */}
                 <div data-testid="memory-list-transition" className="grid min-h-0 flex-1">
                   <AnimatePresence mode="sync" initial={false}>
-                    {(loading && memories.length === 0) || isPending ? (
+                    {unknown ? (
+                      <LoadError
+                        key="memory-list-error"
+                        what="Memories"
+                        onRetry={() => void refresh()}
+                        className="self-start"
+                      />
+                    ) : (loading && memories.length === 0) || isPending ? (
                       <motion.div
                         key="memory-list-skeleton"
                         data-testid="memory-list-skeleton-state"
@@ -695,7 +705,7 @@ export function MemoriesPage() {
                   <div className="h-32 animate-pulse rounded-xl border border-bg-tertiary bg-bg-secondary" />
                   <div className="h-44 animate-pulse rounded-xl border border-bg-tertiary bg-bg-secondary" />
                 </div>
-              ) : (
+              ) : unknown ? null : (
                 <>
                   {/* Stats Card */}
                   <div className="rounded-xl border border-bg-tertiary bg-bg-secondary p-4">

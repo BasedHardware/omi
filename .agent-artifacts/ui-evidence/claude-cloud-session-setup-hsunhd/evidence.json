@@ -1,0 +1,348 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-web-home-goals-before.png",
+      "platform": "web",
+      "description": "Before: Home when goals cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-web-home-goals-after.png",
+      "platform": "web",
+      "description": "After: Home when goals cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-web-conversations-folders-before.png",
+      "platform": "web",
+      "description": "Before: Conversations when folders cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-web-conversations-folders-after.png",
+      "platform": "web",
+      "description": "After: Conversations when folders cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-web-move-to-folder-before.png",
+      "platform": "web",
+      "description": "Before: Move dialog when folders cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-web-move-to-folder-after.png",
+      "platform": "web",
+      "description": "After: Move dialog when folders cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-web-conversation-transcript-before.png",
+      "platform": "web",
+      "description": "Before: Conversation transcript: recording cannot be read; speech placed with no voice is called Speaker.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-web-conversation-transcript-after.png",
+      "platform": "web",
+      "description": "After: Conversation transcript: recording cannot be read; speech placed with no voice is called Speaker.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-web-recap-before.png",
+      "platform": "web",
+      "description": "Before: Daily recap when it cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-web-recap-after.png",
+      "platform": "web",
+      "description": "After: Daily recap when it cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-web-tasks-before.png",
+      "platform": "web",
+      "description": "Before: Tasks when they cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-web-tasks-after.png",
+      "platform": "web",
+      "description": "After: Tasks when they cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-web-memories-before.png",
+      "platform": "web",
+      "description": "Before: Memories when they cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-web-memories-after.png",
+      "platform": "web",
+      "description": "After: Memories when they cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-web-developer-webhooks-before.png",
+      "platform": "web",
+      "description": "Before: Developers page when webhook state cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-web-developer-webhooks-after.png",
+      "platform": "web",
+      "description": "After: Developers page when webhook state cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "017-web-privacy-before.png",
+      "platform": "web",
+      "description": "Before: Privacy settings when neither switch can be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "018-web-privacy-after.png",
+      "platform": "web",
+      "description": "After: Privacy settings when neither switch can be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "019-web-connectors-before.png",
+      "platform": "web",
+      "description": "Before: Connectors when the app catalog cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "020-web-connectors-after.png",
+      "platform": "web",
+      "description": "After: Connectors when the app catalog cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "021-web-app-form-before.png",
+      "platform": "web",
+      "description": "Before: Create App when its options cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "022-web-app-form-after.png",
+      "platform": "web",
+      "description": "After: Create App when its options cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "023-web-item-list-before.png",
+      "platform": "web",
+      "description": "Before: Item list when its items cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "024-web-item-list-after.png",
+      "platform": "web",
+      "description": "After: Item list when its items cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "025-web-fair-use-case-before.png",
+      "platform": "web",
+      "description": "Before: Fair-use case when it cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "026-web-fair-use-case-after.png",
+      "platform": "web",
+      "description": "After: Fair-use case when it cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "027-web-public-app-store-before.png",
+      "platform": "web",
+      "description": "Before: Public app store when apps cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "028-web-public-app-store-after.png",
+      "platform": "web",
+      "description": "After: Public app store when apps cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "029-web-public-app-page-before.png",
+      "platform": "web",
+      "description": "Before: Public app page when apps cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "030-web-public-app-page-after.png",
+      "platform": "web",
+      "description": "After: Public app page when apps cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "031-web-shared-recap-before.png",
+      "platform": "web",
+      "description": "Before: Shared recap when it cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "032-web-shared-recap-after.png",
+      "platform": "web",
+      "description": "After: Shared recap when it cannot be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "033-web-shared-note-light-before.png",
+      "platform": "web",
+      "description": "Before: Shared note holding a transcript id, light.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "034-web-shared-note-light-after.png",
+      "platform": "web",
+      "description": "After: Shared note holding a transcript id, light.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "035-web-shared-note-dark-before.png",
+      "platform": "web",
+      "description": "Before: Shared note holding a transcript id, dark.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "036-web-shared-note-dark-after.png",
+      "platform": "web",
+      "description": "After: Shared note holding a transcript id, dark.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "037-web-shared-transcript-light-before.png",
+      "platform": "web",
+      "description": "Before: Shared transcript with unplaced speech, light.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "038-web-shared-transcript-light-after.png",
+      "platform": "web",
+      "description": "After: Shared transcript with unplaced speech, light.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "039-web-shared-transcript-dark-before.png",
+      "platform": "web",
+      "description": "Before: Shared transcript with unplaced speech, dark.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "040-web-shared-transcript-dark-after.png",
+      "platform": "web",
+      "description": "After: Shared transcript with unplaced speech, dark.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "041-web-summary-email-before.png",
+      "platform": "web",
+      "description": "Before: Summary email holding a transcript id.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "042-web-summary-email-after.png",
+      "platform": "web",
+      "description": "After: Summary email holding a transcript id.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "043-web-home-new-goal-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Home: a goal set after the list could not be read.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "044-web-privacy-saving-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Privacy: a switch while its choice is being saved.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "045-web-recap-conversations-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Conversations behind a recap while the failed one is read again.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "046-web-deleted-conversation-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Conversations: after deleting Coffee with Alex and a cut-short refresh.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "047-web-deleted-in-search-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Search results after deleting Coffee with Alex.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "048-web-case-retry-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Fair-use case while it is read again.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "049-web-edited-email-before-after.png",
+      "platform": "web",
+      "description": "Before (left) and after (right). Summary email of an edited overview with transcript ids.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useRouter, useSearchParams } from '@tschk/moonshine-next/navigation';
 import { Loader2, ChevronDown, Star, Plus } from 'lucide-react';
+import { LoadError } from '@/components/ui/LoadError';
 import { cn } from '@/lib/utils';
 import {
   getAppsGrouped,
@@ -285,6 +286,9 @@ export function AppsExplorer() {
     appsCache.capabilities || [],
   );
 
+  const [catalogFailed, setCatalogFailed] = useState(false);
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
+
   // Track if fetch is in progress
   const fetchingRef = useRef(false);
 
@@ -316,6 +320,7 @@ export function AppsExplorer() {
       if (!backgroundRefresh) {
         setIsLoading(true);
       }
+      setCatalogFailed(false);
 
       try {
         const [groupedData, popular, cats, caps] = await Promise.all([
@@ -343,6 +348,7 @@ export function AppsExplorer() {
         appsCache.timestamp = Date.now();
       } catch (err) {
         console.error('Failed to load apps:', err);
+        setCatalogFailed(true);
       } finally {
         setIsLoading(false);
         fetchingRef.current = false;
@@ -360,7 +366,7 @@ export function AppsExplorer() {
     }
 
     loadData();
-  }, []);
+  }, [catalogAttempt]);
 
   // Search or filter apps
   useEffect(() => {
@@ -720,6 +726,8 @@ export function AppsExplorer() {
               </div>
             )}
           </div>
+        ) : catalogFailed && popularApps.length === 0 && appGroups.length === 0 ? (
+          <LoadError what="Apps" onRetry={() => setCatalogAttempt((n) => n + 1)} />
         ) : (
           // Explore view with grouped apps
           <div className="space-y-8 pb-8">
