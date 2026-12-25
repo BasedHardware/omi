@@ -5,8 +5,7 @@ the 26 s live tail. Before this change the tail pump drained it at exactly the
 endpoint rate: ``_next_audio_slot`` discards every missed slot and the pump
 never runs ahead of 1x, so a near-full prefix left the leg a permanent 15-25 s
 backlog, every later pump slip added to it for good, and the next client burst
-tripped the tail bound (``send_queue_full``) while the vendor socket was
-healthy. The pump now drains at the catch-up rate
+overflowed the tail bound while the vendor socket was healthy. The pump now drains at the catch-up rate
 (``LISTEN_LIVE_TAIL_CATCHUP_RATE``, default 1.5x; ``1`` restores the exact-rate
 tail) while the tail holds more than TAIL_CATCHUP_FLOOR_SECONDS of audio, then
 returns to the sustained rate.
@@ -18,6 +17,7 @@ independent of the pump, so a stalled pump finds every packet it missed.
 """
 
 import asyncio
+import itertools
 from collections import deque
 from types import SimpleNamespace
 
@@ -32,20 +32,26 @@ from config.live_stt_replay import (
 )
 from tests.unit.fixtures.replay_clock import virtual_clock  # noqa: F401
 from tests.unit.test_live_replay_provider_pairs import Transport, stop
+from utils.stt import replay_delivery
 from utils.stt import soniox as soniox_module
 from utils.stt import streaming as st
-from utils.stt.live_metrics import TAIL_CATCHUP
+from utils.stt.live_metrics import REPLAY_SKIPPED, TAIL_CATCHUP
 from utils.stt.replay_delivery import (
     LIVE_TAIL_SECONDS,
     TAIL_CATCHUP_CEILINGS,
     TAIL_CATCHUP_FLOOR_SECONDS,
+    TAIL_SHED_SECONDS,
+    TAIL_STALL_SECONDS,
     BirthLedger,
     ReplayPacer,
     ReplayTailSocket,
+    TailPacket,
     abort_replay_socket,
+    bounded_snapshot,
     enable_recovery_writer_pace,
     tail_catchup_rate,
 )
+from utils.stt.resilient_stream import ResilientAudio
 from utils.stt.soniox import SafeSonioxSocket
 from utils.stt.streaming import SafeModulateSocket
 
@@ -71,6 +77,10 @@ def tail_host():
 
 def catchup_seconds(successor='modulate'):
     return TAIL_CATCHUP.labels(successor=successor)._value.get()
+
+
+def skipped_seconds():
+    return sum(s.value for m in REPLAY_SKIPPED.collect() for s in m.samples if s.name.endswith('_total'))
 
 
 class SlippingPacer(ReplayPacer):
@@ -99,7 +109,7 @@ class Leg:
     distinct sample marker so the wire can be checked for order, loss and
     duplication byte for byte."""
 
-    def __init__(self, timer, *, recovery, packet_seconds, write_wait_seconds=None, pacer_cls=ReplayPacer):
+    def __init__(self, timer, *, recovery, packet_seconds, write_wait_seconds=None, pacer_cls=ReplayPacer, ring=None):
         self.timer = timer
         self.transport = Transport()
         self.transport.timer = timer
@@ -119,6 +129,7 @@ class Leg:
             source='parakeet',
             birth=self.birth,
             write_wait_seconds=write_wait_seconds,
+            **({'retire_interval': ring.finalize_through, 'shed_interval': ring.discard} if ring is not None else {}),
         )
         self.packet_seconds = packet_seconds
         self.packet_bytes = int(packet_seconds * BYTES_PER_SECOND)
@@ -236,8 +247,8 @@ async def test_near_full_prefix_backlog_drains_at_catch_up_and_returns_to_realti
         assert counted > HOLD_SECONDS
         assert counted <= len(leg.transport.pcm) / BYTES_PER_SECOND
 
-        # A later 3 s client burst, which killed the 1x leg (see the kill
-        # switch case), is now absorbed and drained.
+        # A later 3 s client burst, which overflows the 1x leg (see the kill
+        # switch case), is absorbed and drained.
         assert leg.burst(3.0)
         await leg.capture(until=settled_by + 3.0 / (DEFAULT_LIVE_TAIL_CATCHUP_RATE - 1.0) + 3.0)
         leg.assert_alive()
@@ -250,9 +261,8 @@ async def test_near_full_prefix_backlog_drains_at_catch_up_and_returns_to_realti
 @pytest.mark.asyncio
 async def test_kill_switch_keeps_the_exact_rate_tail_and_the_permanent_backlog(monkeypatch, virtual_clock):
     """``LISTEN_LIVE_TAIL_CATCHUP_RATE=1`` is the pre-change tail: the backlog
-    a near-full prefix leaves is carried for the rest of the leg, and a 3 s
-    client burst trips the 26 s bound as ``send_queue_full`` while the vendor
-    socket is healthy and draining at 1x."""
+    a near-full prefix leaves is carried for the rest of the leg, so a 3 s
+    client burst passes the 26 s bound and the oldest waiting audio is shed."""
     monkeypatch.setenv(LIVE_TAIL_CATCHUP_RATE_ENV, '1')
     leg = Leg(virtual_clock, recovery=True, packet_seconds=0.5)
     counted_before = catchup_seconds()
@@ -267,11 +277,151 @@ async def test_kill_switch_keeps_the_exact_rate_tail_and_the_permanent_backlog(m
         assert catchup_seconds() == counted_before
         assert leg.raw._writer_pace.rate == 1.0
 
-        assert not leg.burst(3.0)
-        assert leg.delivery.is_connection_dead
-        assert leg.delivery.typed_death_reason == 'send_queue_full'
-        assert not leg.raw.is_connection_dead
+        before = skipped_seconds()
+        assert leg.burst(3.0)
+        leg.assert_alive()
+        assert leg.backlog_seconds <= LIVE_TAIL_SECONDS
+        assert skipped_seconds() - before >= TAIL_SHED_SECONDS
     finally:
+        await leg.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('piece_seconds', [0.1, 1.0, 120.0])
+async def test_outage_burst_larger_than_the_tail_sheds_the_oldest_and_keeps_the_leg(
+    monkeypatch, virtual_clock, piece_seconds
+):
+    """A client that held 120 s through an outage sends it at once, in small
+    frames or as one message. The leg lives, the wire stays ordered with no
+    repeat, and the audio next to live is what the provider hears."""
+    monkeypatch.delenv(LIVE_TAIL_CATCHUP_RATE_ENV, raising=False)
+    leg = Leg(virtual_clock, recovery=False, packet_seconds=0.03, write_wait_seconds=2.0)
+    before = skipped_seconds()
+    # Live markers restart above the held ones, so each held second stays recognisable.
+    leg._count = 1000
+    held = b''.join((second + 1).to_bytes(2, 'little') * SAMPLE_RATE for second in range(120))
+    try:
+        leg.delivery.start_tail()
+        size = int(piece_seconds * BYTES_PER_SECOND)
+        for offset in range(0, len(held), size):
+            assert leg.emit(held[offset : offset + size])
+            assert leg.backlog_seconds <= LIVE_TAIL_SECONDS
+        leg._due = virtual_clock.now + leg.packet_seconds
+        await leg.capture(until=virtual_clock.now + 100.0)
+
+        leg.assert_alive()
+        assert leg.backlog_seconds <= FLOOR + 0.5
+        samples = memoryview(bytes(leg.transport.pcm)).cast('H')
+        heard = [value for value, _ in itertools.groupby(value for value in samples if value <= 120)]
+        assert heard == sorted(set(heard))
+        # At most one packet may already be mid-write when the shed starts.
+        assert set(range(101, 121)) <= set(heard) and len(heard) <= LIVE_TAIL_SECONDS + 1
+        assert skipped_seconds() - before == pytest.approx(120 - len(heard), abs=1.0)
+    finally:
+        await leg.close()
+
+
+@pytest.mark.asyncio
+async def test_failed_write_after_a_shed_replays_the_unanswered_speech_before_it(monkeypatch, virtual_clock):
+    """Shedding takes its own interval out of recovery. What the dead provider
+    was sent but never answered, and what still waits, both reach the next one."""
+    monkeypatch.setattr(replay_delivery, 'LIVE_TAIL_SECONDS', 10.0)
+    ring = ResilientAudio(SAMPLE_RATE, ring_seconds=90, strict_replay=True)
+    leg = Leg(virtual_clock, recovery=False, packet_seconds=1.0, write_wait_seconds=2.0, ring=ring)
+
+    def emit(second):
+        start, data = leg._sample, (second + 1).to_bytes(2, 'little') * SAMPLE_RATE
+        accepted = leg.emit(data)
+        ring.append(data, start)  # The receiver retains a packet once the tail accepts it.
+        return accepted
+
+    try:
+        leg.delivery.start_tail()
+        for second in range(3):
+            assert emit(second)
+        await virtual_clock.until(lambda: leg.transport.byte_count == 3 * BYTES_PER_SECOND)
+        leg.transport.gate.clear()  # The provider stops taking audio and has answered nothing.
+        for second in range(3, 23):
+            assert emit(second)
+        await virtual_clock.until(lambda: leg.delivery.is_connection_dead)
+
+        replay = bounded_snapshot(ring, 'modulate', 'soniox', birth=leg.birth)
+        owed = [value for _, data in replay for value, _ in itertools.groupby(memoryview(data).cast('H'))]
+        assert owed[:3] == [1, 2, 3]
+        waiting = [packet.start // SAMPLE_RATE + 1 for packet in leg.delivery.tail]
+        assert [value for value in owed if value > 3] == waiting
+        assert len(waiting) < 20 and waiting[-1] == 23
+        # The hole neither fills the replay ring nor comes back with a late append.
+        assert ring.projected_span_samples(b'\0\0', leg._sample) == ring.buffered_bytes // 2 + 1
+    finally:
+        leg.transport.gate.set()
+        await leg.close()
+
+
+@pytest.mark.parametrize('late', [False, True], ids=['held-before', 'appended-after'])
+def test_discarded_interval_leaves_recovery_whenever_its_audio_arrives(late):
+    ring = ResilientAudio(10, ring_seconds=90, strict_replay=True)
+    audio = b''.join(value.to_bytes(2, 'little') for value in range(100))
+    if not late:
+        ring.append(audio, 0)
+    ring.discard(20, 50)
+    ring.discard(50, 60)
+    ring.discard(80, 90)
+    if late:
+        assert ring.append_bounded(audio, 0) == 0
+    assert ring.snapshot() == ((0, audio[:40]), (60, audio[120:160]), (90, audio[180:]))
+    assert ring.projected_span_samples(b'\0\0', 100) == 51
+    ring.finalize_through(60)
+    assert ring.snapshot() == ((60, audio[120:160]), (90, audio[180:]))
+    assert ring.projected_span_samples(b'\0\0', 100) == 31
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('entry', ['inherited', 'admitted'])
+async def test_one_very_long_first_piece_stays_inside_the_tail_bound(virtual_clock, entry):
+    leg = Leg(virtual_clock, recovery=False, packet_seconds=1.0)
+    seconds = 40
+    audio = b''.join((second + 1).to_bytes(2, 'little') * SAMPLE_RATE for second in range(seconds))
+    try:
+        if entry == 'inherited':
+            held = deque([TailPacket(0, audio, 0.0)])
+            leg.delivery = ReplayTailSocket(leg.raw, leg.pacer, held, tail_host(), birth=leg.birth)
+        else:
+            assert leg.delivery.send_admitted_audio(audio, ((0, seconds * SAMPLE_RATE),))
+        packets = list(leg.delivery.tail)
+        assert leg.backlog_seconds == sum(len(packet.data) for packet in packets) / BYTES_PER_SECOND
+        assert leg.backlog_seconds <= LIVE_TAIL_SECONDS
+        assert all(len(packet.data) <= BYTES_PER_SECOND for packet in packets)
+        assert all(packet.data[:2] == (packet.start // SAMPLE_RATE + 1).to_bytes(2, 'little') for packet in packets)
+        assert packets[-1].start == (seconds - 1) * SAMPLE_RATE
+        assert all(packet.admitted == (entry == 'admitted') for packet in packets)
+    finally:
+        await leg.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('write_wait_seconds', [None, 2.0])
+@pytest.mark.parametrize('burst', [False, True], ids=['real-time', 'burst'])
+async def test_stalled_provider_dies_no_later_than_a_full_tail_used_to(virtual_clock, write_wait_seconds, burst):
+    """Before shedding, a full tail ended a stalled leg after at most 26 s of
+    real-time audio. A leg without a write limit must not shed forever instead."""
+    leg = Leg(virtual_clock, recovery=False, packet_seconds=0.5, write_wait_seconds=write_wait_seconds)
+    leg.transport.gate.clear()
+    try:
+        leg.delivery.start_tail()
+        if burst:
+            assert leg.burst(60.0)
+        await leg.capture(until=LIVE_TAIL_SECONDS + 2.0)
+        assert leg.delivery.is_connection_dead
+        assert leg.delivery.typed_death_reason == 'delivery_expired'
+        limit = LIVE_TAIL_SECONDS + 1.0
+        if burst:
+            limit = TAIL_STALL_SECONDS + TAIL_SHED_SECONDS
+        if write_wait_seconds is not None:
+            limit = write_wait_seconds + 1.0
+        assert leg.rejected_at <= limit
+    finally:
+        leg.transport.gate.set()
         await leg.close()
 
 
