@@ -556,9 +556,9 @@ def durable_status(store, uid: str, job_id: str, *, poll: bool = False) -> dict 
         from utils.backlog_metrics import record_transition
 
         record_transition('held_redrive_budget_spent', len(spent_redrives))
-    if waits_for_release and status is not None and backlog_release.observed_closed(store):
+    if waits_for_release and status is not None and (release := backlog_release.observed_state(store)):
         # Only the interval changes: the phone keeps its copy and still reads an upload in progress.
-        return {**status, 'poll_after_ms': backlog_release.closed_poll_ms(job_id)}
+        return {**status, 'poll_after_ms': backlog_release.held_poll_ms(release, job_id)}
     return status
 
 

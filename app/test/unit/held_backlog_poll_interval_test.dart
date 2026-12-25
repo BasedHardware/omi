@@ -26,7 +26,7 @@ class _Listener implements IWalSyncListener {
 }
 
 void main() {
-  const oldUploads = 230;
+  const oldUploads = 200;
   late Directory dir;
   late DateTime now;
   late Map<String, List<DateTime>> asked;

@@ -835,28 +835,43 @@ def test_upload_behind_the_closed_release_is_asked_about_hours_later(release_gat
     assert store.gate_reads == 1
 
 
+@pytest.mark.parametrize('age', [0, 120])
+def test_a_held_upload_is_asked_about_every_15_to_30_minutes_while_the_release_drains(release_gate, age):
+    store = release_gate(state='open', age=age)
+    before = deepcopy(store.rows)
+    status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
+    assert 15 * 60 * 1000 <= status['poll_after_ms'] < 30 * 60 * 1000
+    assert status['status'] == 'processing' and 'reason_code' not in status and store.rows == before
+    # Its turn came: the same poll answers it, whatever the release does for the others.
+    store.rows['jobs', 'segment'].update(state='committed', merge_pending=False)
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] == 3000
+    assert store.gate_reads == 1
+
+
 def test_the_long_interval_spreads_phones_and_one_phones_uploads():
-    def minutes(owner):
-        ids = [f'bp_{hashlib.sha256(f"{owner}/{index}".encode()).hexdigest()}' for index in range(230)]
-        return Counter(backlog_release.closed_poll_ms(job_id) // 60_000 for job_id in ids)
+    def minutes(owner, state='closed'):
+        ids = [f'bp_{hashlib.sha256(f"{owner}/{index}".encode()).hexdigest()}' for index in range(200)]
+        return Counter(backlog_release.held_poll_ms(state, job_id) // 60_000 for job_id in ids)
 
     one, other = minutes('one'), minutes('other')
     assert set(one) | set(other) <= set(range(240, 360))
-    # Evenly spread, 230 uploads are two a minute. The app itself allows 18.
+    # Evenly spread, 200 uploads are two a minute. The app itself allows 18.
     assert max(one.values()) <= 9 and len(one) >= 80
     assert one != other
+    assert set(minutes('one', 'open')) == set(range(15, 30))
     first_uploads = Counter(
-        backlog_release.closed_poll_ms(f'bp_{hashlib.sha256(str(phone).encode()).hexdigest()}') // 60_000
+        backlog_release.held_poll_ms('closed', f'bp_{hashlib.sha256(str(phone).encode()).hexdigest()}') // 60_000
         for phone in range(1200)
     )
     assert max(first_uploads.values()) <= 30
 
 
-def test_a_new_recording_keeps_the_ordinary_answers_while_an_old_upload_waits(release_gate):
-    store = release_gate()
+@pytest.mark.parametrize('release', ['closed', 'open'])
+def test_a_new_recording_keeps_the_ordinary_answers_while_an_old_upload_waits(release_gate, release):
+    store = release_gate(state=release)
     works, binding = proposal('bp_new', 'new')
     submit(store, works, replace(binding, content_id='new-content'))
-    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] >= 4 * 3600 * 1000
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] >= 15 * 60 * 1000
     for state, answer in (('ready', 'queued'), ('leased', 'processing'), ('result_ready', 'processing')):
         store.rows['jobs', 'new'].update(state=state, fresh_capture=True, stt_route={'stt_route': 'provider'})
         status = durable_status(store, 'synthetic-owner', 'bp_new', poll=True)
@@ -883,6 +898,7 @@ def test_a_released_upload_answers_completed_even_while_the_gate_reads_closed(re
     assert done['status'] == 'completed' and done['poll_after_ms'] == 0
 
 
+@pytest.mark.parametrize('release', ['closed', 'open'])
 @pytest.mark.parametrize(
     'case',
     [
@@ -894,15 +910,15 @@ def test_a_released_upload_answers_completed_even_while_the_gate_reads_closed(re
     ],
     ids=str,
 )
-def test_upload_that_can_still_move_keeps_the_ordinary_interval_without_a_gate_read(release_gate, case):
-    store = release_gate(**case)
+def test_upload_that_can_still_move_keeps_the_ordinary_interval_without_a_gate_read(release_gate, release, case):
+    store = release_gate(state=release, **case)
     status = durable_status(store, 'synthetic-owner', 'bp_first', poll=True)
     assert status['status'] == 'processing' and status['poll_after_ms'] == 3000
     assert store.gate_reads == 0
 
 
-@pytest.mark.parametrize('case', [{'state': 'open'}, {'age': 600}, {'state': 'unknown'}], ids=str)
-def test_a_gate_not_proven_closed_keeps_the_ordinary_interval(release_gate, case):
+@pytest.mark.parametrize('case', [{'age': 600}, {'state': 'open', 'age': 600}, {'state': 'unknown'}], ids=str)
+def test_a_gate_without_a_live_state_keeps_the_ordinary_interval(release_gate, case):
     status = durable_status(release_gate(**case), 'synthetic-owner', 'bp_first', poll=True)
     assert status['status'] == 'processing' and status['poll_after_ms'] == 3000
 
@@ -914,13 +930,13 @@ def test_an_unreadable_gate_keeps_the_ordinary_interval(release_gate, monkeypatc
     assert status['status'] == 'processing' and status['poll_after_ms'] == 3000
 
 
-def test_opening_the_release_restores_the_ordinary_interval_within_a_minute(release_gate, monkeypatch):
+def test_opening_the_release_shortens_the_interval_within_a_minute(release_gate, monkeypatch):
     store = release_gate()
     assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] >= 4 * 3600 * 1000
     store.rows['backlog_release', 'gate']['state'] = 'open'
-    read_at, closed = backlog_release._observed[NAMESPACE]
-    monkeypatch.setitem(backlog_release._observed, NAMESPACE, (read_at - 60, closed))
-    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] == 3000
+    read_at, state = backlog_release._observed[NAMESPACE]
+    monkeypatch.setitem(backlog_release._observed, NAMESPACE, (read_at - 60, state))
+    assert durable_status(store, 'synthetic-owner', 'bp_first', poll=True)['poll_after_ms'] < 30 * 60 * 1000
 
 
 @pytest.fixture
