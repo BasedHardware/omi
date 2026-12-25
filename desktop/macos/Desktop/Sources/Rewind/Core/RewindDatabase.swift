@@ -3156,7 +3156,10 @@ actor RewindDatabase {
     // (the suggestion grounding path) never saw this; the Rewind search UI passes raw titles
     // and did. Splitting here makes the expansion safe for both rather than relying on every
     // caller to clean up first.
-    let words = trimmed.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    // AND, OR, NOT and NEAR are FTS5 operators only in capitals, and matching ignores case.
+    let words = trimmed.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map {
+      ["AND", "OR", "NOT", "NEAR"].contains($0) ? $0.lowercased() : String($0)
+    }
 
     let expandedWords = words.compactMap { word -> String? in
       var parts: [String] = [word]

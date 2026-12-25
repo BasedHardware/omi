@@ -53,6 +53,7 @@ final class RewindSearchQueryExpansionTests: XCTestCase {
 
   func testSingleUsableWordGetsPrefixMatchingWithoutAGroup() {
     XCTAssertEqual(db.expandSearchQuery("Telegram"), "Telegram*")
+    XCTAssertEqual(db.expandSearchQuery("TERMS AND CONDITIONS"), "TERMS* AND and* AND CONDITIONS*")
   }
 
   func testEmptyAndWhitespaceQueriesExpandToEmpty() {
