@@ -514,11 +514,14 @@ def search_conversations_via_integration(
             logger.error(f"Error parsing conversation {conv.get('id')}: {str(e)}")
             continue
 
-    # Create response with pagination info
+    # Same rule as /v1/conversations/search: pages are counted from hydrated conversations, so
+    # total_pages is one past the current page while pages come back full.
+    current_page = search_results['current_page']
+    has_more = len(full_conversations) >= search_results['per_page']
     response = integration_models.SearchConversationsResponse(
         conversations=conversation_items,
-        total_pages=search_results['total_pages'],
-        current_page=search_results['current_page'],
+        total_pages=current_page + 1 if has_more else current_page,
+        current_page=current_page,
         per_page=search_results['per_page'],
     )
 

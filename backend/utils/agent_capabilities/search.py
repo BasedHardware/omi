@@ -150,7 +150,6 @@ class OwnerSearch:
         query = request.vocabulary or request.query
         found = []
         skipped_refs = []
-        unavailable_refs = []
         counts = Counter(hydrated=0, failed_paths=0, unavailable=0, budget_exhausted=0, embedding_token_upper_bound=0)
         cursors = {}
         for collection in dict.fromkeys(canonical_collection(name) for name in request.collections):
@@ -242,7 +241,6 @@ class OwnerSearch:
                             row = await self._projected(ref, request)
                             if row is None:
                                 counts['unavailable'] += 1
-                                unavailable_refs.append(ref)
                                 continue
                             loaded.append((ref, row))
                             if len(loaded) >= 40 or examined >= _HISTORY_SCAN_CAP:
@@ -265,7 +263,6 @@ class OwnerSearch:
                         row = await self._projected(ref, request)
                         if row is None:
                             counts['unavailable'] += 1
-                            unavailable_refs.append(ref)
                             continue
                     else:
                         row = rows[ref]
@@ -312,7 +309,6 @@ class OwnerSearch:
         return {
             'results': found[: request.limit],
             'skipped_refs': list(dict.fromkeys(skipped_refs)),
-            'unavailable_refs': list(dict.fromkeys(unavailable_refs)),
             'cursors': cursors,
             'counts': dict(counts),
             'complete': counts['failed_paths'] == 0 and not skipped_refs,

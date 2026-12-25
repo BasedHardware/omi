@@ -37,6 +37,7 @@ firestore_collections:
   session_audio_purge_jobs: {"retention_class": "internal_ttl:2d", "notes": "Erasures a delete, a manual merge or a playable-audio save owes for audio that lands late. Holds a plain uid and conversation ids. No TTL policy: the save or its runner deletes the row, within about 25 hours, or later under a legal hold or failures. Rows outlive an account wipe until drained, because a write can land after it", "owner": "code"}
   recording_sessions: {"retention_class": "internal_ttl:30d", "notes": "Live capture session bookkeeping"}
   import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state", "owner": "field:uid"}
+  conversation_search_index_jobs: {"retention_class": "user_data", "owner": "field:uid", "notes": "Pending search-index retries: account and conversation ids, no content. The worker deletes a row once the index confirms it"}
   conversation_finalization_jobs: {"retention_class": "internal_ttl:14d", "notes": "Finalization worker bookkeeping", "owner": "code"}
   processing_retry_claims: {"retention_class": "internal_ttl:7d", "notes": "Retry claim leases"}
   processing_attention_items: {"retention_class": "internal_ttl:30d", "notes": "Attention queue bookkeeping"}

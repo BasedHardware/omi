@@ -17,7 +17,10 @@ Seam: the handler is a plain def, so this calls it directly with its collaborato
 monkeypatch.setattr on module attributes. No sys.modules mutation.
 """
 
+from datetime import datetime, timezone
 from unittest.mock import MagicMock
+
+import pytest
 
 import routers.integration as integration
 
@@ -75,3 +78,34 @@ def test_hydration_excludes_discarded_when_search_did(monkeypatch):
     captured = _run_search(monkeypatch, include_discarded=False)
 
     assert captured.get('include_discarded') is False
+
+
+@pytest.mark.parametrize(
+    'hydrated, page, expected',
+    [
+        (['a', 'b'], 1, 2),  # a full page may have a next one
+        (['a'], 1, 1),  # the index matched two, one is available
+        ([], 1, 1),
+        (['a', 'b'], 3, 4),
+    ],
+)
+def test_total_pages_counts_hydrated_conversations(monkeypatch, hydrated, page, expected):
+    _patch_auth(monkeypatch)
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    rows = [{'id': key, 'created_at': now, 'started_at': now, 'finished_at': now} for key in hydrated]
+    monkeypatch.setattr(integration.conversations_db, 'get_conversations_by_id', lambda *_args, **_kwargs: rows)
+    monkeypatch.setattr(
+        integration,
+        'search_conversations',
+        lambda **_kwargs: {'items': [{'id': 'a'}, {'id': 'b'}], 'total_pages': 40, 'current_page': page, 'per_page': 2},
+    )
+    response = integration.search_conversations_via_integration(
+        request=MagicMock(),
+        app_id='app-1',
+        uid='test-uid',
+        search_request=MagicMock(query='test', page=page, per_page=2, start_date=None, end_date=None),
+        max_transcript_segments=100,
+        authorization='Bearer test-key',
+    )
+    assert response['total_pages'] == expected
+    assert response['current_page'] == page

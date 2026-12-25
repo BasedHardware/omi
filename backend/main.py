@@ -57,6 +57,7 @@ from routers.pushd_app_integrations import validate_pushd_app_integrations_confi
 from routers.listen.registry import proactive_message_dispatcher
 
 from utils import auto_monthly_runner, mcp_daily_rollup
+from utils.conversations import search_index_retry, typesense_index
 from utils.other.timeout import TimeoutMiddleware
 from utils.observability import log_langsmith_status
 from services.monthly_usage_shadow import install_month_shadow
@@ -353,6 +354,9 @@ def _start_maintenance() -> None:
         start_background_task(
             _periodic_batch_privacy_dead_letter_stock(), name='periodic_batch_privacy_dead_letter_stock'
         )
+    # Only hosts that can reach the search index compete for the retry slot.
+    if typesense_index.typesense_configured():
+        start_background_task(search_index_retry.drain_forever(), name='conversation_search_index_retry')
     start_background_task(_periodic_durable_queue_age_publish(), name='periodic_durable_queue_age_publish')
 
 
