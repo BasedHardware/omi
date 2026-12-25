@@ -387,6 +387,7 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	case stored["recording"] != true:
 		completeFirstText(fields, row, stored, s.Clock.Now())
 		rules.RearmSummary(stored, fields, s.Clock.Now())
+		announceNewWords(fields, stored, value[[]any](logical, transcriptField), wireSegments)
 	case len(segments) > 0 || row.Live:
 		rules.PublishSessionV3(fields, stored, !row.Live, s.Clock.Now())
 	}
