@@ -28,6 +28,7 @@ def nearby(uid, left, right, loaded, *, firestore_client=None) -> list[dict] | N
         .where(filter=FieldFilter('started_at', '>=', left - LONGEST))
         .where(filter=FieldFilter('started_at', '<', right))
         .order_by('started_at', direction=firestore.Query.DESCENDING)
+        .order_by('__name__')  # The index that serves this has the ids in ascending order.
         .select(FIELDS)
         .limit(LIMIT + 1)
         .stream()

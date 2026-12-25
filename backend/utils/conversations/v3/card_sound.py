@@ -26,6 +26,8 @@ from functools import cached_property
 import logging
 from uuid import NAMESPACE_URL, uuid5
 
+from google.api_core.exceptions import GoogleAPICallError
+
 from config.conversations_v3 import card_sound_enabled
 from database.audio_timeline import chunk_span_bounds
 from database.batch_account_authority_schema import recording_policy_denies
@@ -54,15 +56,19 @@ def settle(uid, rows, recordings, lines=()):
         except (ArithmeticError, AttributeError, KeyError, TypeError, ValueError):
             # Malformed stored audio metadata: the conversation keeps the sound the planner gave it.
             settled.append(row)
-            record_fallback(
-                component='conversations_v3',
-                from_mode='card_sound',
-                to_mode='planner_sound',
-                reason='malformed',
-                outcome='degraded',
-                log=logger,
-            )
+            _degraded('malformed')
     return settled
+
+
+def _degraded(reason):
+    record_fallback(
+        component='conversations_v3',
+        from_mode='card_sound',
+        to_mode='planner_sound',
+        reason=reason,
+        outcome='degraded',
+        log=logger,
+    )
 
 
 def _settled(row, recordings, taken):
@@ -150,9 +156,14 @@ class _Taken:
 
     def unloaded(self, device, left, right):
         """What of ``left`` to ``right`` belongs to something on a recording that the pass did not load."""
-        found = nearby(self.uid, _utc(left), _utc(right), self.recordings.keys())
+        try:
+            found = nearby(self.uid, _utc(left), _utc(right), self.recordings.keys())
+        except GoogleAPICallError:
+            # Sound is not worth the whole pass, which also publishes the words.
+            found = None
+            _degraded('unavailable')
         if found is None:
-            return [(left, right)]  # Too many to read them all, so nothing proves that a moment is free.
+            return [(left, right)]  # Unread, or too many to read them all: nothing proves that a moment is free.
         spans = [
             _seconds(span) for row in found if row.get('client_device_id') in (None, device) for _, span in _owned(row)
         ]

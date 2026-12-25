@@ -4,6 +4,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
 
+from google.api_core.exceptions import FailedPrecondition
 import pytest
 
 from database import conversations_v3 as store
@@ -330,6 +331,15 @@ async def test_nothing_is_lent_when_there_are_too_many_recordings_to_check(unloa
     row = card()
     [settled] = settle([row], phone(), live())
     assert settled is row
+
+
+async def test_a_failed_read_lends_nothing_and_does_not_stop_the_pass(project, monkeypatch):
+    def failed(*_a):
+        raise FailedPrecondition('synthetic: the query requires an index')
+
+    monkeypatch.setattr(card_sound, 'nearby', failed)
+    [row] = await project(phone(), live())
+    assert played(row) == [('live', 20.0, 24.0)]
 
 
 async def test_a_pass_that_lends_nothing_reads_nothing(monkeypatch):

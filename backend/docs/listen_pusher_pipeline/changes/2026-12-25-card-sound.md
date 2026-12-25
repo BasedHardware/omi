@@ -39,5 +39,6 @@ more than six hours before the moment and was not loaded.
 next time a pass plans it. `off` stops lending. The next pass then keeps the sound already lent and plays the moments
 cut as doubled again.
 
-**Metric.** `omi_fallback_total{component="conversations_v3",from="card_sound"}` counts conversations whose stored
-audio list could not be read; they keep the sound they had.
+**Metric.** `omi_fallback_total{component="conversations_v3",from="card_sound"}` counts conversations that got
+no lent sound: `malformed` when a stored audio list could not be read, `unavailable` when the read of nearby recordings
+failed.
