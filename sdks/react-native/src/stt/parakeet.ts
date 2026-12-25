@@ -16,6 +16,7 @@ export function createParakeetTranscriber(options: {
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
   let ready = false;
+  let stopped = false;
 
   ws.onmessage = (event) => {
     if (typeof event.data !== 'string') return;
@@ -39,17 +40,25 @@ export function createParakeetTranscriber(options: {
 
   return {
     appendPcm(chunk) {
-      if (ready && ws.readyState === WebSocket.OPEN) {
+      if (ready && !stopped && ws.readyState === WebSocket.OPEN) {
         ws.send(chunk);
       }
     },
     stop() {
+      if (stopped) return;
+      stopped = true;
       try {
-        if (ws.readyState === WebSocket.OPEN) ws.send('finalize');
-        ws.close();
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send('finalize');
+          // The last words arrive after this; the server then closes the socket.
+          const timer = setTimeout(() => ws.close(), 5000);
+          ws.onclose = () => clearTimeout(timer);
+          return;
+        }
       } catch {
         // ignore
       }
+      ws.close();
     },
   };
 }
