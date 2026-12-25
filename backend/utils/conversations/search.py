@@ -286,6 +286,7 @@ def browse_conversations_by_speaker(
     include_discarded: bool = False,
     budget: Optional[ListReadBudget] = None,
     can_recover_locked: Optional[Callable[[Dict[str, Any]], bool]] = None,
+    on_first_match: Optional[Callable[[], None]] = None,
 ) -> Dict[str, Any]:
     """Return one page of the newest conversations that contain ``speaker_id``.
 
@@ -322,6 +323,8 @@ def browse_conversations_by_speaker(
                     continue
                 if row.get('is_locked') and not (can_recover_locked and can_recover_locked(row)):
                     continue
+                if not matches and on_first_match is not None:
+                    on_first_match()
                 matches.append(row)
             if len(rows) < request_size:
                 exhausted = True
