@@ -97,6 +97,8 @@ class LateUpload:
 
     def __init__(self, world):
         self.world = world
+        account = {'data_protection_level': 'enhanced', 'private_cloud_sync_enabled': True}
+        world.documents.parent.set(account)
         one, two = self.upload('one', 0, 'The first part.'), self.upload('two', 200, 'The last part.')
         assert (one, two) == ('one', 'two')
         self.s = self.upload('three', 100, 'What lies between them.')
