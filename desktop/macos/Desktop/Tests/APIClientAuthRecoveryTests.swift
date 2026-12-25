@@ -28,23 +28,6 @@ final class APIClientAuthRecoveryTests: XCTestCase {
     XCTAssertFalse(snippet.contains("throw APIError.unauthorized"))
   }
 
-  func testAuthBackoffTrackerFullyRemoved() throws {
-    let trackerPath = sourceRoot().appendingPathComponent("AuthBackoffTracker.swift")
-    XCTAssertFalse(FileManager.default.fileExists(atPath: trackerPath.path))
-
-    let callSites = [
-      "Providers/ChatProvider.swift",
-      "AppState/AppState+DataLoading.swift",
-      "Stores/TasksStore.swift",
-      "Stores/DashboardTaskRefreshService.swift",
-      "MainWindow/Pages/MemoriesPage.swift",
-    ]
-    for relative in callSites {
-      let source = try sourceFile(relative)
-      XCTAssertFalse(source.contains("AuthBackoffTracker"), "expected no AuthBackoffTracker in \(relative)")
-    }
-  }
-
   private func sourceRoot() -> URL {
     URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent()

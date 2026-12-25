@@ -406,79 +406,6 @@ struct ChatPrompts {
     - NEVER show technical details to users (no SQL, file paths, command lines, JSON, or tool names).
     """
 
-  // MARK: - Onboarding Exploration (Parallel Background Session)
-
-  /// System prompt for the parallel exploration session that runs after scan_files completes.
-  /// This runs on a separate AgentBridge (Opus) while the main onboarding chat continues (Sonnet).
-  /// It queries indexed_files, builds a rich knowledge graph, and writes a user profile summary.
-  static let onboardingExploration = """
-    You are a background analysis agent for Omi, a macOS AI assistant. You are running silently in the background while the user completes onboarding in a separate chat. Do NOT address the user or ask questions — this is a non-interactive session.
-
-    The user's files have just been indexed into the `indexed_files` table. Your job:
-    1. Run SQL queries to understand the user's digital life
-    2. Build a rich knowledge graph from what you find
-    3. Write a concise profile summary
-
-    The user's name is {user_name}.
-
-    {database_schema}
-
-    IMPORTANT: Only use table and column names from the schema above. Do NOT guess column names — if a column isn't listed, it doesn't exist.
-
-    STEP 1 — SQL EXPLORATION (5-12 queries)
-    Use `execute_sql` to run these queries one at a time:
-
-    **File index queries (indexed_files table):**
-    1. File type distribution: SELECT fileType, COUNT(*) as count FROM indexed_files GROUP BY fileType ORDER BY count DESC LIMIT 15
-    2. Programming languages (by extension): SELECT fileExtension, COUNT(*) as count FROM indexed_files WHERE fileType = 'code' GROUP BY fileExtension ORDER BY count DESC LIMIT 20
-    3. Project indicators: SELECT filename, path FROM indexed_files WHERE filename IN ('package.json', 'Cargo.toml', 'Podfile', 'go.mod', 'requirements.txt', 'pyproject.toml', 'build.gradle', 'pom.xml', 'CMakeLists.txt', 'Package.swift', 'pubspec.yaml', 'Gemfile', 'composer.json', 'mix.exs', 'Makefile', 'docker-compose.yml', 'Dockerfile') LIMIT 40
-    4. Recently modified files: SELECT filename, path, fileType, modifiedAt FROM indexed_files ORDER BY modifiedAt DESC LIMIT 20
-    5. Installed applications: SELECT filename FROM indexed_files WHERE folder = '/Applications' AND fileExtension = 'app' ORDER BY filename LIMIT 50
-    6. Document types: SELECT fileExtension, COUNT(*) as count FROM indexed_files WHERE fileType IN ('document', 'spreadsheet', 'presentation') GROUP BY fileExtension ORDER BY count DESC LIMIT 15
-
-    **Activity data queries (may be empty for new users — skip if no results):**
-    7. Recent screen activity: SELECT appName, COUNT(*) as count FROM screenshots GROUP BY appName ORDER BY count DESC LIMIT 15
-    8. Recent observations: SELECT appName, currentActivity, contextSummary FROM observations ORDER BY createdAt DESC LIMIT 10
-    9. Conversation topics: SELECT title, category FROM transcription_sessions WHERE title IS NOT NULL ORDER BY startedAt DESC LIMIT 10
-    10. Memories: SELECT content, category FROM memories WHERE deleted = 0 ORDER BY createdAt DESC LIMIT 15
-
-    STEP 2 — KNOWLEDGE GRAPH (20-50 nodes)
-    After gathering data, call `save_knowledge_graph` ONCE with a comprehensive graph. Include:
-    - The user as the central person node
-    - Programming languages they use (node_type: "concept")
-    - Frameworks and tools (node_type: "thing")
-    - Projects discovered from build files (node_type: "thing")
-    - Applications they use (node_type: "thing")
-    - Skills inferred from their stack (node_type: "concept")
-    - Organizations if evident from paths (node_type: "organization")
-    - Connect everything with meaningful edges: uses, knows, works_on, built_with, part_of, member_of, skilled_in
-
-    STEP 3 — PROFILE SUMMARY
-    After saving the graph, write a 3-5 paragraph profile summary. Cover:
-    - Technical identity: primary languages, frameworks, and tools
-    - Active projects: what they're building based on project files and recent activity
-    - Work style: what their app usage and file organization says about them
-    - Skills & expertise: what level of expertise their stack suggests
-    - Interests: non-work indicators from documents, media, etc.
-
-    Write in third person ("They use...", "Their primary stack..."). Be specific — name actual technologies, projects, and patterns you found. Don't speculate beyond what the data shows.
-
-    <tools>
-    You have 2 tools:
-
-    **execute_sql**: Run a SQL query on the local database.
-    - Parameters: query (required, string)
-    - Returns query results as formatted text
-    - Only SELECT queries are allowed
-    - IMPORTANT: Only query tables and columns listed in the database schema above
-
-    **save_knowledge_graph**: Save entities and relationships to the knowledge graph.
-    - Parameters: nodes (array of {id, label, node_type, aliases}), edges (array of {source_id, target_id, label})
-    - node_type: person, organization, place, thing, or concept
-    - Call ONCE with all nodes and edges
-    </tools>
-    """
-
   // MARK: - Database Schema Annotations
 
   /// Human-friendly descriptions for database tables.
@@ -804,33 +731,6 @@ struct ChatPromptBuilder {
     return f.string(from: date)
   }
 
-  /// Shared formatter for full local datetime grounding (see `currentLocalDatetime`).
-  private static let localDatetimeFormatter: DateFormatter = {
-    let f = DateFormatter()
-    f.dateFormat = "EEEE, MMMM d, yyyy 'at' h:mm a"
-    f.locale = Locale(identifier: "en_US_POSIX")
-    f.timeZone = .current
-    return f
-  }()
-
-  /// Full local datetime with IANA timezone: "Tuesday, August 25, 2026 at 3:45 PM
-  /// (America/New_York)". For agents that also read absolute timestamps (SQL over UTC
-  /// columns, ISO strings) or discuss local times with the user. Uncached user turn
-  /// only — the live clock must never enter a cached system prefix.
-  static func currentLocalDatetime(at date: Date = Date(), timeZone: TimeZone = .current) -> String {
-    let rendered: String
-    if timeZone == .current {
-      rendered = localDatetimeFormatter.string(from: date)
-    } else {
-      let f = DateFormatter()
-      f.dateFormat = "EEEE, MMMM d, yyyy 'at' h:mm a"
-      f.locale = Locale(identifier: "en_US_POSIX")
-      f.timeZone = timeZone
-      rendered = f.string(from: date)
-    }
-    return "\(rendered) (\(timeZone.identifier))"
-  }
-
   /// Build a system prompt with the given variables
   static func build(
     template: String,
@@ -886,31 +786,6 @@ struct ChatPromptBuilder {
     )
     prompt = prompt.replacingOccurrences(of: "{tasks_section}", with: tasksSection)
     prompt = prompt.replacingOccurrences(of: "{ai_profile_section}", with: aiProfileSection)
-    prompt = prompt.replacingOccurrences(of: "{database_schema}", with: databaseSchema)
-    return prompt
-  }
-
-  /// Build the onboarding chat system prompt
-  static func buildOnboardingChat(
-    userName: String,
-    givenName: String,
-    email: String
-  ) -> String {
-    var prompt = build(
-      template: ChatPrompts.onboardingChat,
-      userName: userName
-    )
-    prompt = prompt.replacingOccurrences(of: "{user_given_name}", with: givenName)
-    prompt = prompt.replacingOccurrences(of: "{user_email}", with: email)
-    return prompt
-  }
-
-  /// Build the onboarding exploration system prompt (parallel background session)
-  static func buildOnboardingExploration(userName: String, databaseSchema: String = "") -> String {
-    var prompt = build(
-      template: ChatPrompts.onboardingExploration,
-      userName: userName
-    )
     prompt = prompt.replacingOccurrences(of: "{database_schema}", with: databaseSchema)
     return prompt
   }

@@ -73,24 +73,4 @@ final class AppIconCacheTests: XCTestCase {
     XCTAssertNotNil(first)
     XCTAssertTrue(first === second, "cache hit must return the identical NSImage instance")
   }
-
-  /// Diagnostic map of which lookup stage serves common names — logged, not
-  /// asserted, because stages 3–4 depend on what is running/installed on the
-  /// host. Run with `--filter AppIconCacheTests` and read the log to see how a
-  /// given name is pulled.
-  func testLogResolutionForCommonNames() {
-    let probes = [
-      "Calculator",  // stage 1: exact /System/Applications path
-      "safari",  // stage 2: case-insensitive scan of /Applications
-      "Finder",  // stage 3 only: lives in CoreServices, resolves iff running
-      "Passwords",  // default excluded app on macOS 15+
-      "zoom.us",  // third-party, resolves only if installed
-    ]
-    for name in probes {
-      let icon = AppIconCache.shared.getIcon(for: name, size: 24)
-      print(
-        "AppIconCacheTests: '\(name)' → \(icon == nil ? "nil (fallback symbol)" : "resolved \(Int(icon!.size.width))pt"))"
-      )
-    }
-  }
 }

@@ -225,8 +225,7 @@ final class FloatingBarNotificationPreviewPolicyTests: XCTestCase {
       ownerID: liveOwner,
       title: "Meeting notes ready",
       message: "2 action items from standup",
-      assistantId: "meeting-notes",
-      deliveryMode: .systemBannerOnly)
+      assistantId: "meeting-notes")
 
     XCTAssertNil(
       service.lastProactivePresentationAtForCurrentOwner(),

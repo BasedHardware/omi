@@ -936,15 +936,6 @@ struct Event: Codable, Identifiable, Equatable {
     parseDate(s)
   }
 
-  private static func decodeDate(_ s: String, using decoder: Decoder) throws -> Date {
-    if let date = parseDate(s) { return date }
-    let context = DecodingError.Context(
-      codingPath: decoder.codingPath,
-      debugDescription: "Event.start is not a valid ISO8601 date: \(s)"
-    )
-    throw DecodingError.dataCorrupted(context)
-  }
-
   private static func encodeDate(_ date: Date) -> String {
     fractionalFormatter.string(from: date)
   }
@@ -1043,21 +1034,6 @@ struct TranscriptSegment: Codable, Identifiable {
     self.start = start
     self.end = end
     self.translations = translations
-  }
-
-  /// Formatted timestamp string (e.g., "00:01:30 - 00:01:45")
-  var timestampString: String {
-    let startTime = formatTime(start)
-    let endTime = formatTime(end)
-    return "\(startTime) - \(endTime)"
-  }
-
-  private func formatTime(_ seconds: Double) -> String {
-    let totalSeconds = Int(seconds)
-    let hours = totalSeconds / 3600
-    let minutes = (totalSeconds % 3600) / 60
-    let secs = totalSeconds % 60
-    return String(format: "%02d:%02d:%02d", hours, minutes, secs)
   }
 }
 

@@ -31,7 +31,7 @@ describe("direct desktop control execution authority", () => {
       },
     }, { kernel });
 
-    broker.transitionOwner("owner-a", "owner-b");
+    broker.abortOwner("owner-a", "owner_changed");
     activeOwnerId = "owner-b";
     const receipt = await execution;
 
@@ -90,7 +90,7 @@ describe("direct desktop control execution authority", () => {
       error: { code: "direct_control_request_replayed" },
     });
 
-    broker.transitionOwner("owner-a", "owner-b");
+    broker.abortOwner("owner-a", "owner_changed");
     activeOwnerId = "owner-b";
     adapter.resolveDeferred({ terminalStatus: "succeeded", text: "late owner A success" });
     const receipt = await execution;
@@ -130,7 +130,7 @@ describe("direct desktop control execution authority", () => {
     await waitUntil(() => adapter.executed.length === 1);
     expect(broker.retainedSignalCount("owner-a")).toBe(1);
 
-    expect(broker.transitionOwner("owner-a", "owner-b")).toBe(1);
+    expect(broker.abortOwner("owner-a", "owner_changed")).toBe(1);
     activeOwnerId = "owner-b";
     adapter.resolveDeferred({ terminalStatus: "succeeded", text: "late spawned success" });
     await waitUntil(() => store.getRow("SELECT status FROM runs LIMIT 1").status === "cancelled");
@@ -188,7 +188,7 @@ describe("direct desktop control execution authority", () => {
     expect(store.getRow("SELECT status FROM runs LIMIT 1").status).toBe("cancelling");
     expect(broker.retainedSignalCount("owner-a")).toBe(1);
 
-    expect(broker.transitionOwner("owner-a", "owner-b")).toBe(1);
+    expect(broker.abortOwner("owner-a", "owner_changed")).toBe(1);
     activeOwnerId = "owner-b";
     adapter.resolveDeferred({ terminalStatus: "succeeded", text: "late compensated success" });
     await waitUntil(() => store.getRow("SELECT status FROM runs LIMIT 1").status === "cancelled");
@@ -248,7 +248,7 @@ describe("direct desktop control execution authority", () => {
     });
     expect(broker.retainedSignalCount("owner-a")).toBe(1);
 
-    expect(broker.transitionOwner("owner-a", "owner-b")).toBe(1);
+    expect(broker.abortOwner("owner-a", "owner_changed")).toBe(1);
     activeOwnerId = "owner-b";
     adapter.resolveDeferred({ terminalStatus: "succeeded", text: "late unreported success" });
     await waitUntil(() => store.getRow("SELECT status FROM runs LIMIT 1").status === "cancelled");
@@ -297,7 +297,7 @@ describe("direct desktop control execution authority", () => {
     expect(JSON.parse(spawn.result)).toMatchObject({ ok: true });
     await waitUntil(() => store.getRow("SELECT status FROM runs LIMIT 1").status === "succeeded");
     await waitUntil(() => broker.retainedSignalCount("owner-a") === 0);
-    expect(broker.transitionOwner("owner-a", "owner-b")).toBe(0);
+    expect(broker.abortOwner("owner-a", "owner_changed")).toBe(0);
     store.close();
   });
 

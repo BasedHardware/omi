@@ -7,10 +7,6 @@ enum ChatPromptTimelineMetrics {
   /// The strip the cursor has to enter. Wider than the marks themselves: the
   /// marks are hairlines, and a hairline is not a hover target.
   static let railWidth: CGFloat = 40
-  /// The rail only earns its place where the transcript's own column is not
-  /// already using the width. Sized so that a rail centred in the gutter has
-  /// room to read as a deliberate navigation control.
-  static let minimumGutter: CGFloat = 56
 
   static let restWidth: CGFloat = 8
   static let proximityWidth: CGFloat = 20
@@ -378,10 +374,6 @@ struct ChatPromptTimelineOverlay: View {
 /// within-window vibrancy and would frost the transcript underneath instead.
 private struct ChatPromptPreviewCard: View {
   let mark: ChatPromptMark
-
-  private var shape: RoundedRectangle {
-    RoundedRectangle(cornerRadius: 10, style: .continuous)
-  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 3) {

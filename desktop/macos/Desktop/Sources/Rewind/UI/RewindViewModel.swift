@@ -437,17 +437,6 @@ class RewindViewModel: ObservableObject {
     AnalyticsManager.shared.rewindSearchPerformed(queryLength: query.count)
   }
 
-  func filterByApp(_ app: String?) async {
-    guard !isCitationFocusInProgress else { return }
-    selectedApp = app
-
-    if !searchQuery.isEmpty {
-      await performSearch(query: searchQuery)
-    } else {
-      await reloadVisibleTimeline(showLoading: true)
-    }
-  }
-
   /// Move the date control without replacing the all-time timeline source.
   func chooseDate(_ date: Date) {
     selectedDate = Calendar.current.startOfDay(for: date)
@@ -658,17 +647,6 @@ class RewindViewModel: ObservableObject {
     )
   }
 
-  /// Admit an exact citation target into the active timeline even when the day loader returned an
-  /// evenly sampled subset. Returning `false` is intentional: the page must not claim focus while a
-  /// stale, deleted, or owner-invalid row is still selected.
-  @discardableResult
-  func focusCitationScreenshot(
-    _ screenshot: Screenshot,
-    ownerLease: RewindCaptureOwnerSnapshot? = nil
-  ) async -> Bool {
-    await focusCitationScreenshotResult(screenshot, ownerLease: ownerLease) == .focused
-  }
-
   /// Resolve the destination row under the exact owner lease captured by the citation handoff.
   /// The second local lookup in `focusCitationScreenshotResult` closes the deletion race between
   /// click-time validation and timeline insertion.
@@ -767,26 +745,6 @@ class RewindViewModel: ObservableObject {
     }
   }
 
-  func selectNextScreenshot() {
-    guard let current = selectedScreenshot,
-      let currentIndex = screenshots.firstIndex(where: { $0.id == current.id }),
-      currentIndex < screenshots.count - 1
-    else { return }
-
-    selectedScreenshot = screenshots[currentIndex + 1]
-    AnalyticsManager.shared.rewindTimelineNavigated(direction: "next")
-  }
-
-  func selectPreviousScreenshot() {
-    guard let current = selectedScreenshot,
-      let currentIndex = screenshots.firstIndex(where: { $0.id == current.id }),
-      currentIndex > 0
-    else { return }
-
-    selectedScreenshot = screenshots[currentIndex - 1]
-    AnalyticsManager.shared.rewindTimelineNavigated(direction: "previous")
-  }
-
   // MARK: - Search Result Helpers
 
   /// Get a context snippet for the current search query on a screenshot
@@ -799,36 +757,5 @@ class RewindViewModel: ObservableObject {
   func matchingBlocks(for screenshot: Screenshot) -> [OCRTextBlock] {
     guard let query = activeSearchQuery else { return [] }
     return screenshot.matchingBlocks(for: query)
-  }
-
-  // MARK: - Delete
-
-  func deleteScreenshot(_ screenshot: Screenshot) async {
-    guard let id = screenshot.id else { return }
-
-    do {
-      // Delete from database (returns storage info)
-      if let result = try await RewindDatabase.shared.deleteScreenshot(id: id) {
-        // Delete legacy JPEG if present
-        if let imagePath = result.imagePath {
-          try await RewindStorage.shared.deleteScreenshot(relativePath: imagePath)
-        }
-        // Delete video chunk if this was the last frame in it
-        if result.isLastFrameInChunk, let videoChunkPath = result.videoChunkPath {
-          try await RewindStorage.shared.deleteVideoChunk(relativePath: videoChunkPath)
-        }
-      }
-
-      // Remove from local array
-      screenshots.removeAll { $0.id == id }
-
-      // Clear selection if deleted
-      if selectedScreenshot?.id == id {
-        selectedScreenshot = nil
-      }
-
-    } catch {
-      logError("RewindViewModel: Failed to delete screenshot: \(error)")
-    }
   }
 }

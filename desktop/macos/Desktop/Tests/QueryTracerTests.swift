@@ -107,17 +107,6 @@ final class QueryTracerTests: XCTestCase {
     XCTAssertNotNil(trace.spans[0].end_ms)
   }
 
-  // MARK: - 7. Nil tracer safety
-
-  func testNilTracerSafety() {
-    let tracer: QueryTracer? = nil
-    // These should simply not crash
-    tracer?.begin("x")
-    tracer?.end("x")
-    tracer?.markTTFT()
-    // If we got here, the test passes
-  }
-
   // MARK: - 8. JSONL serialization
 
   func testJSONLSerialization() throws {

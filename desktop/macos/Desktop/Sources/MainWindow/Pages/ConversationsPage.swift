@@ -1364,41 +1364,6 @@ struct ConversationMergeSelection {
 
 // MARK: - Transcript Notes Divider
 
-/// Draggable divider between transcript and notes panels
-private struct TranscriptNotesDivider: View {
-  @Binding var panelRatio: Double
-  let totalWidth: CGFloat
-  let minRatio: Double
-  let maxRatio: Double
-
-  @State private var isDragging = false
-
-  var body: some View {
-    Rectangle()
-      .fill(isDragging ? Ink.secondary : Ink.separator)
-      .frame(width: 1)
-      .contentShape(Rectangle().inset(by: -4))  // Larger hit area
-      .onHover { hovering in
-        if hovering {
-          NSCursor.resizeLeftRight.push()
-        } else {
-          NSCursor.pop()
-        }
-      }
-      .gesture(
-        DragGesture()
-          .onChanged { value in
-            isDragging = true
-            let newRatio = Double(value.location.x / totalWidth)
-            panelRatio = min(maxRatio, max(minRatio, newRatio))
-          }
-          .onEnded { _ in
-            isDragging = false
-          }
-      )
-  }
-}
-
 #if canImport(PreviewsMacros)
   #Preview {
     ConversationsPage(appState: AppState(), selectedConversation: .constant(nil))

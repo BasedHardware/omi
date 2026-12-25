@@ -831,15 +831,6 @@ final class APIClientRoutingTests: XCTestCase {
 
   // -- Apps (GET → Python) --
 
-  func testGetAppsRoutesToPython() async {
-    let client = await makeTestClient()
-    _ = try? await client.getApps() as [OmiApp]
-    assertRoutes(
-      URLCapture.capturedRequests, host: "python-test", port: 9001,
-      pathContains: "v1/apps", method: "GET",
-      label: "getApps")
-  }
-
   func testSearchAppsUsesBackendFilterParameters() async {
     let client = await makeTestClient()
     _ =

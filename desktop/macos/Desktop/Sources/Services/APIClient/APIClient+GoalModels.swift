@@ -13,14 +13,6 @@ enum GoalType: String, Codable, CaseIterable {
   static func normalizedRawValue(_ rawValue: String) -> String {
     rawValue.split(separator: ".").last.map(String.init) ?? rawValue
   }
-
-  var displayName: String {
-    switch self {
-    case .boolean: return "Done/Not Done"
-    case .scale: return "Scale"
-    case .numeric: return "Numeric"
-    }
-  }
 }
 /// User goal
 struct Goal: Codable, Identifiable {
@@ -105,24 +97,6 @@ struct Goal: Codable, Identifiable {
     let pct = ((currentValue - minValue) / (targetValue - minValue)) * 100.0
     return min(max(pct, 0), 100)
   }
-
-  /// Whether the goal is completed
-  var isCompleted: Bool {
-    currentValue >= targetValue
-  }
-
-  /// Formatted progress text
-  var progressText: String {
-    switch goalType {
-    case .boolean:
-      return isCompleted ? "Done" : "Not Done"
-    case .scale, .numeric:
-      if let unit = unit {
-        return "\(Int(currentValue))/\(Int(targetValue)) \(unit)"
-      }
-      return "\(Int(currentValue))/\(Int(targetValue))"
-    }
-  }
 }
 
 /// Single score data (used for daily, weekly, overall)
@@ -135,14 +109,6 @@ struct ScoreData: Codable {
     case score
     case completedTasks = "completed_tasks"
     case totalTasks = "total_tasks"
-  }
-
-  var scorePercentage: String {
-    return "\(Int(score))%"
-  }
-
-  var hasTasks: Bool {
-    return totalTasks > 0
   }
 }
 

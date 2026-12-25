@@ -124,11 +124,6 @@ class AssistantSettings {
     }
   }
 
-  /// Cooldown interval in seconds (for NotificationService)
-  var cooldownIntervalSeconds: TimeInterval {
-    return TimeInterval(cooldownInterval * 60)
-  }
-
   /// Whether the glow overlay effect is enabled
   var glowOverlayEnabled: Bool {
     get { UserDefaults.standard.bool(forKey: glowOverlayEnabledKey) }
@@ -376,48 +371,11 @@ class AssistantSettings {
     transcriptionVocabularyRevision == startedAtRevision
   }
 
-  /// Returns vocabulary as comma-separated string for display
-  var transcriptionVocabularyString: String {
-    get {
-      return transcriptionVocabulary.joined(separator: ", ")
-    }
-    set {
-      let terms =
-        newValue
-        .split(separator: ",")
-        .map { $0.trimmingCharacters(in: .whitespaces) }
-        .filter { !$0.isEmpty }
-      transcriptionVocabulary = terms
-    }
-  }
-
-  /// Whether batch transcription mode is enabled (transcribes audio in chunks at silence boundaries)
-  var batchTranscriptionEnabled: Bool {
-    get { UserDefaults.standard.bool(forKey: batchTranscriptionEnabledKey) }
-    set {
-      UserDefaults.standard.set(newValue, forKey: batchTranscriptionEnabledKey)
-      NotificationCenter.default.post(name: .transcriptionSettingsDidChange, object: nil)
-    }
-  }
-
   /// Returns vocabulary with "Omi" always included (for DeepGram)
   var effectiveVocabulary: [String] {
     var vocab = Set(transcriptionVocabulary)
     vocab.insert("Omi")
     return Array(vocab)
-  }
-
-  /// Reset all settings to defaults
-  func resetToDefaults() {
-    cooldownInterval = defaultCooldownInterval
-    glowOverlayEnabled = defaultGlowOverlayEnabled
-    analysisDelay = defaultAnalysisDelay
-    SettingsSyncManager.shared.setUserScreenAnalysisEnabled(defaultScreenAnalysisEnabled, push: false)
-    audioRecordingMode = defaultAudioRecordingMode
-    transcriptionLanguage = defaultTranscriptionLanguage
-    transcriptionAutoDetect = defaultTranscriptionAutoDetect
-    transcriptionVocabulary = defaultTranscriptionVocabulary
-    batchTranscriptionEnabled = defaultBatchTranscriptionEnabled
   }
 
   // MARK: - Supported Languages
@@ -610,7 +568,6 @@ extension Notification.Name {
   /// Runtime services use this to restore or stop work from the persisted intent.
   static let assistantSettingsDidSyncFromServer = Notification.Name("assistantSettingsDidSyncFromServer")
   static let assistantMonitoringStateDidChange = Notification.Name("assistantMonitoringStateDidChange")
-  static let assistantMonitoringToggleRequested = Notification.Name("assistantMonitoringToggleRequested")
   static let transcriptionSettingsDidChange = Notification.Name("transcriptionSettingsDidChange")
   static let audioRecordingModeDidChange = Notification.Name("audioRecordingModeDidChange")
   static let voiceLanguagesDidChange = Notification.Name("voiceLanguagesDidChange")
@@ -646,10 +603,5 @@ private final class UserDefaultsKeyObserver: NSObject {
 
 // MARK: - Backward Compatibility
 
-/// Alias for backward compatibility
-typealias FocusSettings = AssistantSettings
-
 extension Notification.Name {
-  static let focusSettingsDidChange = Notification.Name.assistantSettingsDidChange
-  static let focusMonitoringStateDidChange = Notification.Name.assistantMonitoringStateDidChange
 }

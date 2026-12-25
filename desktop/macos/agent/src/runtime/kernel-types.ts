@@ -8,20 +8,18 @@ import type {
   AgentSession,
   ArtifactLifecycleState,
   ArtifactRole,
-  AttemptStatus,
   NewAgentGrant,
   RunAttempt,
   RunMode,
   AgentExecutionRole,
   ProviderBoundary,
-  RunStatus,
   DelegationMode,
 } from "./types.js";
 import type {
   RunToolCapabilityRejectCode,
 } from "./run-tool-capability.js";
 import type { ToolInvocationSummary } from "./tool-invocation-ledger.js";
-import type { PromptBlock, ToolDef, RuntimeAdapter, AdapterBindingHandle } from "../adapters/interface.js";
+import type { PromptBlock, ToolDef } from "../adapters/interface.js";
 import type { AdapterRegistry } from "./adapter-registry.js";
 import type { OmiArtifactStorage } from "./artifact-storage.js";
 import type { DesktopActionQueueItem } from "./desktop-action-queue.js";
@@ -31,11 +29,9 @@ import type { AgentStore } from "./types.js";
 import type { ContextSnapshotProjection } from "../protocol.js";
 import type {
   DesktopArtifactDelivery,
-  DesktopAttentionOverride,
   DesktopCoordinatorDispatch,
   DesktopMemoryCandidate,
   DesktopTaskCandidate,
-  NewDesktopCoordinatorDispatch,
 } from "./types.js";
 
 export type { ResolveSurfaceSessionResult, SurfaceRef };
@@ -344,15 +340,6 @@ export interface InvalidateBindingsInput extends KernelSessionResolutionInput {
 export interface InvalidateBindingsResult {
   sessionId?: string;
   invalidatedBindingIds: string[];
-}
-
-export interface StaleProcessLocalBindingsInput {
-  adapterId: string;
-  reason: string;
-}
-
-export interface StaleProcessLocalBindingsResult {
-  staleBindingIds: string[];
 }
 
 export interface SendAgentMessageInput {

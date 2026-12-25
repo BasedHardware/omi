@@ -1376,17 +1376,6 @@ struct OmiMarkdownTable: Equatable {
     case center
     case trailing
 
-    var swiftUIAlignment: Alignment {
-      switch self {
-      case .leading:
-        .leading
-      case .center:
-        .center
-      case .trailing:
-        .trailing
-      }
-    }
-
     var topAlignment: Alignment {
       switch self {
       case .leading:

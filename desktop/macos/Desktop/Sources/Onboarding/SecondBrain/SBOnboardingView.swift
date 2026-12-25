@@ -32,7 +32,7 @@ enum SBOnboardingPanelLayout {
 /// material as the panel around it. It became a bare wash-and-hairline `glassCard`, which was right
 /// while `ShellGlassGround` made the whole window one slab of glass and a second scrim would have
 /// spent the passthrough budget twice. `ShellWindowChrome` retired that slab and handed every other
-/// destination its own panel (`PageGlassLane`); this card was missed, so a wash over nothing left the
+/// destination its own panel (`PageGlassLanePanel`); this card was missed, so a wash over nothing left the
 /// user's wallpaper as the ground and the copy unreadable over a bright photograph. It is
 /// `onboardingCard()`, which is `inkGlassPanel` — the one shared piece of glass, once.
 struct SBOnboardingView: View {

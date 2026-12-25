@@ -69,27 +69,6 @@ final class ListenProtocolTests: XCTestCase {
 
   // MARK: - parseBackendResponse: Callback Dispatch
 
-  /// Helper: create a TranscriptionService and wire its callbacks for testing.
-  /// Uses forBatchOnly init to avoid needing Firebase auth.
-  private func makeServiceWithCallbacks(
-    onSegments: @escaping ([TranscriptionService.BackendSegment]) -> Void,
-    onEvent: @escaping (TranscriptionService.ListenEvent) -> Void
-  ) -> TranscriptionService? {
-    // Use batch init to skip auth/URL requirements, then set callbacks manually
-    guard let service = try? TranscriptionService(language: "en", forBatchOnly: true) else {
-      // Batch init — create with streaming init fallback if needed
-      return try? TranscriptionService(language: "en")
-    }
-    service.start(
-      onSegments: onSegments,
-      onEvent: onEvent,
-      onError: nil,
-      onConnected: nil,
-      onDisconnected: nil
-    )
-    return service
-  }
-
   func testParserDispatchesSegmentCallback() throws {
     var receivedSegments: [TranscriptionService.BackendSegment] = []
     let service = try TranscriptionService(language: "en")

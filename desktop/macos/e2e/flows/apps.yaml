@@ -16,7 +16,6 @@ covers:
   # paint bound there is, and therefore the one with the most wallpaper left outside it to click.
   - desktop/macos/Desktop/Sources/MainWindow/Pages/DismissableSheet.swift
   - desktop/macos/Desktop/Sources/MainWindow/ShellModalScrim.swift
-  - desktop/macos/Desktop/Sources/MainWindow/Pages/AppsPageHeaderControls.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/Settings/Components/SearchableDropdown.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/ManualInstallationDisclosure.swift
   - desktop/macos/Desktop/Sources/ConferencingApps.swift

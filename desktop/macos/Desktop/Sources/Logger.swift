@@ -150,32 +150,6 @@ func ensureLogFileOwnerOnly(atPath path: String) -> Bool {
   return fileManager.createFile(atPath: path, contents: nil, attributes: [.posixPermissions: 0o600])
 }
 
-/// Non-production bundles can run side by side during QA. Keep a private directory per bundle
-/// and launch so one app cannot truncate or contaminate another app's diagnostic evidence.
-@discardableResult
-func ensureLogDirectoryOwnerOnly(atPath path: String) -> Bool {
-  let fileManager = FileManager.default
-  var info = stat()
-  if lstat(path, &info) == 0 {
-    let isDirectory = (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFDIR)
-    let isOwnedByUs = info.st_uid == getuid()
-    guard isDirectory, isOwnedByUs else {
-      guard (try? fileManager.removeItem(atPath: path)) != nil else { return false }
-      return
-        (try? fileManager.createDirectory(
-          atPath: path,
-          withIntermediateDirectories: false,
-          attributes: [.posixPermissions: 0o700])) != nil
-    }
-    return (try? fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: path)) != nil
-  }
-  return
-    (try? fileManager.createDirectory(
-      atPath: path,
-      withIntermediateDirectories: false,
-      attributes: [.posixPermissions: 0o700])) != nil
-}
-
 /// Guards the one-time permission normalization. Mutated only on the serial
 /// `logQueue` (every writer hops through it), so it needs no extra locking.
 private nonisolated(unsafe) var didEnsureLogFilePermissions = false
@@ -277,32 +251,15 @@ class PerfTimer {
     let duration = CFAbsoluteTimeGetCurrent() - start
     logPerf(name, duration: duration, cpu: logCPU)
   }
-
-  /// Log intermediate checkpoint without stopping
-  func checkpoint(_ label: String) {
-    let duration = CFAbsoluteTimeGetCurrent() - start
-    logPerf("\(name) → \(label)", duration: duration)
-  }
 }
 
-/// Measure a block of code and log its duration
-func measurePerf<T>(_ name: String, logCPU: Bool = false, _ block: () -> T) -> T {
-  let timer = PerfTimer(name, logCPU: logCPU)
-  let result = block()
-  timer.stop()
-  return result
-}
-
-/// Async version of measurePerf
+/// Runs an async block and logs how long it took.
 func measurePerfAsync<T>(_ name: String, logCPU: Bool = false, _ block: @Sendable () async -> T) async -> T {
   let timer = PerfTimer(name, logCPU: logCPU)
   let result = await block()
   timer.stop()
   return result
 }
-
-/// Check if this is a development build
-private let isDevBuild: Bool = AppBuild.isNonProduction
 
 /// Write to log file synchronously — guaranteed to persist even if the app terminates immediately after.
 /// Use sparingly (blocks the calling thread); prefer `log()` for normal logging.
@@ -336,83 +293,6 @@ func log(_ message: String) {
   // redacted diagnostic attachment when an error is captured instead.
 
   appendToLogFile(line)
-}
-
-/// Network/IO error codes that are transient and not actionable as error reports:
-/// offline, timeouts, dropped connections, cancellations. These dominate event
-/// volume (timeouts, "no internet", socket resets) without indicating an app bug.
-/// We still write them to the local log + breadcrumbs for debugging context.
-func isNonActionableTransient(_ error: Error?) -> Bool {
-  guard let error = error else { return false }
-  // Swift structured-concurrency cancellation: thrown when a Task/operation is
-  // cancelled (assistant stopped, frame superseded). Expected, not an app bug.
-  if error is CancellationError { return true }
-  // Benign sign-out race: background loops (conversation/advice/goals refresh,
-  // upload retries) pass an isSignedIn guard, then the token is cleared mid-cycle
-  // and the awaited request throws AuthError.notSignedIn. Expected when the user
-  // signs out or runs signed-out — expected, not an app bug.
-  if case AuthError.notSignedIn = error { return true }
-  // Transient AI backend-capacity errors (rate limit, quota, overload, 5xx) from
-  // the Gemini proxy, surfaced by the proactive assistants (task/memory/advice/
-  // insight extraction) after exhausting retries. Backend overload, not an app bug
-  // (OMI-COMPUTER-6JK/6JR/6JM/6NC). Real auth/config/parse errors stay captured.
-  if let geminiError = error as? GeminiClient.GeminiClientError,
-    geminiError.isTransient || geminiError.isExpectedProductState
-  {
-    return true
-  }
-  // Embedding backfills/searches can hit expected backend/product states (trial
-  // expired/BYOK required, rate limit, 5xx). Keep those local-only so screenshot
-  // backfill loops stay local-only diagnostics.
-  if let embeddingError = error as? EmbeddingService.EmbeddingError,
-    embeddingError.isExpectedProductState || embeddingError.isTransient
-  {
-    return true
-  }
-  // Rewind encoder disk failures wrap the underlying OS error — inspect that so a
-  // full/read-only disk ("The file couldn't be saved") is classified below rather
-  // than captured as an opaque storage-error cluster (OMI-DESKTOP-28/29).
-  let inspected = (error as? RewindError)?.underlyingError ?? error
-  let nsError = inspected as NSError
-  switch nsError.domain {
-  case NSURLErrorDomain:
-    // -999 cancelled, -1001 timed out, -1003 host not found, -1004 cannot connect,
-    // -1005 connection lost, -1009 offline, -1011 bad server response, -1020 not allowed,
-    // -1200 TLS handshake failed (transient secure-connection drop, same as -1005).
-    let transient: Set<Int> = [
-      NSURLErrorCancelled, NSURLErrorTimedOut, NSURLErrorCannotFindHost,
-      NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost,
-      NSURLErrorNotConnectedToInternet, NSURLErrorBadServerResponse,
-      NSURLErrorDataNotAllowed, NSURLErrorResourceUnavailable,
-      NSURLErrorSecureConnectionFailed,
-    ]
-    return transient.contains(nsError.code)
-  case NSPOSIXErrorDomain:
-    // 54 connection reset, 57 socket not connected, 89 operation canceled.
-    // 28 ENOSPC (disk full), 69 EDQUOT (over quota), 30 EROFS (read-only fs) —
-    // environmental storage exhaustion, not app bugs.
-    return [54, 57, 89, 28, 69, 30].contains(nsError.code)
-  case NSCocoaErrorDomain:
-    // Environmental file-write failures (disk full / read-only volume / no write
-    // permission) surface here as "The file couldn't be saved". Not app bugs —
-    // keep them as local logs instead of error-report clusters.
-    let storageExhausted: Set<Int> = [
-      NSFileWriteOutOfSpaceError,  // 640 — disk full
-      NSFileWriteVolumeReadOnlyError,  // 642 — read-only volume
-      NSFileWriteNoPermissionError,  // 513 — no write permission
-    ]
-    if storageExhausted.contains(nsError.code) { return true }
-    // Cocoa file errors often wrap a POSIX cause in NSUnderlyingErrorKey.
-    if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError,
-      underlying.domain == NSPOSIXErrorDomain,
-      [28, 69, 30].contains(underlying.code)
-    {
-      return true
-    }
-    return false
-  default:
-    return false
-  }
 }
 
 /// Bounded, non-PII fields that may accompany a shared `logError` diagnostic.

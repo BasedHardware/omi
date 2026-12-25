@@ -60,20 +60,4 @@ enum SidebarNavItem: Int, CaseIterable {
     case .permissions: return PermissionNavSymbol.filled
     }
   }
-  /// Minimum tier level required to access this item (0 = always available)
-  var requiredTier: Int {
-    switch self {
-    case .conversations, .rewind: return 1
-    case .memories: return 2
-    case .tasks: return 3
-    case .dashboard: return 5
-    case .apps: return 6
-    default: return 0
-    }
-  }
-
-  /// Items shown in the main navigation (top section)
-  static var mainItems: [SidebarNavItem] {
-    [.dashboard, .conversations, .memories, .tasks, .rewind, .apps]
-  }
 }

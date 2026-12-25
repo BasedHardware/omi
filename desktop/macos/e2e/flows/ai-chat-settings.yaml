@@ -20,7 +20,6 @@ covers:
   - desktop/macos/Desktop/Sources/Integrations/GmailAccountPickerView.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/ChatLabView.swift
   - desktop/macos/Desktop/Sources/Chat/ChatResource.swift
-  - desktop/macos/Desktop/Sources/Chat/ClaudeAuthSheet.swift
   - desktop/macos/Desktop/Sources/ProactiveAssistants/UI/TaskTestRunnerWindow.swift
   - desktop/macos/Desktop/Sources/ProactiveAssistants/UI/MemoryPromptEditorWindow.swift
   - desktop/macos/Desktop/Sources/ProactiveAssistants/UI/TaskPromptEditorWindow.swift

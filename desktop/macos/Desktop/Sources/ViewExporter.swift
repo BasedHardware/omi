@@ -279,36 +279,6 @@ enum ViewExporter {
     return appState
   }
 
-  private static func previewChatProvider() -> ChatProvider {
-    let provider = ChatProvider()
-    provider.isLoading = false
-    provider.messages = [
-      ChatMessage(
-        text: "Summarize what I should do about the launch checklist and keep it tight.",
-        createdAt: Date().addingTimeInterval(-420),
-        sender: .user
-      ),
-      ChatMessage(
-        text:
-          "You should lock the hero copy, verify pricing copy, and do one final desktop smoke test before sending the build.",
-        createdAt: Date().addingTimeInterval(-360),
-        sender: .ai
-      ),
-      ChatMessage(
-        text: "Also flag anything that still looks too dense in Memories.",
-        createdAt: Date().addingTimeInterval(-240),
-        sender: .user
-      ),
-      ChatMessage(
-        text:
-          "Memories needs the most restraint: fewer borders, more breathing room, and softer chips so the content reads first.",
-        createdAt: Date().addingTimeInterval(-180),
-        sender: .ai
-      ),
-    ]
-    return provider
-  }
-
   private static func previewMemoriesViewModel() -> MemoriesViewModel {
     let viewModel = MemoriesViewModel()
     let now = Date()

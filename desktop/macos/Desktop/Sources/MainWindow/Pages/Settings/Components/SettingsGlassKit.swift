@@ -204,14 +204,6 @@ struct SettingsGlassRow<Control: View>: View {
 }
 
 extension SettingsGlassRow where Control == EmptyView {
-  init(
-    icon: String, title: String, subtitle: String? = nil, shortcutHint: String? = nil,
-    isEnabled: Bool = true
-  ) {
-    self.init(
-      icon: icon, title: title, subtitle: subtitle, shortcutHint: shortcutHint,
-      isEnabled: isEnabled, control: { EmptyView() })
-  }
 }
 
 // MARK: - Grouping
@@ -281,23 +273,6 @@ extension View {
     return
       background(shape.fill(Ink.wash))
       .overlay(shape.strokeBorder(Ink.hairline, lineWidth: 1))
-  }
-}
-
-/// The scroll container a pane's content sits in, so paddings cannot drift between panes.
-struct SettingsGlassPaneScroll<Content: View>: View {
-  @ViewBuilder var content: () -> Content
-
-  var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: SettingsGlassMetrics.sectionSpacing) {
-        content()
-      }
-      .padding(.horizontal, SettingsGlassMetrics.paneHorizontalPadding)
-      .padding(.top, SettingsGlassMetrics.paneTopPadding)
-      .padding(.bottom, SettingsGlassMetrics.paneBottomPadding)
-      .frame(maxWidth: .infinity, alignment: .leading)
-    }
   }
 }
 

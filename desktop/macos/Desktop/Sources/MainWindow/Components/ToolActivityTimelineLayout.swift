@@ -42,22 +42,6 @@ enum ToolActivityTimelineLayout {
     var width: CGFloat
   }
 
-  /// Intrinsic header frames. The production header is an HStack of these
-  /// sizes, not a flexible spacer that fills the chat column.
-  static func headerFrames(labelWidth: CGFloat, hasDisclosure: Bool) -> HeaderFrames {
-    let label = CGRect(x: 0, y: 0, width: labelWidth, height: headerHeight)
-    guard hasDisclosure else {
-      return HeaderFrames(label: label, disclosure: nil, width: labelWidth)
-    }
-    let disclosure = CGRect(
-      x: labelWidth + labelToDisclosureSpacing,
-      y: (headerHeight - disclosureSize) / 2,
-      width: disclosureSize,
-      height: disclosureSize
-    )
-    return HeaderFrames(label: label, disclosure: disclosure, width: disclosure.maxX)
-  }
-
   static func symbol(for name: String) -> String {
     let cleanName = String(name.split(separator: "__").last ?? Substring(name)).lowercased()
     let tokens = Set(cleanName.split { !$0.isLetter && !$0.isNumber }.map(String.init))

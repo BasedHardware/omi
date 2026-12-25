@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_CONTROL_TOOL_NAMES,
-  agentControlToolDefinitions,
   agentControlToolSchemas,
   handleAgentControlToolCall as rawHandleAgentControlToolCall,
   INTERNAL_AGENT_CONTROL_TOOL_NAMES,
@@ -449,7 +448,7 @@ describe("agent control tools", () => {
   });
 
   it("owns schemas and definitions for the first kernel-backed tools", () => {
-    expect(agentControlToolDefinitions.map((tool) => tool.name)).toEqual([
+    expect(agentControlCapabilityManifest.map((tool) => tool.name)).toEqual([
       "list_agent_sessions",
       "get_agent_run",
       "build_desktop_awareness_snapshot",
@@ -471,9 +470,9 @@ describe("agent control tools", () => {
       "run_agent_and_wait",
       "set_desktop_attention_override",
     ]);
-    for (const tool of agentControlToolDefinitions) {
+    for (const tool of agentControlCapabilityManifest) {
       expect(isAgentControlToolName(tool.name)).toBe(true);
-      expect(tool.inputSchema).toMatchObject({ type: "object" });
+      expect(agentControlInputSchema(tool)).toMatchObject({ type: "object" });
     }
   });
 
@@ -515,16 +514,6 @@ describe("agent control tools", () => {
       snapshotVersion: "snapshot:control-2",
     });
     store.close();
-  });
-
-  it("generates ACP/MCP tool definitions from the canonical manifest", () => {
-    expect(agentControlToolDefinitions).toEqual(
-      agentControlCapabilityManifest.map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: agentControlInputSchema(tool),
-      })),
-    );
   });
 
   it("keeps agent-control registry, manifest, and schemas in parity", () => {

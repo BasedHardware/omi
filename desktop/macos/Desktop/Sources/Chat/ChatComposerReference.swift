@@ -69,19 +69,6 @@ struct ChatComposerReference: Identifiable, Equatable, Sendable {
       createdAt: nil)
   }
 
-  /// Navigation shape for the persisted pill. Its ordinal is presentation-only
-  /// here; the prompt ledger still owns the model-visible citation ordinals.
-  var navigationReference: ChatCitationReference {
-    ChatCitationReference(
-      ordinal: ChatPromptCitationLedger.firstOrdinal,
-      kind: .conversation,
-      sourceID: sourceID,
-      title: displayTitle,
-      preview: preview,
-      momentTimestampMs: momentTimestampMs
-    )
-  }
-
   private static func bounded(_ value: String, limit: Int, flattenLines: Bool = true) -> String {
     let normalized =
       flattenLines
@@ -94,26 +81,5 @@ struct ChatComposerReference: Identifiable, Equatable, Sendable {
     let minutes = seconds / 60
     let remainder = seconds % 60
     return String(format: "%02d:%02d", minutes, remainder)
-  }
-}
-
-/// Pure staging semantics for the composer reference row. Keeping this
-/// reducer independent from `ChatProvider` makes the no-submit/preserve-draft
-/// contract directly testable without constructing the network-backed provider.
-struct ChatComposerReferenceState: Equatable, Sendable {
-  private(set) var references: [ChatComposerReference] = []
-
-  mutating func stage(_ reference: ChatComposerReference) {
-    guard !reference.sourceID.isEmpty else { return }
-    references.removeAll { $0.kind == reference.kind && $0.sourceID == reference.sourceID }
-    references.append(reference)
-  }
-
-  mutating func remove(id: String) {
-    references.removeAll { $0.id == id }
-  }
-
-  mutating func clear() {
-    references.removeAll()
   }
 }

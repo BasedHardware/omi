@@ -48,11 +48,6 @@ class AssistantCoordinator {
     log("Unregistered assistant: \(identifier)")
   }
 
-  /// Get all registered assistant identifiers
-  var registeredAssistants: [String] {
-    Array(assistants.keys)
-  }
-
   /// Get an assistant by identifier
   func assistant(withIdentifier id: String) -> (any ProactiveAssistant)? {
     assistants[id]
@@ -237,22 +232,5 @@ class AssistantCoordinator {
         await assistant.clearPendingWork()
       }
     }
-  }
-
-  // MARK: - Lifecycle
-
-  /// Stop all assistants
-  func stopAll() {
-    for (_, assistant) in assistants {
-      Task {
-        await assistant.stop()
-      }
-    }
-  }
-
-  /// Register the default set of assistants
-  func registerDefaultAssistants() throws {
-    // These will be added as we create the assistants
-    // try register(TaskAssistant())
   }
 }

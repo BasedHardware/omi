@@ -15,7 +15,6 @@ import {
   beginBackendReconcilesForOwner,
   clearJournalConversation,
   chatFirstMaterializationDeferrals,
-  chatFirstWireRejectionMessage,
   classifyBackendTurnResultDisposition,
   drainBackendConversationDeleteOutbox,
   drainBackendTurnOutbox,
@@ -24,13 +23,11 @@ import {
   failBackendConversationDeleteOutbox,
   failBackendTurnOutbox,
   failBackendReconcile,
-  getJournalObservability,
   importRemoteJournalTurn,
   journalTurnForSurfaceProjection,
   journalTurnChangedWakes,
   listJournalTurns,
   listChatFirstMaterializationReceipts,
-  materializeChatFirstIntent,
   materializeChatFirstIntents,
   migrateJournalConversation,
   OUTBOX_CANONICAL_HASH_MISMATCH_CODE,
@@ -62,11 +59,8 @@ describe("kernel conversation journal", () => {
       const input = { ownerId: fixture.ownerId, conversationId: fixture.conversationId,
         controlGeneration: 7, intentId: source, continuityKey: source, source,
         blocks: [{ type: "taskCard", task_id: "task" }] };
-      expect(materializeChatFirstIntent(fixture.store, input)).toMatchObject({
-        accepted: false, rejected: true, turn: null, receipt: null,
-      });
       expect(materializeChatFirstIntents(fixture.store, [input])).toMatchObject({
-        results: [{ accepted: false, rejected: true, turn: null }], stoppedByTail: false,
+        results: [{ accepted: false, rejected: true, turn: null, receipt: null }], stoppedByTail: false,
       });
     }
     expect(fixture.store.getRow("SELECT COUNT(*) AS count FROM conversation_turns").count).toBe(0);
@@ -173,10 +167,6 @@ describe("kernel conversation journal", () => {
     expect(row.count).toBe(1);
     expect(JSON.parse(String(row.question_json)).text).toBe("first payload");
     fixture.store.close();
-  });
-
-  it("wire rejection messages are bounded before leaving the kernel", () => {
-    expect(chatFirstWireRejectionMessage(new Error("x".repeat(500)))).toHaveLength(300);
   });
 
   it("atomically binds the one current main-chat placeholder and replays validated chat-first blocks", () => {
@@ -3445,7 +3435,7 @@ describe("kernel conversation journal", () => {
     fixture.store.close();
   });
 
-  it("retries bounded delivery failures and exposes state-only observability", () => {
+  it("retries bounded delivery failures", () => {
     const fixture = newSurface("main_chat", "chat", "default");
     recordCompletedTextTurn(fixture, "turn-retry", "Sensitive private content", 60);
     const [claim] = drainBackendTurnOutbox(fixture.store, { nowMs: 61 });
@@ -3472,14 +3462,6 @@ describe("kernel conversation journal", () => {
     })).toMatchObject({ status: "retrying", lastErrorCode: "network_unavailable" });
     expect(drainBackendTurnOutbox(fixture.store, { nowMs: 69 })).toEqual([]);
     expect(drainBackendTurnOutbox(fixture.store, { nowMs: 70 })[0]).toMatchObject({ attemptCount: 2 });
-
-    const health = getJournalObservability(fixture.store, { ownerId: fixture.ownerId });
-    expect(health).toEqual({
-      turnStatusCounts: { completed: 1 },
-      deliveryStatusCounts: { delivering: 1 },
-      oldestPendingDeliveryCreatedAtMs: 60,
-    });
-    expect(JSON.stringify(health)).not.toContain("Sensitive private content");
     fixture.store.close();
   });
 

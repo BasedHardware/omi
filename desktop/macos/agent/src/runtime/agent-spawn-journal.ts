@@ -719,10 +719,6 @@ export function stableAgentSpawnTurnId(continuityKey: string, role: "user" | "as
   return stableTurnId(nonEmpty(continuityKey, "continuityKey"), role);
 }
 
-export function stableAgentSpawnBlockId(pillId: string): string {
-  return stableSpawnBlockId(nonEmpty(pillId, "pillId"));
-}
-
 export function parseAgentSpawnProducerJournalDescriptor(value: unknown): AgentSpawnProducerJournalDescriptor {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Accepted child run is missing producerJournal metadata");

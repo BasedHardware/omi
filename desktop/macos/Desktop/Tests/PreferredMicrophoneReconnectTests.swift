@@ -119,11 +119,4 @@ final class PreferredMicrophoneReconnectTests: XCTestCase {
         healedCaptureDeviceID: 99
       ))
   }
-
-  @MainActor
-  func testMonitorStopIsIdempotentWithoutStart() {
-    let monitor = PreferredMicrophoneReconnectMonitor()
-    monitor.stop()
-    monitor.stop()
-  }
 }

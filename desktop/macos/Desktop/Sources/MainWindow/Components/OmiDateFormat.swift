@@ -77,12 +77,6 @@ enum OmiDateFormat {
     return (start..<end).formatted(interval)
   }
 
-  /// "just now", "5 min ago", "2 hr ago", "yesterday" — for freshness, never as the only date.
-  static func relative(_ date: Date, now: Date = Date(), locale: Locale = .autoupdatingCurrent) -> String {
-    if abs(now.timeIntervalSince(date)) < 60 { return "just now" }
-    return date.formatted(.relative(presentation: .named, unitsStyle: .abbreviated).locale(locale))
-  }
-
   /// A position inside a recording: "3:38", "1:02:05". Hours appear once the recording needs them,
   /// so an hour-long meeting never reads "62:05".
   static func offset(_ seconds: Double) -> String {

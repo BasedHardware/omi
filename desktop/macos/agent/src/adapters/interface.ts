@@ -454,27 +454,6 @@ export interface RuntimeAdapter {
   effectiveMcpServers?(mcpServers: Record<string, unknown>[]): Record<string, unknown>[];
 }
 
-export interface PlaceholderRuntimeAdapter {
-  readonly adapterId: PlaceholderAdapterId;
-  readonly productionAdapter: false;
-  readonly implementationFactory: null;
-  readonly followUpTicket: string;
-}
-
-export const PLACEHOLDER_RUNTIME_ADAPTERS = Object.fromEntries(
-  (Object.entries(ADAPTER_CAPABILITY_MATRIX) as [KnownAdapterId, AdapterCapabilityMatrixEntry][])
-    .filter(([, entry]) => !entry.productionAdapter)
-    .map(([adapterId, entry]) => [
-      adapterId,
-      {
-        adapterId,
-        productionAdapter: false,
-        implementationFactory: null,
-        followUpTicket: entry.expectations.nativeResume.followUpTicket ?? `TICKET-${adapterId}-adapter`,
-      },
-    ])
-) as Record<PlaceholderAdapterId, PlaceholderRuntimeAdapter>;
-
 export function assertAdapterBindingContract(binding: AdapterBindingHandle, operation: string): void {
   if (!binding.adapterNativeSessionId) {
     throw new Error(`${operation} returned an empty adapterNativeSessionId`);

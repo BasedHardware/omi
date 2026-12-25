@@ -277,20 +277,6 @@ export function listRunToolInvocationSummaries(
   }));
 }
 
-export function toolInvocationObservability(store: AgentStore): Record<ToolInvocationStatus, number> {
-  const counts: Record<ToolInvocationStatus, number> = {
-    prepared: 0,
-    dispatched: 0,
-    succeeded: 0,
-    failed: 0,
-    outcome_unknown: 0,
-  };
-  for (const row of store.allRows("SELECT status, COUNT(*) AS count FROM tool_invocation_ledger GROUP BY status")) {
-    counts[String(row.status) as ToolInvocationStatus] = Number(row.count);
-  }
-  return counts;
-}
-
 function toolInvocationFromRow(row: Record<string, unknown>): ToolInvocationLedgerRecord {
   return {
     invocationId: String(row.invocation_id),

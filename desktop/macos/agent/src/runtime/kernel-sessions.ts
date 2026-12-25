@@ -1,13 +1,3 @@
-import type {
-  AdapterAttemptResult,
-  AdapterBindingHandle,
-  CancelDispatchResult,
-  OpenedBinding,
-  RuntimeAdapter,
-} from "../adapters/interface.js";
-import type { OutboundMessage } from "../protocol.js";
-import { AdapterRegistry } from "./adapter-registry.js";
-import { AdapterRuntimeError, failureFromError } from "./failures.js";
 import {
   clearOwnerSurfaceState,
   importLegacyMainChatSessions,
@@ -18,107 +8,18 @@ import {
   type ResolveSurfaceSessionResult,
 } from "./surface-session.js";
 import type {
-  AdapterBinding,
-  AgentArtifact,
-  AgentDelegation,
-  AgentRun,
   AgentSession,
-  AgentStore,
-  AgentGrant,
-  NewAgentArtifact,
-  NewAgentGrant,
-  RunAttempt,
-  RunStatus,
-  DelegationStatus,
-  DesktopAttentionOverride,
-  NewDesktopCoordinatorDispatch,
 } from "./types.js";
-import { buildDesktopActionQueue } from "./desktop-action-queue.js";
-import { buildDesktopContextPacket, type DesktopContextPacketBuildInput } from "./desktop-context-packet.js";
-import { OmiArtifactStorage } from "./artifact-storage.js";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import {
-  ACTIVE_STATUSES,
-  TERMINAL_STATUSES,
-  DEFAULT_DELEGATION_MAX_DEPTH,
-  HARD_DELEGATION_MAX_DEPTH,
-  DEFAULT_DELEGATION_MAX_BUDGET_USD,
-  HARD_DELEGATION_MAX_BUDGET_USD,
-  requiresVerifiedContextDispatch,
-  bindingMetadata,
-  stableHash,
-  stableJsonStringify,
-  stableMcpServerConfig,
-  stableJsonHash,
-  parseJsonObject,
   placeholders,
-  isStaleBindingError,
-  messageFrom,
   boundedLimit,
-  sessionFromRow,
-  runFromRow,
-  delegationFromRow,
-  delegationValues,
-  buildDelegatedPrompt,
-  requiredChildSessionId,
-  attemptFromRow,
-  bindingFromRow,
-  eventFromRow,
-  artifactFromRow,
-  desktopDispatchFromRow,
-  desktopArtifactDeliveryFromRow,
-  desktopMemoryCandidateFromRow,
-  desktopTaskCandidateFromRow,
-  desktopAttentionOverrideFromRow,
-  dispatchToQueueInput,
-  deliveryToQueueInput,
-  memoryCandidateToQueueInput,
-  taskCandidateToQueueInput,
-  overrideToQueueInput,
-  intentCandidateStatus,
-  updateByColumns,
-  queueRunGoalText,
-  stringValue,
-  numberValue,
-  nullableString,
-  nullableNumber,
-  nullableText,
-  text,
 } from "./kernel-support.js";
 import type {
-  KernelSessionResolutionInput,
-  ExecuteAgentRunInput,
-  KernelRunResult,
-  CancelRunResult,
   ListSessionsInput,
   KernelSessionSummary,
-  GetRunInput,
-  KernelRunDetails,
-  InspectArtifactsInput,
-  DesktopAwarenessSnapshotInput,
-  DesktopAwarenessSnapshot,
-  DesktopActionQueueInput,
-  DesktopOpenLoopsInput,
-  DesktopContextPacketPersistInput,
-  ResolveDesktopDispatchInput,
-  ResolveDesktopDispatchResult,
-  UpdateArtifactLifecycleInput,
-  UpdateArtifactLifecycleResult,
-  PersistArtifactInput,
   InvalidateBindingsInput,
   InvalidateBindingsResult,
-  StaleProcessLocalBindingsInput,
-  StaleProcessLocalBindingsResult,
-  SendAgentMessageInput,
-  SpawnBackgroundAgentInput,
-  SpawnBackgroundAgentResult,
-  DelegateAgentInput,
-  DelegateAgentResult,
-  KernelEventSubscriber,
-  AgentRuntimeKernelOptions,
 } from "./kernel-types.js";
-import { StaleAdapterBindingError } from "./kernel-types.js";
 
 import { KernelArtifacts } from "./kernel-artifacts.js";
 import {
@@ -383,15 +284,6 @@ export class KernelSessions extends KernelArtifacts {
     });
   }
 
-  executionPolicyForSession(sessionId: string): Pick<AgentSession, "executionRole" | "providerBoundary" | "defaultAdapterId"> {
-    const session = this.readSession(sessionId);
-    return {
-      executionRole: session.executionRole,
-      providerBoundary: session.providerBoundary,
-      defaultAdapterId: session.defaultAdapterId,
-    };
-  }
-
   executionPolicyForOwnedSession(
     sessionId: string,
     ownerId: string,
@@ -532,45 +424,5 @@ export class KernelSessions extends KernelArtifacts {
     });
 
     return { sessionId: session?.sessionId, invalidatedBindingIds };
-  }
-
-  staleProcessLocalBindings(input: StaleProcessLocalBindingsInput): StaleProcessLocalBindingsResult {
-    const rows = this.store.allRows(
-      `SELECT binding_id, session_id
-       FROM adapter_bindings
-       WHERE adapter_id = ?
-         AND resume_fidelity = ?
-         AND status = ?`,
-      [input.adapterId, "none", "active"],
-    );
-    const staleBindingIds = rows.map((row) => String(row.binding_id));
-    if (staleBindingIds.length === 0) {
-      return { staleBindingIds };
-    }
-
-    const now = Date.now();
-    this.withTransaction(() => {
-      for (const row of rows) {
-        const bindingId = String(row.binding_id);
-        this.updateBinding(bindingId, {
-          status: "stale",
-          invalidatedAtMs: now,
-          updatedAtMs: now,
-        });
-        this.appendEvent({
-          sessionId: String(row.session_id),
-          runId: null,
-          attemptId: null,
-          type: "binding.stale",
-          payload: {
-            bindingId,
-            adapterId: input.adapterId,
-            reason: input.reason,
-          },
-        });
-      }
-    });
-
-    return { staleBindingIds };
   }
 }

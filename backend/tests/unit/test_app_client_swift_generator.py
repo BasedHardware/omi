@@ -69,8 +69,9 @@ def test_swift_dto_file_covers_desktop_high_traffic_read_schemas():
     assert 'public let desiredOutcome: OmiPatchField<String>' in generated
     assert 'public let nextReviewAt: OmiPatchField<String>' in generated
     assert 'taskChange = .create(try c.decode(TaskCreatePayload.self' in generated
-    assert 'body: MemoryRevertRequest' in generated
-    assert 'async throws -> MemoryEditResponse' in generated
+    # Only the listed operations get a request function.
+    assert generated.count('(client: OmiApiClient') == len(generate_swift_openapi_types.CLIENT_OPERATIONS)
+    assert 'public static func storeCalendarMeetingV1CalendarMeetingsPost(' in generated
 
 
 def test_swift_generator_handles_refs_optionals_and_enums():
@@ -157,7 +158,7 @@ def test_swift_generator_emits_required_headers_and_client_default_headers():
         },
     }
 
-    generated = generate_swift_openapi_types.generate(spec, 'test-openapi.json')
+    generated = generate_swift_openapi_types.generate_swift_client_methods(spec, ('create_example',))
 
     assert 'headers: [String: String] = [:]' in generated
     assert 'idempotencyKey: String' in generated

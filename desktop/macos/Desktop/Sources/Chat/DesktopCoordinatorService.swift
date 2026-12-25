@@ -89,11 +89,6 @@ struct DesktopCoordinatorActionQueueItem: Codable {
   let source: String
 }
 
-struct DesktopCoordinatorOpenLoops: Codable {
-  let generatedAt: String
-  let items: [DesktopCoordinatorActionQueueItem]
-}
-
 enum DesktopCoordinatorIntentProposal: Equatable {
   case answerInline
   case spawnAgent
@@ -425,19 +420,6 @@ final class DesktopCoordinatorService {
     )
   }
 
-  func actionQueue() async -> [DesktopCoordinatorActionQueueItem] {
-    let snapshot = await awarenessSnapshot()
-    return deriveActionQueue(from: snapshot)
-  }
-
-  func openLoops() async -> DesktopCoordinatorOpenLoops {
-    let queue = await actionQueue()
-    let items = queue.filter { item in
-      ["approval", "failed_run", "stale_or_active_run", "debug_dispatch"].contains(item.kind)
-    }
-    return DesktopCoordinatorOpenLoops(generatedAt: nowString(), items: items)
-  }
-
   func inspectRun(runId: String) async throws -> String {
     let trimmedRunId = runId.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmedRunId.isEmpty else {
@@ -590,10 +572,6 @@ final class DesktopCoordinatorService {
     return try AgentArtifactProjection.parseList(fromToolResult: raw)
   }
 
-  func peekCompletedAgentDelta(surfaceKind: String, limit: Int = 5) async -> DesktopCoordinatorCompletionDelta? {
-    await peekCompletedAgentDelta(surfaceKey: surfaceKind, surfaceLabel: surfaceKind, limit: limit)
-  }
-
   func peekCompletedAgentDelta(surface: AgentSurfaceReference, limit: Int = 5) async
     -> DesktopCoordinatorCompletionDelta?
   {
@@ -643,43 +621,9 @@ final class DesktopCoordinatorService {
     }
   }
 
-  func acknowledgeCompletedAgentDelta(surfaceKind: String, ids: [String]) {
-    guard !ids.isEmpty else { return }
-    checkpointCompletionDelta(surfaceKind: surfaceKind, ids: ids, completedAtHighWaterMs: nil)
-  }
-
-  func acknowledgeCompletedAgentDelta(surfaceKind: String, ids: [String], completedAtHighWaterMs: Int?) {
-    guard !ids.isEmpty else { return }
-    checkpointCompletionDelta(surfaceKind: surfaceKind, ids: ids, completedAtHighWaterMs: completedAtHighWaterMs)
-  }
-
-  func acknowledgeCompletedAgentDelta(surface: AgentSurfaceReference, ids: [String]) {
-    guard !ids.isEmpty else { return }
-    checkpointCompletionDelta(surfaceKey: surface.key, ids: ids, completedAtHighWaterMs: nil)
-  }
-
   func acknowledgeCompletedAgentDelta(surface: AgentSurfaceReference, ids: [String], completedAtHighWaterMs: Int?) {
     guard !ids.isEmpty else { return }
     checkpointCompletionDelta(surfaceKey: surface.key, ids: ids, completedAtHighWaterMs: completedAtHighWaterMs)
-  }
-
-  func runtimeControlManifest() -> [String] {
-    [
-      ToolName.listAgentSessions,
-      ToolName.getAgentRun,
-      ToolName.buildAwarenessSnapshot,
-      ToolName.listActionQueue,
-      ToolName.getOpenLoops,
-      ToolName.routeIntent,
-      ToolName.createDispatch,
-      ToolName.resolveDispatch,
-      ToolName.cancelAgentRun,
-      ToolName.inspectAgentArtifacts,
-      ToolName.sendAgentMessage,
-      ToolName.spawnAgent,
-      ToolName.runAgentAndWait,
-      ToolName.setDesktopAttentionOverride,
-    ]
   }
 
   func listFloatingAgentPills(limit: Int = 50) async throws -> [[String: Any]] {
@@ -696,93 +640,12 @@ final class DesktopCoordinatorService {
     return object["floating_agent_pills"] as? [[String: Any]] ?? []
   }
 
-  func floatingAgentStatusSummary(limit: Int = 8) async -> String {
-    do {
-      let pills = try await listFloatingAgentPills(limit: limit)
-      guard !pills.isEmpty else {
-        return "No floating agent pills are running or recently finished."
-      }
-      let lines = pills.map { entry -> String in
-        let title = stringValue(entry["title"]) ?? "Background agent"
-        let id = (stringValue(entry["id"]) ?? "").prefix(8)
-        let status = stringValue(entry["status"]) ?? "unknown"
-        let activity = stringValue(entry["latestActivity"]) ?? ""
-        return "- \(title) [\(id)]: \(status); \(activity)"
-      }
-      return "Floating agent pills:\n" + lines.joined(separator: "\n")
-    } catch {
-      logError("DesktopCoordinatorService: floating agent status unavailable", error: error)
-      return ""
-    }
-  }
-
   private func callRuntimeControlTool(_ name: String, input: [String: Any]) async throws -> String {
     try await runtime.directControlTool(
       clientId: clientId,
       harnessMode: harnessModeProvider(),
       name: name,
       input: RuntimeJSONPayloadBox(input)
-    )
-  }
-
-  private func deriveActionQueue(from snapshot: DesktopCoordinatorAwarenessSnapshot)
-    -> [DesktopCoordinatorActionQueueItem]
-  {
-    var items: [DesktopCoordinatorActionQueueItem] = []
-
-    for dispatch in snapshot.debugDispatches {
-      items.append(
-        DesktopCoordinatorActionQueueItem(
-          id: dispatch.dispatchId,
-          rank: 1,
-          kind: "debug_dispatch",
-          title: dispatch.title,
-          status: dispatch.status,
-          sessionId: dispatch.sourceSessionId,
-          runId: dispatch.sourceRunId,
-          dispatchId: dispatch.dispatchId,
-          source: dispatch.source
-        )
-      )
-    }
-
-    for session in snapshot.sessions {
-      let status = session.runStatus ?? session.status
-      let id = session.runId ?? session.sessionId ?? "\(session.title)_\(session.status)"
-      if status == "waiting_approval" {
-        items.append(queueItem(id: id, rank: 1, kind: "approval", session: session, status: status))
-      } else if ["failed", "orphaned", "timed_out"].contains(status) {
-        items.append(queueItem(id: id, rank: 2, kind: "failed_run", session: session, status: status))
-      } else if isActive(status) {
-        items.append(queueItem(id: id, rank: 4, kind: "stale_or_active_run", session: session, status: status))
-      } else if ["succeeded", "completed"].contains(status) {
-        items.append(queueItem(id: id, rank: 5, kind: "completed_run_review", session: session, status: status))
-      }
-    }
-
-    return items.sorted {
-      if $0.rank == $1.rank { return $0.id < $1.id }
-      return $0.rank < $1.rank
-    }
-  }
-
-  private func queueItem(
-    id: String,
-    rank: Int,
-    kind: String,
-    session: DesktopCoordinatorSessionProjection,
-    status: String
-  ) -> DesktopCoordinatorActionQueueItem {
-    DesktopCoordinatorActionQueueItem(
-      id: id,
-      rank: rank,
-      kind: kind,
-      title: session.title,
-      status: status,
-      sessionId: session.sessionId,
-      runId: session.runId,
-      dispatchId: nil,
-      source: session.source
     )
   }
 
@@ -881,10 +744,6 @@ final class DesktopCoordinatorService {
     }
   }
 
-  private func checkpointCompletionDelta(surfaceKind: String, ids: [String], completedAtHighWaterMs: Int?) {
-    checkpointCompletionDelta(surfaceKey: surfaceKind, ids: ids, completedAtHighWaterMs: completedAtHighWaterMs)
-  }
-
   private func checkpointCompletionDelta(surfaceKey: String, ids: [String], completedAtHighWaterMs: Int?) {
     let key = completionCheckpointKey(surfaceKey: surfaceKey)
     var seen = checkpointDefaults.stringArray(forKey: key) ?? []
@@ -895,10 +754,6 @@ final class DesktopCoordinatorService {
       checkpointDefaults.set(
         max(checkpointDefaults.integer(forKey: highWaterKey), completedAtHighWaterMs), forKey: highWaterKey)
     }
-  }
-
-  private func completionCheckpointKey(surfaceKind: String) -> String {
-    completionCheckpointKey(surfaceKey: surfaceKind)
   }
 
   private func completionCheckpointKey(surfaceKey: String) -> String {
@@ -950,10 +805,6 @@ final class DesktopCoordinatorService {
       }
     }
     return collected
-  }
-
-  private func isActive(_ status: String) -> Bool {
-    ["queued", "starting", "running", "waiting_input", "waiting_approval", "cancelling"].contains(status)
   }
 
   private func nowString() -> String {
@@ -1150,14 +1001,4 @@ extension DesktopCoordinatorAutomationProjection {
 }
 
 extension Encodable {
-  func desktopCoordinatorJSONString() -> String {
-    let encoder = JSONEncoder()
-    encoder.outputFormatting = [.sortedKeys]
-    guard let data = try? encoder.encode(self),
-      let string = String(data: data, encoding: .utf8)
-    else {
-      return "{}"
-    }
-    return string
-  }
 }

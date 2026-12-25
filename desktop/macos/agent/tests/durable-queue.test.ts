@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  adoptOnIdentity,
   backendOutboxRetryAtMs,
   decideAttempt,
   drainIsolated,
   JOURNAL_OUTBOX_POLICY,
-  oldestReadyAgeMs,
   type ProcessOutcome,
 } from "../src/runtime/durable-queue.js";
 
@@ -43,17 +41,6 @@ describe("durable-queue substrate", () => {
     });
     expect(lastRetry.terminal).toBe(true);
     expect(lastRetry.errorText).toBe("backend_sync_failed");
-  });
-
-  it("a duplicate by identity is adopted, not raised", () => {
-    expect(adoptOnIdentity(undefined, "turn-1")).toEqual({ adopted: false });
-    expect(adoptOnIdentity("turn-1", "turn-1")).toEqual({ adopted: true });
-    expect(() => adoptOnIdentity("turn-other", "turn-1")).toThrow(/identity mismatch/);
-  });
-
-  it("the age gauge reflects the oldest ready item", () => {
-    expect(oldestReadyAgeMs([8_000, 3_000, 9_000], 10_000)).toBe(7_000);
-    expect(oldestReadyAgeMs([], 10_000)).toBeNull();
   });
 
   it("retryable backend codes stay retrying and 4xx-class codes dead-letter", () => {

@@ -1,7 +1,6 @@
 import {
   adapterCredentialScopeFor,
   isProductionAdapterId,
-  type AdapterCredentialScope,
   type ProductionAdapterId,
 } from "../adapters/interface.js";
 
@@ -51,10 +50,6 @@ export function providerBoundaryForAdapter(adapterId: string): ProviderBoundary 
     return "managed_cloud";
   }
   return `local_user:${adapterId}`;
-}
-
-export function credentialScopeForBoundary(boundary: ProviderBoundary): AdapterCredentialScope {
-  return boundary === "managed_cloud" ? "managed_cloud" : "local_user";
 }
 
 export function resolveAdapterWithinBoundary(input: {

@@ -35,25 +35,6 @@ enum HiddenSettingsSurfacesPolicy {
   }
 }
 
-/// The Tasks-header settings gear as a component, so its visibility decision is
-/// exercised by hosting the REAL view in a test rather than by reading source.
-/// `visible` defaults to the policy; tests force it on to prove the probe can
-/// see the gear when it exists, making the production-default absence meaningful.
-struct TasksHeaderSettingsGear: View {
-  var visible: Bool = HiddenSettingsSurfacesPolicy.tasksHeaderShowsSettingsGear
-  let action: () -> Void
-
-  var body: some View {
-    if visible {
-      Button(action: action) {
-        Image(systemName: "gearshape")
-      }
-      .buttonStyle(.plain)
-      .accessibilityIdentifier("tasks.settingsGear")
-    }
-  }
-}
-
 /// The `.navigateToTaskSettings` transition as data: the section to open and
 /// what (if anything) to highlight. `SettingsPage.onReceive` applies exactly
 /// this value, so the test drives the production transition, not a copy.

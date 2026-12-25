@@ -5,10 +5,10 @@ import XCTest
 /// Behavioral coverage for the post-onboarding guidance rules.
 ///
 /// The dashboard has always been able to render this guidance
-/// (`TryAskingPopupView` / `PromptSuggestionBanner`), but nothing produced it:
+/// (`TryAskingPopupView`), but nothing produced it:
 /// `PostOnboardingPromptSuggestions.save(_:)` was reachable only from the
 /// retired paged-intro onboarding, so the live Second Brain flow finished with
-/// an empty array and both surfaces were permanently gated off. These tests
+/// an empty array and the popup was permanently gated off. These tests
 /// pin the rules that now produce it — in particular that a suggestion is never
 /// emitted for a connector the user skipped or a permission they denied.
 final class SBPostOnboardingGuidanceTests: XCTestCase {
@@ -189,82 +189,15 @@ final class SBPostOnboardingGuidanceTests: XCTestCase {
 
   // MARK: - Orientation cues
 
-  func testMenuBarCueIsAlwaysPresent() {
-    let cues = SBPostOnboardingGuidance.orientationCues(
-      openShortcutTokens: [], talkShortcutTokens: [], setup: SBSetupSnapshot())
-
-    XCTAssertEqual(cues.first?.id, "menubar", "Where the app lives must be the first thing said")
-  }
-
-  func testShortcutCueRendersTheUsersRealChord() {
-    var setup = SBSetupSnapshot()
-    setup.canHear = true
-
-    let cues = SBPostOnboardingGuidance.orientationCues(
-      openShortcutTokens: ["⌘", "↩"], talkShortcutTokens: ["⌥"], setup: setup)
-
-    XCTAssertEqual(cues.first { $0.id == "open" }?.keys, ["⌘", "↩"])
-    XCTAssertEqual(cues.first { $0.id == "talk" }?.keys, ["⌥"])
-  }
-
-  func testUnsetShortcutProducesNoCue() {
-    var setup = SBSetupSnapshot()
-    setup.canHear = true
-
-    let cues = SBPostOnboardingGuidance.orientationCues(
-      openShortcutTokens: [], talkShortcutTokens: ["  "], setup: setup)
-
-    XCTAssertNil(cues.first { $0.id == "open" }, "An unset chord must not be presented as an instruction")
-    XCTAssertNil(cues.first { $0.id == "talk" })
-  }
-
-  func testHoldToTalkIsNotOfferedWithoutAMicrophone() {
-    var setup = SBSetupSnapshot()
-    setup.canHear = false
-
-    let cues = SBPostOnboardingGuidance.orientationCues(
-      openShortcutTokens: ["⌘", "O"], talkShortcutTokens: ["⌥"], setup: setup)
-
-    XCTAssertNil(
-      cues.first { $0.id == "talk" },
-      "Telling a user to hold-to-talk with the mic denied teaches a gesture that does nothing")
-    XCTAssertEqual(cues.first { $0.id == "listening" }?.symbol, "mic.slash")
-  }
-
-  func testListeningCueReflectsTheChosenCaptureMode() {
-    var setup = SBSetupSnapshot()
-    setup.canHear = true
-
-    setup.listening = .always
-    XCTAssertEqual(
-      SBPostOnboardingGuidance.listeningCue(for: setup).title,
-      "I'm listening now. Your conversations will show up here as you have them.")
-
-    setup.listening = .meetingsOnly
-    XCTAssertEqual(
-      SBPostOnboardingGuidance.listeningCue(for: setup).title,
-      "I'll start listening when a call starts.")
-  }
-
   func testOffMeansListeningDisabled() {
     XCTAssertEqual(
       SBSetupSnapshot.Listening(audioRecordingModeRaw: "off", canHear: true),
       .disabled)
-
-    var setup = SBSetupSnapshot()
-    setup.canHear = true
-    setup.listening = .disabled
-
-    let cue = SBPostOnboardingGuidance.listeningCue(for: setup)
-    XCTAssertEqual(cue.title, "I can't hear yet. Turn on the microphone in Settings whenever you want me to.")
   }
 
-  func testUnavailableMicrophoneProducesDisabledListeningCue() {
-    let setup = SBSetupSnapshot()
-
+  func testUnavailableMicrophoneMeansListeningDisabled() {
     XCTAssertEqual(
       SBSetupSnapshot.Listening(audioRecordingModeRaw: "always", canHear: false),
       .disabled)
-    XCTAssertEqual(SBPostOnboardingGuidance.listeningCue(for: setup).symbol, "mic.slash")
   }
 }

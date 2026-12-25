@@ -9,17 +9,6 @@ extension ChatProvider {
     )
   }
 
-  /// Get the set of enabled skill names (all skills minus explicitly disabled ones).
-  func getEnabledSkillNames() -> Set<String> {
-    Set(
-      ChatSkillCatalog.enabledSkills(
-        globalSkills: discoveredSkills,
-        projectSkills: projectDiscoveredSkills,
-        disabledSkills: getDisabledSkillNames()
-      ).map(\.name)
-    )
-  }
-
   // MARK: - Lane gating
 
   /// Whether the ACP lane's user-skills plugin is active. The runtime itself

@@ -42,7 +42,6 @@ import type {
   ExternalSurfaceRunBeginMessage,
   ExternalSurfaceToolInvokeMessage,
   ExternalSurfaceRunCompleteMessage,
-  OutboundMessage,
   OutboundMessageDraft,
   QueryMessage,
   WarmupMessage,
@@ -89,8 +88,7 @@ import {
   journalTerminalizationDisposition,
 } from "./protocol.js";
 import { startOAuthFlow, type OAuthFlowHandle } from "./oauth-flow.js";
-import { isProductionAdapterId, type PromptBlock, type RuntimeAdapter } from "./adapters/interface.js";
-import { detectImageMimeType } from "./mime-detect.js";
+import { isProductionAdapterId, type RuntimeAdapter } from "./adapters/interface.js";
 import {
   AcpError,
   AcpRuntimeAdapter,
@@ -1300,14 +1298,6 @@ async function acpRequest(
   params: Record<string, unknown> = {}
 ): Promise<unknown> {
   return acpAdapterOwner.current.request(method, params);
-}
-
-/** Send a JSON-RPC notification (no response expected) to ACP */
-function acpNotify(
-  method: string,
-  params: Record<string, unknown> = {}
-): void {
-  acpAdapterOwner.current.notify(method, params);
 }
 
 /** Start the ACP subprocess */

@@ -86,10 +86,6 @@ package enum DesktopLocalProfile {
     return profileValue == "1"
   }
 
-  package static var storageDirectoryName: String {
-    storageIdentity.applicationSupportPathComponents.joined(separator: "/")
-  }
-
   package static var usesIsolatedStorage: Bool { storageIdentity.usesIsolatedStorage }
   package static var isNamedDevelopmentBundle: Bool { storageIdentity.isNamedDevelopmentBundle }
 
@@ -114,15 +110,6 @@ package enum DesktopLocalProfile {
   package static func applicationSupportURL() -> URL {
     guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
       fatalError("Application Support directory not available on this system")
-    }
-    return storageIdentity.applicationSupportPathComponents.reduce(base) {
-      $0.appendingPathComponent($1, isDirectory: true)
-    }
-  }
-
-  package static func cachesURL() -> URL {
-    guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
-      fatalError("Caches directory not available on this system")
     }
     return storageIdentity.applicationSupportPathComponents.reduce(base) {
       $0.appendingPathComponent($1, isDirectory: true)

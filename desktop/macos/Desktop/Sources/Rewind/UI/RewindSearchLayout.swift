@@ -56,10 +56,6 @@ enum RewindSearchLayout {
   /// through the middle.
   static let maximumResultsBodyHeight: CGFloat = 545
 
-  /// What the surface opens at, before the view has measured itself. A prediction, not the truth —
-  /// the measured height arrives within a frame.
-  static let initialFilterPanelHeight: CGFloat = 430
-
   /// The results body's height for a given natural content height.
   ///
   /// The clamp, as a function, so both ends of it are a test rather than a screenshot: below the
@@ -127,8 +123,6 @@ enum RewindSearchLayout {
   // Chips.
 
   static let chipHeight: CGFloat = 28
-  static let chipCornerRadius: CGFloat = 14
-  static let chipSpacing: CGFloat = 8
   /// The app tiles in `FILTER BY APP`, which are icons rather than pills.
   static let appTileIcon: CGFloat = 46
   static let appTileWidth: CGFloat = 74
@@ -170,9 +164,6 @@ enum RewindSearchLayout {
   /// Room the query chip may grow into before it stops. The bar's content width, less the glyph and
   /// the space the keyboard hint needs on the other side.
   static let queryFieldWidth: CGFloat = contentWidth() - glyphSize - 12 - 190
-
-  /// The whole surface including the clear margin the shadows fall into.
-  static var surfaceWidth: CGFloat { panelWidth + shadowMargin * 2 }
 }
 
 // MARK: - Measurement
@@ -240,15 +231,10 @@ enum RewindSearchMetrics {
 /// chip on any other page are visibly the same control.
 enum RewindSearchInk {
 
-  /// A filter chip at rest.
-  static let chipFill = Ink.rowFill
   static let chipFillHover = Ink.rowFillHover
   /// The selected chip. Stronger, still neutral — **selection is weight, never hue.** A second
   /// meaning-bearing colour is one more thing to learn and one more chance to be off-brand.
   static let chipFillSelected = PageGlass.chipFill(isActive: true)
-  /// "A very subtle border", per the reference. Lighter than `Ink.hairline`, which is the edge of
-  /// something you press; a chip is a lighter promise than that.
-  static let chipStroke = Color(nsColor: .labelColor).opacity(0.10)
 
   /// The neutral standing in for a well whose picture has not decoded yet, or whose file retention
   /// already removed. Never a broken-image glyph and never an empty hole.

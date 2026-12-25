@@ -405,16 +405,6 @@ class AppProvider: ObservableObject {
     filteredAppsQueryState = .unknown
   }
 
-  /// Fetch user's enabled apps
-  func fetchEnabledApps() async {
-    do {
-      enabledApps = try await apiClient.getEnabledApps()
-      chatApps = enabledApps.filter { $0.worksWithChat }
-    } catch {
-      logError("Failed to fetch enabled apps", error: error)
-    }
-  }
-
   /// Re-scan the user's local skills and MCP servers under ~/.omi.
   func fetchUserExtensions() async {
     localSkills = LocalSkillsStore.listSkills()
@@ -526,12 +516,6 @@ class AppProvider: ObservableObject {
     await toggleApp(app)
   }
 
-  /// Disable an app
-  func disableApp(_ app: OmiApp) async {
-    guard app.enabled else { return }
-    await toggleApp(app)
-  }
-
   // MARK: - Helpers
 
   /// Check if an app is currently loading
@@ -607,25 +591,6 @@ class AppProvider: ObservableObject {
       cached.apps[index].enabled = enabled
       cacheFilteredApps(cached, for: key)
     }
-  }
-
-  /// Get apps filtered by category (supports special section IDs)
-  func apps(forCategory category: String) -> [OmiApp] {
-    switch category {
-    case "featured":
-      return popularApps
-    case "integrations":
-      return integrationApps
-    case "notifications":
-      return notificationApps
-    default:
-      return apps.filter { $0.category == category }
-    }
-  }
-
-  /// Get apps filtered by capability
-  func apps(forCapability capability: String) -> [OmiApp] {
-    apps.filter { $0.capabilities.contains(capability) }
   }
 
   /// Clear all marketplace filter/search state. Fresh catalog presentations

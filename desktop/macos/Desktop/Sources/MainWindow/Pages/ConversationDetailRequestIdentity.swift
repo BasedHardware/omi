@@ -36,20 +36,6 @@ struct ConversationSummaryRevision: Hashable {
       .map(\.description)
     secondaryResultContents = ConversationSummarySelection.secondaryResults(for: conversation).map(\.result.content)
   }
-
-  init(
-    primaryContent: String,
-    sectionBodies: [String] = [],
-    actionItemDescriptions: [String] = [],
-    secondaryResultContents: [String] = [],
-    sourceSegmentIDs: [[String]] = []
-  ) {
-    self.primaryContent = primaryContent
-    self.sourceSegmentIDs = sourceSegmentIDs
-    self.sectionBodies = sectionBodies
-    self.actionItemDescriptions = actionItemDescriptions
-    self.secondaryResultContents = secondaryResultContents
-  }
 }
 
 /// A parent can replace a conversation row without changing its identity

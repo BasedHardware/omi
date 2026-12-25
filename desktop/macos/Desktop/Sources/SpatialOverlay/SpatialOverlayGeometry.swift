@@ -95,36 +95,6 @@ enum SpatialOverlayGeometry {
     appKitFrame(topLeftOrigin: frame.origin, size: frame.size, screenFrame: screenFrame)
   }
 
-  static func imageRectToWindowRect(_ imageRect: CGRect, imageSize: CGSize, windowFrame: CGRect)
-    -> CGRect
-  {
-    guard imageSize.width > 0, imageSize.height > 0 else { return .zero }
-
-    let scaleX = windowFrame.width / imageSize.width
-    let scaleY = windowFrame.height / imageSize.height
-    return CGRect(
-      x: windowFrame.minX + imageRect.minX * scaleX,
-      y: windowFrame.maxY - imageRect.maxY * scaleY,
-      width: imageRect.width * scaleX,
-      height: imageRect.height * scaleY
-    )
-  }
-
-  static func frameAnchoredBelow(
-    anchorFrame: CGRect,
-    contentSize: CGSize,
-    minimumWidth: CGFloat,
-    gap: CGFloat
-  ) -> CGRect {
-    let width = max(contentSize.width, minimumWidth)
-    return CGRect(
-      x: anchorFrame.midX - width / 2,
-      y: anchorFrame.minY - gap - contentSize.height,
-      width: width,
-      height: contentSize.height
-    )
-  }
-
   static func clamped(_ frame: CGRect, to visibleFrame: CGRect, padding: CGFloat = 0) -> CGRect {
     guard visibleFrame.width > 0, visibleFrame.height > 0 else { return frame }
 

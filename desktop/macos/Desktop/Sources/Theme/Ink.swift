@@ -254,12 +254,6 @@ package enum InkLayout {
   /// Reserved rather than drawn over. Subtracting a band is the version of "clear of the content" that
   /// a longer sentence cannot invalidate.
   package static let progressBandHeight: CGFloat = 44
-
-  /// Between a headline block, its rows, and whichever panel sits under them.
-  package static let permissionsBlockSpacing: CGFloat = 18
-
-  /// Between two rows.
-  package static let permissionsRowSpacing: CGFloat = 8
 }
 
 // MARK: - Motion
@@ -267,10 +261,8 @@ package enum InkLayout {
 /// Durations from the motion table, in seconds. Pass them through `InkReduceMotion` before use.
 package enum InkMotion {
   package static let stepTransition: Double = 0.240
-  package static let wordReveal: Double = 1.200
   package static let settle: Double = 0.280
   package static let checkbox: Double = 0.180
-  package static let finaleGlow: Double = 0.550
   /// Button press feedback, fast enough to read as pressure rather than as animation.
   package static let press: Double = 0.090
 }
@@ -295,18 +287,9 @@ package enum InkReduceMotion {
     NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
   }
 
-  /// Fires when the user flips the setting; posted on `NSWorkspace.shared.notificationCenter`.
-  package static let didChangeNotification = NSWorkspace.accessibilityDisplayOptionsDidChangeNotification
-
   /// `nil` under Reduce Motion, which is how SwiftUI spells "apply the change instantly".
   package static func animation(_ animation: Animation) -> Animation? {
     isEnabled ? nil : animation
-  }
-
-  /// Zero under Reduce Motion. For hand-rolled interpolation where a zero duration means "jump to the
-  /// end state".
-  package static func duration(_ seconds: Double) -> Double {
-    isEnabled ? 0 : seconds
   }
 
   /// `withAnimation`, or a straight mutation under Reduce Motion.
@@ -352,7 +335,7 @@ package struct InkButton: View {
 package struct InkButtonStyle: ButtonStyle {
   package var kind: InkButton.Kind
 
-  // `nonisolated` for the same reason `InkPermissionRow.menuRowHeight` is: `ButtonStyle` is
+  // `nonisolated` because `ButtonStyle` is
   // `@MainActor`, and these are metrics a caller may want to read while measuring, not draw with.
   nonisolated package static let minHeight: CGFloat = 42
   nonisolated package static let horizontalPadding: CGFloat = 24
@@ -412,144 +395,6 @@ package struct InkButtonStyle: ButtonStyle {
 }
 
 // MARK: - Permission row
-
-/// One capability, asked for in the app's own voice. The whole row is the target — the state readout
-/// is not a separate control.
-///
-/// The same row appears on two surfaces that must not look alike, which is what `native` selects
-/// between:
-///
-/// - **A card (`native: false`)**, and it is *glass*: a wash, a hairline, a drawn checkbox, the
-///   capability introduced as a first-person sentence, and the status word in `secondary` — glass
-///   carries a two-rung ladder (see `Ink.tertiary`).
-/// - **A menu item (`native: true`)** on a system surface sitting beside every other menu bar extra on
-///   the machine: 22 pt tall, one system-size label, the status trailing in `tertiary` (that surface is
-///   opaque chrome, so it keeps all three rungs), no fill of its own, no tracking, no border. A filled
-///   capsule with letter-spaced type is the single clearest tell that a panel was drawn by a website
-///   rather than by macOS.
-package struct InkPermissionRow: View {
-  private let title: String
-  private let granted: Bool
-  private let status: String
-  private let native: Bool
-  private let action: () -> Void
-
-  @State private var isHovering = false
-
-  /// - Parameters:
-  ///   - title: the first-person sentence, e.g. "I would like to hear you"; the plain noun on the
-  ///     native surface, where the user has already been introduced.
-  ///   - granted: drives the state readout.
-  ///   - status: one word — `Granted` / `Open` / `Checking` / `Action required`.
-  ///   - native: renders the row as a macOS menu item instead of a card.
-  package init(title: String, granted: Bool, status: String, native: Bool = false, action: @escaping () -> Void) {
-    self.native = native
-    self.title = title
-    self.granted = granted
-    self.status = status
-    self.action = action
-  }
-
-  package var body: some View {
-    Button(action: action) {
-      if native {
-        menuRow
-      } else {
-        card
-      }
-    }
-    .buttonStyle(.plain)
-    .onHover { isHovering = $0 }
-    .animation(InkReduceMotion.animation(.easeOut(duration: InkMotion.press)), value: isHovering)
-    .accessibilityLabel(Text("\(title). \(status)"))
-  }
-
-  // MARK: - The menu bar
-
-  /// Menu metrics, not card metrics: `NSFont.systemFontSize` is the size AppKit sets a menu item in,
-  /// and 22 pt is the height it gives one. No `.inkStyle` anywhere in here — the tracking that gives a
-  /// card its character is exactly what makes a menu look counterfeit.
-  private var menuRow: some View {
-    HStack(spacing: 6) {
-      // The checkmark column, held open whether or not it is filled, so the titles of a granted and an
-      // ungranted row line up the way a menu's do.
-      Image(systemName: "checkmark")
-        .font(.system(size: 10, weight: .semibold))
-        .foregroundStyle(Ink.primary)
-        .opacity(granted ? 1 : 0)
-        .frame(width: 12, alignment: .leading)
-
-      Text(title)
-        .font(.system(size: NSFont.systemFontSize))
-        .foregroundStyle(Ink.primary)
-        .lineLimit(1)
-
-      Spacer(minLength: 8)
-
-      // The one `Ink.tertiary` in this file, and it is on the *opaque* surface: this branch only ever
-      // renders inside a menu bar popover, which is AppKit's own chrome rather than `InkGlassView`. The
-      // card branch below sets the same word in `secondary`, because glass carries a two-rung ladder.
-      Text(status)
-        .font(.system(size: NSFont.systemFontSize))
-        .foregroundStyle(Ink.tertiary)
-        .fixedSize()
-    }
-    .padding(.horizontal, 4)
-    .frame(height: InkPermissionRow.menuRowHeight)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    // Nothing at rest. A popover already has a vibrant material doing the work of separating itself
-    // from the window behind it, and a menu row that is filled when it is not under the pointer is not
-    // a menu row.
-    .background(
-      RoundedRectangle(cornerRadius: 4, style: .continuous)
-        .fill(isHovering ? Ink.rowHover : Color.clear)
-    )
-    .contentShape(Rectangle())
-  }
-
-  /// The height AppKit gives a menu item set at `NSFont.systemFontSize`.
-  ///
-  /// `nonisolated` because it is a metric, not a view. `View` is `@MainActor`, so a constant declared
-  /// inside a view is main-actor-isolated by default and a menu that lays itself out off the main
-  /// actor could not read it.
-  nonisolated package static let menuRowHeight: CGFloat = 22
-
-  // MARK: - The card
-
-  private var shape: RoundedRectangle {
-    RoundedRectangle(cornerRadius: 13, style: .continuous)
-  }
-
-  private var card: some View {
-    HStack(spacing: 11) {
-      InkCheckbox(granted: granted)
-      Text(title)
-        .inkStyle(InkType.rowCopy, color: Ink.primary)
-        .multilineTextAlignment(.leading)
-        // **The row wraps; it never truncates.** Without this the sentence is compressible, and a
-        // `VStack` of rows in a card that is a little too short pays for the shortfall by squeezing
-        // them — which is not a squeeze, it is a `Text` given less height than it needs, and a `Text`
-        // given less height than it needs ends in "…". Fixed vertically, the row can only get taller,
-        // so too little room becomes a layout that fails a measurement instead of copy that quietly
-        // disappears.
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-      // `secondary` and not the glance-word rung: this row is on glass, which carries two rungs. The
-      // status still reads as subordinate to the sentence beside it, which is `primary`.
-      Text(status)
-        .inkStyle(InkType.statusLabel, color: Ink.secondary)
-        .fixedSize()
-    }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 11)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    // A half-step of shading plus a hairline. A fill strong enough to read on its own would box three
-    // sentences into three grey slabs.
-    .background(shape.fill(isHovering ? Ink.rowFillHover : Ink.rowFill))
-    .overlay(shape.strokeBorder(Ink.separator, lineWidth: 1))
-    .contentShape(shape)
-  }
-}
 
 /// 18 × 18, corner radius 6, `Ink.hairline`; fills `Ink.primary` with an `Ink.surface` checkmark when
 /// granted. The card surface only — a menu uses a plain menu checkmark.

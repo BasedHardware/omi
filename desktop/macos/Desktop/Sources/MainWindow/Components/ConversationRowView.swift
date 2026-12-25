@@ -44,12 +44,6 @@ struct ConversationRowView: View {
     showsFullTimestamp ? OmiDateFormat.timestamp(displayDate) : OmiDateFormat.time(displayDate)
   }
 
-  /// Folder name for inline display
-  private var folderName: String? {
-    guard let folderId = conversation.folderId else { return nil }
-    return folders.first(where: { $0.id == folderId })?.name
-  }
-
   /// Title color — dim placeholders (Locked / Untitled / clock-only
   /// provisional titles) so they read as secondary text. A provisional title
   /// quoted from the transcript is real content and reads as primary.

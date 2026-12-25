@@ -90,7 +90,7 @@ extension View {
   /// Presents a sheet that can be dismissed by clicking outside the content area.
   ///
   /// The dim bounds itself to whichever surface this sheet is mounted in — the enclosing
-  /// `PageGlassLane` publishes that, so no call site chooses it. See `ShellModalScrim`.
+  /// `PageGlassLanePanel` publishes that, so no call site chooses it. See `ShellModalScrim`.
   func dismissableSheet<Content: View>(
     isPresented: Binding<Bool>,
     @ViewBuilder content: @escaping () -> Content

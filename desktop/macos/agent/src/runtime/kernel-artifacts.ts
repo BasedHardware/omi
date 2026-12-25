@@ -1,124 +1,21 @@
 import type {
-  AdapterAttemptResult,
-  AdapterBindingHandle,
-  CancelDispatchResult,
-  OpenedBinding,
-  RuntimeAdapter,
-} from "../adapters/interface.js";
-import type { OutboundMessage } from "../protocol.js";
-import { AdapterRegistry } from "./adapter-registry.js";
-import { AdapterRuntimeError, failureFromError } from "./failures.js";
-import {
-  clearOwnerSurfaceState,
-  importLegacyMainChatSessions,
-  resolveSurfaceSession,
-  type LegacyMainChatSessionEntry,
-  type ResolveSurfaceSessionInput,
-} from "./surface-session.js";
-import type {
-  AdapterBinding,
   AgentArtifact,
-  AgentDelegation,
-  AgentRun,
-  AgentSession,
-  AgentStore,
-  AgentGrant,
-  NewAgentArtifact,
-  NewAgentGrant,
-  RunAttempt,
-  RunStatus,
-  DelegationStatus,
-  DesktopAttentionOverride,
   DesktopArtifactDelivery,
   NewDesktopArtifactDelivery,
-  NewDesktopCoordinatorDispatch,
 } from "./types.js";
-import { buildDesktopActionQueue } from "./desktop-action-queue.js";
-import { buildDesktopContextPacket, type DesktopContextPacketBuildInput } from "./desktop-context-packet.js";
-import { OmiArtifactStorage } from "./artifact-storage.js";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import {
-  ACTIVE_STATUSES,
-  TERMINAL_STATUSES,
-  DEFAULT_DELEGATION_MAX_DEPTH,
-  HARD_DELEGATION_MAX_DEPTH,
-  DEFAULT_DELEGATION_MAX_BUDGET_USD,
-  HARD_DELEGATION_MAX_BUDGET_USD,
-  requiresVerifiedContextDispatch,
-  bindingMetadata,
-  stableHash,
-  stableJsonStringify,
-  stableMcpServerConfig,
-  stableJsonHash,
-  parseJsonObject,
   placeholders,
-  isStaleBindingError,
-  messageFrom,
   boundedLimit,
-  sessionFromRow,
-  runFromRow,
-  delegationFromRow,
-  delegationValues,
-  buildDelegatedPrompt,
-  requiredChildSessionId,
-  attemptFromRow,
-  bindingFromRow,
-  eventFromRow,
-  artifactFromRow,
-  desktopDispatchFromRow,
   desktopArtifactDeliveryFromRow,
-  desktopMemoryCandidateFromRow,
-  desktopTaskCandidateFromRow,
-  desktopAttentionOverrideFromRow,
-  dispatchToQueueInput,
-  deliveryToQueueInput,
-  memoryCandidateToQueueInput,
-  taskCandidateToQueueInput,
-  overrideToQueueInput,
-  intentCandidateStatus,
-  updateByColumns,
-  queueRunGoalText,
-  stringValue,
-  numberValue,
-  nullableString,
-  nullableNumber,
-  nullableText,
-  text,
 } from "./kernel-support.js";
 import type {
-  KernelSessionResolutionInput,
-  ExecuteAgentRunInput,
-  KernelRunResult,
-  CancelRunResult,
-  ListSessionsInput,
-  KernelSessionSummary,
   GetRunInput,
   KernelRunDetails,
   InspectArtifactsInput,
-  DesktopAwarenessSnapshotInput,
-  DesktopAwarenessSnapshot,
-  DesktopActionQueueInput,
-  DesktopOpenLoopsInput,
-  DesktopContextPacketPersistInput,
-  ResolveDesktopDispatchInput,
-  ResolveDesktopDispatchResult,
   UpdateArtifactLifecycleInput,
   UpdateArtifactLifecycleResult,
   PersistArtifactInput,
-  InvalidateBindingsInput,
-  InvalidateBindingsResult,
-  StaleProcessLocalBindingsInput,
-  StaleProcessLocalBindingsResult,
-  SendAgentMessageInput,
-  SpawnBackgroundAgentInput,
-  SpawnBackgroundAgentResult,
-  DelegateAgentInput,
-  DelegateAgentResult,
-  KernelEventSubscriber,
-  AgentRuntimeKernelOptions,
 } from "./kernel-types.js";
-import { StaleAdapterBindingError } from "./kernel-types.js";
 
 import { KernelRuns } from "./kernel-runs.js";
 import { listRunToolInvocationSummaries } from "./tool-invocation-ledger.js";
@@ -236,13 +133,6 @@ export class KernelArtifacts extends KernelRuns {
     return this.withTransaction(() => this.persistArtifactInTransaction(input));
   }
 
-  hasActiveExecutionForAdapter(adapterId: string): boolean {
-    for (const active of this.activeExecutions.values()) {
-      if (active.adapter.adapterId === adapterId) return true;
-    }
-    return false;
-  }
-
   hasActiveExecutionForSessionAdapter(sessionId: string, adapterId: string): boolean {
     for (const active of this.activeExecutions.values()) {
       if (active.sessionId === sessionId && active.adapter.adapterId === adapterId) return true;
@@ -261,10 +151,6 @@ export class KernelArtifacts extends KernelRuns {
 
   isAdapterRegistered(adapterId: string): boolean {
     return this.registry.has(adapterId);
-  }
-
-  defaultAdapterIdForSession(sessionId: string): string {
-    return this.readSession(sessionId).defaultAdapterId;
   }
 
   defaultAdapterIdForRun(runId: string): string {

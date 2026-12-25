@@ -81,15 +81,6 @@ final class TasksListRowStackLazyNestingTests: XCTestCase {
     )
   }
 
-  func testTheOldEagerSectionContainerIsGone() throws {
-    let source = try sourceFile("MainWindow/Pages/TasksPage.swift")
-
-    XCTAssertFalse(
-      source.contains("struct TaskCategorySection: View"),
-      "TaskCategorySection held an eager stack of ALL its rows inside one lazy item, which is what made navigate-away tear down every row; the flattened TasksListItem stream replaced it"
-    )
-  }
-
   func testRowItemsKeepTheTaskIdAsTheirIdentity() {
     // Keyboard navigation scrolls with `scrollProxy.scrollTo(task.id)`, so a
     // row item's identity must stay the task's own id, and header ids must

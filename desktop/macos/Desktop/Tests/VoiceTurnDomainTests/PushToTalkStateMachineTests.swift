@@ -368,7 +368,7 @@ final class PushToTalkStateMachineTests: XCTestCase {
       manager.installOwnerBoundaryEffectHandlerFixture()
       let turnID = VoiceTurnCoordinator.shared.begin(intent: .hold, ownerID: "owner-a")
       VoiceTurnCoordinator.shared.publish(
-        .selectRoute(turnID: turnID, route: .deepgramLive))
+        .selectRoute(turnID: turnID, route: .deepgramBatch))
       let captureID = VoiceCaptureID(manager.ownerBoundarySnapshot.captureGeneration)
       VoiceTurnCoordinator.shared.publish(
         .captureStarted(turnID: turnID, captureID: captureID))

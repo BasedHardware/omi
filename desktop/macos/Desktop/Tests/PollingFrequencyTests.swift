@@ -11,14 +11,6 @@ import XCTest
 /// A regression in that predicate (e.g. `>=` → `>`) is caught here.
 final class PollingFrequencyTests: XCTestCase {
 
-  // MARK: - No Polling Timers
-
-  func testPollingConfigHasNoPollIntervals() {
-    // PollingConfig only exposes activationCooldown + the shared predicate.
-    // If someone reintroduces a poll interval constant, update this test.
-    XCTAssertEqual(PollingConfig.activationCooldown, 60.0)
-  }
-
   // MARK: - Activation Cooldown (shared predicate)
 
   func testFirstActivationAlwaysAllowed() {

@@ -24,13 +24,6 @@ final class GeminiLaneTelemetryTests: XCTestCase {
     XCTAssertEqual(request.value(forHTTPHeaderField: "X-Omi-Lane"), "dictation")
   }
 
-  // omi-test-quality: source-inspection -- static contract: a dropped required
-  // lane/workload init parameter can only be caught by the compiler.
-  func testGeminiClientRequiresLaneAndWorkload() throws {
-    _ = try? GeminiClient(model: "gemini-2.5-flash", lane: .focus, workload: .interactive)
-    _ = try? GeminiClient(lane: .liveNotes, workload: .extraction)
-  }
-
   func testAllCasesMatchCanonicalJson() throws {
     let canonical = try String(
       contentsOf: repositoryRoot()

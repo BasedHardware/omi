@@ -14,17 +14,6 @@ final class SpatialOverlayGeometryTests: XCTestCase {
     XCTAssertEqual(frame, NSRect(x: 120, y: 340, width: 640, height: 480))
   }
 
-  func testAnchoredBelowFrameMatchesAgentPillPlacement() {
-    let frame = SpatialOverlayGeometry.frameAnchoredBelow(
-      anchorFrame: NSRect(x: 500, y: 760, width: 280, height: 42),
-      contentSize: NSSize(width: 96, height: 56),
-      minimumWidth: 240,
-      gap: 8
-    )
-
-    XCTAssertEqual(frame, NSRect(x: 520, y: 696, width: 240, height: 56))
-  }
-
   func testGlowEdgeFramesPreserveExistingOutsets() {
     let target = NSRect(x: 100, y: 200, width: 300, height: 180)
     let thickness: CGFloat = 20

@@ -23,7 +23,7 @@ import {
   projectToolResultPayload,
   toolResultBudgetBytes,
 } from "./tool-result-projector.js";
-import { agentControlCapabilityManifest, agentControlInputSchema } from "./control-tool-manifest.js";
+import { agentControlCapabilityManifest } from "./control-tool-manifest.js";
 import type { McpServerBuildContext } from "./jsonl-transport.js";
 import {
   parseAgentSpawnProducerJournalDescriptor,
@@ -72,7 +72,6 @@ const originSurfaceKindSchema = z.enum([
 const artifactRoleSchema = z.enum(["input", "result", "checkpoint", "tool_output", "log", "other"]);
 const artifactLifecycleStateSchema = z.enum(["retained", "dismissed", "opened"]);
 const runModeSchema = z.enum(["ask", "act"]);
-const delegationModeSchema = z.enum(["call", "spawn", "continue"]);
 const desktopCoordinatorBundleSchema = z.enum([
   "desktop.agent_control.read",
   "desktop.agent_control.manage",
@@ -546,18 +545,6 @@ interface ControlToolOutputScope {
 }
 
 const controlToolOutputScope = new AsyncLocalStorage<ControlToolOutputScope>();
-
-export interface AgentControlToolDefinition {
-  name: AgentControlToolName;
-  description: string;
-  inputSchema: Record<string, unknown>;
-}
-
-export const agentControlToolDefinitions: AgentControlToolDefinition[] = agentControlCapabilityManifest.map((tool) => ({
-  name: tool.name,
-  description: tool.description,
-  inputSchema: agentControlInputSchema(tool),
-}));
 
 export interface AgentControlToolContext {
   kernel: AgentRuntimeKernel;
@@ -2594,36 +2581,6 @@ function findSessionIdForToolOutput(value: unknown, depth = 0): string | undefin
     if (sessionId) return sessionId;
   }
   return undefined;
-}
-
-/**
- * Last-resort transport guard for every control-tool branch. Operations with a
- * recoverable full result use `withToolResultEnvelope`; this path makes an
- * unexpected oversize response a typed failure instead of a provider-specific
- * disconnect or an unbounded JSONL frame.
- */
-function providerBudgetFailure(
-  toolName: string,
-  context: AgentControlToolContext | undefined = controlToolOutputScope.getStore()?.context,
-): Record<string, unknown> {
-  const failure = {
-    error: {
-      code: "tool_result_exceeded_provider_budget",
-      message: "The tool result exceeded the provider budget and was not delivered.",
-    },
-  };
-  const bytes = Buffer.byteLength(JSON.stringify(failure), "utf8");
-  return {
-    ...failure,
-    toolResultEnvelope: makeToolResultEnvelope({
-      status: "failed",
-      truncated: false,
-      originalBytes: bytes,
-      projectedBytes: bytes,
-      fullOutputRef: null,
-      provenance: controlToolResultProvenance(context, toolName),
-    }),
-  };
 }
 
 /** A compact projection for detail endpoints whose stored JSON can be huge. */

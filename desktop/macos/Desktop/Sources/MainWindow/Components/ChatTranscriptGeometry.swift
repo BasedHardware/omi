@@ -13,16 +13,6 @@ enum ChatTranscriptSpace {
   /// Travels with the content, so a row's offset in it describes where the row
   /// sits in the document and does not change when the reader scrolls.
   static let content = "chatTranscriptContent"
-  /// The scroll view itself, where the content's origin is the scroll offset.
-  static let viewport = "chatTranscriptViewport"
-}
-
-/// One geometry read of the transcript's content: how tall it is, and how far
-/// it has travelled up past the top of the scroll view. Taken together so a
-/// scroll reports once rather than twice.
-struct ChatTranscriptContentFrame: Equatable {
-  let height: CGFloat
-  let scrollTop: CGFloat
 }
 
 /// The transcript's measured geometry, held off the view's own state.

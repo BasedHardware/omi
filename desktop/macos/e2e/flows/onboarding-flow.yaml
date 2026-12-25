@@ -36,7 +36,6 @@ covers:
   - desktop/macos/Desktop/Sources/Onboarding/OnboardingGlassChrome.swift
   - desktop/macos/Desktop/Sources/Onboarding/SecondBrain/SBOnboardingIntroGate.swift
   - desktop/macos/Desktop/Sources/Onboarding/SecondBrain/SBOnboardingPermissionRuntime.swift
-  - desktop/macos/Desktop/Sources/Onboarding/SecondBrain/SBOnboardingPermissionIntentPolicy.swift
   - desktop/macos/Desktop/Sources/Onboarding/SecondBrain/SBPostOnboardingGuidance.swift
   - desktop/macos/Desktop/Sources/FileIndexing/OnboardingLoadingAnimation.swift
 preconditions:

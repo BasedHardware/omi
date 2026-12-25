@@ -39,8 +39,7 @@ enum PageGlass {
 
   /// The card corner — `InkGlass.cornerRadius` by construction, never a second opinion about 22.
   static let cardRadius: CGFloat = InkGlass.cornerRadius
-  /// A row inside a card. Matches `InkPermissionRow`'s card so a task row and a permission row are
-  /// visibly the same object.
+  /// A row inside a card.
   static let rowRadius: CGFloat = 13
   /// A filter chip, a badge, a tag.
   static let chipRadius: CGFloat = 11

@@ -240,8 +240,6 @@ final class FloatingBarVoicePlaybackService: NSObject, AVAudioPlayerDelegate, AV
 
     guard let mode = currentMode else { return }
     switch mode {
-    case .systemVoice:
-      enqueueSystemSpeech(phrase)
     case .cloud(let voiceID, let instructions):
       isFillerSynthesizing = true
       let generation = playbackGeneration
@@ -362,8 +360,6 @@ final class FloatingBarVoicePlaybackService: NSObject, AVAudioPlayerDelegate, AV
 
   private func enqueueChunk(_ text: String, mode: PlaybackMode) {
     switch mode {
-    case .systemVoice:
-      enqueueSystemSpeech(text)
     case .cloud(let voiceID, let instructions):
       if progressivePipeline == nil {
         progressivePipeline = makeProgressivePipeline(
@@ -527,8 +523,6 @@ final class FloatingBarVoicePlaybackService: NSObject, AVAudioPlayerDelegate, AV
           }
         }
       }
-    case .systemVoice:
-      enqueueSystemSpeech(trimmed)
     }
   }
 
@@ -575,8 +569,6 @@ final class FloatingBarVoicePlaybackService: NSObject, AVAudioPlayerDelegate, AV
           }
         }
       }
-    case .systemVoice:
-      enqueueSystemSpeech(phrase)
     }
   }
 
@@ -637,9 +629,6 @@ final class FloatingBarVoicePlaybackService: NSObject, AVAudioPlayerDelegate, AV
             instructions: instructions)
         }
       }
-    case .systemVoice:
-      activeRealtimeSlowToolAcknowledgementTransport = "system_voice"
-      enqueueSystemSpeech(phrase)
     }
   }
 
@@ -1478,7 +1467,6 @@ enum VoiceSynthesisFallbackPolicy {
 
 private enum PlaybackMode: Sendable {
   case cloud(voiceID: String, instructions: String)
-  case systemVoice
 }
 
 enum VoiceSampleUnavailable: Error {

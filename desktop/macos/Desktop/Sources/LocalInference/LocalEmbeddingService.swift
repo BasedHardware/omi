@@ -36,8 +36,7 @@ struct LocalEmbeddingTimeoutError: Error {}
 ///
 /// A throwing task group re-awaits every child on exit, so a cancellation-
 /// insensitive engine (NLCE) would still park `LocalEmbeddingIndexer.shared`.
-/// First-wins abandons the straggler after cancelling it, matching
-/// `AsyncFirstResolved`.
+/// First-wins abandons the straggler after cancelling it.
 enum LocalEmbeddingCallBound {
   static func run<T: Sendable>(_ budget: Duration, _ work: @Sendable @escaping () async throws -> T) async throws -> T {
     let resumed = OSAllocatedUnfairLock(initialState: false)

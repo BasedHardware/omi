@@ -582,18 +582,6 @@ package final class InkGlassView: NSView {
   /// window instead of delivering it to the control underneath.
   package override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  /// Hosts a content view inside the panel, filling it.
-  ///
-  /// The seam every window uses: build your `NSHostingView`, hand it here, and the glass owns
-  /// everything under it. Autoresizing rather than constraints, because these panels are resized by
-  /// their windows and a constraint-based child of a borderless window is the shape that crashes in
-  /// `_postWindowNeedsUpdateConstraints`.
-  package func setContent(_ view: NSView) {
-    view.frame = panel.bounds
-    view.autoresizingMask = [.width, .height]
-    panel.addSubview(view)
-  }
-
   /// Where the glass actually is inside this view. A caller that has to position something against the
   /// panel — a pointer, a tail — reads it from here rather than re-deriving the inset.
   package var panelFrame: NSRect { bounds.insetBy(dx: style.inset, dy: style.inset) }
@@ -735,28 +723,6 @@ package struct InkGlassBackdrop: NSViewRepresentable {
   }
 
   package func updateNSView(_ view: NSVisualEffectView, context: Context) {}
-}
-
-/// The whole panel — material, scrim, corner, edge — as one SwiftUI view, for a caller that wants to
-/// place and shadow it itself.
-///
-/// `inkGlassPanel(…)` is the modifier most callers want; this is the same glass for a view tree that
-/// needs the surface as a value rather than as a background, and it is the AppKit `InkGlassView` rather
-/// than a second stack of layers, so there is still only one glass.
-package struct InkGlassSurface: NSViewRepresentable {
-  package var cornerRadius: CGFloat
-
-  package init(cornerRadius: CGFloat = InkGlass.cornerRadius) {
-    self.cornerRadius = cornerRadius
-  }
-
-  package func makeNSView(context: Context) -> InkGlassView {
-    InkGlassView(frame: .zero, style: .panel(cornerRadius: cornerRadius))
-  }
-
-  package func updateNSView(_ view: InkGlassView, context: Context) {
-    view.cornerRadius = cornerRadius
-  }
 }
 
 /// Applies the SwiftUI half of the glass and observes accessibility changes while it is mounted.

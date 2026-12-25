@@ -253,14 +253,6 @@ export interface BackendTurnOutboxRecord {
   deliveredAtMs: number | null;
 }
 
-export interface CompletionDeltaCheckpoint {
-  ownerId: string;
-  surfaceKey: string;
-  seenIdsJson: string;
-  highWaterMs: number;
-  updatedAtMs: number;
-}
-
 export type AgentIdKind =
   | "session"
   | "conversation"

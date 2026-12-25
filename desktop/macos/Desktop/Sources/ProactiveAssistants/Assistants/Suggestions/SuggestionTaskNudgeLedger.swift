@@ -88,10 +88,6 @@ enum SuggestionTaskNudgePolicy {
     ledger.records[taskId] = record
   }
 
-  static func clearing(taskId: String, in ledger: inout SuggestionTaskNudgeLedger) {
-    ledger.records.removeValue(forKey: taskId)
-  }
-
   static func taskId(fromNotificationDetail detail: String?) -> String? {
     guard let detail else { return nil }
     guard detail.hasPrefix("task_id=") else { return nil }
@@ -123,13 +119,5 @@ enum SuggestionTaskNudgeEngagement {
   @MainActor
   static func record(from notification: FloatingBarNotification) {
     record(taskId: SuggestionTaskNudgePolicy.taskId(fromNotificationDetail: notification.context?.detail))
-  }
-
-  @MainActor
-  static func record(fromContinuityKey key: String?) {
-    record(
-      taskId: SuggestionTaskNudgePolicy.taskId(
-        fromNotificationDetail: FloatingControlBarManager.shared.notificationDetail(
-          forContinuityKey: key)))
   }
 }

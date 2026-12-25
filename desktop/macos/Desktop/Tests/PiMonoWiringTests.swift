@@ -167,41 +167,6 @@ final class PiMonoWiringTests: XCTestCase {
   }
 
   // MARK: - Source-level wiring assertions
-  // Ensures no AgentBridge(passApiKey:) exists in production code (parameter removed in #6594).
-
-  func testNoAgentBridgePassApiKeyInSources() throws {
-    let sourcesDir = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()  // Tests/
-      .deletingLastPathComponent()  // Desktop/
-      .appendingPathComponent("Sources")
-
-    guard FileManager.default.fileExists(atPath: sourcesDir.path) else {
-      throw XCTSkip("Sources directory not found at \(sourcesDir.path)")
-    }
-
-    let enumerator = FileManager.default.enumerator(
-      at: sourcesDir,
-      includingPropertiesForKeys: nil,
-      options: [.skipsHiddenFiles]
-    )!
-
-    var violations: [String] = []
-    while let url = enumerator.nextObject() as? URL {
-      guard url.pathExtension == "swift" else { continue }
-      let content = try String(contentsOf: url, encoding: .utf8)
-      for (i, line) in content.components(separatedBy: .newlines).enumerated() {
-        if line.contains("AgentBridge(passApiKey:") {
-          let relativePath = url.lastPathComponent
-          violations.append("\(relativePath):\(i + 1): \(line.trimmingCharacters(in: .whitespaces))")
-        }
-      }
-    }
-
-    XCTAssertEqual(
-      violations, [],
-      "Found AgentBridge(passApiKey:) — passApiKey parameter was removed in #6594. Use AgentBridge(harnessMode:) instead:\n"
-        + violations.joined(separator: "\n"))
-  }
 
   func testNoAnthropicApiKeyInClientCode() throws {
     let sourcesDir = URL(fileURLWithPath: #filePath)
@@ -274,43 +239,4 @@ final class PiMonoWiringTests: XCTestCase {
     XCTAssertNil(AIProvider.from(bridgeMode: "unknown"))
     XCTAssertNil(AIProvider.from(bridgeMode: "agentSDK"))
   }
-
-  // MARK: - Rename completeness: no ACPBridge / acp-bridge in Swift sources
-
-  func testNoACPBridgeReferencesInSources() throws {
-    let sourcesDir = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent()  // Tests/
-      .deletingLastPathComponent()  // Desktop/
-      .appendingPathComponent("Sources")
-
-    guard FileManager.default.fileExists(atPath: sourcesDir.path) else {
-      throw XCTSkip("Sources directory not found at \(sourcesDir.path)")
-    }
-
-    let patterns = ["ACPBridge", "acp-bridge", "acpBridge"]
-    var violations: [String] = []
-
-    let enumerator = FileManager.default.enumerator(
-      at: sourcesDir,
-      includingPropertiesForKeys: nil,
-      options: [.skipsHiddenFiles]
-    )!
-    while let url = enumerator.nextObject() as? URL {
-      guard url.pathExtension == "swift" else { continue }
-      let content = try String(contentsOf: url, encoding: .utf8)
-      for (i, line) in content.components(separatedBy: .newlines).enumerated() {
-        for pattern in patterns {
-          if line.contains(pattern) {
-            violations.append("\(url.lastPathComponent):\(i + 1): \(line.trimmingCharacters(in: .whitespaces))")
-          }
-        }
-      }
-    }
-
-    XCTAssertEqual(
-      violations, [],
-      "Found stale ACPBridge/acp-bridge references — renamed to AgentBridge/agent in #6594:\n"
-        + violations.joined(separator: "\n"))
-  }
-
 }

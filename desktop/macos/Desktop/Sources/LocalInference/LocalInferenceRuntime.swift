@@ -105,35 +105,6 @@ struct LocalInferenceRuntime: Sendable {
     }
   }
 
-  func runToolLoopFailClosed(
-    prompt: String,
-    tools: [LocalInferenceToolSpec],
-    budget: ToolLoopBudget,
-    minimumInput: DeterministicMinimumInput
-  ) async -> LocalInferenceGeneration<ToolLoopResult> {
-    if killSwitches.isDisabled {
-      return failClosed(
-        from: selectedEngineID()?.rawValue ?? "none",
-        reason: "dispatch_disabled",
-        input: minimumInput
-      )
-    }
-    switch selectEngine() {
-    case .failure(let reason, let from):
-      return failClosed(from: from, reason: reason, input: minimumInput)
-    case .success(let engine):
-      guard engine.capabilities.toolLoop else {
-        return failClosed(from: engine.engineID.rawValue, reason: "capability_mismatch", input: minimumInput)
-      }
-      do {
-        let result = try await engine.runToolLoop(prompt: prompt, tools: tools, budget: budget)
-        return .engine(result, engineID: engine.engineID)
-      } catch {
-        return failClosed(from: engine.engineID.rawValue, reason: reason(for: error), input: minimumInput)
-      }
-    }
-  }
-
   private enum Selection {
     case success(any LocalInferenceService)
     case failure(reason: String, from: String)

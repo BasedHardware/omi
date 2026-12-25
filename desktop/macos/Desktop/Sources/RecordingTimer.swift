@@ -35,12 +35,6 @@ class RecordingTimer: ObservableObject {
     startTime = nil
   }
 
-  /// Reset the timer to zero
-  func reset() {
-    stop()
-    duration = 0
-  }
-
   /// Restart the timer from zero (keeps running)
   func restart() {
     stop()

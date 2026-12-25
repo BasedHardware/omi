@@ -499,23 +499,4 @@ final class ChatDailySummaryTests: XCTestCase {
 }
 
 extension ChatDailySummaryTests {
-  /// Staleness copy must not cost the reader the date. Naming the day is the whole reason the
-  /// eyebrow exists; "several days old" on its own is less informative than what it replaced.
-  func testStaleLabelKeepsTheDayItIsAbout() throws {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/New_York"))
-    let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 9, day: 2)))
-
-    let label = ChatDailySummaryPresentation.staleLabel(
-      for: "2026-08-23", now: now, calendar: calendar, locale: Locale(identifier: "en_US"))
-
-    XCTAssertTrue(label.contains("Aug"), "stale label must still name the day: \(label)")
-    XCTAssertTrue(label.contains("23"), "stale label must still name the day: \(label)")
-    XCTAssertTrue(label.lowercased().contains("old"), "stale label must say it is old: \(label)")
-  }
-
-  func testStaleLabelFallsBackWhenTheDateIsUnusable() {
-    let label = ChatDailySummaryPresentation.staleLabel(for: nil, now: Date())
-    XCTAssertEqual(label, "Several days old")
-  }
 }

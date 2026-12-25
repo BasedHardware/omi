@@ -90,13 +90,6 @@ final class LoggerPermissionsTests: XCTestCase {
       "/tmp/omi.log")
   }
 
-  func testEnsureLogDirectoryOwnerOnlyCreatesDirectoryWith0700() throws {
-    let path = tempDir.appendingPathComponent("owner-only-logs").path
-
-    XCTAssertTrue(ensureLogDirectoryOwnerOnly(atPath: path))
-    XCTAssertEqual(try posixPermissions(of: path), 0o700)
-  }
-
   func testLogFileAppenderReturnsFailureWhenWriteThrowsAfterSeek() throws {
     let path = tempDir.appendingPathComponent("write-failure.log")
     XCTAssertTrue(FileManager.default.createFile(atPath: path.path, contents: Data()))

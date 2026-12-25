@@ -100,7 +100,7 @@ final class RealtimeHubController: NSObject, RealtimeHubSessionDelegate {
   /// committing a turn as a question, whose continuity depends on recovery.
   var journalSuppressedContinuityKey: String?
   /// (a) Pure cache of the typed kernel voice-context snapshot. Rebuild via
-  /// `refreshVoiceContextSnapshot` / `fetchVoiceContextSnapshot` on relaunch.
+  /// `refreshVoiceContextSnapshot` on relaunch.
   var prefetchedVoiceContext = ""
   var prefetchedVoiceContextSessionID = ""
   var prefetchedVoiceContextFreshnessIdentity = ""

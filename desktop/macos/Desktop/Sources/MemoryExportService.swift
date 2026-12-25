@@ -13,8 +13,6 @@ actor MemoryExportService {
   private let defaults: UserDefaults
   private let apiClient: APIClient
   private let createMCPKey: @Sendable () async throws -> String
-  private let notionVersion = "2026-03-11"
-  private let notionBaseURL = URL(string: "https://api.notion.com/v1")!
   private var mcpKeyCreationTask: (ownerUserId: String, id: UUID, task: Task<String, Error>)?
 
   init(
@@ -215,13 +213,6 @@ actor MemoryExportService {
       for: destination,
       localMCPStates: localMCPStates,
       cloudGrantObservation: "authoritative_grant_check")
-  }
-
-  func notionConfiguration() -> (token: String, parentPageID: String) {
-    (
-      defaults.string(forKey: MemoryExportDestination.notion.notionTokenKey) ?? "",
-      defaults.string(forKey: MemoryExportDestination.notion.notionParentPageKey) ?? ""
-    )
   }
 
   func obsidianVaultPath() -> String {
@@ -528,48 +519,6 @@ actor MemoryExportService {
     """
   }
 
-  func exportToNotion(token: String, parentPageID: String) async throws -> MemoryExportResult {
-    let sanitizedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
-    let sanitizedParentPageID = parentPageID.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !sanitizedToken.isEmpty, !sanitizedParentPageID.isEmpty else {
-      throw MemoryExportError.invalidNotionConfiguration
-    }
-
-    let memories = try await fetchMemories(limit: 250)
-    guard !memories.isEmpty else { throw MemoryExportError.noMemories }
-
-    let pageTitle = "Omi Memory Export \(Self.exportTitleFormatter.string(from: Date()))"
-    let pageID = try await createNotionPage(
-      token: sanitizedToken,
-      parentPageID: sanitizedParentPageID,
-      title: pageTitle
-    )
-    try await appendNotionBlocks(
-      token: sanitizedToken,
-      pageID: pageID,
-      memories: memories
-    )
-
-    defaults.set(sanitizedToken, forKey: MemoryExportDestination.notion.notionTokenKey)
-    defaults.set(sanitizedParentPageID, forKey: MemoryExportDestination.notion.notionParentPageKey)
-
-    let detail = "Exported to Notion"
-    persistStatus(
-      destination: .notion,
-      exportedCount: memories.count,
-      detailText: detail,
-      filePath: nil
-    )
-
-    return MemoryExportResult(
-      memoryCount: memories.count,
-      detailText: detail,
-      destinationURL: URL(string: "https://www.notion.so/"),
-      fileURL: nil,
-      clipboardText: nil
-    )
-  }
-
   func exportToObsidian(vaultURL: URL) async throws -> MemoryExportResult {
     let path = vaultURL.path.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !path.isEmpty else { throw MemoryExportError.invalidObsidianVault }
@@ -779,137 +728,6 @@ actor MemoryExportService {
     }
   }
 
-  private func createNotionPage(token: String, parentPageID: String, title: String) async throws
-    -> String
-  {
-    let url = notionBaseURL.appendingPathComponent("pages")
-    var request = notionRequest(url: url, token: token)
-    request.httpMethod = "POST"
-
-    let body: [String: Any] = [
-      "parent": ["page_id": parentPageID],
-      "properties": [
-        "title": [
-          "title": [
-            [
-              "type": "text",
-              "text": ["content": title],
-            ]
-          ]
-        ]
-      ],
-    ]
-
-    request.httpBody = try JSONSerialization.data(withJSONObject: body)
-    let (data, response) = try await URLSession.shared.data(for: request)
-    try validateNotionResponse(data: data, response: response)
-
-    guard
-      let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let pageID = json["id"] as? String
-    else {
-      throw MemoryExportError.invalidNotionResponse
-    }
-
-    return pageID
-  }
-
-  private func appendNotionBlocks(token: String, pageID: String, memories: [ServerMemory])
-    async throws
-  {
-    let url = notionBaseURL.appendingPathComponent("blocks/\(pageID)/children")
-    let chunks = notionChildren(memories: memories).chunked(into: 100)
-
-    for chunk in chunks where !chunk.isEmpty {
-      var request = notionRequest(url: url, token: token)
-      request.httpMethod = "PATCH"
-      request.httpBody = try JSONSerialization.data(withJSONObject: ["children": chunk])
-      let (data, response) = try await URLSession.shared.data(for: request)
-      try validateNotionResponse(data: data, response: response)
-    }
-  }
-
-  private func notionRequest(url: URL, token: String) -> URLRequest {
-    var request = URLRequest(url: url)
-    request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    request.setValue(notionVersion, forHTTPHeaderField: "Notion-Version")
-    request.timeoutInterval = 30
-    return request
-  }
-
-  private func validateNotionResponse(data: Data, response: URLResponse) throws {
-    guard let httpResponse = response as? HTTPURLResponse else {
-      throw MemoryExportError.requestFailed("Notion did not return a valid HTTP response.")
-    }
-
-    guard (200..<300).contains(httpResponse.statusCode) else {
-      let message: String
-      if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-        let detail = json["message"] as? String
-      {
-        message = detail
-      } else {
-        message = HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode)
-      }
-      throw MemoryExportError.requestFailed("Notion export failed: \(message)")
-    }
-  }
-
-  private func notionChildren(memories: [ServerMemory]) -> [[String: Any]] {
-    var children: [[String: Any]] = [
-      headingBlock(level: 1, text: "Omi Memory Export"),
-      paragraphBlock(text: "Generated \(Self.exportTitleFormatter.string(from: Date()))"),
-      headingBlock(level: 2, text: "Durable memories"),
-    ]
-
-    children.append(
-      contentsOf: memories.compactMap { memory in
-        let content = memory.content
-          .replacingOccurrences(of: "\n", with: " ")
-          .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !content.isEmpty else { return nil }
-        return bulletBlock(text: String(content.prefix(1800)))
-      }
-    )
-
-    return children
-  }
-
-  private func headingBlock(level: Int, text: String) -> [String: Any] {
-    let type = "heading_\(level)"
-    return [
-      "object": "block",
-      "type": type,
-      type: ["rich_text": richText(text: text)],
-    ]
-  }
-
-  private func paragraphBlock(text: String) -> [String: Any] {
-    [
-      "object": "block",
-      "type": "paragraph",
-      "paragraph": ["rich_text": richText(text: text)],
-    ]
-  }
-
-  private func bulletBlock(text: String) -> [String: Any] {
-    [
-      "object": "block",
-      "type": "bulleted_list_item",
-      "bulleted_list_item": ["rich_text": richText(text: text)],
-    ]
-  }
-
-  private func richText(text: String) -> [[String: Any]] {
-    [
-      [
-        "type": "text",
-        "text": ["content": text],
-      ]
-    ]
-  }
-
   private func obsidianOpenURL(vaultURL: URL, notePath: String) -> URL? {
     var components = URLComponents()
     components.scheme = "obsidian"
@@ -933,13 +751,4 @@ actor MemoryExportService {
     formatter.dateFormat = "yyyyMMdd-HHmm"
     return formatter
   }()
-}
-
-extension Array {
-  fileprivate func chunked(into size: Int) -> [[Element]] {
-    guard size > 0 else { return [self] }
-    return stride(from: 0, to: count, by: size).map { start in
-      Array(self[start..<Swift.min(start + size, count)])
-    }
-  }
 }

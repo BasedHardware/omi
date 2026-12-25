@@ -1,41 +1,15 @@
-import type {
-  AdapterAttemptResult,
-  AdapterBindingHandle,
-  CancelDispatchResult,
-  OpenedBinding,
-  RuntimeAdapter,
-} from "../adapters/interface.js";
-import type { OutboundMessage } from "../protocol.js";
-import { AdapterRegistry } from "./adapter-registry.js";
-import { AdapterRuntimeError, failureFromError } from "./failures.js";
 import {
-  clearOwnerSurfaceState,
-  importLegacyMainChatSessions,
-  resolveSurfaceSession,
-  type LegacyMainChatSessionEntry,
-  type ResolveSurfaceSessionInput,
   type ResolveSurfaceSessionResult,
 } from "./surface-session.js";
 import type {
-  AdapterBinding,
-  AgentArtifact,
-  AgentDelegation,
-  AgentRun,
-  AgentSession,
-  AgentStore,
   AgentGrant,
-  NewAgentArtifact,
-  NewAgentGrant,
-  RunAttempt,
-  RunStatus,
-  DelegationStatus,
   DesktopAttentionOverride,
   NewDesktopCoordinatorDispatch,
   DesktopCoordinatorDispatch,
   NewDesktopContextPacket,
 } from "./types.js";
 import { buildDesktopActionQueue, type DesktopActionQueueItem } from "./desktop-action-queue.js";
-import { buildDesktopContextPacket, type BuiltDesktopContextPacket, type DesktopContextPacketBuildInput } from "./desktop-context-packet.js";
+import { buildDesktopContextPacket, type BuiltDesktopContextPacket } from "./desktop-context-packet.js";
 import {
   DesktopIntentRouter,
   type DesktopIntentEffectKind,
@@ -45,67 +19,17 @@ import {
   type DesktopIntentSyntaxFacts,
   type DesktopIntentTarget,
 } from "./desktop-intent-router.js";
-import { OmiArtifactStorage } from "./artifact-storage.js";
-import { writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import {
-  ACTIVE_STATUSES,
-  TERMINAL_STATUSES,
-  DEFAULT_DELEGATION_MAX_DEPTH,
-  HARD_DELEGATION_MAX_DEPTH,
-  DEFAULT_DELEGATION_MAX_BUDGET_USD,
-  HARD_DELEGATION_MAX_BUDGET_USD,
-  requiresVerifiedContextDispatch,
-  bindingMetadata,
-  stableHash,
-  stableJsonStringify,
-  stableMcpServerConfig,
-  stableJsonHash,
   parseJsonObject,
-  placeholders,
-  isStaleBindingError,
-  messageFrom,
   boundedLimit,
-  sessionFromRow,
   runFromRow,
-  delegationFromRow,
-  delegationValues,
-  buildDelegatedPrompt,
-  requiredChildSessionId,
-  attemptFromRow,
-  bindingFromRow,
-  eventFromRow,
-  artifactFromRow,
-  desktopDispatchFromRow,
-  desktopArtifactDeliveryFromRow,
-  desktopMemoryCandidateFromRow,
-  desktopTaskCandidateFromRow,
-  desktopAttentionOverrideFromRow,
   dispatchToQueueInput,
   deliveryToQueueInput,
   memoryCandidateToQueueInput,
   taskCandidateToQueueInput,
   overrideToQueueInput,
-  intentCandidateStatus,
-  updateByColumns,
-  queueRunGoalText,
-  stringValue,
-  numberValue,
-  nullableString,
-  nullableNumber,
-  nullableText,
-  text,
 } from "./kernel-support.js";
 import type {
-  KernelSessionResolutionInput,
-  ExecuteAgentRunInput,
-  KernelRunResult,
-  CancelRunResult,
-  ListSessionsInput,
-  KernelSessionSummary,
-  GetRunInput,
-  KernelRunDetails,
-  InspectArtifactsInput,
   DesktopAwarenessSnapshotInput,
   DesktopAwarenessSnapshot,
   DesktopActionQueueInput,
@@ -113,22 +37,7 @@ import type {
   DesktopContextPacketPersistInput,
   ResolveDesktopDispatchInput,
   ResolveDesktopDispatchResult,
-  UpdateArtifactLifecycleInput,
-  UpdateArtifactLifecycleResult,
-  PersistArtifactInput,
-  InvalidateBindingsInput,
-  InvalidateBindingsResult,
-  StaleProcessLocalBindingsInput,
-  StaleProcessLocalBindingsResult,
-  SendAgentMessageInput,
-  SpawnBackgroundAgentInput,
-  SpawnBackgroundAgentResult,
-  DelegateAgentInput,
-  DelegateAgentResult,
-  KernelEventSubscriber,
-  AgentRuntimeKernelOptions,
 } from "./kernel-types.js";
-import { StaleAdapterBindingError } from "./kernel-types.js";
 
 import { KernelSessions } from "./kernel-sessions.js";
 import {

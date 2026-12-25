@@ -19,9 +19,6 @@ import CoreGraphics
 ///   `renderedArrowTip` are in that SwiftUI panel-local space so the view can consume
 ///   them directly.
 struct SpatialOverlayRenderGeometry: Equatable {
-  /// Default visual size of the triangle when it points up/down. For
-  /// leading/trailing the width and height swap (the triangle is rotated 90°).
-  static let defaultArrowSize = CGSize(width: 18, height: 13)
   /// Inset between the panel edge and the bubble's rounded rectangle.
   static let bubbleInset: CGFloat = 8
 

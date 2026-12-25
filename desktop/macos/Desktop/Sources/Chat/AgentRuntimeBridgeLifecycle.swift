@@ -44,7 +44,6 @@ struct AgentRuntimeBridgeLifecycle: Equatable, Sendable {
     case modeSwitchRequested
     case drainRequested
     case walFrame(turnID: String)
-    case walStopFrame
     case timeout
     case kill
     case kernelJournalWrite(turnID: String, terminal: Bool)
@@ -119,11 +118,6 @@ struct AgentRuntimeBridgeLifecycle: Equatable, Sendable {
         return [.rejectWALFrame(turnID: turnID)]
       }
       return [.applyWALFrame(turnID: turnID)]
-
-    case .walStopFrame:
-      guard acceptsWALFrames else { return [] }
-      acceptsWALFrames = false
-      return [.closeWAL]
 
     case .timeout:
       switch state {

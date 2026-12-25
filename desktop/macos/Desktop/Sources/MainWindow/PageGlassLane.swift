@@ -7,11 +7,10 @@
 //  of glass the window painted for them.
 //
 //  Search-first pages and Rewind are built that way: each is a set of glass objects with real air
-//  between them. The older single-surface pages are the exception:
-//  `DashboardPage` is laned when it mounts either one, so without this file they render straight onto
-//  the wallpaper. **Every other destination was drawn assuming the window's ground was underneath it**,
-//  so this file is where they get a surface, and it is one surface for all of them: a page that invents
-//  its own panel is the drift `InkGlass` exists to stop.
+//  between them. **Every other destination was drawn assuming the window's ground was underneath it**,
+//  so without this file it renders straight onto the wallpaper. This file is where it gets a surface,
+//  and it is one surface for all of them: a page that invents its own panel is the drift `InkGlass`
+//  exists to stop.
 //
 //  ## One tall panel, not a header plus a body
 //
@@ -35,42 +34,6 @@
 
 import OmiTheme
 import SwiftUI
-
-// MARK: - The decision
-
-/// Which destinations already carry their own glass, and therefore must not be wrapped in more.
-///
-/// A pure function of the route rather than a condition inside the router, so panel ownership is a
-/// claim a hermetic test can hold. Nesting a
-/// second `.behindWindow` surface inside a panel does not stack two materials, it takes a second copy
-/// of the desktop and doubles the scrim — see `InkGlassBackdrop` — so a page wrapped twice reads
-/// visibly muddier than the pages around it.
-enum PageGlassLanePolicy {
-
-  /// Whether the destination at `selectedIndex` builds its own panels.
-  ///
-  /// It takes the raw index rather than a `SidebarNavItem` because the router's `switch` sends every
-  /// unrecognised index to Home through its `default:` branch. Resolving an unknown index to anything
-  /// else here would wrap Home in a second panel on exactly the routes nobody tests. The router passes
-  /// the already-resolved Home surface decision instead of making this lane read a settings key.
-  static func ownsItsPanels(
-    selectedIndex: Int,
-    homeOwnsItsPanels: Bool
-  ) -> Bool {
-    switch SidebarNavItem(rawValue: selectedIndex) ?? .dashboard {
-    case .dashboard:
-      return homeOwnsItsPanels
-    case .conversations, .memories, .rewind:
-      // These legacy indices are compatibility aliases for MemoryHubPage.
-      // The hub's children own their search and content panels.
-      return true
-    case .tasks, .apps:
-      return true
-    default:
-      return false
-    }
-  }
-}
 
 // MARK: - The metrics
 
@@ -100,42 +63,9 @@ enum PageGlassLaneLayout {
 
 // MARK: - The panel
 
-/// A destination, on its own piece of glass.
-///
-/// It wraps the router's whole page switch rather than each page in turn, so there is exactly one
-/// place that decides what a destination's surface is. A page inside it paints no background of its
-/// own (`glassContent()`); the panel is the ground. Home and Rewind are handed their own-glass answer
-/// by the router, while the older `DashboardPage` surfaces are handed `false` and use this panel.
-struct PageGlassLane<Content: View>: View {
-  /// The route being rendered, used only to ask `PageGlassLanePolicy` whether it already has glass.
-  let selectedIndex: Int
-  /// Whether the Home surface selected by the router owns its own glass.
-  let homeOwnsItsPanels: Bool
-  @ViewBuilder var content: () -> Content
-
-  var body: some View {
-    if PageGlassLanePolicy.ownsItsPanels(
-      selectedIndex: selectedIndex,
-      homeOwnsItsPanels: homeOwnsItsPanels)
-    {
-      // Handed the whole content area, so a modal dim mounted inside it has to take the lane rather
-      // than the surface it was given — see `ShellModalScrim`. Published here rather than chosen at
-      // each modal, because this is the one place that knows which of the two shapes it just built.
-      content()
-        .shellModalScrimBounds(.contentArea)
-    } else {
-      PageGlassLanePanel(content: content)
-    }
-  }
-}
-
 /// The unconditional shared page panel.
 ///
-/// Route policies belong to their router. The legacy shell uses `PageGlassLane` above to resolve its
-/// overloaded sidebar indices; routers with their own route model use this panel directly after making
-/// their own ownership decision. Passing a modern route through the legacy policy is how a persisted
-/// Memory-hub destination cancelled Chat-first's decision to wrap Conversations and left the whole
-/// page on the transparent window.
+/// Route policies belong to their router: it decides whether a page needs this panel.
 struct PageGlassLanePanel<Content: View>: View {
   @ViewBuilder var content: () -> Content
 

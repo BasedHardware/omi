@@ -21,66 +21,6 @@ import XCTest
 @MainActor
 final class PageGlassLaneTests: XCTestCase {
 
-  // MARK: - Which destinations already have glass
-
-  /// Search-first pages and Rewind build their own panels. Wrapping them
-  /// again does not stack two materials — a
-  /// nested `.behindWindow` surface takes a *second* copy of the desktop and doubles the scrim — so a
-  /// double-wrapped page reads visibly muddier than the pages around it.
-  func testSearchFirstPagesAndRewindKeepTheirOwnPanelsAndOtherDestinationsAreGivenOne() {
-    for homeOwnsItsPanels in [false, true] {
-      XCTAssertEqual(
-        PageGlassLanePolicy.ownsItsPanels(
-          selectedIndex: SidebarNavItem.dashboard.rawValue,
-          homeOwnsItsPanels: homeOwnsItsPanels),
-        homeOwnsItsPanels)
-      XCTAssertTrue(
-        PageGlassLanePolicy.ownsItsPanels(
-          selectedIndex: SidebarNavItem.rewind.rawValue,
-          homeOwnsItsPanels: homeOwnsItsPanels))
-
-      let selfContained: Set<SidebarNavItem> = [
-        .dashboard, .conversations, .memories, .rewind, .tasks, .apps,
-      ]
-      for item in SidebarNavItem.allCases where !selfContained.contains(item) {
-        XCTAssertFalse(
-          PageGlassLanePolicy.ownsItsPanels(
-            selectedIndex: item.rawValue,
-            homeOwnsItsPanels: homeOwnsItsPanels),
-          "\(item.title) has no page panels of its own and must be given the lane's")
-      }
-    }
-  }
-
-  /// Conversations, Memories, and Rewind are compatibility aliases for the
-  /// same MemoryHubPage, whose child destinations own their panels.
-  func testEveryMemoryAliasUsesTheHubOwnedGlass() {
-    for item: SidebarNavItem in [.conversations, .memories, .rewind] {
-      XCTAssertTrue(
-        PageGlassLanePolicy.ownsItsPanels(
-          selectedIndex: item.rawValue,
-          homeOwnsItsPanels: true),
-        "\(item.title) must mount the hub without a second lane")
-    }
-  }
-
-  /// The router sends every unrecognised index to Home through its `default:` branch. An index the
-  /// nav enum does not carry must therefore resolve to Home here too, or those routes wrap Home's
-  /// two panels inside a third one.
-  func testAnUnrecognisedIndexFollowsTheRouterBackToHome() {
-    for homeOwnsItsPanels in [false, true] {
-      for unknown in [2, 11, 13, -1, Int.max] {
-        XCTAssertNil(SidebarNavItem(rawValue: unknown), "fixture \(unknown) must not be a real route")
-        XCTAssertEqual(
-          PageGlassLanePolicy.ownsItsPanels(
-            selectedIndex: unknown,
-            homeOwnsItsPanels: homeOwnsItsPanels),
-          homeOwnsItsPanels,
-          "an unknown index renders Home, which must use the router's Home surface decision")
-      }
-    }
-  }
-
   // MARK: - The geometry is Home's
 
   /// The panel takes the top bar's own lane — the same call Home makes — so a page and the
@@ -118,32 +58,24 @@ final class PageGlassLaneTests: XCTestCase {
   /// the route's Home surface answer flipped.
   func testAWrappedDestinationIsPlacedInTheLaneWithTheGapAboveAndBelowIt() throws {
     let size = CGSize(width: 1_400, height: 800)
-    for (index, homeOwnsItsPanels) in [
-      (SidebarNavItem.permissions.rawValue, true),
-      (SidebarNavItem.dashboard.rawValue, false),
-    ] {
-      let recorder = PageGlassLaneFrameRecorder()
-      let host = NSHostingView(
-        rootView: PageGlassLane(
-          selectedIndex: index,
-          homeOwnsItsPanels: homeOwnsItsPanels
-        ) {
-          PageGlassLaneProbe(recorder: recorder) { Color.clear }
-        }
-        .frame(width: size.width, height: size.height)
-      )
-      host.frame = NSRect(origin: .zero, size: size)
-      host.layoutSubtreeIfNeeded()
+    let recorder = PageGlassLaneFrameRecorder()
+    let host = NSHostingView(
+      rootView: PageGlassLanePanel {
+        PageGlassLaneProbe(recorder: recorder) { Color.clear }
+      }
+      .frame(width: size.width, height: size.height)
+    )
+    host.frame = NSRect(origin: .zero, size: size)
+    host.layoutSubtreeIfNeeded()
 
-      let placed = try XCTUnwrap(recorder.frame)
-      let lane = PageGlassLaneLayout.laneWidth(for: size.width)
-      XCTAssertEqual(placed.width, lane, accuracy: 0.5)
-      XCTAssertEqual(
-        placed.height,
-        size.height - PageGlassLaneLayout.topGap - PageGlassLaneLayout.bottomGap,
-        accuracy: 0.5,
-        "one tall panel: the page fills the window and scrolls inside itself")
-    }
+    let placed = try XCTUnwrap(recorder.frame)
+    let lane = PageGlassLaneLayout.laneWidth(for: size.width)
+    XCTAssertEqual(placed.width, lane, accuracy: 0.5)
+    XCTAssertEqual(
+      placed.height,
+      size.height - PageGlassLaneLayout.topGap - PageGlassLaneLayout.bottomGap,
+      accuracy: 0.5,
+      "one tall panel: the page fills the window and scrolls inside itself")
   }
 
   /// The lane fills the window horizontally. Vertical air between the top bar and the page remains
@@ -159,10 +91,7 @@ final class PageGlassLaneTests: XCTestCase {
     for size in sizes {
       let recorder = PageGlassLaneFrameRecorder()
       let host = NSHostingView(
-        rootView: PageGlassLane(
-          selectedIndex: SidebarNavItem.permissions.rawValue,
-          homeOwnsItsPanels: true
-        ) {
+        rootView: PageGlassLanePanel {
           PageGlassLaneProbe(recorder: recorder) { Color.clear }
         }
         .frame(width: size.width, height: size.height)
@@ -185,30 +114,6 @@ final class PageGlassLaneTests: XCTestCase {
         size.height - placed.maxY, 0, accuracy: 0.5,
         "at \(size) the panel must sit on the window's bottom edge")
     }
-  }
-
-  /// …and a destination that already has glass is handed through untouched, at the full size it was
-  /// given. Home positions its own panels inside that space.
-  func testADestinationThatOwnsItsPanelsIsHandedTheWholeSurface() {
-    let size = CGSize(width: 1_400, height: 800)
-    let recorder = PageGlassLaneFrameRecorder()
-    let host = NSHostingView(
-      rootView: PageGlassLane(
-        selectedIndex: SidebarNavItem.dashboard.rawValue,
-        homeOwnsItsPanels: true
-      ) {
-        PageGlassLaneProbe(recorder: recorder) { Color.clear }
-      }
-      .frame(width: size.width, height: size.height)
-    )
-    host.frame = NSRect(origin: .zero, size: size)
-    host.layoutSubtreeIfNeeded()
-
-    guard let placed = recorder.frame else {
-      return XCTFail("expected the pass-through destination to be placed")
-    }
-    XCTAssertEqual(placed.width, size.width, accuracy: 0.5)
-    XCTAssertEqual(placed.height, size.height, accuracy: 0.5)
   }
 
   func testTransientStatusPanelPaintsAnOpaqueFallbackGround() throws {
@@ -305,30 +210,6 @@ final class ShellModalScrimTests: XCTestCase {
       XCTAssertEqual(painted.minY, 0, accuracy: 0.5, "the panel keeps an undimmed top border")
       XCTAssertEqual(painted.width, host.width, accuracy: 1.5)
       XCTAssertEqual(painted.height, host.height, accuracy: 1.5)
-    }
-  }
-
-  /// **The surface tells the dim what it is, and no call site chooses.**
-  ///
-  /// The wiring that replaces a `bounds:` argument at every modal in the app, so it is the thing most
-  /// worth holding: a page added tomorrow inherits the right bounds by being a page, and Home and
-  /// Rewind — handed the whole content area rather than a panel — cannot silently inherit a page's.
-  ///
-  /// Read out of a real environment through a real layout pass, from inside `PageGlassLane`'s own
-  /// content closure, which is exactly where every modal in the app is mounted.
-  func testTheSurfaceTellsTheDimWhichSurfaceItIs() {
-    for homeOwnsItsPanels in [false, true] {
-      for item in SidebarNavItem.allCases {
-        let expected: ShellModalScrimBounds =
-          PageGlassLanePolicy.ownsItsPanels(
-            selectedIndex: item.rawValue,
-            homeOwnsItsPanels: homeOwnsItsPanels) ? .contentArea : .ownSurface
-        XCTAssertEqual(
-          Self.boundsPublished(
-            toDestination: item.rawValue,
-            homeOwnsItsPanels: homeOwnsItsPanels), expected,
-          "\(item.title) hands its modals the wrong surface")
-      }
     }
   }
 
@@ -444,26 +325,6 @@ final class ShellModalScrimTests: XCTestCase {
   // with the barrier deleted. Rather than ship an assertion that proves nothing, the barrier is
   // covered by exercising a real modal (click outside a sheet dismisses it; the page behind does not
   // respond) and by the `onTap` wiring at each call site.
-
-  /// Mounts a probe exactly where a page's modals are mounted and reads back the surface it was told
-  /// it is on.
-  private static func boundsPublished(
-    toDestination index: Int,
-    homeOwnsItsPanels: Bool
-  ) -> ShellModalScrimBounds? {
-    let recorder = ShellModalScrimBoundsRecorder()
-    let host = NSHostingView(
-      rootView: PageGlassLane(
-        selectedIndex: index,
-        homeOwnsItsPanels: homeOwnsItsPanels
-      ) {
-        ShellModalScrimBoundsProbe(recorder: recorder)
-      }
-      .frame(width: 1_400, height: 800))
-    host.frame = NSRect(x: 0, y: 0, width: 1_400, height: 800)
-    host.layoutSubtreeIfNeeded()
-    return recorder.bounds
-  }
 
 }
 

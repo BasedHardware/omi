@@ -106,18 +106,6 @@ enum ChatDailySummaryPresentation {
     return (days ?? 0) > 2
   }
 
-  /// The eyebrow when `isStale` is true. It **keeps the day** and adds the age: dropping the date
-  /// would leave the reader unable to tell which day a stale recap is even about, which is a worse
-  /// failure than the one staleness copy exists to fix.
-  static func staleLabel(
-    for date: String?, now: Date, calendar: Calendar = .current, locale: Locale = .current
-  ) -> String {
-    guard let label = dateLabel(for: date, now: now, calendar: calendar, locale: locale) else {
-      return "Several days old"
-    }
-    return "\(label) · several days old"
-  }
-
   /// Longest overview that still reads as a banner rather than a wall of text.
   static let cardBodyLimit = 140
 

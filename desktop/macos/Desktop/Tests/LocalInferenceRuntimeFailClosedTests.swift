@@ -328,35 +328,6 @@ private func minimumInput() -> DeterministicMinimumInput {
       XCTAssertEqual(snapshot?["area"] as? String, "local_llm")
     }
 
-    func testToolLoopStubFailsClosedWithoutCallingASecondEngine() async {
-      let local = CallCountingEngine(
-        engineID: .localServer,
-        generateResults: [.success(ProbeSummary(title: "unused"))]
-      )
-      let other = CallCountingEngine(
-        engineID: .afm,
-        generateResults: [.success(ProbeSummary(title: "unused"))]
-      )
-      let runtime = LocalInferenceRuntime(
-        engines: [local, other],
-        killSwitches: .enabled,
-        fallback: DesktopLocalInferenceFallbackRecorder()
-      )
-
-      let result = await runtime.runToolLoopFailClosed(
-        prompt: "agent",
-        tools: [],
-        budget: ToolLoopBudget(maxIterations: 1),
-        minimumInput: minimumInput()
-      )
-
-      guard case .deterministicMinimum = result else {
-        return XCTFail("tool loops are stubbed and must fail closed")
-      }
-      XCTAssertEqual(local.toolLoopCallCount, 0)
-      XCTAssertEqual(other.toolLoopCallCount, 0)
-    }
-
     private func latestFallbackSnapshot() throws -> [String: Any] {
       let url = try XCTUnwrap(DesktopDiagnosticsManager.shared.writeDiagnosticsAttachment())
       defer { try? FileManager.default.removeItem(at: url) }

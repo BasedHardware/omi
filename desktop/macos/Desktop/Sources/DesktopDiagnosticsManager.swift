@@ -259,21 +259,6 @@ final class DesktopDiagnosticsManager {
       ])
   }
 
-  func recordChatBridgeModeSwitchTimeout(waitSeconds: Int) {
-    recordFallback(
-      area: "chat_bridge",
-      from: "mode_switch",
-      to: "continue_waiting",
-      reason: "mode_switch_timeout",
-      outcome: .degraded,
-      extra: [
-        "wait_seconds": waitSeconds,
-        "failure_class": "mode_switch_timeout",
-        "recovery_action": "clear_waiters",
-        "recovery_result": "degraded",
-      ])
-  }
-
   func recordBleDecodeDegraded(codec: String, failures: Int) {
     recordFallback(
       area: "ble_audio",

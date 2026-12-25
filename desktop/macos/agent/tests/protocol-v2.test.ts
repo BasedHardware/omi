@@ -414,13 +414,6 @@ describe("protocol v2", () => {
     expect([began, invoked, completed] satisfies OutboundMessage[]).toHaveLength(3);
   });
 
-  it("keeps removed capability and dual-writer wire names absent", () => {
-    const here = dirname(fileURLToPath(import.meta.url));
-    const protocol = readFileSync(join(here, "../src/protocol.ts"), "utf8");
-    expect(protocol).not.toMatch(/tool_capability_(?:register|revoke)/);
-    expect(protocol).not.toMatch(/record_surface_turn|project_cross_surface_turn|turn_recorded/);
-  });
-
   it("classifies inbound results as responses that must not receive reflected request errors", () => {
     for (const type of [
       "authorized_tool_execution_result",

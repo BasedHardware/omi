@@ -50,12 +50,6 @@ final class RewindSurfaceLayoutTests: XCTestCase {
     }
   }
 
-  func testTheTwoPanelsAlwaysShareALeadingEdge() {
-    for available in Self.widths {
-      XCTAssertTrue(RewindSurfaceLayout.edgesCoincide(availableWidth: available))
-    }
-  }
-
   // MARK: - Nothing here invents a number
 
   func testTheGapCornerAndMarginsAreTheProductsOwn() {

@@ -66,19 +66,6 @@ enum AppleMailReaderError: LocalizedError {
   }
 }
 
-/// Result of a functional connection probe, per INV-INT-1 §3/§4. Distinct from
-/// a stored "connected" flag: it means the index was read just now.
-enum AppleMailConnectionStatus: Equatable {
-  case connected(messageCount: Int, verifiedAt: Date)
-  case needsAccess(message: String, reasonCode: String)
-  case error(message: String, reasonCode: String)
-
-  var isConnected: Bool {
-    if case .connected = self { return true }
-    return false
-  }
-}
-
 actor AppleMailReaderService {
   static let shared = AppleMailReaderService()
 
@@ -296,25 +283,6 @@ actor AppleMailReaderService {
       }
     } catch {
       throw Self.classifyReadError(error, path: url.path)
-    }
-  }
-
-  /// The functional probe INV-INT-1 requires: "connected" means the index
-  /// answered a query just now, not that it once did.
-  func connectionStatus(storeOverride: URL? = nil) async -> AppleMailConnectionStatus {
-    do {
-      let messages = try await readRecentMessages(limit: 1, storeOverride: storeOverride)
-      return .connected(messageCount: messages.count, verifiedAt: Date())
-    } catch let error as AppleMailReaderError {
-      let message = error.errorDescription ?? "The Apple Mail index could not be read."
-      return error.requiredPermission == nil
-        ? .error(message: message, reasonCode: error.reasonCode)
-        : .needsAccess(message: message, reasonCode: error.reasonCode)
-    } catch {
-      let classified = Self.classifyReadError(error, path: "")
-      return .error(
-        message: classified.errorDescription ?? "The Apple Mail index could not be read.",
-        reasonCode: classified.reasonCode)
     }
   }
 }

@@ -2,26 +2,17 @@ import Foundation
 
 /// Mixes microphone and system audio into a single stream for transcription.
 ///
-/// Two output modes:
-///  - `.mono`: mic and system are summed (with clip protection) into a single
-///    16kHz mono Int16 stream. Use when the backend is configured for `channels=1`.
-///  - `.stereo`: mic on left, system on right, interleaved. Use when the backend
-///    accepts multichannel audio with per-channel speaker mapping.
+/// Mic and system are summed (with clip protection) into a single 16kHz mono
+/// Int16 stream, for a backend configured for `channels=1`.
 class AudioMixer: @unchecked Sendable {
 
   // MARK: - Types
 
-  /// Callback for receiving mixed audio chunks (mono or interleaved stereo)
+  /// Callback for receiving mixed mono audio chunks
   typealias AudioChunkHandler = (Data) -> Void
-
-  enum OutputMode {
-    case mono
-    case stereo
-  }
 
   // MARK: - Properties
 
-  private let outputMode: OutputMode
   private var onMixedChunk: AudioChunkHandler?
   private var isRunning = false
 
@@ -29,8 +20,7 @@ class AudioMixer: @unchecked Sendable {
   /// Tests inject a fake clock to avoid real sleeps.
   private let clock: () -> CFAbsoluteTime
 
-  init(outputMode: OutputMode = .mono, clock: @escaping () -> CFAbsoluteTime = { CFAbsoluteTimeGetCurrent() }) {
-    self.outputMode = outputMode
+  init(clock: @escaping () -> CFAbsoluteTime = { CFAbsoluteTimeGetCurrent() }) {
     self.clock = clock
   }
 
@@ -61,8 +51,7 @@ class AudioMixer: @unchecked Sendable {
   // MARK: - Public Methods
 
   /// Start the mixer
-  /// - Parameter onChunk: Callback receiving mono (summed) or stereo (interleaved)
-  ///   16-bit PCM at 16kHz depending on `outputMode`.
+  /// - Parameter onChunk: Callback receiving mono (summed) 16-bit PCM at 16kHz.
   func start(onChunk: @escaping AudioChunkHandler) {
     bufferLock.lock()
     if isRunning {
@@ -82,7 +71,7 @@ class AudioMixer: @unchecked Sendable {
     micSourceStalled = false
     systemSourceStalled = false
     bufferLock.unlock()
-    log("AudioMixer: Started (mode=\(outputMode == .mono ? "mono" : "stereo"))")
+    log("AudioMixer: Started")
   }
 
   /// Stop the mixer and flush remaining audio
@@ -238,17 +227,7 @@ class AudioMixer: @unchecked Sendable {
       systemBuffer = Data()
     }
 
-    // Produce mixed output in the configured mode
-    let mixed: Data
-    switch outputMode {
-    case .mono:
-      mixed = sumToMono(mic: micData, system: sysData)
-    case .stereo:
-      mixed = interleave(mic: micData, system: sysData)
-    }
-
-    // Send to callback
-    onMixedChunk?(mixed)
+    onMixedChunk?(sumToMono(mic: micData, system: sysData))
   }
 
   /// Sum two mono Int16 streams into a single mono Int16 stream.
@@ -277,36 +256,5 @@ class AudioMixer: @unchecked Sendable {
     }
 
     return monoSamples.withUnsafeBufferPointer { Data(buffer: $0) }
-  }
-
-  /// Interleave two mono Int16 streams into stereo
-  /// Output format: [mic0, sys0, mic1, sys1, ...]
-  private func interleave(mic: Data, system: Data) -> Data {
-    let sampleCount = mic.count / 2  // Each Int16 sample is 2 bytes
-
-    // Pre-allocate output (2 channels * sampleCount samples * 2 bytes per sample)
-    var stereoSamples = [Int16]()
-    stereoSamples.reserveCapacity(sampleCount * 2)
-
-    mic.withUnsafeBytes { micPtr in
-      system.withUnsafeBytes { sysPtr in
-        let micSamples = micPtr.bindMemory(to: Int16.self)
-        let sysSamples = sysPtr.bindMemory(to: Int16.self)
-
-        for i in 0..<sampleCount {
-          // Channel 0 (left) = mic = user
-          let micSample = i < micSamples.count ? micSamples[i] : 0
-          stereoSamples.append(micSample)
-
-          // Channel 1 (right) = system = others
-          let sysSample = i < sysSamples.count ? sysSamples[i] : 0
-          stereoSamples.append(sysSample)
-        }
-      }
-    }
-
-    return stereoSamples.withUnsafeBufferPointer { buffer in
-      Data(buffer: buffer)
-    }
   }
 }

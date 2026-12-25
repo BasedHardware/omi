@@ -114,10 +114,6 @@ actor LocalEmbeddingIndexer {
     }
   }
 
-  func indexMemory(id: Int64, content: String, owner: RewindCaptureOwnerSnapshot? = nil) async {
-    await indexMemories([(id, content)], owner: owner)
-  }
-
   func indexMemories(_ items: [(Int64, String)], owner: RewindCaptureOwnerSnapshot? = nil) async {
     guard embeddingsAreActive, !items.isEmpty else { return }
     guard let owner = owner ?? RewindCaptureOwnerSnapshot.capture(), owner.isCurrent() else { return }

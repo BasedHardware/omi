@@ -228,8 +228,7 @@ struct QueryHeroBar: View {
       .accessibilityIdentifier("query-shell-push-to-talk")
 
       // Same slot, same weight. A primary that thins out the moment a turn starts is a button that
-      // disappears exactly when it starts to matter — `HomeAskBarControls` already states this rule
-      // for the other Home composer, and this bar is not allowed a second opinion about it.
+      // disappears exactly when it starts to matter.
       if isWorking {
         heroPrimary(systemImage: "stop.fill", isProminent: !isStopping, action: onStop)
           .disabled(isStopping)

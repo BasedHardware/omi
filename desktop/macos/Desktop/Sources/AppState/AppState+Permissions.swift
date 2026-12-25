@@ -963,16 +963,6 @@ extension AppState {
     }
   }
 
-  /// Check if accessibility permission was denied. Onboarding writes a durable skip
-  /// marker, so a deliberate "Skip for now" never reads as denied — macOS exposes no
-  /// denied/notDetermined distinction for AX to ask the system directly.
-  func isAccessibilityPermissionDenied() -> Bool {
-    SBOnboardingPermissionIntentPolicy.accessibilityDenied(
-      hasCompletedOnboarding: hasCompletedOnboarding,
-      accessibilityUsable: hasAccessibilityPermission && !isAccessibilityBroken,
-      skippedInOnboarding: UserDefaults.standard.bool(forKey: .onboardingAccessibilitySkipped))
-  }
-
   /// Trigger accessibility permission prompt
   func triggerAccessibilityPermission() {
     // A fresh Grant action supersedes the onboarding skip. If the user later

@@ -31,10 +31,6 @@ import Foundation
 /// Pure and view-free so the wording and the branching are testable without
 /// mounting SwiftUI.
 enum ConversationSummaryProvenanceState {
-  /// Runtime values written by `ClientProcessingContract`. Compared as strings
-  /// because the wire type is an open string, not an enum: an unrecognized
-  /// runtime must read as "some engine" rather than crash or claim AFM.
-  static let localRuntime = "local"
   static let deterministicRuntime = "deterministic"
 
   // MARK: - Attribution

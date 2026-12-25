@@ -20,7 +20,6 @@ enum UserFacingErrorPresentation {
     case memoryDeletion
     case screenshots
     case goals
-    case persona
     case signIn
     case onboarding
     case integration(String)
@@ -44,7 +43,6 @@ enum UserFacingErrorPresentation {
       case .memoryDeletion: return "delete memories"
       case .screenshots: return "load screenshots"
       case .goals: return "load goals"
-      case .persona: return "load your persona"
       case .signIn: return "sign in"
       case .onboarding: return "save that step"
       case .integration(let name): return "connect to \(name)"

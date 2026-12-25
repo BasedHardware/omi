@@ -195,8 +195,6 @@ struct KnowledgeGraphResponse: Codable, Equatable, Sendable {
   }
 }
 
-typealias KnowledgeGraphPageResponse = KnowledgeGraphResponse
-
 /// Order-independent graph union used only for the in-memory canonical fetch.
 /// It deliberately has no storage side effects: canonical pages are never
 /// written to `KnowledgeGraphStorage`.
@@ -448,11 +446,6 @@ extension APIClient {
       body: EmptyBody(),
       expectedOwnerId: expectedOwnerId,
       authorizationSnapshot: pinnedAuthorization)
-  }
-
-  /// Delete the knowledge graph
-  func deleteKnowledgeGraphImpl() async throws {
-    return try await delete("v1/knowledge-graph")
   }
 
   /// Return-only SSOT extraction through managed knowledge_graph (OpenRouter Luna).

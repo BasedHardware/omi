@@ -226,27 +226,6 @@ final class HubSystemInstructionTests: XCTestCase {
     XCTAssertFalse(binding.beginRequest("request-a"))
   }
 
-  @MainActor
-  func testRealtimeChatLaneRejectsWrongOwnerBeforeStartingTheBridge() async {
-    let ownerFixture = RuntimeOwnerAuthorityTestFixture()
-    await ownerFixture.establish(authOwnerID: "voice-owner-a")
-    let provider = ChatProvider()
-
-    do {
-      _ = try await provider.askChatLaneForSpokenAnswer(
-        prompt: "private question",
-        invocationID: "voice-tool-owner-bound",
-        expectedOwnerID: "voice-owner-b")
-      XCTFail("Expected the mismatched owner to fail closed")
-    } catch RealtimeChatLaneError.ownerChanged {
-      // Expected before bridge startup or query execution.
-    } catch {
-      XCTFail("Unexpected error: \(error)")
-    }
-
-    await ownerFixture.restore()
-  }
-
   func testInstructionUsesExactKernelContextAndVoiceLanguagePresentation() {
     let kernelContext = "[Kernel Context Snapshot]\n{\"sourceOutcomes\":[{\"source\":\"identity\"}]}"
     let instr = RealtimeHubTools.systemInstruction(

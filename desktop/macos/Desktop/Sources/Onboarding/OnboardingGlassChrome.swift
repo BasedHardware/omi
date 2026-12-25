@@ -8,7 +8,7 @@
 //
 //  1. **The card *is* the ground, and it is the shared one.** A first-run screen has nothing under it
 //     but the wallpaper, so it wears `inkGlassPanel` — the same material, scrim, corner, edge and
-//     ambient shadow every other destination gets from `PageGlassLane`. It draws **one** ground and
+//     ambient shadow every other destination gets from `PageGlassLanePanel`. It draws **one** ground and
 //     never a second: no colour, no image, no `Material`, and no extra wash stacked on the panel. The
 //     scrim is tuned against a contrast floor *and* `InkGlass.interferenceRatio`, and a surface that
 //     grounds itself twice reads as two materials on one desktop. What replaced the dark art here is
@@ -155,7 +155,7 @@ extension View {
   /// window had a ground.** `ShellGlassGround` installed an `InkGlassView` as the window's
   /// `contentView`, so a first-run card floated on a full-bleed slab of glass and painting a second
   /// scrim on it would have spent the passthrough budget twice. `ShellWindowChrome` retired that
-  /// slab; every other destination was handed its own panel in the same change (`PageGlassLane`) and
+  /// slab; every other destination was handed its own panel in the same change (`PageGlassLanePanel`) and
   /// this one was not. A wash is not a surface: `Ink.rowFill` is 4.5% of `labelColor`, so over a
   /// bright photograph of a city it leaves the ground *the photograph*, and the reported defect is a
   /// faint rounded outline with near-black type on skyline inside it.
@@ -172,7 +172,7 @@ extension View {
     glassContent()
       // The step's own content stops at the corner. Without this a scrolling thread, a chip row or a
       // full-width capsule paints over the squircle and out onto the wallpaper — the same clip
-      // `PageGlassLane` puts on a hosted page, for the same reason.
+      // `PageGlassLanePanel` puts on a hosted page, for the same reason.
       .clipShape(RoundedRectangle(cornerRadius: OnboardingGlass.panelRadius, style: .continuous))
       .inkGlassPanel(cornerRadius: OnboardingGlass.panelRadius, shadow: .ambient)
   }

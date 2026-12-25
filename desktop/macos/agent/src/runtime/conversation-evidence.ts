@@ -353,11 +353,6 @@ export function conversationEvidenceForBackendImport(metadataJson: string): stri
   });
 }
 
-export function conversationEvidenceById(metadataJson: string, evidenceId: string): ConversationEvidence | null {
-  const envelope = parseConversationEvidenceMetadata(metadataJson);
-  return envelope?.items.find((item) => item.id === evidenceId) ?? null;
-}
-
 export function conversationEvidenceMatches(item: ConversationEvidence, query: string): boolean {
   const normalized = query.trim().toLocaleLowerCase();
   if (!normalized) return false;

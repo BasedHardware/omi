@@ -208,21 +208,7 @@ class AnalyticsManager {
     PostHogManager.shared.reset()
   }
 
-  // MARK: - Opt In/Out
-
-  func optInTracking() {
-    PostHogManager.shared.optIn()
-  }
-
-  func optOutTracking() {
-    PostHogManager.shared.optOut()
-  }
-
   // MARK: - Onboarding Events
-
-  func onboardingStepCompleted(step: Int, stepName: String) {
-    PostHogManager.shared.onboardingStepCompleted(step: step, stepName: stepName)
-  }
 
   func onboardingHowDidYouHear(source: String) {
     let props: [String: Any] = ["source": source, "is_referral": source == "Friend"]
@@ -237,11 +223,6 @@ class AnalyticsManager {
     var props = properties
     props["tool"] = ChatTelemetryDimension.toolName(tool)
     PostHogManager.shared.track("Onboarding Chat Tool Used", properties: props)
-  }
-
-  func onboardingChatMessage(role: String, step: String) {
-    let props: [String: Any] = ["role": role, "step": step]
-    PostHogManager.shared.track("Onboarding Chat Message", properties: props)
   }
 
   /// Track onboarding chat shape without sending the user's message content.
@@ -538,10 +519,6 @@ class AnalyticsManager {
       permission: permission, extraProperties: extraProperties)
   }
 
-  func permissionDenied(permission: String, extraProperties: [String: Any] = [:]) {
-    PostHogManager.shared.permissionDenied(permission: permission, extraProperties: extraProperties)
-  }
-
   func permissionSkipped(permission: String, extraProperties: [String: Any] = [:]) {
     PostHogManager.shared.permissionSkipped(
       permission: permission, extraProperties: extraProperties)
@@ -834,10 +811,6 @@ class AnalyticsManager {
     PostHogManager.shared.memoryDeleted(conversationId: conversationId)
   }
 
-  func memoryShareButtonClicked(conversationId: String) {
-    PostHogManager.shared.memoryShareButtonClicked(conversationId: conversationId)
-  }
-
   func shareAction(category: String, properties: [String: Any] = [:]) {
     var props = properties
     props["category"] = category
@@ -891,12 +864,6 @@ class AnalyticsManager {
     PostHogManager.shared.settingsPageOpened()
   }
 
-  // MARK: - Page/Screen Views (PostHog specific, but tracked in both)
-
-  func pageViewed(_ pageName: String) {
-    PostHogManager.shared.pageViewed(pageName)
-  }
-
   // MARK: - Account Events
 
   func deleteAccountClicked() {
@@ -913,19 +880,11 @@ class AnalyticsManager {
 
   // MARK: - Navigation Events
 
-  func tabChanged(tabName: String) {
-    PostHogManager.shared.tabChanged(tabName: tabName)
-  }
-
   func conversationDetailOpened(conversationId: String) {
     PostHogManager.shared.conversationDetailOpened(conversationId: conversationId)
   }
 
   // MARK: - Chat Events (Additional)
-
-  func chatAppSelected(appId: String?, appName: String?) {
-    PostHogManager.shared.chatAppSelected(appId: appId, appName: appName)
-  }
 
   func chatCleared() {
     PostHogManager.shared.chatCleared()
@@ -996,17 +955,6 @@ class AnalyticsManager {
     guard !Self.isDevBuild else { return }
     PostHogManager.shared.track(
       "claude_oauth_browser_opened",
-      properties: [
-        "harness": boundedAnalyticsIdentifier(harness),
-        "bridge_mode": boundedAnalyticsIdentifier(bridgeMode),
-      ]
-    )
-  }
-
-  func claudeOAuthCallbackTimeout(harness: String, bridgeMode: String) {
-    guard !Self.isDevBuild else { return }
-    PostHogManager.shared.track(
-      "claude_oauth_callback_timeout",
       properties: [
         "harness": boundedAnalyticsIdentifier(harness),
         "bridge_mode": boundedAnalyticsIdentifier(bridgeMode),
@@ -1157,10 +1105,6 @@ class AnalyticsManager {
 
   func rewindScreenshotViewed(timestamp: Date) {
     PostHogManager.shared.rewindScreenshotViewed(timestamp: timestamp)
-  }
-
-  func rewindTimelineNavigated(direction: String) {
-    PostHogManager.shared.rewindTimelineNavigated(direction: direction)
   }
 
   // MARK: - Proactive Assistant Events (Desktop-specific)

@@ -395,17 +395,6 @@ final class APIKeyService: ObservableObject {
     return digest.map { String(format: "%02x", $0) }.joined()
   }
 
-  /// Map of provider → (key, fingerprint) for every provider the user has configured.
-  nonisolated static var byokSnapshot: [BYOKProvider: (key: String, fingerprint: String)] {
-    var out: [BYOKProvider: (String, String)] = [:]
-    for provider in BYOKProvider.allCases {
-      if let key = byokKey(provider) {
-        out[provider] = (key, byokFingerprint(key))
-      }
-    }
-    return out
-  }
-
   /// The selected keys that need validation. Runtime request builders must use
   /// `activeBYOKSnapshot` instead so a raw or rotated key is never attached before enrollment.
   nonisolated static var byokActivationCandidateSnapshot: [BYOKProvider: (key: String, fingerprint: String)] {

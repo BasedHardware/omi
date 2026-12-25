@@ -205,7 +205,7 @@ struct MemoryExportRow: View {
     return subtitle.isEmpty ? destination.description : subtitle
   }
 
-  // Mirrors ImportConnectorRow: one horizontal row with the integration name,
+  // One horizontal row with the integration name,
   // a single status line, and the action pill — no stacked description block that
   // wraps "Claude / Claude Code" away from its Connect control.
   var body: some View {
@@ -265,8 +265,6 @@ final class MemoryExportDestinationSheetModel: ObservableObject {
   @Published var isRunning = false
   @Published var statusMessage: String?
   @Published var errorMessage: String?
-  @Published var notionToken = ""
-  @Published var notionParentPageID = ""
   @Published var obsidianVaultPath = ""
   @Published var mcpKey: String?
   @Published var isLoadingMCPKey = false
@@ -1276,36 +1274,6 @@ struct MemoryExportDestinationSheet: View {
       return ("Copy & open", "Preparing…")
     case .agents, .claudeCode, .codex, .openclaw, .hermes:
       return ("Copy", "…")
-    }
-  }
-
-  private func textField(_ title: String, text: Binding<String>, isSecure: Bool = false)
-    -> some View
-  {
-    VStack(alignment: .leading, spacing: OmiSpacing.xs) {
-      Text(title)
-        .scaledFont(size: OmiType.caption, weight: .medium)
-        .foregroundColor(Ink.secondary)
-
-      Group {
-        if isSecure {
-          SecureField(title, text: text)
-        } else {
-          TextField(title, text: text)
-        }
-      }
-      .textFieldStyle(.plain)
-      .foregroundColor(Ink.primary)
-      .padding(.horizontal, OmiSpacing.md)
-      .padding(.vertical, OmiSpacing.md)
-      .background(
-        RoundedRectangle(cornerRadius: OmiChrome.chipRadius, style: .continuous)
-          .fill(Ink.rowFill)
-          .overlay(
-            RoundedRectangle(cornerRadius: OmiChrome.chipRadius, style: .continuous)
-              .stroke(Ink.rowFill, lineWidth: 1)
-          )
-      )
     }
   }
 

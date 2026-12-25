@@ -14,7 +14,7 @@
 //
 //  So the window is now genuinely transparent (`WindowGlass.wear`, which is `isOpaque = false` plus a
 //  clear `backgroundColor`) and every surface positions and grounds itself: the top bar, Home's two
-//  panels, and `PageGlassLane` for every other destination. **Do not reintroduce a full-bleed SwiftUI
+//  panels, and `PageGlassLanePanel` for every other destination. **Do not reintroduce a full-bleed SwiftUI
 //  background here** — that is the 32 pt seam, drawn again.
 //
 //  ## The chrome that had to go with it

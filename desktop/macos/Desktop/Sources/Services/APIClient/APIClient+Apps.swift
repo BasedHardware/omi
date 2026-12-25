@@ -292,31 +292,6 @@ struct OmiAppsV2Response: Codable, Sendable {
 // MARK: - Apps API
 
 extension APIClient {
-
-  /// Fetches apps from the API
-  func getApps(
-    capability: String? = nil,
-    category: String? = nil,
-    limit: Int = 50,
-    offset: Int = 0
-  ) async throws -> [OmiApp] {
-    var queryItems: [String] = [
-      "limit=\(limit)",
-      "offset=\(offset)",
-    ]
-
-    if let capability = capability {
-      queryItems.append("capability=\(capability)")
-    }
-
-    if let category = category {
-      queryItems.append("category=\(category)")
-    }
-
-    let endpoint = "v1/apps?\(queryItems.joined(separator: "&"))"
-    return try await get(endpoint)
-  }
-
   /// Fetches apps grouped by capability (v2 API - matches Flutter/Python backend)
   /// Returns groups: Featured, Integrations, Chat Assistants, Summary Apps, Realtime Notifications
   /// Fetches all apps with real rating data from v1/apps
@@ -383,11 +358,6 @@ extension APIClient {
   /// Fetches app reviews
   func getAppReviews(appId: String) async throws -> [OmiAppReview] {
     return try await get("v1/apps/\(appId)/reviews")
-  }
-
-  /// Fetches user's enabled apps
-  func getEnabledApps() async throws -> [OmiApp] {
-    return try await get("v1/apps/enabled")
   }
 
   /// Enables an app for the current user

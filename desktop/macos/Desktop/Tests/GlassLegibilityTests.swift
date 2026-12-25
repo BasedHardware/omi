@@ -280,48 +280,13 @@ final class GlassLegibilityTests: XCTestCase {
     )
   }
 
-  func testHomeProseAndTheAskBarsFilledButtonsAreReadableWhereTheyAreDrawn() {
+  func testHomeProseIsReadableWhereItIsDrawn() {
     // Home's two rungs land straight on the panel now that the canvas is gone.
     for (name, color) in [("ink", HomePalette.ink), ("secondary", HomePalette.secondary)] {
       XCTAssertGreaterThanOrEqual(
         contrastOnGlass(color), 4.5,
         "HomePalette.\(name) fails WCAG AA on the glass Home is actually drawn on.")
     }
-
-    // The ask bar's Send / Stop / active-Connect were a white disc with a black glyph and a white
-    // capsule with black text — a filled control picked for a near-black page, which on light
-    // glass is a control you cannot find wearing a label you can read. Both halves have to work:
-    // the label against its own fill, and the fill against the panel it sits on.
-    XCTAssertGreaterThanOrEqual(
-      contrast(HomeAskBarPalette.primaryLabel, on: HomeAskBarPalette.primaryFill), 4.5,
-      "The ask bar's filled action button cannot read its own label.")
-    XCTAssertGreaterThanOrEqual(
-      contrastOnGlass(HomeAskBarPalette.primaryFill), 3.0,
-      """
-      The ask bar's primary action does not clear the 3:1 non-text bar against the panel, so the \
-      button itself is invisible even when the glyph on it is not.
-      """
-    )
-    XCTAssertGreaterThanOrEqual(
-      contrast(HomeAskBarPalette.secondaryLabel, on: HomeAskBarPalette.secondaryFill(isHovering: false)),
-      4.5,
-      "Connect-at-rest cannot read its own label.")
-  }
-
-  func testTheAskBarsRestAndEngagedStatesAreTellableApart() {
-    // The well was one wash at two alphas eight percent apart — about 0.4/255 once composited,
-    // i.e. a focus state with no visible difference. Hover and focus are the only feedback this
-    // control has; if they collapse, the bar never looks focused.
-    let rest = composite(resolved(HomeAskBarPalette.wellFill(isEngaged: false)), over: glassGround)
-    let engaged = composite(resolved(HomeAskBarPalette.wellFill(isEngaged: true)), over: glassGround)
-    XCTAssertGreaterThan(
-      abs(relativeLuminance(rest) - relativeLuminance(engaged)), 0.005,
-      "The ask bar's resting and engaged wells composite to the same colour.")
-
-    XCTAssertNotEqual(
-      HomeAskBarPalette.wellStroke(isFocused: true, isDropTargeted: false),
-      HomeAskBarPalette.wellStroke(isFocused: false, isDropTargeted: false),
-      "The focus ring is the same colour as the resting edge; focus is invisible.")
   }
 
   // MARK: - The ground is not a colour, it is a picture of another app

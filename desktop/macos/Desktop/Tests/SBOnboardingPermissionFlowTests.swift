@@ -664,28 +664,4 @@ final class AppStatePermissionProbeTests: XCTestCase {
       candidates: [], frontmostName: "none", finderProcessID: nil)
     XCTAssertEqual(AppState.axProbeResult(targets: targets), .indeterminate)
   }
-
-  func testFirstUnaskedScanAwaitsItsCurrentOffMainProbeBeforeSkipping() async {
-    let appState = AppState()
-    let model = SBOnboardingModel(appState: appState, chatProvider: ChatProvider(), onComplete: nil)
-    var probedKeys: [String] = []
-
-    let target = await model.firstUnaskedStepAwaitingCurrentProbes(from: .automation) { key in
-      probedKeys.append(key)
-      await Task.yield()
-      // Each probe answers only its own permission, so a step is skipped only
-      // after its own probe is awaited — the automation grant must not leak a
-      // skip past the notifications step.
-      switch key {
-      case "automation": model.appState.hasAutomationPermission = true
-      case "notifications": model.appState.hasNotificationPermission = true
-      default: break
-      }
-    }
-
-    XCTAssertEqual(probedKeys, ["automation", "notifications"])
-    XCTAssertEqual(target, .shortcutOpen)
-    XCTAssertEqual(model.autoState, .on)
-    XCTAssertEqual(model.notifState, .on)
-  }
 }

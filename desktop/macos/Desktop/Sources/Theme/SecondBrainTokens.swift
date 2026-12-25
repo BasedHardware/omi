@@ -71,30 +71,6 @@ package struct SBTheme: Equatable, Sendable {
 
   package var isLight: Bool { mode == .light }
 
-  // Ink base the alpha scale is layered on.
-  private var inkBase: Color {
-    isLight ? Color(hex: 0x1A1C22) : Color(hex: 0xFFFFFF)
-  }
-
-  /// Ink/fill token at the design's alpha for the current theme.
-  package func ink(_ token: SBInk) -> Color {
-    let a = token.alphas
-    return inkBase.opacity(isLight ? a.light : a.dark)
-  }
-
-  // MARK: Solid inks
-  /// Primary text / logo tint.
-  package var ink: Color { isLight ? Color(hex: 0x1D1D1F) : Color(hex: 0xFFFFFF) }
-  /// Inverted ink — the ONLY accent (button fills / their text-on-ink).
-  package var inkInverted: Color { isLight ? Color(hex: 0xFFFFFF) : Color(hex: 0x0D0D0D) }
-
-  // MARK: Surfaces
-  package var background: Color { isLight ? Color(hex: 0xF5F5F7) : Color(hex: 0x0E0F11) }
-  /// Glass panel fill (used with a blur material behind it).
-  package var panel: Color { isLight ? Color(hex: 0xFFFFFF).opacity(0.82) : Color(hex: 0x0F0F11).opacity(0.72) }
-  /// Opaque raised panel (palette / popovers).
-  package var panel2: Color { isLight ? Color(hex: 0xFFFFFF).opacity(0.98) : Color(hex: 0x12121A).opacity(0.98) }
-
   // MARK: Notch pill — BLACK GLASS IN BOTH THEMES (final design decision)
   package var pillBackground: Color {
     isLight ? Color(hex: 0x0A0A0C).opacity(0.85) : Color(hex: 0x0A0A0C).opacity(0.80)
@@ -102,16 +78,6 @@ package struct SBTheme: Equatable, Sendable {
   /// Ink scale *inside* the pill is always the dark (white-on-black) scale.
   package func pillInk(_ token: SBInk) -> Color { Color.white.opacity(token.alphas.dark) }
   package var pillInkSolid: Color { .white }
-  package var pillInkInverted: Color { Color(hex: 0x0D0D0D) }
-
-  // MARK: Wallpaper — ridgeline hills + horizon glow
-  package var hillA: Color { isLight ? Color(hex: 0xE9E9EE) : Color(hex: 0x1B1D22) }
-  package var hillA2: Color { isLight ? Color(hex: 0xF2F2F5) : Color(hex: 0x101114) }
-  package var hillB: Color { isLight ? Color(hex: 0xE1E1E7) : Color(hex: 0x17181D) }
-  package var hillB2: Color { isLight ? Color(hex: 0xECECF0) : Color(hex: 0x0E0F12) }
-  package var hillC: Color { isLight ? Color(hex: 0xD9D9E0) : Color(hex: 0x131418) }
-  package var hillC2: Color { isLight ? Color(hex: 0xE6E6EB) : Color(hex: 0x0D0E10) }
-  package var glowTint: Color { isLight ? Color.white.opacity(0.90) : Color(hex: 0xC8D2E1).opacity(0.09) }
 }
 
 // MARK: - Environment plumbing
@@ -140,33 +106,12 @@ package final class SBThemeManager: ObservableObject {
   package var theme: SBTheme { SBTheme(mode) }
 }
 
-/// Injects the current SBTheme + matching color scheme into the environment.
-package struct SBThemeEnvironmentModifier: ViewModifier {
-  @ObservedObject private var manager = SBThemeManager.shared
-
-  package init() {}
-
-  package func body(content: Content) -> some View {
-    content
-      .environment(\.sbTheme, manager.theme)
-      .preferredColorScheme(manager.mode == .light ? .light : .dark)
-  }
-}
-
 extension View {
-  /// Apply at the app root to drive the Second Brain theme.
-  package func withSecondBrainTheme() -> some View { modifier(SBThemeEnvironmentModifier()) }
 }
 
 // MARK: - Motion (verbatim timings from the design)
 
 package enum SBMotion {
-  /// Standard state change: single ease-out, 180–240ms.
-  package static let standard = Animation.timingCurve(0.3, 0.7, 0.3, 1.0, duration: 0.22)
-  /// Notch pill expansions: 240ms ease-out.
-  package static let pill = Animation.timingCurve(0.3, 0.7, 0.3, 1.0, duration: 0.24)
-  /// Chat/message entrance: fade + translateY, ~280ms.
-  package static let message = Animation.easeOut(duration: 0.28)
   /// Toggle knob slide.
   package static let toggle = Animation.easeOut(duration: 0.18)
 

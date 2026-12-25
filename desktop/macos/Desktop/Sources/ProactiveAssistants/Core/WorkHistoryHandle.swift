@@ -10,8 +10,6 @@ struct WorkHistoryHandle: Equatable, Hashable, Codable, Sendable {
   var kind: WorkHistoryHandleKind
   var value: String
 
-  var identityKey: String { "\(kind.rawValue)::\(value)" }
-
   var isDurable: Bool { kind == .url || kind == .file }
 
   func jsonObject() -> [String: String] {
@@ -38,20 +36,6 @@ struct WorkHistoryHandle: Equatable, Hashable, Codable, Sendable {
     let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !app.isEmpty, !cleaned.isEmpty else { return nil }
     return WorkHistoryHandle(kind: .appWindow, value: "\(app)\n\(cleaned)")
-  }
-
-  static func decodeList(from json: String?) -> [WorkHistoryHandle] {
-    guard let json, let data = json.data(using: .utf8),
-      let objects = try? JSONDecoder().decode([WorkHistoryHandle].self, from: data)
-    else { return [] }
-    return objects
-  }
-
-  static func encodeList(_ handles: [WorkHistoryHandle]) -> String {
-    guard let data = try? JSONEncoder().encode(handles),
-      let text = String(data: data, encoding: .utf8)
-    else { return "[]" }
-    return text
   }
 
   static func primary(in handles: [WorkHistoryHandle]) -> WorkHistoryHandle? {

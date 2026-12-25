@@ -211,11 +211,6 @@ function text(value: unknown): string {
   return value === null || value === undefined ? "" : String(value);
 }
 
-function number(value: unknown, fallback = 0): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
 const DESKTOP_APPROVAL_TOOLS = new Set([
   "list_message_chats",
   "read_message_history",

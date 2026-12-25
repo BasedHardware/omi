@@ -24,8 +24,7 @@ import SwiftUI
 
 /// The query bar: a glyph, the query, and what the keyboard can do about it.
 ///
-/// Used both inside Rewind's own top band and, via `panel`, as a free-standing sheet of glass above
-/// the results. The bar's furniture is the same either way; only the ground under it changes.
+/// Used inside Rewind's own top band.
 struct RewindSearchBar: View {
   @Binding var query: String
   var placeholder: String = RewindSearchMetrics.placeholder
@@ -124,42 +123,3 @@ struct RewindSearchBar: View {
   }
 
 }
-
-extension RewindSearchBar {
-  /// The bar as a free-standing sheet of glass — the first of the surface's two objects.
-  ///
-  /// The panel is what makes the arrangement read as two things rather than one: it carries its own
-  /// corner and its own ambient shadow, and `RewindSearchLayout.panelGap` of real air sits under it.
-  var panel: some View {
-    self
-      .padding(.horizontal, RewindSearchLayout.panelPaddingHorizontal)
-      .frame(width: RewindSearchLayout.panelWidth, alignment: .leading)
-      .inkGlassPanel(cornerRadius: RewindSearchLayout.panelCornerRadius, shadow: .ambient)
-      .contentShape(
-        RoundedRectangle(cornerRadius: RewindSearchLayout.panelCornerRadius, style: .continuous))
-  }
-}
-
-#if canImport(PreviewsMacros)
-  private struct RewindSearchBarPreview: View {
-    @FocusState private var focused: Bool
-    @State private var empty = ""
-    @State private var typed = "claude"
-
-    var body: some View {
-      VStack(spacing: RewindSearchLayout.panelGap) {
-        RewindSearchBar(query: $empty, focus: $focused).panel
-        RewindSearchBar(
-          query: $typed, isSearching: false, countLabel: "48 results", focus: $focused
-        ).panel
-      }
-      .padding(RewindSearchLayout.shadowMargin)
-    }
-  }
-
-  #Preview {
-    RewindSearchBarPreview()
-      .frame(width: RewindSearchLayout.surfaceWidth)
-      .background(Ink.surface)
-  }
-#endif

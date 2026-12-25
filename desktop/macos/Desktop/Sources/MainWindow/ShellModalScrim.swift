@@ -7,7 +7,7 @@
 //  `Color.black.opacity(…).ignoresSafeArea()` no longer dims "the app" — it stamps a hard-edged dark
 //  rectangle, in the shape of an invisible window, straight onto the user's wallpaper. It is the same
 //  failure as the window shadow `ShellWindowChrome.glassKind` fixed and as the full-bleed ground
-//  `PageGlassLane` replaced: **a window-scale paint on a window that has no visible extent.**
+//  `PageGlassLanePanel` replaced: **a window-scale paint on a window that has no visible extent.**
 //
 //  ## A dim still has to do its job
 //
@@ -26,22 +26,21 @@
 //
 //  The same dim is mounted in three different coordinate spaces: over the whole shell
 //  (`DesktopHomeView`'s overlays), inside the content area under the top bar (Home and Rewind own
-//  their panels, so `PageGlassLanePolicy` hands them that whole surface), and inside a page that is
+//  their panels, so they get that whole surface), and inside a page that is
 //  *already* a panel on the lane. Filling the host is right in exactly one of those and catastrophic
 //  in the other two; clamping to the lane is right in two and leaves an undimmed 24 pt border of glass
 //  in the third.
 //
 //  The first version of this file made that a parameter at every call site. That is the shape this
 //  defect keeps coming back in — one more thing for a caller to get wrong, on the routes nobody looks
-//  at, silently. So the **surface publishes what it is** and the dim reads it: `PageGlassLane` already
-//  knows whether it wrapped a destination in a panel or handed it the whole area, because that is the
-//  one decision it exists to make. A modal mounted anywhere gets the right bounds without being told,
+//  at, silently. So the **surface publishes what it is** and the dim reads it: `PageGlassLanePanel` already
+//  knows it wrapped a destination in a panel. A modal mounted anywhere gets the right bounds without being told,
 //  a new page inherits it by being a page, and the wiring is one hermetic assertion rather than an
 //  audit of every `dismissableSheet` in the app.
 //
 //  Every number here is delegated: the lane is the top bar's (`TopNavigationLayoutMetrics`), the corner
 //  and the gaps are `InkGlass`'s and `PageGlassLaneLayout`'s. Nothing restates a value that already
-//  exists, for the reason `PageGlassLane` does not either.
+//  exists, for the reason `PageGlassLanePanel` does not either.
 //
 //  Brand: `Ink.primary` — `labelColor`, one neutral, never a hue (INV-UI-1).
 //
@@ -67,12 +66,12 @@ enum ShellModalScrimBounds: Equatable, Sendable, CaseIterable {
   case wholeShell
 
   /// Mounted inside the shell's content area, below the top bar: a destination that owns its panels
-  /// and is therefore handed the whole surface (Home, Rewind — see `PageGlassLanePolicy`). Same lane,
+  /// and is therefore handed the whole surface (Home, Rewind). Same lane,
   /// but the drag band is already above this host.
   case contentArea
 
   /// Mounted inside a surface that already has its own extent and corner — a page riding on
-  /// `PageGlassLane`'s panel. The dim fills that surface exactly, so its edges are the surface's
+  /// `PageGlassLanePanel`. The dim fills that surface exactly, so its edges are the surface's
   /// edges.
   case ownSurface
 }
@@ -86,7 +85,7 @@ private struct ShellModalScrimBoundsKey: EnvironmentKey {
 extension EnvironmentValues {
   /// What the nearest enclosing surface is, for any modal dim mounted inside it.
   ///
-  /// Written by `PageGlassLane` and read by `ShellModalScrim`. A view that is not inside one gets
+  /// Written by `PageGlassLanePanel` and read by `ShellModalScrim`. A view that is not inside one gets
   /// `.wholeShell`, which is correct for the shell's own overlays and safe everywhere else.
   var shellModalScrimBounds: ShellModalScrimBounds {
     get { self[ShellModalScrimBoundsKey.self] }

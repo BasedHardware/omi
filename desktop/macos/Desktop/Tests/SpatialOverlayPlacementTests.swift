@@ -120,22 +120,6 @@ final class SpatialOverlayPlacementTests: XCTestCase {
     XCTAssertEqual(selected?.id, "left")
   }
 
-  func testImageRectToWindowRectConvertsTopLeftPixelsToAppKitGlobal() {
-    let windowFrame = CGRect(x: 100, y: 100, width: 800, height: 600)
-    let imageRect = CGRect(x: 700, y: 540, width: 80, height: 40)
-
-    let converted = SpatialOverlayGeometry.imageRectToWindowRect(
-      imageRect,
-      imageSize: CGSize(width: 800, height: 600),
-      windowFrame: windowFrame
-    )
-
-    XCTAssertEqual(converted.minX, 800, accuracy: 0.1)
-    XCTAssertEqual(converted.minY, 120, accuracy: 0.1)
-    XCTAssertEqual(converted.width, 80, accuracy: 0.1)
-    XCTAssertEqual(converted.height, 40, accuracy: 0.1)
-  }
-
   func testHardExclusionRejectsCandidate() {
     let exclusion = SpatialOverlayExclusionZone(
       rect: CGRect(x: 520, y: 440, width: 400, height: 160),

@@ -1931,12 +1931,6 @@ extension ChatContentBlock {
     return Self.canonicalSpawnReceipt(in: output)?.provider
   }
 
-  /// Parse a labeled `key: value` line from a spawn_agent tool block's output.
-  static func labeledSpawnValue(in block: ChatContentBlock, keys: [String]) -> String? {
-    guard case .toolCall(_, _, _, _, _, let output) = block, let output else { return nil }
-    return labeledValue(in: output, keys: keys)
-  }
-
   private static func labeledValue(in output: String, keys: [String]) -> String? {
     let keySet = Set(keys.map { $0.lowercased() })
     for line in output.components(separatedBy: .newlines) {

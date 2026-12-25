@@ -224,10 +224,6 @@ final class SBOnboardingSkipPermissionIntentTests: XCTestCase {
     XCTAssertTrue(
       UserDefaults.standard.bool(forKey: .onboardingAccessibilitySkipped),
       "The sidebar needs a durable record that this user skipped, not lost, accessibility")
-    XCTAssertFalse(
-      SBOnboardingPermissionIntentPolicy.accessibilityDenied(
-        hasCompletedOnboarding: true, accessibilityUsable: false, skippedInOnboarding: true),
-      "A deliberate skip must not read as denied")
   }
 
   func testAllowAccessibilityClearsTheSkipMarker() {
@@ -239,37 +235,5 @@ final class SBOnboardingSkipPermissionIntentTests: XCTestCase {
     model.answerAccessibility()
 
     XCTAssertFalse(UserDefaults.standard.bool(forKey: .onboardingAccessibilitySkipped))
-  }
-
-  // MARK: - Sidebar denied projection
-
-  func testScreenRecordingDeniedRequiresCaptureIntentOn() {
-    // Intent on + grant missing = the user wants Rewind and macOS hasn't delivered.
-    XCTAssertTrue(
-      SBOnboardingPermissionIntentPolicy.screenRecordingDenied(
-        hasCompletedOnboarding: true, screenAnalysisIntentEnabled: true, permissionGranted: false))
-    // Skipped (intent off): not denied — the user's standing choice is off.
-    XCTAssertFalse(
-      SBOnboardingPermissionIntentPolicy.screenRecordingDenied(
-        hasCompletedOnboarding: true, screenAnalysisIntentEnabled: false, permissionGranted: false))
-    // Granted: never denied.
-    XCTAssertFalse(
-      SBOnboardingPermissionIntentPolicy.screenRecordingDenied(
-        hasCompletedOnboarding: true, screenAnalysisIntentEnabled: true, permissionGranted: true))
-    // Before onboarding completes there is no "denied" to report.
-    XCTAssertFalse(
-      SBOnboardingPermissionIntentPolicy.screenRecordingDenied(
-        hasCompletedOnboarding: false, screenAnalysisIntentEnabled: true, permissionGranted: false))
-  }
-
-  func testAccessibilityDeniedKeepsLegacyMissingReadWithoutSkipMarker() {
-    // Absent marker (pre-marker completions) keeps the previous missing-as-denied
-    // read, so existing installs do not silently lose their sidebar warning.
-    XCTAssertTrue(
-      SBOnboardingPermissionIntentPolicy.accessibilityDenied(
-        hasCompletedOnboarding: true, accessibilityUsable: false, skippedInOnboarding: false))
-    XCTAssertFalse(
-      SBOnboardingPermissionIntentPolicy.accessibilityDenied(
-        hasCompletedOnboarding: true, accessibilityUsable: true, skippedInOnboarding: false))
   }
 }

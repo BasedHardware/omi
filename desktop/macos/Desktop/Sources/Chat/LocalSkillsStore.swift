@@ -11,8 +11,6 @@ extension Notification.Name {
 /// so saving a file is all it takes for a skill to reach chat. Users can also
 /// drop skill folders in by hand.
 enum LocalSkillsStore {
-  static let maxSkillBytes = 128 * 1024
-
   struct Skill: Identifiable, Equatable {
     let slug: String
     let name: String

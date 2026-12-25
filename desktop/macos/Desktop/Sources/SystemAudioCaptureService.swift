@@ -90,23 +90,6 @@ class SystemAudioCaptureService: @unchecked Sendable {
 
   // MARK: - Permission Checking
 
-  /// Check if system audio capture permission is available
-  /// Note: Core Audio Taps don't have a preflight API like screen capture.
-  /// Permission is granted implicitly on first use, or may require entitlements.
-  static func checkPermission() -> Bool {
-    // For Core Audio Taps, there's no explicit permission API.
-    // The system will prompt when we first try to create a tap.
-    // Return true to indicate we can attempt capture.
-    return true
-  }
-
-  /// Request system audio capture permission
-  /// Returns true if permission is available (macOS 14.4+)
-  static func requestPermission() async -> Bool {
-    // Core Audio Taps permission is handled at capture time
-    return true
-  }
-
   /// Prime the Core Audio process-tap consent DURING onboarding.
   ///
   /// The system-audio capture path uses a global process tap

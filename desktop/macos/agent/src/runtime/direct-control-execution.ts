@@ -197,12 +197,6 @@ export class DirectControlExecutionBroker {
     return aborted;
   }
 
-  transitionOwner(previousOwnerId: string, nextOwnerId: string): number {
-    return previousOwnerId === nextOwnerId
-      ? 0
-      : this.abortOwner(previousOwnerId, "owner_changed");
-  }
-
   abortAll(): number {
     const owners = new Set<string>();
     for (const state of this.activeLeases.values()) owners.add(state.ownerId);

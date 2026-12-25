@@ -38,19 +38,6 @@ enum SpineKind: String, CaseIterable, Identifiable, Sendable {
   case screen
 
   var id: String { rawValue }
-
-  var title: String {
-    switch self {
-    case .everything: return "Everything"
-    case .conversations: return "Conversations"
-    case .memories: return "Memories"
-    case .tasks: return "Tasks"
-    case .screen: return "Screen"
-    }
-  }
-
-  /// The chips, in the order they are shown.
-  static let chips: [SpineKind] = [.everything, .conversations, .memories, .tasks, .screen]
 }
 
 // MARK: - Leaves

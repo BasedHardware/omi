@@ -194,11 +194,6 @@ struct AgentTimelineRef: Equatable {
       || !(sessionId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
       || !(runId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
   }
-
-  /// Kernel lookup prefers run, then session, then pill externalRefId.
-  var hydratePreference: AgentTimelineHydratePreference {
-    AgentTimelineHydratePreference.make(pillId: pillId, sessionId: sessionId, runId: runId)
-  }
 }
 
 /// Pure ordering for open-by-id hydrate (unit-testable without kernel I/O).
@@ -736,27 +731,6 @@ struct ChatQuestionCardContinuation: Sendable {
       assistantTurnID: receipt.assistantTurn.turnId
     )
   }
-
-  static func tailResumeCandidate(from messages: [ChatMessage]) -> ChatQuestionCardContinuation? {
-    guard let assistant = messages.last,
-      assistant.sender == .ai,
-      assistant.isStreaming,
-      assistant.hidesEmptyStreamingPlaceholder,
-      assistant.text.isEmpty,
-      assistant.contentBlocks.isEmpty,
-      let continuityKey = assistant.clientTurnId,
-      continuityKey.hasPrefix("qri_"),
-      messages.count >= 2
-    else { return nil }
-    let user = messages[messages.count - 2]
-    guard user.sender == .user, user.clientTurnId == continuityKey else { return nil }
-    return ChatQuestionCardContinuation(
-      continuityKey: continuityKey,
-      preparedAnswer: user.text,
-      userTurnID: user.id,
-      assistantTurnID: assistant.id
-    )
-  }
 }
 
 extension ChatMessage {
@@ -791,48 +765,6 @@ extension ChatMessage {
 }
 
 extension ChatContentBlock {
-  var copyableText: String? {
-    switch self {
-    case .text(_, let text):
-      let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-      return trimmed.isEmpty ? nil : trimmed
-    case .thinking(_, let text):
-      let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-      return trimmed.isEmpty ? nil : "Thinking:\n\(trimmed)"
-    case .discoveryCard(_, let title, _, let fullText):
-      let trimmed = fullText.trimmingCharacters(in: .whitespacesAndNewlines)
-      return trimmed.isEmpty ? title : "\(title)\n\(trimmed)"
-    case .questionCard(_, _, let text, _, _, _, _):
-      let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-      return trimmed.isEmpty ? nil : trimmed
-    case .taskCard:
-      return nil
-    case .goalLink(_, _, let summary), .captureLink(_, _, _, let summary),
-      .conversationLink(_, _, let summary, _), .memoryLink(_, _, let summary):
-      let trimmed = summary.trimmingCharacters(in: .whitespacesAndNewlines)
-      return trimmed.isEmpty ? nil : trimmed
-    case .citation:
-      return nil
-    // A copied answer is what Omi said, not the control offering the next turn.
-    case .followUp:
-      return nil
-    // Same rule for the review card: it is three controls over memories that already exist, not
-    // prose the reader would expect to find in a copied answer.
-    case .memoryReviewCard:
-      return nil
-    case .agentSpawn(_, _, _, _, let title, let objective, _):
-      let trimmed = objective.trimmingCharacters(in: .whitespacesAndNewlines)
-      return trimmed.isEmpty ? title : "\(title)\n\(trimmed)"
-    case .agentCompletion(_, _, _, _, let title, let promptSnippet, let output, _):
-      let body = [promptSnippet, output]
-        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .filter { !$0.isEmpty }
-        .joined(separator: "\n")
-      return body.isEmpty ? title : "\(title)\n\(body)"
-    case .toolCall:
-      return nil
-    }
-  }
 }
 enum ChatSender: Equatable {
   case user
@@ -877,50 +809,6 @@ enum ChatTurnOwner: Equatable {
 }
 
 extension ChatMessage {
-  /// Convert a backend message to a local ChatMessage
-  init(from db: ChatMessageDB) {
-    let resources = ChatResource.decodeResourcesFromMessageMetadata(db.metadata)
-    let contentBlocks =
-      db.contentBlocksJSON.flatMap(ChatContentBlockCodec.decode)
-      ?? ChatContentBlockCodec.decodeFromMessageMetadata(db.metadata)
-    self.init(
-      id: db.id,
-      text: db.text,
-      createdAt: db.createdAt,
-      sender: db.sender == "human" ? .user : .ai,
-      isStreaming: false,
-      rating: db.rating,
-      isSynced: true,
-      contentBlocks: contentBlocks,
-      attachments: ChatMessage.decodeAttachments(from: db.metadata),
-      resources: resources
-    )
-  }
-
-  /// Parse the `attachments` array from a message's persisted metadata JSON.
-  /// Format (mirrors `MessageMetadata.attachmentsJSON()` on send):
-  ///   `{ "attachments": [ { "id": "...", "name": "...", "mime_type": "...", "thumbnail": "..." } ] }`
-  static func decodeAttachments(from metadataJSON: String?) -> [ChatAttachment] {
-    guard let json = metadataJSON, let data = json.data(using: .utf8),
-      let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let raw = root["attachments"] as? [[String: Any]]
-    else { return [] }
-    return raw.compactMap { item -> ChatAttachment? in
-      guard let id = item["id"] as? String else { return nil }
-      let name = (item["name"] as? String) ?? "file"
-      let mime = (item["mime_type"] as? String) ?? "application/octet-stream"
-      let thumb = item["thumbnail"] as? String
-      return ChatAttachment(
-        id: id,
-        fileName: name,
-        mimeType: mime,
-        data: nil,
-        serverId: id,
-        thumbnailURL: thumb,
-        state: .uploaded
-      )
-    }
-  }
 }
 
 // MARK: - Citation Model
@@ -951,14 +839,6 @@ enum ChatMode: String, CaseIterable {
 enum ChatSystemPromptStyle {
   case main
   case floating
-}
-
-enum RealtimeChatLaneError: Error {
-  case busy
-  case unavailable
-  case emptyResponse
-  case ownerChanged
-  case revoked
 }
 
 struct RealtimeChatLaneInvocationGate: Equatable {
@@ -1208,10 +1088,6 @@ class ChatProvider: ObservableObject {
   /// global chat provider preference stored in `chatBridgeMode`.
   private let bridgeHarnessOverride: AgentHarnessMode?
 
-  var hasBridgeHarnessOverride: Bool {
-    bridgeHarnessOverride != nil
-  }
-
   // MARK: - Agent client
   // NOTE: initialized lazily so it reads the persisted bridgeMode from UserDefaults,
   // not always defaulting to Omi mode on cold start.
@@ -1343,7 +1219,6 @@ class ChatProvider: ObservableObject {
   /// Set to true when the $50 Omi account usage threshold is reached, triggering an alert.
   @Published var showOmiThresholdAlert = false
 
-  private let messagesPageSize = 50
   /// Raw server records consumed by history pagination (the backend pages newest-first).
   /// Kept separate from messages.count: deduped pages and live messages merged by
   /// polling would otherwise stall or skew the offset.
@@ -1430,11 +1305,6 @@ class ChatProvider: ObservableObject {
   // MARK: - Dev Mode
   @AppStorage("devModeEnabled") var devModeEnabled = false
   private var devModeContext: String?
-
-  // MARK: - Current Model
-  var currentModel: String {
-    "Claude"
-  }
 
   // MARK: - System Prompt
   // Prompts are defined in ChatPrompts.swift (converted from Python backend)
@@ -2116,79 +1986,6 @@ class ChatProvider: ObservableObject {
       log("ChatProvider: realtime kernel context preparation failed: \(error.localizedDescription)")
       return .empty
     }
-  }
-
-  /// Executes one non-journaled companion query on the canonical main-chat
-  /// session. Session resolution supplies the same selected model and complete
-  /// desktop-chat capability projection as typed Chat; the voice reducer still
-  /// owns the enclosing audible turn and its persistence.
-  func askChatLaneForSpokenAnswer(
-    prompt: String,
-    invocationID: String,
-    expectedOwnerID: String,
-    imageData: Data? = nil
-  ) async throws -> String {
-    guard runtimeOwnerId == expectedOwnerID else { throw RealtimeChatLaneError.ownerChanged }
-    guard canAcceptSend, realtimeChatLaneInvocationGate.begin(invocationID) else {
-      throw RealtimeChatLaneError.busy
-    }
-    defer { realtimeChatLaneInvocationGate.finish(invocationID) }
-
-    guard await ensureBridgeStartedForKernel() else { throw RealtimeChatLaneError.unavailable }
-    guard runtimeOwnerId == expectedOwnerID else { throw RealtimeChatLaneError.ownerChanged }
-    guard realtimeChatLaneInvocationGate.accepts(invocationID) else {
-      throw RealtimeChatLaneError.revoked
-    }
-
-    let surface = mainChatSurfaceReference()
-    let kernelContext = try await prepareKernelQueryContext(
-      surface: surface,
-      systemPromptStyle: .main,
-      systemPromptPrefix: nil,
-      systemPromptSuffix: RealtimeHubTools.escalationSystemPrompt(),
-      notificationContext: nil,
-      screenPayload: nil,
-      includePromptCitations: true,
-      requestedModelProfile: nil
-    )
-    await resolvedAgentClient().warmupSession(kernelContext.session)
-    guard runtimeOwnerId == expectedOwnerID else { throw RealtimeChatLaneError.ownerChanged }
-    guard realtimeChatLaneInvocationGate.accepts(invocationID) else {
-      throw RealtimeChatLaneError.revoked
-    }
-
-    let client = resolvedAgentClient()
-    await client.bindRealtimeChatLaneInterrupt(invocationID)
-    let result: AgentClient.QueryResult
-    do {
-      result = try await client.query(
-        prompt: ChatPromptBuilder.currentTimePrompt(for: prompt),
-        session: kernelContext.session,
-        surface: surface,
-        mode: chatMode.rawValue,
-        imageData: imageData,
-        expectedContext: kernelContext.snapshot.freshness,
-        reasoningEffort: ChatTurnOwner.mainChat.reasoningEffort,
-        onTextDelta: { _ in },
-        onToolActivity: { _, _, _, _ in },
-        onThinkingDelta: { _ in }
-      )
-      await client.unbindRealtimeChatLaneInterrupt(invocationID)
-    } catch {
-      await client.unbindRealtimeChatLaneInterrupt(invocationID)
-      if case BridgeError.stopped = error {
-        throw RealtimeChatLaneError.revoked
-      }
-      throw error
-    }
-    guard runtimeOwnerId == expectedOwnerID else { throw RealtimeChatLaneError.ownerChanged }
-    guard realtimeChatLaneInvocationGate.accepts(invocationID) else {
-      throw RealtimeChatLaneError.revoked
-    }
-    let answer = try Self.requireSuccessfulQueryResult(result).text
-      .trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !answer.isEmpty else { throw RealtimeChatLaneError.emptyResponse }
-    return answer
   }
 
   /// Revokes only the exact voice companion query. The gate remains occupied
@@ -3131,15 +2928,6 @@ class ChatProvider: ObservableObject {
     Self.disabledSkillNamesFromDefaults()
   }
 
-  /// Save the set of disabled skill names to UserDefaults
-  func setDisabledSkillNames(_ names: Set<String>) {
-    if let data = try? JSONEncoder().encode(Array(names)),
-      let json = String(data: data, encoding: .utf8)
-    {
-      disabledSkillsJSON = json
-    }
-  }
-
   /// Load the kernel-owned default-chat journal. The backend is consulted only
   /// by the bounded, checkpointed legacy importer on first migration.
   func loadDefaultChatMessages() async {
@@ -3344,43 +3132,6 @@ class ChatProvider: ObservableObject {
     }
     // Result flows back normally through the bridge with partial text
     return true
-  }
-
-  /// Record through the canonical journal before returning anything that a
-  /// surface can project. `recordExchange` publishes the pending/accepted rows
-  /// during its refresh, so low-latency UI and durable identity are one path.
-  @discardableResult
-  func recordJournalExchange(
-    surface: AgentSurfaceReference? = nil,
-    ownerID: String? = nil,
-    continuityKey: String,
-    userText: String,
-    assistantText: String,
-    origin: String,
-    contentBlocks: [ChatContentBlock] = [],
-    resources: [ChatResource] = []
-  ) async -> (user: ChatMessage?, assistant: ChatMessage?) {
-    let targetSurface = surface ?? mainChatSurfaceReference()
-    let normalizedContinuityKey = continuityKey.trimmingCharacters(in: .whitespacesAndNewlines)
-    return await admitJournalExchange(
-      continuityKey: normalizedContinuityKey,
-      userText: userText,
-      assistantText: assistantText,
-      contentBlocks: contentBlocks,
-      resources: resources
-    ) { [weak self] in
-      guard let self else { return false }
-      return await self.kernelTurnProjection.recordExchange(
-        surface: targetSurface,
-        userText: userText,
-        assistantText: assistantText,
-        origin: origin,
-        continuityKey: normalizedContinuityKey,
-        assistantContentBlocks: contentBlocks,
-        resources: resources,
-        ownerID: ownerID
-      )
-    }
   }
 
   /// Atomic admission for the user row plus its empty streaming response
@@ -3737,26 +3488,6 @@ class ChatProvider: ObservableObject {
     pendingAttachments[idx].state = state
   }
 
-  /// Serialize attachments to the JSON string stored in `metadata` on the
-  /// backend. Only the fields needed to re-render thumbnails are kept; image
-  /// bytes never travel through this channel.
-  private func encodeAttachmentsMetadata(_ attachments: [ChatAttachment]) -> String? {
-    let items: [[String: Any]] = attachments.map { att in
-      var dict: [String: Any] = [
-        "id": att.serverId ?? att.id,
-        "name": att.fileName,
-        "mime_type": att.mimeType,
-      ]
-      if let thumb = att.thumbnailURL { dict["thumbnail"] = thumb }
-      return dict
-    }
-    let root: [String: Any] = ["attachments": items]
-    guard let data = try? JSONSerialization.data(withJSONObject: root),
-      let str = String(data: data, encoding: .utf8)
-    else { return nil }
-    return str
-  }
-
   /// Send-time gate for in-flight frame stagings; see
   /// `ChatProvider+RecentFrameStaging.swift`.
   let recentFrameStagingGate = RecentFrameStagingGate()
@@ -3881,72 +3612,6 @@ class ChatProvider: ObservableObject {
         optionID: normalizedOptionID
       )
     )
-  }
-
-  /// Root-only prompt materialization is inert until this main-chat surface
-  /// has a current server capability projection.
-  func chatFirstMaterializationContext() -> ChatFirstMaterializationContext? {
-    guard let ownerID = runtimeOwnerId else { return nil }
-    let surface = mainChatSurfaceReference()
-    guard let capability = chatFirstMainChatProjectionGate.capability(for: surface, ownerID: ownerID) else {
-      return nil
-    }
-    return ChatFirstMaterializationContext(
-      ownerID: ownerID,
-      controlGeneration: capability.controlGeneration
-    )
-  }
-
-  func pendingChatFirstMaterializationReceipts() async throws -> ChatFirstPromptReceiptBatch {
-    guard let session = try await chatFirstMaterializationSession() else { return .empty }
-    return try await resolvedAgentClient().listChatFirstMaterializationReceipts(
-      surface: session.surface,
-      ownerID: session.ownerID,
-      sessionID: session.agentSession.sessionId,
-      controlGeneration: session.capability.controlGeneration
-    )
-  }
-
-  @discardableResult
-  func acknowledgeChatFirstMaterializationReceipts(
-    _ receipts: ChatFirstPromptReceiptBatch
-  ) async throws -> Int {
-    guard !receipts.isEmpty, let session = try await chatFirstMaterializationSession() else { return 0 }
-    return try await resolvedAgentClient().acknowledgeChatFirstMaterializationReceipts(
-      surface: session.surface,
-      ownerID: session.ownerID,
-      sessionID: session.agentSession.sessionId,
-      controlGeneration: session.capability.controlGeneration,
-      receipts: receipts
-    )
-  }
-
-  /// The local kernel owns every replay-visible effect; this is only its
-  /// capability-fenced bridge adapter.
-  @discardableResult
-  func materializeChatFirstIntents(
-    _ intents: [ChatFirstPromptIntent]
-  ) async throws -> AgentRuntimeProcess.ChatFirstIntentsMaterialization? {
-    guard let session = try await chatFirstMaterializationSession(),
-      !intents.isEmpty,
-      intents.count <= 8,
-      intents.allSatisfy({ $0.accountGeneration == session.capability.controlGeneration })
-    else { return nil }
-    let encodedIntents = try JSONEncoder().encode(intents)
-    guard let intentsJSON = String(data: encodedIntents, encoding: .utf8) else {
-      throw APIError.invalidResponse
-    }
-    let result = try await resolvedAgentClient().materializeChatFirstIntents(
-      surface: session.surface,
-      ownerID: session.ownerID,
-      sessionID: session.agentSession.sessionId,
-      controlGeneration: session.capability.controlGeneration,
-      intentsJSON: intentsJSON
-    )
-    if result.accepted {
-      await kernelTurnProjection.refresh(surface: session.surface)
-    }
-    return result
   }
 
   /// Local/offline E2E probe for the ordinary authorized block-rendering path.
@@ -5923,17 +5588,6 @@ class ChatProvider: ObservableObject {
       pendingErrorRecoveryPrompt = nil
       Task { [weak self] in
         await self?.sendMessage(prompt)
-      }
-    }
-  }
-
-  /// Update message text (replaces entire text)
-  private func updateMessage(id: String, text: String) {
-    if let index = messages.firstIndex(where: { $0.id == id }) {
-      if messages[index].sender == .ai {
-        messages[index].text = Self.normalizeAssistantSentenceSpacing(text)
-      } else {
-        messages[index].text = text
       }
     }
   }

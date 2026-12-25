@@ -271,8 +271,6 @@ final class ChatLiveEdgePinner {
     var debugRunLoopTimer: Timer? { timer?.timer }
   #endif
 
-  var isActive: Bool { isPinning }
-
   /// Begin (or keep) pinning. An already-armed pinner keeps its cadence and
   /// only refreshes the tracking closure — restarting the timer on every flush
   /// would reset the tick phase 28 times a second.

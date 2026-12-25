@@ -245,19 +245,6 @@ extension APIClient {
       authorizationSnapshot: authorizationSnapshot)
   }
 
-  func getKnowledgeGraphPage(
-    limit: Int = KnowledgeGraphResponse.defaultPageSize,
-    cursor: String? = nil,
-    expectedOwnerId: String? = nil,
-    authorizationSnapshot: RuntimeOwnerAuthorizationSnapshot
-  ) async throws -> KnowledgeGraphResponse {
-    try await getKnowledgeGraphPageImpl(
-      limit: limit,
-      cursor: cursor,
-      expectedOwnerId: expectedOwnerId,
-      authorizationSnapshot: authorizationSnapshot)
-  }
-
   func rebuildKnowledgeGraph(
     limit: Int = 500,
     expectedOwnerId: String? = nil,
@@ -267,10 +254,6 @@ extension APIClient {
       limit: limit,
       expectedOwnerId: expectedOwnerId,
       authorizationSnapshot: authorizationSnapshot)
-  }
-
-  func deleteKnowledgeGraph() async throws {
-    try await deleteKnowledgeGraphImpl()
   }
 
   func extractKnowledgeGraph(

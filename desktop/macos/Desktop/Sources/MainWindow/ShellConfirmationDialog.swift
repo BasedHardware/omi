@@ -21,7 +21,7 @@
 //  and this one guards a destructive action. What changes is who paints it: `ShellModalScrim`, which
 //  keeps modality at host scale (an invisible barrier that swallows clicks and carries the dismiss
 //  gesture) and puts the *paint* on the enclosing surface, cut to the one corner every panel in this
-//  product is cut to. Which surface that is comes from the environment `PageGlassLane` publishes, so
+//  product is cut to. Which surface that is comes from the environment `PageGlassLanePanel` publishes, so
 //  this dialog inherits correct bounds wherever it is mounted and no call site is asked to choose.
 //
 //  Escape and a click outside both cancel, which is what `.alert`'s `.cancel` role bought and is the

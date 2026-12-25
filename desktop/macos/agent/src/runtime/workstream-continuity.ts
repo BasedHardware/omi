@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 
 import type { DesktopActionQueueItem } from "./desktop-action-queue.js";
 import { buildDesktopContextPacket, type BuiltDesktopContextPacket } from "./desktop-context-packet.js";
-import { generateAgentId } from "./sqlite-store.js";
 import { artifactFromRow } from "./kernel-support.js";
 import { migrateJournalConversation } from "./conversation-journal.js";
 import { resolveSurfaceSession, type ResolveSurfaceSessionResult } from "./surface-session.js";
@@ -648,7 +647,7 @@ export function exportWorkstreamContinuationCheckpoint(
   if (!Number.isFinite(input.ttlMs) || input.ttlMs <= 0 || input.ttlMs > MAX_CONTINUATION_TTL_MS) {
     throw new Error("Continuation checkpoint TTL must be positive and at most seven days");
   }
-  const resolved = resolveWorkstreamSession(store, input, () => now);
+  resolveWorkstreamSession(store, input, () => now);
   const context = minimizeProductContext(input.context);
   validateSensitiveWorkstreamContext(store, input.ownerId, context);
   const requiresExportApproval =

@@ -779,10 +779,6 @@ enum ScreenContextWorkContextBuilder {
     }
   }
 
-  static func payload(arguments: RuntimeJSONPayloadBox) async -> [String: Any] {
-    await payload(arguments: arguments.value)
-  }
-
   static func payloadBox(arguments: RuntimeJSONPayloadBox) async -> RuntimeJSONPayloadBox {
     RuntimeJSONPayloadBox(await payload(arguments: arguments.value))
   }
@@ -962,18 +958,6 @@ enum ScreenContextWorkContextBuilder {
   static let handleFirstGuidance =
     "Use the timeline and screenshot_id to find recent screen activity. This is historical activity, not proof of the current visible screen."
 
-  static func parseBool(_ value: Any?) -> Bool? {
-    if let value = value as? Bool { return value }
-    if let value = value as? NSNumber { return value.boolValue }
-    if let value = value as? String {
-      switch value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-      case "true", "1", "yes": return true
-      case "false", "0", "no": return false
-      default: return nil
-      }
-    }
-    return nil
-  }
   static func shouldUseFreshCapture(
     screenNow: [String: Any],
     latestCaptureAgeSeconds: Int?,

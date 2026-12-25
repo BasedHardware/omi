@@ -104,8 +104,6 @@ struct OmiIconMenu<Content: View>: View {
   var isActive: Bool = false
   @ViewBuilder let content: () -> Content
 
-  @State private var isHovering = false
-
   var body: some View {
     Menu(content: content) {
       Image(systemName: systemName)

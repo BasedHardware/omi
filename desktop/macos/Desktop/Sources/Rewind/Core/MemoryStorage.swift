@@ -159,14 +159,6 @@ actor MemoryStorage {
     }
   }
 
-  /// Read a bounded, newest-first snapshot of mirrored canonical candidates.
-  ///
-  /// The caller supplies the bound from its authoritative sync/list contract;
-  /// this seam deliberately invents no client-side cap. One sentinel row
-  /// detects local truncation. Even an exhausted local cache is marked
-  /// non-authoritative because this storage actor does not persist a proof that
-  /// the server's canonical ledger was exhaustively mirrored.
-
   /// Get count of local memories
   func getLocalMemoriesCount(
     category: String? = nil,

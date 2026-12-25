@@ -7,7 +7,6 @@ struct AgentSurfaceReference: Hashable, Sendable {
   let externalRefId: String
 
   var key: String { "\(surfaceKind)|\(externalRefKind)|\(externalRefId)" }
-  var displayRef: String { "\(externalRefKind):\(externalRefId)" }
 
   static func mainChat(chatId: String?) -> AgentSurfaceReference {
     AgentSurfaceReference(
