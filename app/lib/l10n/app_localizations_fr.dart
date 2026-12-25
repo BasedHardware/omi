@@ -5665,6 +5665,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get photoLibrary => 'Photothèque';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Choisir un fichier';
 
   @override

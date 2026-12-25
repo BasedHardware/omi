@@ -5622,6 +5622,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get photoLibrary => 'Fotoğraf Kütüphanesi';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Dosya Seç';
 
   @override

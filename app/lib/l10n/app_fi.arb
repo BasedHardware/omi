@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "Chat-sovelluksia ei ole käytössä.\nNapauta \"Ota käyttöön\" lisätäksesi.",
     "disable": "Poista käytöstä",
     "photoLibrary": "Kuvakirjasto",
+    "chooseAList": "Choose a list",
     "chooseFile": "Valitse tiedosto",
     "connectAiAssistantsToYourData": "Yhdistä tekoälyavustajat tietoihisi",
     "oAuth": "OAuth",

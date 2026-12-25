@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "Чат-застосунки не ввімкнено.\nНатисніть \"Увімкнути застосунки\", щоб додати.",
     "disable": "Вимкнути",
     "photoLibrary": "Бібліотека фото",
+    "chooseAList": "Choose a list",
     "chooseFile": "Обрати файл",
     "connectAiAssistantsToYourData": "Підключіть AI асистентів до ваших даних",
     "oAuth": "OAuth",

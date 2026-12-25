@@ -5621,6 +5621,9 @@ class AppLocalizationsVi extends AppLocalizations {
   String get photoLibrary => 'Thư viện ảnh';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Chọn tệp';
 
   @override

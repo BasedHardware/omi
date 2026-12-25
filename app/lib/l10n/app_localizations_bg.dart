@@ -5631,6 +5631,9 @@ class AppLocalizationsBg extends AppLocalizations {
   String get photoLibrary => 'Фотогалерия';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Избери файл';
 
   @override

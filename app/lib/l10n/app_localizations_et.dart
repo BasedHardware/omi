@@ -5610,6 +5610,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get photoLibrary => 'Fotokogu';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Vali fail';
 
   @override

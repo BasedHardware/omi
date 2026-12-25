@@ -1,15 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:provider/provider.dart';
+
+import 'package:omi/backend/http/api/task_integrations.dart';
 import 'package:omi/pages/settings/google_tasks_settings_page.dart';
 import 'package:omi/pages/settings/import_history_page.dart';
 import 'package:omi/pages/settings/integration_selection_card.dart';
 import 'package:omi/pages/settings/integration_settings_page.dart';
 import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:provider/provider.dart';
 
 import '../ui/ui_test_app.dart';
+
+Future<Widget> _connected(String appKey, Widget page) async {
+  final provider = TaskIntegrationProvider(
+    supportsAppleReminders: false,
+    fetchStatus: () async => TaskIntegrationsResponse(integrations: {
+      appKey: {'app_key': appKey, 'connected': true}
+    }),
+  );
+  addTearDown(provider.dispose);
+  await provider.loadFromBackend();
+  return ChangeNotifierProvider.value(value: provider, child: page);
+}
 
 void main() {
   group('IntegrationSelectionCard', () {
@@ -60,8 +74,8 @@ void main() {
   });
 
   testWidgets('Google Tasks settings say due times do not carry over', (tester) async {
-    await pumpUi(tester, const GoogleTasksSettingsPage());
-    expect(find.text('Connected to Google Tasks'), findsOneWidget);
+    await pumpUi(tester, await _connected('google_tasks', const GoogleTasksSettingsPage()));
+    expect(find.text('Connected'), findsOneWidget);
     expect(find.textContaining('keeps the due date but not the time'), findsOneWidget);
     expect(find.text('Your tasks will be synced to your Google Tasks account'), findsNothing);
   });
@@ -71,13 +85,16 @@ void main() {
       var disconnectCalls = 0;
       await pumpUi(
         tester,
-        IntegrationSettingsPage(
-          appName: 'Todoist',
-          appKey: 'todoist',
-          disconnectService: () async {
-            disconnectCalls++;
-            return true;
-          },
+        await _connected(
+          'todoist',
+          IntegrationSettingsPage(
+            appName: 'Todoist',
+            appKey: 'todoist',
+            disconnectService: () async {
+              disconnectCalls++;
+              return true;
+            },
+          ),
         ),
       );
 

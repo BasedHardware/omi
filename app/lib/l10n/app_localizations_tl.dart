@@ -5659,6 +5659,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get photoLibrary => 'Photo Library';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Pumili ng File';
 
   @override

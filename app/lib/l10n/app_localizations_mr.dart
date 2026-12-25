@@ -5620,6 +5620,9 @@ class AppLocalizationsMr extends AppLocalizations {
   String get photoLibrary => 'फोटो लायब्रेरी';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'फाइल निवडा';
 
   @override

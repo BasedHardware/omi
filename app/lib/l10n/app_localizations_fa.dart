@@ -5611,6 +5611,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get photoLibrary => 'کتابخانه عکس';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'انتخاب فایل';
 
   @override

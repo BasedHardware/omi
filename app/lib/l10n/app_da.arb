@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "Ingen chat apps aktiveret.\nTryk på \"Aktiver apps\" for at tilføje.",
     "disable": "Deaktiver",
     "photoLibrary": "Billedbibliotek",
+    "chooseAList": "Choose a list",
     "chooseFile": "Vælg fil",
     "connectAiAssistantsToYourData": "Forbind AI-assistenter til dine data",
     "oAuth": "OAuth",

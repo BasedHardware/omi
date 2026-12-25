@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "Brak włączonych aplikacji czatu.\nDotknij \"Włącz aplikacje\", aby dodać.",
     "disable": "Wyłącz",
     "photoLibrary": "Biblioteka zdjęć",
+    "chooseAList": "Choose a list",
     "chooseFile": "Wybierz plik",
     "connectAiAssistantsToYourData": "Połącz asystentów AI ze swoimi danymi",
     "oAuth": "OAuth",

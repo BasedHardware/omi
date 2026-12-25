@@ -10671,6 +10671,12 @@ abstract class AppLocalizations {
   /// **'Photo Library'**
   String get photoLibrary;
 
+  /// Button on a connected task app that cannot receive tasks until the person picks where they go
+  ///
+  /// In en, this message translates to:
+  /// **'Choose a list'**
+  String get chooseAList;
+
   /// Action sheet option to choose a file
   ///
   /// In en, this message translates to:

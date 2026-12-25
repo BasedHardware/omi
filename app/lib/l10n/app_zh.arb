@@ -1735,6 +1735,7 @@
     "noChatAppsEnabled": "没有启用的聊天应用。\n点击\"启用应用\"添加。",
     "disable": "禁用",
     "photoLibrary": "照片库",
+    "chooseAList": "Choose a list",
     "chooseFile": "选择文件",
     "connectAiAssistantsToYourData": "将 AI 助手连接到您的数据",
     "oAuth": "OAuth",

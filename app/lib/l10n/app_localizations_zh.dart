@@ -5517,6 +5517,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get photoLibrary => '照片库';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => '选择文件';
 
   @override

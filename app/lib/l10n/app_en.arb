@@ -6821,6 +6821,10 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
+    "chooseAList": "Choose a list",
+    "@chooseAList": {
+        "description": "Button on a connected task app that cannot receive tasks until the person picks where they go"
+    },
     "chooseFile": "Choose File",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"

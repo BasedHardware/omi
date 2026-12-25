@@ -214,12 +214,15 @@ void main() {
         await tester.pumpAndSettle();
         final add = find.byKey(const ValueKey('connect_agent_add'));
         await tester.ensureVisible(add);
+        await tester.pumpAndSettle();
         await tester.tap(add);
         await tester.pumpAndSettle();
         expect(gate.aiTools, isNull);
         Navigator.of(tester.element(find.byKey(const ValueKey('add_agent_name')))).pop();
         await tester.pumpAndSettle();
         expect(gate.aiTools, isNull);
+        await tester.ensureVisible(add);
+        await tester.pumpAndSettle();
         await tester.tap(add);
         await tester.pumpAndSettle();
         await tester.enterText(find.byKey(const ValueKey('add_agent_name')), name);

@@ -5588,6 +5588,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get photoLibrary => 'फोटो लाइब्रेरी';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'फ़ाइल चुनें';
 
   @override

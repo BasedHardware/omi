@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "Tiada aplikasi sembang diaktifkan.\nKetik \"Aktifkan Aplikasi\" untuk menambah.",
     "disable": "Nyahaktif",
     "photoLibrary": "Pustaka Foto",
+    "chooseAList": "Choose a list",
     "chooseFile": "Pilih Fail",
     "connectAiAssistantsToYourData": "Sambungkan pembantu AI ke data anda",
     "oAuth": "OAuth",

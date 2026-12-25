@@ -5612,6 +5612,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get photoLibrary => 'Bildebibliotek';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Velg fil';
 
   @override

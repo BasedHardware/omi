@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "No hi ha aplicacions de xat activades.\nToca \"Activar aplicacions\" per afegir-ne.",
     "disable": "Desactivar",
     "photoLibrary": "Biblioteca de fotos",
+    "chooseAList": "Choose a list",
     "chooseFile": "Triar fitxer",
     "connectAiAssistantsToYourData": "Connecta assistents IA a les teves dades",
     "oAuth": "OAuth",

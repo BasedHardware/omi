@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "Няма активирани чат приложения.\nДокоснете \"Активиране на приложения\" за добавяне.",
     "disable": "Деактивирай",
     "photoLibrary": "Фотогалерия",
+    "chooseAList": "Choose a list",
     "chooseFile": "Избери файл",
     "connectAiAssistantsToYourData": "Свържи AI асистенти към твоите данни",
     "oAuth": "OAuth",

@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "Žádné chat aplikace nejsou povoleny.\nKlepněte na \"Povolit aplikace\" pro přidání.",
     "disable": "Zakázat",
     "photoLibrary": "Knihovna fotek",
+    "chooseAList": "Choose a list",
     "chooseFile": "Vybrat soubor",
     "connectAiAssistantsToYourData": "Připojte AI asistenty k vašim datům",
     "oAuth": "OAuth",

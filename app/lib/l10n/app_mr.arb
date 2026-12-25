@@ -6678,6 +6678,7 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
+    "chooseAList": "Choose a list",
     "chooseFile": "फाइल निवडा",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"

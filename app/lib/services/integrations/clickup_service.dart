@@ -9,16 +9,12 @@ class ClickUpService {
   ClickUpService._internal();
 
   bool _isAuthenticated = false;
-  String? _userId;
 
   /// Check if user is authenticated (updated by provider from Firebase)
   bool get isAuthenticated => _isAuthenticated;
 
-  String? get currentUserId => _userId;
-
-  void setAuthenticated(bool value, {String? userId}) {
+  void setAuthenticated(bool value) {
     _isAuthenticated = value;
-    _userId = userId;
   }
 
   /// Start OAuth authentication flow (get URL from backend)
@@ -26,9 +22,8 @@ class ClickUpService {
       launchIntegrationOAuth(() => getOAuthUrl('clickup'), isCurrent: isCurrent);
 
   /// Handle OAuth callback
-  Future<bool> handleCallback({String? userId}) async {
+  Future<bool> handleCallback() async {
     _isAuthenticated = true;
-    _userId = userId;
     Logger.debug('ClickUp authentication successful');
     return true;
   }
@@ -90,7 +85,6 @@ class ClickUpService {
     try {
       if (!await deleteTaskIntegration('clickup')) return false;
       _isAuthenticated = false;
-      _userId = null;
       Logger.debug('Disconnected from ClickUp');
       return true;
     } catch (e) {

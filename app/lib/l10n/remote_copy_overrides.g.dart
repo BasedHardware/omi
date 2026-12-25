@@ -746,6 +746,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'checkingRecording',
     'checkoutExistingSubscription',
     'checksForAudioFiles',
+    'chooseAList',
     'chooseAnyFileType',
     'chooseFile',
     'chooseFromGallery',
@@ -8315,6 +8316,9 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get checksForAudioFiles =>
       RemoteCopy.active?.text('checksForAudioFiles', localeName) ?? super.checksForAudioFiles;
+
+  @override
+  String get chooseAList => RemoteCopy.active?.text('chooseAList', localeName) ?? super.chooseAList;
 
   @override
   String get chooseAnyFileType => RemoteCopy.active?.text('chooseAnyFileType', localeName) ?? super.chooseAnyFileType;

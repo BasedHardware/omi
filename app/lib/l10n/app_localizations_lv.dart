@@ -5622,6 +5622,9 @@ class AppLocalizationsLv extends AppLocalizations {
   String get photoLibrary => 'Fotoattēlu bibliotēka';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Izvēlēties failu';
 
   @override

@@ -5655,6 +5655,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get photoLibrary => 'Fotomediathek';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Datei auswählen';
 
   @override

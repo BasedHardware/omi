@@ -5655,6 +5655,9 @@ class AppLocalizationsEl extends AppLocalizations {
   String get photoLibrary => 'Βιβλιοθήκη φωτογραφιών';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Επιλογή αρχείου';
 
   @override

@@ -5635,6 +5635,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get photoLibrary => 'ಛಾಯಾ ಲೈಬ್ರೇರಿ';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'ಫೈಲ್ ಆರಿಸಿ';
 
   @override

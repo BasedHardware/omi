@@ -5628,6 +5628,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get photoLibrary => 'Pustaka Foto';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Pilih Fail';
 
   @override

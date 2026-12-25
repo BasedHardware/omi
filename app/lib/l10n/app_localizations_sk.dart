@@ -5610,6 +5610,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get photoLibrary => 'Knižnica fotografií';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Vybrať súbor';
 
   @override

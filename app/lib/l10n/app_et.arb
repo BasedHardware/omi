@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "Vestlusrakendusi pole lubatud.\nPuudutage rakenduste lisamiseks \"Luba rakendused\".",
     "disable": "Keela",
     "photoLibrary": "Fotokogu",
+    "chooseAList": "Choose a list",
     "chooseFile": "Vali fail",
     "connectAiAssistantsToYourData": "Ühendage AI-assistendid oma andmetega",
     "oAuth": "OAuth",
