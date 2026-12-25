@@ -1394,6 +1394,18 @@ export function useChat(): UseChat {
       // if this generation wasn't dismissed — never speak a zombie reply). Skip
       // the no-reply error so it matches the catch path, which never speaks.
       if (isCurrent() && !noReply) maybeSpeak(assistantText, fromVoice)
+      // A message with files is answered here even when the kernel answers all others,
+      // and the kernel only remembers its own transcript, so add this turn to it.
+      if (isCurrent() && !noReply && engineRef.current === 'pi_mono') {
+        void window.omi
+          .mainChatRecordTurn({
+            chatId: chatIdRef.current ?? 'default',
+            userText: userMsg.content,
+            assistantText,
+            idempotencyKey: userMsg.id
+          })
+          .catch(() => {})
+      }
     } catch (e) {
       // A reset()/dismiss aborts the fetch, which rejects here — but the generation
       // is already stale, so we must NOT surface an error bubble for it. A watchdog

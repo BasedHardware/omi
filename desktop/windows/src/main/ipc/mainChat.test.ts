@@ -33,7 +33,12 @@ import type {
 } from '../codingAgent/interface'
 import type { MainChatEvent } from '../../shared/types'
 import { DEFAULT_LOCAL_OWNER_ID } from '../agentKernel/controlTools'
-import { personalizationWithFallback, projectKernelEvent, runMainChatTurn } from './mainChat'
+import {
+  personalizationWithFallback,
+  projectKernelEvent,
+  recordMainChatTurn,
+  runMainChatTurn
+} from './mainChat'
 
 function withoutCurrentTime(prompt: string): string {
   return prompt.replace(/^# Current Time\n[^\n]+ \([^)]+\)\n\n/, '')
@@ -864,5 +869,33 @@ describe('runMainChatTurn', () => {
     expect(result.error).toMatch(/adapter not registered/i)
     expect(events.some((event) => event.type === 'accepted')).toBe(true)
     expect(events.some((event) => event.type === 'hosted_request_started')).toBe(false)
+  })
+})
+
+describe('recordMainChatTurn', () => {
+  const turn = {
+    chatId: 'chat-files',
+    userText: 'summarize this file',
+    assistantText: 'It is a lease that ends in March.',
+    idempotencyKey: 'msg-1'
+  }
+
+  it('gives the next message the file question and its answer', async () => {
+    const adapter = fakeAdapter()
+    const kernel = newKernel(adapter)
+    const deps = { kernel, ownerId: 'owner-files' }
+    recordMainChatTurn(turn, { ...deps, ownerReady: true })
+    const next = { requestId: 'req-next', chatId: turn.chatId, prompt: 'when does it end?' }
+    await runMainChatTurn({ ...next, cleanUserText: next.prompt }, () => {}, deps)
+    expect(adapter.calls.executeAttempt).toHaveLength(1)
+    const sent = JSON.stringify(adapter.calls.executeAttempt[0])
+    expect(sent).toContain('summarize this file')
+    expect(sent).toContain('It is a lease that ends in March.')
+  })
+
+  it('writes nothing while the signed-in owner is unknown', () => {
+    const kernel = newKernel(fakeAdapter())
+    recordMainChatTurn(turn, { kernel, ownerId: 'owner-files', ownerReady: false })
+    expect(kernel.getMainChatTurnTail('owner-files', 8, turn.chatId).turns).toEqual([])
   })
 })

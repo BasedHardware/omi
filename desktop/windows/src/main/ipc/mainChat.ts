@@ -10,14 +10,24 @@
 
 import { ipcMain, BrowserWindow } from 'electron'
 import { getAppSettings } from '../appSettings'
-import { getAgentRuntimeKernel, controlPlaneOwnerId } from '../agentKernel/controlPlane'
+import {
+  getAgentRuntimeKernel,
+  controlPlaneOwnerId,
+  hasKnownControlPlaneOwner
+} from '../agentKernel/controlPlane'
 import { DEFAULT_LOCAL_OWNER_ID } from '../agentKernel/controlTools'
 import { buildDesktopChatSystemPrompt, currentTimePrompt } from '../agentKernel/desktopChatPrompt'
 import { formatTranscriptTail } from '../agentKernel/turnContext'
 import { recordFallback, type RecordFallback } from '../observability/fallback'
 import type { AgentRuntimeKernel } from '../agentKernel/kernel'
+import type { SurfaceRef } from '../agentKernel/surfaceSession'
 import type { AgentEvent } from '../agentKernel/types'
-import type { MainChatEvent, MainChatResult, MainChatSendArgs } from '../../shared/types'
+import type {
+  MainChatEvent,
+  MainChatRecordTurnArgs,
+  MainChatResult,
+  MainChatSendArgs
+} from '../../shared/types'
 import {
   parseChatEvidenceFromRecord,
   type ChatEvidenceReferenceEnvelope
@@ -411,10 +421,49 @@ export async function runMainChatTurn(
   }
 }
 
+/**
+ * Add a finished turn that did not run through the kernel to the main-chat transcript.
+ * A message with files is answered by /v2/messages; without this record the next
+ * message would be answered as if the file and its answer had never been there.
+ */
+export function recordMainChatTurn(
+  args: MainChatRecordTurnArgs,
+  deps: { kernel: AgentRuntimeKernel; ownerId: string; ownerReady: boolean } = {
+    kernel: getAgentRuntimeKernel(),
+    ownerId: controlPlaneOwnerId(),
+    ownerReady: hasKnownControlPlaneOwner()
+  }
+): void {
+  if (!deps.ownerReady) return
+  const surfaceRef: SurfaceRef = {
+    surfaceKind: 'main_chat',
+    externalRefKind: 'chat',
+    externalRefId: args.chatId.trim() || 'default'
+  }
+  // Pin the adapter first, as runMainChatTurn does: this can be the chat's first turn.
+  deps.kernel.resolveSurfaceSession({
+    ownerId: deps.ownerId,
+    surfaceRef,
+    defaultAdapterId: MAIN_CHAT_ADAPTER_ID
+  })
+  deps.kernel.recordSurfaceTurn({
+    ownerId: deps.ownerId,
+    surfaceRef,
+    userText: args.userText,
+    assistantText: args.assistantText,
+    origin: 'main_chat',
+    idempotencyKey: args.idempotencyKey
+  })
+}
+
 export function registerMainChatHandlers(): void {
   ipcMain.handle(
     'mainChat:send',
     (_e, args: MainChatSendArgs): Promise<MainChatResult> => runMainChatTurn(args, broadcast)
+  )
+
+  ipcMain.handle('mainChat:recordTurn', (_e, args: MainChatRecordTurnArgs): void =>
+    recordMainChatTurn(args)
   )
 
   ipcMain.handle('mainChat:cancel', async (_e, runId: string): Promise<boolean> => {
