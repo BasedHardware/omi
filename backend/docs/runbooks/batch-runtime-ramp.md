@@ -147,6 +147,100 @@ line). The label says why an off stayed:
 `unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so
 nothing is stored there.
 
+### Saving older recordings
+
+[`mark_go_session_audio.py`](../../scripts/mark_go_session_audio.py) marks recordings that were published before
+saving existed as owing a save. `workerd` then saves them like new ones. The script's header explains its commands,
+its private files and every reason it ends by itself. Merging it runs nothing. Marking writes to the production
+ledger and needs its owner's approval each time.
+
+Before it:
+
+- Saving is on, and the recordings that already wait for it are nearly done: the script marks nothing while more
+  than 500 others owe a save (`others_open`). Raise `--others` only if the rest is known to be stuck.
+- `omi-go-session-audio-purge-overdue` is live and quiet. Keep it on.
+- Tell the on-call that `omi-go-session-audio-overdue` will fire, because every older recording was published over a
+  day ago, and silence that one alert for the run.
+- Nobody runs `backfill_go_session_audio.py` meanwhile.
+
+Then, each step only if the one before is clean:
+
+1. `list`, then `mark` without `--apply`. `list` asks the ledger one question at a time, waits while its CPU is at
+   65% or above and ends at 75% or after an hour of waiting; run it again with the same `--output` to go on. It
+   writes no list while an owner could not be read (`owners_unread`). If the same owner is always too slow, only naming
+   them in `--leave-out` lets the list end: owners named there are not asked about (`owners_left_out`). Read the
+   `left_out_*` counts.
+   `copy_elsewhere` are recordings with a file that is gone from staging while the copies bucket still has it. A save
+   would settle that file as `staged_missing`, which is final, so they wait until a save can read that bucket.
+   `erasure` are recordings with a file that is due for erasure or erased. Usually storage was off once. A result
+   that was delivered twice could also make an older `workerd` erase a file, so this alone does not prove what the
+   owner wanted. `names_unmatched` are names in `--leave-out` that fit nobody with a recording: a few may be right,
+   all of them means a wrong file.
+2. `mark --apply --limit 10`, then `check`. `--limit` takes the top of the list, so give `--input` a file with ten
+   lines of the list that you chose and `{"recordings": 10}` as its last line. Compare count, size, checksum and length of the stored files with the ledger.
+   Play only a recording of our own test account. Repeat `check` 24 hours later: `files_after_delete` must be 0.
+3. `--limit 100`, then `--limit 1000`, then no limit. `--limit` counts the recordings of one run, so the next run goes
+   on with the rest of the list.
+
+**Nothing beside `mark --apply`.** The ledger answers one question of this script at a time. `list`, `check` or a second
+`mark` would take turns with the run, and it ends as `blind` after 10 minutes without an answer. Create the stop file
+and wait for the last line first. Only `undo` waits for nobody.
+
+**The next list.** A long run outlives its list: the script refuses one that is older than a day, counted from the start
+of `list`, and ends as `list_old`. Tens of thousands of recordings take about 20 hours by a model, not by a measurement.
+So plan for a second list from the start:
+
+1. Create the stop file, or wait for `list_old`, and wait until the run has ended.
+2. Rebuild the `--leave-out` file.
+3. Run `list` with a new `--output`. What is marked or saved already is not in it.
+4. Remove the stop file, look at the dry run, and run `mark` with the new list and the same journal.
+
+Delete the old list. Lists of an older version of the script are refused, because they do not end with the number of
+their recordings: delete those too.
+
+**How long.** The dry run prints `files` and `hours_at_least`, the time at `--files-per-minute` without a pause. New
+recordings use the same capacity, so measure first how much they leave. The staging bucket's delete rule sets the
+deadline. `mark` reads it for each step and leaves out a recording whose first file goes within 2 hours. Do not shorten
+that rule before the run is done.
+
+**New recordings.** Theirs is asked for when they are published, not through the retry list. But all saves and
+summaries share the `enrichment` queue. So the script marks at most `--files-per-minute` (500), keeps at most 299
+recordings open, and pauses (`state` is `paused_*`) while that queue holds more than it runs at once, while 1 in 10
+summaries takes over 30 minutes, or while the ledger's CPU is at 65% or above. Over an hour for summaries ends the run.
+
+**Stuck.** A mark that is open for half an hour moves from `open` to `stuck` and no longer holds up the rest, also after
+a restart with the same journal. `workerd` goes on asking for it. More than 500 end the run. Look at them with `check`.
+
+**Leaving out more people.** Replace the `--leave-out` file in one move. The next step reads it. A recording that is
+already open is still saved, so stop and `undo` first if that matters. `mark` compares the file with
+`--leave-out-sha256` once, at its start. Note the checksum when you build the file, not when you start `mark`.
+
+**Leaving out single recordings.** A save settles a file that is gone from staging as `staged_missing` for good. If
+another way to bring back such files still needs them listed, give `mark` its recordings with `--leave-out-recordings
+FILE SHA256`, in every step and after every restart. Without such recordings say `--no-recordings-left-out`:
+`mark` needs one of the two. Compare these counts in the dry run, or in the first line of `--apply`, with the number of
+recordings in the file:
+
+- `recordings_left_out`: on the list, not marked. With an `--input` of hand-picked lines 0 can be right.
+- `recordings_left_out_too_late`: in the journal, so an earlier run marked them. Stop, `undo --apply` and look at them
+  with `check` before you go on. What `workerd` has already taken is saved.
+- `recordings_left_out_unknown`: neither. `list` left them out, they have nothing to save, or the names are wrong. All
+  of them means a wrong file.
+
+The file is read once, at the start. If it changes, create the stop file and start `mark` again with the new checksum.
+
+**Stopping.** Create the stop file: within a minute nothing more is marked, and up to 299 open recordings finish. `undo
+--apply` takes back those `workerd` has not asked for yet. If that is not enough, turn saving off as below; that also
+stops new recordings. Stopping halfway loses nothing by itself: a saved recording is complete, one in progress stays
+owed, and the rest is unchanged, but keeps its erase date. To go on, run `check`, rebuild the list and run `mark` again
+with the same journal.
+
+**After `after_delete`:** do not go on. The save owes the erasure of such a file 1 hour and 24 hours after it was
+written. Run `check` after each. The check covers the conversation and the ones it had been merged into when it was
+marked, not a merge after that.
+
+### Stopping and the accepted risk
+
 To stop saving, install `workerd` with `intake.saveSessionAudio: "off"`
 (`GO_BATCH_SAVE_SESSION_AUDIO`). No new save starts, running ones finish, and
 recordings stay owed with their staged copies until it is on again. Keep the new

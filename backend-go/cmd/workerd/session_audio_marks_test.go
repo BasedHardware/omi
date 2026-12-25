@@ -1,0 +1,253 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+)
+
+type audioMark struct {
+	UID     string    `json:"uid"`
+	Session string    `json:"session"`
+	At      time.Time `json:"at"`
+}
+
+// markSQL is one statement of the file that backend/scripts/mark_go_session_audio.py runs.
+func markSQL(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile("../../internal/adapters/sessionstore/audio_marks.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, found := strings.Cut(string(raw), "-- name: "+name+"\n")
+	if !found {
+		t.Fatalf("no statement %q", name)
+	}
+	statement, _, _ := strings.Cut(rest, "-- name: ")
+	return statement
+}
+
+// marks runs one statement with its JSON argument, as the script does, and returns each row as text.
+func (f sessionAudioFixture) marks(name string, arg ...any) []string {
+	f.t.Helper()
+	args := make([]any, len(arg))
+	for i, value := range arg {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		args[i] = string(raw)
+	}
+	rows, err := f.pool.Query(f.t.Context(), markSQL(f.t, name), args...)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (string, error) {
+		values, rowErr := r.Values()
+		return strings.TrimSuffix(fmt.Sprintln(values...), "\n"), rowErr
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	slices.Sort(got)
+	return got
+}
+
+// owing is the count of "others", without the time that follows it.
+func (f sessionAudioFixture) owing() []string {
+	f.t.Helper()
+	count, now, _ := strings.Cut(f.marks("others")[0], " ")
+	if _, err := time.Parse("2006-01-02 15:04:05.999999-07", now); err != nil {
+		f.t.Fatal(err)
+	}
+	return []string{count}
+}
+
+func (f sessionAudioFixture) want(name string, got []string, want ...string) {
+	f.t.Helper()
+	if !slices.Equal(got, want) {
+		f.t.Fatalf("%s = %q, want %q", name, got, want)
+	}
+}
+
+// saver is a worker with saving on. It records the sessions it asks Python to save.
+func (f sessionAudioFixture) saver() (tick func(), sent *[]string) {
+	sent = new([]string)
+	runtime := &sessionRuntime{store: f.s, gpu: sessionGPU{queue: f.q}}
+	runtime.audio = newAudioTasks(prometheus.NewRegistry(), func(_ context.Context, _ docstore.Live, target sessionstore.AudioTarget) error {
+		*sent = append(*sent, target.ID)
+		return nil
+	})
+	runtime.audio.on, f.s.Audio = true, runtime.audio
+	return func() {
+		f.t.Helper()
+		if err := runtime.saveAudio(f.t.Context()); err != nil {
+			f.t.Fatal(err)
+		}
+	}, sent
+}
+
+func TestAMarkIsAllAnOldRecordingNeedsToBeSaved(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.seed("owner", "bss_a", "conv-a", 3) // Published before saving existed: it owes nothing, and no piece has a state.
+	// The third piece is not published yet, so it is in neither list.
+	f.exec("UPDATE session_chunks SET result_revision=9 WHERE capture_start_s=106")
+	// The name every staged piece has (batchobjects). The list takes no other object for its audio.
+	f.exec("UPDATE session_chunks SET object_uri='gs://bucket/owners/o/'||chunk_key||'/audio'")
+	tick, sent := f.saver()
+	tick()
+	f.want("sent without a mark", *sent)
+	f.want("owners", f.marks("owners"), "owner")
+	unsaved := f.unsaved()
+	f.want("list", f.marks("list", []string{"owner", "nobody"}), fmt.Sprint("owner bss_a conv-a false [", unsaved[0], "#7 ", unsaved[1], "#7]"))
+
+	mark := []audioMark{{"owner", "bss_a", f.now}}
+	f.want("poll", f.marks("poll", mark), "owner bss_a unmarked map[unsettled:2]")
+	f.want("mark", f.marks("mark", mark), "owner bss_a")
+	f.want("poll", f.marks("poll", mark), "owner bss_a waiting map[unsettled:2]")
+	f.want("others", f.owing(), "1")
+	f.want("list", f.marks("list", []string{"owner"}))
+	tick()
+	f.want("sent", *sent, "bss_a")
+	f.want("poll", f.marks("poll", mark), "owner bss_a taken map[unsettled:2]")
+	f.want("pieces Python is given", f.unsaved(), unsaved...)
+	f.settle("saved", false, unsaved[0])
+	f.settle("conflict", true, unsaved[1])
+	f.want("poll", f.marks("poll", mark), "owner bss_a settled map[conflict:1 saved:1]")
+	// A rerun of the same list finds nothing to do.
+	f.want("mark", f.marks("mark", mark))
+	tick()
+	f.want("sent", *sent, "bss_a")
+}
+
+func TestMarksKeepTheOrderOfTheListAndUndoTakesBackOnlyUntakenOnes(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	marks := make([]audioMark, 4)
+	for i, id := range []string{"bss_c", "bss_a", "bss_d", "bss_b"} {
+		f.seed("owner", id, "conv-"+id, 1)
+		marks[i] = audioMark{"owner", id, f.now.Add(time.Duration(i) * time.Microsecond)}
+	}
+	f.seed("owner", "bss_new", "conv-new", 1)
+	f.exec("UPDATE sessions SET audio_retry_at=$1 WHERE session_id='bss_new'", f.now) // Owed by itself.
+	if got := f.marks("mark", marks); len(got) != 4 {
+		t.Fatalf("marked %v", got)
+	}
+	taken, err := f.s.OverdueAudio(t.Context(), marks[1].At)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := make([]string, len(taken))
+	for i, target := range taken {
+		ids[i] = target.ID
+	}
+	slices.Sort(ids)
+	f.want("taken", ids, "bss_a", "bss_c", "bss_new")
+	undo := append(slices.Clone(marks), audioMark{"owner", "bss_new", f.now})
+	f.want("undo", f.marks("undo", undo), "owner bss_b", "owner bss_d")
+	f.want("undo", f.marks("undo", undo))
+	f.want("others", f.owing(), "3")
+	f.want("poll", f.marks("poll", marks), "owner bss_a taken map[unsettled:1]", "owner bss_b unmarked map[unsettled:1]",
+		"owner bss_c taken map[unsettled:1]", "owner bss_d unmarked map[unsettled:1]")
+}
+
+func TestOnlyAPublishedRecordingThatOwesNothingIsMarked(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	var marks []audioMark
+	var owners []string
+	for name, change := range map[string]string{
+		"deleted":     "UPDATE sessions SET deleted_at=now() WHERE uid='deleted'",
+		"unpublished": "UPDATE sessions SET flushed=0,dirty_since=now() WHERE uid='unpublished'",
+		"unbound":     "UPDATE sessions SET conversation_id=NULL WHERE uid='unbound'",
+		"record":      "UPDATE sessions SET kind='native_record' WHERE uid='record'",
+		"owed":        "UPDATE sessions SET audio_retry_at=now()+interval '9 minutes' WHERE uid='owed'",
+		"saved":       "UPDATE session_chunks SET audio_state='saved' WHERE uid='saved'",
+		"missing":     "UPDATE session_chunks SET audio_state='staged_missing' WHERE uid='missing'",
+		"silent":      "UPDATE session_chunks SET result=NULL WHERE uid='silent'",
+		"refused":     "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('refused',now(),1,'t',true,false)",
+		"leaving":     "INSERT INTO session_owner_privacy(uid,revision,generation,memo_token,refused,deleting) VALUES ('leaving',now(),1,'t',true,true)",
+	} {
+		f.seed(name, "bss_"+name, "conv-"+name, 1)
+		f.exec(change)
+		marks, owners = append(marks, audioMark{name, "bss_" + name, f.now}), append(owners, name)
+	}
+	f.want("list", f.marks("list", owners))
+	f.want("mark", f.marks("mark", append(marks, audioMark{"nobody", "bss_nobody", f.now})))
+	f.want("others", f.owing(), "1")
+}
+
+// Switching storage off makes pieces due for erasure. Switching it on again does not take that back.
+func TestARecordingWithAPieceDueForErasureOrErasedIsNotMarked(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	for name, change := range map[string]string{
+		"due":    "staging_purge_at=now()+interval '1 day'",
+		"erased": "object_uri=NULL,object_generation=NULL",
+	} {
+		f.seed(name, "bss_"+name, "conv-"+name, 2)
+		f.exec("UPDATE session_chunks SET object_uri='gs://bucket/owners/o/'||chunk_key||'/audio' WHERE uid=$1", name)
+		mark := []audioMark{{name, "bss_" + name, f.now}}
+		f.exec("UPDATE session_chunks SET "+change+" WHERE uid=$1 AND capture_start_s=(SELECT min(capture_start_s) FROM session_chunks WHERE uid=$1)", name)
+		if got := f.marks("list", []string{name}); len(got) != 1 || !strings.HasPrefix(got[0], name+" bss_"+name+" conv-"+name+" true [") {
+			t.Fatalf("list = %q", got)
+		}
+		f.want("mark", f.marks("mark", mark))
+	}
+}
+
+func TestARecordingDeletedAfterItsMarkIsNotSaved(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	f.seed("owner", "bss_a", "conv-a", 1)
+	f.seed("owner", "bss_b", "conv-b", 1)
+	tick, sent := f.saver()
+	mark := []audioMark{{"owner", "bss_a", f.now}}
+	f.want("mark", f.marks("mark", mark), "owner bss_a")
+	f.exec("UPDATE sessions SET deleted_at=now() WHERE session_id='bss_a'")
+	tick()
+	f.want("sent", *sent)
+	f.want("poll", f.marks("poll", mark), "owner bss_a gone map[unsettled:1]")
+	// Deleted once the save was asked for: Python is given nothing, and its late answer changes nothing.
+	mark[0].Session = "bss_b"
+	f.want("mark", f.marks("mark", mark), "owner bss_b")
+	tick()
+	f.want("sent", *sent, "bss_b")
+	f.exec("UPDATE sessions SET deleted_at=now() WHERE session_id='bss_b'")
+	if _, reply := f.call("owner", sessionAudioPath, `{"session":"bss_b"}`); !reply.Gone || len(reply.Chunks) != 0 {
+		t.Fatalf("a deleted recording is listed: %v", reply)
+	}
+	if _, reply := f.call("owner", sessionAudioSavedPath, `{"session":"bss_b","pieces":{},"finished":true}`); reply.Saved {
+		t.Fatal("a save of a deleted recording was acknowledged")
+	}
+}
+
+// 299 is the most the script keeps open. A new recording is asked for when it is published, whatever waits.
+func TestANewRecordingIsAskedForBeforeWaitingMarks(t *testing.T) {
+	f := newSessionAudioFixture(t)
+	marks := make([]audioMark, 299)
+	for i := range marks {
+		id := fmt.Sprintf("bss_old%03d", i)
+		f.seed("owner", id, "conv-"+id, 1)
+		marks[i] = audioMark{"owner", id, f.now.Add(time.Duration(i) * time.Microsecond)}
+	}
+	f.seed("owner", "bss_a", "conv-a", 1)
+	tick, sent := f.saver()
+	if got := f.marks("mark", marks); len(got) != len(marks) {
+		t.Fatalf("marked %d", len(got))
+	}
+	f.publish("bss_a", 4)
+	f.want("sent", *sent, "bss_a")
+	// All marks fit in one pass, with room for repeated requests of new recordings.
+	tick()
+	if len(*sent) != 1+len(marks) {
+		t.Fatalf("one pass asked for %d", len(*sent)-1)
+	}
+}
