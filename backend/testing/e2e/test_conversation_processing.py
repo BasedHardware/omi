@@ -327,6 +327,8 @@ def test_a_card_of_text_that_waited_over_a_day_sends_nothing(client, auth_header
         asyncio.run(created.deliver('123'))
         assert read_action_items('123')
         assert not any(ways_out[way].called for way in ('push', 'webhook', 'apps on creation'))
+        # Nothing was delivered, so no delivery time either: the End timing dashboard reads it.
+        assert not read_conversation('123', 'late-card').get('v3_created_delivered_at')
     else:
         assert ways_out['apps on creation'].called and ways_out['apps on the summary'].called
         assert read_action_items('123')

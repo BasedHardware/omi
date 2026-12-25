@@ -217,10 +217,15 @@ def update_run(store, pending, barrier, expected_run, run, *, now, applied=False
         require_record_audio_barrier(row, expected=barrier)
         tx.check_privacy(uid, (cid,), expected_generation=pending['privacy_generation'])
         mark = dict(row['record_audio_partial'])
+        waited_for = int(mark.get('generation') or 0)
+        held = waited_for == 0 or int(mark.get('applied_generation') or 0) < waited_for
         mark['generation'] = run['generation']
         if applied and mark.get('applied_generation') != run['generation']:
-            # When the repair ended is when the text was whole (utils/conversations/v3/quiet_late.py).
-            mark.update(applied_generation=run['generation'], applied_at=datetime.fromtimestamp(now, timezone.utc))
+            mark['applied_generation'] = run['generation']
+            if held:
+                # The repair that held the card ends here: the text is whole (utils/conversations/v3/quiet_late.py).
+                # One that starts and ends with this write, for audio sent twice, never held it.
+                mark['applied_at'] = datetime.fromtimestamp(now, timezone.utc)
         job.update(partial_run=run, available_at=run['next_inventory_at'] if run.get('complete') else now + 60)
         if run.get('retired_at'):
             job['state'] = 'partial_retired'
