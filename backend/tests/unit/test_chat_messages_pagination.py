@@ -25,7 +25,7 @@ def test_get_messages_forwards_limit_and_offset(monkeypatch):
         )(),
     )
 
-    def _get_messages(uid, limit=20, offset=0, include_conversations=False, app_id=None, chat_session_id=None):
+    def _get_messages(uid, limit=20, offset=0, include_conversations=False, app_id=None, chat_session_id=None, **_):
         recorded.update(
             {
                 'uid': uid,
