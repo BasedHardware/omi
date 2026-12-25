@@ -1148,6 +1148,18 @@ def _merged_by_hand(row: Dict) -> Dict[str, List[str]]:
     }
 
 
+def hide_held_voice_samples(uid: str, conversation_id: str) -> None:
+    """A delete accepted under a legal hold hides the voices taught from the conversation and erases nothing."""
+    row = (
+        conversations_db.get_conversation_raw_snapshot(
+            uid, conversation_id, field_paths=['sync_merged_from', 'external_data']
+        )
+        or {}
+    )
+    joined_ids = row.get('sync_merged_from') or []
+    delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], retain=True, **_merged_by_hand(row))
+
+
 def _merge_ancestors(sources: List[Dict]) -> List[str]:
     """The sources of a merge and everything they had absorbed. Their own rows go when the merge ends."""
     ids: Dict[str, None] = {}

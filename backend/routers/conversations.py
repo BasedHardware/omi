@@ -2499,7 +2499,7 @@ def _legal_hold_defers_delete(uid: str) -> bool:
 def _accept_held_conversation_delete(
     uid: str, conversation_id: str, cascade: bool, http_request: Request, *, expected_exists: bool = False
 ) -> Response | None:
-    """Hide and retain a held account's conversation; physical erasure waits for release.
+    """Hide and retain a held account's conversation and the voices taught from it; erasure waits for release.
 
     A cascade delete still owes its erasure: the runner finishes it ``held`` and
     re-checks hourly, then erases after release. A non-cascade delete arms no
@@ -2516,6 +2516,12 @@ def _accept_held_conversation_delete(
         arm_erasure=cascade,
         expected_exists=expected_exists,
     )
+    from utils.conversations.merge_conversations import hide_held_voice_samples
+
+    try:
+        hide_held_voice_samples(uid, conversation_id)
+    except Exception as error:
+        raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
     if not cascade and not _legal_hold_defers_delete(uid):
         logger.info('event=conversation_delete outcome=held_released_during_delete')
         return None

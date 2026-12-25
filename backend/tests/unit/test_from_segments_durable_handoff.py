@@ -116,6 +116,12 @@ def store(monkeypatch):
     monkeypatch.setattr(conversation_tombstones, 'accept_deletion', store.hide)
     monkeypatch.setattr(conversation_tombstones, 'is_deleted', store.is_deleted)
     monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', store.check_hold)
+    store.voices_hidden = []
+    monkeypatch.setattr(
+        deleted_upload,
+        'delete_voice_samples_taught_from',
+        lambda uid, ids, *, retain: store.voices_hidden.append((ids, retain)),
+    )
     return store
 
 
@@ -274,6 +280,7 @@ def _row_after(store, hold):
     """What a delete leaves: nothing without a hold, a hidden row under one, the untouched row if unreadable."""
     rows = [bool(row.get('deleted')) for row in store.rows.values()]
     assert rows == {'none': [], 'active': [True], 'unreadable': [False]}[hold]
+    assert store.voices_hidden == ([([row_id], True) for row_id in store.rows] if hold == 'active' else [])
 
 
 @pytest.mark.asyncio

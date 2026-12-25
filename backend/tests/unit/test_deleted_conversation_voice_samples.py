@@ -7,8 +7,9 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
-from google.api_core.exceptions import NotFound, ServiceUnavailable
+from google.api_core.exceptions import Forbidden, NotFound, ServiceUnavailable
 
+from models.other import Person
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreCollection, StrictFirestoreSnapshot
 from tests.unit.test_historical_tier_merge_and_persistence import _merged, _source
 from tests.unit.test_taught_speaker_persistence import teach, world  # noqa: F401
@@ -76,6 +77,10 @@ def taught(world, bucket):  # noqa: F811
 
 def outage():
     raise ServiceUnavailable('synthetic outage')
+
+
+def storage_hold():
+    raise Forbidden('synthetic hold', errors=[{'reason': 'objectUnderActiveHold'}])
 
 
 def add_person(world, person_id, *samples, pooled=False, **fields):  # noqa: F811
@@ -355,3 +360,126 @@ def test_a_delete_covers_every_conversation_merged_into_it(taught, monkeypatch, 
     )
     merge_conversations.delete_conversation_with_sync_sources(UID, 'merged', conversation_row=row)
     assert [(uid, set(ids)) for uid, ids in asked] == [(UID, {'merged', 'first', 'older'})]
+
+
+def held_copy(person, *paths):
+    """The stored form of the samples a hold keeps, from the person as it was before."""
+    entries = person.get('person_voice_confirmations') or [
+        {
+            'embedding': person['speaker_embedding'],
+            'sample_path': person['speech_samples'][0],
+            'transcript': person['speech_sample_transcripts'][0],
+            'source': person['speech_sample_source'],
+        }
+    ]
+    return [
+        {
+            'embedding': entry['embedding'],
+            'samples': [entry['sample_path']],
+            'transcripts': [entry['transcript']],
+            'source': entry['source'],
+        }
+        for entry in entries
+        if entry['sample_path'] in paths
+    ]
+
+
+@pytest.mark.parametrize('pooled', [False, True], ids=['one', 'pooled'])
+def test_under_a_hold_the_sample_is_hidden_and_kept_until_the_delete_after_it(world, bucket, pooled):  # noqa: F811
+    path = add_person(world, 'held', (SOURCE, 'a.wav'), pooled=pooled)
+    bucket.files.update({'a.wav', 'b.wav'})
+    before = deepcopy(world.store.rows[path])
+    for _again in range(2):  # A second delete request must not store it twice.
+        delete_voice_samples_taught_from(UID, [SOURCE], retain=True)
+        assert_forgotten(world, path)
+        assert world.store.rows[path]['held_voice_samples'] == held_copy(before, 'a.wav')
+    assert bucket.asked == [], 'no file is touched'
+    assert 'a.wav' not in Person(**world.store.rows[path]).model_dump_json()
+
+    # The person is taught again from another conversation before the hold ends.
+    taught_again = {
+        'speech_samples': ['b.wav'],
+        'speech_sample_transcripts': ['b'],
+        'speaker_embedding': [1.0, 0.0, 0.0],
+        'speech_sample_source': {'conversation_id': 'kept', 'segment_ids': ['s1']},
+    }
+    row = world.store.rows[path]
+    row.update(pool_profile(row, taught_again)[0] if pooled else taught_again)
+    delete_voice_samples_taught_from(UID, [SOURCE])
+    person = world.store.rows[path]
+    assert person['held_voice_samples'] == [] and person['speech_samples'] == ['b.wav'] and person['speaker_embedding']
+    assert bucket.gone == ['a.wav'] and bucket.files == {'b.wav'}
+
+
+def test_under_a_hold_each_deleted_conversation_adds_only_its_own_sample(world, bucket):  # noqa: F811
+    path = add_person(world, 'pooled', (SOURCE, 'a.wav'), ('later', 'b.wav'), ('kept', 'c.wav'), pooled=True)
+    base = {'embedding': None, 'samples': [], 'transcripts': [], 'source': {'conversation_id': 'kept'}}
+    world.store.rows[path]['person_voice_base'] = base
+    before = deepcopy(world.store.rows[path])
+    delete_voice_samples_taught_from(UID, [SOURCE], retain=True)
+    person = world.store.rows[path]
+    assert person['speech_samples'] == ['b.wav', 'c.wav'] and person['speaker_embedding']
+    assert person['held_voice_samples'] == held_copy(before, 'a.wav')
+    delete_voice_samples_taught_from(UID, ['later'], retain=True)
+    person = world.store.rows[path]
+    assert (person['speech_samples'], person['speech_sample_transcripts']) == (['c.wav'], ['words of c.wav'])
+    assert person['held_voice_samples'] == held_copy(before, 'a.wav', 'b.wav')
+
+    bucket.files.update({'a.wav', 'b.wav', 'c.wav'})
+    delete_voice_samples_taught_from(UID, ['later'])
+    assert world.store.rows[path]['held_voice_samples'] == held_copy(before, 'a.wav')
+    assert bucket.files == {'a.wav', 'c.wav'}
+
+
+def test_under_a_hold_a_pooled_base_is_kept_whole(world, bucket):  # noqa: F811
+    path = add_person(world, 'pooled', ('kept', 'c.wav'), pooled=True)
+    base = {
+        'embedding': [1.0, 0.0, 0.0],
+        'samples': ['a.wav', 'b.wav'],
+        'transcripts': ['a', 'b'],
+        'source': {'conversation_id': SOURCE, 'segment_ids': ['s1']},
+    }
+    world.store.rows[path]['person_voice_base'] = deepcopy(base)
+    delete_voice_samples_taught_from(UID, [SOURCE], retain=True)
+    person = world.store.rows[path]
+    assert person['speech_samples'] == ['c.wav'] and person['held_voice_samples'] == [base]
+
+
+def test_a_held_delete_hides_the_voices_of_everything_joined_into_the_conversation(taught, bucket, monkeypatch):
+    joined = add_person(taught, 'person-2', ('joined', 'joined.wav'))
+    kept = add_person(taught, 'person-3', ('unrelated', 'unrelated.wav'))
+    before = deepcopy(taught.store.rows[kept])
+    del taught.store.rows[taught.conversation_path]
+    row = {
+        'sync_merged_from': ['joined'],
+        'external_data': {'merge_metadata': {'source_conversation_ids': [SOURCE, 'b']}},
+    }
+    monkeypatch.setattr(
+        merge_conversations.conversations_db, 'get_conversation_raw_snapshot', lambda uid, cid, field_paths: row
+    )
+    merge_conversations.hide_held_voice_samples(UID, 'merged')
+    for path in (taught.person_path, joined):
+        assert_forgotten(taught, path)
+        assert len(taught.store.rows[path]['held_voice_samples']) == 1
+    assert taught.store.rows[kept] == before and bucket.asked == []
+
+
+def test_a_file_only_storage_holds_does_not_stop_the_delete(taught, bucket, delete_row):
+    before = deepcopy(taught.store.rows[taught.person_path])
+    bucket.before_delete = storage_hold
+    merge_conversations.delete_conversation_with_sync_sources(
+        UID, SOURCE, conversation_row=taught.store.rows[taught.conversation_path]
+    )
+    assert delete_row == [SOURCE] and bucket.files == set(taught.uploads)
+    assert_forgotten(taught, taught.person_path)
+    held = held_copy(before, *taught.uploads)
+    assert taught.store.rows[taught.person_path]['held_voice_samples'] == held
+
+    # Taught again meanwhile: a next try that storage refuses too changes nothing.
+    taught.store.rows[taught.person_path].update(
+        speech_samples=['b.wav'], speech_sample_source={'conversation_id': 'kept', 'segment_ids': ['s1']}
+    )
+    bucket.before_delete = storage_hold
+    delete_voice_samples_taught_from(UID, [SOURCE])
+    person = taught.store.rows[taught.person_path]
+    assert person['held_voice_samples'] == held and person['speech_samples'] == ['b.wav']

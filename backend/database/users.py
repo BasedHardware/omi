@@ -11,6 +11,9 @@ from config.subscription_promo import (
 )
 from config.summary_guarantee import first_week_enabled
 from utils.speakers.person_pool import (
+    HELD_KEY,
+    held_from,
+    held_samples,
     pool_profile,
     retract_profile,
     remove_sample,
@@ -1518,7 +1521,7 @@ def replace_person_speech_profile(
 
 
 @transactional
-def _invalidate_speech_profile_transaction(transaction, person_ref, conversation_id, segment_ids):
+def _invalidate_speech_profile_transaction(transaction, person_ref, conversation_id, segment_ids, retain=False):
     snapshot = person_ref.get(transaction=transaction)
     if not snapshot.exists:
         return []
@@ -1534,17 +1537,25 @@ def _invalidate_speech_profile_transaction(transaction, person_ref, conversation
         update.update(
             speech_samples=[], speech_sample_transcripts=[], speaker_embedding=None, speech_sample_source=None
         )
+    held = held_from(person, conversation_id)
+    if retain and len(update) > 1:
+        update[HELD_KEY] = held_samples(person, update)
+    elif held and not retain:
+        update[HELD_KEY] = [sample for sample in person[HELD_KEY] if sample not in held]
     transaction.update(person_ref, update)
     bump_people_generation(transaction, person_ref)
     return removed
 
 
 def invalidate_person_speech_profile(
-    uid: str, person_id: str, conversation_id: str, segment_ids: list[str]
+    uid: str, person_id: str, conversation_id: str, segment_ids: list[str], *, retain: bool = False
 ) -> list[str]:
-    """A corrected teaching label must stop identifying that voice as the old person."""
+    """A corrected teaching label must stop identifying that voice as the old person.
+
+    ``retain`` keeps what is taken out in the person's row, for an account under a legal hold.
+    """
     ref = db.collection('users').document(uid).collection('people').document(person_id)
-    return _invalidate_speech_profile_transaction(db.transaction(), ref, conversation_id, segment_ids)
+    return _invalidate_speech_profile_transaction(db.transaction(), ref, conversation_id, segment_ids, retain)
 
 
 @transactional

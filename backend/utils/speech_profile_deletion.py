@@ -6,8 +6,8 @@ from typing import Optional
 from database._client import get_firestore_client
 from database.person_aliases import list_people
 from database.users import invalidate_person_speech_profile
-from utils.other.storage import delete_speech_profile_blob
-from utils.speakers.person_pool import POOL_KEY, retract_profile
+from utils.other.storage import VoiceSampleHeld, delete_speech_profile_blob
+from utils.speakers.person_pool import POOL_KEY, held_from, retract_profile
 
 
 def teaching_segment_ids_for_deleted_sample(person: Optional[dict], conversation_id: str) -> list[str]:
@@ -49,6 +49,7 @@ def delete_voice_samples_taught_from(
     *,
     merge_sources: Iterable[str] = (),
     merge_ancestors: Iterable[str] = (),
+    retain: bool = False,
 ) -> None:
     """Forget every person's sample cut from these conversations: its audio, its words and its voiceprint.
 
@@ -57,6 +58,10 @@ def delete_voice_samples_taught_from(
     back, so a sample cut from such a source stays, and so does every ancestor's.
 
     A sample is the deleted speech itself, and the app plays it. Samples from other conversations stay.
+
+    ``retain`` is for an account under a legal hold. The samples leave the person, so nothing shows, plays or
+    matches them, but the person's row keeps them and no file is touched. The delete after the hold erases them.
+    A file that only storage holds is treated the same.
     """
     own_ids, merge_sources = dict.fromkeys(conversation_ids), list(merge_sources)
     merged_ids = [i for i in dict.fromkeys([*merge_sources, *merge_ancestors]) if i not in own_ids]
@@ -65,19 +70,28 @@ def delete_voice_samples_taught_from(
     for person in list_people(client, uid, include_dismissed=True):
         for conversation_id in (*own_ids, *merged_ids):
             segment_ids = teaching_segment_ids_for_deleted_sample(person, conversation_id)
-            if not segment_ids:
+            held = [] if retain else held_from(person, conversation_id)
+            if not segment_ids and not held:
                 continue
             if conversation_id not in own_ids:
                 if coming_back is None:
                     coming_back = {i for i in merge_sources if _keeps_its_own_row(client, uid, i)}
                 if conversation_id in coming_back or (coming_back and conversation_id not in merge_sources):
                     continue
-            paths = person.get('speech_samples') or []
+            if retain:
+                invalidate_person_speech_profile(uid, person['id'], conversation_id, segment_ids, retain=True)
+                continue
+            paths = (person.get('speech_samples') or []) if segment_ids else []
             if person.get(POOL_KEY) is not None:
                 paths = retract_profile(person, [conversation_id], segment_ids)[1]
+            paths = [*paths, *(path for sample in held for path in sample['samples'])]
             # Files first: a retry finds them only while the person still names them.
-            for path in paths:
-                delete_speech_profile_blob(path)
+            try:
+                for path in paths:
+                    delete_speech_profile_blob(path)
+            except VoiceSampleHeld:
+                invalidate_person_speech_profile(uid, person['id'], conversation_id, segment_ids, retain=True)
+                continue
             for path in invalidate_person_speech_profile(uid, person['id'], conversation_id, segment_ids):
                 if path not in paths:
                     delete_speech_profile_blob(path)

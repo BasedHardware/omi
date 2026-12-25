@@ -6,6 +6,7 @@ import database.conversations as conversations_db
 from database import conversation_tombstones
 from database.legal_holds import LegalHoldActive, assert_account_deletion_permitted
 from utils.llm.gateway_error_contract import retryable_processing_response
+from utils.speech_profile_deletion import delete_voice_samples_taught_from
 
 logger = logging.getLogger(__name__)
 
@@ -21,6 +22,7 @@ def remove_deleted_upload(uid: str, conversation_id: str) -> None:
         assert_account_deletion_permitted(uid)
     except LegalHoldActive:
         conversation_tombstones.accept_deletion(uid, conversation_id, legal_hold_deferred=True, arm_erasure=False)
+        delete_voice_samples_taught_from(uid, [conversation_id], retain=True)
         return
     conversations_db.delete_conversation(uid, conversation_id)
 

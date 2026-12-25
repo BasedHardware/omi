@@ -128,6 +128,11 @@ def cascade(monkeypatch, plane):
     """The real route, gate, accept writer and eraser; only storage side effects are stubbed."""
     state = type('State', (), {})()
     state.erased, state.inside, state.peak = [], [0], [0]
+    state.voices_hidden = []
+    monkeypatch.setattr(
+        'utils.conversations.merge_conversations.hide_held_voice_samples',
+        lambda uid, conversation_id: state.voices_hidden.append(conversation_id),
+    )
     lock = threading.Lock()
     for name in (
         'delete_owner_prompt_embedding_cache',
@@ -423,6 +428,7 @@ def test_held_cascade_delete_is_hidden_and_retained_until_release_then_erased(pl
     tombstone = _tombstone(plane, 'c1')
     assert tombstone['legal_hold_deferred'] is True and tombstone['erasure_armed'] is True
     assert _hidden(plane, 'c1') and _erasure(plane, 'c1')
+    assert cascade.voices_hidden == ['c1']
 
     outcomes, _ = _drain_erasures(plane, cascade, passes=2)
     assert outcomes and set(outcomes) == {'held'}
@@ -443,10 +449,25 @@ def test_held_non_cascade_delete_is_hidden_retained_and_arms_no_erasure(plane, c
     tombstone = _tombstone(plane, 'c1')
     assert tombstone['legal_hold_deferred'] is True and tombstone['erasure_armed'] is False
     assert _hidden(plane, 'c1')
+    assert cascade.voices_hidden == ['c1']
     assert _erasure(plane, 'c1') is None, 'the runner only cascades; a non-cascade delete must not arm it'
     assert cascade.erased == [] and plane.docs.get(_conversation_path('c1')) is not None
     conversations.delete_privacy_conversation_audio.assert_not_called()
     conversations.delete_conversation_screen_frames.assert_not_called()
+
+
+def test_a_held_delete_that_cannot_hide_the_voices_asks_for_a_retry(plane, cascade, monkeypatch):
+    def unavailable(*_args):
+        raise RuntimeError('synthetic outage')
+
+    _hold(plane)
+    with monkeypatch.context() as outage, TestClient(cascade.app) as client:
+        outage.setattr('utils.conversations.merge_conversations.hide_held_voice_samples', unavailable)
+        assert client.delete('/v1/conversations/c1').status_code == 503
+    with TestClient(cascade.app) as client:
+        response = client.delete('/v1/conversations/c1')
+    assert response.status_code == 204 and response.headers['X-Omi-Delete-Outcome'] == 'held_deferred'
+    assert cascade.voices_hidden == ['c1'] and cascade.erased == []
 
 
 def test_held_non_cascade_delete_with_kill_switch_off_answers_gate_busy(plane, cascade, monkeypatch):
@@ -549,7 +570,7 @@ def test_unreadable_hold_authority_answers_gate_busy_and_writes_nothing(plane, c
 def test_free_gate_keeps_the_synchronous_cascade(plane, cascade):
     response = _accept_behind_peer(cascade)
     assert response.status_code == 204
-    assert cascade.erased == ['c1'] and _erasure(plane, 'c1') is None
+    assert cascade.erased == ['c1'] and _erasure(plane, 'c1') is None and cascade.voices_hidden == []
     assert plane.docs.get(f'{purge_jobs.COLLECTION}/{purge_jobs.job_id(UID, "c1")}')  # batch purge armed
 
 

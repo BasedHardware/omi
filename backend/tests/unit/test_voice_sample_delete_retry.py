@@ -24,7 +24,7 @@ DELETES = {
 @pytest.fixture
 def service(monkeypatch):
     """Answers each DELETE with the next status, the last one forever, on a clock that only sleeping moves."""
-    state = SimpleNamespace(statuses=[204], deletes=0, now=0.0)
+    state = SimpleNamespace(statuses=[204], deletes=0, now=0.0, reason='forbidden')
 
     def request(method, url, timeout=None, **_kwargs):
         response = requests.Response()
@@ -36,6 +36,7 @@ def service(monkeypatch):
             assert method == 'DELETE' and timeout <= 10, 'a stuck request must not outlast the retries'
             state.deletes += 1
             response.status_code = state.statuses.pop(0) if len(state.statuses) > 1 else state.statuses[0]
+            response._content = json.dumps({'error': {'errors': [{'reason': state.reason}], 'message': PATH}}).encode()
         return response
 
     def sleep(seconds):
@@ -79,6 +80,17 @@ def test_a_file_that_is_already_gone_is_not_an_error(service, delete, caplog):
     delete()
     assert service.deletes == 1
     assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+@pytest.mark.parametrize('reason, error', [('objectUnderActiveHold', storage.VoiceSampleHeld), ('other', RuntimeError)])
+def test_a_file_under_a_storage_hold_is_told_apart_from_a_failure(service, caplog, reason, error):
+    service.statuses, service.reason = [403], reason
+    with pytest.raises(RuntimeError) as raised:
+        storage.delete_speech_profile_blob(PATH)
+    held = error is storage.VoiceSampleHeld
+    assert type(raised.value) is error and service.deletes == 1
+    assert bool([record for record in caplog.records if record.levelno >= logging.ERROR]) is not held
+    assert PATH not in caplog.text and PATH not in str(raised.value)
 
 
 def test_the_result_says_whether_there_was_a_file(service):
