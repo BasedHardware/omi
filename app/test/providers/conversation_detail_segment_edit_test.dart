@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api/conversations.dart' show SegmentTextEditResult;
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -13,10 +14,10 @@ import 'package:omi/providers/conversation_provider.dart';
 class _Provider extends ConversationDetailProvider {
   final sent = <(String, String, String)>[];
   final errors = <String>[];
-  Completer<bool> answer = Completer();
+  Completer<SegmentTextEditResult> answer = Completer();
 
   @override
-  Future<bool> persistSegmentEdit(String conversationId, String segmentId, String text) {
+  Future<SegmentTextEditResult> persistSegmentEdit(String conversationId, String segmentId, String text) {
     sent.add((conversationId, segmentId, text));
     return answer.future;
   }
@@ -71,7 +72,7 @@ void main() {
     // The transcript is read once more before the save fails.
     provider.setCachedConversation(_conversation(['earliest', 'earlier', 'a', 'b']));
     provider.conversation.transcriptSegments[2].text = 'corrected';
-    provider.answer.complete(false);
+    provider.answer.complete(SegmentTextEditResult.failed);
     await save;
     expect(provider.conversation.transcriptSegments.map((s) => s.text),
         ['words earliest', 'words earlier', 'words a', 'words b']);

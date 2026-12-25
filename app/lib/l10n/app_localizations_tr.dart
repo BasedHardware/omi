@@ -3242,6 +3242,9 @@ class AppLocalizationsTr extends AppLocalizations {
   String get public => 'Herkese açık';
 
   @override
+  String get transcriptEditLimitReached => 'Bu transkript düzenleme sınırına ulaştı. Değişikliğiniz kaydedilmedi.';
+
+  @override
   String get summaryEditChanged =>
       'Özet değişti, bu yüzden düzenlemeniz kaydedilmedi. Metninizi görmek için özete iki kez dokunun.';
 

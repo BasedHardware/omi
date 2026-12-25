@@ -3186,6 +3186,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get public => '公開';
 
   @override
+  String get transcriptEditLimitReached => 'この文字起こしは編集回数の上限に達しました。変更は保存されませんでした。';
+
+  @override
   String get summaryEditChanged => '要約が変更されたため、編集内容は保存されませんでした。要約をダブルタップすると、入力したテキストを確認できます。';
 
   @override

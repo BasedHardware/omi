@@ -3238,6 +3238,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get public => 'Julkinen';
 
   @override
+  String get transcriptEditLimitReached => 'Tämän litteroinnin muokkausraja on täynnä. Muutostasi ei tallennettu.';
+
+  @override
   String get summaryEditChanged =>
       'Yhteenveto muuttui, joten muokkaustasi ei tallennettu. Näet tekstisi kaksoisnapauttamalla yhteenvetoa.';
 

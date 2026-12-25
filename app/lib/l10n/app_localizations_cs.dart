@@ -3237,6 +3237,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get public => 'Veřejné';
 
   @override
+  String get transcriptEditLimitReached => 'Tento přepis dosáhl limitu úprav. Vaše změna nebyla uložena.';
+
+  @override
   String get summaryEditChanged =>
       'Souhrn se změnil, takže vaše úprava nebyla uložena. Dvojitým klepnutím na souhrn zobrazíte svůj text.';
 

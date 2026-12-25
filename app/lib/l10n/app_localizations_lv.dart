@@ -3243,6 +3243,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get public => 'Publiska';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Šī transkripcija ir sasniegusi labojumu limitu. Jūsu izmaiņas netika saglabātas.';
+
+  @override
   String get summaryEditChanged =>
       'Kopsavilkums ir mainījies, tāpēc jūsu labojums netika saglabāts. Divreiz pieskarieties kopsavilkumam, lai redzētu savu tekstu.';
 

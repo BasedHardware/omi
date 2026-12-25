@@ -3240,6 +3240,10 @@ class AppLocalizationsSv extends AppLocalizations {
   String get public => 'Offentlig';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Den här transkriptionen har nått gränsen för redigeringar. Din ändring sparades inte.';
+
+  @override
   String get summaryEditChanged =>
       'Sammanfattningen har ändrats, så din redigering sparades inte. Dubbeltryck på sammanfattningen för att se din text.';
 

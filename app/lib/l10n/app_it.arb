@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Cosa vorresti ricordare?",
     "category": "Categoria",
     "public": "Pubblico",
+    "transcriptEditLimitReached": "Questa trascrizione ha raggiunto il limite di modifiche. La tua modifica non è stata salvata.",
     "summaryEditChanged": "Il riepilogo è cambiato, quindi la tua modifica non è stata salvata. Tocca due volte il riepilogo per vedere il tuo testo.",
     "failedToSaveCheckConnection": "Salvataggio fallito. Controlla la tua connessione.",
     "createMemory": "Crea memoria",

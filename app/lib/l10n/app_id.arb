@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Apa yang ingin Anda ingat?",
     "category": "Kategori",
     "public": "Publik",
+    "transcriptEditLimitReached": "Transkrip ini telah mencapai batas pengeditan. Perubahan Anda tidak disimpan.",
     "summaryEditChanged": "Ringkasan telah berubah, jadi suntingan Anda tidak disimpan. Ketuk dua kali ringkasan untuk melihat teks Anda.",
     "failedToSaveCheckConnection": "Gagal menyimpan. Silakan periksa koneksi Anda.",
     "createMemory": "Buat Memori",

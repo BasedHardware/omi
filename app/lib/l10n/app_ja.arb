@@ -977,6 +977,7 @@
     "whatWouldYouLikeToRemember": "何を覚えておきたいですか？",
     "category": "カテゴリ",
     "public": "公開",
+    "transcriptEditLimitReached": "この文字起こしは編集回数の上限に達しました。変更は保存されませんでした。",
     "summaryEditChanged": "要約が変更されたため、編集内容は保存されませんでした。要約をダブルタップすると、入力したテキストを確認できます。",
     "failedToSaveCheckConnection": "保存に失敗しました。接続を確認してください。",
     "createMemory": "記憶を作成",

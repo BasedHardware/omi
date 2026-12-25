@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Naabot na ng transcript na ito ang limitasyon sa pag-edit. Hindi na-save ang iyong pagbabago.",
     "summaryEditChanged": "Nagbago ang buod, kaya hindi na-save ang iyong pag-edit. I-double tap ang buod para makita ang iyong teksto.",
     "failedToSaveCheckConnection": "Nabigong mag-save. Pakisuri ang iyong koneksyon.",
     "@failedToSaveCheckConnection": {

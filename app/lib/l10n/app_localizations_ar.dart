@@ -3212,6 +3212,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get public => 'عام';
 
   @override
+  String get transcriptEditLimitReached => 'وصل هذا النسخ إلى الحد الأقصى للتعديلات. لم يتم حفظ تغييرك.';
+
+  @override
   String get summaryEditChanged => 'تغيّر الملخص، لذلك لم يُحفظ تعديلك. انقر نقرًا مزدوجًا على الملخص لرؤية نصك.';
 
   @override

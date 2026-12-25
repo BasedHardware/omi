@@ -3223,6 +3223,10 @@ class AppLocalizationsDa extends AppLocalizations {
   String get public => 'Offentlig';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Denne transskription har nået grænsen for redigeringer. Din ændring blev ikke gemt.';
+
+  @override
   String get summaryEditChanged =>
       'Resuméet er ændret, så din redigering blev ikke gemt. Dobbelttryk på resuméet for at se din tekst.';
 

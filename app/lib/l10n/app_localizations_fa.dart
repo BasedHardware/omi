@@ -3239,6 +3239,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get public => 'عمومی';
 
   @override
+  String get transcriptEditLimitReached => 'این رونوشت به سقف تعداد ویرایش‌ها رسیده است. تغییر شما ذخیره نشد.';
+
+  @override
   String get summaryEditChanged =>
       'خلاصه تغییر کرده است، بنابراین ویرایش شما ذخیره نشد. برای دیدن متن خود روی خلاصه دو بار ضربه بزنید.';
 

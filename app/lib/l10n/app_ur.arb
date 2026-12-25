@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "اس ٹرانسکرپٹ میں ترمیم کی حد پوری ہو گئی ہے۔ آپ کی تبدیلی محفوظ نہیں ہوئی۔",
     "summaryEditChanged": "خلاصہ بدل گیا ہے، اس لیے آپ کی ترمیم محفوظ نہیں ہوئی۔ اپنا متن دیکھنے کے لیے خلاصے پر دو بار ٹیپ کریں۔",
     "failedToSaveCheckConnection": "محفوظ کرنے میں ناکام۔ براہ کرم اپنے کنکشن کی جانچ کریں۔",
     "@failedToSaveCheckConnection": {

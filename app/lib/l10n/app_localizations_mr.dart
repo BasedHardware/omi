@@ -3243,6 +3243,10 @@ class AppLocalizationsMr extends AppLocalizations {
   String get public => 'सार्वजनिक';
 
   @override
+  String get transcriptEditLimitReached =>
+      'या ट्रान्सक्रिप्टची संपादन मर्यादा पूर्ण झाली आहे. तुमचा बदल जतन झाला नाही.';
+
+  @override
   String get summaryEditChanged =>
       'सारांश बदलला आहे, त्यामुळे तुमचे संपादन जतन झाले नाही. तुमचा मजकूर पाहण्यासाठी सारांशावर दोनदा टॅप करा.';
 

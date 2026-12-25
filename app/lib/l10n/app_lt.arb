@@ -877,6 +877,7 @@
     "failedToRefreshWhoopStatus": "Nepavyko atnaujinti Whoop ryšio būsenos.",
     "failedToRevoke": "Nepavyko atšaukti leidimo. Bandykite dar kartą.",
     "failedToRevokeApiKey": "Nepavyko atšaukti API rakto: {error}",
+    "transcriptEditLimitReached": "Pasiektas šios transkripcijos redagavimų limitas. Jūsų pakeitimas neišsaugotas.",
     "summaryEditChanged": "Santrauka pasikeitė, todėl jūsų pakeitimas neišsaugotas. Dukart bakstelėkite santrauką, kad pamatytumėte savo tekstą.",
     "failedToSaveCheckConnection": "Nepavyko išsaugoti. Patikrinkite savo ryšį.",
     "failedToSaveDefaultRepo": "Nepavyko išsaugoti numatytosios saugyklos",

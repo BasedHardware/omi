@@ -3241,6 +3241,9 @@ class AppLocalizationsSr extends AppLocalizations {
   String get public => 'Јавно';
 
   @override
+  String get transcriptEditLimitReached => 'Овај транскрипт је достигао ограничење измена. Ваша измена није сачувана.';
+
+  @override
   String get summaryEditChanged =>
       'Резиме је промењен, па ваша измена није сачувана. Двапут додирните резиме да бисте видели свој текст.';
 

@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Wat wil je onthouden?",
     "category": "Categorie",
     "public": "Openbaar",
+    "transcriptEditLimitReached": "Dit transcript heeft de bewerkingslimiet bereikt. Je wijziging is niet opgeslagen.",
     "summaryEditChanged": "De samenvatting is gewijzigd, dus je bewerking is niet opgeslagen. Dubbeltik op de samenvatting om je tekst te zien.",
     "failedToSaveCheckConnection": "Opslaan mislukt. Controleer je verbinding.",
     "createMemory": "Geheugen maken",

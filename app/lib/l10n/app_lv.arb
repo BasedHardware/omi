@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Ko jūs vēlētos atcerēties?",
     "category": "Kategorija",
     "public": "Publiska",
+    "transcriptEditLimitReached": "Šī transkripcija ir sasniegusi labojumu limitu. Jūsu izmaiņas netika saglabātas.",
     "summaryEditChanged": "Kopsavilkums ir mainījies, tāpēc jūsu labojums netika saglabāts. Divreiz pieskarieties kopsavilkumam, lai redzētu savu tekstu.",
     "failedToSaveCheckConnection": "Neizdevās saglabāt. Lūdzu, pārbaudiet savienojumu.",
     "createMemory": "Izveidot atmiņu",

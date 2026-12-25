@@ -3249,6 +3249,10 @@ class AppLocalizationsIt extends AppLocalizations {
   String get public => 'Pubblico';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Questa trascrizione ha raggiunto il limite di modifiche. La tua modifica non è stata salvata.';
+
+  @override
   String get summaryEditChanged =>
       'Il riepilogo è cambiato, quindi la tua modifica non è stata salvata. Tocca due volte il riepilogo per vedere il tuo testo.';
 

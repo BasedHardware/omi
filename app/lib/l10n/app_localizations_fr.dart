@@ -3263,6 +3263,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get public => 'Public';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Cette transcription a atteint sa limite de modifications. Votre modification n\'a pas été enregistrée.';
+
+  @override
   String get summaryEditChanged =>
       'Le résumé a changé, votre modification n\'a donc pas été enregistrée. Touchez deux fois le résumé pour voir votre texte.';
 

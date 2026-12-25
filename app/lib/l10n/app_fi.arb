@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Mitä haluaisit muistaa?",
     "category": "Kategoria",
     "public": "Julkinen",
+    "transcriptEditLimitReached": "Tämän litteroinnin muokkausraja on täynnä. Muutostasi ei tallennettu.",
     "summaryEditChanged": "Yhteenveto muuttui, joten muokkaustasi ei tallennettu. Näet tekstisi kaksoisnapauttamalla yhteenvetoa.",
     "failedToSaveCheckConnection": "Tallennus epäonnistui. Tarkista yhteytesi.",
     "createMemory": "Luo muisti",

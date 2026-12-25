@@ -3248,6 +3248,9 @@ class AppLocalizationsKn extends AppLocalizations {
   String get public => 'ಸಾರ್ವಜನಿಕ';
 
   @override
+  String get transcriptEditLimitReached => 'ಈ ಪ್ರತಿಲೇಖನವು ಸಂಪಾದನೆಯ ಮಿತಿಯನ್ನು ತಲುಪಿದೆ. ನಿಮ್ಮ ಬದಲಾವಣೆಯನ್ನು ಉಳಿಸಲಾಗಿಲ್ಲ.';
+
+  @override
   String get summaryEditChanged =>
       'ಸಾರಾಂಶ ಬದಲಾಗಿದೆ, ಆದ್ದರಿಂದ ನಿಮ್ಮ ತಿದ್ದುಪಡಿ ಉಳಿದಿಲ್ಲ. ನಿಮ್ಮ ಪಠ್ಯವನ್ನು ನೋಡಲು ಸಾರಾಂಶದ ಮೇಲೆ ಎರಡು ಬಾರಿ ಟ್ಯಾಪ್ ಮಾಡಿ.';
 

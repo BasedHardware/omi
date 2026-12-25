@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Čo by ste si chceli zapamätať?",
     "category": "Kategória",
     "public": "Verejná",
+    "transcriptEditLimitReached": "Tento prepis dosiahol limit úprav. Vaša zmena nebola uložená.",
     "summaryEditChanged": "Zhrnutie sa zmenilo, preto sa vaša úprava neuložila. Dvojitým ťuknutím na zhrnutie zobrazíte svoj text.",
     "failedToSaveCheckConnection": "Uloženie zlyhalo. Skontrolujte pripojenie.",
     "createMemory": "Vytvoriť pamäť",

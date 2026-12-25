@@ -3256,6 +3256,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get public => 'Nyilvános';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Ez az átirat elérte a szerkesztési korlátot. A módosításod nem lett mentve.';
+
+  @override
   String get summaryEditChanged =>
       'Az összefoglaló megváltozott, ezért a módosításod nem lett mentve. Koppints duplán az összefoglalóra a szöveged megtekintéséhez.';
 

@@ -3261,6 +3261,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get public => 'Öffentlich';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Dieses Transkript hat das Limit für Bearbeitungen erreicht. Deine Änderung wurde nicht gespeichert.';
+
+  @override
   String get summaryEditChanged =>
       'Die Zusammenfassung hat sich geändert, daher wurde deine Bearbeitung nicht gespeichert. Tippe doppelt auf die Zusammenfassung, um deinen Text zu sehen.';
 

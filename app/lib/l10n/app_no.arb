@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Hva vil du huske?",
     "category": "Kategori",
     "public": "Offentlig",
+    "transcriptEditLimitReached": "Denne transkripsjonen har nådd grensen for redigeringer. Endringen din ble ikke lagret.",
     "summaryEditChanged": "Sammendraget er endret, så redigeringen din ble ikke lagret. Dobbelttrykk på sammendraget for å se teksten din.",
     "failedToSaveCheckConnection": "Kunne ikke lagre. Sjekk tilkoblingen din.",
     "createMemory": "Opprett minne",

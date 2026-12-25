@@ -939,17 +939,17 @@ class ConversationDetailProvider extends ChangeNotifier
     segment.text = text;
     notifyListeners();
 
-    final success = await persistSegmentEdit(conversationId, segmentId, text);
-    if (!success && !_isDisposed) {
+    final result = await persistSegmentEdit(conversationId, segmentId, text);
+    if (result != SegmentTextEditResult.saved && !_isDisposed) {
       final shown = conversationOrNull?.id == conversationId ? line() : null;
       if (shown?.text == text) shown!.text = oldText;
-      notifyError('SEGMENT_EDIT_FAILED');
+      notifyError(result == SegmentTextEditResult.historyFull ? 'SEGMENT_EDIT_LIMIT' : 'SEGMENT_EDIT_FAILED');
       notifyListeners();
     }
   }
 
   @visibleForTesting
-  Future<bool> persistSegmentEdit(String conversationId, String segmentId, String text) =>
+  Future<SegmentTextEditResult> persistSegmentEdit(String conversationId, String segmentId, String text) =>
       updateConversationSegmentText(conversationId, segmentId, text);
 
   /// Summary edits that could not be saved, one per summary, kept so their text is not lost. They

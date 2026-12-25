@@ -948,15 +948,22 @@ Future<bool> updateConversationTitle(String conversationId, String title) async 
   return response.statusCode == 200;
 }
 
-Future<bool> updateConversationSegmentText(String conversationId, String segmentId, String text) async {
+/// [historyFull]: the server refused the edit because the transcript has reached its edit limit.
+enum SegmentTextEditResult { saved, historyFull, failed }
+
+Future<SegmentTextEditResult> updateConversationSegmentText(
+    String conversationId, String segmentId, String text) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/segments/text',
     headers: {'Content-Type': 'application/json'},
     method: 'PATCH',
     body: jsonEncode({'segment_id': segmentId, 'text': text}),
   );
-  if (response == null) return false;
-  return response.statusCode == 200;
+  if (response?.statusCode == 200) return SegmentTextEditResult.saved;
+  if (response?.statusCode == 409 && response!.body.contains('"Transcript correction history is full"')) {
+    return SegmentTextEditResult.historyFull;
+  }
+  return SegmentTextEditResult.failed;
 }
 
 Future<bool> updateConversationSummary(String conversationId, String? appId, String content) async {

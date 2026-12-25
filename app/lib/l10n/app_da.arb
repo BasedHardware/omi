@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Hvad vil du huske?",
     "category": "Kategori",
     "public": "Offentlig",
+    "transcriptEditLimitReached": "Denne transskription har nået grænsen for redigeringer. Din ændring blev ikke gemt.",
     "summaryEditChanged": "Resuméet er ændret, så din redigering blev ikke gemt. Dobbelttryk på resuméet for at se din tekst.",
     "failedToSaveCheckConnection": "Kunne ikke gemme. Tjek din forbindelse.",
     "createMemory": "Opret hukommelse",

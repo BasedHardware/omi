@@ -3246,6 +3246,10 @@ class AppLocalizationsHr extends AppLocalizations {
   String get public => 'Javno';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Ovaj je transkript dosegnuo ograničenje izmjena. Vaša promjena nije spremljena.';
+
+  @override
   String get summaryEditChanged =>
       'Sažetak se promijenio pa vaša izmjena nije spremljena. Dvaput dodirnite sažetak da biste vidjeli svoj tekst.';
 

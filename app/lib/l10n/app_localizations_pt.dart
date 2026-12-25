@@ -3222,6 +3222,9 @@ class AppLocalizationsPt extends AppLocalizations {
   String get public => 'Público';
 
   @override
+  String get transcriptEditLimitReached => 'Esta transcrição atingiu o limite de edições. Sua alteração não foi salva.';
+
+  @override
   String get summaryEditChanged =>
       'O resumo mudou, então sua edição não foi salva. Toque duas vezes no resumo para ver seu texto.';
 

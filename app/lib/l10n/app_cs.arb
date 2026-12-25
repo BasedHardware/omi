@@ -990,6 +990,7 @@
     "whatWouldYouLikeToRemember": "Co si chcete zapamatovat?",
     "category": "Kategorie",
     "public": "Veřejné",
+    "transcriptEditLimitReached": "Tento přepis dosáhl limitu úprav. Vaše změna nebyla uložena.",
     "summaryEditChanged": "Souhrn se změnil, takže vaše úprava nebyla uložena. Dvojitým klepnutím na souhrn zobrazíte svůj text.",
     "failedToSaveCheckConnection": "Uložení se nezdařilo. Zkontrolujte připojení.",
     "createMemory": "Vytvořit vzpomínku",

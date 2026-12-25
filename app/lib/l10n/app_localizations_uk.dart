@@ -3240,6 +3240,9 @@ class AppLocalizationsUk extends AppLocalizations {
   String get public => 'Публічна';
 
   @override
+  String get transcriptEditLimitReached => 'Для цієї розшифровки досягнуто ліміту правок. Вашу зміну не збережено.';
+
+  @override
   String get summaryEditChanged =>
       'Резюме змінилося, тому вашу правку не збережено. Двічі торкніться резюме, щоб побачити свій текст.';
 

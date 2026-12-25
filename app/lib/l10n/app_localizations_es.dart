@@ -3228,6 +3228,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get public => 'Público';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Esta transcripción ha alcanzado su límite de ediciones. Tu cambio no se guardó.';
+
+  @override
   String get summaryEditChanged =>
       'El resumen cambió, así que tu edición no se guardó. Toca dos veces el resumen para ver tu texto.';
 

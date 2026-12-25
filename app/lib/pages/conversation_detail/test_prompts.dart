@@ -52,7 +52,7 @@ class _TestPromptsPageState extends State<TestPromptsPage> {
               controller: controller,
               decoration: InputDecoration(
                 labelText: context.l10n.prompt,
-                labelStyle: TextStyle(color: OmiColors.textSecondary),
+                labelStyle: TextStyle(color: OmiColors.textPrimary),
                 border: const OutlineInputBorder(borderSide: BorderSide.none),
                 contentPadding: const EdgeInsets.all(0),
               ),

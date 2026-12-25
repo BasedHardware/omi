@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Овај транскрипт је достигао ограничење измена. Ваша измена није сачувана.",
     "summaryEditChanged": "Резиме је промењен, па ваша измена није сачувана. Двапут додирните резиме да бисте видели свој текст.",
     "failedToSaveCheckConnection": "Неуспешно чување. Молимо проверите вашу везу.",
     "@failedToSaveCheckConnection": {

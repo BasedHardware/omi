@@ -3253,6 +3253,9 @@ class AppLocalizationsTe extends AppLocalizations {
   String get public => 'సార్వజనిక';
 
   @override
+  String get transcriptEditLimitReached => 'ఈ ట్రాన్‌స్క్రిప్ట్ సవరణ పరిమితిని చేరుకుంది. మీ మార్పు సేవ్ కాలేదు.';
+
+  @override
   String get summaryEditChanged =>
       'సారాంశం మారింది, కాబట్టి మీ సవరణ సేవ్ కాలేదు. మీ వచనాన్ని చూడటానికి సారాంశంపై రెండుసార్లు నొక్కండి.';
 

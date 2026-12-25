@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "Ova transkripcija je dostigla ograničenje izmjena. Vaša izmjena nije sačuvana.",
     "summaryEditChanged": "Sažetak se promijenio, pa tvoja izmjena nije sačuvana. Dvaput dodirni sažetak da vidiš svoj tekst.",
     "failedToSaveCheckConnection": "Neuspješno čuvanje. Molimo provjeri svoju vezu.",
     "@failedToSaveCheckConnection": {

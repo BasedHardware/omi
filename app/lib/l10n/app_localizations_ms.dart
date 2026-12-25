@@ -3243,6 +3243,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get public => 'Awam';
 
   @override
+  String get transcriptEditLimitReached => 'Transkrip ini telah mencapai had suntingan. Perubahan anda tidak disimpan.';
+
+  @override
   String get summaryEditChanged =>
       'Ringkasan telah berubah, jadi suntingan anda tidak disimpan. Ketik dua kali ringkasan untuk melihat teks anda.';
 

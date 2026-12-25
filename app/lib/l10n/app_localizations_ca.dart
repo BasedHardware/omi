@@ -3252,6 +3252,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get public => 'Públic';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Aquesta transcripció ha arribat al límit d\'edicions. El canvi no s\'ha desat.';
+
+  @override
   String get summaryEditChanged =>
       'El resum ha canviat i la teva edició no s\'ha desat. Toca dues vegades el resum per veure el teu text.';
 
