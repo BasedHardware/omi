@@ -45,7 +45,7 @@ function SyncBadge({
   onRetry?: (id: string) => void
 }): React.JSX.Element | null {
   if (r.localKind === 'chat') return <span className="badge shrink-0">Chat</span>
-  if (r.source !== 'local') return null
+  if (r.source !== 'local' || r.sync === 'done') return null
   if (r.sync === 'pending') return <span className="badge shrink-0">Sync pending</span>
   if (r.sync === 'failed') {
     return (

@@ -17,7 +17,7 @@ import {
 import { omiApi } from '../lib/apiClient'
 import { deleteCloudConversation } from '../lib/conversations/mutations'
 import { isLocalConversationId, isPendingConversationId } from '../lib/conversationId'
-import { invalidateConversationsCache } from '../lib/pageCache'
+import { invalidateConversationsCache, notifyConversationRowChange } from '../lib/pageCache'
 import { toast } from '../lib/toast'
 import type {
   App as AppEntry,
@@ -388,6 +388,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
     try {
       if (isLocal) await window.omi.updateLocalConversationTitle(id, title)
       else await setConversationTitle(id, title)
+      notifyConversationRowChange(id, { title })
       invalidateConversationsCache()
     } catch (e) {
       if (conv) setConv((c) => (c ? { ...c, structured: { ...c.structured, title: prev } } : c))
@@ -401,6 +402,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
     try {
       if (isLocal) await window.omi.deleteLocalConversation(id)
       else await deleteCloudConversation(id)
+      notifyConversationRowChange(id, null)
       invalidateConversationsCache()
       toast('Conversation deleted', { tone: 'info' })
       navigate('/conversations')
@@ -415,6 +417,7 @@ function ConversationDetailView({ conversationId }: { conversationId: string }):
     setConv({ ...conv, folder_id: folderId })
     try {
       await moveConversationToFolder(id, folderId)
+      notifyConversationRowChange(id, { folderId })
       invalidateConversationsCache()
     } catch (e) {
       setConv((c) => (c ? { ...c, folder_id: prev } : c))

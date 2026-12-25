@@ -95,6 +95,9 @@ local_only ─▶ pending ─▶ posting ─▶ done
 
 - Local recording rows badge their outbox state: **Sync pending** (queued /
   in-flight / unconfirmed), **Sync failed**, or the legacy **Not synced**.
+- The list reads cloud pages as the person scrolls (`lib/conversations/cloudPages.ts`), so
+  "not in the loaded rows" never means "not on the server". Local rows older than the
+  loaded pages wait for those pages, or show at once after a page failed.
 - On each list load: awaiting-sync rows whose cloud twin appeared are adopted as
   `done` and hidden (the cloud row wins); a throttled retry pass (≥60s apart,
   ≤10 attempts/row) pushes stragglers.
