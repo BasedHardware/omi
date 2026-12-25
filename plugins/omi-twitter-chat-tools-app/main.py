@@ -10,6 +10,7 @@ import secrets
 import hashlib
 import base64
 import html
+import re
 from datetime import datetime, timedelta
 from typing import Optional, List, Dict, Any
 from urllib.parse import quote, urlencode
@@ -543,8 +544,10 @@ async def tool_post_tweet(request: Request):
         if not text:
             return ChatToolResponse(error="Tweet text is required")
 
-        if len(text) > 280:
-            return ChatToolResponse(error=f"Tweet is too long ({len(text)} characters). Maximum is 280 characters.")
+        # X counts every link as 23 characters, whatever its length.
+        length = len(re.sub(r"https?://\S+", "x" * 23, text))
+        if length > 280:
+            return ChatToolResponse(error=f"Tweet is too long ({length} characters). Maximum is 280 characters.")
 
         access_token = get_valid_access_token(uid)
         if not access_token:
