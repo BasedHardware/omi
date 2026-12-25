@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-chat-reply-failed.png",
+      "platform": "mobile-ios",
+      "description": "Chat reply failed, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-chat-long-draft.png",
+      "platform": "mobile-ios",
+      "description": "Chat long draft, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-conversation-summary-failed.png",
+      "platform": "mobile-ios",
+      "description": "Conversation summary failed, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-search-failed.png",
+      "platform": "mobile-ios",
+      "description": "Search failed, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-tasks-failed-light.png",
+      "platform": "mobile-ios",
+      "description": "Tasks failed light, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-usage-tiles.png",
+      "platform": "mobile-ios",
+      "description": "Usage tiles, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-update-toast.png",
+      "platform": "mobile-ios",
+      "description": "Update toast, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-integrations.png",
+      "platform": "mobile-ios",
+      "description": "Integrations, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-settings-word-breaks.png",
+      "platform": "mobile-ios",
+      "description": "Settings word breaks, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-ask-tasks-signed-out.png",
+      "platform": "mobile-ios",
+      "description": "Tasks signed out, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-ask-chat-history-failed.png",
+      "platform": "mobile-ios",
+      "description": "Chat history failed, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-ask-home-offline.png",
+      "platform": "mobile-ios",
+      "description": "Home offline, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-ios-ask-plan-ending.png",
+      "platform": "mobile-ios",
+      "description": "Plan ending, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-mobile-ios-ask-delete-account.png",
+      "platform": "mobile-ios",
+      "description": "Delete account, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-mobile-ios-ask-pairing-steps.png",
+      "platform": "mobile-ios",
+      "description": "Pairing steps, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-mobile-ios-ask-live-text-size.png",
+      "platform": "mobile-ios",
+      "description": "Live text size, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "017-mobile-ios-ask-home-titles.png",
+      "platform": "mobile-ios",
+      "description": "Home titles, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "018-mobile-ios-ask-long-title.png",
+      "platform": "mobile-ios",
+      "description": "Long title, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "019-mobile-ios-ask-tasks-order.png",
+      "platform": "mobile-ios",
+      "description": "Tasks order, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "020-mobile-ios-ask-green-text.png",
+      "platform": "mobile-ios",
+      "description": "Green text, before",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
