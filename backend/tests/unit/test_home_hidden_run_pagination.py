@@ -22,6 +22,7 @@ from google.api_core.exceptions import DeadlineExceeded
 from database import conversations as db
 from database import home_visibility_index
 from tests.unit.test_fsr_wq4_cursor import CountingQuery, budget, rows
+from utils import conversation_page_cursor
 from utils.conversations import list_telemetry
 from utils.home_feed import list_transcript
 from utils.other import list_budget
@@ -736,18 +737,35 @@ def test_page_crossing_the_cutoff_fills_from_the_tail_and_keeps_the_boundary_row
     assert seen == legacy
 
 
-def test_cursor_from_another_cutoff_or_tampered_restarts_at_page_one(monkeypatch, routes, hybrid):
-    data, cutoff, legacy = recent_owner(recent_visible=80, recent_hidden=0, tail_visible=80, tail_hidden=0)
+@pytest.mark.parametrize('refused', ['expired', 'tampered', 'another cutoff', 'not a cursor'])
+@pytest.mark.parametrize('recent, tail', [(160, 40), (60, 140), (20, 180)])
+def test_refused_home_cursor_restarts_on_the_index_and_reaches_the_end(
+    monkeypatch, routes, hybrid, refused, recent, tail
+):
+    """Released apps append page one and follow its cursor only while the answer stays `indexed`."""
+    data, cutoff, legacy = recent_owner(recent_visible=recent, recent_hidden=0, tail_visible=tail, tail_hidden=0)
     hybrid['cutoff'] = cutoff
     monkeypatch.setattr(db, 'db', CountingQuery(data))
     _, response = call_route(routes, request=home_request('auto'))
-    issued = response.headers['X-Omi-Next-Cursor']
+    _, response = call_route(
+        routes, request=home_request('indexed'), cursor=response.headers['X-Omi-Next-Cursor'], offset=PAGE
+    )
+    cursor = response.headers['X-Omi-Next-Cursor']
+    if refused == 'expired':
+        issued = conversation_page_cursor.time.time()
+        monkeypatch.setattr(conversation_page_cursor.time, 'time', lambda: issued + 3601)
+    elif refused == 'another cutoff':
+        hybrid['cutoff'] = data[10]['created_at']
+    else:
+        cursor = cursor[:-2] + 'xx' if refused == 'tampered' else 'not-a-cursor'
 
-    hybrid['cutoff'] = data[10]['created_at']
-    for token in (issued, issued[:-2] + 'xx', 'not-a-cursor'):
-        body, response = call_route(routes, request=home_request('indexed'), cursor=token, offset=PAGE)
-        assert [row['id'] for row in body] == legacy[:PAGE]
-        assert response.headers['X-Omi-Home-Page-Mode'] == 'legacy'
+    seen = []
+    while cursor:
+        body, response = call_route(routes, request=home_request('indexed'), cursor=cursor, offset=2 * PAGE)
+        assert response.headers['X-Omi-Home-Page-Mode'] == 'indexed'
+        seen += [row['id'] for row in body]
+        cursor = response.headers['X-Omi-Has-More'] == 'true' and response.headers['X-Omi-Next-Cursor']
+    assert seen == legacy
 
 
 @pytest.mark.parametrize(
