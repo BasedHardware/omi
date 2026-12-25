@@ -108,7 +108,9 @@ import XCTest
     }
   }
 
-  func testBuildHeadersSuppressesOnlyInvalidByokHeader() async throws {
+  /// The server answers 403 to any request that carries some enrolled keys but not
+  /// all of them, so one rejected voice key used to block every request.
+  func testBuildHeadersSendsNoByokHeaderWhileAnEnrolledKeyIsRejected() async throws {
     setAllBYOKKeys()
     UserDefaults.standard.set(BYOKLLMProvider.openai.rawValue, forKey: .byokLLMProvider)
     enroll(.openai)
@@ -125,11 +127,9 @@ import XCTest
     await client.setTestAuthHeader("Bearer test-token")
     let headers = try await client.buildHeaders()
 
-    XCTAssertNil(headers[BYOKProvider.openai.headerName])
-    XCTAssertEqual(headers[BYOKProvider.deepgram.headerName], "sk-test-deepgram")
-    XCTAssertNil(headers[BYOKProvider.openrouter.headerName])
-    XCTAssertNil(headers[BYOKProvider.anthropic.headerName])
-    XCTAssertNil(headers[BYOKProvider.gemini.headerName])
+    for provider in BYOKProvider.allCases {
+      XCTAssertNil(headers[provider.headerName])
+    }
   }
 
   func testPaywallFlagSuppressedWhenByokActive() {

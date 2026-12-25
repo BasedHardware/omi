@@ -119,13 +119,15 @@ struct OmiHTTPTransport {
     if includeBYOK, APIKeyService.isByokActive {
       let health = await MainActor.run { CredentialHealthManager.shared }
       let snapshot = APIKeyService.activeBYOKSnapshot
-      for (provider, entry) in snapshot {
-        let canAttach = await MainActor.run {
-          health.canUseBYOK(provider: provider, fingerprint: entry.fingerprint)
-        }
-        if canAttach {
-          headers[provider.headerName] = entry.key
-        } else {
+      let suppressed = await MainActor.run {
+        snapshot.filter { !health.canUseBYOK(provider: $0.key, fingerprint: $0.value.fingerprint) }.keys
+      }
+      if suppressed.isEmpty {
+        for (provider, entry) in snapshot { headers[provider.headerName] = entry.key }
+      } else {
+        // All or none: the server refuses every request that carries some enrolled
+        // keys but not the others, and falls back to Omi's keys when it sees none.
+        for provider in suppressed {
           log(
             "CredentialHealth: context=build_headers failure_class=byok_invalid_suppressed"
               + " provider=\(provider.rawValue)")
