@@ -105,4 +105,65 @@ final class AccountSwitchSyncTests: XCTestCase {
     await second.value
     XCTAssertEqual(account.writes, [])
   }
+
+  func testAnAnswerForThePreviousAccountIsNeverApplied() async {
+    let account = Account()
+    let sync = AccountSwitchSync(currentOwnerID: { account.ownerID })
+    let gate = Gate()
+    var applied: [Bool] = []
+    let load = Task {
+      try await sync.load {
+        account.reads += 1
+        await gate.wait()
+        return true
+      } apply: {
+        applied.append($0)
+      }
+    }
+    await settle()
+    XCTAssertEqual(account.reads, 1)
+    account.ownerID = "second"
+    gate.open()
+    let result = await load.result
+    XCTAssertThrowsError(try result.get())
+    XCTAssertEqual(applied, [])
+  }
+
+  func testTheNextAccountDoesNotWaitForASaveOfThePreviousOne() async throws {
+    let account = Account()
+    let sync = AccountSwitchSync(currentOwnerID: { account.ownerID })
+    let gate = Gate()
+    let old = sync.save { _ in await gate.wait() }
+    await settle()
+
+    account.ownerID = "second"
+    var applied: [Bool] = []
+    try await sync.load {
+      false
+    } apply: {
+      applied.append($0)
+    }
+    XCTAssertEqual(applied, [false])
+
+    // Its own save still holds back its own read, also once the old save has ended.
+    let ownGate = Gate()
+    sync.save { _ in
+      await ownGate.wait()
+      account.value = false
+    }
+    gate.open()
+    await old.value
+    let load = Task {
+      try await sync.load {
+        account.value
+      } apply: {
+        applied.append($0)
+      }
+    }
+    await settle()
+    XCTAssertEqual(applied, [false])
+    ownGate.open()
+    try await load.value
+    XCTAssertEqual(applied, [false, false])
+  }
 }

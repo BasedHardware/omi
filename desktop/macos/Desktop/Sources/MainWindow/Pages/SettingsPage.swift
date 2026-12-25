@@ -78,13 +78,15 @@ struct SettingsPage: View {
         VStack(spacing: 0) {
           // The selected sidebar row already names the destination. Repeating
           // it as a large page title consumed a row without adding context.
-          SettingsContentView(
-            appState: appState,
-            selectedSection: $selectedSection,
-            highlightedSettingId: $highlightedSettingId,
-            chatProvider: chatProvider,
-            showResetOnboardingConfirm: $showResetOnboardingConfirm
-          )
+          AccountScopedContent {
+            SettingsContentView(
+              appState: appState,
+              selectedSection: $selectedSection,
+              highlightedSettingId: $highlightedSettingId,
+              chatProvider: chatProvider,
+              showResetOnboardingConfirm: $showResetOnboardingConfirm
+            )
+          }
           .padding(.horizontal, SettingsGlassMetrics.paneHorizontalPadding)
           .padding(.top, SettingsGlassMetrics.paneTopPadding)
           .padding(.bottom, SettingsGlassMetrics.paneBottomPadding)

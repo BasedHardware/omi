@@ -491,10 +491,6 @@ extension SettingsContentView {
       }
     }
     .onAppear(perform: loadPrivateCloudSync)
-    .onReceive(NotificationCenter.default.publisher(for: .runtimeOwnerDidChange)) { _ in
-      resetPrivateCloudSync()
-      loadPrivateCloudSync()
-    }
   }
 
   private var privateCloudSyncPhase: PrivateCloudSyncSetting.Phase {

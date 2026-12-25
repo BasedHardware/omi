@@ -23,11 +23,21 @@ extension SettingsContentView {
     NSWorkspace.shared.open(url)
   }
 
+  /// The sign-in a save was tapped in. A tap while the account is changing has none, and must fail.
+  private func signIn(
+    _ authorization: RuntimeOwnerAuthorizationSnapshot?
+  ) throws -> RuntimeOwnerAuthorizationSnapshot {
+    guard let authorization else { throw AuthError.userChangedDuringRequest }
+    return authorization
+  }
+
   func updateDailySummarySettings(enabled: Bool? = nil, hour: Int? = nil) {
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     guard let enabled else {
       Task {
         do {
-          try await APIClient.shared.updateDailySummarySettings(hour: hour)
+          try await APIClient.shared.updateDailySummarySettings(
+            hour: hour, authorizationSnapshot: signIn(authorization))
         } catch {
           logError("Failed to update daily summary settings", error: error)
         }
@@ -43,7 +53,10 @@ extension SettingsContentView {
         enabled,
         description: "daily summary settings",
         lastConfirmed: { savedDailySummaryEnabled },
-        write: { try await APIClient.shared.updateDailySummarySettings(enabled: $0, hour: hour) }
+        write: {
+          try await APIClient.shared.updateDailySummarySettings(
+            enabled: $0, hour: hour, authorizationSnapshot: signIn(authorization))
+        }
       )
       switch outcome {
       case .saved(let stored):
@@ -65,9 +78,11 @@ extension SettingsContentView {
     dailySummaryDepthSaving = true
     dailySummaryDepthRevision += 1
     dailySummaryDepthError = nil
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     Task {
       do {
-        try await APIClient.shared.updateDailySummarySettings(depth: depth)
+        try await APIClient.shared.updateDailySummarySettings(
+          depth: depth, authorizationSnapshot: signIn(authorization))
         savedDailySummaryDepth = depth
       } catch {
         logError("Failed to update daily summary depth", error: error)
@@ -115,12 +130,16 @@ extension SettingsContentView {
     recordingPermissionError = nil
     recordingPermissionEnabled = enabled
     recordingPermissionSaving = true
+    let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
     let save = AccountSwitchSync.storeRecordings.save { isLatest in
       let outcome = await BooleanSettingSaver.save(
         enabled,
         description: "recording permission",
         lastConfirmed: { savedRecordingPermissionEnabled },
-        write: { try await APIClient.shared.setRecordingPermission(enabled: $0) }
+        write: {
+          try await APIClient.shared.setRecordingPermission(
+            enabled: $0, authorizationSnapshot: signIn(authorization))
+        }
       )
       switch outcome {
       case .saved(let stored):
