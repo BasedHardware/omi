@@ -24,6 +24,8 @@ KINDS = {
 }
 # Hand-offs arrive at held-recovery volume (~6.6k/day measured 11-01); 5 per 2-minute sweep is 3.6k/day.
 HANDOFF_PAGE = 50
+# Rows of an account on hold stay in this queue until the hold is released, so a small page would starve the others.
+CLEANUP_PAGE = 50
 
 
 def _snapshot_timeout(timeout: float | None) -> float:

@@ -323,7 +323,8 @@ Cleanup never recreates a source. Purged receipts prevent late publication.
 
 Reserve 64 retained-source slots plus **one overlap slot** per writer block. Each
 slot is 128 KiB + 128 bytes; the extra covers four fragments coexisting with their
-composed source. A writer cannot advance until that group's cleanup succeeds.
+composed source. A writer advances once the group is sealed. Cleanup that stops early
+(a hold, slow storage) is left to the sweep, so an account on hold keeps both.
 Slots are consumed after durable stage/publication receipt, never before upload.
 Retries keep the same fragment and acquisition identities. An unresolved reply
 prevents refund; clean partial close refunds unused slots plus the overlap slot.

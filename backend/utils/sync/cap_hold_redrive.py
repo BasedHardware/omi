@@ -13,6 +13,7 @@ from utils.executors import db_executor, run_blocking, start_background_task, st
 from utils import funded_processing, processing_backlog_worker
 from config.stt_cap_dispatch import execution_admission_configured, recovery_cohort_admits
 from utils.observability.held_content import publish_fleet, publish_paid_oldest, record_owner_result
+from utils.observability.reasons import TemporaryFileReason
 from utils.sync import cap_hold_recovery, live_cap_staging
 
 logger = logging.getLogger(__name__)
@@ -29,6 +30,8 @@ LEGACY_SWEEP_SECONDS = 900
 # Slots refill, so a sweep with one big backlog always lasts this long. It stays short because
 # the sealing, hand-off, journal and fleet-gauge steps run once per sweep (gauge alert at 900 s).
 SWEEP_SECONDS = 300
+# All staging cleanup in one sweep. One row may still finish after it.
+CLEANUP_SWEEP_SECONDS = 300
 # Keep the refresh cadence below the held-content acceptance gate's 300-second
 # maximum age, leaving 180 seconds for aggregation completion and scheduler delay.
 FLEET_SNAPSHOT_MAX_AGE_SECONDS = 300.0
@@ -274,15 +277,21 @@ async def sweep() -> dict:
                 counts['sealed'] += 1
         except Exception as error:
             logger.warning('event=cap_hold_redrive outcome=seal_deferred exception_type=%s', type(error).__name__)
-    cleanup = await run_blocking(db_executor, store.discover, 'cleanup')
+    cleanup = await run_blocking(db_executor, store.discover, 'cleanup', limit=store.CLEANUP_PAGE)
+    cleanup_ends = time.monotonic() + CLEANUP_SWEEP_SECONDS
+    on_hold: set[str] = set()
     for snap in cleanup:
+        if time.monotonic() > cleanup_ends:
+            break  # The rest waits for the next rotation.
         uid = owner(snap, 'stt_cap_holds')
-        if uid is None:
+        if uid is None or uid in on_hold:
             continue
         try:
             if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
                 continue
-            await run_blocking(storage_executor, live_cap_staging.cleanup, uid, snap.reference)
+            kept = await run_blocking(storage_executor, live_cap_staging.cleanup, uid, snap.reference)
+            if kept is TemporaryFileReason.HOLD:
+                on_hold.add(uid)
         except Exception as error:
             logger.warning('event=cap_hold_redrive outcome=cleanup_deferred exception_type=%s', type(error).__name__)
     handoffs = await run_blocking(db_executor, store.discover, 'handoff', limit=store.HANDOFF_PAGE)

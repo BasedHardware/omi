@@ -375,6 +375,13 @@ class _Blob:
         self.generation = stored.generation
         self.size = len(stored.payload)
 
+    def exists(self, timeout=10, retry=None) -> bool:
+        try:
+            self.reload()
+        except NotFound:
+            return False
+        return True
+
     def delete(self, if_generation_match=None, timeout=10, retry=None) -> None:
         stored = self.bucket.objects.get(self.name)
         if stored is None or not stored.alive:
@@ -1727,3 +1734,82 @@ async def test_one_slow_cleanup_row_ends_on_time_and_the_rest_are_reached(store,
     await cap_hold_redrive.sweep()  # Storage recovered: the row finishes from where it is.
     assert store.docs[slow]['staging_cleanup'] is False
     assert all(store.bucket.objects[f'chunks/{UID}/cap-held/{name}.opus.enc'].alive for name in fragments)
+
+
+def _guarded(monkeypatch):
+    """The real bucket's branch, with a strict store behind the hold check."""
+    client = StrictFirestore(require_begun=True)
+    monkeypatch.setattr(legal_holds, 'account_deletion_firestore_client', lambda **kwargs: client)
+    monkeypatch.setattr(live_cap_staging, 'uses_real_gcs_bucket', lambda _: True)
+    monkeypatch.setattr(_Blob, 'metageneration', 2, raising=False)
+    monkeypatch.setattr(_Blob, 'temporary_hold', False, raising=False)
+    return client
+
+
+@pytest.mark.parametrize('condition', ['malformed', 'not_found', 'claim'])
+def test_a_check_that_cannot_answer_keeps_the_audio_and_the_flag(store, monkeypatch, condition):
+    client = _guarded(monkeypatch)
+    identity, fragment = Publication(UID).identity, Publication(UID).identity
+    source = _plant_fragment_row(store, identity, fragment)
+    if condition == 'malformed':
+        client.rows[('legal_holds', UID)] = {'active': 'yes'}
+    if condition == 'not_found':
+        monkeypatch.setattr(client, 'transaction', Mock(side_effect=NotFound('database')))
+    if condition == 'claim':
+        store.docs[identity] |= {'state': 'held', 'claimed_fragment_ids': [fragment], 'staging_cleanup': True}
+        monkeypatch.setattr(live_cap_staging, '_fragment_claim_ref', Mock(side_effect=RuntimeError('unavailable')))
+        assert live_cap_staging.cleanup(UID, _Doc(store, identity)) is held_metrics.TemporaryFileReason.OTHER
+    else:
+        assert live_cap_staging.seal(UID, identity) is True
+    assert store.deletes == [] and store.bucket.objects[source].alive
+    assert store.docs[identity]['staging_cleanup'] is True
+
+
+@pytest.mark.parametrize('expired_only', [False, True])
+def test_a_live_seal_leaves_slow_cleanup_to_the_sweep(store, monkeypatch, expired_only):
+    now, limits = [1000.0], []
+    monkeypatch.setattr(live_cap_staging, 'time', SimpleNamespace(monotonic=lambda: now[0], time=time.time))
+    bounded = live_cap_staging.rpc_deadline.rpc_deadline
+
+    def limit(at):
+        limits.append(at - now[0])
+        return bounded(time.monotonic() + 60)
+
+    monkeypatch.setattr(live_cap_staging.rpc_deadline, 'rpc_deadline', limit)
+    identity, fragment = Publication(UID).identity, Publication(UID).identity
+    _plant_fragment_row(store, identity, fragment)
+    if expired_only:
+        store.docs[identity]['writer_until'] = 0
+    assert live_cap_staging.seal(UID, identity, expired_only=expired_only) is True
+    assert limits == [60 if expired_only else 8]
+
+
+async def test_rows_on_hold_do_not_starve_the_other_accounts(store, monkeypatch):
+    asked = []
+    rows = [('held', n) for n in range(40)] + [('free', n) for n in range(3)]
+    limits = {}
+
+    def discover(kind, limit=None):
+        limits[kind] = limit
+        found = []
+        for uid, n in rows if kind == 'cleanup' else []:
+            path = f'users/{uid}/stt_cap_holds/{n}'
+            found.append(SimpleNamespace(id=str(n), reference=SimpleNamespace(path=path)))
+        return found
+
+    def cleanup(uid, _ref):
+        asked.append(uid)
+        return held_metrics.TemporaryFileReason.HOLD if uid == 'held' else None
+
+    monkeypatch.setenv('STT_CAP_DISPATCH_ENFORCEMENT', 'true')
+    monkeypatch.setattr(cap_hold_redrive.store, 'discover', discover)
+    monkeypatch.setattr(cap_hold_redrive.live_cap_staging, 'cleanup', cleanup)
+    monkeypatch.setattr(cap_hold_redrive, 'account_deletion_blocks_user_work', lambda _uid: False)
+    monkeypatch.setattr(cap_hold_redrive, '_schedule_fleet_snapshot', lambda: None)
+    monkeypatch.setattr(cap_hold_redrive, '_paid_choices', AsyncMock(return_value=[]))
+    await cap_hold_redrive.sweep()
+    assert asked == ['held', 'free', 'free', 'free'] and limits['cleanup'] == 50
+    asked.clear()
+    monkeypatch.setattr(cap_hold_redrive, 'CLEANUP_SWEEP_SECONDS', -1)
+    await cap_hold_redrive.sweep()
+    assert asked == []

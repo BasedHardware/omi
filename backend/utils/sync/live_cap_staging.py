@@ -15,6 +15,7 @@ from typing import Any
 from google.api_core.exceptions import AlreadyExists, FailedPrecondition, NotFound, PreconditionFailed
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
+from database import rpc_deadline
 from database._client import (
     get_data_plane_firestore_client as get_firestore_client,
     is_retryable_firestore_transaction_error,
@@ -22,6 +23,7 @@ from database._client import (
 from database.legal_holds import external_write_fence
 from utils.encryption import encrypt
 from utils.observability.held_content import record_publication_retry, record_staging_cleanup_deferred
+from utils.observability.reasons import TemporaryFileReason
 from utils.other.storage import owner_storage_write_gate, uses_real_gcs_bucket
 from utils.other.temporary_files import erase_version, kept_reason
 from utils.sync import cap_hold, live_cap_journal
@@ -35,6 +37,8 @@ MAX_FRAGMENT_BYTES = 32 * 1024
 WRITER_SECONDS = 120
 # One row may need up to 2**MAX_FRAGMENTS - 1 names. Slow storage must not hold up the rows after it.
 CLEANUP_SECONDS = 60
+# A live seal cleans up while the recording waits. What is left goes to the sweep.
+LIVE_CLEANUP_SECONDS = 8
 # A lost precondition is retried against a fresh read. The separate row is
 # only for a group that has already left staging.
 _STAGING_APPEND_ATTEMPTS = 3
@@ -379,14 +383,19 @@ def _erase_staged(uid: str, blob: Any, deadline: float, generation: int | None =
         raise TimeoutError('staging cleanup ran out of time')
     try:
         blob.reload(timeout=10, retry=None)
-        if generation is not None and int(blob.generation) != generation:
-            return
+    except NotFound:
+        return
+    if generation is not None and int(blob.generation) != generation:
+        return
+    try:
         if uses_real_gcs_bucket(blob.bucket):
             erase_version(uid, blob)
         else:
             blob.delete(if_generation_match=blob.generation, timeout=10, retry=None)
     except NotFound:
-        pass
+        # The hold check can raise this too. Only a version that is really gone is done.
+        if blob.exists(timeout=10, retry=None):
+            raise
 
 
 def _drop_unpublished_targets(
@@ -407,19 +416,27 @@ def _drop_unpublished_targets(
             _erase_staged(uid, target, deadline)
 
 
-def cleanup(uid: str, ref: Any) -> None:
-    row = ref.get(timeout=10).to_dict() or {}
-    if not row.get('staging_cleanup') or row.get('state') in {'staging', 'sealing'}:
-        return
+def cleanup(uid: str, ref: Any, seconds: float = CLEANUP_SECONDS) -> TemporaryFileReason | None:
+    """Erase what a sealed row no longer needs. Returns why it stopped early, or None."""
+    bucket = cap_hold.get_private_cloud_sync_bucket()
+    rpc_deadline.bind_firestore_client(get_firestore_client())
+    rpc_deadline.bind_storage_client(getattr(bucket, 'client', None))
+    deadline = time.monotonic() + seconds
     try:
-        _cleanup(uid, ref, row)
+        with rpc_deadline.rpc_deadline(deadline):
+            row = ref.get(timeout=10).to_dict() or {}
+            if row.get('staging_cleanup') and row.get('state') not in {'staging', 'sealing'}:
+                _cleanup(uid, ref, row, bucket, deadline)
+        return None
     except Exception as error:
         # Publication already committed. Leave staging_cleanup set for the rotating sweep.
-        record_staging_cleanup_deferred(kept_reason(error))
+        reason = kept_reason(error)
+        record_staging_cleanup_deferred(reason)
         logger.warning('event=stt_cap_live_held outcome=cleanup_deferred exception_type=%s', type(error).__name__)
+        return reason
 
 
-def _cleanup(uid: str, ref: Any, row: dict) -> None:
+def _cleanup(uid: str, ref: Any, row: dict, bucket: Any, deadline: float) -> None:
     identity = _hold_identity(ref)
     # Rows sealed before claims existed have no list. Those deletes are the
     # previous behavior. A present list, even empty, deletes nothing this row
@@ -427,9 +444,7 @@ def _cleanup(uid: str, ref: Any, row: dict) -> None:
     claimed_ids = row.get('claimed_fragment_ids')
     legacy = claimed_ids is None
     claimed = set(claimed_ids or [])
-    bucket = cap_hold.get_private_cloud_sync_bucket()
     parts = row.get('stage_parts') or []
-    deadline = time.monotonic() + CLEANUP_SECONDS
     if not legacy:
         if len(parts) > MAX_FRAGMENTS:
             raise ValueError('invalid live staging part count')
@@ -457,7 +472,7 @@ def _cleanup(uid: str, ref: Any, row: dict) -> None:
         _erase_staged(uid, bucket.blob(part['audio_path']), deadline, int(part['audio_generation']))
     if unresolved:
         # Leave the flag set so the cleanup sweep can try this row again.
-        return
+        raise RuntimeError('fragment claim unreadable')
     # A purged tombstone may have replaced the row while cleanup ran. Never
     # resurrect it or erase newer authority fields with a full document set.
     try:
@@ -607,7 +622,7 @@ def seal(uid: str, identity: str, *, expired_only: bool = False) -> bool:
         result = commit_publication(client, commit)
     except Exception as error:
         return _leave_for_redrive(error, ref)
-    cleanup(uid, ref)
+    cleanup(uid, ref, CLEANUP_SECONDS if expired_only else LIVE_CLEANUP_SECONDS)
     return result
 
 
