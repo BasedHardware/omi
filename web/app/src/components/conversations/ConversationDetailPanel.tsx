@@ -425,6 +425,7 @@ export function ConversationDetailPanel({
   } | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('summary');
   const [selectedSegment, setSelectedSegment] = useState<TranscriptSegment | null>(null);
+  const [selectedBlockIds, setSelectedBlockIds] = useState<string[]>([]);
   const [showTagSheet, setShowTagSheet] = useState(false);
   const [showManagePeople, setShowManagePeople] = useState(false);
   // Whether a transcript segment was edited this session (derived summary/search
@@ -656,10 +657,14 @@ export function ConversationDetailPanel({
   }, []);
 
   // Handle speaker click from transcript
-  const handleSpeakerClick = useCallback((segment: TranscriptSegment) => {
-    setSelectedSegment(segment);
-    setShowTagSheet(true);
-  }, []);
+  const handleSpeakerClick = useCallback(
+    (segment: TranscriptSegment, blockSegmentIds: string[]) => {
+      setSelectedSegment(segment);
+      setSelectedBlockIds(blockSegmentIds);
+      setShowTagSheet(true);
+    },
+    [],
+  );
 
   // Handle segment updates from transcript editing
   const handleSegmentsUpdate = useCallback(
@@ -1194,6 +1199,7 @@ export function ConversationDetailPanel({
           }}
           conversationId={conversationId}
           segment={selectedSegment}
+          blockSegmentIds={selectedBlockIds}
           allSegments={transcript_segments || []}
           onAssignComplete={handleSegmentsUpdate}
           onManagePeople={() => {

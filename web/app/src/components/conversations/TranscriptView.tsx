@@ -13,7 +13,8 @@ interface TranscriptViewProps {
   conversationId?: string;
   people?: Person[];
   editable?: boolean;
-  onSpeakerClick?: (segment: TranscriptSegment) => void;
+  /** Called with the block's first segment and the ids of every segment in the block. */
+  onSpeakerClick?: (segment: TranscriptSegment, blockSegmentIds: string[]) => void;
   /**
    * Queue an edit to a single segment's text. Fire-and-forget: the parent shows
    * the change optimistically and persists it (serialized). When omitted, text
@@ -289,9 +290,12 @@ export function TranscriptView({
     );
   }
 
-  const handleSpeakerClick = (segment: TranscriptSegment) => {
+  const handleSpeakerClick = (group: TranscriptSegment[]) => {
     if (!editable || !conversationId || !onSpeakerClick) return;
-    onSpeakerClick(segment);
+    onSpeakerClick(
+      group[0],
+      group.flatMap((segment) => segment.id ?? []),
+    );
   };
 
   return (
@@ -347,7 +351,7 @@ export function TranscriptView({
                 {/* Speaker name - clickable when editable */}
                 {editable && conversationId && onSpeakerClick ? (
                   <button
-                    onClick={() => handleSpeakerClick(firstSegment)}
+                    onClick={() => handleSpeakerClick(group)}
                     className={cn(
                       'flex items-center gap-1.5 text-sm font-medium',
                       'underline-offset-2 hover:underline',

@@ -38,3 +38,18 @@ it('keeps the block open when moving from one line to the next', async () => {
   expect(onSegmentTextChange).toHaveBeenLastCalledWith('two', 'two text?');
   expect(screen.queryByRole('textbox')).toBeNull();
 });
+
+it('hands over every segment of the clicked block', () => {
+  const onSpeakerClick = vi.fn();
+  const segments = [segment('one', 0), segment('two', 1), segment('other', 2, 1)];
+  render(
+    <TranscriptView
+      segments={segments}
+      conversationId="conversation-1"
+      editable
+      onSpeakerClick={onSpeakerClick}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Speaker 1' }));
+  expect(onSpeakerClick).toHaveBeenCalledWith(segments[0], ['one', 'two']);
+});
