@@ -209,6 +209,7 @@ final onboardingScenarios = <AuditScenario>[
           onConnected: () {},
           onSkip: () {},
           pick: () => pending.future,
+          connect: (_) async => false,
         ),
         scaffold: true,
       );
@@ -220,6 +221,7 @@ final onboardingScenarios = <AuditScenario>[
           onConnected: () {},
           onSkip: () {},
           pick: () async => const AccessoryPick(AccessoryPickOutcome.cancelled),
+          connect: (_) async => false,
         ),
         scaffold: true,
       );
@@ -250,6 +252,7 @@ final onboardingScenarios = <AuditScenario>[
           gate: _gate,
           pick: () async =>
               const AccessoryPick(AccessoryPickOutcome.cancelled, discovery: AccessoryDiscovery(filtered: true)),
+          connect: (_) async => false,
         )),
         scaffold: false,
       );

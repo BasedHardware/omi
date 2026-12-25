@@ -508,7 +508,9 @@ class _OnboardingWrapperState extends State<OnboardingWrapper> with SingleTicker
               : null;
       final connectFirst = _connectFirst(uid);
       // Who was shown which order, while both are given out; a relaunch in the middle is not a new run.
-      if (!resumesPastConnect && !PocketOnboardingFlow.resumes(uid) && RetentionKnob.onboardingConnectFirst.value > 0) {
+      if (DeviceGateFlow.savedStep(uid) == null &&
+          !PocketOnboardingFlow.resumes(uid) &&
+          RetentionKnob.onboardingConnectFirst.value > 0) {
         const TypedEvents().emit(OnboardingOrderShown(
           order: connectFirst ? OnboardingOrderShownOrder.connectFirst : OnboardingOrderShownOrder.previous,
         ));

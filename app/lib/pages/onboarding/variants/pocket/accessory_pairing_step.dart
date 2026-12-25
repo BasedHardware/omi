@@ -331,6 +331,8 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
       );
     }
     final picture = PressLoopIllustration(animation: _loop, connected: connected);
+    // At the largest text sizes three buttons can be taller than a small phone, so they scroll with the page.
+    final buttonsScroll = MediaQuery.textScalerOf(context).scale(1) > 2.5;
     return OnboardingStep(
       card: OnboardingCard(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -345,8 +347,9 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
           ...words,
           if (checklist != null) ...[const SizedBox(height: OmiSpacing.md), checklist],
           if (list != null) ...[const SizedBox(height: OmiSpacing.lg), list],
+          if (buttonsScroll) ...buttons,
         ],
-        footer: buttons,
+        footer: buttonsScroll ? const [] : buttons,
       ),
     );
   }

@@ -73,11 +73,12 @@ class _AboutYouStepState extends State<AboutYouStep> {
           work(OnboardingAboutYouAnsweredWork.other, 'plus', l10n.otherSource),
         ]),
         const SizedBox(height: 28),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.end,
+          spacing: OmiSpacing.sm,
           children: [
-            Expanded(child: Semantics(header: true, child: OmiFreshHeadline(l10n.freshWhyTitle, size: 24))),
-            const SizedBox(width: OmiSpacing.sm),
+            Semantics(header: true, child: OmiFreshHeadline(l10n.freshWhyTitle, size: 24)),
             Text(l10n.freshChooseAny, style: OmiFresh.rowDetail),
           ],
         ),
