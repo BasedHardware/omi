@@ -73,7 +73,7 @@ def world(monkeypatch):
         )
         return path
 
-    def update(uid, cid, payload, *, expected_audio_files=None, skip_unchanged=False):
+    def update(uid, cid, payload, *, expected_audio_files=None, skip_unchanged=False, cards=False):
         if gone[0]:
             return False
         if expected_audio_files is not None:

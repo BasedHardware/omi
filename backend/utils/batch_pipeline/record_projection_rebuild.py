@@ -105,7 +105,7 @@ def discover(
                 cid,
                 chunks,
                 reuse_manifest_bodies=reuse_manifest_bodies and not strict_raw,
-                **({'skipped': skipped} if skipped is not None else {}),
+                skipped=skipped,
             )
         )
     except Exception:
