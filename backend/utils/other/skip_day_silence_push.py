@@ -250,11 +250,12 @@ def arm_for(uid: str) -> str:
 
 
 def arm(uid: str) -> Optional[str]:
-    """This uid's arm, or None when the experiment does not enroll it (no rule, or no flag store bound)."""
+    """This uid's arm, or None when the experiment does not enroll it (no rule, or no flag store bound).
+    A closed test's rule names the winner in ``variant``, which every enrolled account then gets."""
     rule = omi_flags.resolve(FLAG_KEY, uid)
     if rule is None or not rule.enabled:
         return None
-    return arm_for(uid)
+    return rule.variant if rule.variant in ARMS else arm_for(uid)
 
 
 def _zone(time_zone: Any) -> Optional[pytz.BaseTzInfo]:
@@ -561,7 +562,7 @@ def _report_account_outcomes(uid: str, now: datetime) -> str:
                 'notifications_enabled': user.get('notifications_enabled') is not False,
                 'mobile_app_active_after_first_silence': app_active is not None and app_active >= guard_from,
             }
-            if not _emit(uid, RECORDING_DAYS_EVENT, arm_for(uid), properties):
+            if not _emit(uid, RECORDING_DAYS_EVENT, arm(uid) or arm_for(uid), properties):
                 claims.unsettle_account(uid)
                 settled, retry = False, True
     pending = claims.pending_dues(uid)

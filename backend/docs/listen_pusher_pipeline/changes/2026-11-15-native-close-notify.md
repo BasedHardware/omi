@@ -52,6 +52,13 @@ After a successful closing refresh, the coordinator retires only the exact
 marker write version acknowledged by that drain, using Firestore's conditional
 delete. A later upload's replacement marker survives. Failed, incomplete and
 non-closing refreshes retain debt. This adds one conditional delete, no read.
+A closing refresh that raises runs again in full after 15 s, 60 s and 180 s,
+because no later upload will repair its list. The retries are timers in the
+coordinator, so socket cleanup and shutdown never wait for them. A draining pod,
+a permanent storage refusal or a full queue leaves the marker as the only debt.
+`playback_refresh_failed` logs the exception class, and
+`omi_pusher_close_refresh_retries_total` counts the outcomes.
+`PUSHER_CLOSE_REFRESH_RETRY_ENABLED=false` on pusher restores the single attempt.
 Coordinator overflow leaves durable cold debt; it never invokes synchronous
 playback discovery in the drain. Socket cleanup may wait up to its existing total
 three-second handoff budget after drain ownership is settled; the audio drain

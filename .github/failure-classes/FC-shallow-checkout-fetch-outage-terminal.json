@@ -8,6 +8,7 @@
     ".github/workflows/web-checks.yml",
     ".github/workflows/desktop-backend-contracts.yml",
     ".github/workflows/role_images.yml",
+    ".github/workflows/runtime_image_contracts.yml",
     "scripts/ci/test_nightly_main_workflow.py"
   ],
   "evidence_prs": [],

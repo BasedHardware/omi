@@ -106,7 +106,19 @@ func loadCases(t *testing.T, pattern string) []corpusCase {
 // interceptors, which count every read Firestore bills: each document returned, one for a
 // lookup that finds none and one for a query that returns none. An explicit emulator endpoint
 // keeps the interceptors (docstore batch_read_test.go).
-func meteredStore(t *testing.T, b docstoretest.Bench) (*docstore.Store, *int) {
+func meteredStore(t *testing.T, b docstoretest.Bench) (*docstore.Store, *readTally) {
+	t.Helper()
+	reads := new(readTally)
+	return openStore(t, b, func(collection, _, _ string, n int) {
+		if collection == "users/deleted_conversations" {
+			reads.markers += n
+		} else {
+			reads.rows += n
+		}
+	}), reads
+}
+
+func openStore(t *testing.T, b docstoretest.Bench, read func(collection, kind, caller string, n int)) *docstore.Store {
 	t.Helper()
 	host := os.Getenv(docstoretest.HostEnv)
 	if host == "" {
@@ -114,10 +126,9 @@ func meteredStore(t *testing.T, b docstoretest.Bench) (*docstore.Store, *int) {
 	}
 	t.Setenv(docstoretest.HostEnv, "")
 	project := strings.Split(b.Raw.Doc("users/owner").Path, "/")[1]
-	reads := new(int)
 	store, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
 		Enabled: func(context.Context) bool { return true },
-		Read:    func(_, _, _ string, n int) { *reads += n },
+		Read:    read,
 		Write:   func(string, string, string) { t.Error("the corpus replay wrote to Firestore") },
 	})
 	if err != nil {
@@ -128,8 +139,11 @@ func meteredStore(t *testing.T, b docstoretest.Bench) (*docstore.Store, *int) {
 			t.Error(err)
 		}
 	})
-	return store, reads
+	return store
 }
+
+// readTally is the reads Firestore billed: deletion markers, and everything else.
+type readTally struct{ rows, markers int }
 
 func hasKey(env map[string]string, key string) bool {
 	_, set := env[key]
@@ -149,7 +163,7 @@ type corpusReply struct {
 	status int
 	header http.Header
 	body   []byte
-	reads  int
+	reads  readTally
 	// refused is the counted reason when the store refused (conversations.ErrRefused).
 	refused string
 }
@@ -352,14 +366,15 @@ func servedDetail(c corpusCase) bool {
 }
 
 // replayCorpus replays recorded cases on the Firestore emulator through the handler. Score 1.00 is every case equal. Go never bills more reads than Python's
-// recorded cost; the log carries both. The set comes from the corpus, never a fixed count.
+// recorded cost; the log carries both. The corpus is older than Python's own marker check
+// (database/conversations.py:_checked_list_rows), so Go's markers are bounded by markerLimit. The set comes from the corpus, never a fixed count.
 func replayCorpus(t *testing.T, cases []corpusCase) {
 	t.Helper()
 	if len(cases) == 0 {
 		t.Fatal("no corpus cases of this shape")
 	}
 	pass := 0
-	table := []string{"| case | status | Python reads | Go reads |", "| --- | ---: | ---: | ---: |"}
+	table := []string{"| case | status | Python reads | Go reads + markers |", "| --- | ---: | ---: | ---: |"}
 	for _, c := range cases {
 		t.Run(strings.TrimPrefix(c.ID, "conversations-read-"), func(t *testing.T) {
 			start := clock.System{}.Now().Add(-time.Second)
@@ -371,13 +386,23 @@ func replayCorpus(t *testing.T, cases []corpusCase) {
 				pass++
 			}
 			table = append(table, "| "+strings.TrimPrefix(c.ID, "conversations-read-")+" | "+strconv.Itoa(c.Then.Status)+" | "+
-				strconv.Itoa(c.Then.Cost.FirestoreReads)+" | "+strconv.Itoa(got.reads)+" |")
-			if got.reads > c.Then.Cost.FirestoreReads {
-				t.Errorf("Go billed %d reads, Python %d", got.reads, c.Then.Cost.FirestoreReads)
+				strconv.Itoa(c.Then.Cost.FirestoreReads)+" | "+strconv.Itoa(got.reads.rows)+" + "+strconv.Itoa(got.reads.markers)+" |")
+			if got.reads.rows > c.Then.Cost.FirestoreReads || got.reads.markers > markerLimit(c) {
+				t.Errorf("Go billed %+v reads, Python %d", got.reads, c.Then.Cost.FirestoreReads)
 			}
 		})
 	}
 	t.Logf("corpus score %d/%d\n%s", pass, len(cases), strings.Join(table, "\n"))
+}
+
+// markerLimit is one marker for each row Python served, or each hop a detail read may follow;
+// one more for the row a spent budget cuts after its markers were due.
+func markerLimit(c corpusCase) int {
+	var rows []json.RawMessage
+	if json.Unmarshal(c.Then.Body, &rows) != nil {
+		return 3
+	}
+	return len(rows) + 1
 }
 
 func casesWhere(t *testing.T, pattern string, keep func(corpusCase) bool) []corpusCase {
@@ -418,8 +443,8 @@ func TestCorpusDetailExplicitOpen(t *testing.T) {
 				!strings.Contains(string(got.body), "Conversation projection unavailable") {
 				t.Errorf("want 503 without Retry-After, got %d %q %s", got.status, got.header.Get("Retry-After"), got.body)
 			}
-			if got.reads > c.Then.Cost.FirestoreReads {
-				t.Errorf("Go billed %d reads, Python %d", got.reads, c.Then.Cost.FirestoreReads)
+			if got.reads.rows > c.Then.Cost.FirestoreReads || got.reads.markers != 0 {
+				t.Errorf("Go billed %+v reads, Python %d", got.reads, c.Then.Cost.FirestoreReads)
 			}
 		})
 	}
@@ -446,7 +471,7 @@ func TestDetailOpenEnrichmentOwed(t *testing.T) {
 	if got.status != http.StatusServiceUnavailable || got.refused != reasonEnrichmentOwed || got.header.Get("Retry-After") != "" {
 		t.Errorf("want 503 enrichment_owed without Retry-After, got %d %q %q", got.status, got.refused, got.header.Get("Retry-After"))
 	}
-	if got.reads > c.Then.Cost.FirestoreReads {
-		t.Errorf("Go billed %d reads, more than Python's plain read of the same row (%d)", got.reads, c.Then.Cost.FirestoreReads)
+	if got.reads.rows > c.Then.Cost.FirestoreReads || got.reads.markers != 1 {
+		t.Errorf("Go billed %+v reads, more than Python's plain read of the same row (%d)", got.reads, c.Then.Cost.FirestoreReads)
 	}
 }

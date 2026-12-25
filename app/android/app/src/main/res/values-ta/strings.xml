@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_updated_title">Omi புதுப்பிக்கப்பட்டது</string>
+    <string name="app_updated_reconnect">மீண்டும் இணைக்க ஆப்ஸைத் திறக்கவும்.</string>
+</resources>

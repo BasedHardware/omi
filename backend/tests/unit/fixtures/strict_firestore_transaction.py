@@ -67,6 +67,17 @@ def _assert_storable(value: Any, *, in_array: bool = False) -> None:
             _assert_storable(item)
 
 
+_STT_DISPATCH_FIELDS = [
+    'wipe_status',
+    'deleted',
+    'sync_merged_into',
+    'v3_audio_purge_pending',
+    'v3_audio_erased',
+    'deleted_spans',
+    'claims',
+]
+
+
 _MOBILE_LATE_FIELDS = [
     'mobile_late_claim',
     'mobile_late_upload',
@@ -220,6 +231,7 @@ class StrictFirestoreDocument:
                 ['created_at', 'summary_blocked_reason'],
                 ['uid', 'recording_session_id', 'live_continuation'],
                 _MOBILE_LATE_FIELDS,
+                _STT_DISPATCH_FIELDS,
                 ["is_locked"],
                 ['v3_memory_pending'],
                 ['v3_memory_pending', 'finalization_engine', 'finalization_owner_epoch'],
@@ -625,7 +637,7 @@ class StrictFirestoreTransaction:
             if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
                 len(ref.path) == 4
                 and ref.path[0] == 'users'
-                and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry')
+                and ref.path[2] in ('memory_historical_overrides', 'summary_auto_retry', 'stt_cap_live_storage')
             ):
                 # App-review persists a complete top-level config snapshot with
                 # merge=True, preserving fields owned by other writers. A legal
@@ -633,6 +645,7 @@ class StrictFirestoreTransaction:
                 # release fields, release keeps placement fields). Historical
                 # memory overrides preserve fields owned by other writers. The automatic
                 # summary retry arm merges flat fields and keeps the sweep's attempt marker.
+                # The held-audio month counter merges two flat numbers.
                 prior = deepcopy(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
@@ -769,6 +782,7 @@ class StrictFirestore:
         # pending-marker masks (a non-transactional read of one or two fields) are modelled.
         if field_paths is not None and field_paths not in (
             _MOBILE_LATE_FIELDS,
+            _STT_DISPATCH_FIELDS,
             ['processing_tier'],
             ['folder_id'],
             ['v3_pending'],

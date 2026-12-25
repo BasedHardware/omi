@@ -59,6 +59,7 @@ from pydantic import BaseModel
 import database.chat as chat_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.notifications as notification_db
+from utils.chat_screen_text import drop_screen_text
 from utils.chat_session_target import resolve_chat_target
 import database.llm_usage as llm_usage_db
 from database.apps import record_app_usage
@@ -255,6 +256,7 @@ def send_message(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "chat:send_message")),
     x_app_platform: Optional[str] = Header(None, alias='X-App-Platform'),
 ):
+    data.text = drop_screen_text(data.text)
     return run_chat_turn(
         uid,
         'app',
@@ -1854,14 +1856,18 @@ def get_shared_chat_messages(token: str):
     try:
         if account_deletion_blocks_user_work(sender_uid):
             raise HTTPException(status_code=404, detail='Share link expired or not found')
+        found = [chat_db.get_message(sender_uid, mid, public=True) for mid in message_ids]
     except HTTPException:
         raise
+    except chat_db.SourceRemoved as exc:
+        # Hide the whole share: the messages around that answer can repeat what it said.
+        raise HTTPException(status_code=404, detail='Share link expired or not found') from exc
     except Exception as exc:
+        logger.warning('shared chat unavailable error_type=%s', type(exc).__name__)
         raise HTTPException(status_code=503, detail='Shared chat unavailable') from exc
 
     messages = []
-    for mid in message_ids:
-        msg_result = chat_db.get_message(sender_uid, mid)
+    for msg_result in found:
         if msg_result:
             message, _ = msg_result
             messages.append(

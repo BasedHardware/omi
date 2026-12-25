@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"log/slog"
 	"regexp"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 var summaryQueuePath = regexp.MustCompile(`^projects/([a-zA-Z0-9-]+)/locations/([a-zA-Z0-9-]+)/queues/([a-zA-Z0-9_-]+)$`)
 
 type sessionConfig struct {
+	chunkRecovery                     chunkRecovery
 	receipts                          receiptConfig
 	edgeKey, bucket, namespace        string
 	audience, subject, privacySubject string
@@ -31,22 +33,35 @@ type sessionConfig struct {
 	// Separate from worker registration so zero drains existing reservations.
 	// Release must bind a funded profile and explicitly select the canary.
 	summaryBasisPoints int
-	// parts admits owners to multipart transcript writes: Python's
-	// multipart_transcript_write_enabled, CONVERSATIONS_V3_MULTIPART_WRITES and its cohort.
-	parts func(uid string) bool
+	// parts admits owners to multipart transcript writes.
+	parts partsSwitch
 }
 
-// readParts is config/conversations_v3.multipart_transcript_write_enabled. Off, or an
-// unset or malformed cohort, admits nobody.
-func readParts(lookup lookupEnv) func(uid string) bool {
+// partsSwitch is config/conversations_v3.multipart_transcript_write_enabled. Off, or an
+// unset, empty or malformed cohort, admits nobody.
+type partsSwitch struct {
+	on, valid bool
+	cohort    cohort
+}
+
+func readParts(lookup lookupEnv) partsSwitch {
 	raw, _ := lookup("CONVERSATIONS_V3_MULTIPART_WRITES")
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "1", "true", "on", "yes":
 	default:
-		return nil
+		return partsSwitch{}
 	}
 	members, _ := lookup("CONVERSATIONS_V3_MULTIPART_WRITE_COHORT")
-	return func(uid string) bool { return cohortAdmits(uid, members) }
+	parsed, valid := parseCohort(members)
+	return partsSwitch{on: true, valid: valid, cohort: parsed}
+}
+
+func (p partsSwitch) admits(uid string) bool { return p.on && p.cohort.admits(uid) }
+
+// log says whom the switch covers. The cohort can hold user IDs, so it gives only their number.
+func (p partsSwitch) log(logger *slog.Logger) {
+	logger.Info("go_batch_transcript_parts", "on", p.on, "cohort_valid", p.valid,
+		"everyone", p.cohort.all, "percent", p.cohort.share, "named_users", len(p.cohort.named))
 }
 
 // parseVendorConcurrency reads "N", slots both vendors share, or "M+S", M slots for
@@ -65,6 +80,14 @@ func parseVendorConcurrency(raw string) (total, soniox int, err error) {
 		return 0, 0, errors.New("GO_BATCH_VENDOR_CONCURRENCY must be N or MODULATE+SONIOX, positive integers totalling at most 32")
 	}
 	return total, soniox, nil
+}
+
+func (s *sessionConfig) readAll(lookup lookupEnv) error {
+	var err error
+	if s.chunkRecovery, err = readChunkRecovery(lookup); err != nil {
+		return err
+	}
+	return s.read(lookup)
 }
 
 func (s *sessionConfig) read(lookup lookupEnv) error {

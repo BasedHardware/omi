@@ -250,7 +250,7 @@ their existing classification. The `held_expired` stock still ages through
 refusal only, the two automatic requeue entry points — nightly
 `R:RecoveryStore.requeue_quarantined(dead_before=...)` and intake-status
 `J:Scheduler.redrive_in_transaction(operator=False)` — skip the row via the
-shared `retained_digest_changed_held` predicate. `held_requeue_eligible`, the
+shared `refused_for_good` predicate. `held_requeue_eligible`, the
 expiry window, retention and the reviewed operator redrive
 (`requeue_quarantined` without `dead_before`, `redrive_dead`,
 `expected_job` repair) are unchanged and still work in every flag mode.

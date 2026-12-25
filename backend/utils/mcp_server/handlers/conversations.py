@@ -5,13 +5,10 @@ import logging
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-
-from utils.other.list_budget import LIST_READ_DEFAULT_BUDGET_SECONDS, ListReadBudget, ListReadBudgetExhausted
-
 from typing import Any, Callable, Dict, List, Optional, cast
 
 from fastapi import HTTPException
-from google.api_core.exceptions import FailedPrecondition
+from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition
 
 from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
@@ -62,6 +59,12 @@ from utils.mcp_server.helpers import (
 )
 from utils.mcp_server.payloads import admitted_prefix_count, tool_response_serialized_chars
 from utils.mcp_server import detail_views
+from utils.other.list_budget import (
+    LIST_READ_DEFAULT_BUDGET_SECONDS,
+    LIST_READ_DEFAULT_MAX_DOCUMENTS,
+    ListReadBudget,
+    ListReadBudgetExhausted,
+)
 from utils.retrieval.lexical_recall import conversation_missing_words, spoken_phrase
 
 logger = logging.getLogger(__name__)
@@ -348,10 +351,7 @@ def get_conversations(
     arguments: Dict[str, Any],
     auth_context: Optional[ProductAuthorizationContext] = None,
 ) -> Dict[str, Any]:
-    start_date = arguments.get("start_date")
-    end_date = arguments.get("end_date")
-    raw_categories = arguments.get("categories", [])
-    categories_list: List[Any] = cast(List[Any], raw_categories) if isinstance(raw_categories, list) else []
+    deadline = time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS
     try:
         limit = parse_mcp_int(
             arguments.get("limit"),
@@ -364,6 +364,29 @@ def get_conversations(
     except ValueError as e:
         raise ToolExecutionError(str(e), code=-32602)
 
+    # A listed offset can require reading both the skipped cards and their
+    # markers. Keep the released offset range under the same wall deadline.
+    budget = ListReadBudget(deadline_monotonic=deadline, max_documents=LIST_READ_DEFAULT_MAX_DOCUMENTS + 2 * offset)
+    try:
+        return _list_conversations(uid, arguments, limit, offset, budget)
+    except ToolExecutionError as exc:
+        # Transcript hydration already translates failed rechecks to a 503.
+        if exc.http_status != 503:
+            raise
+        raise ToolExecutionError(exc.message, code=-32009, http_status=503) from exc
+    except (conversation_markers.ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+        raise ToolExecutionError(
+            'Conversation list temporarily unavailable. Retry shortly.', code=-32009, http_status=503
+        ) from exc
+
+
+def _list_conversations(
+    uid: str, arguments: Dict[str, Any], limit: int, offset: int, budget: ListReadBudget
+) -> Dict[str, Any]:
+    start_date = arguments.get("start_date")
+    end_date = arguments.get("end_date")
+    raw_categories = arguments.get("categories", [])
+    categories_list: List[Any] = cast(List[Any], raw_categories) if isinstance(raw_categories, list) else []
     if arguments.get('updated_since') is not None:
         raise ToolExecutionError('updated_since is unsupported for conversations.', code=-32602, http_status=400)
     hide_home, kind = _listing_filters(arguments)
@@ -375,7 +398,7 @@ def get_conversations(
             raise ToolExecutionError(
                 'ingested_since cannot be combined with start_date, end_date, categories, or offset.', code=-32602
             )
-        return _ingested_conversations(uid, arguments, limit, hide_home=hide_home, kind=kind)
+        return _ingested_conversations(uid, arguments, limit, budget, hide_home=hide_home, kind=kind)
 
     start_dt, end_dt, zone = local_date_window(
         uid, start_date, end_date, arguments.get('timezone'), allow_datetime=True
@@ -403,11 +426,12 @@ def get_conversations(
         end_dt=end_dt,
         categories=valid_categories,
         cursor_kind="get_conversations",
+        budget=budget,
         hide_home=hide_home,
         kind=kind,
     )
 
-    cards, stopped_after = _render_conversation_cards(uid, page, arguments, zone, transcript_filters)
+    cards, stopped_after = _render_conversation_cards(uid, page, arguments, zone, transcript_filters, budget)
     if stopped_after is not None:
         next_cursor = conversation_list_cursor_after(
             uid,
@@ -447,10 +471,15 @@ def _listing_filters(arguments: Dict[str, Any]) -> tuple[bool, Optional[str]]:
     return not include_hidden, kind
 
 
-def _render_conversation_cards(uid, page, arguments, zone, transcript_filters):
+def _render_conversation_cards(uid, page, arguments, zone, transcript_filters, budget: ListReadBudget):
+    # The shared readers can return a truncated page for REST. Retry the
+    # entire tool call instead of publishing a REST cursor or advancing sync.
+    budget.check()
+    if budget.truncated:
+        raise ListReadBudgetExhausted('documents')
     cards = [select_card_fields(conversation_card(conversation), arguments.get("fields")) for conversation in page]
     if transcript_filters is not None:
-        return _attach_list_transcripts(uid, cards, transcript_filters, zone)
+        return _attach_list_transcripts(uid, cards, transcript_filters, zone, budget)
     return _admit_list_cards(cards, zone)
 
 
@@ -466,7 +495,7 @@ def _ingest_timestamp(raw: Any) -> datetime:
 
 
 def _ingested_conversations(
-    uid: str, arguments: Dict[str, Any], limit: int, *, hide_home: bool, kind: Optional[str]
+    uid: str, arguments: Dict[str, Any], limit: int, budget: ListReadBudget, *, hide_home: bool, kind: Optional[str]
 ) -> Dict[str, Any]:
     since = _ingest_timestamp(arguments['ingested_since'])
     _, _, zone = local_date_window(uid, None, None, arguments.get('timezone'))
@@ -501,13 +530,13 @@ def _ingested_conversations(
             query_started=query_started,
             after=after,
             pin=pin,
-            budget=ListReadBudget(deadline_monotonic=time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS),
+            budget=budget,
             **_listing_options(hide_home, kind),
         )
     except FailedPrecondition as exc:
         raise_conversation_index_error(exc)
     cards, stopped_after = _render_conversation_cards(
-        uid, [transcribing_hold.project(row) for row in page], arguments, zone, transcript_filters
+        uid, [transcribing_hold.project(row) for row in page], arguments, zone, transcript_filters, budget
     )
     if stopped_after is not None:
         row = page[stopped_after]
@@ -590,7 +619,7 @@ def _list_transcript_filters(arguments: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _attach_list_transcripts(
-    uid: str, cards: List[Dict[str, Any]], filters: Dict[str, Any], zone: Any
+    uid: str, cards: List[Dict[str, Any]], filters: Dict[str, Any], zone: Any, read_budget: ListReadBudget
 ) -> tuple[List[Dict[str, Any]], Optional[int]]:
     """Add each card's bounded transcript page, admitting cards in order under the response budget.
 
@@ -599,7 +628,7 @@ def _attach_list_transcripts(
     large for the budget on its own gets a smaller transcript page, as get_conversation_by_id
     does, and its transcript_next_cursor still carries the requested bounds.
     """
-    transcripts = CardTranscripts(uid, cards, chunk=_LIST_TRANSCRIPT_READ_CHUNK)
+    transcripts = CardTranscripts(uid, cards, chunk=_LIST_TRANSCRIPT_READ_CHUNK, budget=read_budget)
     fmt = filters.get("format", "segments")
     budget = MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS - _LIST_ENVELOPE_RESERVE
 
