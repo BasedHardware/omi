@@ -2709,3 +2709,23 @@ def test_override_batches_abort_takeover_with_409_after_first_commit(service_mod
     assert caught.value.status_code == 409
     assert caught.value.headers["Retry-After"] == "2"
     assert commits == ["committed"]
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        pytest.param({"content": None}, id="missing-content"),
+        pytest.param({"created_at": None, "updated_at": None}, id="missing-times"),
+        pytest.param({"created_at": "not-a-datetime"}, id="wrong-type"),
+    ],
+)
+def test_one_unreadable_historical_memory_does_not_take_the_list_with_it(service_mod, monkeypatch, broken):
+    rows = [_sample_memory_dict(memory_id=memory_id) for memory_id in ("first", "broken", "second")]
+    adapter = service_mod.HistoricalMemoryAdapter()
+    stubs = [adapter._stub_from_index("uid-test", row) for row in rows]
+    stored = [rows[0], {**rows[1], **broken}, rows[2]]
+    monkeypatch.setattr(service_mod.memories_db, "get_memories_by_ids", lambda uid, ids, **_: stored)
+
+    records = adapter.hydrate_records("uid-test", stubs)
+
+    assert [record.memory.id for record in records] == ["first", "second"]
