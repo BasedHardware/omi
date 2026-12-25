@@ -59,15 +59,11 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      // Android: no search before Nearby devices is allowed. A search started while Android's dialog
-      // is up raised the shared "Permissions Required" prompt behind it; the page asks first and
-      // starts the search itself once allowed.
+      // Android: no search before Nearby devices (location on Android 11 and older) is allowed. A
+      // search started while Android's dialog is up raised the shared "Permissions Required" prompt
+      // behind it; the page asks first and starts the search itself once allowed.
       final pairing = context.read<OnboardingProvider>();
-      if (defaultTargetPlatform == TargetPlatform.android &&
-          !pairing.hasBluetoothPermission &&
-          !await pairing.readBluetoothPermission()) {
-        return;
-      }
+      if (defaultTargetPlatform == TargetPlatform.android && !await pairing.maySearch()) return;
       if (mounted) context.read<DeviceProvider>().initiateConnection('FoundDevices');
     });
   }
@@ -475,6 +471,29 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
               }
             }
           : null;
+      if (OmiFreshScope.of(context)) {
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: OmiFreshCard(
+            child: OmiFreshRow(
+              leading: Image.asset(
+                DeviceUtils.getDeviceImagePath(
+                  deviceType: device.type,
+                  modelNumber: device.modelNumber,
+                  deviceName: device.name,
+                ),
+                width: 40,
+                height: 40,
+              ),
+              title: label,
+              detail: provider.isSavedDevice(device) ? context.l10n.saved : null,
+              trailing: isConnecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
+              // Stays a button while another device connects; the tap is ignored then.
+              onTap: onTap ?? () {},
+            ),
+          ),
+        );
+      }
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl, vertical: OmiSpacing.xs),
         child: Semantics(
