@@ -330,6 +330,27 @@ class CreateEventInputTests(unittest.TestCase):
                 self.assertIn("Could not parse datetime", result.error)
                 api.assert_not_called()
 
+    def test_all_day_event_covers_the_days_that_were_named(self):
+        for start, end, first, after_last in (
+            ("2026-12-28T00:00:00+02:00", None, "2026-12-28", "2026-12-29"),
+            ("2026-12-28T00:00:00.000+02:00", None, "2026-12-28", "2026-12-29"),
+            ("2026-01-05", "2026-01-07", "2026-01-05", "2026-01-08"),
+            ("2026-01-05", "2026-01-05", "2026-01-05", "2026-01-06"),
+            ("2026-01-05T00:00:00+02:00", "2026-01-05T23:59:59+02:00", "2026-01-05", "2026-01-06"),
+            ("2026-01-05T09:00:00+02:00", "2026-01-05T09:00:00+02:00", "2026-01-05", "2026-01-06"),
+            ("2026-01-05T00:00:00+02:00", "2026-01-06T00:00:00+02:00", "2026-01-05", "2026-01-06"),
+        ):
+            with self.subTest(start=start, end=end):
+                result, api = self.invoke(dict(self.BASE_BODY, start=start, end=end, all_day=True))
+                self.assertIsNone(result.error)
+                sent = call_json(api)
+                self.assertEqual((sent["start"], sent["end"]), ({"date": first}, {"date": after_last}))
+
+    def test_all_day_end_before_the_start_is_refused(self):
+        result, api = self.invoke(dict(self.BASE_BODY, start="2026-01-05", end="2026-01-04", all_day=True))
+        self.assertEqual(result.error, "End time must be after start time")
+        api.assert_not_called()
+
     def test_all_day_end_stays_exclusive(self):
         result, api = self.invoke(dict(self.BASE_BODY, start="2026-12-31"))
         self.assertIsNone(result.error)
@@ -370,6 +391,10 @@ class UpdateEventInputTests(unittest.TestCase):
         result, sent = self.update(all_day, start="2026-02-10")
         self.assertIsNone(result.error)
         self.assertEqual(sent, {"start": {"date": "2026-02-10"}, "end": {"date": "2026-02-13"}})
+
+        result, sent = self.update(all_day, start="2026-01-05", end="2026-01-06")
+        self.assertIsNone(result.error)
+        self.assertEqual(sent["end"], {"date": "2026-01-07"})
 
     def test_non_string_optional_end_returns_clean_error(self):
         body = {"uid": "u", "event_id": "evt1", "end": 5}
