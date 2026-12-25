@@ -1,8 +1,8 @@
 -- The ledger statements of backend/scripts/mark_go_session_audio.py. That script and audio_marks_test.go split this
 -- file at the "name" lines, so the test runs exactly what the script sends. Every statement but owners and others
 -- takes one JSON array. "Unsettled" repeats unsavedAudio in audio.go, but only for pieces no save has looked at.
--- A piece that is due for erasure or already erased is the owner's wish: its recording is never marked, even when they
--- have allowed storage again since.
+-- A piece that is due for erasure or already erased is taken as the owner's wish: its recording is never marked, even
+-- when they have allowed storage again since. An older worker could also erase a piece whose result was delivered twice.
 
 -- name: owners
 -- Owners with a published recording that owes nothing. Reads the whole sessions table.

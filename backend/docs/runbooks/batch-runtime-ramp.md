@@ -165,11 +165,14 @@ Before it:
 
 Then, each step only if the one before is clean:
 
-1. `list`, then `mark` without `--apply`. Read the `left_out_*` counts. `copy_elsewhere` are recordings with a file
-   that is gone from staging while the copies bucket still has it. A save would settle that file as `staged_missing`,
-   which is final, so they wait until a save can read that bucket. `erasure` are recordings with a file that is due for
-   erasure or erased because storage was off once. `names_unmatched` are names in `--leave-out` that fit nobody with a
-   recording: a few may be right, all of them means a wrong file.
+1. `list`, then `mark` without `--apply`. `list` asks the ledger one question at a time, waits while its CPU is at
+   65% or above and ends at 75%; run it again with the same `--output` to go on. Read the `left_out_*` counts.
+   `copy_elsewhere` are recordings with a file that is gone from staging while the copies bucket still has it. A save
+   would settle that file as `staged_missing`, which is final, so they wait until a save can read that bucket.
+   `erasure` are recordings with a file that is due for erasure or erased. Usually storage was off once. A result
+   that was delivered twice could also make an older `workerd` erase a file, so this alone does not prove what the
+   owner wanted. `names_unmatched` are names in `--leave-out` that fit nobody with a recording: a few may be right,
+   all of them means a wrong file.
 2. `mark --apply --limit 10`, then `check`. `--limit` takes the top of the list, so give `--input` a file with ten
    lines of the list that you chose. Compare count, size, checksum and length of the stored files with the ledger.
    Play only a recording of our own test account. Repeat `check` 24 hours later: `files_after_delete` must be 0.
@@ -184,7 +187,7 @@ that rule before the run is done.
 **New recordings.** Theirs is asked for when they are published, not through the retry list. But all saves and
 summaries share the `enrichment` queue. So the script marks at most `--files-per-minute` (500), keeps at most 299
 recordings open, and pauses (`state` is `paused_*`) while that queue holds more than it runs at once, while 1 in 10
-summaries takes over 30 minutes, or while the ledger's CPU is above 75%. Over an hour for summaries ends the run.
+summaries takes over 30 minutes, or while the ledger's CPU is at 65% or above. Over an hour for summaries ends the run.
 
 **Stuck.** A mark that is open for half an hour moves from `open` to `stuck` and no longer holds up the rest, also after
 a restart with the same journal. `workerd` goes on asking for it. More than 500 end the run. Look at them with `check`.

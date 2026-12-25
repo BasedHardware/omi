@@ -6,7 +6,7 @@ the save has settled every piece. The save, its checks and its erasure debt are 
 order of the list, and only a published recording that owes nothing and still has an unsettled piece gets one, so a
 rerun is safe. The statements are in ``backend-go/internal/adapters/sessionstore/audio_marks.sql``.
 
-    list   writes the private list, soonest erasure first. Read-only.
+    list   writes the private list, soonest erasure first. Read-only. Goes on where it ended if run again.
     mark   dry run unless --apply: marks up to 200 recordings, waits until fewer than 100 are open, repeats.
     undo   dry run unless --apply: empties the marks in the journal that workerd has not taken.
     check  read-only: what became of every recording in the journal, and files written after a delete.
@@ -23,6 +23,10 @@ save knows neither legal holds nor --leave-out. ``names_unmatched`` counts the n
 recording. Replace that file in one move, never in place. A list or --leave-out file older than a day is refused:
 rebuild both and run again with the same journal.
 
+``list`` reads every piece in the ledger, so it asks one question at a time, none while the ledger's CPU is at 65% or
+above, and ends at 75% (``ended`` in its last line, no list yet). ``check`` and the start of ``mark`` ask the same way. What it has read is kept in ``<output>.part``, which
+is private too. Run it again with the same --output to go on. Parts older than 12 hours are read again.
+
 New recordings go first: workerd asks for one when it is published, without the retry list that marks wait in. But
 their saves and summaries share a queue with these. So marking is limited to --files-per-minute, at most 299 recordings
 are open, and nothing is marked while more than --others recordings of anybody else owe a save, while that queue holds
@@ -38,7 +42,7 @@ run. When the staging bucket deletes a file is read from its rule for each step.
     list_old          the list is older than a day
     saving_off        GO_BATCH_SAVE_SESSION_AUDIO is off in the workerd deployment
     not_taken         workerd left a mark alone for 10 minutes: saving is off or it does not run
-    ledger_cpu        the ledger's CPU was above 75% in every minute of the last 10. Above 75% now only pauses
+    ledger_cpu        the ledger's CPU was above 75% in every minute of the last 10. From 65% now it pauses
     summaries_slow    1 in 10 new recordings of the last 30 minutes waited over an hour for its summary
     erasure_overdue   the expression of the alert omi-go-session-audio-purge-overdue is above its threshold
     after_delete      a stored file is newer than the deletion of its conversation
@@ -78,6 +82,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -94,6 +99,7 @@ OPEN = 100
 FILES_PER_MINUTE = 500
 OTHERS = 500
 CPU_LIMIT = 0.75
+CPU_PAUSE = 0.65  # From here on nothing is marked and ``list`` asks nothing. From CPU_LIMIT on ``list`` ends.
 QUEUE_SLOTS = 300  # What the enrichment queue runs at once (deploy/ops/prod.yaml).
 SUMMARY_PAUSE, SUMMARY_END = 1800, 3600
 OVERDUE_PASSES = 10  # The alert's own threshold. It fires after 15 minutes above it; this does not wait.
@@ -105,6 +111,7 @@ MOST_STUCK = 500
 STALLED_SECONDS = 3600
 BLIND_ROUNDS = 10
 MAX_AGE = 86_400
+PART_AGE = MAX_AGE / 2  # The finished list must still be recent enough to mark from.
 # A recording whose first staged file goes this soon may lose it between the mark and the save.
 ERASE_MARGIN = 2 * 3600
 ENVIRONMENT = 'GOOGLE_CLOUD_PROJECT', 'FIRESTORE_DATABASE_ID', 'BUCKET_BATCH_PIPELINE', 'BUCKET_PRIVATE_CLOUD_SYNC'
@@ -194,6 +201,39 @@ def prometheus(query: str) -> float:
     return float(result[0]['value'][1])
 
 
+class Ended(Exception):
+    """The list ends here and can be continued."""
+
+
+class Gently:
+    """One question to the ledger at a time, however many threads ask, and none while it is busy."""
+
+    def __init__(self, ledger, value=prometheus, sleep=time.sleep):
+        self.ledger, self.value, self.sleep = ledger, value, sleep
+        self.lock, self.ended = threading.Lock(), None
+
+    def _wait(self) -> None:
+        blind = 0
+        while self.ended is None:
+            try:
+                cpu = self.value(CPU)
+            except Exception:  # A check without an answer is no permission.
+                cpu = math.nan
+            if cpu < CPU_PAUSE:
+                return
+            blind = blind + 1 if math.isnan(cpu) else 0
+            if cpu >= CPU_LIMIT or blind == BLIND_ROUNDS:
+                self.ended = 'blind' if blind else 'ledger_cpu'
+            else:
+                self.sleep(20)
+        raise Ended(self.ended)
+
+    def run(self, name: str, *args) -> list:
+        with self.lock:
+            self._wait()
+            return self.ledger.run(name, *args)
+
+
 def trouble(saving_on, value) -> tuple[str | None, str | None]:
     """Why the run must end, or why it must pause."""
 
@@ -216,7 +256,7 @@ def trouble(saving_on, value) -> tuple[str | None, str | None]:
         return None, 'summaries_slow'
     if read(QUEUE) > QUEUE_SLOTS:
         return None, 'queue_full'
-    return None, 'ledger_cpu' if read(CPU) > CPU_LIMIT else None
+    return None, 'ledger_cpu' if read(CPU) >= CPU_PAUSE else None
 
 
 def owner_key(uid: str) -> str:
@@ -364,8 +404,21 @@ def staged_state(pieces, staged, copies) -> tuple[str | None, int, float | None]
     return ('copy_elsewhere' if other_copy else None), files, min(times) if times else None
 
 
-def build(ledger, records, staging, copies, now) -> tuple[list[dict], Counter]:
-    """The list, soonest erasure first, and the counts of what is in it and left out."""
+def parts_read(path: Path, now: float) -> list[dict]:
+    """What an earlier ``list`` read in the last 12 hours. A line that was cut off is read again."""
+    parts = []
+    for line in path.read_text().splitlines() if path.exists() else ():
+        try:
+            part = json.loads(line)
+        except ValueError:
+            continue
+        if part['at'] > now - PART_AGE:
+            parts.append(part)
+    return parts
+
+
+def build(ledger, records, staging, copies, now, parts=(), keep=lambda part: None) -> tuple[list[dict], Counter]:
+    """The list, soonest erasure first, and the counts of what is in it and left out. ``keep`` gets each part read."""
     for bucket, prefix in ((staging, STAGED), (copies, COPIES)):
         if not list(bucket.list_blobs(prefix=prefix, max_results=1, timeout=60)):
             raise SystemExit('a bucket shows no audio: the wrong one would hide every other copy')
@@ -408,8 +461,20 @@ def build(ledger, records, staging, copies, now) -> tuple[list[dict], Counter]:
 
     owners = [uid for uid, in ledger.run('owners')]
     rows, totals = [], Counter(names=len(records.named), names_unmatched=unmatched(records.named, owners))
+    for part in parts:
+        rows += part['rows']
+        totals.update(part['counts'])
+    done = {uid for part in parts for uid in part['owners']}
+    writing = threading.Lock()
+
+    def read_part(uids):
+        kept, counts = group(uids)
+        with writing:
+            keep({'at': now, 'owners': uids, 'rows': kept, 'counts': counts})
+        return kept, counts
+
     with ThreadPoolExecutor(4) as pool:
-        for kept, counts in pool.map(group, batches(owners, 25)):
+        for kept, counts in pool.map(read_part, batches([uid for uid in owners if uid not in done], 25)):
             rows += kept
             totals.update(counts)
     rows.sort(key=lambda row: (row['staged_at'] or float('inf'), row['uid'], row['session']))
@@ -679,12 +744,12 @@ def main() -> int:
 
     from database._client import get_firestore_client
 
-    buckets = storage.Client()
+    buckets, gently = storage.Client(), Gently(ledger)
     bucket = buckets.bucket(os.environ['BUCKET_PRIVATE_CLOUD_SYNC'])
     if args.command == 'check':
         records, marks = Records(get_firestore_client(), set()), journaled(args.journal)
         counts: Counter = Counter()
-        for state, pieces in poll(ledger, marks).values():
+        for state, pieces in poll(gently, marks).values():
             counts[state] += 1
             counts.update({f'files_{name}': n for name, n in pieces.items()})
         late = records.after_delete(marks, bucket)
@@ -694,16 +759,33 @@ def main() -> int:
     records = Records(get_firestore_client(), named_people(args.leave_out))
     if args.command == 'list':
         staging, copies = buckets.bucket(os.environ['BUCKET_BATCH_PIPELINE']), buckets.bucket(args.copies_bucket)
-        rows, counts = build(ledger, records, staging, copies, time.time())
+        if args.output.exists():
+            parser.error('--output exists')
+        now, partial = time.time(), args.output.with_name(args.output.name + '.part')
+        parts = parts_read(partial, now)
+        with private(partial, 'a') as out:
+
+            def keep(part):
+                # A line cut off by a crash must not swallow this one.
+                out.write('\n' + json.dumps(part) + '\n')
+                out.flush()
+
+            try:
+                rows, counts = build(gently, records, staging, copies, now, parts, keep)
+            except Ended as end:
+                read = sum(len(part['owners']) for part in parts_read(partial, now))
+                print(json.dumps({'mode': 'list', 'ended': str(end), 'owners_read': read}))
+                return 1
         with private(args.output, 'x') as out:
             out.writelines(json.dumps(row) + '\n' for row in rows)
+        partial.unlink()
         print(json.dumps({'mode': 'list', **dict(sorted(counts.items()))}))
         return int(counts['owners_unread'] > 0)
 
     rows = [json.loads(line) for line in args.input.read_text().splitlines()]
     if not rows or min(row['listed_at'] for row in rows) < time.time() - MAX_AGE:
         raise SystemExit('the list is empty or older than a day: rebuild it')
-    states = poll(ledger, rows)
+    states = poll(gently, rows)
     # Files that an earlier save already found missing are expected too.
     ahead = deque(
         {**row, 'missing': row['missing'] + pieces.get('staged_missing', 0)}
@@ -712,7 +794,7 @@ def main() -> int:
         if state == 'unmarked'
     )
     staging = buckets.bucket(os.environ['BUCKET_BATCH_PIPELINE'])
-    owners = [uid for uid, in ledger.run('owners')]
+    owners = [uid for uid, in gently.run('owners')]
 
     def checks():
         return trouble(ledger.saving_on, prometheus)
@@ -721,7 +803,7 @@ def main() -> int:
         end, pause = checks()
         files = sum(row['files'] for row in ahead)
         plan = {'to_mark': len(ahead), 'files': files, 'hours_at_least': round(files / args.files_per_minute / 60, 1)}
-        plan.update({'others_open': ledger.run('others')[0][0], 'would_end': end, 'would_pause': pause})
+        plan.update({'others_open': gently.run('others')[0][0], 'would_end': end, 'would_pause': pause})
         plan.update({'names': len(records.named), 'names_unmatched': unmatched(records.named, owners)})
         soon = time.time() + ERASE_MARGIN - delete_after(staging)
         expiring = sum(bool(row['staged_at']) and row['staged_at'] < soon for row in ahead)
@@ -756,7 +838,7 @@ def quietly(command) -> int | str:
     """The exit code, or an error without its text: a path or a query in it can name a person."""
     try:
         return command()
-    except Unreadable as error:
+    except (Unreadable, Ended) as error:
         return str(error)
     except Exception as error:
         return f'failed: {type(error).__name__}'
