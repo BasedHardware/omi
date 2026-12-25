@@ -65,9 +65,9 @@ results. Search, topic, test-prompt and summary/open are retrieval or generation
 * models/conversation.py:1150-1217 requires
   parallel arrays and 1–10000 Unicode characters for text and content.
   Out-of-range list indices are ignored. Completion backfills creation time
-  and sets or clears completed_at. The description route ignores its path
-  index and edits the first exact match. Delete requires completed but removes
-  every matching description. Revision tokens follow database/conversations.py:4729-4744.
+  and sets or clears completed_at. The description route edits
+  the exact match at its path index, else the first one. Delete removes one row:
+  the exact match with the sent completed value, else the first one. Revision tokens follow database/conversations.py:4729-4744.
   Validation uses apix issues. Multiple-error ordering, exact messages, malformed
   JSON offsets and some non-strict Pydantic coercions can differ.
 * Visibility accepts private, shared and public (models/conversation_enums.py:73-76).

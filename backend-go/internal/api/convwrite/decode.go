@@ -182,6 +182,11 @@ func query(r *Request, in apix.Input) *apix.Error {
 		if len(in.Query("cascade")) > 0 {
 			r.Flag, issues = apix.QueryBool(in, "cascade")
 		}
+	case "rename":
+		// Python takes any text here, so an unusable index is no index.
+		if n, bad := apix.QueryInt(scalar(in.Path("action_item_idx")), "action_item_idx"); len(bad) == 0 {
+			r.Index = &n
+		}
 	case "segment", "speaker":
 		return assignment(r, in)
 	case "reprocess":

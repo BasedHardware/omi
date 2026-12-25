@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -350,25 +351,20 @@ func (e *edit) structured(m row) error {
 	items := list(obj(m["structured"])[key])
 	switch e.Action {
 	case "rename":
-		found := false
-		for _, v := range items {
-			if obj(v)["description"] == e.Old {
-				obj(v)["description"] = e.Text
-				found = true
-				break
-			}
-		}
-		if !found {
+		// The index says which of several equal rows was edited; a stale one falls back to the wording.
+		n := pick(items, e.Old, func(i int, _ row) bool { return e.Index != nil && i == *e.Index })
+		if n < 0 {
 			return convwrite.Refuse(404, fmt.Sprintf("Action item with description '%s' not found", e.Old))
 		}
+		obj(items[n])["description"] = e.Text
+		e.resolved = append(e.resolved, str(obj(items[n])["target_task_id"]))
 	case "remove":
-		kept := []any{}
-		for _, v := range items {
-			if obj(v)["description"] != e.Text {
-				kept = append(kept, v)
-			}
+		// Equal rows are told apart by their tick; delete one of them, never all.
+		n := pick(items, e.Text, func(_ int, v row) bool { return (v["completed"] == true) == e.Flag })
+		if n >= 0 {
+			e.resolved = append(e.resolved, str(obj(items[n])["target_task_id"]))
+			items = slices.Delete(slices.Clone(items), n, n+1)
 		}
-		items = kept
 	default:
 		if err := e.toggle(items, key, m); err != nil {
 			return err
@@ -380,6 +376,24 @@ func (e *edit) structured(m row) error {
 	e.patch["structured."+key] = items
 	e.patch["user_"+key+"_revision"] = randomID()
 	return nil
+}
+
+// pick finds the row with the wording that prefer accepts, else the first with the wording, else -1.
+func pick(items []any, description string, prefer func(int, row) bool) int {
+	first := -1
+	for i, v := range items {
+		item := obj(v)
+		if item["description"] != description {
+			continue
+		}
+		if prefer(i, item) {
+			return i
+		}
+		if first < 0 {
+			first = i
+		}
+	}
+	return first
 }
 
 func (s Store) after(ctx context.Context, c apix.Call, e edit, version time.Time) (apix.Output, error) {
