@@ -25,7 +25,11 @@ import {
 } from '../lib/pageCache'
 import { getCacheUid } from '../lib/persistentCache'
 import { hideSyncedLocals, reconcileSyncedLocals } from '../lib/sync/conversationsReconcile'
-import { resyncConversation, retryUnsyncedConversations } from '../lib/sync/conversationSync'
+import {
+  resyncConversation,
+  retryUnsyncedConversations,
+  syncBadgeFor
+} from '../lib/sync/conversationSync'
 import { backfillCandidates, runBackfill, type BackfillProgress } from '../lib/sync/backfill'
 import {
   applyFilters,
@@ -86,14 +90,6 @@ function summarize(segments: { text: string }[] | undefined): string {
     .map((s) => s.text)
     .filter(Boolean)
     .join(' ')
-}
-
-function syncBadgeFor(c: LocalConversation): 'pending' | 'failed' | undefined {
-  if (c.kind === 'chat') return undefined
-  const s = c.syncState
-  if (s === 'pending' || s === 'posting' || s === 'unconfirmed') return 'pending'
-  if (s === 'failed') return 'failed'
-  return undefined
 }
 
 function localToRow(c: LocalConversation): ConversationRow {

@@ -183,8 +183,10 @@ export type ConversationSyncPatch = {
   cloudId?: string | null
   /** Set (or clear with null) the last sync error. Omit to leave as-is. */
   syncError?: string | null
-  /** Bump sync_attempts by one (set when a POST attempt starts). */
-  incrementAttempts?: boolean
+  /** Count one more attempt, or start the count again at one. Omit to leave as-is. */
+  attempts?: 'add' | 'restart'
+  /** Change nothing unless the row is still in this state. */
+  onlyFrom?: ConversationSyncState
 }
 
 // Capture modes a recording session can start in. 'mic' = audio only;
@@ -730,7 +732,7 @@ export type OmiBridgeApi = {
    *  means uploads are paused; each ticket needs one endUpload. */
   beginUpload: () => Promise<number | null>
   mayUpload: (ticket: number | null) => Promise<boolean>
-  endUpload: () => Promise<void>
+  endUpload: (id: string) => Promise<void>
   /** Resolves once no upload can start and those already sent have finished (capped). */
   pauseUploads: () => Promise<void>
   resumeUploads: () => Promise<void>
@@ -2520,7 +2522,7 @@ export type TaskRerank = { backendId: string; newPosition: number }
 
 /** main → renderer signal that a task mutation the user saw did NOT stick. Carries
  *  the op and a ready-to-display message (`onTasksOpFailed`). */
-export type TaskOpFailure = { op: 'delete'; message: string }
+export type TaskOpFailure = { op: 'delete' | 'update'; message: string }
 
 /** Fields the renderer supplies to create a task (`tasks:create`). Only
  *  description/completed/dueAt/conversationId reach the backend; priority/category/
