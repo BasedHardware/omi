@@ -21,7 +21,7 @@ import 'package:omi/pages/conversation_detail/conversation_live_guard.dart';
 import 'package:omi/pages/conversations/conversation_actions.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
 import 'package:clock/clock.dart';
-import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState;
+import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState, isUnnamedUnfinishedRecording;
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_swipe_delete.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
@@ -75,11 +75,8 @@ String conversationRowTitle(BuildContext context, ServerConversation conversatio
   }
   final title = conversation.structured.title.decodeString;
   if (awaitsLiveTitle(conversation, title: title)) return paused ? l10n.conversationTab : l10n.listening;
-  // A recording still transcribing or being written up, with no name yet, is titled by when it started
-  // and how long it is; its status line says the step. The server's "Transcribing…" stand-in is no name.
-  final step = homeTileState(conversation);
-  if ((step == ConversationTileState.transcribing || step == ConversationTileState.writing) &&
-      (title == serverTranscribingTitle || (title.trim().isEmpty && transcriptFallbackTitle(conversation) == null))) {
+  // Titled by when it started and how long it is; its status line says the step.
+  if (isUnnamedUnfinishedRecording(conversation, title: title)) {
     if (title.trim().isEmpty) {
       UntitledConversationTelemetry.report(conversation, ConversationUntitledRenderedSurface.list);
     }
