@@ -50,8 +50,22 @@ def _released_file_accepted_at(source):
     return _clock(source.get(HELD_ACCEPTED_FIELD))
 
 
+def upload_kept_since(job, binding, now):
+    """Go's ``serverHadAudio``: since when the server had the upload behind this work, if the server is what kept it.
+
+    A held file brings its time. Any other upload counts once it waited here for over a day, in the queue or parked
+    until its owner has allowance again. Sound of a recording that the server transcribes itself is not an upload.
+    """
+    job = job or {}
+    if job.get('held_accepted_at'):
+        return job['held_accepted_at']
+    queued = job.get('enqueued_at')
+    waited = isinstance(queued, (int, float)) and queued > 0 and now - queued > AFTER.total_seconds()
+    return queued if waited and not binding.record_origin and not binding.native_record else None
+
+
 def stamp_released_words(result, stored, accepted_at):
-    """Go's ``stampReleasedWords`` for a held file that Python transcribed: ``result`` has its words and landing time.
+    """Go's ``stampReleasedWords`` for an upload that Python transcribed: ``result`` has its words and landing time.
 
     ``stored`` are the rows it joined as they were. Their words are in the card too, so the time is never older than
     those: fresh ones keep the card an ordinary one.

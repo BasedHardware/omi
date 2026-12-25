@@ -94,6 +94,7 @@ from utils.batch_pipeline.projection_segments import (
 )
 from utils.batch_pipeline.realtime_webhooks import dispatch_batch_realtime_webhooks
 from utils.batch_pipeline.word_validation import BatchValidationError, ValidationReason
+from utils.conversations.v3 import quiet_server
 from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentSuperseded,
@@ -1217,8 +1218,7 @@ class Projector:
                     else:
                         stamp_idle_contributor(incoming, job, self.clock)
                     ambient.stamp_clock(incoming, job)
-                    if job and job.get('held_accepted_at'):
-                        incoming['_batch_held_accepted_at'] = job['held_accepted_at']
+                    incoming['_batch_held_accepted_at'] = quiet_server.upload_kept_since(job, binding, self.clock())
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']
                     if binding.record_origin:
