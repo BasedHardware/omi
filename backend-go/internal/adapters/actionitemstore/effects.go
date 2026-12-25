@@ -61,6 +61,8 @@ type effectsPlan struct {
 	vectorIDs   []string
 	deduplicate bool
 	marker      *time.Time
+	// committed runs once the document transaction has committed, changed or not.
+	committed func()
 	// part distinguishes the jobs of one request that writes in several transactions.
 	part int
 }

@@ -39,6 +39,9 @@ func (s *Store) commit(ctx context.Context, call apix.Call, plan effectsPlan, ap
 	if changed {
 		s.bumpListVersion(ctx, owner)
 	}
+	if plan.committed != nil {
+		plan.committed()
+	}
 	refreshDescription := plan.mutation == rules.MutationUpdate && len(plan.vectorIDs) > 0
 	return s.settleEffects(ctx, owner, admitted, changed || refreshDescription)
 }
@@ -217,6 +220,9 @@ func (s *Store) Mutate(ctx context.Context, call apix.Call, mutation rules.Mutat
 	writes := make([]rules.Write, len(ids))
 	var current []rules.Fields
 	plan := effectsPlan{mutation: mutation, ids: ids, marker: options.CompletionMarker, vectorIDs: options.VectorIDs}
+	// Before the effects job is released: that step fails when the caller leaves, and the
+	// conversation must still show the completion that was stored.
+	plan.committed = func() { s.mirrorWrites(ctx, call, mutation, ids, current, writes) }
 	err := s.commit(ctx, call, plan, func(tx *docstore.Tx) (bool, error) {
 		// Firestore requires every read of a transaction before its first write.
 		current = make([]rules.Fields, len(ids))
@@ -248,9 +254,6 @@ func (s *Store) Mutate(ctx context.Context, call apix.Call, mutation rules.Mutat
 		}
 		return changed, nil
 	})
-	if err == nil {
-		s.mirrorWrites(ctx, call, mutation, ids, current, writes)
-	}
 	return writes, err
 }
 

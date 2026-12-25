@@ -56,7 +56,11 @@ type options struct {
 
 func serve(t *testing.T, opts options) api {
 	t.Helper()
-	b := open(t)
+	return open(t).serve(t, opts)
+}
+
+func (b bench) serve(t *testing.T, opts options) api {
+	t.Helper()
 	unit, err := actionitems.Unit(actionitems.Ports{
 		Reader: b.store, Conversations: b.store, Writer: b.store, Cache: b.store, Shares: b.store,
 		Search: searchIndex{ids: opts.search}, Directory: directory{}, Throttle: hotClients{refuse: opts.throttle},
@@ -374,8 +378,8 @@ func TestSharePreviewAndRecipientAcceptance(t *testing.T) {
 	if len(token) != 32 || shared["url"] != "https://h.omi.me/tasks/"+token {
 		t.Fatalf("share = %v", shared)
 	}
-	stored, found := a.store.GetShare(t.Context(), a.call, token)
-	if !found || stored.UID != a.uid || stored.DisplayName != "Sam" || !slices.Equal(stored.TaskIDs, []string{"t1"}) {
+	stored, found, err := a.store.GetShare(t.Context(), a.call, token)
+	if err != nil || !found || stored.UID != a.uid || stored.DisplayName != "Sam" || !slices.Equal(stored.TaskIDs, []string{"t1"}) {
 		t.Errorf("stored share = %+v found %v", stored, found)
 	}
 	accept := request{body: `{"token":"` + token + `"}`}

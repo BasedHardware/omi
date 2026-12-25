@@ -40,7 +40,13 @@ func rowAt(rows []rules.Fields, i int) rules.Fields {
 
 // lookup reads a share by token.
 func (u unit) lookup(ctx context.Context, call apix.Call, token string) (Share, error) {
-	share, found := u.p.Shares.GetShare(ctx, call, token)
+	share, found, err := u.p.Shares.GetShare(ctx, call, token)
+	if errors.Is(err, ErrGrantReadUnavailable) {
+		return Share{}, errShareReadUnavailable()
+	}
+	if err != nil {
+		return Share{}, err
+	}
 	if !found {
 		return Share{}, errShareNotFound()
 	}

@@ -39,6 +39,8 @@ activated. `commit` in `write.go` is the only place that order is written.
 | A retry activates the first attempt's job; a later different write under the same key gets its own. | `TestARetryActivatesTheFirstAttemptsJobAndALaterDifferentWriteGetsItsOwn` |
 | A keyed create keeps its original vector job, and an unchanged description can still refresh the index. | `TestAKeyedCreateKeepsOneVectorOperationAcrossRetries`, `TestAnUnchangedDescriptionStillQueuesAVectorRefresh` |
 | A chunked delete records one job per transaction. | `TestAChunkedDeleteRecordsOneJobPerTransaction` |
+| A share token Redis cannot answer for is a retryable 503, never an expired link. | `TestAShareThatCannotBeReadIsNotReportedAsExpired` |
+| A stored completion reaches its conversation even when the caller leaves right after the commit. | `TestACompletionReachesItsConversationAfterTheCallerLeaves` |
 | Share tokens round-trip in Python's Redis shape for 30 days; an accept is first only once; preview and acceptance read only granted tasks under the owner's deletion fence. | `TestShareTokensRoundTripAndAnAcceptIsFirstOnlyOnce`, `TestSharePreviewAndRecipientAcceptance` |
 
 The unit's handlers are tested here too, against this store on the emulators, because an API
