@@ -163,7 +163,8 @@ def test_only_an_incomplete_list_is_rebuilt(store):
     [
         ({'status': 'in_progress'}, 'recording'),
         ({'record_upload_sessions': {'live': 'token'}}, 'recording'),
-        ({'private_cloud_sync_enabled': False}, 'sync_off'),
+        ({'private_cloud_sync_enabled': False}, 'marked_off'),
+        ({'private_cloud_sync_enabled': None, 'record_lane_owner': 'batch_live_v1'}, 'marked_off'),
         ({'deleted': True}, 'gone_recently'),
         (False, 'gone_recently'),
     ],

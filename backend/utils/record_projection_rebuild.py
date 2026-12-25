@@ -40,6 +40,7 @@ ROW_FIELDS = [
     'sync_merged_into',
     'v3_audio_erased',
     'private_cloud_sync_enabled',
+    'record_lane_owner',
     'record_upload_sessions',
     'status',
 ]
@@ -157,8 +158,11 @@ class _Pass:
             if self.now - doc.create_time < GONE_AFTER:
                 return 'gone_recently'
             return self._settle(doc, 'owner_gone')
-        if row.get('private_cloud_sync_enabled') is False or not self.sync[uid]:
+        if not self.sync[uid]:
             return 'sync_off'
+        mark = row.get('private_cloud_sync_enabled')
+        if mark is False or (not mark and row.get('record_lane_owner') == 'batch_live_v1'):
+            return 'marked_off'  # The account has storage on, but this row's own mark refuses a list or playback.
         if row.get('status') == 'in_progress' or row.get('record_upload_sessions'):
             return 'recording'
         state = classify(uid, cid)

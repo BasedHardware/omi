@@ -47,6 +47,7 @@ The job logs one line per run: `event=record_projection_rebuild` with `mode`, `o
 | `retired_no_objects` | deleted | Finished, with no stored audio |
 | `owner_gone` | deleted | The conversation has been gone for over a day |
 | `recording`, `gone_recently`, `sync_off` | kept | Not listed; looked at again tomorrow |
+| `marked_off` | kept | Cloud audio is on for the account but off on this row. The job never changes that mark |
 | `would_shorten`, `deferred`, `raw_invalid`, `error` | kept | Not proven safe to repair |
 
 `limit_reached` and `budget_stopped` are deliberate stops.
