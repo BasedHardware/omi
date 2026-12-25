@@ -28,9 +28,7 @@ beforeEach(() => {
     readStickyNotes: vi.fn(),
     xStatus: vi
       .fn()
-      .mockResolvedValue({ connected: false, postCount: 0, memoryCount: 0, syncing: false }),
-    xRunState: vi.fn().mockResolvedValue({ phase: 'idle', postCount: 0, memoryCount: 0 }),
-    onXProgress: vi.fn().mockReturnValue(() => {})
+      .mockResolvedValue({ connected: false, postCount: 0, memoryCount: 0, syncing: false })
   }
 })
 

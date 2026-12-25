@@ -1,49 +1,79 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from 'vitest'
-import { deriveView } from './xConnectorView'
-import type { XStatus, XRunState } from '../../../../../../shared/types'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 
-const idle: XRunState = { phase: 'idle', postCount: 0, memoryCount: 0 }
-const status = (o: Partial<XStatus> = {}): XStatus => ({
-  connected: false,
-  postCount: 0,
-  memoryCount: 0,
-  syncing: false,
-  ...o
+const { toast } = vi.hoisted(() => ({ toast: vi.fn() }))
+vi.mock('../../../../lib/toast', () => ({ toast }))
+vi.mock('../../../../lib/xSession', () => ({
+  getXSession: async () => ({ apiBase: '', token: 't' })
+}))
+vi.mock('../../../../hooks/useMemories', () => ({ useMemories: () => ({ refresh: vi.fn() }) }))
+
+import { XConnector } from './XConnector'
+
+const none = { connected: false, postCount: 0, memoryCount: 0, syncing: false }
+const connected = { ...none, connected: true, handle: 'ada', postCount: 2, memoryCount: 1 }
+const omi = { xStatus: vi.fn(), xFindAccount: vi.fn(), xSync: vi.fn(), xDisconnect: vi.fn() }
+
+beforeEach(() => {
+  toast.mockReset()
+  Object.values(omi).forEach((f) => f.mockReset())
+  omi.xStatus.mockResolvedValue(none)
+  omi.xFindAccount.mockResolvedValue({ handle: 'ada', name: 'Ada L', bio: 'Engines' })
+  ;(window as unknown as { omi: unknown }).omi = omi
 })
+afterEach(cleanup)
 
-describe('deriveView — X connector row state', () => {
-  it('shows the resting prompt when idle and not connected', () => {
-    const v = deriveView(null, idle)
-    expect(v.state).toBe('idle')
-    expect(String(v.description)).toMatch(/Connect your X account/)
+const findAccount = async (typed: string): Promise<void> => {
+  render(<XConnector />)
+  fireEvent.change(screen.getByLabelText('Your X name'), { target: { value: typed } })
+  fireEvent.click(screen.getByText('Find account'))
+}
+
+describe('XConnector', () => {
+  it('imports only after the person confirms the account that was found', async () => {
+    omi.xSync.mockResolvedValue({ success: true, newPosts: 2, memoriesCreated: 1 })
+    await findAccount('@ada')
+
+    await screen.findByText('Ada L · @ada')
+    expect(omi.xSync).not.toHaveBeenCalled()
+
+    omi.xStatus.mockResolvedValue(connected)
+    fireEvent.click(screen.getByText('Import public posts'))
+    await screen.findByText('Public posts from @ada · 2 posts, 1 memory')
+    expect(omi.xSync).toHaveBeenCalledWith(expect.anything(), 'ada')
+    expect(toast).toHaveBeenCalledWith('Imported 2 public posts from @ada', { tone: 'success' })
   })
 
-  it('shows a busy wait while connecting, with the close-and-keep-importing hint', () => {
-    const v = deriveView(null, { ...idle, phase: 'connecting' })
-    expect(v.state).toBe('busy')
-    expect(String(v.description)).toMatch(/keeps importing/)
+  it('says so, and offers no import, when nobody has that name or the lookup fails', async () => {
+    omi.xFindAccount.mockResolvedValueOnce(null)
+    await findAccount('nobody')
+    await screen.findByText('There is no X account named @nobody.')
+
+    omi.xFindAccount.mockRejectedValueOnce(new Error('HTTP 500'))
+    fireEvent.click(screen.getByText('Find account'))
+    await screen.findByText(/Couldn't look up @nobody/)
+    expect(screen.queryByText('Import public posts')).toBeNull()
   })
 
-  it('shows live counts while syncing', () => {
-    const v = deriveView(null, { phase: 'syncing', postCount: 7, memoryCount: 3 })
-    expect(v.state).toBe('busy')
-    expect(String(v.description)).toMatch(/Saved 7 posts · 3 memories/)
+  it('never reports success when nothing came in', async () => {
+    omi.xSync.mockResolvedValueOnce({ success: false, newPosts: 0, error: 'no_public_posts' })
+    await findAccount('ada')
+    fireEvent.click(await screen.findByText('Import public posts'))
+    await screen.findByText(/no public posts Omi can read/)
+
+    omi.xSync.mockResolvedValueOnce({ success: true, newPosts: 0, memoriesCreated: 0 })
+    fireEvent.click(screen.getByText('Import public posts'))
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('No new public posts from @ada'))
+    expect(toast).not.toHaveBeenCalledWith(expect.anything(), { tone: 'success' })
   })
 
-  it('shows the connected summary once connected', () => {
-    const v = deriveView(
-      status({ connected: true, handle: 'ada', postCount: 12, memoryCount: 5 }),
-      idle
-    )
-    expect(v.state).toBe('connected')
-    expect(String(v.description)).toMatch(/@ada/)
-    expect(String(v.description)).toMatch(/12 posts, 5 memories/)
-  })
-
-  it('surfaces a friendly message when the connector is not configured', () => {
-    const v = deriveView(null, { ...idle, phase: 'failed', error: 'x_oauth_not_configured' })
-    expect(v.state).toBe('idle')
-    expect(String(v.description)).toMatch(/isn't configured on the server yet/)
+  it('reads the saved account again without asking for its name', async () => {
+    omi.xStatus.mockResolvedValue(connected)
+    omi.xSync.mockResolvedValue({ success: false, newPosts: 0, error: 'fetch_failed' })
+    render(<XConnector />)
+    fireEvent.click(await screen.findByText('Sync now'))
+    await screen.findByText(/couldn't read that account's posts/)
+    expect(omi.xSync).toHaveBeenCalledWith(expect.anything(), undefined)
   })
 })

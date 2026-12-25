@@ -4,74 +4,88 @@ import { useMemories } from '../../../../hooks/useMemories'
 import { getXSession } from '../../../../lib/xSession'
 import { ConnectorRow, PillButton } from './ConnectorRow'
 import { ConnectorBrandMark } from './ConnectorBrandMark'
-import { deriveView, friendlyError } from './xConnectorView'
-import type { XStatus, XRunState } from '../../../../../../shared/types'
+import type { XAccount, XStatus, XSyncResult } from '../../../../../../shared/types'
 
-// X (Twitter) connector row. The connect run lives in main (so it outlives this
-// panel); here we relay the session, kick it off, and reflect the streamed run
-// state (connecting → syncing with live counts → succeeded). See main/integrations/
-// xConnector.ts. Row-state derivation lives in xConnectorView.ts.
+// X (Twitter) import row: type a name, see which account it is, confirm, import its
+// public posts. The backend finishes an import on its own if this panel closes.
 
-const IDLE_RUN: XRunState = { phase: 'idle', postCount: 0, memoryCount: 0 }
+const NOT_CONNECTED: XStatus = { connected: false, postCount: 0, memoryCount: 0, syncing: false }
+
+const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
+function reasonFor(error?: string): string {
+  if (error === 'no_public_posts')
+    return "That account has no public posts Omi can read. Private accounts can't be imported."
+  if (error === 'rapidapi_not_configured') return "Importing from X isn't available right now."
+  return "Omi couldn't read that account's posts. Try again later."
+}
+
+// Unreadable status shows the same start as "nothing imported yet".
+async function readStatus(): Promise<XStatus> {
+  const session = await getXSession()
+  return session ? window.omi.xStatus(session).catch(() => NOT_CONNECTED) : NOT_CONNECTED
+}
 
 export function XConnector(): React.JSX.Element {
   const { refresh } = useMemories()
-  const [status, setStatus] = useState<XStatus | null>(null)
-  const [run, setRun] = useState<XRunState>(IDLE_RUN)
-
-  const refreshStatus = async (): Promise<void> => {
-    const session = await getXSession()
-    if (session) setStatus(await xStatusSafe(session))
-  }
+  const [status, setStatus] = useState(NOT_CONNECTED)
+  const [name, setName] = useState('')
+  const [account, setAccount] = useState<XAccount | null>(null)
+  const [busy, setBusy] = useState<'finding' | 'importing' | null>(null)
+  const [problem, setProblem] = useState('')
 
   useEffect(() => {
     let live = true
-    void (async () => {
-      const session = await getXSession()
-      if (!session || !live) return
-      xStatusSafe(session).then((s) => live && s && setStatus(s))
-      window.omi
-        .xRunState()
-        .then((r) => live && setRun(r))
-        .catch(() => {})
-    })()
-    const off = window.omi.onXProgress((r) => {
-      setRun(r)
-      if (r.phase === 'succeeded') {
-        void refresh()
-        void refreshStatus()
-      }
-    })
+    void readStatus().then((s) => live && setStatus(s))
     return () => {
       live = false
-      off()
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  const connect = async (): Promise<void> => {
-    const session = await getXSession()
-    if (!session) {
-      toast('Sign in to connect X', { tone: 'warn' })
-      return
+  const find = async (): Promise<void> => {
+    const typed = name.trim().replace(/^@/, '')
+    if (!typed || busy) return
+    setBusy('finding')
+    setProblem('')
+    try {
+      const session = await getXSession()
+      if (!session) return setProblem('Sign in to Omi first.')
+      const found = await window.omi.xFindAccount(session, typed)
+      setAccount(found)
+      if (!found) setProblem(`There is no X account named @${typed}.`)
+    } catch {
+      setProblem(`Couldn't look up @${typed}. Check the spelling and try again.`)
+    } finally {
+      setBusy(null)
     }
-    setRun(await window.omi.xConnect(session)) // seeds 'connecting'; progress streams in
   }
 
-  const sync = async (): Promise<void> => {
-    const session = await getXSession()
-    if (!session) return
+  const importPosts = async (handle?: string): Promise<void> => {
+    setBusy('importing')
+    setProblem('')
+    const from = `@${handle ?? status.handle}`
     try {
-      const r = await window.omi.xSync(session)
-      if (r.success)
-        toast(`Synced X — ${r.newPosts} new post${r.newPosts === 1 ? '' : 's'}`, {
+      const session = await getXSession()
+      if (!session) return setProblem('Sign in to Omi first.')
+      const r: XSyncResult = await window.omi.xSync(session, handle)
+      if (!r.success) {
+        setProblem(reasonFor(r.error))
+        toast(`Nothing imported from ${from}`, { tone: 'error', body: reasonFor(r.error) })
+        return
+      }
+      if (r.newPosts > 0)
+        toast(`Imported ${count(r.newPosts, 'public post', 'public posts')} from ${from}`, {
           tone: 'success'
         })
-      else toast('X sync failed', { tone: 'error', body: friendlyError(r.error) })
-      await refreshStatus()
+      else toast(`No new public posts from ${from}`)
+      setAccount(null)
+      setStatus(await readStatus())
       if (r.memoriesCreated > 0) await refresh()
-    } catch (e) {
-      toast('X sync failed', { tone: 'error', body: (e as Error).message })
+    } catch {
+      setProblem(reasonFor())
+      toast(`Couldn't import from ${from}`, { tone: 'error', body: reasonFor() })
+    } finally {
+      setBusy(null)
     }
   }
 
@@ -80,51 +94,81 @@ export function XConnector(): React.JSX.Element {
     if (!session) return
     try {
       await window.omi.xDisconnect(session)
-      setStatus({ connected: false, postCount: 0, memoryCount: 0, syncing: false })
-      setRun(IDLE_RUN)
-      toast('X disconnected', { tone: 'success' })
+      setStatus(NOT_CONNECTED)
+      toast('X disconnected. Imported posts stay in Omi.', { tone: 'success' })
     } catch (e) {
       toast('Could not disconnect', { tone: 'error', body: (e as Error).message })
     }
   }
 
-  const view = deriveView(status, run)
+  const importing = busy === 'importing' || status.syncing
 
   return (
     <ConnectorRow
       iconNode={<ConnectorBrandMark brand="x" />}
       title="X (Twitter)"
-      description={view.description}
+      description={
+        status.connected
+          ? `Public posts from @${status.handle} · ${count(status.postCount, 'post', 'posts')}, ${count(status.memoryCount, 'memory', 'memories')}`
+          : 'Import your public posts by name. No X sign-in.'
+      }
       action={
-        view.state === 'connected' ? (
+        status.connected && (
           <>
-            <PillButton tone="neutral" onClick={sync} disabled={status?.syncing}>
-              {status?.syncing ? 'Syncing…' : 'Sync now'}
+            <PillButton tone="neutral" onClick={() => importPosts()} disabled={importing}>
+              {importing ? 'Importing…' : 'Sync now'}
             </PillButton>
             <PillButton tone="ghost" onClick={disconnect}>
               Disconnect
             </PillButton>
           </>
-        ) : view.state === 'busy' ? (
-          <PillButton tone="primary" disabled>
-            {run.phase === 'syncing' ? 'Importing…' : 'Waiting…'}
-          </PillButton>
-        ) : (
-          <PillButton tone="primary" onClick={connect}>
-            Connect
-          </PillButton>
         )
       }
-    />
+    >
+      {(!status.connected || problem) && (
+        <div className="space-y-2">
+          {status.connected ? null : account ? (
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1 text-[13px]">
+                <div className="truncate font-semibold text-home-ink">
+                  {account.name} · @{account.handle}
+                </div>
+                <div className="line-clamp-2 text-home-muted">{account.bio}</div>
+              </div>
+              <PillButton tone="ghost" onClick={() => setAccount(null)} disabled={importing}>
+                Not me
+              </PillButton>
+              <PillButton onClick={() => importPosts(account.handle)} disabled={importing}>
+                {importing ? 'Importing…' : 'Import public posts'}
+              </PillButton>
+            </div>
+          ) : (
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void find()
+              }}
+            >
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Your X name, like @name"
+                aria-label="Your X name"
+                className="input-field text-[13px]"
+              />
+              <PillButton type="submit" disabled={!name.trim() || busy !== null}>
+                {busy === 'finding' ? 'Finding…' : 'Find account'}
+              </PillButton>
+            </form>
+          )}
+          {problem && (
+            <p role="alert" className="text-[12.5px] text-home-muted">
+              {problem}
+            </p>
+          )}
+        </div>
+      )}
+    </ConnectorRow>
   )
-}
-
-// xStatus can legitimately fail (not configured / not connected yet); treat any
-// failure as "not connected" rather than surfacing an error on mount.
-async function xStatusSafe(session: { apiBase: string; token: string }): Promise<XStatus> {
-  try {
-    return await window.omi.xStatus(session)
-  } catch {
-    return { connected: false, postCount: 0, memoryCount: 0, syncing: false }
-  }
 }

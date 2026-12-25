@@ -33,11 +33,10 @@ vi.mock('../integrations/oauth', () => ({
 }))
 vi.mock('../integrations/google', () => ({ fetchGmail: vi.fn(), fetchCalendar: vi.fn() }))
 vi.mock('../integrations/xConnector', () => ({
-  xConnect: vi.fn(),
+  xFindAccount: vi.fn(),
   xStatus: vi.fn(),
   xSync: vi.fn(),
-  xDisconnect: vi.fn(),
-  xRunStateSnapshot: vi.fn()
+  xDisconnect: vi.fn()
 }))
 vi.mock('../integrations/syncState', () => ({
   getSourceState: vi.fn(),

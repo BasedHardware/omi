@@ -60,7 +60,7 @@ import type {
   XConnectorSession,
   XStatus,
   XSyncResult,
-  XRunState,
+  XAccount,
   SignInProvider
 } from '../shared/types'
 import type { ByokEnrollResult, ByokProvider } from '../shared/byok'
@@ -179,7 +179,9 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('chat:setScreenshotSharing', enabled),
   openCheckout: async (url, onShown) => {
     const requestId = ++checkoutRequestId
-    const detach = (): void => { ipcRenderer.removeListener('billing:checkoutShown', handleShown) }
+    const detach = (): void => {
+      ipcRenderer.removeListener('billing:checkoutShown', handleShown)
+    }
     const handleShown = (_event: Electron.IpcRendererEvent, shownId: number): void => {
       if (shownId !== requestId) return
       detach()
@@ -219,22 +221,15 @@ const omi: OmiBridgeApi = {
   gmailSessionFetch: (query?: string, maxResults?: number) =>
     ipcRenderer.invoke('integrations:gmailSession:fetch', query, maxResults),
   gmailSessionDisconnect: () => ipcRenderer.invoke('integrations:gmailSession:disconnect'),
-  // --- X (Twitter) connector. Session ({apiBase, token}) is relayed per call; the
-  // connect run lives in main and streams progress via onXProgress. ---
+  // --- X (Twitter) public post import. Session ({apiBase, token}) is relayed per call. ---
   xStatus: (session: XConnectorSession): Promise<XStatus> =>
     ipcRenderer.invoke('integrations:x:status', session),
-  xConnect: (session: XConnectorSession): Promise<XRunState> =>
-    ipcRenderer.invoke('integrations:x:connect', session),
-  xRunState: (): Promise<XRunState> => ipcRenderer.invoke('integrations:x:runState'),
-  xSync: (session: XConnectorSession): Promise<XSyncResult> =>
-    ipcRenderer.invoke('integrations:x:sync', session),
+  xFindAccount: (session: XConnectorSession, name: string): Promise<XAccount | null> =>
+    ipcRenderer.invoke('integrations:x:findAccount', session, name),
+  xSync: (session: XConnectorSession, handle?: string): Promise<XSyncResult> =>
+    ipcRenderer.invoke('integrations:x:sync', session, handle),
   xDisconnect: (session: XConnectorSession): Promise<{ success: boolean }> =>
     ipcRenderer.invoke('integrations:x:disconnect', session),
-  onXProgress: (cb: (state: XRunState) => void) => {
-    const listener = (_e: Electron.IpcRendererEvent, state: XRunState): void => cb(state)
-    ipcRenderer.on('integrations:x:progress', listener)
-    return () => ipcRenderer.removeListener('integrations:x:progress', listener)
-  },
   // --- Track 3 (AI user profile) ---
   aiProfileSetSession: (
     session: { apiBase: string; desktopApiBase: string; token: string } | null

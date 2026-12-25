@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "X (Twitter) import now asks for your X name and imports your public posts. The X sign-in and bookmark import are gone, because X no longer allows them."
+  ]
+}

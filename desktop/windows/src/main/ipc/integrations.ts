@@ -1,13 +1,6 @@
 import { ipcMain, webContents } from 'electron'
 import { readStickyNotes } from '../integrations/stickyNotes'
-import {
-  xConnect,
-  xStatus,
-  xSync,
-  xDisconnect,
-  xRunStateSnapshot,
-  type XSession
-} from '../integrations/xConnector'
+import { xFindAccount, xStatus, xSync, xDisconnect } from '../integrations/xConnector'
 import {
   gmailSessionConnect,
   gmailSessionStatus,
@@ -19,7 +12,8 @@ import { translateToGlosses, defaultSignOpts } from '../integrations/signLanguag
 import type {
   GmailSessionStatus,
   GmailSessionFetchResult,
-  TranslationResult
+  TranslationResult,
+  XConnectorSession
 } from '../../shared/types'
 
 // Sign-language translation is OPT-IN and defaults to off. Nothing is sent to the
@@ -75,17 +69,18 @@ export function registerIntegrationsHandlers(): void {
     async (): Promise<GmailSessionStatus> => gmailSessionDisconnect()
   )
 
-  // --- X (Twitter) connector. The renderer relays { apiBase, token } per call; the
-  // connect run lives in main so it outlives the Connect panel and streams progress
-  // over integrations:x:progress. ---
-  ipcMain.handle('integrations:x:status', async (_e, session: XSession) => xStatus(session))
-  ipcMain.handle('integrations:x:connect', async (_e, session: XSession) => {
-    xConnect(session)
-    return xRunStateSnapshot()
-  })
-  ipcMain.handle('integrations:x:runState', async () => xRunStateSnapshot())
-  ipcMain.handle('integrations:x:sync', async (_e, session: XSession) => xSync(session))
-  ipcMain.handle('integrations:x:disconnect', async (_e, session: XSession) => {
+  // --- X (Twitter) public post import. The renderer relays { apiBase, token } per call. ---
+  ipcMain.handle('integrations:x:status', async (_e, session: XConnectorSession) =>
+    xStatus(session)
+  )
+  ipcMain.handle(
+    'integrations:x:findAccount',
+    async (_e, session: XConnectorSession, name: string) => xFindAccount(session, name)
+  )
+  ipcMain.handle('integrations:x:sync', async (_e, session: XConnectorSession, handle?: string) =>
+    xSync(session, handle)
+  )
+  ipcMain.handle('integrations:x:disconnect', async (_e, session: XConnectorSession) => {
     await xDisconnect(session)
     return { success: true }
   })
