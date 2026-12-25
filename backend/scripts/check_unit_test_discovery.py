@@ -67,8 +67,6 @@ MANUAL_ONLY_TESTS: dict[str, str] = {
 # an entry means deleting it in the selector AND here in the same PR.
 LEGACY_UNLISTED_BASELINE = frozenset(
     {
-        'tests/test_cache_manager.py',
-        'tests/unit/test_diarizer_dockerfile.py',
         'tests/unit/test_lazy_conversation_processing.py',
     }
 )

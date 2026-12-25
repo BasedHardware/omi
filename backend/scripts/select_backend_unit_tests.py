@@ -53,8 +53,6 @@ FULL_TEST_GLOBS = (BACKEND_DIR / 'tests',)
 EXTRA_DISCOVERABLE_TESTS = (BACKEND_DIR / 'testing' / 'e2e' / 'test_canonical_memory_pipeline.py',)
 
 LEGACY_UNLISTED_TESTS = {
-    'tests/test_cache_manager.py',
-    'tests/unit/test_diarizer_dockerfile.py',
     'tests/unit/test_lazy_conversation_processing.py',
 }
 
