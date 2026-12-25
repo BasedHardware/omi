@@ -73,7 +73,8 @@ def _exclusive_with(payload: Optional[str]) -> Optional[tuple[str, ...]]:
 
 
 def arm(uid: str, resolve: Callable[[str, str], Optional[omi_flags.Resolved]] = omi_flags.resolve) -> Optional[str]:
-    """This uid's arm, or None when the test does not enroll it (today's offer)."""
+    """This uid's arm, or None when the test does not enroll it (today's offer). A closed test's rule
+    names the winner in ``variant``, which every enrolled reader then gets."""
     rule = resolve(TEST_FLAG_KEY, uid)
     if rule is None or not rule.enabled:
         return None
@@ -92,7 +93,7 @@ def arm(uid: str, resolve: Callable[[str, str], Optional[omi_flags.Resolved]] = 
         other = resolve(key, uid)
         if other is not None and other.enabled:
             return None
-    return arm_for(uid)
+    return rule.variant if rule.variant in ARMS else arm_for(uid)
 
 
 def _get(obj: Any, key: str) -> Any:

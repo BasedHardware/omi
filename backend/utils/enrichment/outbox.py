@@ -43,7 +43,7 @@ from config.summary_guarantee import (
 )
 from config.policy import FirstSummaryPolicy, resolve_stage_policy
 from config.sync_reprocess import settle_seconds
-from utils.enrichment import age_gate
+from utils.enrichment import age_gate, late_words
 from utils.enrichment.row_cas import COLLECTION as COLLECTION, ResultT, Row, compare_and_swap as _cas
 from utils.enrichment.retry_reason import FirstSummaryCallbackPending as FirstSummaryCallbackPending
 from utils.sync import processing_hold
@@ -611,6 +611,8 @@ def mark_update(
             if sync_hold and not merge_hold:
                 row['sync_hold_requested'] = True
             return row, ({**row, '_wake': False}, True)
+        if old:
+            old = late_words.joined(old, now=current)
         row = dict(old or {})
         row.pop('_wake', None)  # Dispatch intent belongs to this CAS result, not its persisted replay.
         row.update(
@@ -653,6 +655,8 @@ def mark_update(
         if old and old.get('dormant') and 'batch_rollout_engine' in row:
             row['batch_rollout_engine'] = None
             row['batch_rollout_accepted_at'] = None
+        if old and old.get('dormant') and row.get('go_late'):
+            row['go_late'] = None  # The late-words rebuild ended; this one is Python's own.
 
         if first_summary_pending(row):
             row['summary_deadline_at'] = min(
@@ -751,6 +755,7 @@ def expedite_update(now: float) -> Callable[[Row | None], tuple[Row | None, Row 
             not old
             or old.get('dormant')
             or parked(old)
+            or (old.get('go_late') or {}).get('waiting')  # The daily limit owns this row's next wake.
             or old.get('summary_blocked_reason') in summary_delivery.EMPTY_BLOCKED_REASONS
             or float(old.get('lease_until') or 0) > now
             or float(old.get('due_at') or 0) <= now
@@ -867,7 +872,11 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
     expired_sources = []
     claim_owner = []
 
+    late_skip: list[str | None] = [None]  # The final attempt's answer.
+    before: list[Row | None] = [None]
+
     def claim(old: Row | None) -> tuple[Row | None, tuple[str, Row | None]]:
+        late_skip[0], before[0] = None, old
         stamps.clear()
         expired_sources.clear()
         claim_owner.clear()
@@ -901,6 +910,13 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
             if status == 'deferred':
                 return row, ('deferred', row)
 
+        if late_words.switched_off(row):
+            # Settle it as the enrichment consumer does.
+            receipt = {**row, **summary_receipt_fields(row, current)} if row.get('summary_seen') else None
+            return receipt, ('late_words_off', None)
+        row, late_skip[0] = late_words.admit(row, get_firestore_client(), None, now=current)
+        if late_skip[0]:
+            return row, ('deferred', row)
         first_summary = first_summary_pending(row)
         lease_seconds = FIRST_SUMMARY_LEASE_SECONDS if first_summary else LEASE_SECONDS
         row.update(lease_until=current + lease_seconds, owner=owner)
@@ -908,12 +924,13 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
 
     status, row = _mutate(document_id, claim)
     record_summary_stamps(stamps)
+    late_words.record_skipped(late_skip[0])
     if expired_sources:
         record_notes_hold.record_timeout(get_firestore_client(), claim_owner[0], expired_sources, now=current)
     if status in {'deferred', 'busy'}:
         record_queue_rows('enrichment_outbox', 'noop')
     if status == 'parked':
-        age_gate.record_parked()
+        age_gate.record_parked(before[0])
     if status == 'deferred':
         assert row is not None
         _enqueue(row)
@@ -933,7 +950,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         from utils.conversations.lazy_enrichment import enrich_settled
 
         try:
-            enrich_settled(row['uid'], row['conversation_id'], row['language'])
+            with late_words.applied(row):
+                enrich_settled(row['uid'], row['conversation_id'], row['language'])
         except processing_hold.ProcessingDeferred as error:
             process_context = {'defer_reason': error.reason, 'defer_until': error.available_at}
         except InvalidArgument as error:
@@ -968,7 +986,8 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
         admitted_token = ADMITTED_OWNER.set(row['uid'] if preserves_admitted(row) else None)
         batch_token = batch_rollout.SUMMARY_SOURCE.set(batch_rollout.summary_source(row))
         try:
-            with _heartbeat(document_id, task_token, owner, process_context) if process_context else nullcontext():
+            beating = _heartbeat(document_id, task_token, owner, process_context) if process_context else nullcontext()
+            with beating, late_words.applied(row):
                 output = process(row['uid'], row['conversation_id'], row['language'])
                 if summary_policy:
                     summary_seen = output is not None and summary_delivery.present(
@@ -1451,7 +1470,7 @@ def sweep(
             else:
                 status, row = mutate(snapshot.id, prepare_repair)
             if status == 'parked':
-                age_gate.record_parked()
+                age_gate.record_parked(candidate)
             if status == 'expired' and 'expired' in counts:
                 counts['expired'] += 1
             if status == 'check' and row is not None:
@@ -1533,6 +1552,7 @@ def mark_effects(uid: str, conversation_id: str, language: str, *, immediate: bo
     # permits; open/explicit demand still bypasses this closed-surface wait.
     quiet_seconds = 3540
     document_id = key(uid, conversation_id + '\0effects')
+    late = summary_delivery.late_rebuild(conversation_id)
     row = dict(
         document_id=document_id,
         uid=uid,
@@ -1547,6 +1567,11 @@ def mark_effects(uid: str, conversation_id: str, language: str, *, immediate: bo
         due_at=current + quiet_seconds,
         task_due_at=current + quiet_seconds,
         dispatch=_effects_binding(),
+        go_late=(
+            {'tasks': 'keep' if late['keep_tasks'] else 'new', 'quiet': late['quiet'], 'version': None}
+            if late
+            else None
+        ),
     )
     get_firestore_client().collection(COLLECTION).document(document_id).set(
         {**row, 'version': firestore.Increment(1)}, merge=True
