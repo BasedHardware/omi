@@ -279,7 +279,7 @@ async def test_without_the_partial_path_the_recording_is_refused_as_before(world
 async def test_an_unreadable_end_is_a_gap_but_a_missing_end_still_waits(world, end, partial, measured, caplog):
     del world.chunks[1]
     if measured:
-        world.chunks[0]['span'] = {'start': START, 'samples': 4 * 16000, 'sample_rate': 16000}
+        world.chunks[0].update(raw_offset_samples=0, span={'start': START, 'samples': 4 * 16000, 'sample_rate': 16000})
     world.bad = [(104.0, end, UNCOVERED_RAW_INVALID, 'frame_overlap')]
     await world.pass_(NOW)
     job = await world.pass_(READY)
