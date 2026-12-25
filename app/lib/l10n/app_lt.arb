@@ -3354,6 +3354,7 @@
     "startUpdate": "Pradėti atnaujinimą",
     "otaNotSupported": "Šios programinės aparatinės įrangos negalima atnaujinti per „Wi-Fi“.",
     "otaConnectFailed": "Nepavyko prisijungti prie {deviceName}. Laikykite jį įjungtą ir netoli, tada bandykite dar kartą.",
+    "otaUnconfirmed": "{deviceName} nepatvirtino, kad naujinimas baigtas. Šiek tiek palaukite, tada bandykite dar kartą, kad patikrintumėte versiją.",
     "otaUpdateUnavailable": "Šis atnaujinimas dabar nepasiekiamas. Bandykite vėliau.",
     "otaStarting": "Pradedamas atnaujinimas…",
     "otaStartFailed": "Nepavyko pradėti atnaujinimo. Patikrinkite „Wi-Fi“ pavadinimą ir slaptažodį ir bandykite dar kartą.",
@@ -5356,6 +5357,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} nepatvirtino, kad naujinimas baigtas. Šiek tiek palaukite, tada bandykite dar kartą, kad patikrintumėte versiją."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

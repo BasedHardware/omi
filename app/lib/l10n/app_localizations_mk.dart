@@ -10632,6 +10632,11 @@ class AppLocalizationsMk extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName не потврди дека ажурирањето заврши. Почекајте малку, па обидете се повторно за да ја проверите верзијата.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Ова ажурирање моментално не е достапно. Обидете се подоцна.';
 
   @override
@@ -18043,9 +18048,4 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
-
-  @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName не потврди дека ажурирањето заврши. Почекајте малку, па обидете се повторно за да ја проверите верзијата.';
-  }
 }

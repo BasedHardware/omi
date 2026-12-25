@@ -3389,6 +3389,7 @@
     "startUpdate": "Güncellemeyi Başlat",
     "otaNotSupported": "Bu yazılım Wi-Fi üzerinden güncellenemez.",
     "otaConnectFailed": "{deviceName} cihazına bağlanılamadı. Açık ve yakında tutun, sonra tekrar deneyin.",
+    "otaUnconfirmed": "{deviceName} güncellemenin bittiğini onaylamadı. Biraz bekleyin, ardından sürümünü kontrol etmek için tekrar deneyin.",
     "otaUpdateUnavailable": "Bu güncelleme şu anda kullanılamıyor. Daha sonra tekrar deneyin.",
     "otaStarting": "Güncelleme başlatılıyor…",
     "otaStartFailed": "Güncelleme başlatılamadı. Wi-Fi adını ve şifresini kontrol edip tekrar deneyin.",
@@ -5391,6 +5392,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} güncellemenin bittiğini onaylamadı. Biraz bekleyin, ardından sürümünü kontrol etmek için tekrar deneyin."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

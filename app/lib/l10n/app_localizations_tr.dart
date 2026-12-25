@@ -10593,6 +10593,11 @@ class AppLocalizationsTr extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName güncellemenin bittiğini onaylamadı. Biraz bekleyin, ardından sürümünü kontrol etmek için tekrar deneyin.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Bu güncelleme şu anda kullanılamıyor. Daha sonra tekrar deneyin.';
 
   @override
@@ -17980,9 +17985,4 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
-
-  @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName güncellemenin bittiğini onaylamadı. Biraz bekleyin, ardından sürümünü kontrol etmek için tekrar deneyin.';
-  }
 }

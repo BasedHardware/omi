@@ -3389,6 +3389,7 @@
     "startUpdate": "Начать обновление",
     "otaNotSupported": "Эту прошивку нельзя обновить по Wi-Fi.",
     "otaConnectFailed": "Не удалось подключиться к {deviceName}. Держите устройство включённым и рядом, затем повторите попытку.",
+    "otaUnconfirmed": "{deviceName} не подтверждает завершение обновления. Подождите немного, затем повторите попытку, чтобы проверить версию.",
     "otaUpdateUnavailable": "Это обновление сейчас недоступно. Попробуйте позже.",
     "otaStarting": "Запуск обновления…",
     "otaStartFailed": "Не удалось начать обновление. Проверьте имя и пароль Wi-Fi и повторите попытку.",
@@ -5391,6 +5392,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} не подтверждает завершение обновления. Подождите немного, затем повторите попытку, чтобы проверить версию."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

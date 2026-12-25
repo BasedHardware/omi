@@ -10691,6 +10691,7 @@
     "startUpdate": "شروع به‌روزرسانی",
     "otaNotSupported": "این میان‌افزار از طریق Wi-Fi به‌روز نمی‌شود.",
     "otaConnectFailed": "اتصال به {deviceName} ممکن نشد. آن را روشن و نزدیک نگه دارید و دوباره امتحان کنید.",
+    "otaUnconfirmed": "{deviceName} پایان به‌روزرسانی را تأیید نکرد. کمی صبر کنید، سپس برای بررسی نسخهٔ آن دوباره امتحان کنید.",
     "otaUpdateUnavailable": "این به‌روزرسانی اکنون در دسترس نیست. بعداً دوباره امتحان کنید.",
     "otaStarting": "در حال شروع به‌روزرسانی…",
     "otaStartFailed": "شروع به‌روزرسانی ممکن نشد. نام و رمز Wi-Fi را بررسی کنید و دوباره امتحان کنید.",
@@ -12830,6 +12831,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} پایان به‌روزرسانی را تأیید نکرد. کمی صبر کنید، سپس برای بررسی نسخهٔ آن دوباره امتحان کنید."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

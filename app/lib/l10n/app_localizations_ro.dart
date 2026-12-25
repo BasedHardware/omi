@@ -10633,6 +10633,11 @@ class AppLocalizationsRo extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName nu a confirmat că actualizarea s-a încheiat. Așteaptă puțin, apoi încearcă din nou ca să verifici versiunea.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Această actualizare nu este disponibilă acum. Încearcă mai târziu.';
 
   @override
@@ -18042,9 +18047,4 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
-
-  @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName nu a confirmat că actualizarea s-a încheiat. Așteaptă puțin, apoi încearcă din nou ca să verifici versiunea.';
-  }
 }

@@ -10691,6 +10691,7 @@
     "startUpdate": "అప్‌డేట్ ప్రారంభించండి",
     "otaNotSupported": "ఈ ఫర్మ్‌వేర్‌ను Wi-Fi ద్వారా అప్‌డేట్ చేయలేము.",
     "otaConnectFailed": "{deviceName}కి కనెక్ట్ కాలేకపోయాం. దాన్ని ఆన్‌లో, దగ్గరగా ఉంచి మళ్లీ ప్రయత్నించండి.",
+    "otaUnconfirmed": "అప్‌డేట్ పూర్తయిందని {deviceName} నిర్ధారించలేదు. కాసేపు ఆగి, దాని వెర్షన్‌ను చూడటానికి మళ్లీ ప్రయత్నించండి.",
     "otaUpdateUnavailable": "ఈ అప్‌డేట్ ఇప్పుడు అందుబాటులో లేదు. తర్వాత మళ్లీ ప్రయత్నించండి.",
     "otaStarting": "అప్‌డేట్ ప్రారంభమవుతోంది…",
     "otaStartFailed": "అప్‌డేట్ ప్రారంభించలేకపోయాం. Wi-Fi పేరు, పాస్‌వర్డ్ తనిఖీ చేసి మళ్లీ ప్రయత్నించండి.",
@@ -12830,6 +12831,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "అప్‌డేట్ పూర్తయిందని {deviceName} నిర్ధారించలేదు. కాసేపు ఆగి, దాని వెర్షన్‌ను చూడటానికి మళ్లీ ప్రయత్నించండి."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

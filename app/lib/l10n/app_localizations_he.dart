@@ -10499,6 +10499,11 @@ class AppLocalizationsHe extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'לא התקבל אישור מ-$deviceName שהעדכון הסתיים. המתינו רגע ונסו שוב כדי לבדוק את הגרסה.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'העדכון הזה לא זמין כרגע. נסו שוב מאוחר יותר.';
 
   @override
@@ -17821,9 +17826,4 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
-
-  @override
-  String otaUnconfirmed(Object deviceName) {
-    return 'לא התקבל אישור מ-$deviceName שהעדכון הסתיים. המתינו רגע ונסו שוב כדי לבדוק את הגרסה.';
-  }
 }

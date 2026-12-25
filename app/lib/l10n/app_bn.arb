@@ -10691,6 +10691,7 @@
     "startUpdate": "আপডেট শুরু করুন",
     "otaNotSupported": "এই ফার্মওয়্যার Wi-Fi-এর মাধ্যমে আপডেট করা যায় না।",
     "otaConnectFailed": "{deviceName}-এর সাথে সংযোগ করা যায়নি। এটি চালু ও কাছে রাখুন, তারপর আবার চেষ্টা করুন।",
+    "otaUnconfirmed": "{deviceName} আপডেট শেষ হওয়ার কথা নিশ্চিত করেনি। একটু অপেক্ষা করুন, তারপর সংস্করণ যাচাই করতে আবার চেষ্টা করুন।",
     "otaUpdateUnavailable": "এই আপডেট এখন পাওয়া যাচ্ছে না। পরে আবার চেষ্টা করুন।",
     "otaStarting": "আপডেট শুরু হচ্ছে…",
     "otaStartFailed": "আপডেট শুরু করা যায়নি। Wi-Fi-এর নাম ও পাসওয়ার্ড দেখে আবার চেষ্টা করুন।",
@@ -12830,6 +12831,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} আপডেট শেষ হওয়ার কথা নিশ্চিত করেনি। একটু অপেক্ষা করুন, তারপর সংস্করণ যাচাই করতে আবার চেষ্টা করুন।"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

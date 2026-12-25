@@ -10691,6 +10691,7 @@
     "startUpdate": "Začni posodobitev",
     "otaNotSupported": "Te strojne programske opreme ni mogoče posodobiti prek Wi-Fi.",
     "otaConnectFailed": "Povezave z napravo {deviceName} ni bilo mogoče vzpostaviti. Naj bo vklopljena in blizu, nato poskusite znova.",
+    "otaUnconfirmed": "{deviceName} ni potrdil, da je posodobitev končana. Počakajte trenutek in poskusite znova, da preverite različico.",
     "otaUpdateUnavailable": "Ta posodobitev trenutno ni na voljo. Poskusite pozneje.",
     "otaStarting": "Zaganjanje posodobitve…",
     "otaStartFailed": "Posodobitve ni bilo mogoče zagnati. Preverite ime in geslo Wi-Fi ter poskusite znova.",
@@ -12830,6 +12831,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} ni potrdil, da je posodobitev končana. Počakajte trenutek in poskusite znova, da preverite različico."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

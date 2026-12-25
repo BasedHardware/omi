@@ -10620,6 +10620,11 @@ class AppLocalizationsBg extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName не потвърди, че актуализацията е завършила. Изчакайте малко и опитайте отново, за да проверите версията.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Тази актуализация не е налична в момента. Опитайте по-късно.';
 
   @override
@@ -18026,9 +18031,4 @@ class AppLocalizationsBg extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
-
-  @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName не потвърди, че актуализацията е завършила. Изчакайте малко и опитайте отново, за да проверите версията.';
-  }
 }

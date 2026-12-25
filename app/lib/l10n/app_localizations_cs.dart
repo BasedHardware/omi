@@ -10585,6 +10585,11 @@ class AppLocalizationsCs extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName nepotvrdil dokončení aktualizace. Chvíli počkejte a pak to zkuste znovu, abyste ověřili verzi.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Tato aktualizace teď není k dispozici. Zkuste to později.';
 
   @override
@@ -17958,9 +17963,4 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
-
-  @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName nepotvrdil dokončení aktualizace. Chvíli počkejte a pak to zkuste znovu, abyste ověřili verzi.';
-  }
 }

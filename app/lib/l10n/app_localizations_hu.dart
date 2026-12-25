@@ -10625,6 +10625,11 @@ class AppLocalizationsHu extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return 'A(z) $deviceName nem erősítette meg, hogy a frissítés befejeződött. Várj egy kicsit, majd próbáld újra a verzió ellenőrzéséhez.';
+  }
+
+  @override
   String get otaUpdateUnavailable => 'Ez a frissítés most nem érhető el. Próbáld újra később.';
 
   @override
@@ -18031,9 +18036,4 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
-
-  @override
-  String otaUnconfirmed(Object deviceName) {
-    return 'A(z) $deviceName nem erősítette meg, hogy a frissítés befejeződött. Várj egy kicsit, majd próbáld újra a verzió ellenőrzéséhez.';
-  }
 }

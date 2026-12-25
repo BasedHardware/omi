@@ -10421,6 +10421,11 @@ class AppLocalizationsKo extends AppLocalizations {
   }
 
   @override
+  String otaUnconfirmed(Object deviceName) {
+    return '$deviceName에서 업데이트 완료를 확인해 주지 않았습니다. 잠시 기다린 후 다시 시도하여 버전을 확인하세요.';
+  }
+
+  @override
   String get otaUpdateUnavailable => '이 업데이트는 지금 사용할 수 없습니다. 나중에 다시 시도하세요.';
 
   @override
@@ -17699,9 +17704,4 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get personaSourcesStateUnanswered => 'Not chosen yet. Can use recent conversations';
-
-  @override
-  String otaUnconfirmed(Object deviceName) {
-    return '$deviceName에서 업데이트 완료를 확인해 주지 않았습니다. 잠시 기다린 후 다시 시도하여 버전을 확인하세요.';
-  }
 }

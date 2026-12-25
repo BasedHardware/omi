@@ -19383,6 +19383,12 @@ abstract class AppLocalizations {
   /// **'Couldn\'t connect to {deviceName}. Keep it on and nearby, then try again.'**
   String otaConnectFailed(String deviceName);
 
+  /// OmiGlass OTA went silent near the end; Try Again reads its state and firmware version
+  ///
+  /// In en, this message translates to:
+  /// **'{deviceName} didn\'t confirm that the update finished. Wait a moment, then try again to check its version.'**
+  String otaUnconfirmed(Object deviceName);
+
   /// OmiGlass OTA has no download URL
   ///
   /// In en, this message translates to:
@@ -31328,12 +31334,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Not chosen yet. Can use recent conversations'**
   String get personaSourcesStateUnanswered;
-
-  /// OmiGlass OTA went silent near the end; Try Again reads its state and firmware version
-  ///
-  /// In en, this message translates to:
-  /// **'{deviceName} didn\'t confirm that the update finished. Wait a moment, then try again to check its version.'**
-  String otaUnconfirmed(Object deviceName);
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

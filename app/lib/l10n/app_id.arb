@@ -3389,6 +3389,7 @@
     "startUpdate": "Mulai Pembaruan",
     "otaNotSupported": "Firmware ini tidak dapat diperbarui melalui Wi-Fi.",
     "otaConnectFailed": "Tidak dapat terhubung ke {deviceName}. Biarkan tetap menyala dan dekat, lalu coba lagi.",
+    "otaUnconfirmed": "{deviceName} belum mengonfirmasi bahwa pembaruan selesai. Tunggu sebentar, lalu coba lagi untuk memeriksa versinya.",
     "otaUpdateUnavailable": "Pembaruan ini belum tersedia saat ini. Coba lagi nanti.",
     "otaStarting": "Memulai pembaruan…",
     "otaStartFailed": "Tidak dapat memulai pembaruan. Periksa nama dan kata sandi Wi-Fi, lalu coba lagi.",
@@ -5391,6 +5392,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} belum mengonfirmasi bahwa pembaruan selesai. Tunggu sebentar, lalu coba lagi untuk memeriksa versinya."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

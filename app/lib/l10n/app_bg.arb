@@ -3354,6 +3354,7 @@
     "startUpdate": "Започване на актуализацията",
     "otaNotSupported": "Този фърмуер не може да се актуализира през Wi-Fi.",
     "otaConnectFailed": "Неуспешно свързване с {deviceName}. Дръжте го включено и наблизо и опитайте отново.",
+    "otaUnconfirmed": "{deviceName} не потвърди, че актуализацията е завършила. Изчакайте малко и опитайте отново, за да проверите версията.",
     "otaUpdateUnavailable": "Тази актуализация не е налична в момента. Опитайте по-късно.",
     "otaStarting": "Започване на актуализацията…",
     "otaStartFailed": "Актуализацията не можа да започне. Проверете името и паролата на Wi-Fi и опитайте отново.",
@@ -5356,6 +5357,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} не потвърди, че актуализацията е завършила. Изчакайте малко и опитайте отново, за да проверите версията."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

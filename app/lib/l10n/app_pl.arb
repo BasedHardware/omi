@@ -3389,6 +3389,7 @@
     "startUpdate": "Rozpocznij aktualizację",
     "otaNotSupported": "Tego oprogramowania nie można zaktualizować przez Wi-Fi.",
     "otaConnectFailed": "Nie udało się połączyć z {deviceName}. Trzymaj urządzenie włączone i blisko, a potem spróbuj ponownie.",
+    "otaUnconfirmed": "{deviceName} nie potwierdza zakończenia aktualizacji. Poczekaj chwilę, a potem spróbuj ponownie, aby sprawdzić wersję.",
     "otaUpdateUnavailable": "Ta aktualizacja jest teraz niedostępna. Spróbuj później.",
     "otaStarting": "Rozpoczynanie aktualizacji…",
     "otaStartFailed": "Nie udało się rozpocząć aktualizacji. Sprawdź nazwę i hasło Wi-Fi, a potem spróbuj ponownie.",
@@ -5391,6 +5392,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} nie potwierdza zakończenia aktualizacji. Poczekaj chwilę, a potem spróbuj ponownie, aby sprawdzić wersję."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

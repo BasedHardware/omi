@@ -3354,6 +3354,7 @@
     "startUpdate": "アップデートを開始",
     "otaNotSupported": "このファームウェアは Wi-Fi 経由で更新できません。",
     "otaConnectFailed": "{deviceName} に接続できませんでした。電源を入れたまま近くに置いて、もう一度お試しください。",
+    "otaUnconfirmed": "{deviceName} からアップデート完了の確認が届きませんでした。少し待ってから、もう一度試してバージョンを確認してください。",
     "otaUpdateUnavailable": "このアップデートは現在利用できません。後でもう一度お試しください。",
     "otaStarting": "アップデートを開始しています…",
     "otaStartFailed": "アップデートを開始できませんでした。Wi-Fi の名前とパスワードを確認して、もう一度お試しください。",
@@ -5356,6 +5357,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} からアップデート完了の確認が届きませんでした。少し待ってから、もう一度試してバージョンを確認してください。"
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

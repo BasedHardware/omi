@@ -10691,6 +10691,7 @@
     "startUpdate": "התחלת העדכון",
     "otaNotSupported": "לא ניתן לעדכן את הקושחה הזו דרך Wi-Fi.",
     "otaConnectFailed": "לא ניתן להתחבר אל {deviceName}. השאירו אותו דלוק וקרוב ונסו שוב.",
+    "otaUnconfirmed": "לא התקבל אישור מ-{deviceName} שהעדכון הסתיים. המתינו רגע ונסו שוב כדי לבדוק את הגרסה.",
     "otaUpdateUnavailable": "העדכון הזה לא זמין כרגע. נסו שוב מאוחר יותר.",
     "otaStarting": "מתחיל בעדכון…",
     "otaStartFailed": "לא ניתן להתחיל את העדכון. בדקו את שם רשת ה-Wi-Fi והסיסמה ונסו שוב.",
@@ -12830,6 +12831,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "לא התקבל אישור מ-{deviceName} שהעדכון הסתיים. המתינו רגע ונסו שוב כדי לבדוק את הגרסה."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

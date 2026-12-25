@@ -3354,6 +3354,7 @@
     "startUpdate": "Starta uppdatering",
     "otaNotSupported": "Den här firmwaren kan inte uppdateras via Wi-Fi.",
     "otaConnectFailed": "Det gick inte att ansluta till {deviceName}. Håll den påslagen och nära och försök igen.",
+    "otaUnconfirmed": "{deviceName} har inte bekräftat att uppdateringen är klar. Vänta en stund och försök igen för att kontrollera versionen.",
     "otaUpdateUnavailable": "Uppdateringen är inte tillgänglig just nu. Försök igen senare.",
     "otaStarting": "Startar uppdateringen…",
     "otaStartFailed": "Det gick inte att starta uppdateringen. Kontrollera Wi-Fi-namn och lösenord och försök igen.",
@@ -5356,6 +5357,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} har inte bekräftat att uppdateringen är klar. Vänta en stund och försök igen för att kontrollera versionen."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

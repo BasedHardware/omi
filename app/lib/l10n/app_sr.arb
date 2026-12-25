@@ -10691,6 +10691,7 @@
     "startUpdate": "Започни ажурирање",
     "otaNotSupported": "Овај фирмвер не може да се ажурира преко Wi-Fi мреже.",
     "otaConnectFailed": "Повезивање са уређајем {deviceName} није успело. Држите га укљученим и близу, па покушајте поново.",
+    "otaUnconfirmed": "{deviceName} није потврдио да је ажурирање завршено. Сачекајте мало, па покушајте поново да проверите верзију.",
     "otaUpdateUnavailable": "Ово ажурирање тренутно није доступно. Покушајте касније.",
     "otaStarting": "Покретање ажурирања…",
     "otaStartFailed": "Ажурирање није могло да почне. Проверите назив и лозинку Wi-Fi мреже, па покушајте поново.",
@@ -12830,6 +12831,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} није потврдио да је ажурирање завршено. Сачекајте мало, па покушајте поново да проверите верзију."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

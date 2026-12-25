@@ -3447,6 +3447,7 @@
     "startUpdate": "Frissítés indítása",
     "otaNotSupported": "Ez a firmware nem frissíthető Wi-Fi-n keresztül.",
     "otaConnectFailed": "Nem sikerült csatlakozni ehhez: {deviceName}. Tartsd bekapcsolva és a közelben, majd próbáld újra.",
+    "otaUnconfirmed": "A(z) {deviceName} nem erősítette meg, hogy a frissítés befejeződött. Várj egy kicsit, majd próbáld újra a verzió ellenőrzéséhez.",
     "otaUpdateUnavailable": "Ez a frissítés most nem érhető el. Próbáld újra később.",
     "otaStarting": "Frissítés indítása…",
     "otaStartFailed": "Nem sikerült elindítani a frissítést. Ellenőrizd a Wi-Fi nevét és jelszavát, majd próbáld újra.",
@@ -5449,6 +5450,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "A(z) {deviceName} nem erősítette meg, hogy a frissítés befejeződött. Várj egy kicsit, majd próbáld újra a verzió ellenőrzéséhez."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }

@@ -3354,6 +3354,7 @@
     "startUpdate": "Aloita päivitys",
     "otaNotSupported": "Tätä laiteohjelmistoa ei voi päivittää Wi-Fin kautta.",
     "otaConnectFailed": "Laitteeseen {deviceName} ei saatu yhteyttä. Pidä se päällä ja lähellä ja yritä uudelleen.",
+    "otaUnconfirmed": "{deviceName} ei vahvistanut päivityksen valmistumista. Odota hetki ja tarkista versio yrittämällä uudelleen.",
     "otaUpdateUnavailable": "Tämä päivitys ei ole juuri nyt saatavilla. Yritä myöhemmin uudelleen.",
     "otaStarting": "Aloitetaan päivitystä…",
     "otaStartFailed": "Päivitystä ei voitu aloittaa. Tarkista Wi-Fin nimi ja salasana ja yritä uudelleen.",
@@ -5356,6 +5357,5 @@
     "personaSourcesSettingDetail": "What people can learn from your persona",
     "personaSourcesStatePublicOnly": "Uses public memories and X posts only",
     "personaSourcesStateAllowed": "Can use private memories and conversations",
-    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations",
-    "otaUnconfirmed": "{deviceName} ei vahvistanut päivityksen valmistumista. Odota hetki ja tarkista versio yrittämällä uudelleen."
+    "personaSourcesStateUnanswered": "Not chosen yet. Can use recent conversations"
 }
