@@ -424,9 +424,7 @@ def search_conversations(
             'page': page,
         }
 
-        search_client = (
-            _get_typesense_search_client(read_budget) if read_budget is not None else typesense_read_client(client)
-        )
+        search_client = typesense_read_client(client, read_budget)
         results: Dict[str, Any] = cast(
             Dict[str, Any],
             search_client.collections['conversations'].documents.search(search_parameters),
