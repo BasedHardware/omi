@@ -1020,8 +1020,9 @@ server admission timestamp and wait the existing orphan age bound.
 
 ### Historical batch projection
 
-`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats a metered
-release as historical regardless of its clock. It also applies the historical age rule to trusted
+`BATCH_BACKLOG_RELEASE_HISTORICAL_ONLY_ENABLED` defaults on. Python projection treats results
+marked `backlog_release` as historical. The [release cutoff](changes/2026-12-23-held-release.md)
+separates this mark from the token debit. Projection also applies the historical age rule to trusted
 batch capture starts. Surviving speech sets the tier on the canonical row in the assignment transaction.
 A v3 recording still reaches the builder. A stretch with historical speech skips the model outline,
 and cards containing that speech retain the tier. Existing notes remain readable. The owner can

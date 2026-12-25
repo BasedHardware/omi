@@ -682,6 +682,8 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
             apiPhase == ApiViewPhase.authenticationRequired;
 
         return Scaffold(
+          // Home's colour wash runs on behind this tab.
+          backgroundColor: OmiColors.isFresh ? Colors.transparent : null,
           body: Stack(
             children: [
               GestureDetector(
