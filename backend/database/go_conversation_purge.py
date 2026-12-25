@@ -164,6 +164,7 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
     that was rolled back. The same commit then owes the later erasures of its audio, once however often it repeats.
     """
     from database._client import run_transactional
+    from database.conversation_tombstones import COLLECTION as TOMBSTONES, _tombstone_payload
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
     fields = [GO_SESSION_BINDING]
@@ -175,18 +176,22 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
             'sync_content_revision',
             'sync_merged_into',
             'sync_merged_from',
+            'created_at',
+            'started_at',
+            'external_data',
         ]
 
     @firestore.transactional
     def commit(transaction):
         snapshot = conversation_ref.get(field_paths=fields, transaction=transaction)
         row = snapshot.to_dict() or {}
-        survivor, target = None, {}
+        survivor, target, deleted_with_target = None, {}, False
         if merged_into and snapshot.exists:
             user_ref = client.collection('users').document(uid)
             # The owner can delete a source while its merge runs. That deletion wins.
             if not _tombstoned(transaction, user_ref, conversation_id):
                 survivor, target = _living_survivor(transaction, user_ref, merged_into)
+                deleted_with_target = survivor is None and _tombstoned(transaction, user_ref, merged_into)
         # A repeat finds the row gone, or already redirected to this survivor.
         repeated = not snapshot.exists or (survivor is not None and row.get('sync_merged_into') == survivor.id)
         if erase_later and not repeated:
@@ -213,6 +218,11 @@ def delete_document(client, conversation_ref, uid, conversation_id, merged_into=
         if carried:
             transaction.update(survivor, carried)
         arm(transaction, client, uid, conversation_id, row)
+        if deleted_with_target:
+            # Its owner deleted the merged conversation, and these words with it, before it listed this source.
+            # Without a mark, late audio would start a new conversation.
+            marks = client.collection('users').document(uid).collection(TOMBSTONES)
+            transaction.set(marks.document(conversation_id), _tombstone_payload(conversation_id, row))
         transaction.delete(conversation_ref)
         return moved
 

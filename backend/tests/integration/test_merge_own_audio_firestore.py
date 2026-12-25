@@ -238,10 +238,18 @@ def test_deleting_the_merged_conversation_during_cleanup_also_deletes_the_source
         cleanup(uid, cid, **kwargs)
 
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', delete_target_after_a)
+    removed, marked = conversations.delete_conversation, []
+
+    def remove(uid, cid, **kwargs):
+        removed(uid, cid, **kwargs)
+        if cid == 'b':  # Late audio can arrive before the next step.
+            marked.append(conversation_tombstones.is_deleted(uid, cid))
+
+    monkeypatch.setattr(conversations, 'delete_conversation', remove)
     job = conversation_merge_jobs.admit(world.uid, ['a', 'b'], False)
     asyncio.run(coordinator.run(job['job_id'], job['dispatch_generation']))
     assert not any(world.documents.document(cid).get().exists for cid in ('a', 'b', job['merge_target_id']))
-    assert all(conversation_tombstones.is_deleted(world.uid, cid) for cid in ('a', 'b'))
+    assert all(conversation_tombstones.is_deleted(world.uid, cid) for cid in ('a', 'b')) and marked == [True]
 
 
 def test_the_merged_conversation_knows_the_tasks_that_were_deleted_from_its_sources(world):
