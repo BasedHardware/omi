@@ -11,6 +11,8 @@ interface MemoryListProps {
   memories: Memory[];
   loading: boolean;
   hasMore: boolean;
+  // A search, tag or category narrows `memories`, so an empty list is not an empty account.
+  filtered?: boolean;
   onLoadMore: () => Promise<void>;
   onEdit: (id: string, content: string) => Promise<boolean>;
   onDelete: (id: string) => Promise<boolean>;
@@ -28,6 +30,7 @@ export function MemoryList({
   memories,
   loading,
   hasMore,
+  filtered = false,
   onLoadMore,
   onEdit,
   onDelete,
@@ -88,6 +91,14 @@ export function MemoryList({
       }
     }
   }, [highlightedMemoryId, memories, virtualizer]);
+
+  if (filtered && !loading && !hasMore && memories.length === 0) {
+    return (
+      <div className="py-16 text-center">
+        <p className="text-sm text-text-tertiary">No memories match your search</p>
+      </div>
+    );
+  }
 
   // Empty state
   if (!loading && !hasMore && memories.length === 0) {

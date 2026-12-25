@@ -40,6 +40,24 @@ describe('MemoryList layout', () => {
     expect(screen.queryByText('No memories yet')).not.toBeInTheDocument();
   });
 
+  it('does not say the account is empty when a search has no match', () => {
+    render(
+      <MemoryList
+        memories={[]}
+        loading={false}
+        hasMore={false}
+        filtered
+        onLoadMore={vi.fn().mockResolvedValue(undefined)}
+        onEdit={vi.fn().mockResolvedValue(true)}
+        onDelete={vi.fn().mockResolvedValue(true)}
+        onToggleVisibility={vi.fn().mockResolvedValue(true)}
+      />,
+    );
+
+    expect(screen.getByText('No memories match your search')).toBeInTheDocument();
+    expect(screen.queryByText('No memories yet')).not.toBeInTheDocument();
+  });
+
   it('fills the remaining desktop height while retaining the mobile viewport cap', () => {
     render(
       <MemoryList
