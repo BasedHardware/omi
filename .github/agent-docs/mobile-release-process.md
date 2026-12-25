@@ -65,6 +65,29 @@ stops before phase attachment and release. Android, TestFlight, App Review
 and active rollouts keep their usual checks. Delete the variable to restore
 normal admission on the next run. It is unset by default.
 
+To submit one iOS version while the previous one is still in its phased rollout,
+set `IOS_SUBMIT_DURING_PHASE` to the live version, its build and the candidate
+version, for example `1.0.621/1926>1.0.622`. Then dispatch `train` with
+`platform=ios` and `pin_ios=X.Y.Z/build` of the candidate, first with
+`dry_run=true`. The value lifts only the age hold (`IOS_PHASED_JUMP_HOURS`), only for that
+pair and only in a run with that pin, so scheduled runs never use it. It needs
+`IOS_SUBMIT_IMMEDIATELY=false`, which keeps the 20 hours in TestFlight. With any other
+value, or none, it is ignored and the summary says so. A paused or
+unreadable rollout, unreadable or bad live health, a hidden paywall, unverified sampling
+and the beta soak still stop the run. The live rollout is left alone and the new
+version is submitted for `MANUAL` release. A malformed value is logged and ignored.
+Delete it once the candidate is `WAITING_FOR_REVIEW`:
+
+```bash
+gh variable delete IOS_SUBMIT_DURING_PHASE --repo BasedHardware/omi
+```
+
+An approved candidate waits while the live rollout is younger than
+`IOS_PHASED_JUMP_HOURS`. When the rollout completes, at that age or by hand, the next
+train releases the candidate. To keep that decision with the operator, set
+`IOS_PENDING_RELEASE_HOLD` to the candidate's `X.Y.Z/build` before it is approved.
+The hold takes one build, so first make sure that it no longer protects another one.
+
 ### Urgent iOS fix and optional must-have notice
 
 For a declared production incident or customer blocker (ruling: R-20261211-01),
