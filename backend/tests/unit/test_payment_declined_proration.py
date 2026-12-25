@@ -107,6 +107,8 @@ def _install_stub_modules() -> None:
     redis_mod.bounded_redis = nullcontext
     redis_mod.claim_payment_recovery_notification = _shared_mock()
     redis_mod.claim_trial_ending_notification = _shared_mock()
+    redis_mod.complete_trial_ending_notification_claim = _shared_mock()
+    redis_mod.release_trial_ending_notification_claim = _shared_mock()
     redis_mod.release_trial_ending_notification = _shared_mock()
     redis_mod.set_credits_invalidation_signal = _shared_mock()
 
@@ -190,6 +192,7 @@ def _install_stub_modules() -> None:
 
     exec_mod = sys.modules["utils.executors"]
     exec_mod.db_executor = _shared_mock()
+    exec_mod.postprocess_executor = _shared_mock()
     exec_mod.stripe_executor = _shared_mock()
     exec_mod.run_blocking = _shared_mock()
     exec_mod.start_background_task = _shared_mock()
