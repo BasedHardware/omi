@@ -363,27 +363,39 @@ def test_uncut_list_reads_one_marker_query_and_no_recording(store):
     assert store.queries == [('deleted_conversations', 0)] and not store.points
 
 
-def test_list_loads_lines_only_for_cards_a_deletion_touches(store):
+def test_list_loads_lines_only_near_a_deletion(store):
     whole = _add(store, 'whole', sources=['whole-source'])
     _source(store, 'whole-source', [_claim('whole')])
     cut = _cut(store, 'cut')
-    elsewhere = _add(store, 'elsewhere', sources=['split'])
-    elsewhere['finished_at'] = _at(5)
-    _source(store, 'split', [_claim('elsewhere', 0, 5)], deleted_spans=[_claim('past', 5, 10)])
+    # Its first word is not claimed, so the page shows it without a title. A list goes by deletions alone.
+    beside = _add(store, 'beside', sources=['split'])
+    beside['finished_at'] = _at(5)
+    _source(store, 'split', [_claim('beside', 0.2, 5)], deleted_spans=[_claim('past', 5, 10)])
     uncertain = _add(store, 'uncertain', sources=['no-such-recording'])
-    rows = [{k: v for k, v in row.items() if k != 'transcript_segments'} for row in (whole, cut, elsewhere, uncertain)]
+    rows = [{k: v for k, v in row.items() if k != 'transcript_segments'} for row in (whole, cut, beside, uncertain)]
     asked = []
 
     def load(ids):
         asked.append(ids)
-        return [dict(cut, transcript_segments=SPEECH)]
+        return [dict(store._rows[cid], transcript_segments=SPEECH) for cid in ids]
 
     cards = media_disclosure.visible_cards(UID, rows, owner=True, load=load)
-    assert asked == [['cut']]
+    assert asked == [['cut', 'beside']]
     assert [cards[0], *cards[2:]] == [rows[0], *rows[2:]]
     assert cards[1]['structured'] == dict(title='', overview='')
     assert _lines(cards[1]) == ['retained']
     assert media_disclosure.visible_cards(UID, rows, load=load) == []
+
+
+@every
+def test_line_that_runs_out_of_the_card_into_a_deleted_piece_counts(store, read, name):
+    speech = [dict(SPEECH[2], start=0, end=1), dict(SPEECH[0], start=2, end=3)]
+    card = _add(store, 'card', sources=['source'], speech=speech, starred=True, arrival_at=AT)
+    card.update(finished_at=_at(2.5), structured=WHOLE)
+    _source(store, 'source', [_claim('card', 0, 2.5)], deleted_spans=[_claim('past', 2.5, 10)])
+    store.tombstones.add('past')
+    result = read(name)
+    assert result.status == 200 and 'withdrawn' not in result.text
 
 
 @every

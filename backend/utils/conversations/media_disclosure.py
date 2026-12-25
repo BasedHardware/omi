@@ -1,7 +1,7 @@
 """Read-time privacy checks for existing media and operator or shared views."""
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, TypeGuard
 
 from google.api_core.exceptions import GoogleAPICallError, RetryError
@@ -273,6 +273,18 @@ def _resolve_source(uid: str, rid: str, client: Any, user: Any, sources: dict[st
     raise ValueError
 
 
+def _last_word(row: dict[str, Any]) -> datetime | None:
+    """A line can run past the end of its card. None if the row does not tell, as one read without its lines."""
+    start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
+    lines = row.get('transcript_segments')
+    if start is None or end is None or not isinstance(lines, list):
+        return None
+    try:
+        return max([end, *(start + timedelta(seconds=line['end']) for line in lines)])
+    except (TypeError, KeyError, ValueError, OverflowError):
+        return None
+
+
 def _owner_text(row: dict[str, Any]) -> IntervalView:
     # Keep an existing owner view on legacy records without a reciprocal index.
     # Never turn an uncertain reference into authority to read additional media.
@@ -301,10 +313,12 @@ def project_card(
     owner: bool = False,
     resolved_merges: dict[str, str] | None = None,
     page: _Page | None = None,
+    listed: bool = False,
 ) -> dict[str, Any] | None:
     """Verify live reciprocal sources with masked reads, then check each card segment.
 
-    With ``page`` a failed read raises instead of hiding the card.
+    With ``page`` a failed read raises instead of hiding the card. A ``listed`` card of an owner stays as stored
+    unless a deletion touches it. None for one read without its lines means that only they can tell.
     """
     ids = row.get('v3_recording_ids')
     if ids is None or ids == []:
@@ -351,12 +365,12 @@ def project_card(
                         shared.append(_claim_window(claim))
                     else:
                         elsewhere.append(claim)
-        start, end = pairing.utc_datetime(row.get('started_at')), pairing.utc_datetime(row.get('finished_at'))
+        start, end = pairing.utc_datetime(row.get('started_at')), _last_word(row)
         # A deletion elsewhere in the same recording says nothing about this card.
         clear = not removed or bool(
             not withheld and start and end and not any(a < end and b > start for a, b in removed)
         )
-        if page and owner and clear and (uncertain or 'transcript_segments' not in row):
+        if page and owner and clear and (uncertain or listed):
             return row
         if uncertain:
             return _owner_text(row) if owner and clear else None
@@ -400,8 +414,8 @@ def visible_cards(
     deletion marker cannot be read, so a failed read never looks like a shorter list. A locked row comes back as
     stored: the caller must withhold its text.
 
-    An owner's list row, read without ``transcript_segments``, comes back as stored unless a deletion touches it. Only
-    its lines tell whether anything is left of it then, so ``load`` reads those rows again, and they come back with them.
+    An owner's list row, read without ``transcript_segments``, comes back as stored unless a deletion touches it. Near a
+    deletion only its lines tell, so ``load`` reads those rows again. A row with a cut comes back with its lines.
     """
     if not rows:
         return []
@@ -409,6 +423,7 @@ def visible_cards(
     user = client.collection('users').document(uid)
     markers = user.collection('deleted_conversations')
     sources: dict[str, _Source] = {}
+    listed = {row.get('id'): row for row in rows if 'transcript_segments' not in row}
 
     def ids(values: object, key: str | None = None) -> set[str]:
         items = values if isinstance(values, list) else []
@@ -419,11 +434,11 @@ def visible_cards(
     def project(row: dict[str, Any]) -> dict[str, Any] | None:
         if row.get('is_locked'):
             return row
-        return project_card(uid, row['id'], row, firestore_client=client, owner=owner, page=page)
+        cid = row['id']
+        return project_card(uid, cid, row, firestore_client=client, owner=owner, page=page, listed=cid in listed)
 
     try:
-        lists = owner and not any('transcript_segments' in row for row in rows)
-        if lists and not has_markers(uid, client=client):
+        if owner and len(listed) == len(rows) and not has_markers(uid, client=client):
             # Every deletion leaves a marker, so nothing was cut from these cards.
             return [row for row in rows if is_visible(uid, row.get('id'), row, marked=False)]
         wanted = set[str]().union(*(ids(row.get('v3_recording_ids')) for row in rows))
@@ -437,10 +452,11 @@ def visible_cards(
         page = sources, {markers.document(cid).path: cid in deleted for cid in cids}
         shown = [row for row in rows if is_visible(uid, row.get('id'), row, marked=row.get('id') in deleted)]
         cards = {row['id']: project(row) for row in shown}
-        cut = [row for row in shown if owner and cards[row['id']] is None and 'transcript_segments' not in row]
-        for row in load([row['id'] for row in cut]) if load and cut else cut:
+        near = [row for row in shown if owner and cards[row['id']] is None and row['id'] in listed]
+        for row in load([row['id'] for row in near]) if load and near else near:
             if 'transcript_segments' in row:
-                cards[row['id']] = project(row)
+                view = project(row)
+                cards[row['id']] = listed[row['id']] if view is row else view
             else:
                 # Its lines cannot be read now. The card keeps its place without its notes.
                 cards[row['id']] = _owner_text({**row, 'structured': {'title': '', 'overview': ''}})
