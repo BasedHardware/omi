@@ -756,8 +756,6 @@ actor GmailReaderService {
       "atom/sent",
       "atom/starred",
       "atom/important",
-      "atom/trash",
-      "atom/spam",
       "atom/unread",
       "atom/social",
       "atom/promotions",
