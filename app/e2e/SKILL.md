@@ -130,42 +130,25 @@ Onboarding (wrapper.dart)
 │   └── How did you hear about us? → Home
 └── Returning users with missing permissions → permissions interstitial → Home
 
-Home (home/page.dart) — main app after auth, 4-slot bottom nav
-├── ["Ask Omi" input bar] → Chat (chat/page.dart) — full-width bar above bottom nav, not a tab
+Home (home/page.dart) — main app after auth: two pages, Home and Tasks, switched at the top
+├── ["Ask Omi" input bar] → Chat (chat/page.dart) — full-width bar at the bottom of Home
 │   ├── Message history, "Ask anything" field, AI responses
 │   └── AI-message action row: Copy ("✨ Message copied to clipboard" snackbar), thumbs up, thumbs down, Share
 ├── [mic in the bar] → Chat with voice auto-start
 ├── [battery/record widget, top left] (battery_info_widget.dart)
 │   ├── Device connected → battery pill → Connected Device (home/device.dart); phone icon → Phone Calls
 │   └── No device → Connect pill → Connect Device page (Your devices list, Pair a New Device)
-├── [settings gear, top right] → Settings sheet (settings_drawer.dart) — present on every slot
+├── [settings gear, top right] → Settings sheet (settings_drawer.dart) — present on both pages
 │
-├── [slot 0] Home (home/home_content.dart)
-│   ├── Conversation capture widget, today's tasks widget
-│   ├── Daily Recaps → Daily Summary Detail; "View All" → Conversations
-│   ├── Mind Map → Memory Graph (memory_graph_page.dart) (only with ≥3 conversations)
-│   └── Get-started tiles (only with <3 conversations)
-│
-├── [slot 1] Conversations (conversations_page.dart)
-│   ├── Folder tabs (All, Starred, custom folders)
-│   ├── Top-bar extras on this slot: sync icon (when paired/pending), search, calendar date filter
+├── [page 0] Home (home/home_content.dart) — one list with every conversation (conversations_page.dart)
+│   ├── At most one prompt, the live capture row, then the conversations; loads more as it scrolls
+│   ├── Header search button → search, folders, starred and places (search/global_search.dart)
 │   └── Conversation item (GestureDetector row) → Detail (conversation_detail/page.dart)
 │       ├── Transcript, Summary, Action Items tabs, share, audio (search hidden on Action Items tab)
 │       ├── Pull-down menu: Copy Transcript / Copy Summary / Copy ID / Share Audio (if audio) / Link Event / Test Prompt
 │       └── Back via in-app top-left IconButton — not the OS/adb back gesture
 │
-├── [slot 2] Tasks (action_items_page.dart)
-│   ├── Categories: Today, Tomorrow, Later, No Deadline, Overdue
-│   ├── FAB → Create task sheet (action_item_form_sheet.dart)
-│   ├── Task checkboxes, drag-drop reorder, task → goal linking
-│   └── Top-bar extras on this slot: export → Task Integrations, completed toggle
-│
-└── [slot 3] Apps (apps/page.dart) — "Search apps" / "Featured" (explore_install_page.dart)
-    ├── Popular apps (horizontal scroll)
-    ├── Category sections → Category apps page
-    ├── App item → App Detail (app_detail/app_detail.dart)
-    │   └── Reviews, capabilities, install/enable, Chat button → Chat
-    └── Top-bar "+" on this slot → Add App / Add MCP Server
+└── [page 1] Tasks (action_items_page.dart) — Add, More and Projects are in the page's own header
 
 Settings sheet (settings_drawer.dart) — search + close header, then five visual groups: Account ·
 Plan & Usage, Referral Program · Device … Data & Privacy · Help & About, Feedback · Developer Settings.
@@ -237,17 +220,13 @@ Voice Profile — Teach Omi your voice (voice_profile/voice_profile_page.dart; a
 
 ### Widget Patterns
 
-**Bottom navigation bar:**
-- Android: 4 `InkWell` widgets at `bounds.y > 780`, sorted left-to-right by `bounds.x`
-- Detect with: `snapshot -i --json` → filter `flutterType == 'InkWell'` and `bounds.y > 780`
-- Navigate home: press the leftmost one
-- iOS (verified 2026-07-11, iPhone XR, 414pt-wide screen): 4 slots at y≈816, x=20/114/207/300, each w=94.
-  Left to right: slot 0 = Home, slot 1 = Conversations (folder tabs All/Starred/…), slot 2 = Tasks,
-  slot 3 = Apps marketplace ("Search apps" / "Featured")
+**Home and Tasks switcher (top of the shell):**
+- Two words at the top, Home and Tasks (home_tab_switcher.dart); there is no bottom tab bar
+- Keys: `omi.home.tab_home`, `omi.home.tab_tasks`
 
-**Chat entry point (not a bottom-nav tab):**
+**Chat entry point:**
 - Open chat by tapping the "Ask Omi" input bar on the home screen — a full-width gesture
-  element directly above the bottom nav (~y=756, w≈382 on a 414pt-wide screen; verified iOS 2026-07-11)
+  element at the bottom of Home
 
 **Settings gear:**
 - Android: rightmost `button` widget in the top bar; detect by sorting buttons by `bounds.x` descending, take first
@@ -493,7 +472,7 @@ when the test passes. The walk itself runs in the simulator, so it cannot write 
 | System dialog blocking (location, permissions) | `agent-flutter dismiss` — detects and dismisses via ADB |
 | "No isolate with Marionette" | ADB foreground + disconnect + reconnect |
 | Snapshot returns 0 interactive elements | Marionette lost widget tree — `disconnect` then `connect` to re-attach |
-| Bottom nav tabs not detected | `back` until nav bar appears, filter InkWell y > 780 |
+| Home / Tasks not detected | `back` until the two words at the top appear |
 | Hot restart breaks connection | Wait 3s → disconnect → connect |
 | Text labels null | Match by `type`, `flutterType`, or `bounds` — Marionette doesn't extract child text |
 | Non-English IME breaks text input | Set system locale to English: `adb shell "settings put system system_locales en-US"` |
