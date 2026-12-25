@@ -149,11 +149,11 @@ func openWorld(t *testing.T) *world {
 		return how
 	}}
 
-	// A database of its own whose now() and clock_timestamp() read the virtual clock.
+	// A database of its own whose now() reads the virtual clock and whose random() is fixed.
 	server, name := w.server, strings.TrimPrefix(w.server.Path, "/")
 	setup := must(pgx.Connect(ctx, server.String()))
 	must(setup.Exec(ctx, "CREATE TABLE public.seq_clock(origin timestamptz, virtual timestamptz);ALTER DATABASE "+name+
-		" SET search_path=public,pg_catalog;ALTER DATABASE "+name+" SET jit=off"))
+		" SET search_path=public,pg_catalog;ALTER DATABASE "+name+" SET jit=off;CREATE FUNCTION public.random() RETURNS float8 LANGUAGE sql AS 'SELECT 0.5::float8'"))
 	for name, volatility := range map[string]string{"clock_timestamp": "VOLATILE", "statement_timestamp": "STABLE", "transaction_timestamp": "STABLE", "now": "STABLE"} {
 		must(setup.Exec(ctx, fmt.Sprintf(`CREATE FUNCTION public.%[1]s() RETURNS timestamptz LANGUAGE sql %[2]s AS $$ SELECT COALESCE(
 			(SELECT virtual+(pg_catalog.%[1]s()-origin)/%[3]d FROM public.seq_clock), pg_catalog.%[1]s()) $$`, name, volatility, time.SeqRate)))

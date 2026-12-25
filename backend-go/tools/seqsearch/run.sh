@@ -27,8 +27,12 @@ if ! grep -q '^func realNow' "$work/time.go" || [[ $(grep -c '^	if false {' "$wo
     echo "run.sh: this Go version's time.go looks different; fix the sed lines above" >&2
     exit 2
 fi
+# One publisher at a time, or a seed could not say which of four makes the n-th commit.
+publishers=$root/cmd/workerd/session_publish.go
+sed -E 's/(publicationWorkers *= )[0-9]+/\11/' "$publishers" >"$work/publishers.go"
 {
-    printf '{"Replace":{"%s":"%s","%s":"%s"' "$std/time.go" "$work/time.go" "$std/seqsearch.go" "$here/testdata/driver/clock/clock.go"
+    printf '{"Replace":{"%s":"%s","%s":"%s","%s":"%s"' "$std/time.go" "$work/time.go" \
+        "$std/seqsearch.go" "$here/testdata/driver/clock/clock.go" "$publishers" "$work/publishers.go"
     for file in "$here"/testdata/driver/*.go; do
         name=$(basename "$file" .go)
         printf ',"%s/cmd/workerd/zz_seqsearch_%s_test.go":"%s"' "$root" "${name%_test}" "$file"
