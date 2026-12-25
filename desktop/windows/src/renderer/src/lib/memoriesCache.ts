@@ -2,11 +2,11 @@
 // React, no apiClient imports) so the sign-out teardown can reset it WITHOUT
 // creating an import cycle: authTeardown is reachable from firebase.ts, and
 // useMemories.ts pulls in React + apiClient (which imports firebase). Mirrors the
-// leaf-cache pattern already used by pageCache.ts and localAgentMemoryCache.ts.
+// leaf-cache pattern already used by pageCache.ts.
 // useMemories.ts owns the fetch/mutation logic and imports this state.
 //
 // `import type` is erased at runtime, so importing the Memory type back from the
-// hook creates no runtime cycle (localAgentMemoryCache.ts does the same).
+// hook creates no runtime cycle.
 import type { Memory } from '../hooks/useMemories'
 import {
   readPersistedCache,
