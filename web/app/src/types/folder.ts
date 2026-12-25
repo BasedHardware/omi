@@ -30,16 +30,8 @@ export interface UpdateFolderRequest {
   color?: string;
 }
 
-export interface MoveConversationToFolderRequest {
-  folder_id: string | null; // null to remove from folder
-}
-
 export interface BulkMoveConversationsRequest {
   conversation_ids: string[];
-}
-
-export interface ReorderFoldersRequest {
-  folder_ids: string[]; // ordered list of folder IDs
 }
 
 // Predefined folder colors
@@ -73,6 +65,3 @@ export const FOLDER_EMOJIS = [
   '🎵',
   '📷',
 ] as const;
-
-export type FolderColor = (typeof FOLDER_COLORS)[number]['id'];
-export type FolderEmoji = (typeof FOLDER_EMOJIS)[number];

@@ -174,16 +174,3 @@ export function useTaskKeyboardShortcuts({
 
   return { isMac };
 }
-
-// Keyboard shortcut definitions for help display
-export const KEYBOARD_SHORTCUTS = [
-  { key: 't', description: 'Set due today', requiresSelection: true },
-  { key: 'n', description: 'Set due tomorrow', requiresSelection: true },
-  { key: 'd', description: 'Delete selected', requiresSelection: true },
-  { key: 'e', description: 'Edit description', requiresSelection: true, singleOnly: true },
-  { key: '⌘/Ctrl + A', description: 'Select all', requiresSelection: false },
-  { key: 'Enter', description: 'Toggle complete', requiresSelection: true },
-  { key: 'Escape', description: 'Deselect all', requiresSelection: false },
-  { key: '↑ / ↓', description: 'Navigate', requiresSelection: false },
-  { key: 'Space', description: 'Toggle select', requiresSelection: false },
-] as const;

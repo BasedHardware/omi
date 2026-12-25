@@ -26,25 +26,6 @@ export interface OmiNotification {
 }
 
 /**
- * FCM message payload structure
- */
-export interface NotificationPayload {
-  notification?: {
-    title: string;
-    body: string;
-    icon?: string;
-  };
-  data?: {
-    notification_type?: NotificationType;
-    notification_id?: string;
-    navigate_to?: string;
-    title?: string;
-    body?: string;
-    [key: string]: unknown;
-  };
-}
-
-/**
  * Notification permission status
  */
 export type NotificationPermissionStatus =
@@ -52,12 +33,3 @@ export type NotificationPermissionStatus =
   | 'granted' // User allowed notifications
   | 'denied' // User blocked notifications
   | 'unsupported'; // Browser doesn't support notifications
-
-/**
- * Notification settings state
- */
-export interface NotificationSettings {
-  enabled: boolean;
-  permission: NotificationPermissionStatus;
-  fcmToken: string | null;
-}

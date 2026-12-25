@@ -54,8 +54,6 @@ export type {
   ActionItemsResponse,
 };
 import type { Goal, GoalHistoryEntry } from '@/types/goals';
-import type { ChatSession } from '@/types/chatSessions';
-import type { Scores } from '@/types/scores';
 import type {
   App,
   AppCategory,
@@ -819,67 +817,6 @@ export async function getKnowledgeGraph(): Promise<KnowledgeGraph> {
   return fetchWithAuth<KnowledgeGraph>('/v1/knowledge-graph');
 }
 
-// ============================================================================
-// Chat sessions API
-// ============================================================================
-
-interface ChatSessionWire {
-  id: string;
-  title?: string | null;
-  preview?: string | null;
-  created_at: string;
-  updated_at: string;
-  app_id?: string | null;
-  message_count?: number | null;
-  starred?: boolean | null;
-}
-
-function toChatSession(wire: ChatSessionWire): ChatSession {
-  return {
-    id: wire.id,
-    title: wire.title ?? undefined,
-    preview: wire.preview ?? undefined,
-    createdAt: wire.created_at,
-    updatedAt: wire.updated_at,
-    appId: wire.app_id ?? undefined,
-    messageCount: wire.message_count ?? 0,
-    starred: Boolean(wire.starred),
-  };
-}
-
-export async function getChatSessions(appId?: string): Promise<ChatSession[]> {
-  const query = appId ? `?app_id=${encodeURIComponent(appId)}` : '';
-  const sessions = await fetchWithAuth<ChatSessionWire[]>(`/v2/chat-sessions${query}`);
-  return Array.isArray(sessions) ? sessions.map(toChatSession) : [];
-}
-
-export async function createChatSession(
-  params: { title?: string; app_id?: string } = {},
-): Promise<ChatSession> {
-  return toChatSession(
-    await fetchWithAuth<ChatSessionWire>('/v2/chat-sessions', {
-      method: 'POST',
-      body: JSON.stringify(params),
-    }),
-  );
-}
-
-export async function updateChatSession(
-  id: string,
-  updates: { title?: string; starred?: boolean },
-): Promise<ChatSession> {
-  return toChatSession(
-    await fetchWithAuth<ChatSessionWire>(`/v2/chat-sessions/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(updates),
-    }),
-  );
-}
-
-export async function deleteChatSession(id: string): Promise<void> {
-  await fetchWithAuth(`/v2/chat-sessions/${id}`, { method: 'DELETE' });
-}
-
 export interface RealtimeSessionToken {
   provider: 'gemini';
   token: string;
@@ -939,7 +876,7 @@ export async function reportGeminiLiveUsage(usage: RealtimeUsageReport): Promise
 }
 
 // ============================================================================
-// Goals & Scores API
+// Goals API
 // ============================================================================
 
 /**
@@ -1040,12 +977,6 @@ export async function getGoalAdvice(id: string): Promise<string> {
 }
 
 // ============================================================================
-
-/** Daily, weekly, and overall task-completion scores. */
-export async function getScores(date?: string): Promise<Scores> {
-  const query = date ? `?date=${encodeURIComponent(date)}` : '';
-  return fetchWithAuth<Scores>(`/v1/scores${query}`);
-}
 
 // ============================================================================
 // Chat/Messages API

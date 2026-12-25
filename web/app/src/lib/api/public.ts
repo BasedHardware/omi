@@ -71,46 +71,6 @@ export async function getApprovedApps(): Promise<{
 }
 
 /**
- * Fetch a single app by ID for the public detail page
- * Fetches all apps and finds the matching one (since individual endpoint doesn't exist)
- * Cached and doesn't require authentication
- */
-export async function getAppById(appId: string): Promise<{
-  id: string;
-  name: string;
-  description: string;
-  author: string;
-  image: string;
-  category: string;
-  installs: number;
-  rating_avg: number;
-  rating_count: number;
-  capabilities: string[];
-  created_at: string;
-  is_paid?: boolean;
-  price?: number;
-  payment_plan?: 'one_time' | 'monthly_recurring' | null;
-  is_popular?: boolean;
-  reviews?: Array<{
-    id: string;
-    user_name: string;
-    rating: number;
-    review: string;
-    created_at: string;
-  }>;
-} | null> {
-  try {
-    // Fetch all approved apps and find the one by ID
-    const { plugins } = await getApprovedApps();
-    const app = plugins.find((p) => p.id === appId);
-    return app || null;
-  } catch (error) {
-    console.error('Error fetching app:', error);
-    return null;
-  }
-}
-
-/**
  * Transform raw API data to Plugin format with Set for capabilities
  */
 export function transformToPlugin(raw: {

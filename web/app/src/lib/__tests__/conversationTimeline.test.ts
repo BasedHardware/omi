@@ -4,7 +4,6 @@ import {
   conversationSignals,
   countTimelineItems,
   dayLabel,
-  flattenTimelineItems,
 } from '@/lib/conversationTimeline';
 import { dayKeyOf, parseLocalDay } from '@/lib/localDay';
 import type { Conversation } from '@/types/conversation';
@@ -192,7 +191,7 @@ describe('buildTimelineDayGroups', () => {
     );
   });
 
-  it('flattens back to one newest-first stream', () => {
+  it('orders items newest first across day groups', () => {
     const groups = buildTimelineDayGroups({
       conversations: [
         conversation('older', new Date(2025, 0, 13, 9, 0)),
@@ -202,7 +201,7 @@ describe('buildTimelineDayGroups', () => {
       now: NOW,
     });
 
-    expect(flattenTimelineItems(groups).map((item) => item.id)).toEqual([
+    expect(groups.flatMap((group) => group.items).map((item) => item.id)).toEqual([
       'recap-15',
       'newer',
       'older',

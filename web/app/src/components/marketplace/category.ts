@@ -194,23 +194,6 @@ export function getCategoryMetadata(category: string): CategoryMetadata {
   return categoryMetadata[category] || categoryMetadata.other;
 }
 
-export function getAdjacentCategories(currentCategory: string): {
-  prev?: string;
-  next?: string;
-} {
-  const categories = Object.keys(categoryMetadata);
-  const currentIndex = categories.indexOf(currentCategory);
-
-  return {
-    prev: currentIndex > 0 ? categories[currentIndex - 1] : undefined,
-    next: currentIndex < categories.length - 1 ? categories[currentIndex + 1] : undefined,
-  };
-}
-
-export const getCategoryDisplay = (category: string): string => {
-  return getCategoryMetadata(category).displayName;
-};
-
 export const getCategoryIcon = (category: string): LucideIcon => {
   return getCategoryMetadata(category).icon;
 };

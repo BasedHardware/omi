@@ -177,24 +177,3 @@ export function AppSummaryCard({ appResponse, className }: AppSummaryCardProps) 
     </motion.div>
   );
 }
-
-/**
- * Loading skeleton for AppSummaryCard
- */
-export function AppSummaryCardSkeleton() {
-  return (
-    <div className="p-4 rounded-xl bg-bg-tertiary border border-bg-quaternary/50 animate-pulse">
-      <div className="flex items-center gap-3 mb-3">
-        <div className="w-8 h-8 rounded-lg bg-bg-quaternary" />
-        <div className="flex-1">
-          <div className="h-4 w-24 bg-bg-quaternary rounded" />
-        </div>
-      </div>
-      <div className="space-y-2">
-        <div className="h-3 w-full bg-bg-quaternary rounded" />
-        <div className="h-3 w-5/6 bg-bg-quaternary rounded" />
-        <div className="h-3 w-4/6 bg-bg-quaternary rounded" />
-      </div>
-    </div>
-  );
-}

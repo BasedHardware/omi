@@ -2,12 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   BANNER_LIGHTBOX_INDEX,
   buildLightboxFrames,
-  findFrameIndex,
   FRAME_URL_REFRESH_MARGIN_MS,
   MAX_FRAME_REFRESH_BACKOFF_MS,
   MIN_FRAME_REFRESH_INTERVAL_MS,
   frameUrlRetryFloorMs,
-  isFrameSetEmpty,
   msUntilFrameUrlRefresh,
   resolveIndexAfterRemoval,
   stepFrameIndex,
@@ -84,37 +82,6 @@ describe('resolveIndexAfterRemoval', () => {
   it('clamps to the new last index when the deleted frame was last', () => {
     // Was showing index 2 (the last of 3); that frame was deleted, strip is now 2 long.
     expect(resolveIndexAfterRemoval(2, 2)).toBe(1);
-  });
-});
-
-describe('findFrameIndex', () => {
-  it('finds a frame by id', () => {
-    const strip = [frame('a'), frame('b'), frame('c')];
-    expect(findFrameIndex(strip, 'b')).toBe(1);
-  });
-
-  it('returns -1 when the id is not present', () => {
-    const strip = [frame('a'), frame('b')];
-    expect(findFrameIndex(strip, 'missing')).toBe(-1);
-  });
-});
-
-describe('isFrameSetEmpty', () => {
-  it('is true for null/undefined', () => {
-    expect(isFrameSetEmpty(null)).toBe(true);
-    expect(isFrameSetEmpty(undefined)).toBe(true);
-  });
-
-  it('is true when there is no banner and an empty strip', () => {
-    expect(isFrameSetEmpty(frameSet())).toBe(true);
-  });
-
-  it('is false when there is a banner but an empty strip', () => {
-    expect(isFrameSetEmpty(frameSet({ banner: frame('banner-1') }))).toBe(false);
-  });
-
-  it('is false when there is no banner but the strip has frames', () => {
-    expect(isFrameSetEmpty(frameSet({ strip: [frame('a')] }))).toBe(false);
   });
 });
 
