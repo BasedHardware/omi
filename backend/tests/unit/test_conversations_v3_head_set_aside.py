@@ -8,7 +8,16 @@ import pytest
 from config import rollout_cohorts
 from database import _client, account_deletion_marker, conversations_v3 as store
 from database.conversations_v3_row_codec import HARD_DOCUMENT_LIMIT
-from utils.conversations.v3 import Conflict, UnlockedPage, metrics, outline, receipt_copy, service, sync_repeats
+from utils.conversations.v3 import (
+    Conflict,
+    UnlockedPage,
+    metrics,
+    outline,
+    receipt_copy,
+    same_speech,
+    service,
+    sync_repeats,
+)
 from utils.metrics import OMI_FALLBACK_TOTAL
 from utils.firestore_document_size import estimate_firestore_document_bytes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreCollection, StrictFirestoreDocument
@@ -811,7 +820,7 @@ def test_the_fence_is_as_wide_as_the_widest_window_the_outline_matches_two_recor
     monkeypatch.delenv(sync_repeats.SYNC_REPEAT_DEDUPE_ENV, raising=False)
     # Every place the outline matches lines of two recordings by time: its duplicate rule (2 s), the sync-repeat
     # window (10 s, by phrase), and receipt copies (stored spans must overlap).
-    assert store.SET_ASIDE_SLACK == max(outline.DUPLICATE_OVERLAP_SLACK, sync_repeats.WINDOW) == timedelta(seconds=10)
+    assert store.SET_ASIDE_SLACK == max(same_speech.OVERLAP_SLACK, sync_repeats.WINDOW) == timedelta(seconds=10)
     # The head: a live capture whose only line, T0 to six seconds later, the user deleted.
     gone = [{'start': T0.isoformat(), 'end': (T0 + timedelta(seconds=6)).isoformat()}]
     head = capture('live', 0, 6, LIVE_LINE, 'socket:0', deleted_spans=gone)

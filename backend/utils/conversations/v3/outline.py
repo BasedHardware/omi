@@ -10,7 +10,6 @@ import math
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from difflib import SequenceMatcher
 
 from config.llm_spend import v3_outline_compact_reuse_enabled
 from config.conversations_v3 import (
@@ -19,7 +18,7 @@ from config.conversations_v3 import (
     surgical_cohesion_enabled,
 )
 from utils.conversations import quality_text
-from utils.conversations.v3 import pending_hold, policy, receipt_copy, sync_repeats
+from utils.conversations.v3 import pending_hold, policy, receipt_copy, same_speech, sync_repeats
 from utils.conversations.v3.finish_stamp import FINALIZATION_JOB_PATH, FINISH_STAMP_FIELD
 from utils.speakers.display import outline_speaker_labels
 from config.output_language import episode_output_language_pinned
@@ -295,10 +294,6 @@ def sitdown(silence_gap):
     return silence_gap > SILENCE or (silence_gap == SILENCE and sitdown_at_default_enabled())
 
 
-# Clock slack when matching the same speech captured by two recordings.
-DUPLICATE_OVERLAP_SLACK = timedelta(seconds=2)
-
-
 def group_rids(group):
     return {line['conversation_id'] for line in group['lines']}
 
@@ -522,26 +517,17 @@ def stretches(
                 continue
             start = origin + timedelta(seconds=float(segment.get('start') or 0))
             end = origin + timedelta(seconds=max(float(segment.get('end') or 0), float(segment.get('start') or 0)))
-            normalized = ' '.join(text.casefold().split())
+            normalized = same_speech.normalized(text)
             # Only duplicate capture is dropped: the same speech recorded by another recording at an
             # overlapping time. A speaker repeating a sentence within one recording is real speech.
             # Timedeltas relative to now also work at the edges of datetime's range.
             offset = start - now
-            left = bisect_left(starts, offset - timedelta(seconds=20))
-            right = bisect_right(starts, offset + timedelta(seconds=20))
+            left = bisect_left(starts, offset - same_speech.START_REACH)
+            right = bisect_right(starts, offset + same_speech.START_REACH)
             independent_copy = row['id'] in receipt_pairs
             if not independent_copy and any(
                 rid != row['id']
-                and start <= o_end + DUPLICATE_OVERLAP_SLACK
-                and end >= o_start - DUPLICATE_OVERLAP_SLACK
-                and (
-                    normalized == old
-                    or (
-                        row['id'] not in unconfirmed
-                        and min(len(normalized.split()), len(old.split())) >= 6
-                        and SequenceMatcher(None, normalized, old).ratio() >= 0.92
-                    )
-                )
+                and same_speech.repeats(normalized, start, end, old, o_start, o_end, exact=row['id'] in unconfirmed)
                 for old, o_start, o_end, rid in seen[left:right]
             ):
                 if dedupe_sync_repeats and sync_repeats.is_sync(segment, row):

@@ -68,6 +68,19 @@ class _Snap:
         return dict(self._data) if self._data is not None else None
 
 
+class _Query:
+    def __init__(self, snapshots: list[_Snap]):
+        self._snapshots = snapshots
+
+    def _same(self, *_):
+        return self
+
+    select = order_by = limit = _same
+
+    def stream(self):
+        return iter(self._snapshots)
+
+
 class _FakeExportDb:
     def __init__(self, anchor: datetime, conversations: dict[str, dict]):
         self.users = {'owner-synth': {'first_device_paired_at': anchor}}
@@ -103,6 +116,11 @@ class _FakeExportDb:
                                         return _EmptySub()
 
                                 return _Doc()
+
+                            def where(self, **_):
+                                # The one query here: which recordings carry a deleted part.
+                                rows = outer.conversations.items() if sub == 'conversations' else ()
+                                return _Query([_Snap(cid, row) for cid, row in rows if row.get('recording') is True])
 
                         return _Sub()
 

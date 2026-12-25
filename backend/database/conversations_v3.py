@@ -112,7 +112,6 @@ from config.conversations_v3 import (
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
-    DUPLICATE_OVERLAP_SLACK,
     SETTLE_UNTIL,
     SUCCESSOR_HOLD,
     SIBLING_BY_WINDOW,
@@ -142,6 +141,7 @@ from utils.conversations.v3 import (
     policy,
     preview_wakes,
     request_log_trace_id,
+    same_speech,
     sync_repeats,
 )
 from utils.observability.fallback import record_fallback
@@ -525,10 +525,10 @@ HEAD_SET_ASIDE_MAX = 32
 HEAD_PEERS_LIMIT = 32
 HEAD_PEERS_REACH = timedelta(hours=12)
 # How far apart in time two recordings can be and still hold lines the outline matches: its duplicate rule pairs
-# lines DUPLICATE_OVERLAP_SLACK apart, and a sync copy's phrase is hidden by a live one (a deleted one too) up to
+# lines same_speech.OVERLAP_SLACK apart, and a sync copy's phrase is hidden by a live one (a deleted one too) up to
 # sync_repeats.WINDOW away. A receipt copy is matched only to a capture whose stored span overlaps its own
 # (receipt_copy.matches), which any slack covers.
-SET_ASIDE_SLACK = max(DUPLICATE_OVERLAP_SLACK, sync_repeats.WINDOW)
+SET_ASIDE_SLACK = max(same_speech.OVERLAP_SLACK, sync_repeats.WINDOW)
 # The run of parks pinned on one head: {'id', 'reason', 'passes', 'since'}.
 BLOCKED_HEAD_FIELD = 'v3_blocked_head'
 # Why each listed id that is not a size quarantine was set aside. Those ids are skipped only while

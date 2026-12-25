@@ -2093,6 +2093,7 @@ _add(
     )
 )
 _add(DriverEntry('database.conversations.iter_all_conversation_photos', base={'uid': UID}))
+_add(DriverEntry('database.deleted_parts.recordings', base={'uid': UID}))
 _add(
     DriverEntry(
         'database.conversations.iter_all_conversations',

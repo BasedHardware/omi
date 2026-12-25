@@ -163,6 +163,14 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/deleted_parts.py:collection": {
+    "policy": "storage",
+    "reason": "Account export only: which of the owner's recordings carry a deleted part, and their stored lines, so that a second copy of deleted words is left out. Owner scoped, nothing is written."
+  },
+  "backend/database/deleted_parts.py:get_conversation_raw_snapshot": {
+    "policy": "storage",
+    "reason": "Account export only: which of the owner's recordings carry a deleted part, and their stored lines, so that a second copy of deleted words is left out. Owner scoped, nothing is written."
+  },
   "backend/database/finalization_tasks.py:collection": {
     "policy": "storage",
     "reason": "Check owner-scoped finalization and deletion metadata in the task capture transaction before consuming its pending marker."
