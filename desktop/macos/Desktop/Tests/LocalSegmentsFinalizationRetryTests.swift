@@ -177,10 +177,13 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
   private var userDir: URL?
   private let clock = ElapsedTimeClock()
   private let network = NetworkPathFlag()
+  private var owner: RuntimeOwnerAuthorityTestFixture?
 
   override func setUp() async throws {
     try await super.setUp()
     let testUserId = "local-segments-retry-test-\(UUID().uuidString)"
+    owner = await RuntimeOwnerAuthorityTestFixture()
+    await owner?.establish(authOwnerID: testUserId)
     await RewindDatabase.shared.close()
     await TranscriptionStorage.shared.invalidateCache()
     RewindDatabase.currentUserId = testUserId
@@ -219,6 +222,7 @@ final class LocalSegmentsFinalizationRetryTests: XCTestCase {
     await RewindDatabase.shared.close()
     await TranscriptionStorage.shared.invalidateCache()
     RewindDatabase.currentUserId = nil
+    await owner?.restore()
     if let userDir {
       try? FileManager.default.removeItem(at: userDir)
     }

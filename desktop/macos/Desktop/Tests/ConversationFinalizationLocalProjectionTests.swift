@@ -151,10 +151,13 @@ private final class LocalProjectionURLStub: URLProtocol, @unchecked Sendable {
   final class ConversationFinalizationLocalProjectionTests: XCTestCase {
     private var testUserId = ""
     private var userDir: URL?
+    private var owner: RuntimeOwnerAuthorityTestFixture?
 
     override func setUp() async throws {
       try await super.setUp()
       testUserId = "s11-finalization-\(UUID().uuidString)"
+      owner = await RuntimeOwnerAuthorityTestFixture()
+      await owner?.establish(authOwnerID: testUserId)
       await RewindDatabase.shared.close()
       await TranscriptionStorage.shared.invalidateCache()
       RewindDatabase.currentUserId = testUserId
@@ -179,6 +182,7 @@ private final class LocalProjectionURLStub: URLProtocol, @unchecked Sendable {
       await RewindDatabase.shared.close()
       await TranscriptionStorage.shared.invalidateCache()
       RewindDatabase.currentUserId = nil
+      await owner?.restore()
       if let userDir {
         try? FileManager.default.removeItem(at: userDir)
       }

@@ -81,14 +81,26 @@ final class ConnectorImportRunner: ObservableObject {
   /// telemetry boundary for imports, so onboarding must retain its identity
   /// through completion instead of being reported as an Apps-tab import.
   private var runSurfaces: [String: IntegrationConnectTelemetry.Surface] = [:]
+  private var ownerObserver: AnyCancellable?
+
+  init() {
+    // Posted on the main thread while the account changes, before the next one is let in.
+    ownerObserver = NotificationCenter.default.publisher(for: .runtimeOwnerDidChange)
+      .sink { [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          for connectorID in Array(self.runs.keys) { self.drop(connectorID) }
+        }
+      }
+  }
 
   func isRunning(_ connectorID: String) -> Bool {
     tasks[connectorID] != nil
   }
 
   /// Starts a run for the connector and owns its task. Ignored when a run
-  /// for the same connector is already in flight. Returns the run's task
-  /// so callers (and tests) can await completion, or nil when deduplicated.
+  /// for the same connector is already in flight, or no account is signed in. Returns the
+  /// run's task so callers (and tests) can await completion, or nil when ignored.
   @discardableResult
   func start(
     connectorID: String,
@@ -97,7 +109,9 @@ final class ConnectorImportRunner: ObservableObject {
     surface: IntegrationConnectTelemetry.Surface = .apps,
     operation: @escaping @MainActor (ProgressSink) async -> RunOutcome
   ) -> Task<Void, Never>? {
-    guard tasks[connectorID] == nil else { return nil }
+    // What an import reads for one account is never saved, or shown, for the next one.
+    guard tasks[connectorID] == nil, let account = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+    else { return nil }
 
     let token = UUID()
     runTokens[connectorID] = token
@@ -122,8 +136,8 @@ final class ConnectorImportRunner: ObservableObject {
 
     let sink = ProgressSink(runner: self, connectorID: connectorID, runToken: token)
     let task = Task { [weak self] in
-      let outcome = await operation(sink)
-      self?.finish(connectorID: connectorID, runToken: token, outcome: outcome)
+      let outcome = await OwnerBoundWork.$account.withValue(account) { await operation(sink) }
+      self?.finish(connectorID: connectorID, runToken: token, account: account, outcome: outcome)
     }
     tasks[connectorID] = task
     return task
@@ -145,8 +159,20 @@ final class ConnectorImportRunner: ObservableObject {
     runs[connectorID]?.progressDetail = detail
   }
 
-  private func finish(connectorID: String, runToken: UUID, outcome: RunOutcome) {
+  /// Ends a run whose account left: nothing of it stays on screen or is reported.
+  private func drop(_ connectorID: String) {
+    tasks.removeValue(forKey: connectorID)?.cancel()
+    runs[connectorID] = nil
+    runTokens[connectorID] = nil
+    runStartedAt[connectorID] = nil
+    runSurfaces[connectorID] = nil
+  }
+
+  private func finish(
+    connectorID: String, runToken: UUID, account: RuntimeOwnerAuthorizationSnapshot, outcome: RunOutcome
+  ) {
     guard runTokens[connectorID] == runToken, var state = runs[connectorID] else { return }
+    guard RuntimeOwnerIdentity.isAuthorizationCurrent(account) else { return drop(connectorID) }
     tasks[connectorID] = nil
     let startedAt = runStartedAt[connectorID]
     runStartedAt[connectorID] = nil

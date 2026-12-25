@@ -6,8 +6,8 @@ actor ConversationFinalizationService {
   private let maxRetries = 5
   private let maxLocalFallbackRetries = 3
   private var apiClient = APIClient.shared
-  private var meetingCompletionNotificationTask: Task<Void, Never>?
-  private var pendingMeetingCompletionConversationIDs = Set<String>()
+  /// Conversation IDs waiting for one Chat wake, by the session they were finalized in.
+  private var pendingMeetingCompletions: [UInt64: Set<String>] = [:]
   private var pendingFinalizationProjectionPolls = Set<String>()
   private var pendingScreenEvidenceRetries = Set<String>()
   private var localProjectionHooks: LocalProjectionTestHooks?
@@ -24,10 +24,6 @@ actor ConversationFinalizationService {
   }
 
   private init() {}
-
-  deinit {
-    meetingCompletionNotificationTask?.cancel()
-  }
 
   func setAPIClientForTesting(_ client: APIClient?) {
     apiClient = client ?? APIClient.shared
@@ -61,6 +57,22 @@ actor ConversationFinalizationService {
     reason: TranscriptionFinalizationReason,
     allowCloudForceProcess: Bool = false
   ) async {
+    guard let account = OwnerBoundWork.accountToBind() else { return }
+    await OwnerBoundWork.$account.withValue(account) {
+      await finalizeOwnedSession(id: sessionId, reason: reason, allowCloudForceProcess: allowCloudForceProcess)
+    }
+  }
+
+  func recoverPendingFinalizations() async {
+    guard let account = OwnerBoundWork.accountToBind() else { return }
+    await OwnerBoundWork.$account.withValue(account) { await recoverOwnedFinalizations() }
+  }
+
+  private func finalizeOwnedSession(
+    id sessionId: Int64,
+    reason: TranscriptionFinalizationReason,
+    allowCloudForceProcess: Bool
+  ) async {
     do {
       guard let session = try await TranscriptionStorage.shared.getSession(id: sessionId) else {
         return
@@ -71,7 +83,7 @@ actor ConversationFinalizationService {
     }
   }
 
-  func recoverPendingFinalizations() async {
+  private func recoverOwnedFinalizations() async {
     do {
       let sessions = try await TranscriptionStorage.shared.getSessionsNeedingFinalization(maxRetries: maxRetries)
       let exhaustedLocalFallbackSessions = try await TranscriptionStorage.shared
@@ -444,7 +456,8 @@ actor ConversationFinalizationService {
   }
 
   private func makeProductionSummarizer() async -> ConversationChunkSummarizer? {
-    guard let queue = await RewindDatabase.shared.getDatabaseQueue() else { return nil }
+    guard let queue = await RewindDatabase.shared.getDatabaseQueue(), (try? OwnerBoundWork.require()) != nil
+    else { return nil }
     return ConversationChunkSummarizer(
       runtime: LocalInferenceRuntime.makeDefault(),
       store: GRDBLocalProjectionStore(queue: queue)
@@ -1073,29 +1086,33 @@ actor ConversationFinalizationService {
   /// Coalesce recovery completions arriving in one burst into one Chat wake.
   /// The materializer fetches all ready receipts, so one notification is enough
   /// and avoids bypassing its foreground debounce once per stale session.
-  private func scheduleMeetingCompletionNotification(conversationID: String) {
-    pendingMeetingCompletionConversationIDs.insert(conversationID)
-    guard meetingCompletionNotificationTask == nil else { return }
-    meetingCompletionNotificationTask = Task { [weak self] in
+  func scheduleMeetingCompletionNotification(conversationID: String) {
+    guard let account = OwnerBoundWork.accountToBind(), RuntimeOwnerIdentity.isAuthorizationCurrent(account)
+    else { return }
+    let session = account.authorizationGeneration
+    let isFirst = pendingMeetingCompletions[session] == nil
+    pendingMeetingCompletions[session, default: []].insert(conversationID)
+    guard isFirst else { return }
+    Task { [weak self] in
       try? await Task.sleep(nanoseconds: 250_000_000)
-      guard !Task.isCancelled else { return }
-      await self?.flushMeetingCompletionNotifications()
+      guard let ids = await self?.takePendingMeetingCompletions(session: session) else { return }
+      await Self.postMeetingCompletion(conversationIDs: ids.sorted(), for: account)
     }
   }
 
-  private func flushMeetingCompletionNotifications() {
-    guard !pendingMeetingCompletionConversationIDs.isEmpty else {
-      meetingCompletionNotificationTask = nil
-      return
-    }
-    let conversationIDs = Array(pendingMeetingCompletionConversationIDs).sorted()
-    pendingMeetingCompletionConversationIDs.removeAll()
-    meetingCompletionNotificationTask = nil
-    let notification = MeetingCompletionNotification(conversationIDs: conversationIDs)
-    Task { @MainActor in
+  private func takePendingMeetingCompletions(session: UInt64) -> Set<String>? {
+    pendingMeetingCompletions.removeValue(forKey: session)
+  }
+
+  /// The last check and the post share one main-actor turn. Observers fetch the meeting in tasks
+  /// that inherit this account.
+  @MainActor
+  static func postMeetingCompletion(conversationIDs: [String], for account: RuntimeOwnerAuthorizationSnapshot) {
+    guard RuntimeOwnerIdentity.isAuthorizationCurrent(account) else { return }
+    OwnerBoundWork.$account.withValue(account) {
       NotificationCenter.default.post(
         name: .desktopMeetingConversationDidComplete,
-        object: notification
+        object: MeetingCompletionNotification(conversationIDs: conversationIDs)
       )
     }
   }

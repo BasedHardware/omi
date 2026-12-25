@@ -64,6 +64,14 @@ extension AuthService {
         try await RewindStorage.shared.resetForOwnerTransition()
       }
   ) async throws -> Bool {
+    // The last seconds of an on-device recording are still being recognized when it stops. Save them
+    // while this account's database is open. A stuck recognizer must not keep anyone signed in.
+    let state = AppState.current
+    if let stopping = state?.stopTranscription(waitForModel: true),
+      await awaitWithTimeout(.seconds(5), operation: { await stopping.value }) == nil, state?.isTranscribing == false
+    {
+      state?.clearTranscriptionState(finishSession: false)
+    }
     let attemptFence = sessionAttemptFence
     let committed = try await RuntimeOwnerIdentity.performEffectiveOwnerTransition(
       plannedNextOwner: { _, previousOwner in

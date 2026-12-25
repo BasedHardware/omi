@@ -50,10 +50,12 @@ final class RuntimeOwnerAuthorizationAuthority: @unchecked Sendable {
     }
   }
 
-  func capture(ownerID: String?, expectedOwnerID: String?) -> RuntimeOwnerAuthorizationSnapshot? {
-    let normalized = Self.normalize(ownerID)
+  /// `ownerID` is read under the lock here and in `isCurrent`. Read before it, a caller can hold the
+  /// "nobody" of a transition that has ended since, and revoke the session that just started.
+  func capture(ownerID: @autoclosure () -> String?, expectedOwnerID: String?) -> RuntimeOwnerAuthorizationSnapshot? {
     let normalizedExpectedOwnerID = Self.normalize(expectedOwnerID)
     return lock.withLock {
+      let normalized = Self.normalize(ownerID())
       if !bootstrapped {
         guard let normalized, !revoked else { return nil }
         // Durable auth may predate construction of this in-memory authority.
@@ -73,10 +75,10 @@ final class RuntimeOwnerAuthorizationAuthority: @unchecked Sendable {
 
   func isCurrent(
     _ snapshot: RuntimeOwnerAuthorizationSnapshot,
-    ownerID: String?
+    ownerID: @autoclosure () -> String?
   ) -> Bool {
-    let normalized = Self.normalize(ownerID)
-    return lock.withLock {
+    lock.withLock {
+      let normalized = Self.normalize(ownerID())
       guard bootstrapped else { return false }
       guard self.ownerID == normalized else {
         revokeUnexpectedOwnerMismatch()
@@ -355,11 +357,12 @@ enum RuntimeOwnerIdentity {
         } else {
           assertionFailure("Effective-owner cleanup capability was not installed")
         }
+        // Owner resolution first: a session that starts while nobody resolves counts as mismatched.
+        EffectiveOwnerAuthorizationRevocation.shared.end()
         RuntimeOwnerAuthorizationAuthority.shared.endTransition(
           ownerID: persistedOwnerId(
             defaults: defaultsReference.value,
             allowAutomationOverride: allowAutomationOverride))
-        EffectiveOwnerAuthorizationRevocation.shared.end()
       },
       quiescePreviousOwner: { previousOwner, _ in
         guard let cleanupCapability = cleanupCapabilitySlot.load(),

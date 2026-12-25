@@ -155,6 +155,8 @@ import XCTest
   final class WALServiceUploadTests: XCTestCase {
 
     private var walDir: URL = FileManager.default.temporaryDirectory
+    private let ownerID = "wal-upload-owner"
+    private var owner: RuntimeOwnerAuthorityTestFixture?
     private lazy var service: WALService = makeService()
     private var frameRetry: (@MainActor () -> Void)?
     private var frameRetryDelays: [Duration] = []
@@ -163,6 +165,8 @@ import XCTest
       walDir = FileManager.default.temporaryDirectory
         .appendingPathComponent("wal-upload-test-\(UUID().uuidString)", isDirectory: true)
       try FileManager.default.createDirectory(at: walDir, withIntermediateDirectories: true)
+      owner = RuntimeOwnerAuthorityTestFixture()
+      await owner?.establish(authOwnerID: ownerID)
 
       DesktopDiagnosticsManager.shared.resetForTests()
       service = makeService()
@@ -172,6 +176,7 @@ import XCTest
       frameRetry = nil
       service.uploadLocalFilesHandler = nil
       DesktopDiagnosticsManager.shared.resetForTests()
+      await owner?.restore()
       try? FileManager.default.removeItem(at: walDir)
     }
 
@@ -218,6 +223,7 @@ import XCTest
       let wal = WALEntry(
         timerStart: 1_700_000_000,
         codec: "opus",
+        owner: ownerID,
         status: .miss,
         storage: .disk,
         filePath: fileName,
@@ -253,7 +259,7 @@ import XCTest
       func makeWal(device: String, timerStart: Int, status: WALStatus, file: String) throws -> WALEntry {
         try Data([0x01]).write(to: walDir.appendingPathComponent(file))
         return WALEntry(
-          timerStart: timerStart, codec: "opus", status: status, storage: .disk,
+          timerStart: timerStart, codec: "opus", owner: ownerID, status: status, storage: .disk,
           filePath: file, seconds: 60, device: device, deviceModel: "Omi")
       }
       let oldSynced = try makeWal(device: "dev1", timerStart: cutoff - 10, status: .synced, file: "audio_old.bin")
@@ -263,7 +269,7 @@ import XCTest
       service.setWalsForTesting([oldSynced, youngSynced, oldMiss])
       service.saveWals()
 
-      service.cleanupOldWals()
+      service.cleanupOldWals(owner: ownerID)
       service.waitForWalMetadataWritesForTesting()
 
       let fm = FileManager.default

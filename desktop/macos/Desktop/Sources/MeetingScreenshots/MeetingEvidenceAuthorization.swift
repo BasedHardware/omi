@@ -18,9 +18,10 @@ struct MeetingEvidenceAuthorization: Sendable {
   /// Whether the captured owner is still the signed-in owner, with the same session.
   var isCurrent: Bool { current() }
 
-  /// The signed-in owner now, or nil when there is none (signed out, or mid account switch).
+  /// The account this work is already bound to (`OwnerBoundWork`), current or not; else the signed-in
+  /// owner now, or nil when there is none (signed out, or mid account switch).
   static func captureCurrentOwner() -> MeetingEvidenceAuthorization? {
-    guard let snapshot = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return nil }
+    guard let snapshot = OwnerBoundWork.accountToBind() else { return nil }
     return MeetingEvidenceAuthorization(
       snapshot: snapshot, current: { RuntimeOwnerIdentity.isAuthorizationCurrent(snapshot) })
   }

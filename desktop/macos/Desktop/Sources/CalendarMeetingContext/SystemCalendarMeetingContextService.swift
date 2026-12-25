@@ -225,12 +225,14 @@ struct BackendDesktopMeetingUploader: DesktopMeetingUploading {
     if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) {
       throw AuthError.userChangedDuringRequest
     }
+    let baseURL = await apiClient.baseURL
     let headers = try await apiClient.buildHeaders(
       requireAuth: true, includeBYOK: false, expectedAuthOwnerId: authorizationSnapshot?.ownerID)
+    // Nothing waits between these checks and the request.
+    try OwnerBoundWork.require()
     if let authorizationSnapshot, !RuntimeOwnerIdentity.isAuthorizationCurrent(authorizationSnapshot) {
       throw AuthError.userChangedDuringRequest
     }
-    let baseURL = await apiClient.baseURL
     let generatedClient = OmiAPI.OmiApiClient(baseURL: baseURL, headers: headers)
     _ = try await OmiAPI.storeCalendarMeetingV1CalendarMeetingsPost(
       client: generatedClient,
@@ -253,7 +255,8 @@ actor SystemCalendarMeetingContextService {
   private let provider: any SystemCalendarEventProviding
   private let uploader: any DesktopMeetingUploading
   private var requestedAccessThisLaunch = false
-  private var uploadedEventIDs = Set<String>()
+  /// By account: each one needs its own copy of an event on this Mac's calendar.
+  private var uploadedEventIDs: [String?: Set<String>] = [:]
   private var activeEventsCache: (at: Date, events: [SystemCalendarEventSnapshot])?
 
   init(
@@ -353,13 +356,18 @@ actor SystemCalendarMeetingContextService {
   /// path never calls requestAccess and never uploads event content.
 
   private func sync(interval: DateInterval) async {
+    let account = OwnerBoundWork.accountToBind()
+    await OwnerBoundWork.$account.withValue(account) { await syncEvents(in: interval, ownerID: account?.ownerID) }
+  }
+
+  private func syncEvents(in interval: DateInterval, ownerID: String?) async {
     let payloads = Self.payloads(from: await provider.events(in: interval), within: interval)
     var stored = 0
-    for payload in payloads where !uploadedEventIDs.contains(payload.calendarEventID) {
+    for payload in payloads where uploadedEventIDs[ownerID]?.contains(payload.calendarEventID) != true {
       guard !Task.isCancelled else { return }
       do {
         try await uploader.upload(payload)
-        uploadedEventIDs.insert(payload.calendarEventID)
+        uploadedEventIDs[ownerID, default: []].insert(payload.calendarEventID)
         stored += 1
       } catch {
         // Calendar context is optional and sensitive. Keep logs metadata-only and let recording

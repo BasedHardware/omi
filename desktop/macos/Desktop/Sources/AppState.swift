@@ -276,6 +276,7 @@ struct FinishedRecordingEnvelope: Equatable, Sendable {
   let clientConversationId: String?
   let startedAt: Date
   let source: ConversationSource
+  var account: RuntimeOwnerAuthorizationSnapshot? = nil
 }
 
 @MainActor
@@ -630,10 +631,15 @@ class AppState: ObservableObject {
   }
 
   var currentSessionId: Int64?
+  /// The account the current recording is made in. Its row number means nothing in another account's
+  /// database, so every write to the row runs as this one (`OwnerBoundWork`), whoever signs in later.
+  var captureAccount: RuntimeOwnerAuthorizationSnapshot?
   /// Privacy-bounded state of the armed ambient-capture attempt in flight
   /// (`CaptureAttemptOutcomeState`). Non-nil exactly between arming in
   /// `startTranscription` and terminalization in `clearTranscriptionState`.
   var captureAttempt: CaptureAttemptOutcomeState?
+  /// The on-device stop still saving its last words, and the attempt it ends. Every other stop joins it.
+  var runningStop: (attempt: String?, task: Task<Void, Never>)?
   /// Serializes segment persistence so a local duplicate replacement cannot race
   /// the original mic segment's upsert in SQLite.
   var transcriptPersistenceTail: Task<Void, Never>?
@@ -648,6 +654,8 @@ class AppState: ObservableObject {
   /// Tests only: replaces the on-device re-arm (fresh Parakeet + CoreAudio
   /// rebuild) during conversation rotation, so a stop can land in that await.
   var localRotationRearmOverrideForTesting: (@MainActor () async -> Void)?
+  /// Tests only: stands in for the microphone grant, which a test process doesn't have.
+  var microphoneAuthorizationForTesting: AVAuthorizationStatus?
   /// True while a bridge-owned hermetic capture session is active (T2 E2E only).
   var automationCaptureTestSessionActive = false
   var currentBackendConversationId: String?
@@ -757,6 +765,7 @@ class AppState: ObservableObject {
     ) { [weak self] _ in
       MainActor.assumeIsolated {
         self?.resetOwnerScopedContent()
+        self?.stopRecordingIfItsAccountLeft()
       }
     }
     conversationRepository.activeLocalCaptureIds = { [weak self] in
@@ -912,10 +921,15 @@ class AppState: ObservableObject {
   /// Detach the session and any local decoders before stopAudioCapture allows a new
   /// start. Only a stop that still owns the UI may feed the live transcript.
   func drainCapture(
-    reason: TranscriptionFinalizationReason, stoppedAt: Date,
+    reason: TranscriptionFinalizationReason, stoppedAt: Date, waitForModel: Bool = false,
     onCurrent: (@MainActor (Int64?) -> Void)? = nil
   ) -> Task<Void, Never> {
-    let owner = RewindDatabase.currentUserId
+    let account = captureAccount
+    let owner = account?.ownerID ?? RewindDatabase.currentUserId
+    // The stop can itself come from the sign-out, or wait on the decoders through one.
+    func ownerIsCurrent() -> Bool {
+      owner == RewindDatabase.currentUserId && account.map(RuntimeOwnerIdentity.isAuthorizationCurrent) ?? true
+    }
     let attempt = captureAttempt?.attemptId
     if let attempt { Self.pendingCaptureStops.insert(attempt) }
     let bound = currentSessionId
@@ -930,9 +944,10 @@ class AppState: ObservableObject {
     let previousSegments = speakerSegments
     let assignments = liveManualSpeakerPersonMap
     let playback = FloatingBarVoicePlaybackService.shared.recentlySpokenWords
-    let mic = local ? localMicService?.retireForStop(waitForModel: reason == .systemSleep) : nil
+    let waitForModel = waitForModel || reason == .systemSleep
+    let mic = local ? localMicService?.retireForStop(waitForModel: waitForModel) : nil
     let system =
-      local ? localSystemService?.retireForStop(waitForModel: reason == .systemSleep, recheckAfter: mic) : nil
+      local ? localSystemService?.retireForStop(waitForModel: waitForModel, recheckAfter: mic) : nil
     if local {
       localMicService = nil
       localSystemService = nil
@@ -944,7 +959,7 @@ class AppState: ObservableObject {
       await previousWrites?.value
       let micSegments = await mic?.value ?? []
       let systemSegments = await system?.value ?? []
-      guard owner == RewindDatabase.currentUserId else {
+      guard ownerIsCurrent() else {
         if self.captureAttempt?.attemptId == attempt { onCurrent?(nil) }
         return
       }
@@ -957,7 +972,7 @@ class AppState: ObservableObject {
         await self.flushTranscriptPersistence()
         if self.captureAttempt?.attemptId == attempt {
           // Do not yield between the identity check and clearing the old UI.
-          onCurrent(owner == RewindDatabase.currentUserId ? session : nil)
+          onCurrent(ownerIsCurrent() ? session : nil)
           return
         }
         // The restart happened during persistence. Only the row transition remains.
@@ -971,14 +986,16 @@ class AppState: ObservableObject {
             incoming.sorted { $0.start < $1.start }, previous: previousSegments,
             assignments: assignments, playback: playback)
       }
-      guard let session, let attempt, owner == RewindDatabase.currentUserId else { return }
+      guard let session, let attempt, ownerIsCurrent() else { return }
       let tail = TranscriptionStorage.StopTail(owner: owner, attempt: attempt, segments: remaining, source: source)
-      _ = await Self.finishStoppedSession(
-        id: session, reason: reason, finishedAt: stoppedAt,
-        finish: { id, reason, end in
-          try await TranscriptionStorage.shared.finishSession(
-            id: id, reason: reason, finishedAt: end, stopTail: tail)
-        })
+      _ = await OwnerBoundWork.$account.withValue(account) {
+        await Self.finishStoppedSession(
+          id: session, reason: reason, finishedAt: stoppedAt,
+          finish: { id, reason, end in
+            try await TranscriptionStorage.shared.finishSession(
+              id: id, reason: reason, finishedAt: end, stopTail: tail)
+          })
+      }
     }
   }
 
@@ -1020,7 +1037,9 @@ class AppState: ObservableObject {
             log("Transcription: audio_unsent_on_terminal_stop bytes=\(unsent.count)")
           }
           if let sessionId {
-            try? await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .appTerminated)
+            try? await OwnerBoundWork.$account.withValue(self.captureAccount) {
+              try await TranscriptionStorage.shared.finishSession(id: sessionId, reason: .appTerminated)
+            }
           }
           self.clearTranscriptionState(
             finalizationReason: .appTerminated,
