@@ -2,48 +2,93 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   handlers: new Map<string, () => Promise<string>>(),
+  sharing: true,
+  cachedText: '',
   latestFrame: vi.fn(),
   readRewindFrame: vi.fn(),
   ocr: vi.fn()
 }))
+
+const getSources = vi.hoisted(() => vi.fn())
 
 vi.mock('electron', () => ({
   ipcMain: {
     handle: (channel: string, handler: () => Promise<string>) =>
       state.handlers.set(channel, handler)
   },
-  desktopCapturer: { getSources: vi.fn().mockResolvedValue([]) }
+  desktopCapturer: { getSources }
 }))
 vi.mock('./db', () => ({ latestRewindFrame: () => state.latestFrame() }))
 vi.mock('../ocr/helperProcess', () => ({
   helperProcess: { ocr: (jpeg: Buffer) => state.ocr(jpeg) }
 }))
 vi.mock('../rewind/currentScreen', () => ({
-  getCurrentScreen: () => ({ text: '', ts: 0 }),
-  screenCacheFresh: () => false
+  getCurrentScreen: () => ({ text: state.cachedText, ts: state.cachedText ? Date.now() : 0 }),
+  screenCacheFresh: () => state.cachedText !== ''
 }))
-vi.mock('../rewind/sourceId', () => ({ getPrimarySourceId: () => null }))
+vi.mock('../rewind/sourceId', () => ({ getPrimarySourceId: async () => null }))
 vi.mock('../rewind/paths', () => ({ rewindRoot: () => '/rewind' }))
 vi.mock('../rewind/frameFile', () => ({
   readRewindFrame: (...args: unknown[]) => state.readRewindFrame(...args)
 }))
+vi.mock('../appSettings', () => ({
+  getAppSettings: () => ({ chatScreenshotSharingEnabled: state.sharing })
+}))
 
 import { registerScreenHandlers } from './screen'
 
-describe('screen:readNow', () => {
-  beforeEach(() => {
-    state.handlers.clear()
-    state.latestFrame.mockReturnValue({ imagePath: '/rewind/frame.jpg', ocrText: '' })
-    state.readRewindFrame.mockResolvedValue(Buffer.from('jpeg'))
-    state.ocr.mockResolvedValue({ ok: true, fullText: 'screen text' })
-    registerScreenHandlers()
-  })
+const read = (): Promise<string> => state.handlers.get('screen:readNow')!()
 
+beforeEach(() => {
+  vi.clearAllMocks()
+  state.handlers.clear()
+  state.sharing = true
+  state.cachedText = ''
+  state.latestFrame.mockReturnValue({ imagePath: '/rewind/frame.jpg', ocrText: '' })
+  state.readRewindFrame.mockResolvedValue(Buffer.from('jpeg'))
+  state.ocr.mockResolvedValue({ ok: true, fullText: 'screen text' })
+  registerScreenHandlers()
+})
+
+describe('screen:readNow', () => {
   it('reads an unindexed frame through the guarded Rewind reader', async () => {
-    const handler = state.handlers.get('screen:readNow')
-    expect(handler).toBeDefined()
-    await expect(handler!()).resolves.toBe('screen text')
+    await expect(read()).resolves.toBe('screen text')
     expect(state.readRewindFrame).toHaveBeenCalledWith('/rewind', '/rewind/frame.jpg')
     expect(state.ocr).toHaveBeenCalledWith(Buffer.from('jpeg'))
+  })
+
+  it('hands out the live screen text while Screen Sharing in Chat is on', async () => {
+    state.cachedText = 'live text'
+    await expect(read()).resolves.toBe('live text')
+  })
+
+  it('hands out nothing, from any source, while Screen Sharing in Chat is off', async () => {
+    state.sharing = false
+    state.cachedText = 'live text'
+    await expect(read()).resolves.toBe('')
+
+    state.cachedText = ''
+    state.latestFrame.mockReturnValue({ imagePath: '/rewind/frame.jpg', ocrText: 'stored text' })
+    await expect(read()).resolves.toBe('')
+
+    state.latestFrame.mockReturnValue(null)
+    await expect(read()).resolves.toBe('')
+    expect(state.ocr).not.toHaveBeenCalled()
+    expect(getSources).not.toHaveBeenCalled()
+  })
+})
+
+describe('when Rewind has no frame', () => {
+  it('takes no screenshot for an ordinary message or for dictation', async () => {
+    state.latestFrame.mockReturnValue(null)
+    await expect(read()).resolves.toBe('')
+    expect(getSources).not.toHaveBeenCalled()
+    expect(state.ocr).not.toHaveBeenCalled()
+  })
+
+  it('takes none when the stored picture cannot be read either', async () => {
+    state.readRewindFrame.mockRejectedValue(new Error('swept'))
+    await expect(read()).resolves.toBe('')
+    expect(getSources).not.toHaveBeenCalled()
   })
 })

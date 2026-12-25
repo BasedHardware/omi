@@ -8,6 +8,7 @@ import type { RewindFrame } from '../../../shared/types'
 import type { ExtractedTask } from './models'
 
 const h = vi.hoisted(() => ({
+  refused: vi.fn(async () => false),
   epoch: 5,
   settings: {
     taskEnabled: true,
@@ -31,6 +32,7 @@ vi.mock('../core/session', () => ({
   getSessionEpoch: h.getSessionEpoch,
   getBackendSession: h.getBackendSession
 }))
+vi.mock('../core/screenAiPlan', () => ({ screenAiRefusedByPlan: h.refused }))
 vi.mock('../core/frameImage', () => ({ readFrameImageBase64: h.readFrameImageBase64 }))
 vi.mock('../core/privacy', () => ({ mayAnalyzeFrame: h.mayAnalyzeFrame }))
 vi.mock('./screenTaskPipeline', () => ({ runScreenTaskPipeline: h.runScreenTaskPipeline }))
@@ -234,6 +236,30 @@ describe('onContextSwitch', () => {
 })
 
 // --- Re-entrancy lock --------------------------------------------------------
+
+describe('a plan the server refuses', () => {
+  it('sends neither text nor picture from either trigger, then resumes', async () => {
+    const a = new TaskAssistant()
+    h.refused.mockResolvedValueOnce(true).mockResolvedValueOnce(true)
+    await a.analyze(makeFrame())
+    await a.onContextSwitch(makeFrame({ windowTitle: 'second' }), 'Chrome', 'x')
+    expect(h.refused).toHaveBeenCalledTimes(2)
+    expect(h.readFrameImageBase64).not.toHaveBeenCalled()
+    expect(h.runScreenTaskPipeline).not.toHaveBeenCalled()
+
+    await a.analyze(makeFrame({ windowTitle: 'third' }))
+    expect(h.runScreenTaskPipeline).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops the frame when the account changes during the plan check', async () => {
+    h.refused.mockImplementationOnce(async () => {
+      h.epoch++
+      return false
+    })
+    await expect(new TaskAssistant().analyze(makeFrame())).rejects.toThrow('no longer authorized')
+    expect(h.readFrameImageBase64).not.toHaveBeenCalled()
+  })
+})
 
 describe('re-entrancy', () => {
   it('does not let a context-switch run overlap an in-flight analyze run', async () => {

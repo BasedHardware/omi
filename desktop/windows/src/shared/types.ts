@@ -847,6 +847,8 @@ export type OmiBridgeApi = {
    *  model-invoked capture_screen tool. Returns the stored value. */
   getChatScreenshotSharing: () => Promise<boolean>
   setChatScreenshotSharing: (enabled: boolean) => Promise<boolean>
+  /** Fires when "Screen Sharing in Chat" goes from on to off. Returns unsubscribe. */
+  onScreenSharingOff: (cb: () => void) => () => void
   /** Open a Stripe Checkout URL in a modal in-app window; resolves when the flow
    *  completes ('success'/'cancel' at the backend redirect) or the user closes it
    *  ('closed'). Only displays Stripe's hosted page — completes no payment. */
@@ -1015,13 +1017,13 @@ export type OmiBridgeApi = {
   rewindSearch: (query: string) => Promise<RewindSearchGroup[]>
   /** Phase 2: the same result list with semantic hits merged in, delivered if and
    *  when the embedding round-trip lands. Never fires when semantic search is
-   *  unavailable (signed out, backend down, nothing indexed) — the keyword results
+   *  unavailable (signed out, backend down, no stored vectors) — the keyword results
    *  from `rewindSearch` simply stand. Callers must ignore a payload whose `query`
    *  is not the one they are currently showing. */
   onRewindSearchResults: (
     cb: (r: { query: string; groups: RewindSearchGroup[] }) => void
   ) => () => void
-  /** Relay the Firebase session to the main-process Rewind embedding indexer
+  /** Relay the Firebase session to the main-process Rewind query embedder
    *  (Track 4); null on sign-out. Without it, semantic search stays inert and
    *  `rewindSearch` returns keyword-only results. */
   rewindSetEmbedSession: (
@@ -1054,7 +1056,8 @@ export type OmiBridgeApi = {
   rewindGetCaptureDirective: () => Promise<RewindCaptureDirective>
   onRewindCaptureDirective: (cb: (d: RewindCaptureDirective) => void) => () => void
   /** Capture the primary screen once and OCR it, returning the recognized text
-   *  (or '' on failure/timeout). Used by the chat to read the screen at send time. */
+   *  (or '' on failure/timeout, or when Screen Sharing in Chat is off). Used by the
+   *  chat to read the screen at send time. */
   screenReadText: () => Promise<string>
   /** What happened to omi.db at startup — whether it was found corrupt and had to
    *  be repaired or reset. Read once on mount to tell the user. */
@@ -1558,9 +1561,12 @@ export type MainChatSendArgs = {
    *  the kernel run's requestId. Lets the renderer match a streaming turn to its
    *  send before the run's server-assigned runId arrives. */
   requestId: string
-  /** The already-context-prepended user prompt. PR-E2 assembles OCR/history
-   *  context; the main-chat door forwards this string to the adapter verbatim. */
+  /** The already-context-prepended user prompt. The main-chat door forwards this
+   *  string to the adapter verbatim. */
   prompt: string
+  /** Text read off the screen for this message. Separate from `prompt` because the
+   *  door puts it in only if "Screen Sharing in Chat" is still on when it sends. */
+  screenContext?: string
   /** The raw user message, BEFORE any OCR/context prepend. The main-chat door
    *  records THIS (not `prompt`) as the user turn on the kernel transcript, so the
    *  stored transcript stays clean of the contexted prompt while the adapter still

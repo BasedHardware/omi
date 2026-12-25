@@ -5,7 +5,6 @@
 // cosine similarity at query time (no per-query magnitude math). Vectors are
 // persisted as a raw little-endian Float32 BLOB — 3072 * 4 = 12288 bytes — using
 // the same codec as Track 3's task embeddings (`ipc/taskEmbeddingVector.ts`).
-import { createHash } from 'node:crypto'
 
 /** Dimension of a `gemini-embedding-001` vector. */
 export const EMBED_DIM = 3072
@@ -13,7 +12,7 @@ export const EMBED_DIM = 3072
 /** Byte length of a stored vector BLOB (Float32 little-endian). */
 export const EMBED_BLOB_BYTES = EMBED_DIM * 4
 
-/** Model id sent to the proxy and recorded in `rewind_embeddings.model`. */
+/** Model id sent to the proxy. */
 export const EMBED_MODEL = 'gemini-embedding-001'
 
 /**
@@ -38,45 +37,6 @@ export function dot(a: Float32Array, b: Float32Array): number {
   let sum = 0
   for (let i = 0; i < a.length; i++) sum += a[i] * b[i]
   return sum
-}
-
-/**
- * What actually gets embedded (and hashed) for a frame: the OCR text with its app
- * context prepended. Port of macOS `OCREmbeddingService.formatForEmbedding`
- * (OCREmbeddingService.swift:43-50) — `"[<app>] <windowTitle>\n<ocrText>"`, with
- * the title omitted when empty.
- *
- * The app name and window title are strong retrieval signal, and embedding raw OCR
- * alone throws it away: "that thing I had open in Figma", "the Slack thread about
- * billing" are exactly the queries semantic search exists to serve, and none of
- * that vocabulary is necessarily anywhere in the screen text.
- *
- * Deviation from macOS, deliberately: macOS emits a bare `"[]"` when the app name
- * is missing (it always has one; on Windows the foreground reader can come up
- * empty). An empty bracket is noise in the embedded text, so the context prefix is
- * dropped instead.
- *
- * NOTE this is what the content hash is taken over (macOS hashes the formatted
- * string too — OCREmbeddingService.swift:68). Two frames with identical OCR in
- * DIFFERENT apps are therefore distinct content and get their own vector, which is
- * the point. The ~20x dedup saving comes from consecutive screenshots of the SAME
- * window, which still compose byte-identically.
- */
-export function formatForEmbedding(ocrText: string, app: string, windowTitle: string): string {
-  const context = [app.trim() ? `[${app.trim()}]` : '', windowTitle.trim()]
-    .filter(Boolean)
-    .join(' ')
-  return context ? `${context}\n${ocrText}` : ocrText
-}
-
-/**
- * Content key for embedding dedup: the first 16 bytes of the SHA-256 of the
- * text, hex-encoded (32 chars). Matches macOS. 128 bits is far past the point
- * where a collision is plausible for a per-launch working set, and the short key
- * keeps the recent-hash cache small.
- */
-export function contentHash(text: string): string {
-  return createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 32)
 }
 
 /** One scored candidate: a content hash and its similarity to the query. */

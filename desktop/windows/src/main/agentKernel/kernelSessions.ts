@@ -42,7 +42,13 @@ import {
   type MaterializedAgentCard
 } from './agentThreadCards'
 import { getVoiceSeedContext, getVoiceSeedSnapshot } from './turnContext'
-import { boundedLimit, parseJsonObject, placeholders, sessionFromRow } from './kernelSupport'
+import {
+  TERMINAL_STATUSES,
+  boundedLimit,
+  parseJsonObject,
+  placeholders,
+  sessionFromRow
+} from './kernelSupport'
 import type { AgentRun, AgentSession, ConversationTurn } from './types'
 import type {
   InvalidateBindingsInput,
@@ -52,6 +58,9 @@ import type {
   StaleProcessLocalBindingsInput,
   StaleProcessLocalBindingsResult
 } from './kernelTypes'
+
+/** Set in a session's metadata while its model holds something from the screen. */
+const HOLDS_SCREEN_DATA = '$.holdsScreenData'
 
 export class KernelSessions extends KernelArtifacts {
   /**
@@ -415,6 +424,61 @@ export class KernelSessions extends KernelArtifacts {
     })
 
     return { sessionId: session?.sessionId, invalidatedBindingIds }
+  }
+
+  /** A session's model was given something from the screen (screen text with a chat
+   *  message, or the answer of a screen tool). Kept on the session row because native
+   *  agent sessions outlive the app. */
+  noteScreenDataShared(sessionId: string): void {
+    this.store.execute(
+      `UPDATE sessions SET metadata_json = json_set(metadata_json, ?, 1)
+       WHERE session_id = ? AND json_extract(metadata_json, ?) IS NULL`,
+      [HOLDS_SCREEN_DATA, sessionId, HOLDS_SCREEN_DATA]
+    )
+  }
+
+  /**
+   * "Screen Sharing in Chat" was switched off. Every session whose model saw screen data
+   * loses its live or resumable model session, and an answer still being written stops,
+   * so nothing already read goes out again. The transcript is untouched: the next message
+   * opens a new model session that starts from it.
+   */
+  forgetSharedScreenData(): void {
+    const holding = this.store.allRows(
+      'SELECT session_id FROM sessions WHERE json_extract(metadata_json, ?) IS NOT NULL',
+      [HOLDS_SCREEN_DATA]
+    )
+    for (const row of holding) {
+      const sessionId = String(row.session_id)
+      const active = this.store.allRows(
+        'SELECT binding_id FROM adapter_bindings WHERE session_id = ? AND status = ?',
+        [sessionId, 'active']
+      )
+      const now = Date.now()
+      this.withTransaction(() => {
+        for (const { binding_id } of active) {
+          this.updateBinding(String(binding_id), {
+            status: 'invalid',
+            invalidatedAtMs: now,
+            updatedAtMs: now
+          })
+        }
+        this.store.execute(
+          'UPDATE sessions SET metadata_json = json_remove(metadata_json, ?) WHERE session_id = ?',
+          [HOLDS_SCREEN_DATA, sessionId]
+        )
+      })
+      const running = this.store.allRows(
+        `SELECT run_id FROM runs
+         WHERE session_id = ? AND status NOT IN (${placeholders(TERMINAL_STATUSES.length)})`,
+        [sessionId, ...TERMINAL_STATUSES]
+      )
+      for (const { run_id } of running) {
+        this.cancelRun(String(run_id)).catch((error) =>
+          console.error('[kernel] could not stop a run that holds screen data:', error)
+        )
+      }
+    }
   }
 
   staleProcessLocalBindings(

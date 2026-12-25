@@ -30,6 +30,11 @@ import {
 } from './productToolExecutors'
 import { defaultProductToolExecutors, WINDOWS_SERVICEABLE_PRODUCT_TOOLS } from './toolRelayBridge'
 
+// Screen Sharing in Chat is on here; screenSharingPolicy.test.ts covers off.
+vi.mock('../appSettings', () => ({
+  getAppSettings: () => ({ chatScreenshotSharingEnabled: true })
+}))
+
 const ctx = (signal?: AbortSignal) => ({
   sessionId: 's1',
   adapterId: 'pi-mono',

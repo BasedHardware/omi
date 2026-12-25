@@ -19,9 +19,8 @@ vi.mock('../lib/firebase', () => ({
 }))
 vi.mock('../lib/pageCache', () => ({ invalidateConversationsCache: vi.fn() }))
 vi.mock('../lib/localAgent', () => ({ gatherLocalContext: async () => '' }))
-// Non-empty screen context so `prompt` (context-prepended) differs from the raw
-// user text — proving the model gets the contexted prompt while the transcript /
-// shared-thread saves store only the clean user message.
+// Non-empty screen text: it travels apart from `prompt`, so main can leave it out when
+// "Screen Sharing in Chat" is off by the time it sends.
 vi.mock('../lib/screenContext', () => ({ readCurrentScreen: async () => 'SCREEN_CTX' }))
 vi.mock('../lib/actionPlanner', () => ({
   looksLikeAction: () => false,
@@ -183,7 +182,11 @@ describe('useChat — pi_mono engine', () => {
     expect(result.current.history.at(-1)?.evidence).toEqual(evidence)
     // The model gets the context-prepended prompt; the transcript gets the clean
     // user text — the raw-vs-contexted split at the heart of INV-CHAT-1.
-    expect(sendArgs).toMatchObject({ prompt: 'SCREEN_CTX\n\nhello', cleanUserText: 'hello' })
+    expect(sendArgs).toMatchObject({
+      prompt: 'hello',
+      screenContext: 'SCREEN_CTX',
+      cleanUserText: 'hello'
+    })
 
     // INV-CHAT-1: exactly two shared-thread writes — human@start, ai@completion —
     // both OMITTING session_id (default shared thread), and the human write stores

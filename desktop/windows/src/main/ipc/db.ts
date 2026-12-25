@@ -35,7 +35,9 @@ import {
   recordVoiceTurnFailureOn,
   type VoiceTurnOutboxDb
 } from './voiceTurnOutbox'
-import { bufferToVector, vectorToBuffer } from './taskEmbeddingVector'
+import { screenWordSearch, type ScreenWordSearchOptions } from './screenWordSearch'
+import { selectWithoutScreenData } from './screenSqlSeal'
+import { bufferToVector } from './taskEmbeddingVector'
 import {
   TASK_TABLES_SCHEMA,
   insertLocalActionItemOn,
@@ -109,7 +111,6 @@ import {
   DROP_ORPHANED_EMBEDDING_MAPPINGS_SQL,
   DROP_ORPHANED_EMBEDDING_VECTORS_SQL,
   REWIND_COLUMNS_QUALIFIED,
-  rewindFramesNeedingEmbeddingSql,
   searchEmbeddingPageSql
 } from './rewindEmbeddingSql'
 import {
@@ -1497,7 +1498,7 @@ export function listRewindFramesSampled(
 // --- Track 4: Rewind FTS5 search ---
 // REWIND_COLUMNS_QUALIFIED (columns qualified to `rewind_frames.`, so the FTS
 // join's identically named ocr_text/window_title/app aren't ambiguous) is shared
-// with the backfill work-query and now lives in rewindEmbeddingSql.ts.
+// from rewindEmbeddingSql.ts.
 export function searchRewindFrames(query: string, limit = 500): RewindFrame[] {
   return timed('searchRewindFrames', () => {
     const match = buildRewindFtsMatch(query)
@@ -1510,6 +1511,19 @@ export function searchRewindFrames(query: string, limit = 500): RewindFrame[] {
           ORDER BY bm25(rewind_frames_fts) ASC, rewind_frames.ts DESC
           LIMIT ?`
     ).all(match, limit) as RewindFrame[]
+  })
+}
+
+/** The `semantic_search` tool's word search: date and app before the limit, no word
+ *  required. The Rewind search box keeps `searchRewindFrames` above. */
+export function searchScreenWords(query: string, options: ScreenWordSearchOptions): RewindFrame[] {
+  return timed('searchScreenWords', () => {
+    const search = screenWordSearch(query, options)
+    return search
+      ? (get()
+          .prepare(search.sql)
+          .all(...search.params) as RewindFrame[])
+      : []
   })
 }
 
@@ -1586,14 +1600,8 @@ export function rewindImagePathsBetween(fromMs: number, toMs: number): string[] 
 
 export function deleteRewindFramesOlderThan(cutoffTs: number): RewindFrame[] {
   const d = get()
-  const select = cachedStmt(
-    d,
-    `SELECT ${REWIND_COLUMNS} FROM rewind_frames WHERE ts < ?`
-  )
-  const del = cachedStmt(
-    d,
-    'DELETE FROM rewind_frames WHERE ts < ?'
-  )
+  const select = cachedStmt(d, `SELECT ${REWIND_COLUMNS} FROM rewind_frames WHERE ts < ?`)
+  const del = cachedStmt(d, 'DELETE FROM rewind_frames WHERE ts < ?')
   const pruneOlderThan = d.transaction((cutoff: number) => {
     const doomed = select.all(cutoff) as RewindFrame[]
     del.run(cutoff)
@@ -1609,6 +1617,8 @@ export function deleteRewindFramesOlderThan(cutoffTs: number): RewindFrame[] {
 
 // --- Track 4: Rewind semantic search ---
 // Frame -> content hash -> ONE L2-normalized Float32 vector per unique hash.
+// Read and delete only: screen text is no longer embedded (rewind/embeddingService.ts),
+// so these rows were written by earlier builds and age out with their frames.
 // Because the vectors are stored normalized, a dot product IS the cosine
 // similarity — see rewind/embedVector.ts.
 
@@ -1644,70 +1654,10 @@ export function pruneOrphanedRewindEmbeddings(): number {
   return before - count()
 }
 
-/** Frames that have OCR text but no embedding yet, newest first (the frames a
- *  user is most likely to search for). `excludeIds` drops frames the caller has
- *  already given up on this launch — without it, a batch that failed would be
- *  handed back forever and the sweep could never advance past it.
- *
- *  The length floor MUST match the queue's `MIN_EMBED_TEXT_LEN`. When it didn't,
- *  every too-short frame (lock screen, video, blank desktop) was returned here,
- *  refused by the queue, never given an embedding row — and so returned again,
- *  forever, monopolising the newest-first page until the backfill stalled outright.
- *  Whitespace-only text is caught by TRIM here and by `.trim()` there. */
-export function rewindFramesNeedingEmbedding(
-  limit: number,
-  excludeIds: number[] = []
-): RewindFrame[] {
-  return timed('rewindFramesNeedingEmbedding', () => {
-    return get()
-      .prepare(rewindFramesNeedingEmbeddingSql(excludeIds.length))
-      .all(...excludeIds, limit) as RewindFrame[]
-  })
-}
-
-/**
- * Point a frame at its content's vector, storing that vector only if this is the
- * first frame to carry the content. Duplicate frames therefore cost one small
- * mapping row instead of another 12KB copy, while staying just as findable.
- */
-export function upsertRewindEmbedding(
-  frameId: number,
-  hash: string,
-  vec: Float32Array,
-  model: string
-): void {
-  const d = get()
-  d.transaction(() => {
-    cachedStmt(
-      d,
-      `INSERT INTO rewind_embedding_vectors (hash, dim, model, vec, created_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(hash) DO UPDATE SET
-         dim = excluded.dim, model = excluded.model, vec = excluded.vec, created_at = excluded.created_at`
-    ).run(hash, vec.length, model, vectorToBuffer(vec), Date.now())
-    cachedStmt(
-      d,
-      `INSERT INTO rewind_embeddings (frame_id, hash) VALUES (?, ?)
-       ON CONFLICT(frame_id) DO UPDATE SET hash = excluded.hash`
-    ).run(frameId, hash)
-  })()
-}
-
-/** Map a frame to the content's vector WITHOUT re-storing the vector — the
- *  cache-hit path, when an identical screen was embedded earlier. Returns false
- *  when that vector is gone (retention pruned it), so the caller re-embeds. */
-export function linkRewindEmbedding(frameId: number, hash: string): boolean {
-  const d = get()
-  const exists = cachedStmt(d, 'SELECT 1 AS ok FROM rewind_embedding_vectors WHERE hash = ?').get(
-    hash
-  ) as { ok: number } | undefined
-  if (!exists) return false
-  cachedStmt(
-    d,
-    `INSERT INTO rewind_embeddings (frame_id, hash) VALUES (?, ?)
-     ON CONFLICT(frame_id) DO UPDATE SET hash = excluded.hash`
-  ).run(frameId, hash)
-  return true
+/** True while any frame still has a stored vector. Nothing creates new ones, so
+ *  this turns false for good once retention has dropped the last of them. */
+export function hasRewindEmbeddings(): boolean {
+  return cachedStmt(get(), 'SELECT 1 FROM rewind_embeddings LIMIT 1').get() !== undefined
 }
 
 /**
@@ -1791,6 +1741,13 @@ export function runReadonlySelect(sql: string): { columns: string[]; rows: unkno
   const columns = stmt.columns().map((c) => c.name)
   const rows = stmt.raw().all() as unknown[][]
   return { columns, rows }
+}
+
+/** The chat agent's SELECT while "Screen Sharing in Chat" is off: it runs over a copy
+ *  that holds no screen data, never over omi.db itself. */
+export function runSelectWithoutScreenData(sql: string): { columns: string[]; rows: unknown[][] } {
+  get() // creates the file and finishes any recovery before it is copied from
+  return selectWithoutScreenData(new Database(':memory:'), dbFilePath(), sql)
 }
 
 /** Escape LIKE metacharacters so a denylist term matches literally under an

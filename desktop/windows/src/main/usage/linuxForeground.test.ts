@@ -3,6 +3,7 @@ import {
   parseActiveWindowId,
   parsePidFromXprop,
   parseWindowTitle,
+  parseWmClass,
   exePathForPid
 } from './linuxForeground'
 
@@ -17,6 +18,18 @@ describe('parseActiveWindowId', () => {
   })
   it('returns null on unrelated output', () => {
     expect(parseActiveWindowId('garbage')).toBeNull()
+  })
+})
+
+describe('parseWmClass', () => {
+  it('extracts both names of the program', () => {
+    expect(parseWmClass('WM_CLASS(STRING) = "Navigator", "firefox"\n_NET_WM_PID...')).toEqual([
+      'Navigator',
+      'firefox'
+    ])
+  })
+  it('returns nothing when absent', () => {
+    expect(parseWmClass('WM_CLASS:  not found.')).toEqual([])
   })
 })
 

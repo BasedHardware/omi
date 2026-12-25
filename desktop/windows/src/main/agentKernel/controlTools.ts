@@ -35,6 +35,7 @@ import type { AgentRuntimeKernel } from './kernel'
 import type { DesktopAwarenessSnapshot, ExecuteAgentRunInput } from './kernelTypes'
 import { agentControlCapabilityManifest, agentControlInputSchema } from './controlToolManifest'
 import { agentCardStampMetadata } from './agentThreadCards'
+import { eventPayloadWithoutScreen, runInputWithoutScreen } from './screenFreeOutput'
 import { evaluateDesktopToolPolicy, type DesktopCoordinatorBundle } from './desktopToolPolicy'
 import {
   assertAgentSpawningAllowed,
@@ -1307,7 +1308,7 @@ function serializeRun(run: AgentRun): Record<string, unknown> {
       idempotencyKey: run.idempotencyKey,
       status: run.status,
       mode: run.mode,
-      input: parseJsonObject(run.inputJson),
+      input: runInputWithoutScreen(run),
       requestedModelId: run.requestedModelId,
       cwd: run.cwd,
       finalText: run.finalText,
@@ -1388,7 +1389,7 @@ function serializeEvent(event: AgentEvent): Record<string, unknown> {
     type: event.type,
     retentionClass: event.retentionClass,
     visibility: event.visibility,
-    payload: parseJsonObject(event.payloadJson),
+    payload: eventPayloadWithoutScreen(event),
     createdAtMs: event.createdAtMs
   }
 }

@@ -39,9 +39,9 @@ export function PrivacyTab(): React.JSX.Element {
   }
 
   // "Screen Sharing in Chat" (Mac's chatScreenshotSharingEnabled, default ON).
-  // The consent gate for the model-invoked capture_screen tool: on → Omi may
-  // capture the screen when you ask about it; off → the tool is refused. Turning
-  // it on captures nothing by itself — it only permits the tool.
+  // The consent gate for the screen in chat, voice and dictation: off → no screen
+  // text goes with a message or dictation, and the tools that read the screen or
+  // its history are refused.
   const [screenShareInChat, setScreenShareInChat] = useState<boolean | null>(null)
   useEffect(() => {
     window.omi
@@ -60,7 +60,7 @@ export function PrivacyTab(): React.JSX.Element {
         icon={Activity}
         dot={usage?.enabled ? 'on' : 'off'}
         title="App-usage tracking"
-        subtitle="Records which apps you actively use (app name only, never window titles) — locally — to improve memory ranking."
+        subtitle="Records which apps you use on this PC (names only, not window titles) to improve memories. App names can be sent to Omi when you chat and in the background."
         keywords="usage foreground app tracking privacy"
         control={
           <Toggle
@@ -107,7 +107,7 @@ export function PrivacyTab(): React.JSX.Element {
         icon={Monitor}
         dot={screenShareInChat ? 'on' : 'off'}
         title="Screen Sharing in Chat"
-        subtitle="Let Omi capture your screen when you ask about what's on it. Omi only captures when you ask — turning this on doesn't share anything on its own."
+        subtitle="Lets Omi use your screen when you chat, talk or dictate. Text from your screen can be sent to help, and Omi can take a screenshot when you ask about your screen. Taking actions in your apps has its own setting."
         keywords="screen sharing chat capture screenshot ask omi see my screen vision"
         control={
           <Toggle
@@ -120,8 +120,8 @@ export function PrivacyTab(): React.JSX.Element {
       />
       <SettingRow
         icon={ShieldCheck}
-        title="On-device by default"
-        subtitle="Your screen timeline, file index, and app usage stay on this PC. Only synthesized facts (memories) are sent to your Omi account, and only for features you turn on."
+        title="What Omi sends"
+        subtitle="Your screen history is saved on this PC. Depending on your plan and settings, Omi sends screen text or pictures to its servers and AI providers for chat, voice, dictation, focus, tasks and memories. App, file and folder names can be sent too."
         keywords="privacy local data on-device cloud"
       />
     </>

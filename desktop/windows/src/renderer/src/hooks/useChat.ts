@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { auth } from '../lib/firebase'
 import { invalidateConversationsCache } from '../lib/pageCache'
 import { gatherLocalContext } from '../lib/localAgent'
-import { readCurrentScreen } from '../lib/screenContext'
+import { readCurrentScreen, screenTextIfStillShared } from '../lib/screenContext'
 import { looksLikeAction, looksLikeRawPlan, planActions } from '../lib/actionPlanner'
 import { callAgentLLM } from '../lib/agentLLM'
 import { detectAgentTask, resolveTaskCwd } from '../lib/agentTask'
@@ -756,7 +756,11 @@ export function useChat(): UseChat {
     // attempt starts clean. Deliberately does NOT persist/save/unlatch — the
     // user-save (above), assistant bubble, and terminal handling (below) all live
     // OUTSIDE this helper so they run exactly once regardless of a retry.
-    const attempt = async (reqId: string, textToSend: string): Promise<MainChatResult> => {
+    const attempt = async (
+      reqId: string,
+      textToSend: string,
+      screenContext: string
+    ): Promise<MainChatResult> => {
       let attemptRunId: string | null = null
       assistantText = ''
       assistantEvidence = undefined
@@ -808,6 +812,7 @@ export function useChat(): UseChat {
         return await window.omi.mainChatSend({
           requestId: reqId,
           prompt: textToSend,
+          ...(screenContext ? { screenContext } : {}),
           cleanUserText: userMsg.content,
           chatId: chatIdRef.current ?? 'default',
           // A voice CASCADE turn threads its per-press turnId so the kernel user-turn
@@ -868,18 +873,16 @@ export function useChat(): UseChat {
     let errored = false
     let errorLine = ''
     try {
-      // Same hybrid context pre-step as the /v2/messages path (:578-591): prepend
-      // screen OCR + local KG context to the text SENT to the model, but persist
-      // only the raw user text. Plain string concat — never the context packet (§6).
+      // Same hybrid context pre-step as the /v2/messages path below: local KG context
+      // is prepended to the text SENT to the model, and only the raw user text is
+      // persisted. The screen text travels apart from it, so that main can leave it out
+      // of any try made after "Screen Sharing in Chat" went off.
       // Gathered ONCE and reused across a retry (the message hasn't changed).
       const [screenContext, localContext] = await Promise.all([
         readCurrentScreen(),
         gatherLocalContext(userMsg.content)
       ])
-      const contextParts = [screenContext, localContext].filter(Boolean)
-      const textToSend = contextParts.length
-        ? `${contextParts.join('\n\n')}\n\n${userMsg.content}`
-        : userMsg.content
+      const textToSend = localContext ? `${localContext}\n\n${userMsg.content}` : userMsg.content
 
       // One requestId for the WHOLE turn (both attempts). Main's recordSurfaceTurn
       // records the kernel human turn keyed by this requestId and dedups on it, so
@@ -889,7 +892,7 @@ export function useChat(): UseChat {
       // correlation uses a separate per-send clientId, and attempt 1 fully awaits +
       // unsubscribes before the retry subscribes, so there is no stream cross-talk.
       const requestId = crypto.randomUUID()
-      let result = await attempt(requestId, textToSend)
+      let result = await attempt(requestId, textToSend, screenContext)
       // First-chat not-ready recovery (#123): right after sign-in the owner/adapter
       // relay may not have reached main yet, so the FIRST send fails not-ready. Show
       // the interim copy, wait briefly, and retry ONCE (same requestId — see above).
@@ -904,7 +907,7 @@ export function useChat(): UseChat {
         writeAssistant(CHAT_NOT_READY_INTERIM)
         await new Promise<void>((resolve) => setTimeout(resolve, NOT_READY_RETRY_DELAY_MS))
         if (!isCurrent()) return
-        result = await attempt(requestId, textToSend)
+        result = await attempt(requestId, textToSend, screenContext)
       }
 
       // Transient rate-limit recovery: a backend 429 (this account sees 429 storms)
@@ -927,7 +930,7 @@ export function useChat(): UseChat {
         writeAssistant(CHAT_BUSY_RETRY_INTERIM)
         await new Promise<void>((resolve) => setTimeout(resolve, chatRateLimitBackoffMs(rl)))
         if (!isCurrent()) return
-        result = await attempt(requestId, textToSend)
+        result = await attempt(requestId, textToSend, screenContext)
         rateLimitRetries = rl
       }
       // Silent UX healing is fine; silent OPS is not (AGENTS.md). A 429 retry is a
@@ -1224,10 +1227,6 @@ export function useChat(): UseChat {
         readCurrentScreen(),
         gatherLocalContext(userMsg.content)
       ])
-      const contextParts = [screenContext, localContext].filter(Boolean)
-      const textToSend = contextParts.length
-        ? `${contextParts.join('\n\n')}\n\n${userMsg.content}`
-        : userMsg.content
       // Scope the send to the selected app/persona (backend keys the chat session by
       // this app_id — the persona mechanism). Query param, exactly like Mac threads
       // app_id; omitted when no app is selected so the URL is byte-identical to today.
@@ -1235,7 +1234,12 @@ export function useChat(): UseChat {
       const messagesUrl = sendAppId
         ? `${OMI_BASE}/v2/messages?app_id=${encodeURIComponent(sendAppId)}`
         : `${OMI_BASE}/v2/messages`
-      const doFetch = (): Promise<Response> => {
+      const doFetch = async (): Promise<Response> => {
+        // Checked for every try: the switch may go off during a rate-limit wait.
+        const contextParts = [await screenTextIfStillShared(screenContext), localContext].filter(
+          Boolean
+        )
+        const textToSend = [...contextParts, userMsg.content].join('\n\n')
         const request = fetch(messagesUrl, {
           method: 'POST',
           // BYOK: attach X-BYOK-* (all-or-none) when active so managed chat runs on

@@ -1,31 +1,22 @@
-// Proof that the embedding store's SQL does what the indexer assumes, in a REAL
-// SQLite database.
+// Proof that the embedding store's SQL does what search and retention assume, in a
+// REAL SQLite database.
 //
 // The statements under test are IMPORTED from ipc/rewindEmbeddingSql.ts, not
-// re-declared here. That is the point: db.ts's better-sqlite3 can't load under
-// plain-node vitest (Electron ABI), and the old version of this file coped by
-// pasting a "verbatim" copy of each statement — which then drifted from
-// production without a single test turning red (the work-query copy filtered
-// `ocr_text != ''` long after production moved to `LENGTH(TRIM(ocr_text)) >= 10`;
-// the paged-scan copy never grew the `LENGTH(v.vec)=…` guard). Importing the real
-// statements makes that class of divergence impossible.
+// re-declared here: db.ts's better-sqlite3 can't load under plain-node vitest
+// (Electron ABI), and a re-declared copy drifts from production without a single
+// test turning red.
 //
-// Two things here are load-bearing enough to pin:
-//   * RETENTION MUST REACH THE VECTORS. They are derived from the user's screen
-//     content, there is no FK/CASCADE (foreign_keys is off), and a vector that
-//     outlives its frame is exactly the data the user asked us to forget.
-//   * The backfill predicate. If it returned frames that already have an
-//     embedding, or frames too short to embed, the launch backfill would spin.
+// Load-bearing enough to pin: RETENTION MUST REACH THE VECTORS. They are derived
+// from the user's screen content, there is no FK/CASCADE (foreign_keys is off), and a
+// vector that outlives its frame is exactly the data the user asked us to forget.
 import { DatabaseSync } from 'node:sqlite'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { contentHash, l2Normalize, scanTopKBySimilarity } from './embedVector'
-import { MIN_EMBED_TEXT_LEN } from './embedQueue'
+import { l2Normalize, scanTopKBySimilarity } from './embedVector'
 import { bufferToVector, vectorToBuffer } from '../ipc/taskEmbeddingVector'
 import { applyRewindEmbeddingSchema } from '../ipc/rewindEmbeddingSchema'
 import {
   DROP_ORPHANED_EMBEDDING_MAPPINGS_SQL,
   DROP_ORPHANED_EMBEDDING_VECTORS_SQL,
-  rewindFramesNeedingEmbeddingSql,
   searchEmbeddingPageSql
 } from '../ipc/rewindEmbeddingSql'
 
@@ -56,13 +47,16 @@ const TOY_BLOB_BYTES = 2 * Float32Array.BYTES_PER_ELEMENT
 
 let db: DatabaseSync
 
+/** Earlier builds keyed a vector by the hash of its text; the text itself does here. */
+const contentHash = (text: string): string => text
+
 const addFrame = (id: number, ts: number, ocrText: string, indexed = 1): void => {
   db.prepare(
     'INSERT INTO rewind_frames (id, ts, ocr_text, image_path, indexed) VALUES (?, ?, ?, ?, ?)'
   ).run(id, ts, ocrText, `C:\\f\\${id}.jpg`, indexed)
 }
 
-/** The real upsert path: one vector per unique content, one mapping per frame. */
+/** Rows as earlier builds wrote them: one vector per unique content, one mapping per frame. */
 const embedFrame = (frameId: number, text: string, values: number[]): void => {
   const hash = contentHash(text)
   const vec = l2Normalize(Float32Array.from(values))
@@ -88,9 +82,6 @@ const counts = (): { frames: number; mappings: number; vectors: number } => ({
   vectors: (db.prepare('SELECT COUNT(*) AS n FROM rewind_embedding_vectors').get() as { n: number })
     .n
 })
-
-const needsEmbedding = (limit = 100): number[] =>
-  (db.prepare(rewindFramesNeedingEmbeddingSql(0)).all(limit) as { id: number }[]).map((r) => r.id)
 
 beforeEach(() => {
   db = new DatabaseSync(':memory:')
@@ -194,45 +185,6 @@ describe('storage (one vector per unique content)', () => {
       .prepare('SELECT frame_id FROM rewind_embeddings WHERE hash = ?')
       .all(contentHash('identical screen text')) as { frame_id: number }[]
     expect(hit).toHaveLength(10)
-  })
-})
-
-describe('the backfill work list', () => {
-  it('returns only OCR-indexed frames that have no embedding yet, newest first', () => {
-    addFrame(1, 1000, 'has text')
-    addFrame(2, 3000, 'has text too')
-    addFrame(3, 2000, '') // OCR found nothing — nothing to embed
-    addFrame(4, 4000, 'not OCRd yet', 0) // OCR hasn't run
-    embedFrame(1, 'has text', [1, 0]) // already embedded
-
-    expect(needsEmbedding()).toEqual([2]) // and NOT 1, 3, or 4
-  })
-
-  // The min-length floor, now that the test runs the REAL query. A frame whose OCR
-  // is one char short of MIN_EMBED_TEXT_LEN must NOT be handed to the backfill —
-  // the queue would refuse it, it would never earn an embedding row, and it would
-  // be returned forever, stalling the sweep at the head of the newest-first page.
-  // The old re-declared copy filtered `ocr_text != ''` and never checked this.
-  it('excludes frames whose OCR text is below the min-length floor', () => {
-    const belowLen = MIN_EMBED_TEXT_LEN - 1
-    addFrame(1, 1000, 'x'.repeat(belowLen)) // 9 chars — too short
-    addFrame(2, 2000, 'x'.repeat(MIN_EMBED_TEXT_LEN)) // 10 chars — exactly the floor
-    addFrame(3, 3000, `   ${'x'.repeat(belowLen)}   `) // 9 non-space chars, padded — TRIM catches it
-
-    // Only the ≥10-char frame qualifies; the short and whitespace-padded ones don't.
-    expect(needsEmbedding()).toEqual([2])
-  })
-
-  // C3: a frame that failed this launch is excluded IN SQL, so the sweep can move
-  // past it. Filtering it out afterwards made an all-failed page look like
-  // "caught up" and silently abandoned the rest of the launch's budget.
-  it('excludes the caller-supplied failed ids, so the sweep can advance past them', () => {
-    addFrame(1, 3000, 'failed frame text')
-    addFrame(2, 2000, 'good frame text')
-    // The REAL query with one exclusion placeholder; bind the excluded id, then limit.
-    const rows = db.prepare(rewindFramesNeedingEmbeddingSql(1)).all(1, 10) as { id: number }[]
-    // Frame 1 (the newest, and the one that failed) is skipped — frame 2 is reached.
-    expect(rows.map((r) => r.id)).toEqual([2])
   })
 })
 

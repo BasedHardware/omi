@@ -23,7 +23,7 @@ this is new work done since then.
 
 1. **Semantic search is not absent — it's a full hybrid FTS+vector implementation.** The prior
    audit called this "the single largest capability gap in Rewind." It is not a gap:
-   `embeddingService.ts`, `embedQueue.ts`, `embedVector.ts`, `embeddingClient.ts`, and
+   `embeddingService.ts`, `embedQueue.ts` (since removed, see the note under "OCR embeddings"), `embedVector.ts`, `embeddingClient.ts`, and
    `vectorSearchMerge.ts` implement Gemini `gemini-embedding-001` embeddings (3072-dim,
    L2-normalized), 100-item/60s batching with content-hash dedup, a launch backfill, and an
    FTS-leads/vector-adds-recall merge at a 0.5 cosine threshold — a close behavioral port of
@@ -128,14 +128,11 @@ every-3rd-frame throttle, battery OCR deferral.
 an external C# WinRT helper process (`src/main/ocr/`, `helperProcess.ts`), invoked both on the hot
 capture path (`captureService.ts` `refreshCurrentScreen`, single-flight) and via a 4s/5-frame
 backfill loop for anything the hot path skipped (`ocrService.ts:1-80`). What changed: the helper
-now returns per-line boxes (`result.lines`), and `persistFrameOcr` (`ocrPersist.ts:35-43`) writes
+now returns per-line boxes (`result.lines`), and `setRewindFrameOcr` (`ipc/db.ts`) writes
 them to `rewind_frames.ocr_lines_json` (`db.ts:682`, `ensureColumn`) alongside the flat text — the
 prior audit's "no bounding-box column" claim is no longer true. `getRewindFrameOcrLines`
 (`db.ts:1547-1556`, exposed via `ipc/rewind.ts:122-124` as `rewind:frameOcrLines`) feeds the
-renderer's highlight overlay (see the dedicated section below). `ocrPersist.ts`'s own doc comment
-documents a real prior bug it fixes: the two OCR writers (hot path vs backfill) used to diverge on
-whether they queued a frame for embedding, so "the great majority of frames were OCR'd and then
-never embedded at all" — now both writers funnel through one function.
+renderer's highlight overlay (see the dedicated section below).
 
 Mac's dHash-based *OCR* skip (as distinct from the capture-level dedup) and its every-3rd-frame
 throttle have no direct Windows analog — Windows instead OCRs nearly every captured frame inline,
@@ -152,6 +149,12 @@ that drove the High rating is closed. What remains is the external-process archi
 **What it is:** Vector-similarity search over screen history in addition to keyword search.
 
 **Where (Mac):** `Desktop/Sources/Rewind/Services/OCREmbeddingService.swift`, `RewindDatabase.swift`.
+
+**Changed December 2026:** Windows no longer embeds screen text. `embedQueue.ts`, the OCR enqueue and
+the launch backfill are gone, so no stored frame's text is sent to the embedding API. Keyword search is
+unchanged. `embeddingService.ts` only embeds the search query, and only while vectors stored by earlier
+builds remain (they are deleted with their frames by retention). The rest of this section describes the
+earlier build.
 
 **Windows status (was "Absent" — this is wrong, and was already wrong on 2026-08-20):** Present.
 `embeddingClient.ts` calls Gemini `gemini-embedding-001` via the desktop backend's proxy
@@ -299,7 +302,7 @@ since that path is dead on Mac itself.
 
 **Windows status (was "Absent, structural gap" — now closed):** Present.
 `rewind_frames.ocr_lines_json` (`db.ts:682`) persists the OCR helper's per-line boxes, written by
-`persistFrameOcr` (`ocrPersist.ts:35-43`) from both the capture-hot-path OCR and the backfill sweep.
+`setRewindFrameOcr` (`ipc/db.ts`) from both the capture-hot-path OCR and the backfill sweep.
 `getRewindFrameOcrLines` (`db.ts:1547-1556`) exposes them over IPC (`rewind:frameOcrLines`,
 `ipc/rewind.ts:122-124`). On the renderer side, `rewindOverlay.ts` provides the pure geometry:
 `containedImageRect` maps an `object-contain`-letterboxed image to its actual pixel rect, and

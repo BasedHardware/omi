@@ -18,8 +18,10 @@
 // Tasks UI uses (local-first + background REST under the relayed session), and every
 // read is local. Executors aim to RETURN `"Error: …"` strings rather than throw, so
 // the relay's tool_result contract holds; the relay bridge also catches a stray
-// throw as a final backstop. The one network-touching read (semantic_search's query
-// embedding) honors ctx.signal.
+// throw as a final backstop.
+//
+// SCREEN DATA. Every tool here that can return screen history obeys "Screen Sharing
+// in Chat" (screenSharingPolicy.ts).
 
 import type { ProductToolContext, ProductToolExecutor } from './toolRelayBridge'
 import type {
@@ -32,9 +34,18 @@ import type {
   RewindFrame
 } from '../../shared/types'
 import type { TaskSearchResult } from '../assistants/tasks/toolBackends'
-import { executeReadOnlySql } from '../assistants/core/readOnlySql'
+import type { VectorHit } from '../rewind/vectorSearchMerge'
+import type { ScreenWordSearchOptions } from '../ipc/screenWordSearch'
+import { executeReadOnlySql, type QueryRunner } from '../assistants/core/readOnlySql'
+import { isMissingScreenData } from '../ipc/screenSqlSeal'
 import { startOfDayOffset, startOfLocalDay } from '../../renderer/src/lib/localDay'
 import type { BackendJsonResult, BackendToolRequest } from './backendTools'
+import {
+  SCREEN_HISTORY_CAPABILITY,
+  isScreenSharingEnabled,
+  requireScreenSharing,
+  screenSharingDeniedMessage
+} from './screenSharingPolicy'
 
 // --- shared arg helpers ------------------------------------------------------
 
@@ -85,12 +96,10 @@ function formatDate(ts: number): string {
 // --- semantic_search / search_screen_history ---------------------------------
 
 export interface SemanticSearchDeps {
-  /** Embed the query text (RETRIEVAL_QUERY); null when signed-out / empty / backend down. */
-  embedQuery: (text: string) => Promise<Float32Array | null>
-  /** Vector search over rewind-frame embeddings. */
-  search: (query: Float32Array, limit: number) => Promise<{ frameId: number; similarity: number }[]>
-  /** Resolve frame rows by id. */
-  framesByIds: (ids: number[]) => Promise<RewindFrame[]>
+  /** Word search over screen text inside the date window (and app), best match first. */
+  wordSearch: (query: string, options: ScreenWordSearchOptions) => Promise<RewindFrame[]>
+  /** Frames close in meaning, from vectors already stored on this PC; [] when none. */
+  vectorSearch: (query: string, limit: number) => Promise<VectorHit[]>
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -99,22 +108,20 @@ const SEMANTIC_SIMILARITY_THRESHOLD = 0.3
 
 function bindSemanticSearchDeps(deps?: Partial<SemanticSearchDeps>): SemanticSearchDeps {
   return {
-    embedQuery:
-      deps?.embedQuery ??
-      (async (text) => (await import('../rewind/embeddingService')).embedRewindQuery(text)),
-    search:
-      deps?.search ??
-      (async (q, limit) => (await import('../ipc/db')).searchRewindEmbeddings(q, limit)),
-    framesByIds:
-      deps?.framesByIds ?? (async (ids) => (await import('../ipc/db')).rewindFramesByIds(ids))
+    wordSearch:
+      deps?.wordSearch ??
+      (async (q, options) => (await import('../ipc/db')).searchScreenWords(q, options)),
+    vectorSearch:
+      deps?.vectorSearch ??
+      (async (q, limit) => (await import('../rewind/embeddingService')).rewindVectorHits(q, limit))
   }
 }
 
 /**
- * `semantic_search` / `search_screen_history`. Embeds the query, ranks rewind-frame
- * embeddings, keeps hits above 0.3, applies the `days` + `app_filter` narrowing, and
- * formats Mac's prose block (ChatToolExecutor:1036-1055): a header line then one
- * `N. [date] app - title (screenshot_id, similarity)` row per hit with a 300-char
+ * `semantic_search` / `search_screen_history`. Word matches inside the `days` +
+ * `app_filter` window lead; older frames that still have a stored vector and match by
+ * meaning (similarity above 0.3) follow. Formats Mac's prose block (ChatToolExecutor:1036-1055): a header line
+ * then one `N. [date] app - title (screenshot_id, ...)` row per hit with a 300-char
  * OCR `Content:` preview.
  */
 export function createSemanticSearchExecutor(
@@ -127,35 +134,35 @@ export function createSemanticSearchExecutor(
     const days = Math.max(1, intArg(input.days) ?? 7)
     const appFilter = typeof input.app_filter === 'string' ? input.app_filter.trim() : null
     const limit = Math.min(Math.max(1, intArg(input.limit) ?? 15), 50)
-
-    const vec = await d.embedQuery(query)
-    if (!vec || aborted(ctx)) return emptySemanticSearchMessage(query, days, appFilter)
-
-    const scored = await d.search(vec, Math.max(limit * 2, 20))
     if (aborted(ctx)) return emptySemanticSearchMessage(query, days, appFilter)
-    const frames = await d.framesByIds(scored.map((s) => s.frameId))
-    const byId = new Map(frames.map((f) => [f.id, f] as const))
-    const cutoff = Date.now() - days * DAY_MS
-    const appNeedle = appFilter?.toLowerCase() ?? null
 
-    const hits: { frame: RewindFrame; similarity: number }[] = []
-    for (const s of scored) {
-      if (!(s.similarity > SEMANTIC_SIMILARITY_THRESHOLD)) continue
-      const frame = byId.get(s.frameId)
-      if (!frame) continue
-      if (frame.ts < cutoff) continue
-      if (appNeedle && !(frame.app ?? '').toLowerCase().includes(appNeedle)) continue
-      hits.push({ frame, similarity: s.similarity })
-      if (hits.length >= limit) break
-    }
+    const cutoff = Date.now() - days * DAY_MS
+    const [words, vectors] = await Promise.all([
+      d.wordSearch(query, { since: cutoff, app: appFilter || undefined, limit }),
+      d.vectorSearch(query, Math.max(limit * 2, 20))
+    ])
+    const appNeedle = appFilter?.toLowerCase() ?? null
+    const seen = new Set<number | undefined>()
+    const hits = [
+      ...words.map((frame) => ({ frame, match: 'word match' })),
+      ...vectors
+        .filter((v) => v.similarity > SEMANTIC_SIMILARITY_THRESHOLD)
+        .map((v) => ({ frame: v.frame, match: `similarity: ${v.similarity.toFixed(2)}` }))
+    ]
+      .filter(({ frame }) => {
+        if (frame.ts < cutoff || seen.has(frame.id)) return false
+        if (appNeedle && !(frame.app ?? '').toLowerCase().includes(appNeedle)) return false
+        seen.add(frame.id)
+        return true
+      })
+      .slice(0, limit)
     if (hits.length === 0) return emptySemanticSearchMessage(query, days, appFilter)
 
     const lines: string[] = [`Found ${hits.length} screenshot(s) matching "${query}":`]
-    hits.forEach((hit, i) => {
-      const f = hit.frame
+    hits.forEach(({ frame: f, match }, i) => {
       const titlePart = f.windowTitle ? ` - ${f.windowTitle}` : ''
       lines.push(
-        `\n${i + 1}. [${formatDate(f.ts)}] ${f.app || 'Unknown'}${titlePart} (screenshot_id: ${f.id}, similarity: ${hit.similarity.toFixed(2)})`
+        `\n${i + 1}. [${formatDate(f.ts)}] ${f.app || 'Unknown'}${titlePart} (screenshot_id: ${f.id}, ${match})`
       )
       const ocr = (f.ocrText ?? '').slice(0, 300).replace(/\n/g, ' ').trim()
       if (ocr) lines.push(`   Content: ${ocr}`)
@@ -543,7 +550,10 @@ export const AGENT_SQL_TABLE_ALLOWLIST: ReadonlySet<string> = new Set([
 
 export interface ExecuteSqlDeps {
   /** Read-only SELECT runner over omi.db (db.ts:runReadonlySelect). */
-  runQuery: (sql: string) => { columns: string[]; rows: unknown[][] }
+  runQuery: QueryRunner
+  /** The same, over a copy that holds no screen data (db.ts:runSelectWithoutScreenData). */
+  runWithoutScreen: QueryRunner
+  isSharingEnabled: () => boolean
 }
 
 /**
@@ -553,11 +563,34 @@ export interface ExecuteSqlDeps {
  * PRAGMA / ATTACH is rejected before the query reaches the DB, and the runner
  * (`runReadonlySelect`) re-checks `stmt.reader` as a second wall. Errors are
  * returned as `Error: …` strings so the tool loop continues.
+ *
+ * With "Screen Sharing in Chat" off, the query runs over a copy that has no screen data
+ * at all (screenSqlSeal.ts). Tasks, conversations, memories and app usage keep working.
  */
 export function createExecuteSqlExecutor(deps?: Partial<ExecuteSqlDeps>): ProductToolExecutor {
   return async (input) => {
-    const runQuery = deps?.runQuery ?? (await import('../ipc/db')).runReadonlySelect
-    return executeReadOnlySql(input.query, runQuery, AGENT_SQL_TABLE_ALLOWLIST)
+    if ((deps?.isSharingEnabled ?? isScreenSharingEnabled)()) {
+      const runQuery = deps?.runQuery ?? (await import('../ipc/db')).runReadonlySelect
+      return executeReadOnlySql(input.query, runQuery, AGENT_SQL_TABLE_ALLOWLIST)
+    }
+    const runWithoutScreen =
+      deps?.runWithoutScreen ?? (await import('../ipc/db')).runSelectWithoutScreenData
+    let askedForScreen = false
+    const answer = executeReadOnlySql(
+      input.query,
+      (sql) => {
+        try {
+          return runWithoutScreen(sql)
+        } catch (error) {
+          askedForScreen = isMissingScreenData(error)
+          throw error
+        }
+      },
+      AGENT_SQL_TABLE_ALLOWLIST
+    )
+    return askedForScreen
+      ? screenSharingDeniedMessage('execute_sql', SCREEN_HISTORY_CAPABILITY)
+      : answer
   }
 }
 
@@ -903,6 +936,7 @@ export interface DailyRecapDeps {
   focusSessions: (sinceMs: number) => FocusSessionRecord[]
   memories: (from: number, to: number, limit: number) => { content: string; category: string }[]
   insights: (limit: number) => InsightRecord[]
+  isSharingEnabled: () => boolean
 }
 
 function bindDailyRecapDeps(deps?: Partial<DailyRecapDeps>): DailyRecapDeps {
@@ -917,7 +951,8 @@ function bindDailyRecapDeps(deps?: Partial<DailyRecapDeps>): DailyRecapDeps {
     actionItems: deps?.actionItems ?? (() => []),
     focusSessions: deps?.focusSessions ?? (() => []),
     memories: deps?.memories ?? (() => []),
-    insights: deps?.insights ?? (() => [])
+    insights: deps?.insights ?? (() => []),
+    isSharingEnabled: deps?.isSharingEnabled ?? isScreenSharingEnabled
   }
 }
 
@@ -926,6 +961,8 @@ function bindDailyRecapDeps(deps?: Partial<DailyRecapDeps>): DailyRecapDeps {
  * 1=yesterday, N=past N days), composed entirely from LOCAL reads: app usage
  * (rewind aggregate), conversations, tasks created, focus sessions, recent
  * memories, and proactive observations. Matches the Mac recap's section layout.
+ * With "Screen Sharing in Chat" off, the sections read off the screen (apps, focus,
+ * observations) are left out and the recap says so.
  */
 export function createGetDailyRecapExecutor(deps?: Partial<DailyRecapDeps>): ProductToolExecutor {
   return async (input, ctx) => {
@@ -944,7 +981,8 @@ export function createGetDailyRecapExecutor(deps?: Partial<DailyRecapDeps>): Pro
 
     // Apps: per-app minutes (re-aggregate the (app,window) rows by app).
     const byApp = new Map<string, { count: number; first: number; last: number }>()
-    for (const r of d.appActivity(from, to)) {
+    const sharing = d.isSharingEnabled()
+    for (const r of sharing ? d.appActivity(from, to) : []) {
       const e = byApp.get(r.app) ?? { count: 0, first: r.firstSeen, last: r.lastSeen }
       e.count += r.count
       e.first = Math.min(e.first, r.firstSeen)
@@ -957,14 +995,18 @@ export function createGetDailyRecapExecutor(deps?: Partial<DailyRecapDeps>): Pro
 
     const convos = d.conversations().filter((c) => inWindow(c.createdAt))
     const tasks = d.actionItems().filter((t) => !t.deleted && inWindow(t.createdAt))
-    const focus = d.focusSessions(from).filter((f) => inWindow(f.createdAt))
+    const focus = sharing ? d.focusSessions(from).filter((f) => inWindow(f.createdAt)) : []
     const memories = d.memories(from, to, 10)
-    const observations = d.insights(30).filter((i) => inWindow(i.ts))
+    const observations = sharing ? d.insights(30).filter((i) => inWindow(i.ts)) : []
 
     const out: string[] = [`# ${label} Recap`, '']
 
-    out.push(`## Apps (${apps.length} apps)`)
-    if (apps.length === 0) out.push('No screen activity recorded.')
+    out.push(sharing ? `## Apps (${apps.length} apps)` : '## Apps and focus')
+    if (!sharing) {
+      out.push(
+        'Not included: "Screen Sharing in Chat" is turned off. The user can enable it in Settings → Privacy.'
+      )
+    } else if (apps.length === 0) out.push('No screen activity recorded.')
     else {
       for (const a of apps.slice(0, 20)) {
         const minutes = Math.round((a.count * RECAP_FRAME_SECONDS) / 60)
@@ -1041,7 +1083,8 @@ async function bindDailyRecapProd(): Promise<DailyRecapDeps> {
     actionItems: () => db.getLocalActionItems({ limit: 500 }),
     focusSessions: (sinceMs) => db.listFocusSessions(sinceMs),
     memories: (from, to, limit) => db.recentMemoriesInWindow(from, to, limit),
-    insights: (limit) => db.recentInsights(limit)
+    insights: (limit) => db.recentInsights(limit),
+    isSharingEnabled: isScreenSharingEnabled
   }
 }
 
@@ -1147,7 +1190,7 @@ export function createSaveKnowledgeGraphExecutor(
  */
 export function tierAProductToolExecutors(): [string, ProductToolExecutor][] {
   return [
-    ['semantic_search', createSemanticSearchExecutor()],
+    ['semantic_search', requireScreenSharing('semantic_search', createSemanticSearchExecutor())],
     ['search_tasks', createSearchTasksExecutor()],
     ['get_action_items', createGetActionItemsExecutor()],
     ['create_action_item', createCreateActionItemExecutor()],
@@ -1173,7 +1216,7 @@ export function tierBProductToolExecutors(): [string, ProductToolExecutor][] {
     ['get_conversations', createGetConversationsExecutor()],
     ['search_conversations', createSearchConversationsExecutor()],
     ['get_goals', createGetGoalsExecutor()],
-    ['get_work_context', createGetWorkContextExecutor()],
+    ['get_work_context', requireScreenSharing('get_work_context', createGetWorkContextExecutor())],
     ['get_daily_recap', createGetDailyRecapExecutor()],
     ['save_knowledge_graph', createSaveKnowledgeGraphExecutor()]
   ]

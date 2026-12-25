@@ -1,0 +1,9 @@
+{
+  "changes": [
+    "Screen Sharing in Chat now covers everything it says: when it is off, no text from your screen goes with chat, voice or dictation, and Omi's tools cannot read your screen history. Switching it off also ends the AI sessions that saw your screen since this update.",
+    "Omi takes no screenshot for chat or voice while a private, login or excluded window is on your screen.",
+    "Omi no longer sends screen text to build Rewind search. Word search works as before.",
+    "On plans without screen AI, Omi no longer sends screen pictures or text for focus, tasks and memories.",
+    "Settings and setup now say plainly what Omi sends from your screen."
+  ]
+}

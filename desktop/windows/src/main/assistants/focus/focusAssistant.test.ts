@@ -5,11 +5,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
+  refused: vi.fn(async () => false),
   settings: {
     focusEnabled: true,
     focusNotificationsEnabled: true,
     focusCooldownMinutes: 10,
-    focusExcludedApps: [] as string[]
+    focusExcludedApps: [] as string[],
+    screenAnalysisEnabled: true
   },
   showGlow: vi.fn(),
   notifyProactive: vi.fn(),
@@ -34,6 +36,7 @@ const h = vi.hoisted(() => ({
 }))
 
 vi.mock('../../appSettings', () => ({ getAppSettings: () => h.settings }))
+vi.mock('../core/screenAiPlan', () => ({ screenAiRefusedByPlan: h.refused }))
 vi.mock('../../glow/glowWindow', () => ({ showGlow: h.showGlow }))
 vi.mock('../core/notify', () => ({ notifyProactive: h.notifyProactive }))
 vi.mock('./persist', () => ({ persistFocusSession: h.persistFocusSession }))
@@ -78,6 +81,7 @@ beforeEach(() => {
   h.settings.focusEnabled = true
   h.settings.focusNotificationsEnabled = true
   h.settings.focusExcludedApps = []
+  h.settings.screenAnalysisEnabled = true
   vi.clearAllMocks()
   h.persistFocusSession.mockReturnValue(1)
   h.readFrameImageBase64.mockResolvedValue('BASE64')
@@ -85,6 +89,45 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.restoreAllMocks())
+
+describe('a plan the server refuses', () => {
+  it('sends no picture, and works again as soon as the plan allows it', async () => {
+    h.analyzeScreenshot.mockResolvedValue(verdict())
+    const a = new FocusAssistant()
+    h.refused.mockResolvedValueOnce(true)
+    await a.analyze(frame())
+    expect(h.readFrameImageBase64).not.toHaveBeenCalled()
+    expect(h.analyzeScreenshot).not.toHaveBeenCalled()
+
+    await a.analyze(frame({ id: 2 }))
+    expect(h.analyzeScreenshot).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('turned off while the plan is being checked', () => {
+  it.each([
+    ['Focus', () => (h.settings.focusEnabled = false)],
+    ['Focus notifications', () => (h.settings.focusNotificationsEnabled = false)],
+    ['Screen Analysis', () => (h.settings.screenAnalysisEnabled = false)],
+    ['an app exclusion', () => (h.settings.focusExcludedApps = ['Chrome'])]
+  ])('%s: sends no picture', async (_name, turnOff) => {
+    h.refused.mockImplementationOnce(async () => {
+      turnOff()
+      return false
+    })
+    await new FocusAssistant().analyze(frame())
+    expect(h.analyzeScreenshot).not.toHaveBeenCalled()
+  })
+
+  it('sends no picture when it is turned off while the picture is being read', async () => {
+    h.readFrameImageBase64.mockImplementationOnce(async () => {
+      h.settings.focusEnabled = false
+      return 'BASE64'
+    })
+    await new FocusAssistant().analyze(frame())
+    expect(h.analyzeScreenshot).not.toHaveBeenCalled()
+  })
+})
 
 describe('isEnabled — the master AND-gate', () => {
   it('is true only when BOTH focusEnabled and focusNotificationsEnabled are on', () => {

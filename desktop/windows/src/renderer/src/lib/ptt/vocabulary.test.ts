@@ -15,12 +15,16 @@ import {
 import type { RewindFrame } from '../../../../shared/types'
 
 type Bridge = {
+  getChatScreenshotSharing?: () => Promise<boolean>
   screenReadText?: () => Promise<string>
   rewindFrames?: (from: number, to: number) => Promise<RewindFrame[]>
 }
 
+/** Screen sharing is on unless a test says otherwise. */
 function setBridge(omi: Bridge): void {
-  ;(globalThis as Record<string, unknown>).window = { omi }
+  ;(globalThis as Record<string, unknown>).window = {
+    omi: { getChatScreenshotSharing: async () => true, ...omi }
+  }
 }
 
 function frame(p: Partial<RewindFrame>): RewindFrame {
@@ -115,6 +119,39 @@ describe('collectPttKeywords', () => {
     setBridge({ screenReadText: async () => 'Photoshop', rewindFrames: async () => [] })
     const terms = (await collectPttKeywords(1000)).map((t) => t.toLowerCase())
     expect(terms).toContain('photoshop')
+  })
+})
+
+describe('Screen Sharing in Chat', () => {
+  const screen = {
+    screenReadText: vi.fn(async () => 'Photoshop'),
+    rewindFrames: vi.fn(async () => [frame({ app: 'Illustrator', ocrText: 'Lightroom' })])
+  }
+  beforeEach(() => {
+    vi.clearAllMocks()
+    userVocabulary.mockReturnValue(['Zephyrine'])
+  })
+
+  it('on: hints include words from the screen, as before', async () => {
+    setBridge(screen)
+    expect(await collectPttKeywords(1000)).toEqual(
+      expect.arrayContaining(['Zephyrine', 'Photoshop', 'Illustrator', 'Lightroom'])
+    )
+  })
+
+  it.each([
+    ['off', async () => false],
+    [
+      'unreadable',
+      async () => {
+        throw new Error('ipc gone')
+      }
+    ]
+  ])('%s: only the user’s own words are sent, and the screen is not read', async (_n, sharing) => {
+    setBridge({ ...screen, getChatScreenshotSharing: sharing })
+    expect(await collectPttKeywords(1000)).toEqual(['Zephyrine'])
+    expect(screen.screenReadText).not.toHaveBeenCalled()
+    expect(screen.rewindFrames).not.toHaveBeenCalled()
   })
 })
 

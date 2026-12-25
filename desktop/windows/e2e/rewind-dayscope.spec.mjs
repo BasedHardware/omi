@@ -6,7 +6,7 @@
 //
 // Hermetic: OMI_E2E_FAKE_AUTH mounts the authed shell offline; a throwaway
 // --user-data-dir + OMI_DB_PATH seed the SQLite frames and their JPEGs; the
-// embedding indexer is pointed at a local stub via the relayed session's
+// query embedder is pointed at a local stub via the relayed session's
 // desktopApiBase (no live API, no real credentials). The stub's semantic space is
 // rigged so the query aligns with a NO-KEYWORD frame — proving the "Related"
 // (semantic) affordance renders alongside keyword hits.
@@ -49,28 +49,18 @@ const startOfDay = (ts) => {
   return d.getTime()
 }
 
-// macOS-parity composition the app embeds: "[<app>] <windowTitle>\n<ocrText>".
-const embedded = (app, title, ocr) => `[${app}] ${title}\n${ocr}`
-
 // The keyword frame (contains the query words) and the semantic-only frame (shares
 // NO word with the query — findable ONLY via vector recall).
 const KW_OCR = 'Q3 quarterly revenue projections for the board deck'
 const SEM_OCR = 'gradient descent optimizer learning rate schedule'
-const KW_DOC = embedded('Slides', 'board deck — Q3 review', KW_OCR)
-const SEM_DOC = embedded('Notes', 'ml study notes', SEM_OCR)
 
 function basisVector(index) {
   const v = new Array(EMBED_DIM).fill(0)
   v[index] = 1
   return v
 }
-// Query aligns with the semantic frame (cosine 1.0); everything else orthogonal.
-function vectorForText(text) {
-  if (text === SEM_DOC) return basisVector(0)
-  if (text === QUERY) return basisVector(0)
-  if (text === KW_DOC) return basisVector(1)
-  return basisVector(7)
-}
+// The query's vector equals the one stored for the semantic frame (cosine 1.0).
+const vectorForText = (text) => basisVector(text === QUERY ? 0 : 7)
 
 async function startProxyStub() {
   const server = createServer((req, res) => {
@@ -79,19 +69,9 @@ async function startProxyStub() {
     req.on('end', () => {
       const payload = JSON.parse(body || '{}')
       res.writeHead(200, { 'Content-Type': 'application/json' })
-      if (req.url.endsWith(':batchEmbedContents')) {
-        res.end(
-          JSON.stringify({
-            embeddings: payload.requests.map((r) => ({
-              values: vectorForText(r.content.parts[0].text)
-            }))
-          })
-        )
-      } else {
-        res.end(
-          JSON.stringify({ embedding: { values: vectorForText(payload.content.parts[0].text) } })
-        )
-      }
+      res.end(
+        JSON.stringify({ embedding: { values: vectorForText(payload.content.parts[0].text) } })
+      )
     })
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
@@ -111,7 +91,10 @@ function seed(dir, dbPath) {
       window_title TEXT NOT NULL DEFAULT '', process_name TEXT NOT NULL DEFAULT '',
       ocr_text TEXT NOT NULL DEFAULT '', image_path TEXT NOT NULL,
       width INTEGER NOT NULL DEFAULT 0, height INTEGER NOT NULL DEFAULT 0,
-      indexed INTEGER NOT NULL DEFAULT 0);`)
+      indexed INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE rewind_embeddings (frame_id INTEGER PRIMARY KEY, hash TEXT);
+    CREATE TABLE rewind_embedding_vectors (
+      hash TEXT PRIMARY KEY, dim INTEGER, model TEXT, vec BLOB, created_at INTEGER);`)
   const insert = db.prepare(
     `INSERT INTO rewind_frames (id, ts, app, window_title, process_name, ocr_text, image_path, width, height, indexed)
      VALUES (?, ?, ?, ?, ?, ?, ?, 320, 200, 1)`
@@ -147,6 +130,12 @@ function seed(dir, dbPath) {
   add(past, 'Slides', 'board deck — Q3 review', KW_OCR, JPEGS[1])
   add(past + 8e3, 'Slides', 'board deck — Q3 review', `${KW_OCR} (slide 2)`, JPEGS[1])
   add(past + 45 * 60e3, 'Notes', 'ml study notes', SEM_OCR, JPEGS[2])
+  // A vector an earlier build stored for the semantic-only frame. This build adds none.
+  db.prepare('INSERT INTO rewind_embeddings (frame_id, hash) VALUES (?, ?)').run(id, 'sem')
+  db.prepare(
+    `INSERT INTO rewind_embedding_vectors (hash, dim, model, vec, created_at)
+     VALUES ('sem', ?, 'gemini-embedding-001', ?, ?)`
+  ).run(EMBED_DIM, new Uint8Array(new Float32Array(basisVector(0)).buffer), past)
   db.close()
 }
 
@@ -189,6 +178,8 @@ test('day-scoped Rewind: browse, calendar, search results, drill-down, empty day
   const dir = mkdtempSync(path.join(tmpdir(), 'omi-rewind-dayscope-'))
   const dbPath = path.join(dir, 'omi.db')
   seed(dir, dbPath)
+  // Never picture the machine running the test: only the seeded frames exist.
+  writeFileSync(path.join(dir, 'rewind-settings.json'), JSON.stringify({ captureEnabled: false }))
   const stub = await startProxyStub()
 
   const app = await electron.launch({
@@ -221,9 +212,9 @@ test('day-scoped Rewind: browse, calendar, search results, drill-down, empty day
     await window.omi.rewindSetSettings({ ...s, captureEnabled: false })
   })
 
-  // Arm the embedding session (points the indexer at the stub) until the backfill
-  // has embedded the seeded frames — so semantic recall has vectors to find.
-  await until('backfill to embed the seeded frames', async () => {
+  // Arm the embedding session (points the query embedder at the stub) until the
+  // query matches the vector seeded for the semantic-only frame.
+  await until('semantic recall over the seeded vector', async () => {
     await page.evaluate(
       (base) => window.omi.rewindSetEmbedSession({ desktopApiBase: base, token: 'e2e-token' }),
       stub.base

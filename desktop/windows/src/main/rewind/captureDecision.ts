@@ -49,7 +49,7 @@ function isExcluded(appName: string, processName: string, excludedApps: string[]
 // True when the window title looks like a login / password / private-browsing
 // screen — so Rewind skips it even when the app itself isn't excluded (e.g. a
 // login page in a normal browser).
-function isSensitiveTitle(windowTitle: string): boolean {
+export function isSensitiveTitle(windowTitle: string): boolean {
   const t = windowTitle.toLowerCase()
   return SENSITIVE_WINDOW_MARKERS.some((m) => t.includes(m))
 }

@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-privacy.png",
+      "platform": "desktop-windows",
+      "description": "Settings, Privacy",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "002-desktop-windows-rewind-capture.png",
+      "platform": "desktop-windows",
+      "description": "Settings, Rewind, Capture my screen",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "003-desktop-windows-rewind-goals.png",
+      "platform": "desktop-windows",
+      "description": "Settings, Rewind, screen memories and suggested goals",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "004-desktop-windows-general-screen-analysis.png",
+      "platform": "desktop-windows",
+      "description": "Settings, General, Screen Analysis",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "005-desktop-windows-advanced-sticky-notes.png",
+      "platform": "desktop-windows",
+      "description": "Settings, Advanced, Windows Sticky Notes",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "006-desktop-windows-connections-sticky-notes.png",
+      "platform": "desktop-windows",
+      "description": "Connections, Sticky Notes",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "007-desktop-windows-onboarding-trust.png",
+      "platform": "desktop-windows",
+      "description": "Setup, permissions intro",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "008-desktop-windows-onboarding-screen.png",
+      "platform": "desktop-windows",
+      "description": "Setup, screen step",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    },
+    {
+      "file": "009-desktop-windows-notifications-memories.png",
+      "platform": "desktop-windows",
+      "description": "Settings, Notifications, Extract memories from your screen",
+      "captured_by": "agent",
+      "source": "playwright-e2e"
+    }
+  ]
+}

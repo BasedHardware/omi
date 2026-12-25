@@ -129,7 +129,7 @@ export function RewindTab(): React.JSX.Element {
         icon={Monitor}
         dot={rewind?.captureEnabled ? 'on' : 'off'}
         title="Capture my screen"
-        subtitle="A local, searchable timeline stored only on this PC — never uploaded."
+        subtitle="A searchable history of your screen, saved on this PC. Chat and other features can send parts of it to Omi and its AI providers."
         keywords="rewind screen capture record"
         control={
           <Toggle
@@ -283,7 +283,7 @@ export function RewindTab(): React.JSX.Element {
         icon={Brain}
         dot={screenSynth?.enabled ? 'on' : 'off'}
         title="Screen activity → memories"
-        subtitle="Turns recent on-screen text (from Rewind) into memories. On-device redaction first; skips private/incognito windows. Off by default — writes to your Omi account."
+        subtitle="Turns on-screen text into memories. Sends the text and window titles to Omi and its AI providers, with common private details removed from the text. Skips private windows. Needs a paid plan. Off by default."
         keywords="synthesis screen memories gemini"
         control={
           <Toggle
@@ -354,7 +354,6 @@ export function RewindTab(): React.JSX.Element {
             <button onClick={() => window.omi.insightTest()} className="btn-ghost self-start">
               Send a test notification
             </button>
-
           </div>
         )}
       </SettingRow>
@@ -363,7 +362,7 @@ export function RewindTab(): React.JSX.Element {
         icon={Target}
         dot={goalAutoGen ? 'on' : 'off'}
         title="Automatically suggest goals"
-        subtitle="Occasionally reviews your memories, conversations, and tasks on-device and creates a goal it thinks fits you. Off by default; you can always use Suggest on the Goals page."
+        subtitle="Occasionally uses AI to review your memories, conversations, and tasks and creates a goal it thinks fits you. Off by default; you can always use Suggest on the Goals page."
         keywords="goals suggest auto generate proactive"
         control={
           <Toggle

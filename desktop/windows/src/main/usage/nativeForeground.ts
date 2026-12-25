@@ -1,3 +1,5 @@
+import { win32 } from 'path'
+import { listProcesses } from '../meeting/processSnapshot'
 import {
   linuxAvailable,
   getLinuxForegroundExePath,
@@ -67,6 +69,23 @@ export type ForegroundFrame = {
   pid: number | null
 }
 
+/** One top-level window. `program` is the owning exe's name without `.exe`, null when it
+ *  cannot be read. */
+export type OpenWindow = {
+  title: string
+  program: string | null
+  className: string | null
+  minimized: boolean
+  cloaked: boolean
+  rect: ForegroundRect | null
+}
+
+/** A store app's window belongs to this host; the app itself owns the window inside. */
+const APP_FRAME_HOST = 'applicationframehost'
+const APP_CORE_WINDOW_CLASS = 'Windows.UI.Core.CoreWindow'
+// Browsers put "(Incognito)" / "InPrivate" after the page title, which can be long.
+const MAX_TITLE_CHARS = 4096
+
 const NO_FRAME: ForegroundFrame = {
   handle: null,
   rect: null,
@@ -97,6 +116,9 @@ type Win32 = {
   // Foreground window's DWM extended frame bounds + state flags — the geometry
   // source for anything drawn around a window (the focus halo).
   getForegroundWindowFrame: () => ForegroundFrame
+  // Every visible top-level window of other apps, minimized ones included; null when
+  // Windows could not list them.
+  listOpenWindows: () => OpenWindow[] | null
   // Fire `cb` whenever the foreground window changes. Returns an unsubscribe.
   subscribeForegroundChange: (cb: () => void) => () => void
 }
@@ -141,6 +163,16 @@ function load(): Win32 | null {
     const IsIconic = user32.func('bool IsIconic(void* hWnd)')
     const IsWindowVisible = user32.func('bool IsWindowVisible(void* hWnd)')
     void RECT
+    const EnumWindowsProc = koffi.proto(
+      'bool __stdcall OMI_EnumWindowsProc(void* hWnd, intptr lParam)'
+    )
+    const EnumWindows = user32.func('__stdcall', 'EnumWindows', 'bool', [
+      koffi.pointer(EnumWindowsProc),
+      'intptr'
+    ])
+    const FindWindowExW = user32.func(
+      'void* FindWindowExW(void* hWndParent, void* hWndChildAfter, str16 lpszClass, str16 lpszWindow)'
+    )
 
     // dwmapi is loaded lazily-but-eagerly here alongside user32; if it is
     // unavailable the frame reader falls back to GetWindowRect (and the halo's
@@ -239,9 +271,9 @@ function load(): Win32 | null {
 
     // Read an HWND's title text. Returns null on any edge. Titles can be long
     // (browser tabs include the page name), so allow 512 UTF-16 chars.
-    const titleFromHwnd = (hwnd: unknown): string | null => {
-      const buf = Buffer.alloc(1024)
-      const n = GetWindowTextW(hwnd, buf, 512)
+    const titleFromHwnd = (hwnd: unknown, maxChars = 512): string | null => {
+      const buf = Buffer.alloc(maxChars * 2)
+      const n = GetWindowTextW(hwnd, buf, maxChars)
       if (!n || n <= 0) return null
       return buf.toString('utf16le', 0, n * 2)
     }
@@ -273,6 +305,17 @@ function load(): Win32 | null {
       } finally {
         CloseHandle(handle)
       }
+    }
+
+    // The program that owns a window. A process we may not open (it runs as another
+    // user) still has its name in the process list.
+    const programFromHwnd = (hwnd: unknown): string | null => {
+      const exe = exePathFromHwnd(hwnd)
+      const pid = exe ? null : pidFromHwnd(hwnd)
+      const name = exe
+        ? win32.basename(exe)
+        : listProcesses().find((process) => process.pid === pid)?.name
+      return name?.replace(/\.exe$/i, '') || null
     }
 
     // WINEVENTPROC callback prototype (CALLBACK == __stdcall; ignored on x64 but
@@ -332,6 +375,34 @@ function load(): Win32 | null {
           hook = null
           registered = null
         }
+      },
+      listOpenWindows(): OpenWindow[] | null {
+        const handles: unknown[] = []
+        const listed = EnumWindows((hwnd: unknown) => {
+          handles.push(hwnd)
+          return true
+        }, 0)
+        if (!listed) return null
+        const windows: OpenWindow[] = []
+        for (const hwnd of handles) {
+          if (!IsWindowVisible(hwnd)) continue
+          const pid = pidFromHwnd(hwnd)
+          if (pid === null || pid === process.pid) continue // closed meanwhile, or Omi's own
+          const window = {
+            title: titleFromHwnd(hwnd, MAX_TITLE_CHARS) ?? '',
+            className: classNameFromHwnd(hwnd),
+            minimized: !!IsIconic(hwnd),
+            cloaked: cloakedFromHwnd(hwnd),
+            rect: frameRectFromHwnd(hwnd)
+          }
+          let program = programFromHwnd(hwnd)
+          if (program?.toLowerCase() === APP_FRAME_HOST) {
+            const inner = FindWindowExW(hwnd, null, APP_CORE_WINDOW_CLASS, null)
+            program = inner ? programFromHwnd(inner) : null
+          }
+          windows.push({ ...window, program })
+        }
+        return windows
       },
       getForegroundExePath(): string | null {
         const hwnd = GetForegroundWindow()
@@ -417,6 +488,18 @@ export function getForegroundExePath(): string | null {
     return load()?.getForegroundExePath() ?? null
   } catch (e) {
     console.warn('[usage] getForegroundExePath failed:', e)
+    return null
+  }
+}
+
+// Returns every visible top-level window that is not Omi's own, or null when Windows
+// cannot list them (also off-Windows). Never throws.
+export function listOpenWindows(): OpenWindow[] | null {
+  if (process.platform !== 'win32') return null
+  try {
+    return load()?.listOpenWindows() ?? null
+  } catch (e) {
+    console.warn('[usage] listOpenWindows failed:', e)
     return null
   }
 }

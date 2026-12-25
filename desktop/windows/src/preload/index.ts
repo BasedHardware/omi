@@ -177,9 +177,16 @@ const omi: OmiBridgeApi = {
   getChatScreenshotSharing: () => ipcRenderer.invoke('chat:getScreenshotSharing'),
   setChatScreenshotSharing: (enabled: boolean) =>
     ipcRenderer.invoke('chat:setScreenshotSharing', enabled),
+  onScreenSharingOff: (cb: () => void) => {
+    const listener = (): void => cb()
+    ipcRenderer.on('chat:screenSharingOff', listener)
+    return () => ipcRenderer.removeListener('chat:screenSharingOff', listener)
+  },
   openCheckout: async (url, onShown) => {
     const requestId = ++checkoutRequestId
-    const detach = (): void => { ipcRenderer.removeListener('billing:checkoutShown', handleShown) }
+    const detach = (): void => {
+      ipcRenderer.removeListener('billing:checkoutShown', handleShown)
+    }
     const handleShown = (_event: Electron.IpcRendererEvent, shownId: number): void => {
       if (shownId !== requestId) return
       detach()

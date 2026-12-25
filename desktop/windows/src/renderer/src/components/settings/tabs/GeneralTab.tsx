@@ -207,7 +207,7 @@ export function ScreenAnalysisRow(): React.JSX.Element {
       icon={ScanEye}
       dot={on ? 'on' : 'off'}
       title="Screen Analysis"
-      subtitle="Master switch for Omi's proactive screen features — Focus, memory and task extraction, and insights. When off, Omi never analyzes your screen. Separate from Screen Capture above, which only records your local Rewind timeline."
+      subtitle="On plans that include it, Omi finds tasks, memories and focus from your screen by sending screen text or pictures to its servers and AI providers. Chat and Rewind have their own settings."
       keywords="screen analysis proactive focus memory task insight vision master consent"
       control={
         <Toggle on={!!on} onChange={change} disabled={on === null} label="Screen Analysis" />

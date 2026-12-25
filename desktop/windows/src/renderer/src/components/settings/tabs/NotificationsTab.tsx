@@ -124,7 +124,7 @@ export function NotificationsTab(): React.JSX.Element {
         icon={Brain}
         dot={settings && settings.memoryEnabled && notifOn ? 'on' : 'off'}
         title="Extract memories from your screen"
-        subtitle="Periodically looks at your screen and saves useful facts to your Omi memories. Runs quietly — no notifications. Requires Screen Analysis (Settings → General)."
+        subtitle="Looks at your screen from time to time and saves useful facts to your Omi memories. No notifications. Needs a paid plan and Screen Analysis (Settings → General)."
         keywords="memory notifications extraction screen facts memories synth"
         control={
           <Toggle

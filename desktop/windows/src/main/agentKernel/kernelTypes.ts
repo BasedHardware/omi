@@ -54,6 +54,8 @@ export interface ExecuteAgentRunInput extends KernelSessionResolutionInput {
   clientId: string
   requestId: string
   prompt: string
+  /** What is stored with the run in place of `prompt`: the same text without the screen. */
+  savedPrompt?: string
   promptBlocks?: PromptBlock[]
   systemPrompt?: string
   mode?: RunMode
@@ -241,6 +243,8 @@ export interface SendAgentMessageInput {
   clientId: string
   requestId: string
   prompt: string
+  /** What is stored with the run in place of `prompt`: the same text without the screen. */
+  savedPrompt?: string
   promptBlocks?: PromptBlock[]
   /** System prompt to bake into the adapter binding for this send. Threaded to
    *  the run/binding so pi-mono spawns with `--system-prompt`. Keep it stable

@@ -139,11 +139,10 @@ export type AppSettings = {
    *  `'legacy_sse'` is the explicit opt-out. */
   chatEngine: 'legacy_sse' | 'pi_mono'
   /** "Screen Sharing in Chat" (Mac's `chatScreenshotSharingEnabled`). Default ON.
-   *  The consent gate for the model-invoked `capture_screen` tool: when on, the
-   *  chat model MAY capture the screen if it calls the tool; when off, the tool is
-   *  refused at dispatch (see captureScreenExecutor.ts). It does NOT itself cause
-   *  any capture — it only makes the (currently DARK) tool available. Mirrors Mac's
-   *  ChatToolExecutor gate; only its Settings location differs (Windows: Privacy). */
+   *  The consent gate for the screen in chat, voice and dictation. When off, no
+   *  screen text is attached to a message or a dictation (ipc/screen.ts,
+   *  ptt/vocabulary.ts), and the tools that capture the screen or read its history
+   *  are refused at dispatch (agentKernel/screenSharingPolicy.ts). */
   chatScreenshotSharingEnabled: boolean
   /** Track 3 (Goals, Wave C): whether the on-device goal generator runs on a
    *  periodic timer. Default OFF, mirroring Mac's `goalGenerationEnabled`. Gated

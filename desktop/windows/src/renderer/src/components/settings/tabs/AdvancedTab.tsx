@@ -420,7 +420,7 @@ export function AdvancedTab(): React.JSX.Element {
                   ? ` · last run ${new Date(fileIndex.lastRunAt).toLocaleString()}`
                   : ''
               }`
-            : 'Indexes file names/metadata locally (contents never read or uploaded).'
+            : 'Keeps a list of your file and folder names on this PC, never what is inside them. Names can be sent to Omi when you chat. App and folder names are also sent in the background.'
         }
         keywords="file index scan rescan local"
         control={

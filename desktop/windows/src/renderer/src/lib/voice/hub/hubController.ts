@@ -558,10 +558,19 @@ export class HubController {
     turnID: VoiceTurnID,
     opts: { responseID?: VoiceResponseID; interrupting?: boolean } = {}
   ): void {
+    // This turn supersedes one that never terminated, and that one was holding back a
+    // refresh. Apply it now, or a chain of barge-ins would keep the old session (and
+    // what it was told from the screen) alive for as long as it lasts.
+    const refreshNow = this.pendingRefreshReason !== null && this.warming === null
+    if (refreshNow) this.teardownSession()
     this.activeTurnID = turnID
     this.handedOff = false
     this.warmCommitted = false
-    const begin = { turnID, responseID: opts.responseID, interrupting: opts.interrupting ?? false }
+    const begin = {
+      turnID,
+      responseID: opts.responseID,
+      interrupting: !refreshNow && (opts.interrupting ?? false)
+    }
 
     // Warm-wait iff the socket is not ready: withhold PCM so it can still be handed
     // to the cascade if the hub loses the race. When already warm, audio streams

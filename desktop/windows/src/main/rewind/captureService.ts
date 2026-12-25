@@ -6,8 +6,7 @@ import { averageHash } from './frameHash'
 import { shouldCaptureFrame } from './captureDecision'
 import { rewindFramePath } from './paths'
 import { helperProcess } from '../ocr/helperProcess'
-import { insertRewindFrame } from '../ipc/db'
-import { persistFrameOcr, type FrameContext } from './ocrPersist'
+import { insertRewindFrame, setRewindFrameOcr } from '../ipc/db'
 import { setCurrentScreen } from './currentScreen'
 import { markRewindCaptured } from './captureSignal'
 import { signalRewindOcrPending } from './ocrService'
@@ -61,11 +60,7 @@ let screenOcrInFlight = false
  * it with zero latency. Also persists the OCR onto the frame so the slower
  * backfiller doesn't re-OCR it. Best-effort and NEVER awaited by the capture path.
  */
-async function refreshCurrentScreen(
-  frameId: number,
-  jpeg: Buffer,
-  context: FrameContext
-): Promise<void> {
+async function refreshCurrentScreen(frameId: number, jpeg: Buffer): Promise<void> {
   // Skipped (an OCR is already running): this frame stays indexed=0, so the
   // backlog sweep must handle it — wake it rather than let it poll blindly.
   if (screenOcrInFlight) {
@@ -78,12 +73,8 @@ async function refreshCurrentScreen(
     if (res.ok) {
       setCurrentScreen(res.fullText)
       // Persist per-line boxes (Track 4) alongside the flattened text so the search
-      // highlight overlay has bounding boxes without re-OCR, and queue the text for
-      // semantic indexing. This is the HOT path: it marks the frame indexed=1, so
-      // the OCR backlog sweep never revisits it — if this did not enqueue, almost
-      // nothing would ever be embedded. persistFrameOcr fuses the two so they
-      // cannot drift apart again.
-      persistFrameOcr(frameId, res.fullText, context, res.lines)
+      // highlight overlay has bounding boxes without re-OCR.
+      setRewindFrameOcr(frameId, res.fullText, JSON.stringify(res.lines))
     } else {
       // OCR ran but found nothing usable; the frame is still indexed=0, so the
       // backlog sweep will retry it — wake it.
@@ -185,9 +176,7 @@ export async function ingestRewindFrame(jpeg: Buffer): Promise<IngestResult> {
     markRewindCaptured(ts)
     // Update the chat's hot "current screen" cache from this fresh frame, in the
     // background (single-flight). Not awaited: capture cadence must not wait on OCR.
-    // The foreground app/title we just resolved goes with it — it is embedded with
-    // the OCR text, and it is the same metadata written onto the frame row above.
-    void refreshCurrentScreen(id, jpeg, { app: win.app, windowTitle: win.title })
+    void refreshCurrentScreen(id, jpeg)
     return { captured: true }
   } catch (e) {
     console.error('[rewind] capture failed:', (e as Error).message)

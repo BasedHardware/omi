@@ -2,8 +2,9 @@
 // (untested by design, mirroring userAssistRegistry.ts). Never throws; returns
 // degraded values when X11 / xdotool / xprop are unavailable.
 import type { ForegroundWindowInfo } from './nativeForeground'
-import { execFileSync } from 'child_process'
+import { execFile, execFileSync } from 'child_process'
 import { readlinkSync } from 'fs'
+import { basename } from 'path'
 
 // "_NET_ACTIVE_WINDOW(WINDOW): window id # 0x3c00007" -> "0x3c00007"; 0x0 -> null.
 export function parseActiveWindowId(out: string): string | null {
@@ -23,6 +24,12 @@ export function parseWindowTitle(out: string): string | null {
   const m = out.match(/_NET_WM_NAME\([^)]*\) = "((?:[^"\\]|\\.)*)"/)
   if (!m) return null
   return m[1].replace(/\\(["\\])/g, '$1')
+}
+
+// 'WM_CLASS(STRING) = "Navigator", "firefox"' -> ['Navigator', 'firefox']; missing -> [].
+export function parseWmClass(out: string): string[] {
+  const m = out.match(/WM_CLASS\([^)]*\) = (.*)/)
+  return m ? [...m[1].matchAll(/"((?:[^"\\]|\\.)+)"/g)].map((name) => name[1]) : []
 }
 
 // Pure + injectable so it's testable without a real /proc.
@@ -83,4 +90,22 @@ export function getLinuxForegroundTitle(): string | null {
   } catch {
     return null
   }
+}
+
+/** Names of the program that owns an X11 window: its class names plus its executable (a
+ *  sandboxed app reports a process id that means nothing here, so the class matters).
+ *  Empty when nothing can be read. */
+export function linuxWindowPrograms(windowId: string): Promise<string[]> {
+  return new Promise((resolve) => {
+    execFile(
+      'xprop',
+      ['-id', windowId, 'WM_CLASS', '_NET_WM_PID'],
+      { encoding: 'utf8', timeout: 600 },
+      (error, out) => {
+        if (error) return resolve([])
+        const exe = exePathForPid(parsePidFromXprop(out), (p) => readlinkSync(p))
+        resolve([...parseWmClass(out), ...(exe ? [basename(exe)] : [])])
+      }
+    )
+  })
 }

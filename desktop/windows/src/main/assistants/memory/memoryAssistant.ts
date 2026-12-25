@@ -16,6 +16,7 @@ import { mayAnalyzeFrame } from '../core/privacy'
 import { readFrameImageBase64 } from '../core/frameImage'
 import { getBackendSession, getSessionEpoch } from '../core/session'
 import { recentMemories } from '../../ipc/db'
+import { screenAiRefusedByPlan } from '../core/screenAiPlan'
 import type { AssistantResult, ProactiveAssistant } from '../core/coordinator'
 import type { RewindFrame } from '../../../shared/types'
 import { intervalElapsed } from '../core/cadence'
@@ -108,6 +109,15 @@ export class MemoryAssistant implements ProactiveAssistant {
     // the write, so a memory formed under this session is never written into the
     // next user's data if the user signs out mid-analysis.
     const sessionEpoch = getSessionEpoch()
+    // Read the settings again right before the upload: the plan check can take
+    // seconds, and the user may have turned this off meanwhile.
+    const maySend = (): boolean =>
+      getSessionEpoch() === sessionEpoch &&
+      this.isEnabled() &&
+      getAppSettings().screenAnalysisEnabled &&
+      !this.isExcludedApp(frame)
+    if (await screenAiRefusedByPlan()) return
+    if (!maySend()) return
 
     const imageBase64 = await readFrameImageBase64(frame)
     if (!imageBase64) {
@@ -122,6 +132,7 @@ export class MemoryAssistant implements ProactiveAssistant {
       // ring like Mac) means the dedup list survives an app restart.
       const recent = recentMemories(20)
       const userPrompt = buildUserPrompt(frame.app || '', recent)
+      if (!maySend()) return
       result = await extractMemory(session, MEMORY_SYSTEM_PROMPT, userPrompt, imageBase64)
     } catch (e) {
       // Errors are just logged (no backoff — the next interval retries).

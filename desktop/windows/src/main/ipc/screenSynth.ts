@@ -1,6 +1,7 @@
 // src/main/ipc/screenSynth.ts
 import { ipcMain } from 'electron'
 import { listScreenSynthFrames } from './db'
+import { screenAiRefusedByPlan } from '../assistants/core/screenAiPlan'
 import {
   getScreenSynthState,
   updateScreenSynthState,
@@ -285,8 +286,12 @@ export function prepareScreenSynthFrames(frames: ScreenSynthFrameRow[]): ScreenF
 
 export function registerScreenSynthHandlers(): void {
   // Frames since the watermark, stripped to the fields synthesis needs (no image bytes).
+  // On a plan the server refuses, no screen text leaves this process. The watermark
+  // stays, so the text is still there to use after a purchase.
   ipcMain.handle('screenSynth:framesSince', async (): Promise<ScreenFrameLite[]> => {
-    const { watermarkTs } = getScreenSynthState()
+    if (await screenAiRefusedByPlan()) return []
+    const { enabled, watermarkTs } = getScreenSynthState()
+    if (!enabled) return []
     // +1 so we never re-emit the exact watermark frame.
     return prepareScreenSynthFrames(listScreenSynthFrames(watermarkTs + 1, Date.now()))
   })

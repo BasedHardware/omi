@@ -1,10 +1,10 @@
 // Gemini embeddings, via Omi's desktop-backend proxy. Main-process twin of the
 // renderer's `lib/geminiClient.ts` (same base URL, same Firebase Bearer auth —
 // the backend injects the real Gemini key), and a faithful port of the macOS
-// embedding client: `gemini-embedding-001`, RETRIEVAL_DOCUMENT for stored OCR
-// text vs RETRIEVAL_QUERY for a search box, L2-normalized on the way out.
+// embedding client: `gemini-embedding-001`, RETRIEVAL_DOCUMENT for stored task
+// titles vs RETRIEVAL_QUERY for a search (screen text is never embedded), L2-normalized on the way out.
 //
-// This lives in main (not the renderer) because the indexer it feeds is a
+// This lives in main (not the renderer) because the task index it feeds is a
 // background job that must survive renderer navigation/reloads — same reason as
 // `ipc/memoryCleanup.ts`. The Firebase token only exists in the renderer, so it
 // is relayed in over IPC (see `embeddingService.configureRewindEmbedSession`).

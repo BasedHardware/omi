@@ -1,15 +1,14 @@
-// Renderer host for the Rewind embedding indexer (Track 4).
+// Renderer host for the Rewind search-query embedder (Track 4).
 //
 // Same shape, and the same reason for existing, as `aiProfileHost.ts`: the
-// main-process service (src/main/rewind/embeddingService.ts) owns the indexing —
-// the queue, the batching, the launch backfill, the query embedder — but on
-// Windows (unlike macOS) the Firebase token lives ONLY in the renderer, so the
+// main-process service (src/main/rewind/embeddingService.ts) embeds the
+// words typed in the Rewind search box (never screen text), but on Windows (unlike macOS) the Firebase token lives ONLY in the renderer, so the
 // service is inert until a session is relayed in.
 //
 // This is a PURE SESSION RELAY and nothing more. It pushes {desktopApiBase,
 // token} to main on sign-in and on every id-token refresh (~hourly, which keeps
-// main's token from expiring mid-backfill), and clears it on sign-out so a
-// background flush can't keep spending the previous user's credentials.
+// main's token from expiring), and clears it on sign-out so a
+// search can't use the previous user's credentials.
 //
 // Kept separate from aiProfileHost rather than folded into it: the two consumers
 // are owned by different tracks and neither should be able to break the other's

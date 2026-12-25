@@ -135,6 +135,8 @@ jobs:
       # electron-rebuild better-sqlite3, ensure-ocr-helper).
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Check the open-window list on real Windows
+        run: pnpm exec vitest run src/main/usage/openWindows.win32.test.ts
       - name: Build Windows app and NSIS installer without publishing
         run: pnpm run build:win
       - name: Launch packaged app and verify sign-in controls

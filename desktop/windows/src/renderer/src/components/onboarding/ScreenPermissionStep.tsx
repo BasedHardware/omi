@@ -68,7 +68,7 @@ export function ScreenPermissionStep({
       aside={aside}
       eyebrow="SCREEN"
       title="Let Omi read your screen"
-      subtitle="Omi keeps a private, local timeline of what's on your screen. It stays on this device, and you can turn it off any time in Settings."
+      subtitle="Omi keeps a searchable history of your screen on this PC. It also sends some screen text and pictures to Omi and its AI providers to help you. You can stop the recording any time in Settings."
       icon={<Monitor className="h-5 w-5 text-white/60" />}
       cardLabel="Screen capture"
       statusText={{

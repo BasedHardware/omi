@@ -12,6 +12,17 @@ const SCREEN_TIMEOUT_MS = 4000
 // prompt. The model only needs the gist of what's visible.
 const MAX_SCREEN_CHARS = 4000
 
+/** `screenText`, or '' when "Screen Sharing in Chat" went off since it was read. For a
+ *  send that waited (a retry after a rate limit). */
+export async function screenTextIfStillShared(screenText: string): Promise<string> {
+  if (!screenText) return ''
+  try {
+    return (await window.omi.getChatScreenshotSharing()) ? screenText : ''
+  } catch {
+    return ''
+  }
+}
+
 /**
  * Read the current screen's OCR text at send time and frame it as ambient context.
  * Attached to every message (the framing tells the model to ignore it unless the
@@ -28,7 +39,9 @@ export async function readCurrentScreen(): Promise<string> {
     if (!trimmed) return ''
     const clipped =
       trimmed.length > MAX_SCREEN_CHARS ? `${trimmed.slice(0, MAX_SCREEN_CHARS)}…` : trimmed
-    return `[Screen context — OCR of what is on the user's screen right now, provided as background only. Use it ONLY if the user's message is about what is on their screen. If it is not, ignore this completely: do not describe, summarize, or mention the screen.]
+    // The server drops blocks that start with "[Screen context — OCR", the opening every version up to 1.0.38
+    // sent whatever the switch said (backend/utils/chat_screen_text.py). Never go back to that opening.
+    return `[Screen shared in chat — OCR of what is on the user's screen right now, provided as background only. Use it ONLY if the user's message is about what is on their screen. If it is not, ignore this completely: do not describe, summarize, or mention the screen.]
 ${clipped}`
   } catch {
     return ''
