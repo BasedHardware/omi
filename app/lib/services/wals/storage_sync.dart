@@ -399,6 +399,7 @@ class StorageSyncImpl implements StorageSync {
     }
     final targets = wals.where((w) => w.fileNum >= 0).toList()..sort((a, b) => b.fileNum.compareTo(a.fileNum));
     final deletedIds = targets.map((w) => w.id).toSet();
+    int? lowestUnconfirmed;
     for (final wal in targets) {
       attempted.add(wal.id);
       try {
@@ -418,7 +419,9 @@ class StorageSyncImpl implements StorageSync {
       } catch (e) {
         Logger.debug('StorageSync._deleteWalsOnDevice: failed fileNum=${wal.fileNum}: $e');
       }
+      if (!confirmed.contains(wal.id)) lowestUnconfirmed = wal.fileNum;
     }
+    if (lowestUnconfirmed != null) await _rereadPositions(connection, lowestUnconfirmed);
     return (attempted: attempted, confirmed: confirmed);
   }
 
@@ -476,6 +479,7 @@ class StorageSyncImpl implements StorageSync {
         if (_isCancelled) break;
 
         final wal = wals[i];
+        if (wal.fileNum < 0) throw Exception('Recording position unknown; list the device files again');
         Logger.debug(
           'StorageSync: Downloading file ${i + 1}/${wals.length} (index=${wal.fileNum}, size=${wal.storageTotalBytes})',
         );
@@ -546,6 +550,8 @@ class StorageSyncImpl implements StorageSync {
             }
           }
           await _removeCheckpoint(wal);
+        } else {
+          await _rereadPositions(srcConn, wal.fileNum);
         }
         return deleted;
       }
@@ -553,6 +559,29 @@ class StorageSyncImpl implements StorageSync {
       Logger.debug("StorageSync: Failed to delete file ${wal.fileNum}: $e (data is safe on phone)");
     }
     return false;
+  }
+
+  /// A delete with no success reply can still finish on the device, which then moves every file above
+  /// [deletedAt] down one place, so a cached position may name another recording. The device answers a
+  /// listing only once a running delete is over: take the positions from that listing, and drop the
+  /// rows it does not show (all of them when it never answers) until the next refresh lists them.
+  Future<void> _rereadPositions(DeviceConnection connection, int deletedAt) async {
+    if (!_wals.any((w) => w.fileNum > deletedAt)) return;
+    var files = <StorageFileInfo>[];
+    try {
+      for (var attempt = 0; attempt < 3 && files.isEmpty; attempt++) {
+        // The late delete reply reads as an empty listing; let the real one pass before asking again.
+        if (attempt > 0) await Future.delayed(const Duration(milliseconds: 700));
+        files = await connection.listStorageFiles();
+      }
+    } catch (e) {
+      Logger.debug('StorageSync: could not list the files after an unconfirmed delete: $e');
+    }
+    final positions = {for (final file in files) file.timestamp: file.index};
+    for (final wal in _wals) {
+      wal.fileNum = positions[wal.timerStart] ?? -1;
+    }
+    _wals = _wals.where((w) => w.fileNum >= 0).toList();
   }
 
   Future<void> _removeCheckpoint(Wal wal) async {

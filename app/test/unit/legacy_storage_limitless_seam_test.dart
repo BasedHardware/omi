@@ -149,6 +149,16 @@ class _FakeStorageDevice implements DeviceConnection {
     return deleteConfirmed;
   }
 
+  /// What each listing request returns, in order; the last one repeats.
+  List<List<StorageFileInfo>> listings = [];
+  int listingRequests = 0;
+
+  @override
+  Future<List<StorageFileInfo>> listStorageFiles() async {
+    final at = listingRequests++;
+    return listings.isEmpty ? [] : listings[at < listings.length ? at : listings.length - 1];
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -659,6 +669,91 @@ void main() {
     expect(await sync.getMissingWals(), isEmpty);
     await card.controller.close();
     await sync.stop();
+  });
+
+  // Firmware 3.0.17 to 3.0.19 names files by position and allows a delete 30 seconds; the app waits 5.
+  group('a delete with no success reply', () {
+    _FakeStorageDevice lateDelete(List<List<StorageFileInfo>> listings) => _FakeStorageDevice(
+          script: [
+            _dataPacket([40]),
+            [100],
+          ],
+        )
+          ..deleteConfirmed = false
+          ..listings = listings;
+
+    test('that finishes later: the next read asks for the next recording, not the one after it', () async {
+      final first = storageWal(fileNum: 0);
+      final second = storageWal(fileNum: 1, timerStart: 1700000600);
+      final third = storageWal(fileNum: 2, timerStart: 1700001200);
+      final card = lateDelete([
+        [], // the late delete reply reads as an empty listing
+        [
+          StorageFileInfo(index: 0, timestamp: 1700000600, sizeBytes: 440),
+          StorageFileInfo(index: 1, timestamp: 1700001200, sizeBytes: 440),
+        ],
+        [StorageFileInfo(index: 0, timestamp: 1700001200, sizeBytes: 440)],
+      ]);
+      final sync = storageSyncWith(_FakeLocalSync(), card, first)..testWals = [first, second, third];
+
+      await sync.syncAll();
+
+      expect(card.writes.map((w) => w.first), [0, 0, 0]);
+      expect(card.deletes, [0, 0, 0]);
+      expect([first, second, third].map((w) => w.status), everyElement(WalStatus.synced));
+      await card.controller.close();
+      await sync.stop();
+    });
+
+    test('that the device refused: positions stay and the sync goes on', () async {
+      final first = storageWal(fileNum: 0);
+      final second = storageWal(fileNum: 1, timerStart: 1700000600);
+      final card = lateDelete([
+        [
+          StorageFileInfo(index: 0, timestamp: 1700000000, sizeBytes: 440),
+          StorageFileInfo(index: 1, timestamp: 1700000600, sizeBytes: 440),
+        ],
+      ]);
+      final sync = storageSyncWith(_FakeLocalSync(), card, first)..testWals = [first, second];
+
+      await sync.syncAll();
+
+      expect(card.writes.map((w) => w.first), [0, 1]);
+      await card.controller.close();
+      await sync.stop();
+    });
+
+    test('and no listing: nothing more is read or deleted by a stale position', () async {
+      final first = storageWal(fileNum: 0);
+      final second = storageWal(fileNum: 1, timerStart: 1700000600);
+      final card = lateDelete([]);
+      final sync = storageSyncWith(_FakeLocalSync(), card, first)..testWals = [first, second];
+
+      await expectLater(sync.syncAll(), throwsException);
+
+      expect(card.writes, hasLength(1));
+      expect(card.deletes, [0]);
+      expect(second.status, WalStatus.miss);
+      expect(await sync.getMissingWals(), isEmpty, reason: 'the next refresh lists it with its new position');
+      await card.controller.close();
+      await sync.stop();
+    });
+
+    test('when clearing one recording: the others take their positions from the device', () async {
+      final target = storageWal(fileNum: 0);
+      final later = storageWal(fileNum: 1, timerStart: 1700000600);
+      final card = lateDelete([
+        [StorageFileInfo(index: 0, timestamp: 1700000600, sizeBytes: 440)],
+      ]);
+      final sync = storageSyncWith(_FakeLocalSync(), card, target)..testWals = [target, later];
+
+      await expectLater(sync.deleteWal(target), throwsStateError);
+
+      expect(await sync.getMissingWals(), [later]);
+      expect(later.fileNum, 0);
+      await card.controller.close();
+      await sync.stop();
+    });
   });
 
   const framesPerPacket = 11;
