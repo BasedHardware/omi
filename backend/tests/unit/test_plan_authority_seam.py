@@ -14,10 +14,12 @@ import re
 
 import pytest
 
-from config import dream_agent, proactivity_v2
+from config import dream_agent, proactivity_v2, shopify_prepaid_grant
 from config.subscription_promo import PROMO_FIELD
-from database import shopify_prepaid_grants, users as users_db
+from database import dream_scheduler, shopify_prepaid_grants, usage_units, users as users_db
 from models.users import PlanType
+from tests.support.dream_firestore import DreamFirestore
+from tests.unit.fixtures.shadow_usage_firestore import Store as UsageStore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils import fair_use
 from utils.batch_pipeline import allowance_hold
@@ -27,7 +29,22 @@ GO = BACKEND.parent / 'backend-go'
 UID = 'synthetic-prepaid-owner'
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
 FREE = {'plan': 'basic', 'status': 'active'}
-LAPSED = {'plan': 'plus', 'status': 'active', 'current_period_end': int((NOW - timedelta(days=2)).timestamp())}
+LATER, EARLIER = (int((NOW + timedelta(days=days)).timestamp()) for days in (20, -2))
+LAPSED = {'plan': 'plus', 'status': 'active', 'current_period_end': EARLIER}
+RUNNING = {**LAPSED, 'current_period_end': LATER}
+# A Stripe or Play payload without a period end is stored as it came.
+MISSING_END = {'plan': 'plus', 'status': 'active', 'current_period_end': None}
+
+# Each stored row, and the plan it gives alone. Go's rows: rules/promo_test.go.
+STORED = {
+    'no-subscription': (None, 'basic'),
+    'free': (FREE, 'basic'),
+    'lapsed': (LAPSED, 'basic'),
+    'missing-end': (MISSING_END, 'basic'),
+    'zero-end': ({**LAPSED, 'current_period_end': 0}, 'basic'),
+    'paid': (RUNNING, 'plus'),
+    'cancelled-but-running': ({**RUNNING, 'cancel_at_period_end': True}, 'plus'),
+}
 
 # Fields each kind of stored plan needs. Readers take a plan with no end as free.
 PLAN_FIELDS = {'plan', 'status', 'current_period_start', 'current_period_end'}
@@ -39,6 +56,7 @@ PYTHON_STORED_ONLY = {
     'database/batch_pipeline_privacy.py': 'metric label only',
     'database/llm_gateway_accounting.py': 'cost label only',
     'database/llm_usage.py': 'cost label only',
+    'database/notifications.py': 'reminder audience, found by a query on the stored plan',
     'llm_gateway/gateway/notes_operation_store.py': 'cost label only',
     'routers/users.py': 'reads the wire response or the Stripe row, entitlement comes from database.users',
     'utils/batch_pipeline/pendant_journal_service.py': 'a refusal leaves the ordinary upload in place',
@@ -79,12 +97,31 @@ GO_STORED_ONLY = {
     'internal/adapters/speakerstailstore/custody.go': 'journal custody, same rule as Python; not routed',
     'internal/api/payments/rules/plan.go': 'parses the stored row',
 }
+# The same claim for callers of ``rules.ParseSubscription``, which returns the stored row.
+GO_STORED_ROW_CALLERS = {
+    'internal/adapters/entitlementstore/plans.go': 'phone calls; not routed',
+    'internal/adapters/paymentstore/store.go': 'Stripe row; not routed',
+    'internal/adapters/paymentstore/usage.go': 'Stripe row; not routed',
+    'internal/adapters/syncintake/policy.go': 'a refusal hands the upload to Python, which applies the grant',
+    'internal/api/payments/rules/plan.go': 'its own parser',
+}
 
 
-@pytest.fixture(params=[FREE, LAPSED, None], ids=['free', 'lapsed', 'no-subscription'])
+def grant_document():
+    """``subscription_promo`` as the real writer claims it for a free owner."""
+    return _claimed(None)[1][PROMO_FIELD]
+
+
+@pytest.fixture(params=[name for name, (_, plan) in STORED.items() if plan == 'basic'])
 def prepaid(request, monkeypatch):
     """The user document before and after the real writer claims a grant for it."""
-    before = {} if request.param is None else {'subscription': dict(request.param)}
+    before, after, store = _claimed(STORED[request.param][0])
+    monkeypatch.setattr(users_db, 'db', store)
+    return before, after
+
+
+def _claimed(subscription):
+    before = {} if subscription is None else {'subscription': dict(subscription)}
     store = StrictFirestore({('users', UID): dict(before)})
     store.rows[(shopify_prepaid_grants.COLLECTION, 'grant')] = {
         'status': 'unclaimed',
@@ -96,8 +133,7 @@ def prepaid(request, monkeypatch):
         'grant', UID, method='test', now=NOW - timedelta(minutes=1), firestore_client=store
     )
     assert outcome == shopify_prepaid_grants.CLAIMED and ends_at
-    monkeypatch.setattr(users_db, 'db', store)
-    return before, dict(store.rows[('users', UID)])
+    return before, dict(store.rows[('users', UID)]), store
 
 
 def test_the_grant_writer_sets_every_field_readers_need(prepaid):
@@ -118,21 +154,99 @@ def test_parked_audio_is_offered_again_after_a_grant(prepaid):
     assert allowance_hold.generation(revoked, now) == allowance_hold.generation(before, now)
 
 
-def test_speech_limits_follow_the_granted_plan(prepaid):
-    assert fair_use.fair_use_caps_for_user(UID) == fair_use.fair_use_caps_for_plan(PlanType.unlimited_v2)
+def valid_plan(user, monkeypatch):
+    monkeypatch.setattr(users_db, 'db', StrictFirestore({('users', UID): user}))
+    return users_db.get_user_valid_subscription(UID, provision=False).plan.value
 
 
-def test_paid_features_admit_the_granted_plan(prepaid, monkeypatch):
-    before, after = prepaid
+def speech_limits(user, monkeypatch):
+    plan = valid_plan(user, monkeypatch)
+    assert fair_use.fair_use_caps_for_user(UID) == fair_use.fair_use_caps_for_plan(PlanType(plan))
+    return plan
+
+
+def proactive_messages(user, monkeypatch):
+    return proactivity_v2.active_plan(user, NOW)
+
+
+def usage_meter(user, monkeypatch):
+    resolved = []
+    monkeypatch.setattr(usage_units, 'read_usage_month', lambda _u, _p, _c, ent: (resolved.append(ent) or [], []))
+    usage_units.get_usage_units(UID, NOW, firestore_client=UsageStore({f'users/{UID}': user}))
+    return resolved[0]['plan_id']
+
+
+def parked_audio(user, monkeypatch):
+    """The effective plan inside the generation, seen through ``authority``: does the grant change it?"""
+    now, alone = NOW.timestamp(), {key: value for key, value in user.items() if key != PROMO_FIELD}
+    if allowance_hold.authority(user, now) != allowance_hold.authority(alone, now):
+        return user[PROMO_FIELD]['plan']
+    return valid_plan(alone, monkeypatch)
+
+
+# Every Python reader that turns the user document into a plan.
+READERS = [valid_plan, speech_limits, proactive_messages, usage_meter, parked_audio]
+
+
+def dream_admission(user, monkeypatch):
+    return dream_agent.eligible(UID, user)
+
+
+def dream_discovery(user, monkeypatch):
+    """The hourly scan reads a projection of the user document, so it must project what eligible() needs."""
+    monkeypatch.setattr(dream_scheduler.firestore, 'transactional', lambda function: function)
+    store = DreamFirestore()
+    store.rows[('users', UID)] = user
+    dream_scheduler.discover(store, NOW)
+    return ('dream_due', UID) in store.rows
+
+
+def claim_refused(user, monkeypatch):
+    return shopify_prepaid_grant.has_live_paid_plan(user.get('subscription'), user.get(PROMO_FIELD), NOW)
+
+
+# Every Python reader that only asks whether the plan is paid.
+PAID_READERS = [dream_admission, dream_discovery, claim_refused]
+
+
+@pytest.mark.parametrize('grant', ['none', 'live', 'refunded', 'ended'])
+@pytest.mark.parametrize('stored', STORED)
+def test_every_reader_agrees_on_the_plan(stored, grant, monkeypatch):
+    """A paid plan while its period runs, else a live grant, else free."""
     monkeypatch.setenv('DREAM_AGENT_ELIGIBILITY', 'paid')
     monkeypatch.setenv('DREAM_AGENT_PAID_PERCENT', '100')
     monkeypatch.setattr(dream_agent, 'allowlist_uids', lambda: [])
-    assert dream_agent.eligible(UID, after)
-    assert proactivity_v2.active_plan(before, NOW) == 'basic'
-    assert proactivity_v2.active_plan(after, NOW) == 'unlimited_v2'
+    row, expected = STORED[stored]
+    user = {} if row is None else {'subscription': dict(row)}
+    if grant != 'none':
+        user[PROMO_FIELD] = grant_document()
+        user[PROMO_FIELD].update(
+            {'refunded': {'status': 'revoked'}, 'ended': {'expires_at': NOW - timedelta(seconds=1)}}.get(grant, {})
+        )
+        if grant == 'live' and expected == 'basic':
+            expected = 'unlimited_v2'
+    assert {reader.__name__: reader(user, monkeypatch) for reader in READERS} == {
+        reader.__name__: expected for reader in READERS
+    }
+    assert {reader.__name__: reader(user, monkeypatch) for reader in PAID_READERS} == {
+        reader.__name__: expected != 'basic' for reader in PAID_READERS
+    }
 
 
-STORED_PLAN = re.compile(r"""\.get\(\s*['"]subscription['"]|\[['"]subscription['"]\]""")
+def test_paid_features_refuse_an_inactive_row(monkeypatch):
+    # Nothing stores this status now; rows from an older webhook may still have it.
+    monkeypatch.setenv('DREAM_AGENT_ELIGIBILITY', 'paid')
+    monkeypatch.setenv('DREAM_AGENT_PAID_PERCENT', '100')
+    monkeypatch.setattr(dream_agent, 'allowlist_uids', lambda: [])
+    inactive = {'subscription': {**RUNNING, 'status': 'inactive'}}
+    assert not dream_agent.eligible(UID, inactive)
+    assert proactivity_v2.active_plan(inactive, NOW) == 'basic'
+    granted = {**inactive, PROMO_FIELD: grant_document()}
+    assert dream_agent.eligible(UID, granted)
+    assert proactivity_v2.active_plan(granted, NOW) == 'unlimited_v2'
+
+
+STORED_PLAN = re.compile(r"""\.get\(\s*['"]subscription['"]|\[['"]subscription['"]\]|['"]subscription\.plan['"]""")
 PLAN_USE = re.compile(r"""PAID_PLAN_IDS|PAID_PLAN_TYPES|is_paid_plan|FREE_PLANS|\bPlanType\b|['"]plan['"]""")
 STORED_ROW_CALL = re.compile(r'\bget_(?:existing_)?user_subscription(?:_and_fields\w*)?\s*[(,]')
 GRANT_USE = re.compile(r'subscription_promo|PROMO_FIELD')
@@ -176,10 +290,16 @@ def test_every_reader_of_the_stored_plan_also_reads_the_grant():
         and '"plan"' in text
         and 'subscription_promo' not in text
     }
+    go_callers = {
+        name
+        for name, text in production_go()
+        if 'ParseSubscription(' in text and 'PromoFloor(' not in text and 'subscription_promo' not in text
+    }
     hint = 'compose subscription_promo (config/subscription_promo.py, Go rules.PromoFloor), or list it with a reason'
     assert python == set(PYTHON_STORED_ONLY), hint
     assert callers == set(PYTHON_STORED_ROW_CALLERS), hint
     assert go == set(GO_STORED_ONLY), hint
+    assert go_callers == set(GO_STORED_ROW_CALLERS), hint
 
 
 def dict_keys(node):
