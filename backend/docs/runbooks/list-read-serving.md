@@ -147,6 +147,39 @@ does not identify the binary build. The public [Google Play listing](https://pla
 does not identify the production or staged build codes. Use App Store Connect
 and Play Console receipts before graduating the rollout.
 
+### Owners affected by slow first pages
+
+For each UTC day, count distinct `owner_alias` values in
+`event=slow_home_first_page`, grouped by `utc_day`. Count events separately
+to see repeat requests. Filter `status=200` to match the Python
+`conversation_list_read` meter for default Home, no offset or cursor and integer
+`total_ms > 10000`. Both indexed and legacy pages count, including truncated
+pages. The event also covers known list 503 exits, including marker failures.
+It excludes serialization, delivery and failures before the reader starts.
+
+`scan_ms` is time pulling and filtering candidate batches, including both visible
+and hidden rows. If a scan is still waiting at the response deadline, the
+measurement includes the wait through the snapshot. `marker_ms` covers
+nonempty deletion checks and retries.
+The rest of `total_ms` includes executor waits, work outside those batches,
+hydration and page preparation. Durations are rounded down to milliseconds.
+The read and finish queue timers run from dispatch until worker entry or cancellation.
+The synchronous SDK probe counts document gets, batches and queries inside
+those workers. Each `reads` entry gives kind, cumulative SDK wait in ms, first
+result wait in ms and a bit for still waiting at the snapshot. A first result
+can be an empty end or error. Consumer pauses between results do not count.
+`longest_ms` includes any entries beyond the first 128, counted in `omitted`.
+`marker_retries` counts explicit retries that reached the read after reserving
+the document budget. SDK transport retries and connection acquisition are
+opaque and included in wait time. Never add these times to overlapping
+phase totals. Use aggregates only. A missing event can reflect log sampling.
+
+The alias is a 128-bit HMAC-SHA256 prefix under a purpose-specific UTC day key
+derived from the existing `ENCRYPTION_SECRET`. A missing or blank secret skips
+the event. Compare event counts with matching meter lines to check coverage.
+Report aggregates only. Do not sum distinct counts across days or key rotations
+to estimate unique owners across those boundaries.
+
 ## Coordinator rollout
 
 1. Apply the generated index manifest through the repository's schema workflow;

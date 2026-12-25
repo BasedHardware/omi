@@ -7,7 +7,6 @@ rather than in the stored documents.
 """
 
 from utils.generated_compute import generated_compute_allowed, require_generated_compute, generated_compute_configured
-import hashlib
 import json
 import logging
 import os
@@ -91,7 +90,7 @@ from database.apps import (
     get_personas_by_username_db,
     claim_username,
     get_persona_by_id_db,
-    delete_persona_db,
+    delete_persona_if_active_db,
     get_persona_by_twitter_handle_db,
     get_persona_by_username_db,
     migrate_app_owner_id_db,
@@ -101,7 +100,7 @@ from database.apps import (
     create_api_key_db,
     list_api_keys_db,
     delete_api_key_db,
-    set_app_popular_db,
+    set_app_popular_if_active_db,
     search_apps_db,
 )
 from database.persona_sources import save_persona_edit
@@ -135,6 +134,8 @@ from utils.apps import (
     get_apps_reviews,
     get_specific_user_review,
     active_app_creator_records,
+    app_for_viewer,
+    is_app_creator_deletion_blocked,
     get_available_apps,
     get_available_app_by_id,
     get_approved_available_apps,
@@ -143,6 +144,7 @@ from utils.apps import (
     get_available_app_by_id_with_reviews,
     set_app_review,
     get_app_reviews,
+    reviews_for_viewer,
     add_tester,
     is_tester,
     add_app_access_for_tester,
@@ -322,6 +324,8 @@ def _unlist_private_popular(app: dict, updates: dict) -> None:
 
 async def _apply_discovered_tools(app_data: dict, update_dict: dict) -> None:
     """Write re-discovered tools; a changed list on a public app goes back to review."""
+    if await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data, fresh=True):
+        raise HTTPException(status_code=404, detail='App not found')
     review = not app_data.get('private') and _chat_tools_changed(app_data, update_dict)
     if review:
         update_dict.update(_PUBLICATION_REVIEW)
@@ -1552,69 +1556,15 @@ def delete_app(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
     return {'status': 'ok'}
 
 
-# Fields only the app owner may read; other viewers get None. Chat and persona
-# prompts stay readable: the desktop client applies them when chatting with the app.
-_OWNER_ONLY_APP_FIELDS = (
-    'email',
-    'memory_prompt',
-    'money_made',
-    'usage_count',
-    'payment_product_id',
-    'payment_price_id',
-    'payment_link_id',
-)
-
-
-def _pseudonymous_reviewer_id(app_id: str, reviewer_uid: str) -> str:
-    digest = hashlib.sha256(f'{app_id}:{reviewer_uid}'.encode('utf-8')).hexdigest()[:16]
-    return f'anon_{digest}'
-
-
-def _project_review_for_viewer(
-    review: Any, *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
-) -> Any:
-    """Keep real reviewer uid for the app owner or self; return a stable pseudonymous id otherwise."""
-    is_owner = viewer_uid is not None and viewer_uid == app_owner_uid
-    if isinstance(review, AppReview):
-        if is_owner or (viewer_uid is not None and review.uid == viewer_uid):
-            return review
-        anon_id = _pseudonymous_reviewer_id(app_id, review.uid) if review.uid else ''
-        return review.model_copy(update={'uid': anon_id})
-    if isinstance(review, dict):
-        raw_uid = review.get('uid')
-        if is_owner or (viewer_uid is not None and raw_uid == viewer_uid):
-            return dict(review)
-        projected = dict(review)
-        if isinstance(raw_uid, str) and raw_uid:
-            projected['uid'] = _pseudonymous_reviewer_id(app_id, raw_uid)
-        return projected
-    return review
-
-
-def _project_reviews_for_viewer(
-    reviews: list[Any], *, app_id: str, app_owner_uid: Optional[str], viewer_uid: Optional[str]
-) -> list[Any]:
-    return [
-        _project_review_for_viewer(review, app_id=app_id, app_owner_uid=app_owner_uid, viewer_uid=viewer_uid)
-        for review in reviews
-    ]
-
-
 @router.get('/v1/apps/{app_id}', tags=['v1'], response_model=App)
 def get_app_details(
     app_id: str,
     uid: str = Depends(auth.get_current_user_uid),
     http_request: Request = None,  # pyright: ignore[reportArgumentType]  # FastAPI injects Request; direct callers omit it
 ):
-    app = get_available_app_by_id_with_reviews(app_id, uid)
-    app = _safe_app_from_dict(app)
-    if not app or (app.uid != uid and (app.private or not app.approved)):
+    app = app_for_viewer(get_available_app_by_id_with_reviews(app_id, uid), uid)
+    if not app:
         raise HTTPException(status_code=404, detail='App not found')
-    if app.uid != uid:
-        for field in _OWNER_ONLY_APP_FIELDS:
-            setattr(app, field, None)
-        if app.reviews:
-            app.reviews = _project_reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
 
     # is user paid
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
@@ -1853,14 +1803,14 @@ def app_reviews(
 ):
     viewer_uid = _resolve_optional_viewer_uid(http_request)
     app = get_app_by_id_db(app_id)
-    if not app:
+    if not app or is_app_creator_deletion_blocked(app):
         return []
     is_owner = viewer_uid is not None and app.get('uid') == viewer_uid
     if not is_owner and (app.get('private') or not app.get('approved')):
         return []
     reviews = get_app_reviews(app_id)
     reviews = [details for details in reviews.values() if details.get('review')]
-    return _project_reviews_for_viewer(reviews, app_id=app_id, app_owner_uid=app.get('uid'), viewer_uid=viewer_uid)
+    return reviews_for_viewer(reviews, app_id=app_id, app_owner_uid=app.get('uid'), viewer_uid=viewer_uid)
 
 
 @router.patch('/v1/apps/{app_id}/change-visibility', tags=['v1'], response_model=AppMutationResponse)
@@ -2229,7 +2179,10 @@ async def get_twitter_profile_data(handle: str, uid: str = Depends(auth.get_curr
 
     # Get matching persona if exists
     if not persona:
-        persona = await run_blocking(db_executor, get_persona_by_twitter_handle_db, handle)
+        candidate = await run_blocking(db_executor, get_persona_by_twitter_handle_db, handle)
+        if candidate and not (candidate.get('private') and candidate.get('uid') != uid):
+            if not await run_blocking(db_executor, is_app_creator_deletion_blocked, candidate):
+                persona = candidate
 
     if persona:
         res['persona_id'] = persona['id']
@@ -2256,7 +2209,7 @@ async def verify_twitter_ownership_tweet(
         if '/' in persona_id:
             raise HTTPException(status_code=404, detail='Persona not found')
         existing = await run_blocking(db_executor, get_persona_by_id_db, persona_id)
-        if not existing:
+        if not existing or await run_blocking(db_executor, is_app_creator_deletion_blocked, existing):
             raise HTTPException(status_code=404, detail='Persona not found')
         if existing.get('uid') != uid:
             raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
@@ -2293,10 +2246,11 @@ def get_twitter_initial_message(
 ):
     require_generated_compute(uid, 'persona_clone')
     persona = get_persona_by_username_db(username)
-    if persona:
-        with track_usage(uid, Features.PERSONA):
-            message = generate_persona_intro_message(persona['persona_prompt'], persona['name'])
-        return {'message': message}
+    if persona and not is_app_creator_deletion_blocked(persona):
+        if not persona.get('private') or persona.get('uid') == uid:
+            with track_usage(uid, Features.PERSONA):
+                message = generate_persona_intro_message(persona['persona_prompt'], persona['name'])
+            return {'message': message}
     return {'message': ''}
 
 
@@ -2592,7 +2546,7 @@ async def mcp_oauth_callback(code: str, state: str):
     app_id, uid = subject
 
     app_data = await run_blocking(db_executor, get_app_by_id_db, app_id)
-    if not app_data:
+    if not app_data or await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data):
         return HTMLResponse('<html><body><h1>App not found</h1></body></html>', status_code=404)
     if app_data.get('uid') != uid:
         return HTMLResponse('<html><body><h1>OAuth state does not match app owner</h1></body></html>', status_code=403)
@@ -2696,7 +2650,7 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
     stored code verifier changes; an earlier URL then fails its token exchange.
     """
     app_data = await run_blocking(db_executor, get_app_by_id_db, app_id)
-    if not app_data:
+    if not app_data or await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data):
         raise HTTPException(status_code=404, detail='App not found')
     if app_data.get('uid') != uid:
         raise HTTPException(status_code=403, detail='Not authorized')
@@ -2717,7 +2671,9 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
     code_verifier, code_challenge = generate_pkce_pair()
     # Only the verifier changes: the app record read above may be stale by now (a callback
     # can save tokens while discovery runs), so never write the token map back from it.
-    await run_blocking(db_executor, set_mcp_code_verifier, app_id, code_verifier)
+    saved_verifier = await run_blocking(db_executor, set_mcp_code_verifier, app_id, code_verifier)
+    if saved_verifier is False:
+        raise HTTPException(status_code=404, detail='App not found')
     await run_blocking(db_executor, delete_app_cache_by_id, app_id)
     auth_url = build_authorization_url(
         oauth_meta['authorization_endpoint'],
@@ -2734,7 +2690,7 @@ async def authorize_mcp_server(app_id: str, uid: str = Depends(auth.get_current_
 async def refresh_mcp_tools(app_id: str, uid: str = Depends(auth.get_current_user_uid)):
     """Re-discover tools from an MCP server and update the app."""
     app_data = await run_blocking(db_executor, get_app_by_id_db, app_id)
-    if not app_data:
+    if not app_data or await run_blocking(db_executor, is_app_creator_deletion_blocked, app_data):
         raise HTTPException(status_code=404, detail='App not found')
     if app_data.get('uid') != uid:
         raise HTTPException(status_code=403, detail='Not authorized')
@@ -3089,7 +3045,7 @@ def get_unapproved_public_apps(
 ):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    rows = get_unapproved_public_apps_db(review_versions=review_versions)
+    rows = active_app_creator_records(get_unapproved_public_apps_db(review_versions=review_versions))
     if not review_versions:
         return [redact_app_credentials(app) for app in rows]
     response.headers['X-Omi-App-Review-Versioning'] = '1'
@@ -3105,7 +3061,8 @@ def get_unapproved_public_apps(
 def set_app_popular(app_id: str, value: bool = Query(...), secret_key: str = Header(...)):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    set_app_popular_db(app_id, value)
+    if not set_app_popular_if_active_db(app_id, value):
+        raise HTTPException(status_code=404, detail='App not found')
     delete_app_cache_by_id(app_id)
     invalidate_popular_apps_cache()
     return {'status': 'ok'}
@@ -3224,10 +3181,8 @@ async def upload_app_thumbnail_endpoint(file: UploadFile = File(...), uid: str =
 def delete_persona(persona_id: str, secret_key: str = Header(...)):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    personas = get_persona_by_id_db(persona_id)
-    if not personas:
+    if not delete_persona_if_active_db(persona_id):
         raise HTTPException(status_code=404, detail='Persona not found')
-    delete_persona_db(persona_id)
     return {'status': 'ok'}
 
 
@@ -3235,7 +3190,7 @@ def delete_persona(persona_id: str, secret_key: str = Header(...)):
 def get_personas(persona_id: str, secret_key: str = Header(...)):
     if not has_valid_admin_key(secret_key):
         raise HTTPException(status_code=403, detail='You are not authorized to perform this action')
-    personas = get_personas_by_username_db(persona_id)
+    personas = active_app_creator_records(get_personas_by_username_db(persona_id) or [])
     if not personas:
         raise HTTPException(status_code=404, detail='Persona not found')
     return [redact_app_credentials(persona) for persona in personas]

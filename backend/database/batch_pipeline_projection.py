@@ -776,7 +776,7 @@ class ProjectionStore:
         nonidle_seconds: dict[str, float] = {}
         idle_execution_seconds = 0.0
         late_seconds: dict[str, float] = {}
-        units: list[tuple[str, dict, float]] = []
+        units: list[tuple[str, dict, float, bool]] = []
         written: dict[str, float | None] = {}
         for sid in binding.segment_ids:
             entry = (
@@ -803,7 +803,7 @@ class ProjectionStore:
                 raise ProjectionBlocked('validated speech accounting receipt required')
             seconds += value
             job = self.ref('jobs', sid).get().to_dict() or {}
-            units.append((sid, job, value))
+            units.append((sid, job, value, entry.get('backlog_release') is True))
             written[sid] = text_written_at(entry)
             if len(binding.segment_ids) > 1:
                 sibling_jobs.append(job)
@@ -814,16 +814,16 @@ class ProjectionStore:
             ledger,
             [
                 (sid, written[sid], value)
-                for sid, job, value in units
+                for sid, job, value, _ in units
                 if not (job.get('idle_backlog') or stamped_period(job) or legacy_period(job))
             ],
         )
         on_time: list[str] = []
-        for sid, job, value in units:
+        for sid, job, value, released in units:
             marker = job.get('idle_backlog')
             period = stamped_period(job)
             late = None if sid in paid else late_period(job, now)
-            if marker or late:  # Not speech spoken now: stays out of the live fair-use windows.
+            if marker or late or released:  # Not speech spoken now: stays out of the live fair-use windows.
                 idle_execution_seconds += value
             if marker and period is None:
                 period = marker['period']

@@ -45,7 +45,7 @@ from utils.observability.fallback import record_fallback
 from utils.observability.transcription import record_listen_audio_outcome
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations import quiet_finalization
-from utils.conversations.live_continuation import resolve_live_continuation
+from utils.conversations.live_continuation import conversation_to_resume, resolve_live_continuation
 from database.listen_continuations import calendar_continuity_row
 from database.listen_continuations import read_live_continuation_pointer
 from database.listen_continuations import supersede_live_continuation
@@ -53,7 +53,6 @@ from models.conversation_continuity import calendar_continuity_identity, continu
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.finalization_failure import classify_finalization_failure
 from utils.conversations.projection_payload import omit_null_processing_state
-from utils.conversations.process_conversation import retrieve_in_progress_conversation
 from utils.transcribe_decisions import (
     ConversationLifecycleAction,
     RecordingSessionReconnectAction,
@@ -152,6 +151,25 @@ class LiveConversationController:
 
     def batch_producer_token(self, conversation_id: str) -> str | None:
         return self._batch_producer_tokens.get(conversation_id)
+
+    def _writer_archive(self):
+        archive = getattr(getattr(self.host, 'receiver', None), 'raw_archive', None)
+        if getattr(archive, 'durable', False) is True and self.host.private_cloud_sync_enabled:
+            return archive
+        return None
+
+    async def _switch_recording(self, cid: str, *, rotating: bool = False) -> None:
+        previous = self.host.state.current_conversation_id
+        self.host.state.current_conversation_id = cid
+        # Explicit rotations already fence and seal the old recording in _rotate_recording.
+        if previous and previous != cid and not rotating:
+            archive = self._writer_archive()
+            if archive is not None:
+                await archive.retire_writer(previous, cid)
+
+    async def _resume_writer(self, cid: str) -> bool:
+        archive = self._writer_archive()
+        return archive is None or await archive.resume_writer(cid)
 
     async def _claim_batch_producer(self, conversation_id: str, row: dict[str, Any]) -> bool:
         existing_protocol = bool(listen_reconnect.producer(row))
@@ -386,10 +404,12 @@ class LiveConversationController:
         if await self._close_if_unowned_batch_capture():
             return None
         self.host.recording_session_id = pointer['recording_session_id']
-        if not await self._claim_batch_producer(binding['conversation_id'], existing):
+        if not await self._resume_writer(binding['conversation_id']) or not await self._claim_batch_producer(
+            binding['conversation_id'], existing
+        ):
             return False
         await self._persist_policy_and_arm_quiet_check(binding['conversation_id'])
-        self.host.state.current_conversation_id = binding['conversation_id']
+        await self._switch_recording(binding['conversation_id'])
         self.host.recording_session_ids_by_conversation[binding['conversation_id']] = self.host.recording_session_id
         self._adopt_capture_timeline(binding['conversation_id'], (existing or {}).get('started_at'))
         if self.host.use_custom_stt and not existing.get('uses_custom_stt', False):
@@ -859,7 +879,9 @@ class LiveConversationController:
                 self.host.batch_record_capture = capture_snapshot(existing)
                 if await self._close_if_unowned_batch_capture():
                     return
-                if not await self._claim_batch_producer(conversation_id, existing):
+                if not await self._resume_writer(conversation_id) or not await self._claim_batch_producer(
+                    conversation_id, existing
+                ):
                     await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
                     return
                 await self._persist_policy_and_arm_quiet_check(conversation_id)
@@ -975,6 +997,9 @@ class LiveConversationController:
         idempotent_create = bool(
             self.host.client_conversation_id and conversation_id == self.host.client_conversation_id
         )
+        archive = self._writer_archive()
+        if archive is not None:
+            archive.seed_writer(payload)
         created = await self.host.persistence.call(
             lifecycle_service.create_in_progress_conversation,
             request.uid,
@@ -994,6 +1019,9 @@ class LiveConversationController:
         if created or not idempotent_create:
             self.host.batch_record_capture = capture_snapshot(payload)
         else:
+            if not await self._resume_writer(conversation_id):
+                await self.create_new_in_progress_conversation(rollover=True, supersede=supersede)
+                return
             # An idempotent hit: another writer created this client id between the
             # probe above and this create. Snapshot the stored row like the resume
             # paths do; pinning None would hold a batch-owned recording ineligible.
@@ -1118,7 +1146,7 @@ class LiveConversationController:
             self._rotation_pointer_confirmed = True
 
         # Switch only after the continuation transaction or its readback confirms the successor.
-        self.host.state.current_conversation_id = conversation_id
+        await self._switch_recording(conversation_id, rotating=bool(supersede))
         if pointer_required:
             await self.host.persistence.call(redis_db.set_in_progress_conversation_id, request.uid, conversation_id)
         # Fresh v2 generation: the origin is pinned by the receiver at the
@@ -1181,7 +1209,7 @@ class LiveConversationController:
             existing = self.host._policy_resume_candidate
             del self.host._policy_resume_candidate
         else:
-            existing = await self.host.persistence.call(retrieve_in_progress_conversation, self.host.request.uid)
+            existing = await self.host.persistence.call(conversation_to_resume, self.host.request.uid)
         if not existing:
             await self.create_new_in_progress_conversation()
             return None
@@ -1244,7 +1272,9 @@ class LiveConversationController:
             return None
         # STT initializes after prepare and selects a provider from the capture we adopt here.
         self.host.batch_record_capture = capture_snapshot(existing)
-        if not await self._claim_batch_producer(existing['id'], existing):
+        if not await self._resume_writer(existing['id']) or not await self._claim_batch_producer(
+            existing['id'], existing
+        ):
             await self.create_new_in_progress_conversation(rollover=True)
             return None
         await self._persist_policy_and_arm_quiet_check(existing['id'])
