@@ -887,6 +887,7 @@ final class TasksStoreOwnerBoundaryTests: XCTestCase {
         XCTAssertEqual(ownerID, "owner-a")
         return .init(items: [], hasMore: false)
       },
+      fetchSelectionTaskIds: { _, _ in [ownerATask.id] },
       syncPage: { _, _, _ in },
       hardDeleteAbsent: { _, _ in 0 },
       loadIncomplete: { ownerID in
@@ -953,11 +954,11 @@ final class TasksStoreOwnerBoundaryTests: XCTestCase {
     let probe = TasksStoreOperationProbe()
     let ownerBSentinel = task(id: "owner-b-reconcile-sentinel")
     let operations = TasksStore.OwnerBoundOperations(
-      fetchPage: { completed, _, _, ownerID in
+      fetchSelectionTaskIds: { completed, ownerID in
         XCTAssertFalse(completed)
         XCTAssertEqual(ownerID, "owner-a")
         await gate.pause()
-        return .init(items: [self.task(id: "late-owner-a-reconcile")], hasMore: false)
+        return ["late-owner-a-reconcile"]
       },
       hardDeleteAbsent: { _, _ in
         probe.hardDeletes += 1

@@ -41,6 +41,7 @@ final class TasksStoreEmptyCloudReconcileTests: XCTestCase {
         probe.censusFetches += 1
         return []
       },
+      fetchSelectionTaskIds: { _, _ in [] },
       syncPage: { _, _, _ in },
       hardDeleteAbsent: { ids, _ in
         probe.hardDeleteCalls.append(ids)
@@ -83,6 +84,7 @@ final class TasksStoreEmptyCloudReconcileTests: XCTestCase {
         probe.censusFetches += 1
         return [presentTask.id, "unrelated-completed-doc"]
       },
+      fetchSelectionTaskIds: { _, _ in [] },
       fetchTaskDetail: { id, _ in
         probe.detailFetches.append(id)
         return self.task(id: id, completed: true)
@@ -140,6 +142,7 @@ final class TasksStoreEmptyCloudReconcileTests: XCTestCase {
         probe.censusFetches += 1
         return staleTasks.map(\.id)
       },
+      fetchSelectionTaskIds: { _, _ in [] },
       fetchTaskDetail: { id, _ in
         probe.detailFetches.append(id)
         return self.task(id: id, completed: true)
@@ -183,6 +186,7 @@ final class TasksStoreEmptyCloudReconcileTests: XCTestCase {
         probe.censusFetches += 1
         throw URLError(.badServerResponse)
       },
+      fetchSelectionTaskIds: { _, _ in [] },
       syncPage: { _, _, _ in },
       hardDeleteAbsent: { ids, _ in
         probe.hardDeleteCalls.append(ids)
@@ -216,6 +220,7 @@ final class TasksStoreEmptyCloudReconcileTests: XCTestCase {
         probe.censusFetches += 1
         return []
       },
+      fetchSelectionTaskIds: { _, _ in [] },
       syncPage: { _, _, _ in },
       hardDeleteAbsent: { ids, _ in
         probe.hardDeleteCalls.append(ids)
@@ -258,6 +263,7 @@ final class TasksStoreEmptyCloudReconcileTests: XCTestCase {
         probe.censusFetches += 1
         return []
       },
+      fetchSelectionTaskIds: { _, _ in [] },
       syncPage: { _, _, _ in },
       hardDeleteAbsent: { ids, _ in
         probe.hardDeleteCalls.append(ids)
@@ -475,113 +481,93 @@ final class TasksStoreEmptyCloudReconcileTests: XCTestCase {
 
   // MARK: - Auto-refresh reconcile (refreshTasksIfNeeded)
 
-  // MARK: - Incomplete task lists
+  // MARK: - Removal needs the complete open ID list
 
-  /// Runs the initial-load or five-minute reconcile over the given pages and
-  /// returns the ID sets that were allowed to delete local rows.
+  private enum RemovalPath: CaseIterable {
+    case initialLoad, periodic, autoRefresh, fullSync
+  }
+
+  /// Runs one path that can remove local tasks. The backend's pages end without
+  /// "live-off-page"; `openIds` is the answer of the complete open ID list.
+  /// Returns the ID sets that were allowed to remove local rows.
   @MainActor
-  private func deletionsAuthorized(
-    onLoad: Bool,
-    pages: [Int: TasksStore.OwnerBoundOperations.ActionItemsPage]
+  private func removals(
+    _ path: RemovalPath,
+    openIds: @escaping () throws -> [String]
   ) async -> [Set<String>] {
+    let defaults = UserDefaults.standard
+    let fullSyncKey = "tasksFullSyncCompleted_v9_owner-a"
+    let previousFullSyncValue = defaults.object(forKey: fullSyncKey)
     let previousSignedIn = AuthService.shared.isSignedIn
-    defer { AuthService.shared.isSignedIn = previousSignedIn }
     let store = TasksStore.shared
+    defer {
+      store.isActive = false
+      AuthService.shared.isSignedIn = previousSignedIn
+      if let previousFullSyncValue {
+        defaults.set(previousFullSyncValue, forKey: fullSyncKey)
+      } else {
+        defaults.removeObject(forKey: fullSyncKey)
+      }
+    }
     await prepareStore(store)
     AuthService.shared.isSignedIn = true
+    store.isActive = false
+    store.isActive = true
+    defaults.removeObject(forKey: fullSyncKey)
+
     let probe = EmptyCloudReconcileProbe()
-    let local = task(id: "local")
+    let onPage = task(id: "on-page")
+    let local = [onPage, task(id: "live-off-page")]
     let operations = TasksStore.OwnerBoundOperations(
-      fetchPage: { _, offset, _, _ in pages[offset] ?? .init(items: [], hasMore: false) },
-      fetchIncompleteSurface: { _ in
-        .init(datedTasks: [], noDeadlineTasks: [local], hasMoreNoDeadline: false)
+      fetchPage: { completed, _, _, _ in .init(items: completed ? [] : [onPage], hasMore: false) },
+      fetchSelectionTaskIds: { completed, ownerID in
+        XCTAssertFalse(completed)
+        XCTAssertEqual(ownerID, "owner-a")
+        return try openIds()
       },
       syncPage: { _, _, _ in },
       hardDeleteAbsent: { ids, _ in
         probe.hardDeleteCalls.append(ids)
         return 0
       },
-      loadIncomplete: { _ in [local] },
-      refreshDashboard: { _ in })
-    if onLoad {
+      markAbsent: { ids, _ in probe.hardDeleteCalls.append(ids) },
+      purgeDeleted: { _ in 0 },
+      loadIncomplete: { _ in local },
+      refreshDashboard: { _ in },
+      restoreLegacyConversationItems: { _, _ in
+        .init(restored: 0, skippedExisting: 0, hasMore: false, nextCursor: nil)
+      })
+    switch path {
+    case .initialLoad:
       await store.loadIncompleteTasks(operations: operations)
-    } else {
+    case .periodic:
       await store.reconcileWithAPIIfNeeded(operations: operations)
+    case .autoRefresh:
+      await store.loadIncompleteTasks(allowInitialReconciliation: false, operations: operations)
+      await store.refreshTasksIfNeeded(operations: operations)
+    case .fullSync:
+      let maintenanceTasks = store.scheduleStartupMaintenanceIfNeeded(
+        relevanceBackfill: { _ in },
+        operations: operations)
+      for task in maintenanceTasks { await task.value }
     }
     return probe.hardDeleteCalls
   }
 
   @MainActor
-  func testReconcileReadsPastAShortPageThatHasMore() async {
-    for onLoad in [true, false] {
-      let deletions = await deletionsAuthorized(
-        onLoad: onLoad,
-        pages: [
-          0: .init(items: [task(id: "first-page")], hasMore: true),
-          500: .init(items: [task(id: "second-page")], hasMore: false),
-        ])
-      XCTAssertEqual(deletions, [["first-page", "second-page"]])
+  func testRemovalUsesTheCompleteOpenIdListNotTheListedPages() async {
+    for path in RemovalPath.allCases {
+      let removals = await removals(path) { ["on-page", "live-off-page"] }
+      XCTAssertEqual(removals, [["on-page", "live-off-page"]], "\(path)")
     }
   }
 
   @MainActor
-  func testReconcileDeletesNothingWhenAPageIsTruncated() async {
-    for onLoad in [true, false] {
-      let deletions = await deletionsAuthorized(
-        onLoad: onLoad,
-        pages: [0: .init(items: [task(id: "first-page")], hasMore: true, truncated: true)])
-      XCTAssertEqual(deletions, [])
+  func testNothingIsRemovedWhenTheOpenIdListFails() async {
+    for path in RemovalPath.allCases {
+      let removals = await removals(path) { throw URLError(.badServerResponse) }
+      XCTAssertEqual(removals, [], "\(path)")
     }
-  }
-
-  @MainActor
-  func testReconcileDeletesNothingWhenTheListMayHaveReachedItsCap() async {
-    let page = (0..<500).map { task(id: "row-\($0)") }
-    for onLoad in [true, false] {
-      let deletions = await deletionsAuthorized(
-        onLoad: onLoad,
-        pages: [
-          0: .init(items: page, hasMore: true),
-          500: .init(items: page, hasMore: true),
-          1000: .init(items: page, hasMore: true),
-          1500: .init(items: page, hasMore: false),
-        ])
-      XCTAssertEqual(deletions, [])
-    }
-  }
-
-  @MainActor
-  func testAutoRefreshDeletesNothingWhenAShortPageHasMore() async {
-    let previousSignedIn = AuthService.shared.isSignedIn
-    let store = TasksStore.shared
-    defer {
-      store.isActive = false
-      AuthService.shared.isSignedIn = previousSignedIn
-    }
-    await prepareStore(store)
-    AuthService.shared.isSignedIn = true
-    store.isActive = false
-    store.isActive = true
-    let local = task(id: "local")
-    let probe = EmptyCloudReconcileProbe()
-    func operations(hasMore: Bool) -> TasksStore.OwnerBoundOperations {
-      TasksStore.OwnerBoundOperations(
-        fetchPage: { _, _, _, _ in .init(items: [self.task(id: "first-page")], hasMore: hasMore) },
-        syncPage: { _, _, _ in },
-        hardDeleteAbsent: { ids, _ in
-          probe.hardDeleteCalls.append(ids)
-          return 0
-        },
-        loadIncomplete: { _ in [local] },
-        refreshDashboard: { _ in })
-    }
-    await store.loadIncompleteTasks(operations: operations(hasMore: false))
-    probe.hardDeleteCalls = []
-
-    await store.refreshTasksIfNeeded(operations: operations(hasMore: true))
-    XCTAssertEqual(probe.hardDeleteCalls, [])
-    await store.refreshTasksIfNeeded(operations: operations(hasMore: false))
-    XCTAssertEqual(probe.hardDeleteCalls, [["first-page"]])
   }
 
   @MainActor
@@ -615,6 +601,7 @@ final class TasksStoreEmptyCloudReconcileTests: XCTestCase {
     let initialOperations = TasksStore.OwnerBoundOperations(
       fetchPage: { _, _, _, _ in .init(items: [liveTask], hasMore: false) },
       fetchAllTaskIds: { _ in [liveTask.id] },
+      fetchSelectionTaskIds: { _, _ in [liveTask.id] },
       syncPage: { _, _, _ in },
       hardDeleteAbsent: { _, _ in 0 },
       loadIncomplete: { _ in [liveTask] },
@@ -629,6 +616,7 @@ final class TasksStoreEmptyCloudReconcileTests: XCTestCase {
         probe.censusFetches += 1
         return []
       },
+      fetchSelectionTaskIds: { _, _ in [] },
       syncPage: { _, _, _ in },
       hardDeleteAbsent: { ids, _ in
         probe.hardDeleteCalls.append(ids)
@@ -672,6 +660,7 @@ final class TasksStoreEmptyCloudReconcileTests: XCTestCase {
     let initialOperations = TasksStore.OwnerBoundOperations(
       fetchPage: { _, _, _, _ in .init(items: [cachedTask], hasMore: false) },
       fetchAllTaskIds: { _ in [cachedTask.id] },
+      fetchSelectionTaskIds: { _, _ in [cachedTask.id] },
       syncPage: { _, _, _ in },
       hardDeleteAbsent: { _, _ in 0 },
       loadIncomplete: { _ in [cachedTask] },
@@ -685,6 +674,7 @@ final class TasksStoreEmptyCloudReconcileTests: XCTestCase {
         probe.censusFetches += 1
         return []
       },
+      fetchSelectionTaskIds: { _, _ in [] },
       syncPage: { _, _, _ in },
       hardDeleteAbsent: { ids, _ in
         probe.hardDeleteCalls.append(ids)

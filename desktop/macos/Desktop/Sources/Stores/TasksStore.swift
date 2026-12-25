@@ -72,7 +72,6 @@ class TasksStore: ObservableObject {
     struct ActionItemsPage {
       let items: [TaskActionItem]
       let hasMore: Bool
-      var truncated = false
     }
 
     struct IncompleteTaskSurface {
@@ -287,6 +286,7 @@ class TasksStore: ObservableObject {
     hasLoadedDeleted = false
     hasScheduledStartupMaintenance = false
     lastReconciliationDate = nil
+    openTaskIdsFailedAt = nil
   }
 
   // MARK: - Private State
@@ -390,6 +390,9 @@ class TasksStore: ObservableObject {
 
   /// Timestamp of last full reconciliation (paginated API check for absent tasks)
   private var lastReconciliationDate: Date?
+
+  /// When the open task ID list last could not be read
+  private var openTaskIdsFailedAt: Date?
 
   /// Whether the tasks page (or dashboard) is currently visible.
   /// Auto-refresh only runs when active to avoid unnecessary API calls.
@@ -666,10 +669,9 @@ class TasksStore: ObservableObject {
       )
       guard isCurrent(lease) else { return }
 
-      // Reconcile: if we got the full set, hard-delete local tasks absent from API
-      // (completed/deleted on mobile). Safe: only deletes synced records.
-      // A short page is not proof of the full set: the backend leaves some rows out
-      // after cutting the page, and says so only through `hasMore`.
+      // Reconcile: hard-delete local tasks absent from API (completed/deleted on
+      // mobile). Safe: only deletes synced records. The page only says when to check;
+      // what is absent comes from the complete open ID list.
       // An empty page is reconciled only after the IDs endpoint confirms the
       // account truly has zero incomplete tasks (degraded-backend guard).
       if !response.hasMore, legacyConversationRecoveryCompleted(for: lease) {
@@ -678,10 +680,9 @@ class TasksStore: ObservableObject {
             _ = await reconcileConfirmedEmptyCloud(lease: lease, operations: operations)
             guard isCurrent(lease) else { return }
           }
-        } else {
-          let apiIds = Set(response.items.map { $0.id })
+        } else if let openIds = await fetchAllOpenTaskIds(lease: lease, operations: operations) {
           let reconciled = try await hardDeleteAbsent(
-            apiIds,
+            openIds,
             lease: lease,
             operations: operations
           )
@@ -693,6 +694,7 @@ class TasksStore: ObservableObject {
       } else if !response.hasMore {
         log("TasksStore: Auto-refresh skipped destructive reconciliation until legacy task recovery succeeds")
       }
+      guard isCurrent(lease) else { return }
 
       // Reload the complete dated surface plus the currently displayed bounded
       // No Deadline surface. A mixed first-page read can drop expanded undated
@@ -832,7 +834,7 @@ class TasksStore: ObservableObject {
     }
   }
 
-  /// Full reconciliation: paginate ALL incomplete task IDs from API, then hard-delete
+  /// Full reconciliation: read ALL incomplete task IDs from API, then hard-delete
   /// local tasks not present. Throttled to run at most every 5 minutes.
   /// Catches cases where the user has more tasks than one page of auto-refresh can cover.
   func reconcileWithAPIIfNeeded(
@@ -859,11 +861,7 @@ class TasksStore: ObservableObject {
     }
 
     do {
-      guard let allApiIds = try await fetchAllOpenTaskIds(lease: lease, operations: operations) else {
-        log("TasksStore: Reconciliation skipped: the task list may be incomplete")
-        if isCurrent(lease) { lastReconciliationDate = Date() }
-        return
-      }
+      guard let allApiIds = await fetchAllOpenTaskIds(lease: lease, operations: operations) else { return }
       guard isCurrent(lease) else { return }
 
       let deleted: Int
@@ -1171,33 +1169,45 @@ class TasksStore: ObservableObject {
       expectedOwnerId: lease.ownerID,
       authorizationSnapshot: lease.authorizationSnapshot
     )
-    return .init(items: response.items, hasMore: response.hasMore, truncated: response.truncated)
+    return .init(items: response.items, hasMore: response.hasMore)
   }
 
-  /// Every open task ID on the backend, or nil when some may be missing from the
-  /// answer, in which case absence proves nothing. The backend stops listing at
-  /// `taskListCap` rows without saying so.
+  /// Every open task ID on the backend, or nil when the complete list could not be
+  /// read. Absence then proves nothing and no local task may be removed. Pages cannot
+  /// prove absence: each is sorted on its own, so a task can be on none of them.
+  /// After a failure the list is not asked for again for five minutes.
   private func fetchAllOpenTaskIds(
     lease: OwnerOperationLease,
     operations: OwnerBoundOperations
-  ) async throws -> Set<String>? {
-    let batchSize = 500
-    let taskListCap = 2000
-    var ids = Set<String>()
-    for offset in stride(from: 0, to: taskListCap - batchSize, by: batchSize) {
-      let response = try await fetchPage(
-        completed: false,
-        offset: offset,
-        limit: batchSize,
-        lease: lease,
-        operations: operations
+  ) async -> Set<String>? {
+    guard isCurrent(lease) else { return nil }
+    if let failedAt = openTaskIdsFailedAt, Date().timeIntervalSince(failedAt) < 300 { return nil }
+    do {
+      let ids: [String]
+      if let fetchSelectionTaskIds = operations.fetchSelectionTaskIds {
+        ids = try await fetchSelectionTaskIds(false, lease.ownerID)
+      } else {
+        ids = try await APIClient.shared.getActionItemIds(
+          completed: false,
+          expectedOwnerId: lease.ownerID,
+          authorizationSnapshot: lease.authorizationSnapshot
+        )
+      }
+      guard isCurrent(lease) else { return nil }
+      return Set(ids)
+    } catch {
+      guard isCurrent(lease) else { return nil }
+      openTaskIdsFailedAt = Date()
+      log("TasksStore: Kept local tasks: open task ID list unavailable: \(error.localizedDescription)")
+      DesktopDiagnosticsManager.shared.recordFallback(
+        area: "task_reconcile",
+        from: "id_census",
+        to: "none",
+        reason: "other",
+        outcome: .degraded
       )
-      guard isCurrent(lease) else { throw LocalMutationAuthorizationError.revoked }
-      if response.truncated { return nil }
-      ids.formUnion(response.items.map { $0.id })
-      if !response.hasMore { return ids }
+      return nil
     }
-    return nil
   }
 
   /// Keep the dated and null-due buckets disjoint even if a concurrent backend
@@ -1900,7 +1910,7 @@ class TasksStore: ObservableObject {
     }
   }
 
-  /// Reconcile on initial load: paginate ALL incomplete task IDs from API,
+  /// Reconcile on initial load: read ALL incomplete task IDs from API,
   /// then hard-delete any local tasks that are absent. This catches tasks
   /// deleted on other devices (e.g. mobile) that still exist in local SQLite.
   private func forceReconcileOnLoad(
@@ -1909,11 +1919,7 @@ class TasksStore: ObservableObject {
   ) async {
     guard isCurrent(lease) else { return }
     do {
-      guard let allApiIds = try await fetchAllOpenTaskIds(lease: lease, operations: operations) else {
-        log("TasksStore: Reconciliation skipped: the task list may be incomplete")
-        if isCurrent(lease) { lastReconciliationDate = Date() }
-        return
-      }
+      guard let allApiIds = await fetchAllOpenTaskIds(lease: lease, operations: operations) else { return }
       guard isCurrent(lease) else { return }
 
       let deleted: Int
@@ -2164,7 +2170,6 @@ class TasksStore: ObservableObject {
 
     do {
       // Sync all incomplete tasks (start at 0 — initial load uses a date filter so it's a different dataset)
-      var allIncompleteApiIds = Set<String>()
       var offset = 0
       while true {
         guard isCurrent(lease) else { return }
@@ -2195,28 +2200,29 @@ class TasksStore: ObservableObject {
           )
         }
         guard isCurrent(lease) else { return }
-        allIncompleteApiIds.formUnion(page.items.map { $0.id })
         totalSynced += page.items.count
         offset += page.items.count
         log("TasksStore: Full sync progress - \(totalSynced) tasks synced (incomplete)")
         if page.items.count < batchSize { break }
       }
 
-      // Now that we have ALL incomplete API IDs, mark any local tasks
-      // not in this set as staged. This is safe because we have the full dataset.
-      if !allIncompleteApiIds.isEmpty {
+      // Mark any local tasks not in the complete open ID list as staged. When that
+      // list is unavailable, nothing is marked and later reconciles remove them.
+      if totalSynced > 0, let openIds = await fetchAllOpenTaskIds(lease: lease, operations: operations),
+        !openIds.isEmpty
+      {
         if let markAbsent = operations.markAbsent {
-          try await markAbsent(allIncompleteApiIds, lease.ownerID)
+          try await markAbsent(openIds, lease.ownerID)
         } else {
           try await ActionItemStorage.shared.markAbsentTasksAsStaged(
-            apiIds: allIncompleteApiIds,
+            apiIds: openIds,
             authorization: Self.localMutationAuthorization(
               snapshot: lease.authorizationSnapshot
             )
           )
         }
-        guard isCurrent(lease) else { return }
       }
+      guard isCurrent(lease) else { return }
 
       // Sync all completed tasks
       offset = 0
