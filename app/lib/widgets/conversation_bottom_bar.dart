@@ -1772,12 +1772,14 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                 const SizedBox(width: 10),
                 if (label != null)
                   Flexible(
+                    flex: isLargeText(context) ? 2 : 1,
                     child: Semantics(
                       liveRegion: true,
                       child: Text(
                         label,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
+                        textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3),
                         style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
                       ),
                     ),
@@ -1785,6 +1787,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                 else
                   Text(
                     '-${_formatDurationRemaining(position)}',
+                    textScaler: footerLabelScaler(context),
                     style: OmiType.footnote.copyWith(
                       color: OmiColors.textTertiary,
                       fontFeatures: const [FontFeature.tabularFigures()],

@@ -114,6 +114,12 @@ List<String> textLayoutProblems(RenderRepaintBoundary surface) {
         }
         if (visible && _splitsAWord(node, text)) problems.add('a word is broken in the middle: "$label"');
         if (visible && node.didExceedMaxLines && _isButtonLabel(node)) problems.add('button label is cut: "$label"');
+        if (visible &&
+            !node.softWrap &&
+            node.overflow != TextOverflow.ellipsis &&
+            node.getMaxIntrinsicWidth(double.infinity) > node.size.width + 1) {
+          problems.add('text fades out before its end: "$label"');
+        }
         final full = node.getMaxIntrinsicHeight(node.size.width);
         if (visible && node.maxLines == null && full > node.size.height + 1) {
           problems.add('text is taller than its box (${full.round()} > ${node.size.height.round()}): "$label"');
