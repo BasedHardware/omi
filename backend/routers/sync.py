@@ -201,6 +201,7 @@ from utils.sync import playback as sync_playback
 from utils.sync.input_limits import BackfillInputLimitExceeded, validate_backfill_uploads, validate_backfill_paths
 from config.rollout_cohorts import warm_rollout_cohorts
 from utils.sync.recording_lineage import parse_s1_upload_claims
+from utils.batch_pipeline import early_session_conflict
 from utils.batch_pipeline.record_wal_positions import observe_upload
 from utils.batch_pipeline.record_wal_rollover import strict_s1
 from utils.batch_pipeline import record_wal_unsigned
@@ -1232,6 +1233,26 @@ async def sync_local_files_v2(
     source = detect_source_from_filenames([f.filename for f in files])
 
     byok_enabled = has_byok_keys()
+
+    # Every gate above has answered. Most late uploads end in one certain 409: give it before staging and hashing.
+    refusal = await early_session_conflict.refusal(
+        qualifies=repair_identity is None
+        and manifest_claims is None
+        and x_omi_wal_coverage_recovery is None
+        and not (recovery_hint or end_id or byok_enabled),
+        uid=uid,
+        conversation_id=conversation_id,
+        recording_session_id=recording_session_id,
+        source=source.value,
+        client_device_id=client_device_context.client_device_id,
+        names=filenames,
+        evidence_header=x_omi_capture_evidence,
+        capture_claims=capture_claims,
+        resolve_policy=resolve_batch_policy,
+        trailing_slack=SESSION_CLAIM_TRAILING_SLACK_SECONDS,
+    )
+    if refusal is not None:
+        return refusal
 
     # Create job_id early so we have it for the directory
     job_id = str(_uuid.uuid4())
