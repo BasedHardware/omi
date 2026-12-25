@@ -19,8 +19,10 @@
 - The live lines and the upload are two transcripts of one sound, each compared with all of the server's words. Inside
   one transcript a server word stands for one voice only: of two people who say "yes" at once, one stays if the server
   wrote one. A sound uploaded twice, or two pieces that overlap, are the exception: a line is a second copy if most of
-  what the server wrote of it is phrases of 5 words or more that an overlapping line already stands for; a line with
-  fewer words in a row goes with the lines around it. On two different clocks both copies can stay.
+  what the server wrote of it is phrases of 5 words or more that an overlapping line already stands for, less than half
+  the length of the phrase away from it. A line with fewer words in a row goes with a second copy at most 10 s from it.
+  Someone who repeats a phrase at once says it later than that; his line goes only if the two overlap by more than half.
+  On two clocks a few seconds apart or more both copies can stay.
 - The speaker pass writes one scope on all lines and, past 256 lines, drops the old ones. It marks the uploaded lines
   (`audio_source`), so beside a marked line the others are live. Not marked: lines of recordings that had the pass
   before 2026-10-03, a line without a length or outside the recording, and a line whose mark a later join cleared. With
@@ -31,18 +33,9 @@
   sit over other speech, and a short one goes if about the same words happen to be said there. With them, a long passage
   said twice within 3 minutes can look like an offset: if the server missed one copy and the phone brought only that
   one, it goes, and the words stand once.
-- Deleted speech is what the server wrote in the deleted time and what the recording still stores there. A line goes if:
-  - it overlaps the deleted time, on its own clock or on the corrected one;
-  - it is a likely copy: at least half of its words, in order, are in a stretch of the deleted speech, and it is within
-    5 s of the deleted time, or up to 180 s off when nothing proves its clock;
-  - it is a copy almost word for word (5 words or more, four in five the same) up to 180 s off, also with a proven
-    clock, as long as no line next to the deleted time is the copy: the pieces of an upload can have different clocks;
-  - its clock is not proven, it is within 5 s of the deleted time, and no copy was found there. A line of one or two
-    words goes there in any case.
-- The other lines around a deletion stay. With an unproven clock, short phone-only phrases near a deletion go too, many
-  of them near a long one; before this change they all went. A deleted line can come back if it is more than 5 s off and
-  worded differently: fewer than half of the words the same with an unproven clock, or fewer than four in five, or under
-  5 words, when another piece of the upload proved a clock it does not share.
+- A recording from which a person deleted a conversation (`deleted_spans`) lands as before: no phone line is kept. The
+  phone's clock can be off and it can word things differently, so nobody can tell for sure which of its lines is the
+  deleted speech. Words only the phone heard are still lost there.
 - The cost is repeats: a line that stays can repeat words of a server line next to it, up to the whole line if the server
   missed one sentence inside it. Two very different wordings of one sentence can both stay. With the phone's clock off, a
   line inside a pause on its own clock stays even if the server heard it at its real time: next to a long pause up to

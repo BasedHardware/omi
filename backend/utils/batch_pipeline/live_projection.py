@@ -14,7 +14,6 @@ from utils.conversations.final_pass_remap import remap_final_record
 from utils.conversations.fragment_visibility import is_automatic_discard
 from utils.conversations.summary_delivery import stamp_projection_debt
 from utils.conversations.v3.live import FINISH_RECORDING_FIELD
-from utils.conversations.v3.outline import utc
 from utils.manual_speaker_assignments import (
     apply_manual_assignments,
     manual_assignment_decision,
@@ -86,14 +85,11 @@ def replace_record(
         or _has_refs(current.get('structured'))
         or any(s.get('translations') or s.get('speaker_label_source') in {'manual', 'carried'} for s in covered)
     )
-    if has_upload(current) and not protected:
-        deleted = [
-            (utc(s['start']).timestamp() - origin, utc(s['end']).timestamp() - origin)
-            for s in current.get('deleted_spans') or ()
-        ]
+    # After a person deleted a conversation, a phone line can bring that speech back on another clock, so none is kept.
+    if has_upload(current) and not protected and not current.get('deleted_spans'):
         gaps = [edge - origin for edge in span.get('sound_gaps') or ()]
         spoken = [(at - origin, word) for at, word in span.get('spoken') or ()]
-        covered = replaced(covered, new, gaps, deleted, spoken, old)
+        covered = replaced(covered, new, gaps, spoken, old)
     if protected and covered:
         try:
             patch = remap_final_record(
