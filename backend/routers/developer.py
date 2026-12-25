@@ -101,7 +101,6 @@ from utils.other.endpoints import with_rate_limit, get_current_user_uid
 from utils.other.from_segments_503 import FromSegments503Route
 from utils.other.raise_site import serialized_detail_bytes
 from utils.llm.gateway_error_contract import (
-    is_retryable_processing_http_exception,
     retryable_processing_response,
     retryable_provider_failure_http_exception,
 )
@@ -122,7 +121,8 @@ from utils import external_list_reads as external_lists
 from utils import external_polling_cache as polling_cache
 from utils.developer_item_reads import project_structured_defaults, read_conversation_item, redact_developer_summaries
 from utils.conversations import transcribing_hold
-from utils.conversations.deleted_upload import remove_deleted_upload_or_retry
+from utils.conversations.deleted_upload import remove_deleted_upload_or_retry, removed_as_deleted_during_processing
+from utils.conversations.inline_notes_failure import settle_failed_notes, waits_for_first_open
 from config.home import home_transcription_presentation_gate_enabled
 from utils.mcp_server.handlers.conversations import conversation_cards_page_core
 from utils.mcp_server.errors import ToolExecutionError
@@ -2265,6 +2265,10 @@ def _ingest_conversation_from_segments(
             read_site=FirestoreReadSite.DEVELOPER_FROM_SEGMENTS_IDEMPOTENCY,
         )
         if existing_conversation:
+            if resumable and waits_for_first_open(uid, existing_conversation):
+                return _conversation_response_from_data(
+                    {**existing_conversation, 'status': 'processing', 'processing_deferred': True}
+                )
             metadata = existing_conversation.get('external_data') or {}
             # A durable job owns its row however old the claim is; only an abandoned
             # in-request claim is taken over.
@@ -2488,11 +2492,17 @@ def _process_from_segments_inline(
         if resumable_processing and not isinstance(error, HTTPException):
             provider_error = retryable_provider_failure_http_exception(error, route='conversation_processing')
         if conversation_id:
-            if resumable_processing and (provider_error is not None or is_retryable_processing_http_exception(error)):
+            if resumable_processing:
+                kept = None
                 try:
-                    lifecycle_service.rollback_processing_admission(uid, conversation_id)
+                    kept = settle_failed_notes(uid, conversation_id, error)
                 except Exception:
-                    logger.warning('from_segments_claim_rollback_failed')
+                    logger.warning('from_segments_failed_notes_settlement_failed')
+                if kept is not None:
+                    if removed_as_deleted_during_processing(uid, conversation_id, request.client_session_id):
+                        return ConversationResponse(id=conversation_id, status='deleted', discarded=True)
+                    record_product_event("conversation_created", client_kind=client_kind, app_build=app_build, uid=uid)
+                    return _replay_from_segments(uid, kept, request)
             else:
                 conversations_db.delete_conversation(uid, conversation_id)
         if provider_error is not None:
@@ -2507,19 +2517,8 @@ def _process_from_segments_inline(
     if request.client_session_id:
         # A delete committing while processing ran must win: re-check intent
         # before the final persist, otherwise the loser of the admission race
-        # re-persists the row the user just deleted. Both identities are
-        # checked (derived uuid5 and the raw session id, matching admission),
-        # and a hit also purges the processing/processing-completed row this
-        # call may have created or completed, so the retired identity is not
-        # published by our own response path.
-        suppress_id = None
-        if conversation_tombstones.is_deleted(uid, conversation.id):
-            suppress_id = conversation.id
-        elif conversation_tombstones.is_deleted(uid, request.client_session_id):
-            suppress_id = request.client_session_id
-        if suppress_id is not None:
-            logger.info('from_segments_tombstoned_suppress')
-            remove_deleted_upload_or_retry(uid, conversation.id)
+        # re-persists the row the user just deleted.
+        if removed_as_deleted_during_processing(uid, conversation.id, request.client_session_id):
             return ConversationResponse(id=conversation.id, status='deleted', discarded=True)
 
         lifecycle_service.persist_processed_conversation(

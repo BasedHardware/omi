@@ -38,3 +38,19 @@ def remove_deleted_upload_or_retry(uid: str, conversation_id: str) -> None:
     except Exception as error:
         logger.warning('from_segments_tombstoned_cleanup_failed')
         raise retryable_processing_response('from_segments_processing_in_flight') from error
+
+
+def removed_as_deleted_during_processing(uid: str, conversation_id: str, client_session_id: str) -> bool:
+    """Whether the person deleted the upload while its notes ran, once the row is gone or hidden.
+
+    Both identities are checked (the derived row id and the raw session id, matching admission), and a
+    hit purges the row the caller may have created or completed, so the retired identity is not published.
+    """
+    if not (
+        conversation_tombstones.is_deleted(uid, conversation_id)
+        or conversation_tombstones.is_deleted(uid, client_session_id)
+    ):
+        return False
+    logger.info('from_segments_tombstoned_suppress')
+    remove_deleted_upload_or_retry(uid, conversation_id)
+    return True

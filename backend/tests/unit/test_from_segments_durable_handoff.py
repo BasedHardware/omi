@@ -2,19 +2,19 @@
 
 import copy
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 import pytest
 
 import database.conversations as conversations_db
-from database import conversation_tombstones, legal_holds
+from database import conversation_processing_recovery, conversation_tombstones, legal_holds
 import routers.developer as developer
 from models.conversation_enums import ConversationStatus
 from utils.byok import set_byok_keys
-from utils.conversations import deleted_upload, finalizer
+from utils.conversations import deleted_upload, finalizer, inline_notes_failure
 
 PATH = '/v1/conversations/from-segments'
 
@@ -91,6 +91,26 @@ class Store:
         self.after_admit(conversation_id)
         return {'created': True, 'route': 'cloud_tasks'}
 
+    def claim(self, _uid, conversation_id, expected, claimed, extra_updates=None, **_kwargs):
+        row = self.rows[conversation_id]
+        if row['status'] != expected or row.get('discarded') or row.get('deleted'):
+            return False
+        row['status'] = claimed
+        if claimed == ConversationStatus.processing:
+            row['processing_admitted_at'] = datetime.now(timezone.utc)
+        for path, value in (extra_updates or {}).items():
+            parent, _, field = path.rpartition('.')
+            (row.setdefault(parent, {}) if parent else row)[field] = value
+        return True
+
+    def close(self, _uid, conversation_id, *, expected_admitted_at, **_kwargs):
+        row = self.rows[conversation_id]
+        if row['status'] != ConversationStatus.processing or row.get('deferred') or row.get('deleted'):
+            return False
+        assert row['processing_admitted_at'] == expected_admitted_at
+        row['status'] = ConversationStatus.completed
+        return True
+
     def finish(self):
         for conversation_id in self.jobs:
             if conversation_id in self.rows:
@@ -113,6 +133,8 @@ def store(monkeypatch):
     monkeypatch.setattr(conversations_db, 'get_conversation', store.get)
     monkeypatch.setattr(conversations_db, 'get_conversation_raw_snapshot', store.snapshot)
     monkeypatch.setattr(conversations_db, 'delete_conversation', store.delete)
+    monkeypatch.setattr(conversations_db, 'claim_conversation_status', store.claim)
+    monkeypatch.setattr(conversation_processing_recovery, 'complete_orphan_conversation', store.close)
     monkeypatch.setattr(conversation_tombstones, 'accept_deletion', store.hide)
     monkeypatch.setattr(conversation_tombstones, 'is_deleted', store.is_deleted)
     monkeypatch.setattr(deleted_upload, 'assert_account_deletion_permitted', store.check_hold)
@@ -353,3 +375,104 @@ def test_inline_notes_run_outside_the_shared_postprocess_pool(store, client, byo
 
     assert client.post(PATH, json=_body()).status_code == 200
     assert [name.startswith('from-segments') for name in threads] == [True]
+
+
+def _byok_failure(code):
+    return HTTPException(status_code=429, detail={'code': code, 'message': 'synthetic'})
+
+
+@pytest.mark.parametrize('code', ['byok_quota', 'byok_invalid_key', 'byok_route_unavailable'])
+def test_an_account_state_only_its_owner_can_change_keeps_the_transcript_without_notes(store, client, byok, code):
+    developer.process_conversation.side_effect = _byok_failure(code)
+
+    first = client.post(PATH, json=_body())
+    replay = client.post(PATH, json=_body())
+
+    assert first.status_code == replay.status_code == 200
+    assert first.json()['status'] == 'completed'
+    assert replay.json()['id'] == first.json()['id']
+    [row] = store.rows.values()
+    assert row['transcript_segments'][0]['text'] == 'hello world'
+    developer.process_conversation.assert_called_once()  # the replay spends nothing on the refused account
+    developer.record_product_event.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ('failure', 'status_code'),
+    [(_byok_failure('byok_rate_limit'), 429), (TimeoutError('synthetic'), 503), (RuntimeError('synthetic'), 500)],
+    ids=['rate_limit', 'timeout', 'unexpected'],
+)
+def test_a_failure_that_may_pass_keeps_the_transcript_and_stops_retrying_after_the_window(
+    store, client, byok, failure, status_code
+):
+    developer.process_conversation.side_effect = failure
+    quiet = TestClient(client.app, raise_server_exceptions=False)
+
+    assert [quiet.post(PATH, json=_body()).status_code for _ in range(2)] == [status_code] * 2
+    [(conversation_id, row)] = store.rows.items()
+    assert row['status'] == ConversationStatus.in_progress
+    assert row['transcript_segments'][0]['text'] == 'hello world'
+
+    row['external_data'][inline_notes_failure.FIRST_FAILURE_FIELD] -= inline_notes_failure.NOTES_RETRY_WINDOW
+    last = quiet.post(PATH, json=_body())
+
+    assert last.status_code == 200
+    assert last.json() == {**last.json(), 'id': conversation_id, 'status': 'completed'}
+    assert len(store.rows) == 1
+
+
+def test_a_second_failure_does_not_restart_the_window(store, client, byok):
+    developer.process_conversation.side_effect = _byok_failure('byok_rate_limit')
+    client.post(PATH, json=_body())
+    [row] = store.rows.values()
+    first_failure = row['external_data'][inline_notes_failure.FIRST_FAILURE_FIELD] - timedelta(minutes=5)
+    row['external_data'][inline_notes_failure.FIRST_FAILURE_FIELD] = first_failure
+
+    client.post(PATH, json=_body())
+
+    assert row['external_data'][inline_notes_failure.FIRST_FAILURE_FIELD] == first_failure
+
+
+def test_notes_are_still_written_when_the_provider_recovers_inside_the_window(store, client, byok):
+    def process(_uid, _language, conversation, **_kwargs):
+        if developer.process_conversation.call_count == 1:
+            raise _byok_failure('byok_rate_limit')
+        assert conversation.transcript_segments[0].text == 'hello world'
+        conversation.status = ConversationStatus.completed
+        return conversation
+
+    developer.process_conversation.side_effect = process
+
+    assert client.post(PATH, json=_body()).status_code == 429
+    retry = client.post(PATH, json=_body())
+
+    assert retry.status_code == 200
+    assert store.persisted == list(store.rows) == [retry.json()['id']]
+
+
+def test_a_delete_during_failed_notes_wins_over_keeping_the_transcript(store, client, byok):
+    def process(*_args, **_kwargs):
+        store.tombstones.add('session-1')
+        raise _byok_failure('byok_quota')
+
+    developer.process_conversation.side_effect = process
+
+    assert client.post(PATH, json=_body()).json()['status'] == 'deleted'
+    assert store.rows == {}
+
+
+@pytest.mark.parametrize('status', [ConversationStatus.processing, ConversationStatus.in_progress])
+@pytest.mark.parametrize('age', [timedelta(0), timedelta(days=3)], ids=['fresh', 'stale'])
+def test_a_stored_row_waiting_to_be_opened_is_accepted(store, client, status, age):
+    """Its notes are written when the person opens it, so no worker will ever finish it for the uploader."""
+    client.post(PATH, json=_body())
+    [row] = store.rows.values()
+    row.pop('finalization_job_id')
+    row.update(status=status, deferred=True, processing_admitted_at=datetime.now(timezone.utc) - age)
+
+    response = client.post(PATH, json=_body())
+
+    assert response.status_code == 200
+    assert response.json()['processing_deferred'] is True
+    assert response.json()['status'] == row['status'] == ConversationStatus.processing
+    assert len(store.jobs) == 1

@@ -540,6 +540,11 @@ Uploads carrying BYOK keys, deployments without Cloud Tasks and the developer AP
 run the notes in the API process, because a job cannot hold request keys and the
 developer API answers with the finished conversation.
 
+On the first-party route, notes that fail there never delete the transcript. A
+provider account that needs its owner closes the conversation without notes at
+once; any other failure is retried by the next upload for one hour, then closes
+the same way ([change note](changes/2026-12-25-inline-notes-keep-the-transcript.md)).
+
 A delete during processing wins: the job finds the row gone, or the recording's
 session id tombstoned, and writes nothing. See the
 [change note](changes/2026-12-22-from-segments-durable-handoff.md).

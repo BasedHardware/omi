@@ -6,6 +6,11 @@ not an Omi server fault**. Every conversation-processing boundary answers these
 as a typed 429 (`code: byok_quota` / `byok_rate_limit` / `byok_invalid_key` / `byok_route_unavailable`)
 instead of the generic 500, and logs them at **WARNING**, never ERROR.
 
+`POST /v1/conversations/from-segments` is the exception for the three states a retry cannot change:
+`byok_quota`, `byok_invalid_key` and `byok_route_unavailable` still log the line below, but the upload
+answers 200 and the conversation is stored without notes. `byok_rate_limit` answers 429 for up to an hour
+after the first failure, then does the same.
+
 ## Log shape
 
 One structured line per failure, no traceback, no uid/key material beyond what

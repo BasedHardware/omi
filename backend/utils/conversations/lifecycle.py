@@ -563,7 +563,7 @@ def close_oversized_in_progress_conversation(
     )
 
 
-def rollback_processing_admission(uid: str, conversation_id: str) -> bool:
+def rollback_processing_admission(uid: str, conversation_id: str, *, extra_updates: dict | None = None) -> bool:
     """Return a failed synchronous finalization's admission to in_progress.
 
     The HTTP finalize endpoints admit processing and then run the processor
@@ -575,10 +575,7 @@ def rollback_processing_admission(uid: str, conversation_id: str) -> bool:
     or newer generation always wins.
     """
     return conversations_db.claim_conversation_status(
-        uid,
-        conversation_id,
-        ConversationStatus.processing,
-        ConversationStatus.in_progress,
+        uid, conversation_id, ConversationStatus.processing, ConversationStatus.in_progress, extra_updates
     )
 
 
