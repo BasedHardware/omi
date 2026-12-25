@@ -561,6 +561,8 @@ def create_voice_message_stream(
             # After a successful transcription the answer stage failed: keep that outcome, still end with error.
             if not attempt.finished:
                 attempt.finish(failure.outcome)
+                # The person got no text: give the time back (used_ms is 0 when nothing could be recorded).
+                await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, budget_duration_ms), 0)
             yield f"error: {json.dumps(failure.as_detail(), separators=(',', ':'))}\n\n"
         finally:
             if not attempt.finished:
@@ -729,6 +731,7 @@ async def transcribe_voice_message(
         except Exception as error:
             failure = failure_from_exception(error, provider=stt_provider)
             attempt.finish(failure.outcome)
+            await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, duration_ms), 0)
             raise _transcription_http_error(failure, error=error) from error
         finally:
             if not attempt.finished:
@@ -840,26 +843,30 @@ async def transcribe_voice_message(
             platform=x_app_platform,
             audio_seconds=measured_duration_ms / 1000,
         )
-        for wav_path in wav_paths:
-            transcription_result = await run_blocking(
-                sync_executor,
-                transcribe_voice_message_segment,
-                wav_path,
-                uid,
-                language=resolved_language,
-                return_provider=True,
-            )
-            if len(transcription_result) == 4:
-                transcript, detected_language, segment_provider, segment_model = transcription_result
-                # A multipart response must disclose Soniox if any segment used it.
-                if stt_provider != 'soniox':
-                    stt_provider, stt_model = segment_provider, segment_model
-            else:
-                transcript, detected_language = transcription_result
-            if transcript:
-                transcripts.append(transcript)
-            if is_multi and detected_language:
-                detected_languages.append(detected_language)
+        try:
+            for wav_path in wav_paths:
+                transcription_result = await run_blocking(
+                    sync_executor,
+                    transcribe_voice_message_segment,
+                    wav_path,
+                    uid,
+                    language=resolved_language,
+                    return_provider=True,
+                )
+                if len(transcription_result) == 4:
+                    transcript, detected_language, segment_provider, segment_model = transcription_result
+                    # A multipart response must disclose Soniox if any segment used it.
+                    if stt_provider != 'soniox':
+                        stt_provider, stt_model = segment_provider, segment_model
+                else:
+                    transcript, detected_language = transcription_result
+                if transcript:
+                    transcripts.append(transcript)
+                if is_multi and detected_language:
+                    detected_languages.append(detected_language)
+        except Exception:
+            await run_blocking(db_executor, settle_reserved_duration, uid, min(used_ms, total_duration_ms), 0)
+            raise
 
         if is_multi:
             unique_languages = {lang for lang in detected_languages if lang}
