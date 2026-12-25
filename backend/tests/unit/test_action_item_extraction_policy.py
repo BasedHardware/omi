@@ -79,7 +79,18 @@ def test_owners_task_is_kept_when_their_name_is_written_another_way(monkeypatch,
 
 @pytest.mark.parametrize(
     'name, profile',
-    [('Борис', 'Anna Petrova'), ('Борис', 'Анна Петрова'), ('王伟', '郭敏'), ('佐藤健', '佐藤湊'), ('민준', '김하람')],
+    [
+        ('Борис', 'Anna Petrova'),
+        ('Борис', 'Анна Петрова'),
+        ('王伟', '郭敏'),
+        ('佐藤健', '佐藤湊'),
+        ('민준', '김하람'),
+        # Only part of the owner's name: a relative or a colleague with the same family name, or a longer name.
+        ('佐藤', '佐藤湊'),
+        ('郭', '郭敏'),
+        ('김', '김하람'),
+        ('小林', '林'),
+    ],
 )
 def test_somebody_elses_task_is_dropped_in_every_script(monkeypatch, name, profile):
     monkeypatch.setattr(extraction, 'get_user_full_name', lambda uid: profile)

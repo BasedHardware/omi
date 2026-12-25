@@ -55,7 +55,12 @@ def clearly_other_owner(owner_name: object, profile_name: str | None, capture_ow
         return capture_owner == 'other'
     if script in _UNSPACED_NAME_SCRIPTS:
         name, profile = name.replace(' ', ''), profile.replace(' ', '')
-        return name not in profile and profile not in name
+        if name == profile:
+            return False
+        if name in profile or profile in name:
+            # Part of a name may be the family name of a relative or a colleague: 佐藤 is not always 佐藤湊.
+            return capture_owner == 'other'
+        return True
     # STT surnames and initials are unreliable. Prefer keeping a stray task over
     # losing the owner's commitment; only a different given name is a rejection.
     owner_given, profile_given = _given_name(name), _given_name(profile)
