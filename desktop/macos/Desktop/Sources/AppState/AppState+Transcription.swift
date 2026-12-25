@@ -15,8 +15,7 @@ extension AppState {
     if isTranscribing {
       AssistantSettings.shared.audioRecordingMode = .off
     } else {
-      let selected = AssistantSettings.shared.audioRecordingMode
-      let requested: AssistantSettings.AudioRecordingMode = selected == .off ? .onlyMeetings : selected
+      let requested = AssistantSettings.shared.audioRecordingModeWhenEnabled
       if !AudioCaptureService.checkPermission() {
         requestMicrophonePermission()
       }
