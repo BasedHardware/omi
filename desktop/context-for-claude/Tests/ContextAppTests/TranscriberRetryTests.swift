@@ -38,6 +38,33 @@ final class TranscriberRetryTests: XCTestCase {
         XCTAssertTrue(lines.all.isEmpty)
     }
 
+    func testAnswerThatComesAfterTheStopIsNotWrittenIntoTheNextSession() async throws {
+        for late in [LateModel.Answer.words, .failure] {
+            let model = LateModel(first: late)
+            let lines = Lines()
+            let transcriber = Transcriber(
+                source: .mic, recognize: { try await model.recognize($0) }, finishPatience: .milliseconds(150))
+            await transcriber.setOnLine { lines.add($0, $1, $2) }
+
+            try await transcriber.start()
+            await transcriber.append(speech)
+            let firstStop = Task { await transcriber.finish() }
+            await model.waitUntilAsked()
+            // A stop gives up on the call that is still running.
+            await transcriber.finish()
+
+            try await transcriber.start()
+            await transcriber.append(Self.tone(seconds: 0.4))
+            await model.answer()
+            await firstStop.value
+            await transcriber.finish()
+
+            XCTAssertEqual(lines.all.map(\.text), ["Second session words"], "\(late)")
+            let sizes = await model.sizes
+            XCTAssertEqual(sizes, [8000, 6400], "the first session's audio is not tried again in the second")
+        }
+    }
+
     private static func tone(seconds: Double) -> Data {
         var data = Data()
         for index in 0..<Int(seconds * 16_000) {
@@ -63,6 +90,29 @@ private actor FlakyModel {
             throw ModelBusy()
         }
         return ("We ship on Tuesday", 0.9, 50)
+    }
+}
+
+/// Holds its first answer until told to give it.
+private actor LateModel {
+    enum Answer { case words, failure }
+
+    private let first: Answer
+    private var held: CheckedContinuation<Void, Never>?
+    private(set) var sizes: [Int] = []
+
+    init(first: Answer) { self.first = first }
+
+    func waitUntilAsked() async { while held == nil { await Task.yield() } }
+
+    func answer() { held?.resume() }
+
+    func recognize(_ samples: [Float]) async throws -> (text: String, confidence: Float, rtfx: Float) {
+        sizes.append(samples.count)
+        guard sizes.count == 1 else { return ("Second session words", 0.9, 50) }
+        await withCheckedContinuation { held = $0 }
+        if first == .failure { throw ModelBusy() }
+        return ("First session words", 0.9, 50)
     }
 }
 

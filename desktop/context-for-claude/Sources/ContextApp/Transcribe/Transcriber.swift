@@ -232,12 +232,20 @@ actor Transcriber {
         var failures = 0
     }
 
+    /// Counts the runs between `start()` and `finish()`. A window belongs to the run it was spoken in:
+    /// the model can answer after that run has ended, and those words must not reach the next one.
+    private var session = 0
+
+    /// How long `finish()` waits for a window already in the model.
+    private let finishPatience: Duration
+
     /// A window the model threw on. It goes back to the model before any newer audio does.
     private var failedWindow: Window?
 
-    init(source: SegmentSource, recognize: Recognize? = nil) {
+    init(source: SegmentSource, recognize: Recognize? = nil, finishPatience: Duration = .seconds(5)) {
         self.source = source
         self.recognize = recognize
+        self.finishPatience = finishPatience
     }
 
     /// Cross-actor setter for ``onLine``. An actor's stored properties cannot be assigned from
@@ -257,10 +265,8 @@ actor Transcriber {
     func start() async throws {
         guard pump == nil else { return }
 
+        beginSession()
         acceptingAudio = true
-        anchorEpoch = nil
-        samplesConsumed = 0
-        failedWindow = nil
 
         // The pump starts before the model is ready so audio accumulates during a first-run
         // download instead of being dropped. `drain` no-ops until `recognize` exists.
@@ -337,14 +343,42 @@ actor Transcriber {
 
         // Wait out a window already in the model. Sleeping yields the actor, which is what lets the
         // in-flight `drain` resume and clear the flag.
-        for _ in 0..<50 {
-            if !isFlushing { break }
+        let ending = session
+        let deadline = ContinuousClock.now + finishPatience
+        while isFlushing, session == ending, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(100))
         }
         // The window that failed, then the tail, each up to its last attempt.
-        for _ in 0..<(2 * Self.maxAttempts) where failedWindow != nil || !buffer.isEmpty {
+        for _ in 0..<(2 * Self.maxAttempts)
+        where session == ending && !isFlushing && (failedWindow != nil || !buffer.isEmpty) {
             await drain(force: true)
         }
+        // The caller closes the session these words belong to once this returns.
+        if session == ending { beginSession() }
+    }
+
+    /// Cuts everything still held or in the model off from what comes next.
+    private func beginSession() {
+        let unheard = buffer.count / 2 + (failedWindow?.audio.count ?? 0) / 2
+        if unheard > 0 {
+            ContextLog.error(
+                "\(source.rawValue) stopped with \(String(format: "%.0f", Double(unheard) / Double(Self.sampleRate)))s "
+                    + "of speech not transcribed", "stt")
+        }
+        session += 1
+        buffer.removeAll(keepingCapacity: false)
+        failedWindow = nil
+        anchorEpoch = nil
+        samplesConsumed = 0
+    }
+
+    /// Whether the run a window was spoken in is still open. Says so when it is not.
+    private func isCurrent(_ session: Int, _ window: Window) -> Bool {
+        guard session != self.session else { return true }
+        ContextLog.error(
+            "\(source.rawValue) dropped a late answer: missing "
+                + "\(String(format: "%.0f", window.endEpoch - window.startEpoch))s of speech", "stt")
+        return false
     }
 
     // MARK: - Timeline
@@ -437,6 +471,7 @@ actor Transcriber {
 
         isFlushing = true
         defer { isFlushing = false }
+        let session = self.session
 
         // Gate on level before the model, not after. An inference on a silent window is pure
         // battery, and Parakeet answers a window of room tone with a confident hallucination.
@@ -482,6 +517,7 @@ actor Transcriber {
 
         do {
             let result = try await recognize(samples)
+            guard isCurrent(session, window) else { return }
 
             // The decoder prepends seam punctuation ("...", ". so then"). Strip it before the filter
             // so a good line is not judged on an artifact of where the window happened to start.
@@ -502,6 +538,7 @@ actor Transcriber {
                     source.rawValue, window.endEpoch - window.startEpoch, line.count, rms,
                     result.confidence, result.rtfx), "stt")
         } catch {
+            guard isCurrent(session, window) else { return }
             window.failures += 1
             let givingUp = window.failures >= Self.maxAttempts
             if !givingUp { failedWindow = window }
