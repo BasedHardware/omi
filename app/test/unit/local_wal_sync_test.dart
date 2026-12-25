@@ -47,6 +47,9 @@ class _MockListener implements IWalSyncListener {
   }
 }
 
+/// A fixed day: near [LocalAudioRetention.keepsUploadWindow]'s dates the sweeps keep more.
+final _sweepDay = DateTime.utc(2027, 3);
+
 void main() {
   late LocalWalSyncImpl sync;
   late _MockListener listener;
@@ -1018,6 +1021,8 @@ void main() {
   });
 
   group('synced-copy auto-remove (expired synced retention)', () {
+    setUp(() => sync = LocalWalSyncImpl(listener, now: () => _sweepDay, persistWals: (_) async {}));
+
     Wal syncedCopy({
       required int syncedAt,
       WalStatus status = WalStatus.synced,
@@ -1036,7 +1041,7 @@ void main() {
 
     test('removes synced disk copies past the retention window and keeps the rest', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
       final old = syncedCopy(syncedAt: now - 31 * Duration.secondsPerDay);
       final fresh = syncedCopy(syncedAt: now - 3600);
       sync.testWals = [old, fresh];
@@ -1050,7 +1055,7 @@ void main() {
 
     test('legacy sweep keeps flagged audio until day 60 after confirmation', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
       final ordinary = syncedCopy(syncedAt: now - 31 * Duration.secondsPerDay);
       final protected = syncedCopy(syncedAt: now - 59 * Duration.secondsPerDay)..markSpeechDetectedNoText();
       final expired = syncedCopy(syncedAt: now - 60 * Duration.secondsPerDay)..markSpeechDetectedNoText();
@@ -1063,7 +1068,7 @@ void main() {
     test('never removes synced copies with an unknown sync time (syncedAt == 0)', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       final legacy = Wal(
-        timerStart: DateTime.now().millisecondsSinceEpoch ~/ 1000 - 400 * Duration.secondsPerDay,
+        timerStart: _sweepDay.millisecondsSinceEpoch ~/ 1000 - 400 * Duration.secondsPerDay,
         codec: BleAudioCodec.opus,
         seconds: 60,
         storage: WalStorage.disk,
@@ -1080,7 +1085,7 @@ void main() {
 
     test('removes nothing when the preference is off', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = false;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
       final old = syncedCopy(syncedAt: now - 400 * Duration.secondsPerDay);
       sync.testWals = [old];
 
@@ -1092,7 +1097,7 @@ void main() {
 
     test('only ever touches synced disk WALs', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
       final oldSyncedMem = syncedCopy(syncedAt: now - 400 * Duration.secondsPerDay, storage: WalStorage.mem);
       final oldPending = syncedCopy(syncedAt: now - 400 * Duration.secondsPerDay, status: WalStatus.miss);
       sync.testWals = [oldSyncedMem, oldPending];
@@ -1105,7 +1110,7 @@ void main() {
 
     test('never touches synced sdcard or pendant flash copies however old', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
       final oldSd = syncedCopy(syncedAt: now - 400 * Duration.secondsPerDay, storage: WalStorage.sdcard);
       final oldFlash = syncedCopy(syncedAt: now - 400 * Duration.secondsPerDay, storage: WalStorage.flashPage);
       sync.testWals = [oldSd, oldFlash];
@@ -1119,7 +1124,7 @@ void main() {
     test('honors a non-default retention window', () async {
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
       SharedPreferencesUtil().autoRemoveSyncedCopiesDays = 7;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
       final eightDaysOld = syncedCopy(syncedAt: now - 8 * Duration.secondsPerDay);
       final fiveDaysOld = syncedCopy(syncedAt: now - 5 * Duration.secondsPerDay);
       sync.testWals = [eightDaysOld, fiveDaysOld];
@@ -1918,6 +1923,7 @@ void main() {
         LocalWalSyncImpl(
           listener,
           now: now == null ? null : () => now,
+          freeDiskBytes: () async => 64 << 30,
           persistWals: persist ??
               (wals) async {
                 if (persistedSink != null) {
@@ -2484,8 +2490,8 @@ void main() {
       File('${directory.path}/$nameA').writeAsBytesSync([1]);
       File('${directory.path}/$nameB').writeAsBytesSync([2]);
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-      final local = build();
+      final now = _sweepDay.millisecondsSinceEpoch ~/ 1000;
+      final local = build(now: _sweepDay);
       final expired = stamped(
         100,
         filePath: nameA,
@@ -2510,7 +2516,7 @@ void main() {
       const name = 'fenced_audio.bin';
       File('${directory.path}/$name').writeAsBytesSync([1, 2, 3]);
       SharedPreferencesUtil().autoRemoveSyncedCopies = true;
-      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final now = DateTime.utc(2026, 12).millisecondsSinceEpoch ~/ 1000;
       late LocalWalSyncImpl local;
       var persisted = <Wal>[];
       local = build(persist: (wals) async => persisted = List<Wal>.from(wals));

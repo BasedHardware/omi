@@ -463,7 +463,8 @@ func TestSwitchedOffPiecesStayOwedUntilItIsOnAgain(t *testing.T) {
 	})
 	f.publish("bss_a", 4)
 	f.publish("bss_deleted", 4)
-	f.exec("UPDATE sessions SET deleted_at=now() WHERE session_id='bss_deleted'")
+	f.exec("UPDATE sessions SET deleted_at=now(),last_result_at=now()-interval '5 days' WHERE session_id='bss_deleted'")
+	f.exec("UPDATE sessions SET last_result_at=now()-interval '25 hours' WHERE session_id='bss_a'")
 	tick := func() {
 		t.Helper()
 		if err := runtime.saveAudio(t.Context()); err != nil {
@@ -475,6 +476,10 @@ func TestSwitchedOffPiecesStayOwedUntilItIsOnAgain(t *testing.T) {
 		t.Fatalf("switched off: sent = %+v", sent)
 	}
 	checkGauge(t, runtime.audio.owed, 1)
+	var age dto.Metric
+	if err := runtime.audio.oldest.Write(&age); err != nil || age.GetGauge().GetValue() < 90000 || age.GetGauge().GetValue() > 90100 {
+		t.Fatalf("oldest owed age = %v, %v", age.GetGauge().GetValue(), err)
+	}
 	runtime.audio.on, f.s.Audio = true, runtime.audio
 	tick()
 	if len(sent) != 1 || sent[0].ID != "bss_a" || sent[0].Revision != 4 {
@@ -483,4 +488,5 @@ func TestSwitchedOffPiecesStayOwedUntilItIsOnAgain(t *testing.T) {
 	f.settle("saved", true, f.unsaved()...)
 	tick()
 	checkGauge(t, runtime.audio.owed, 0)
+	checkGauge(t, runtime.audio.oldest, 0)
 }
