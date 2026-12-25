@@ -283,10 +283,11 @@ def scan() -> dict[tuple[str, str, str], int]:
     sites: dict[tuple[str, str, str], int] = {}
     for path in scoped_modules():
         source = path.read_text(encoding='utf-8')
+        tree = ast.parse(source)
         if not any(name in source for name in _FLAGGED_NAMES):
             continue
         visitor = _SiteVisitor()
-        visitor.visit(ast.parse(source))
+        visitor.visit(tree)
         relative = path.relative_to(BACKEND_DIR).as_posix()
         for (qualname, kind), count in visitor.sites.items():
             sites[(relative, qualname, kind)] = count

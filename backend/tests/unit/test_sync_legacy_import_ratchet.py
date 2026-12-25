@@ -166,10 +166,10 @@ def _resolve_relative_import_module(name: str, package: str) -> str | None:
 
 def imported_retiring_modules(source: str, importer: str) -> set[str]:
     found: set[str] = set()
+    tree = ast.parse(source, filename=importer)
     # An import statement spells the module's last name. A dynamic import may build it from pieces.
     if 'import_module' not in source and not any(m.rsplit('.', 1)[1] in source for m in RETIRING_MODULES):
         return found
-    tree = ast.parse(source, filename=importer)
     # Only calls proven to reference importlib.import_module count: attribute
     # receivers bound by ``import importlib [as imp]`` and bare names bound by
     # ``from importlib import import_module [as load]``. An unrelated

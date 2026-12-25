@@ -42,9 +42,9 @@ def protected_env_keys():
 
 
 def env_reads(source):
+    tree = ast.parse(source)
     if 'environ' not in source and 'getenv' not in source:
         return
-    tree = ast.parse(source)
     aliases = {'os': 'os', 'environ': 'os.environ', 'getenv': 'os.getenv'}
     constants = {}
 
