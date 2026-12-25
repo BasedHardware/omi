@@ -12,6 +12,7 @@ import {
 } from '@/lib/conversationChanges';
 import {
   deleteCachePattern,
+  cacheSession,
   getCache,
   setCache,
   onCacheInvalidation,
@@ -125,6 +126,9 @@ export function useConversations(
     params.starred,
   );
   const cachedEntry = getFromCache(cacheKey);
+  // The sign-in this list belongs to. Once it has ended, nothing here may change the list
+  // or the cache, or read again.
+  const [isCurrentSession] = useState(cacheSession);
 
   const [list, setListState] = useState(() => listFromCache(cachedEntry));
   const conversations = useMemo(() => [...list.read, ...list.kept], [list]);
@@ -181,7 +185,7 @@ export function useConversations(
       append: boolean = false,
       backgroundRefresh: boolean = false,
     ) => {
-      if (!enabled) return;
+      if (!enabled || !isCurrentSession()) return;
 
       // Prevent concurrent fetches
       if (fetchingRef.current) return;
@@ -231,8 +235,8 @@ export function useConversations(
             starred: params.starred,
           });
 
-          // The filters changed while this fetch was in flight
-          if (id !== requestId.current) return;
+          // The filters changed, or the sign-in ended, while this fetch was in flight
+          if (id !== requestId.current || !isCurrentSession()) return;
           // This answer may be older than what the reload is for. Keep what is shown.
           if (reloadQueuedRef.current) return;
 
@@ -279,12 +283,13 @@ export function useConversations(
         setList(next);
         setToCache(key, next.read, nextOffset, hasMoreData);
       } catch (err) {
-        if (id !== requestId.current || reloadQueuedRef.current) return;
+        if (id !== requestId.current || reloadQueuedRef.current || !isCurrentSession())
+          return;
         setError(err instanceof Error ? err.message : 'Failed to load conversations');
         console.error('Failed to fetch conversations:', err);
       } finally {
         // Loading and the guard belong to the current filters, not to a dropped fetch
-        if (id === requestId.current) {
+        if (id === requestId.current && isCurrentSession()) {
           fetchingRef.current = false;
           if (reloadQueuedRef.current) {
             reloadQueuedRef.current = false;
@@ -297,6 +302,7 @@ export function useConversations(
     },
     // Only depend on primitive values, not objects
     [
+      isCurrentSession,
       enabled,
       limit,
       params.statuses,
@@ -320,14 +326,15 @@ export function useConversations(
   // Read the list from the top, because something changed it
   const refresh = useCallback(async () => {
     // A callback from before the filters changed has nothing to say about this list
-    if (cacheKey !== activeKeyRef.current) return;
+    if (cacheKey !== activeKeyRef.current || !isCurrentSession()) return;
     if (!fetchingRef.current) return fetchConversations(0);
     reloadQueuedRef.current = true;
     await runningRef.current;
-  }, [cacheKey, fetchConversations]);
+  }, [cacheKey, fetchConversations, isCurrentSession]);
 
   // Initial fetch and refetch when filter params change
   useEffect(() => {
+    if (!isCurrentSession()) return;
     const startDateChanged = params.startDate?.getTime() !== prevStartDate.current;
     const endDateChanged = params.endDate?.getTime() !== prevEndDate.current;
     const folderIdChanged = params.folderId !== prevFolderId.current;
@@ -438,6 +445,7 @@ export function useConversations(
   // may show them too. Read those again when opened.
   const changeList = useCallback(
     (change: (rows: Conversation[]) => Conversation[]) => {
+      if (!isCurrentSession()) return;
       const { read, kept, nextOffset, hasMore } = listRef.current;
       const changed = change(read);
       // Fewer stored rows: the next page starts that much earlier. Should they still be
@@ -449,7 +457,7 @@ export function useConversations(
       deleteCachePattern(invalidationPatterns.conversations);
       if (saved) setToCache(key, changed, start, hasMore);
     },
-    [setList],
+    [setList, isCurrentSession],
   );
 
   // A change that the server has recorded. Only known rows take it: a late one cannot

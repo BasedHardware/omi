@@ -346,6 +346,31 @@ describe('useConversations', () => {
       expect(ids(saved()!.conversations)).toEqual(['c0', 'c1', 'c3']);
     });
 
+    it('does nothing for a sign-in that has ended', async () => {
+      const result = await openAll();
+      const answer = Promise.withResolvers<never>();
+      vi.mocked(getConversations).mockClear().mockReturnValueOnce(answer.promise);
+      let first!: Promise<void>;
+      let queued!: Promise<void>;
+      act(() => {
+        first = result.current.refresh();
+        queued = result.current.refresh();
+      });
+      clearAllCache();
+      act(() => {
+        result.current.removeConversations(['c0']);
+        result.current.updateConversation('c1', { starred: true });
+      });
+      await act(async () => {
+        answer.resolve([d] as never);
+        await Promise.all([first, queued]);
+        await result.current.refresh();
+      });
+      expect(getConversations).toHaveBeenCalledTimes(1);
+      expect(result.current.conversations).toEqual([a, b, c, d]);
+      expect(saved()).toBeUndefined();
+    });
+
     it('saves only the rows of the answer, and reads on from where it ended', async () => {
       const result = await openAll();
       // b went away elsewhere: the rows kept on screen hide that until the next page.

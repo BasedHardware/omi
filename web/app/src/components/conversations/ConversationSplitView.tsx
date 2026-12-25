@@ -46,6 +46,7 @@ import { ConversationGallery, ConversationGallerySkeleton } from './Conversation
 import { ResizeHandle } from '@/components/ui/ResizeHandle';
 import { PageToolbar } from '@/components/layout/PageToolbar';
 import { useSessionToast } from '@/components/ui/useSessionToast';
+import { cacheSession } from '@/lib/cache';
 import { TextSwap } from '@/components/ui/TextSwap';
 import {
   getHomeFailurePlacement,
@@ -80,6 +81,7 @@ export function ConversationSplitView() {
   const { user } = useAuth();
   const { setContext } = useChat();
   const { showToast } = useSessionToast();
+  const [isCurrentSession] = useState(cacheSession);
   const searchParams = useSearchParams();
   const urlConversationId = searchParams.get('id');
   const urlRecapId = searchParams.get('recap');
@@ -122,6 +124,7 @@ export function ConversationSplitView() {
     search: performSearch,
     clear: clearSearch,
     updateConversation: updateSearchResult,
+    removeConversations: removeSearchResults,
   } = useSearchConversations();
 
   // Date filter state
@@ -696,6 +699,27 @@ export function ConversationSplitView() {
     }
   }, [selectedIds.size]);
 
+  // The server has deleted these: they leave the list, the search and the detail pane.
+  const handleDeleted = useCallback(
+    async (ids: string[]) => {
+      if (!ids.length || !isCurrentSession()) return;
+      forgetFailures(ids);
+      removeConversations(ids);
+      removeSearchResults(ids);
+      const open = selectionRef.current;
+      if (open?.kind === 'conversation' && ids.includes(open.id)) setSelection(null);
+      await refresh();
+    },
+    [
+      forgetFailures,
+      isCurrentSession,
+      refresh,
+      removeConversations,
+      removeSearchResults,
+      setSelection,
+    ],
+  );
+
   // Handle delete confirmation
   const handleDeleteConfirm = useCallback(async () => {
     if (selectedIds.size < 1) return;
@@ -703,15 +727,11 @@ export function ConversationSplitView() {
     setDeleteLoading(true);
     const ids = Array.from(selectedIds);
     const results = await Promise.allSettled(ids.map((id) => deleteConversation(id)));
+    if (!isCurrentSession()) return;
     const failed = ids.filter((_, i) => results[i].status === 'rejected');
     const deleted = ids.filter((_, i) => results[i].status === 'fulfilled');
-    forgetFailures(deleted);
-    removeConversations(deleted);
     // What could not be deleted stays selected, to try again.
     setSelectedIds(new Set(failed));
-    if (selectedConversationId && deleted.includes(selectedConversationId)) {
-      setSelection(null);
-    }
     if (failed.length) {
       console.error('Failed to delete conversations:', results);
       showToast('Failed to delete conversations. Please try again.', 'error');
@@ -719,19 +739,9 @@ export function ConversationSplitView() {
       setShowDeleteConfirm(false);
       setIsSelectionMode(false);
     }
-    try {
-      if (deleted.length) await refresh();
-    } finally {
-      setDeleteLoading(false);
-    }
-  }, [
-    selectedIds,
-    selectedConversationId,
-    refresh,
-    removeConversations,
-    showToast,
-    forgetFailures,
-  ]);
+    await handleDeleted(deleted);
+    setDeleteLoading(false);
+  }, [selectedIds, isCurrentSession, handleDeleted, showToast]);
 
   // ============================================================================
   // Folder handlers
@@ -1151,11 +1161,7 @@ export function ConversationSplitView() {
                     userName={user?.displayName || undefined}
                     onBack={exitDetail}
                     onConversationUpdate={handleDetailUpdate}
-                    onDelete={() => {
-                      removeConversations([selection.id]);
-                      setSelection(null);
-                      refresh();
-                    }}
+                    onDelete={() => void handleDeleted([selection.id])}
                   />
                 ) : (
                   <RecapDetailPanel
