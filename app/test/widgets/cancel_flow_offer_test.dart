@@ -330,17 +330,19 @@ void main() {
   final take = find.byKey(const ValueKey('cancel_trial_offer_accept'));
   final leave = find.byKey(const ValueKey('cancel_trial_offer_cancel'));
 
-  testWidgets('longer trial: its own step after Cancel Subscription, with the full price and date', (tester) async {
-    for (final (offer, group, amount) in [
-      ('trial_to_30', 'yearly_trial', 26991),
-      ('trial_to_45', 'monthly_trial', 2999),
-    ]) {
+  for (final (offer, group, amount) in [
+    ('trial_to_30', 'yearly_trial', 26991),
+    ('trial_to_45', 'monthly_trial', 2999),
+  ]) {
+    testWidgets('longer trial, $offer: its own step after Cancel Subscription, with the full price and date',
+        (tester) async {
       final sub = _trial();
       final end = sub.trialEnd! + 23 * 86400;
       final (l10n, usage, result, asked) = await toLastStep(tester, sub, longer(offer, group, amount, end));
       // The last step is today's until Cancel Subscription is tapped.
       expect(_terms, findsNothing);
       expect(_button(l10n.keepMyTrial), findsOneWidget);
+      expect(exposures, [('cancel-trial-extension', 'offer')]);
 
       await tester.tap(_button(l10n.cancelSubscription));
       await tester.pumpAndSettle();
@@ -358,11 +360,10 @@ void main() {
       expect(await result, isFalse);
       expect((usage.cancels, usage.refreshes), (0, 1));
       expect(find.text(l10n.cancelOfferMoreDaysApplied(date(tester, end))), findsOneWidget);
-    }
-    expect(exposures.toSet(), {('cancel-trial-extension', 'offer')});
-    expect((await events(tester, 'Subscription Cancel Offer Accepted')).first,
-        {'offer': 'trial_to_30', 'outcome': 'applied'});
-  });
+      expect(
+          (await events(tester, 'Subscription Cancel Offer Accepted')).single, {'offer': offer, 'outcome': 'applied'});
+    });
+  }
 
   testWidgets('longer trial: back returns to the last step, and cancelling from the offer cancels', (tester) async {
     final sub = _trial();
@@ -385,7 +386,7 @@ void main() {
     expect((usage.cancels, asked.where((a) => a!.startsWith('accept')).length), (1, 1));
   });
 
-  testWidgets('longer trial: control cancels at once; missing terms record nothing', (tester) async {
+  testWidgets('longer trial: control cancels at once', (tester) async {
     final (l10n, usage, result, _) = await toLastStep(tester, _trial(),
         const wire.GeneratedCancelFlowOfferResponse(experiment: 'cancel-trial-extension', arm: 'extend_control'));
     expect(exposures, [('cancel-trial-extension', 'control')]);
@@ -393,8 +394,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(await result, isTrue);
     expect(usage.cancels, 1);
+  });
 
-    exposures.clear();
+  testWidgets('longer trial: missing terms record nothing', (tester) async {
     await toLastStep(
         tester,
         _trial(),
