@@ -46,8 +46,13 @@ async def require_cloud_screen_vectors(uid: str) -> None:
 
 
 async def refuse_unentitled_document_embedding(uid: str, action: str, body: bytes) -> None:
-    """Keep document embeddings from plans without the capability, whatever headers the client sent."""
-    if not refusal_enabled() or uid == RELEASE_PROBE_UID or not contains_document_embedding(action, body):
+    """Keep document embeddings from plans without the capability, whatever headers the client sent.
+
+    Nothing says what an embedding without a type is for, so it needs the capability too.
+    """
+    if not refusal_enabled() or uid == RELEASE_PROBE_UID:
+        return
+    if not contains_document_embedding(action, body, untyped=True):
         return
     if get_byok_key('gemini') and has_validated_byok_keys() and get_byok_uid() == uid:
         return
