@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:intl/intl.dart';
+
 import 'package:omi/backend/http/api/goals.dart';
 import 'package:omi/providers/goals_provider.dart';
 import 'package:omi/ui/ui.dart';
@@ -66,6 +68,38 @@ Future<void> deleteGoalWithUndo(
       if (context.mounted) unawaited(deleteGoalWithUndo(context, provider, goal, onDeleted: onDeleted));
     },
   );
+}
+
+/// Digits in thousands groups (`1,000`, `1.000.000`, `1,00,000`), then an optional fraction after the
+/// other separator (`1.000,5`). A leading zero is never a group: `0,125` is a decimal.
+final _groupedNumber = RegExp(r'^([+-]?[1-9]\d{0,2}([.,])(?:\d{2,3}\2)*\d{3})(?:(?!\2)[.,](\d*))?$');
+
+/// `42,195`: 42.195 or 42195, only the reader's region can tell.
+final _ambiguousComma = RegExp(r'^[+-]?[1-9]\d{0,2},\d{3}$');
+
+/// A space (also a non-breaking one) between thousands groups.
+final _groupSpace = RegExp(r'(?<=\d)\s(?=\d{3}(?!\d))');
+
+/// Whether the phone's own locale writes decimals with a comma. Not the app language: the keypad's
+/// decimal sign follows the phone.
+bool _phoneUsesDecimalComma() {
+  final device = WidgetsBinding.instance.platformDispatcher.locale.toString();
+  final locale = Intl.verifiedLocale(device, NumberFormat.localeExists, onFailure: (_) => 'en');
+  return NumberFormat.decimalPattern(locale).symbols.DECIMAL_SEP == ',';
+}
+
+/// Reads a number as typed; null when it is none. A lone point is always the decimal sign.
+double? _parseTypedNumber(String text) {
+  final typed = text.trim().replaceAll(_groupSpace, '');
+  var value = double.tryParse(typed);
+  if (value == null) {
+    final decimalComma = _ambiguousComma.hasMatch(typed) && _phoneUsesDecimalComma();
+    final grouped = decimalComma ? null : _groupedNumber.firstMatch(typed);
+    value = double.tryParse(
+      grouped == null ? typed.replaceFirst(',', '.') : '${grouped[1]!.replaceAll(grouped[2]!, '')}.${grouped[3] ?? ''}',
+    );
+  }
+  return value != null && value.isFinite ? value : null;
 }
 
 class GoalFormSheet extends StatefulWidget {
@@ -142,8 +176,18 @@ class _GoalFormSheetState extends State<GoalFormSheet> {
   Future<void> _save() async {
     final title = _titleController.text.trim();
     if (title.isEmpty || _saving) return;
-    final current = double.tryParse(_currentController.text) ?? widget.goal?.currentValue ?? 0;
-    final target = double.tryParse(_targetController.text) ?? widget.goal?.targetValue ?? 100;
+    // An empty field keeps the old value or the default. Text that is no number is a failed save, never
+    // some other number (ux-contract §17.2).
+    final current = _currentController.text.trim().isEmpty
+        ? widget.goal?.currentValue ?? 0
+        : _parseTypedNumber(_currentController.text);
+    final target = _targetController.text.trim().isEmpty
+        ? widget.goal?.targetValue ?? 100
+        : _parseTypedNumber(_targetController.text);
+    if (current == null || target == null) {
+      setState(() => _saveFailed = true);
+      return;
+    }
     setState(() {
       _saving = true;
       _saveFailed = false;
