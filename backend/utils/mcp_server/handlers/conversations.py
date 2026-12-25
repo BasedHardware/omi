@@ -178,6 +178,7 @@ def conversation_cards_page_core(
     verification: Optional[_ListVerification] = None,
     extra_field_paths: Optional[List[str]] = None,
     budget: Optional[ListReadBudget] = None,
+    marker_timeout_limit: Optional[float] = None,
     hide_home: bool = False,
     kind: Optional[str] = None,
 ) -> tuple[List[Dict[str, Any]], Optional[str]]:
@@ -207,6 +208,7 @@ def conversation_cards_page_core(
         'categories': valid_categories,
         'extra_field_paths': extra_field_paths,
         **({'budget': budget} if budget is not None else {}),
+        **({'marker_timeout_limit': marker_timeout_limit} if marker_timeout_limit is not None else {}),
         **_listing_options(hide_home, kind),
     }
 
@@ -241,7 +243,10 @@ def conversation_cards_page_core(
 
     next_cursor = None
     if budget is not None and budget.truncated and resume == after:
-        next_cursor = cursor_token or rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
+        if cursor_token is not None:
+            next_cursor = cursor_token
+        elif cursor_kind == 'rest_get_conversations':
+            next_cursor = rest_conversation_retry_cursor(uid, offset, start_dt, end_dt, valid_categories)
     elif resume is not None:
         next_cursor = encode_cursor(
             kind=cursor_kind,
