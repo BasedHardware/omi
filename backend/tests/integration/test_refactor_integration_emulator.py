@@ -171,6 +171,32 @@ def test_stale_worker_cannot_move_corrections_after_lease_recovery(world, monkey
     )
 
 
+@pytest.mark.parametrize('deleted', ['a', 'b'])
+def test_a_source_deleted_after_the_last_check_keeps_its_text_out_of_the_merge(world, monkeypatch, deleted):
+    client, owner, user = world
+    job, claimed, target = seed_merge(world)
+    marker = user.collection('deleted_conversations').document(deleted)
+    marker.set({'client_session_id': None})
+    with pytest.raises(Exception, match='Merge source deleted'):
+        review_overlay_merge.transfer(
+            owner,
+            ['a', 'b'],
+            target.id,
+            placements=[[0], [1]],
+            firestore_client=client,
+            merge_job_id=job['job_id'],
+            merge_lease_epoch=claimed['lease_epoch'],
+        )
+    assert client.collection(merges.COLLECTION).document(job['job_id']).get().to_dict()['phase'] == 'source_retraction'
+    assert all(
+        not user.collection('conversations').document(cid).get().to_dict().get('transcript_corrections_moved_to')
+        for cid in ('a', 'b')
+    )
+    monkeypatch.setattr(merges, '_now', lambda: datetime.now(timezone.utc) + merges.LEASE + timedelta(seconds=1))
+    assert merges.begin_recovery(job['job_id'], firestore_client=client)['recovery'] == 'rollback'
+    assert marker.get().exists
+
+
 def test_preexisting_partial_merge_receipt_fences_new_admission(world):
     client, owner, user = world
     user.collection('conversations').document('a').set(
