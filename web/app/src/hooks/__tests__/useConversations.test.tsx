@@ -74,6 +74,19 @@ afterEach(() => {
 });
 
 describe('useConversations', () => {
+  it('does not add page one twice to a list saved before offset meant the next page', async () => {
+    setCache(
+      cacheKeys.conversations(),
+      { conversations: page(0, 50), offset: 0, hasMore: true },
+      CACHE_TTL.MEDIUM,
+    );
+    const { result } = renderHook(() => useConversations({ limit: 50 }));
+    await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => result.current.loadMore());
+    expect(ids(result.current.conversations)).toEqual(ids(page(0, 100)));
+  });
+
   it('restarts processing without home_step and immediately removes the Activity failure', async () => {
     const failed = { ...page(0, 1)[0], status: 'processing', home_step: 'failed' };
     vi.mocked(getConversations).mockResolvedValueOnce([failed] as never);
@@ -165,7 +178,7 @@ describe('useConversations', () => {
           status: 'processing',
           home_step: 'failed',
         })),
-        offset: 0,
+        nextOffset: 50,
         hasMore: true,
       },
       CACHE_TTL.MEDIUM,
@@ -186,7 +199,7 @@ describe('useConversations', () => {
           status: 'processing',
           home_step: 'failed',
         })),
-        offset: 50,
+        nextOffset: 50,
         hasMore: true,
       },
       CACHE_TTL.MEDIUM,
@@ -195,7 +208,7 @@ describe('useConversations', () => {
       cacheKeys.conversations('work'),
       {
         conversations: WORK,
-        offset: 0,
+        nextOffset: 1,
         hasMore: false,
       },
       CACHE_TTL.MEDIUM,

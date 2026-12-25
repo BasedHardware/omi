@@ -23,7 +23,9 @@ import {
 // Cache entry structure
 interface CacheEntry {
   conversations: Conversation[];
-  offset: number; // where the next page starts
+  // Where the next page starts. It was saved as `offset` when that still meant the
+  // start of the last page, and a tab can restore such a list.
+  nextOffset: number;
   hasMore: boolean;
 }
 
@@ -43,7 +45,7 @@ function getCacheKey(
 
 function getFromCache(key: string): CacheEntry | null {
   const cached = getCache<CacheEntry>(key);
-  return cached ? cached.data : null;
+  return cached?.data.nextOffset === undefined ? null : cached.data;
 }
 
 function isCacheStale(key: string): boolean {
@@ -54,10 +56,10 @@ function isCacheStale(key: string): boolean {
 function setToCache(
   key: string,
   conversations: Conversation[],
-  offset: number,
+  nextOffset: number,
   hasMore: boolean,
 ): void {
-  setCache<CacheEntry>(key, { conversations, offset, hasMore }, CACHE_TTL.MEDIUM);
+  setCache<CacheEntry>(key, { conversations, nextOffset, hasMore }, CACHE_TTL.MEDIUM);
 }
 
 // How many pages in a row may hold only hidden rows before the load gives up.
@@ -100,7 +102,7 @@ export function useConversations(
   );
   const [loading, setLoading] = useState(!cachedEntry); // Only show loading if no cache
   const [error, setError] = useState<string | null>(null);
-  const [offset, setOffset] = useState(cachedEntry?.offset || 0);
+  const [offset, setOffset] = useState(cachedEntry?.nextOffset || 0);
   const [hasMore, setHasMore] = useState(cachedEntry?.hasMore ?? true);
   const [hasProcessing, setHasProcessing] = useState(false);
 
@@ -307,7 +309,7 @@ export function useConversations(
       if (cached) {
         // Load from cache immediately
         setConversations(cached.conversations);
-        setOffset(cached.offset);
+        setOffset(cached.nextOffset);
         setHasMore(cached.hasMore);
         setLoading(false);
         // A fresh cache starts no fetch, so clear the error left by the old filters
@@ -398,7 +400,7 @@ export function useConversations(
     const cached = getFromCache(key);
     deleteCachePattern(invalidationPatterns.conversations);
     if (cached)
-      setToCache(key, update(cached.conversations), cached.offset, cached.hasMore);
+      setToCache(key, update(cached.conversations), cached.nextOffset, cached.hasMore);
   }, []);
 
   return {
