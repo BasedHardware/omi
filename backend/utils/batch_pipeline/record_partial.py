@@ -16,7 +16,7 @@ from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.record_partial_audio import digest, inventory_digest, missing_units, union
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.source_audio import MAGIC, batch_timing_store
-from utils.batch_pipeline.record_language import authorize_record_language, prove_manifest
+from utils.batch_pipeline.record_language import authorize_record_language, auto_language, prove_manifest
 from utils.executors import db_executor, storage_executor, run_blocking
 from utils.other.storage import list_audio_chunks
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -359,7 +359,7 @@ async def admit_page(
             'references': refs,
             'context': context,
         }
-        if untrusted_pin or row.get('server_batch_only') is True:
+        if untrusted_pin or row.get('server_batch_only') is True or auto_language(row.get('language')):
             manifest = await prove_manifest(store, artifacts, item, manifest)
         if item.language_receipt_enabled:
             language_receipts[item.segment_id] = language_admission_receipt(manifest['context'])

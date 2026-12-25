@@ -946,6 +946,9 @@ class ReplayTailSocket:
             REPLAY_SKIPPED.labels(source=self.source, successor=family(self.connection)).inc(
                 self._tail_bytes / (2 * self.pacer.sample_rate)
             )
+            if self._shed_interval is not None:
+                for packet in self.tail:
+                    self._shed_interval(packet.start, packet.start + len(packet.data) // 2)
         self.tail.clear()
         self._tail_bytes = 0
 

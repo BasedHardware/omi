@@ -231,7 +231,14 @@ def note_server_batch_audio_received(
     return run_transactional(client, received)
 
 
-def claim_server_batch_lane(uid: str, conversation_id: str, *, language: str, firestore_client=None) -> dict | None:
+def claim_owed_words(uid: str, conversation_id: str, *, firestore_client=None) -> bool:
+    """Give a live recording its later transcription from stored audio; its live words and billing stay."""
+    return claim_server_batch_lane(uid, conversation_id, language=None, firestore_client=firestore_client) is not None
+
+
+def claim_server_batch_lane(
+    uid: str, conversation_id: str, *, language: str | None, firestore_client=None
+) -> dict | None:
     """Atomically promote a recording; an existing durable claim is never reset."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     ref = client.collection('users').document(uid).collection('conversations').document(conversation_id)
@@ -257,6 +264,10 @@ def claim_server_batch_lane(uid: str, conversation_id: str, *, language: str, fi
         row = admissible(ref.get(transaction=transaction, timeout=3))
         if row is None:
             return None
+        if language is None:
+            if row.get('record_lane_owner') != 'batch_live_v1':
+                transaction.update(ref, {'record_lane_owner': 'batch_live_v1'})
+            return row
         if server_batch_owned(row):
             return row if language_compatible(row, language) else None
         patch = {
@@ -276,4 +287,6 @@ def claim_server_batch_lane(uid: str, conversation_id: str, *, language: str, fi
         # The last commit can succeed while its reply is lost. Resolve durable
         # ownership before the receiver takes its fail-open live branch.
         row = admissible(ref.get(timeout=3))
+        if language is None:
+            return row if row is not None and row.get('record_lane_owner') == 'batch_live_v1' else None
         return row if row is not None and server_batch_owned(row) and language_compatible(row, language) else None

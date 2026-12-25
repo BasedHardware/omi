@@ -36,6 +36,7 @@ from routers.listen.edge import (
     enabled,
 )
 from routers.listen.background_stt import BackgroundSTT, redial_suppressed
+from routers.listen.owed_words import owe_words, settle_owed_words
 from routers.listen.preview_custody import claim_preview_batch_custody, archive_preview_frame
 from config.server_batch import suppress_live as server_batch_suppresses_live
 from config.cloud_live_stt import resolve_cloud_live_stt_mode, suppresses_provider_stream
@@ -1670,7 +1671,7 @@ class ListenReceiver(ReplayFilterMixin):
             self.host,
             source=dead_provider,
             birth=self._live_birth,
-            retire_interval=(lambda end: ring.finalize_through(end) if ring is not None else 0),
+            retire_interval=(lambda end: self._note_expired(ring, end)),
             shed_interval=(lambda start, end: self._note_shed(ring, start, end)),
             write_wait_seconds=limits.queue_wait_seconds,
         )
@@ -2245,7 +2246,7 @@ class ListenReceiver(ReplayFilterMixin):
                         self.host,
                         source=self._serving_provider(),
                         birth=self._live_birth,
-                        retire_interval=(lambda end: ring.finalize_through(end) if ring is not None else 0),
+                        retire_interval=(lambda end: self._note_expired(ring, end)),
                         shed_interval=(lambda start, end: self._note_shed(ring, start, end)),
                         write_wait_seconds=socket_replay_limits(socket).queue_wait_seconds,
                     )
@@ -2282,8 +2283,13 @@ class ListenReceiver(ReplayFilterMixin):
             if background_stt is not None and background_stt.handle_paused_flush(buffer):
                 return
 
+    def _note_expired(self, ring: Any, end: int) -> int:
+        owe_words(self, max(0, end - self.host.request.sample_rate), end)  # One tail packet is at most 1 s.
+        return ring.finalize_through(end) if ring is not None else 0
+
     def _note_shed(self, ring: Any, start: int, end: int) -> None:
-        """Audio the live tail dropped before any provider got it: not owed, not metered."""
+        """Audio the live tail dropped before any provider got it: batch owes its words, live never meters it."""
+        owe_words(self, start, end)
         if ring is not None:
             ring.discard(start, end)
         if self.host.state.fair_use_track_dg_usage and not self._replay_ingesting:
@@ -3236,8 +3242,11 @@ class ListenReceiver(ReplayFilterMixin):
             REPLAY_SKIPPED.labels(source=provider_family(self._serving_provider()), successor='unknown').inc(
                 self._replay_tail_bytes / (2 * request.sample_rate)
             )
+            for packet in self._replay_live_tail:
+                owe_words(self, packet.start, packet.start + len(packet.data) // 2)
             self._replay_live_tail.clear()
             self._replay_tail_bytes = 0
+        await settle_owed_words(self)
         self.host.state.active = False
         demand = getattr(self, 'translation_demand', None)
         if demand is not None:

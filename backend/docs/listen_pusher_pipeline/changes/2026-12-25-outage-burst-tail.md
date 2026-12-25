@@ -8,10 +8,17 @@ repair the transcript.
 
 A full tail now sheds its oldest waiting audio, at least 5 s at a time, and the leg lives on. A
 message longer than 1 s is queued in 1 s pieces, so one large message loses only its excess. The
-archive receives the whole burst, which is what the record projection needs to replace the live gap
-for recordings it owns. Recordings without that projection keep the gap, so a client should send held
-audio no faster than the catch-up rate.
+archive receives the whole burst.
 
+- Stored audio no provider heard still owes its words: shed, expired after 28 s, or cut at close.
+  The recording gets `record_lane_owner=batch_live_v1` while it runs, whatever its cohort or language.
+  Finalization then registers it and batch transcribes the whole recording from storage, replacing its
+  live words. An auto-language recording needs whole-unit language proof first.
+- The batch lane does not meter such a recording again; its minutes are the live clock's. Compute is
+  spent on the whole recording.
+- No mark without stored audio, for custom STT, phone calls and onboarding, or while live batch
+  admission is off. A recording already finished when its audio is dropped keeps the gap. The log line
+  `event=live_words_owed outcome=refused` counts refused marks.
 - Later words keep their own audio. The provider clock runs on over a hole, so with
   `AUDIO_TIMELINE_V2` off both callback paths add the dropped length to visible times. A sentence
   across a hole starts where it was spoken and gets no capture window.
