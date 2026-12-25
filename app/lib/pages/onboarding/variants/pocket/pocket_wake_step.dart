@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/gen/assets.gen.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
 import 'package:omi/pages/onboarding/widgets/onboarding_card.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
@@ -11,10 +12,16 @@ import 'package:omi/widgets/omi_pairing_help_sheet.dart';
 /// rather than as a fault (and one that is already red needs nothing). The press is a loop so the
 /// reader knows what to do with the device in their hand; the scan starts on the next screen.
 class PocketWakeStep extends StatefulWidget {
-  const PocketWakeStep({super.key, required this.onNext, required this.onSkip});
+  const PocketWakeStep({super.key, required this.onNext, this.onSkip, this.gate})
+      : assert((onSkip == null) != (gate == null));
 
   final VoidCallback onNext;
-  final VoidCallback onSkip;
+
+  /// "Not Now", in today's onboarding.
+  final VoidCallback? onSkip;
+
+  /// Connect-first onboarding: its page and its way off instead.
+  final DeviceGate? gate;
 
   @override
   State<PocketWakeStep> createState() => _PocketWakeStepState();
@@ -40,46 +47,87 @@ class _PocketWakeStepState extends State<PocketWakeStep> with SingleTickerProvid
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final gate = widget.gate;
+    if (gate != null) return _gatePage(context, gate);
+    final picture = PressLoopIllustration(animation: _loop);
+    final words = [
+      Semantics(header: true, child: Text(l10n.pairingTitleOmi, style: OmiType.title1)),
+      const SizedBox(height: OmiSpacing.md),
+      _WakeStep(number: 1, text: l10n.pairingWakeStepPress),
+      _WakeStep(number: 2, text: l10n.pairingWakeStepLight),
+      _WakeStep(number: 3, text: l10n.pairingWakeStepClose),
+    ];
+    final buttons = [
+      const SizedBox(height: OmiSpacing.xl),
+      OmiButton(
+        key: const Key('pairing_wake_next'),
+        label: l10n.continueButton,
+        expand: true,
+        maxLines: null,
+        onPressed: () {
+          OmiHaptics.selection();
+          widget.onNext();
+        },
+      ),
+      const SizedBox(height: OmiSpacing.xxs),
+      OmiButton.tertiary(
+        key: const Key('pairing_wake_trouble'),
+        label: l10n.pairingHavingTrouble,
+        expand: true,
+        maxLines: null,
+        onPressed: () => OmiPairingHelpSheet.show(context),
+      ),
+      OmiButton.tertiary(
+        key: const Key('pairing_wake_not_now'),
+        label: l10n.notNow,
+        expand: true,
+        maxLines: null,
+        onPressed: widget.onSkip,
+      ),
+    ];
     return OnboardingStep(
       card: OnboardingCard(
         crossAxisAlignment: CrossAxisAlignment.start,
-        content: [
-          PressLoopIllustration(animation: _loop),
-          const SizedBox(height: OmiSpacing.xl),
-          Semantics(header: true, child: Text(l10n.pairingTitleOmi, style: OmiType.title1)),
-          const SizedBox(height: OmiSpacing.md),
-          _WakeStep(number: 1, text: l10n.pairingWakeStepPress),
-          _WakeStep(number: 2, text: l10n.pairingWakeStepLight),
-          _WakeStep(number: 3, text: l10n.pairingWakeStepClose),
-        ],
-        footer: [
-          const SizedBox(height: OmiSpacing.xl),
-          OmiButton(
-            key: const Key('pairing_wake_next'),
-            label: l10n.continueButton,
-            expand: true,
-            onPressed: () {
-              OmiHaptics.selection();
-              widget.onNext();
-            },
-          ),
-          const SizedBox(height: OmiSpacing.xxs),
-          OmiButton.tertiary(
-            key: const Key('pairing_wake_trouble'),
-            label: l10n.pairingHavingTrouble,
-            expand: true,
-            maxLines: null,
-            onPressed: () => OmiPairingHelpSheet.show(context),
-          ),
-          OmiButton.tertiary(
-            key: const Key('pairing_wake_not_now'),
-            label: l10n.notNow,
-            expand: true,
-            maxLines: null,
-            onPressed: widget.onSkip,
-          ),
-        ],
+        content: [picture, const SizedBox(height: OmiSpacing.xl), ...words],
+        footer: buttons,
       ),
+    );
+  }
+
+  /// Connect-first onboarding: one thing to do, and what the light will look like.
+  Widget _gatePage(BuildContext context, DeviceGate gate) {
+    final l10n = context.l10n;
+    return OmiFreshPage(
+      hero: const OmiFreshPendant(light: OmiLight.red, pressing: true),
+      content: [
+        OmiFreshHead(
+          kicker: l10n.connect,
+          // The sentence is shared with today's numbered steps; a headline carries no full stop.
+          title: l10n.pairingWakeStepPress.replaceFirst(RegExp(r'[.。।։]\s*$'), ''),
+          body: l10n.freshRedLightReady,
+        ),
+        const SizedBox(height: 28),
+      ],
+      footer: [
+        OmiButton(
+          key: const Key('pairing_wake_next'),
+          label: l10n.continueButton,
+          expand: true,
+          maxLines: null,
+          onPressed: () {
+            OmiHaptics.selection();
+            widget.onNext();
+          },
+        ),
+        const SizedBox(height: 6),
+        OmiButton.tertiary(
+          key: const Key('pairing_wake_exit'),
+          label: gate.exitLabel,
+          expand: true,
+          maxLines: null,
+          onPressed: gate.onExit,
+        ),
+      ],
     );
   }
 }
