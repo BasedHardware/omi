@@ -6,6 +6,7 @@ real. Objects live in the local storage adapter; vectors, search and push delive
 
 import asyncio
 import os
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -19,6 +20,7 @@ from utils.batch_pipeline import record_wal_erasure
 from utils.conversations import merge_conversations as merge
 from utils.conversations import merge_conversations_job as coordinator
 from utils.conversations import process_conversation as processing
+from utils.conversations import summary_delivery
 from utils.other import storage
 from utils.sync import playback
 
@@ -160,3 +162,18 @@ def test_a_merge_keeps_every_task_as_the_person_left_it(world, monkeypatch, repr
     merged = world.merge('a', 'b', reprocess=reprocess)
     expected = {i: {**row, 'conversation_id': 'elsewhere' if i == 'other' else merged} for i, row in kept.items()}
     assert {snapshot.id: snapshot.to_dict() for snapshot in tasks.stream()} == expected
+
+
+@pytest.mark.parametrize('card', [False, True])
+def test_a_merge_whose_notes_failed_owes_them(world, monkeypatch, card):
+    world.ordinary('a', (0, 10, 1))
+    world.v3('b', 'rec', 100, 10, 1) if card else world.ordinary('b', (100, 10, 1))
+    world.seed()
+    monkeypatch.setattr(processing, 'process_conversation', MagicMock(side_effect=RuntimeError('provider down')))
+    row = world.documents.document(world.merge('a', 'b', reprocess=True)).get().to_dict()
+    if card:  # The v3 sweep queries this field. Without it the card says "writing" for ever.
+        assert row['tile_state'] == 'writing' and row['v3_process_pending'] is True
+        return
+    # The list shows its first words instead of nothing, and the summary repair will find it.
+    assert (row['status'], row['structured']['title']) == ('completed', 'Synthetic line a.')
+    assert row['summary_due_at'] and summary_delivery.refusal(row) is None
