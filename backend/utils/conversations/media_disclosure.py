@@ -8,6 +8,7 @@ from google.api_core.exceptions import GoogleAPICallError, RetryError
 from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
+from database.conversation_revisions import firestore_revision_datetime
 from database.conversation_disclosure import disclose, project_intervals, transcript_fits_card
 from utils.conversations import pre_pairing_quarantine as pairing
 
@@ -88,6 +89,9 @@ def _valid_id(value: object) -> TypeGuard[str]:
 
 class IntervalView(dict[str, Any]):
     """Output only. Never enrich this subset with stored derivatives of the entire card."""
+
+    # A deleted or withheld interval lies inside the card. Its stored text may still hold those lines.
+    cut = False
 
 
 def _windows(
@@ -192,7 +196,21 @@ def _project(
         return None
     view = IntervalView(result.row, structured={'title': '', 'overview': ''})
     view.update({k: row[k] for k in ('visibility', 'source', 'discarded') if k in row})
+    view.cut = bool(cuts)
     return view
+
+
+def _revision(doc: Any) -> datetime | None:
+    return firestore_revision_datetime(getattr(doc, 'update_time', None))
+
+
+def _stamp(view: IntervalView, row: dict[str, Any], reads: list[datetime | None]) -> None:
+    """Deleting a piece writes the recording and a marker, never this card, so its own revision would not move.
+
+    The latest write among the documents behind the view does, and a plain read leaves it alone.
+    """
+    if own := pairing.utc_datetime(row.get('updated_at')):
+        view['updated_at'] = max([own, *(at for at in reads if at)])
 
 
 def _load(client: Any, user: Any, ids: list[str]) -> dict[str, _Source]:
@@ -200,10 +218,11 @@ def _load(client: Any, user: Any, ids: list[str]) -> dict[str, _Source]:
     pairs = [(docs.document(rid), markers.document(rid)) for rid in dict.fromkeys(ids)]
     refs = [ref for pair in pairs for ref in pair]
     snapshots = {doc.reference.path: doc for doc in client.get_all(refs, field_paths=_SOURCE_FIELDS)}
-    return {
-        ref.id: (snapshots[ref.path].to_dict() if snapshots[ref.path].exists else None, snapshots[marker.path].exists)
-        for ref, marker in pairs
-    }
+
+    def stored(doc: Any) -> dict[str, Any] | None:
+        return {**(doc.to_dict() or {}), 'updated_at': _revision(doc)} if doc.exists else None
+
+    return {ref.id: (stored(snapshots[ref.path]), snapshots[marker.path].exists) for ref, marker in pairs}
 
 
 def _resolve_source(uid: str, rid: str, client: Any, user: Any, sources: dict[str, _Source]) -> _Source:
@@ -300,6 +319,7 @@ def project_card(
         shared: list[_Window] = []
         elsewhere: list[dict[str, Any]] = []
         redirects: dict[str, str] = {}
+        reads: list[datetime | None] = []
         withheld = uncertain = False
         for rid in dict.fromkeys(ids):
             source, blocked = _resolve_source(uid, rid, client, user, sources)
@@ -313,10 +333,14 @@ def project_card(
                 uncertain = True
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
+            if source is not None:
+                reads.append(source['updated_at'])
         if others:
             # Intent can precede claim removal. A partial batch response is not clearance.
             refs = [markers.document(other) for other in others]
-            intents = {doc.reference.path: doc.exists for doc in client.get_all(refs, field_paths=['id'])}
+            found = list(client.get_all(refs, field_paths=['id']))
+            intents = {doc.reference.path: doc.exists for doc in found}
+            reads.extend(_revision(doc) for doc in found)
             for ref in refs:
                 if intents[ref.path]:
                     removed.extend(_interval(claim) for claim in others[ref.id])
@@ -333,8 +357,11 @@ def project_card(
             clear = not removed or bool(
                 not withheld and start and end and not any(a < end and b > start for a, b in removed)
             )
-            return _owner_text(row) if owner and clear else None
-        view = _project(row, [*allowed, *shared], removed, withheld, reach, elsewhere)
+            view = _owner_text(row) if owner and clear else None
+        else:
+            view = _project(row, [*allowed, *shared], removed, withheld, reach, elsewhere)
+        if isinstance(view, IntervalView):
+            _stamp(view, row, reads)
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
         return view

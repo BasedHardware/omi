@@ -174,6 +174,8 @@ from utils.llm.conversation_processing import SummaryProviderError, generate_sum
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
+    RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
+    RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -372,6 +374,24 @@ def _get_valid_conversation_by_id(
             _assert_detail_visible(conversation, None)
             return card
     return conversation
+
+
+def cut_view(uid: str, conversation_id: str, conversation: dict) -> dict | None:
+    """What the owner still sees of a card they deleted a piece of, else None.
+
+    Its stored text can still hold the deleted lines, so nothing may be made from that text.
+    When the deletion state cannot be read the answer is the retryable 503, never the text.
+    """
+    if not conversation.get('transcript_segments'):
+        return None
+    view = media_disclosure.project_card(uid, conversation_id, conversation, owner=True)
+    if view is None:
+        raise HTTPException(
+            status_code=503,
+            detail=RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
+            headers={'Retry-After': RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS},
+        )
+    return view if isinstance(view, media_disclosure.IntervalView) and view.cut else None
 
 
 def _speaker_assignment(segment: TranscriptSegment) -> str:
@@ -1246,6 +1266,15 @@ def reprocess_conversation(
                 },
             )
         return pending
+    try:
+        cut = cut_view(uid, conversation_id, conversation)
+    except HTTPException as error:
+        if isinstance(rate_limit_expiry, int):
+            _release_retryable_reprocess_slot(uid, rate_limit_expiry, error)
+        raise
+    if cut is not None:
+        # A new summary would stay hidden like the old one (project_card), so make none.
+        return cut
     from database import processing_attention as attention_db
 
     explicit_app = _validate_reprocess_app_selection(uid, app_id) if app_id else None
@@ -3840,6 +3869,9 @@ def test_prompt(
     uid: str = Depends(auth.with_rate_limit(auth.get_current_user_uid, "test:prompt")),
 ):
     conversation_data = _get_valid_conversation_by_id(uid, conversation_id)
+    cut = cut_view(uid, conversation_id, conversation_data)
+    if cut is not None:
+        conversation_data = {**conversation_data, 'transcript_segments': cut['transcript_segments']}
     conversation = deserialize_conversation(conversation_data)
 
     full_transcript = "\n".join([seg.text for seg in conversation.transcript_segments if seg.text])

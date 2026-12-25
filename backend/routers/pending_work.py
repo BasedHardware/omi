@@ -87,7 +87,7 @@ def run_claimed_retry(
 
     Existing reprocess is synchronous. Share its implementation, preserving speaker learning.
     """
-    from routers.conversations import execute_reprocess
+    from routers.conversations import cut_view, execute_reprocess
     from database import conversations as conversations_db
     from utils.conversations.factory import deserialize_conversation
 
@@ -102,7 +102,10 @@ def run_claimed_retry(
             operation['state'] = 'succeeded'
             return
         conversation = deserialize_conversation(raw)
-        if not store.owns_live_claim(uid, operation):
+        cut = cut_view(uid, conversation.id, raw)
+        # Fewer lines than stored: the stored text still holds a deleted piece.
+        holds_deleted = cut is not None and len(cut['transcript_segments']) < len(raw['transcript_segments'])
+        if holds_deleted or not store.owns_live_claim(uid, operation):
             store.finish(uid, operation, 'failed', item_id)
             operation['state'] = 'failed'
             return
