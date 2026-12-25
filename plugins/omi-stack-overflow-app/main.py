@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from html import unescape
 import math
 import re
+import time
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
@@ -222,8 +223,16 @@ def _parse_question_target(value: Any) -> tuple[Optional[int], Optional[str]]:
     return None, None
 
 
+# When each API method may be called again, by path without its ids.
+_backoff_until: dict[str, float] = {}
+
+
 async def _request_json(path: str, params: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """Issues an HTTP GET request to Stack Exchange API with error and backoff handling."""
+    method = re.sub(r"/[0-9]+", "", path)
+    remaining = _backoff_until.get(method, 0) - time.monotonic()
+    if remaining > 0:
+        raise ValueError(f"Stack Exchange requested a {math.ceil(remaining)} second backoff. Retry shortly.")
     client = await _get_stack_client()
     response = await client.get(f"{STACK_API_BASE_URL}{path}", params=params)
     response.raise_for_status()
@@ -233,7 +242,8 @@ async def _request_json(path: str, params: Optional[dict[str, Any]] = None) -> d
     if data.get("error_id"):
         raise ValueError(data.get("error_message") or "Stack Exchange API returned an error")
     if data.get("backoff"):
-        raise ValueError(f"Stack Exchange requested a {data['backoff']} second backoff. Retry shortly.")
+        # Asks for a pause before the next call; this answer is good.
+        _backoff_until[method] = time.monotonic() + data["backoff"]
     return data
 
 
