@@ -1,15 +1,15 @@
 {
-  "displayName": "Account deletion overdue (more than 20 days unfinished)",
+  "displayName": "Account deletion stuck",
   "enabled": true,
   "combiner": "OR",
   "notificationChannels": [],
   "documentation": {
     "mimeType": "text/markdown",
-    "content": "An account deletion has been unfinished for more than 20 days; the statutory limit is one month. `event=account_deletion_overdue` logs carry the kind, count and oldest age. `blocked` waits on a storage hold release, `billing_failed` is parked on billing cancellation, `active` is failing or stuck, `undated` has no readable request time. Find the rows by `wipe_status` in `account_deletions`. Bind the environment's notification channels before applying. This declaration does not create resources."
+    "content": "An account deletion is stuck; the statutory limit is one month from the request. `event=account_deletion_overdue` logs carry the kind, count and oldest age since the request. `blocked` waits on a storage hold release and does not move until an operator acts. `billing_failed` waits on billing cancellation: a few queue retries, then a person. Both are reported at the first hourly scan. `active` is failing or stuck: 72 hours past its due time, hold release or re-wipe, or 20 days after the request. `undated` has no readable request time. The incident stays open while any deletion of that kind is stuck, so a second one sends no new notification: compare the count. Find the rows by `wipe_status` in `account_deletions`. Bind the environment's notification channels before applying. This declaration does not create resources."
   },
   "conditions": [
     {
-      "displayName": "Unfinished deletion past 20 days (Cloud Run)",
+      "displayName": "Stuck deletion (Cloud Run)",
       "conditionThreshold": {
         "filter": "resource.type=\"cloud_run_revision\" AND metric.type=\"logging.googleapis.com/user/account_deletion_overdue\"",
         "comparison": "COMPARISON_GT",
@@ -31,7 +31,7 @@
       }
     },
     {
-      "displayName": "Unfinished deletion past 20 days (GKE)",
+      "displayName": "Stuck deletion (GKE)",
       "conditionThreshold": {
         "filter": "resource.type=\"k8s_container\" AND metric.type=\"logging.googleapis.com/user/account_deletion_overdue\"",
         "comparison": "COMPARISON_GT",

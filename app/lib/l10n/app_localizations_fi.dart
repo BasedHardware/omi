@@ -16459,7 +16459,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Tämän kuun pilviminuutit ylittyvät. Puhelimesi litteroi sen ilmaiseksi latauksen aikana.';
+      'Omi piti tämän puhelimellasi. Puhelimesi litteroi sen ilmaiseksi latauksen aikana.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Litteroidaan tällä puhelimella…';
@@ -16472,10 +16472,10 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Tämä puhelin ei voi litteroida sitä. Käytä tämän kuun minuutteja tai päivitä tilauksesi.';
+      'Tämä puhelin ei pysty litteroimaan laitteessa. Päivitä Omi Pro -tilaukseen, jotta voit litteroida pilvessä.';
 
   @override
-  String get processOnPhoneNow => 'Litteroi nyt puhelimessa';
+  String get processOnPhoneNow => 'Litteroi tällä puhelimella';
 
   @override
   String get useThisMonthsMinutes => 'Käytä tämän kuun minuutit';
@@ -17790,6 +17790,92 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Palautus ei valmistunut';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'Ilmainen tilisi litteroi puhelimellasi. Päivitä, jotta voit litteroida pilvessä.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Jokainen painallus muuttaa yhden tallenteen litteroinniksi ilman tiivistelmää ja käyttää tämän kuukauden minuutteja.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Tämä ääni kuuluu tallennettuihin keskusteluihin, joten puhelimesi ei voi litteroida sitä. Päivitä Omi Pro -tilaukseen, jotta voit litteroida pilvessä.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Puhelimesi litteroi $freeAmount ilmaiseksi latauksen aikana. Loput $linkedAmount kuuluvat tallennettuihin keskusteluihin ja vaativat Omi Pron.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Jatka tällä puhelimella';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'Pilvilitterointi päättyy $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Pilvilitterointi voimassa $date asti';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Säilytä välittömät pilvilitteroinnit Omi Pro:lla. Muuten Omi siirtyy rajattomaan ilmaiseen litterointiin laitteella — automaattisesti yöllä puhelimen latautuessa tai milloin tahansa pyynnöstä (kuluttaa akkua).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Tämä puhelin ei pysty litteroimaan laitteessa. Päivitä Omi Pro -tilaukseen, jotta voit jatkaa litterointia $date jälkeen.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Miksi tämä puhelin ei voi litteroida';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Offline-litterointi on väliaikaisesti keskeytetty Android 17:ssä kaatumisten estämiseksi. Tallenteesi pysyvät turvallisesti puhelimellasi — tai päivitä Omi Pro -tilaukseen saadaksesi välittömän pilvilitteroinnin.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'Laitteessa tapahtuva litterointi vaatii tuetun 64-bittisen puhelinprosessorin. Tallenteesi pysyvät turvallisesti puhelimellasi — tai päivitä Omi Pro -tilaukseen saadaksesi välittömän pilvilitteroinnin.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'Litterointi laitteessa ei ole vielä käytettävissä tällä puhelimella tai tällä kielellä. Tallenteesi pysyvät turvallisesti puhelimellasi — tai päivitä Omi Pro -tilaukseen saadaksesi välittömän pilvilitteroinnin.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Miksi puhelimesi ei voi litteroida tätä';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Tämä ääni on lisäpuhetta keskusteluille, jotka on jo tallennettu pilveen. Sen litteroiminen puhelimellasi loisi keskusteluista kaksoiskappaleita. Päivitä Omi Pro -tilaukseen, jotta se yhdistetään automaattisesti tallennettuihin keskusteluihisi.';
+
+  @override
+  String get phoneHelpHowTitle => 'Miten puhelinlitterointi toimii';
+
+  @override
+  String get phoneHelpChargingTitle => 'Ilmainen yöllä latauksen aikana';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi litteroi säilytetyt tallenteet automaattisesti latauksen aikana (Wi-Fi-yhteys tarvitaan kerran äänimallin lataamiseen).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'Pyynnöstä milloin tahansa';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Napauta $button käsitelläksesi heti (kuluttaa akkua).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Välitön Omi Pro:lla';
+
+  @override
+  String get phoneHelpProBody =>
+      'Päivitä saadaksesi reaaliaikaisia pilvilitterointeja ja puhujien tunnisteita ilman latauksen odottamista.';
 
   @override
   String get leadAgentTitle => 'Pääagentti';

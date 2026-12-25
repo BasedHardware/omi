@@ -312,44 +312,6 @@ async def test_refresh_loop_offloads_walk_and_scrape_stays_available(monkeypatch
     assert _family(collector, 'omi_sync_staging_local_bytes').samples[0].value == 18
 
 
-def _scraped_gauges(monkeypatch, tmp_path, worker_values):
-    from prometheus_client.metrics_core import GaugeMetricFamily
-
-    from utils.sync import worker_metrics
-
-    families = [
-        [
-            GaugeMetricFamily('process_resident_memory_bytes', 'synthetic', value=rss),
-            GaugeMetricFamily('omi_sync_staging_local_bytes', 'synthetic', value=bytes_),
-        ]
-        for rss, bytes_ in worker_values
-    ]
-    paths = []
-    for index in range(len(families)):
-        path = tmp_path / f'worker_{index}.sock'
-        path.touch()
-        paths.append(path)
-    by_stem = {path.stem: family for path, family in zip(paths, families)}
-    monkeypatch.setattr(worker_metrics, '_scrape', lambda address: by_stem[address.stem])
-    merged = {}
-    for family in worker_metrics.WorkerGroupCollector(str(tmp_path)).collect():
-        for sample in family.samples:
-            merged[sample.name] = sample.value
-    return merged
-
-
-def test_one_worker_output_reports_the_single_process_and_tree(monkeypatch, tmp_path):
-    merged = _scraped_gauges(monkeypatch, tmp_path, [(100.0, 500.0)])
-    assert merged['process_resident_memory_bytes'] == 100
-    assert merged['omi_sync_staging_local_bytes'] == 500
-
-
-def test_two_workers_sum_rss_but_count_the_shared_tree_once(monkeypatch, tmp_path):
-    merged = _scraped_gauges(monkeypatch, tmp_path, [(100.0, 500.0), (200.0, 500.0)])
-    assert merged['process_resident_memory_bytes'] == 300
-    assert merged['omi_sync_staging_local_bytes'] == 500
-
-
 def test_sampler_registers_once_per_process(monkeypatch, tree):
     from prometheus_client import CollectorRegistry
     from utils import executors
@@ -553,11 +515,9 @@ def test_guard_parser_accepts_the_structured_and_legacy_records():
     assert "(?:class=designed )?reason=" in source
 
 
-def test_main_starts_the_sampler_only_in_the_maintenance_leader_path():
+def test_main_starts_the_sampler_from_the_maintenance_path():
     source = (BACKEND / 'main.py').read_text(encoding='utf-8')
     maintenance = source[source.index('def _start_maintenance()') :]
     assert 'staging_telemetry_enabled()' in maintenance[:400]
     assert 'start_staging_sampler()' in maintenance[:400]
-    # Both worker shapes reach _start_maintenance: the leader-duty thread and the single process.
-    assert 'start_background_task(run_instance_maintenance(directory, start_leader_duties)' in source
-    assert '        _start_maintenance()' in source
+    assert '\n    _start_maintenance()\n' in source

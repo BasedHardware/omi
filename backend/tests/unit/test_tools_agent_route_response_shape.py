@@ -139,6 +139,7 @@ def _install_route_stubs(monkeypatch):
     google_api_exceptions_mod = types.ModuleType('google.api_core.exceptions')
     google_api_exceptions_mod.AlreadyExists = type('AlreadyExists', (Exception,), {})
     google_api_exceptions_mod.Conflict = type('Conflict', (Exception,), {})
+    google_api_exceptions_mod.DeadlineExceeded = type('DeadlineExceeded', (Exception,), {})
     google_api_exceptions_mod.NotFound = type('NotFound', (Exception,), {})
     google_auth_mod = types.ModuleType('google.auth')
     google_auth_mod.__path__ = []

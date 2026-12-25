@@ -396,7 +396,7 @@ async def _enqueue_conversation_created_dlq_on_open_circuit(uid: str, memory: Co
 
 
 async def conversation_created_webhook(uid, memory: Conversation):
-    if memory.is_locked:
+    if memory.is_locked or getattr(memory, 'v3_quiet_repair', False) is True:
         return
 
     toggled = await run_blocking(db_executor, user_webhook_status_db, uid, WebhookType.memory_created)

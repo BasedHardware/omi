@@ -3,6 +3,7 @@ package sessionstore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -36,7 +37,7 @@ func completeExternalManifest(ctx context.Context, tx pgx.Tx, uid, handle string
 		return nil, err
 	}
 	if cancelled {
-		return nil, session.ErrDeleted
+		return survivingReplay(ctx, tx, uid, handle, chunks, details)
 	}
 	if committed {
 		return chunks, nil
@@ -122,4 +123,47 @@ func validateManifestFences(ctx context.Context, tx pgx.Tx, uid string, all []se
 		return err
 	}
 	return session.PrivacyRefusal(owner, final)
+}
+
+// ReplayKeys narrows an exact, committed multipart replay before staging
+// audio or checking capture spans. Nil leaves ordinary intake unchanged.
+func (s *Store) ReplayKeys(ctx context.Context, a queue.Admitting, details session.UploadDetails) ([]session.IdempotencyKey, error) {
+	if err := a.Err(); err != nil {
+		return nil, err
+	}
+	return replayKeys(ctx, s.pool, a.Tenant(), session.UploadHandle(details.Keys), details)
+}
+
+func replayKeys(ctx context.Context, db database, uid, handle string, details session.UploadDetails) ([]session.IdempotencyKey, error) {
+	var keys []session.IdempotencyKey
+	err := db.QueryRow(ctx, `SELECT ARRAY(
+   SELECT c.chunk_key FROM session_chunks c JOIN sessions s USING(uid,session_id)
+   WHERE c.uid=r.uid AND c.chunk_key=ANY(r.keys) AND r.handle=ANY(c.upload_ids) AND NOT `+deletedBinding+`)
+   FROM session_external_receipts r WHERE r.uid=$1 AND r.content_id=$2 AND r.epoch=$3 AND r.handle=$4
+   AND r.committed AND (r.cancelled OR EXISTS (
+    SELECT FROM session_chunks c JOIN sessions s USING(uid,session_id)
+    WHERE c.uid=r.uid AND c.chunk_key=ANY(r.keys) AND `+deletedBinding+`))`,
+		uid, details.ContentID, details.EngineEpoch, handle).Scan(&keys)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err == nil && len(keys) == 0 {
+		return nil, session.ErrDeleted
+	}
+	return keys, err
+}
+
+// Purging one part cancels handback of the bundle. A repeat can only
+// reopen surviving rows of the committed manifest, never insert a purged key.
+func survivingReplay(ctx context.Context, tx pgx.Tx, uid, handle string, chunks []session.Chunk, details session.UploadDetails) ([]session.Chunk, error) {
+	keys, err := replayKeys(ctx, tx, uid, handle, details)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range chunks {
+		if !slices.Contains(keys, c.Key) {
+			return nil, session.ErrDeleted
+		}
+	}
+	return chunks, nil
 }

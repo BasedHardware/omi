@@ -32,6 +32,7 @@ import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/providers/connectivity_provider.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/utils/sync/audio_pipeline_status.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
@@ -41,6 +42,8 @@ import 'wal_item_detail/wal_item_detail_page.dart';
 import 'widgets/too_old_recording_help.dart';
 import 'package:omi/pages/conversations/widgets/status_action_pill.dart';
 import 'package:omi/pages/conversations/wal_delete_confirmation.dart';
+import 'package:omi/pages/held_audio/held_audio_cards.dart';
+import 'package:omi/pages/held_audio/held_audio_views.dart';
 
 class AutoSyncPage extends StatefulWidget {
   const AutoSyncPage({super.key});
@@ -266,6 +269,9 @@ class _AutoSyncPageState extends State<AutoSyncPage> {
       // A pause, not a fault: primary text, which also reads at 4.5:1 on a light card.
       title = syncCooldownTitle(p.rateLimitReason, l);
       subtitle = syncCooldownHint(p.rateLimitReason, l, pending: p.derivedWals.pendingWork);
+      if (p.rateLimitReason == RateLimitReason.planRefused && canUpgradePlan(context.read<UsageProvider?>())) {
+        action = pill(l.upgrade, OmiColors.accent, () => openHeldAudioPlans(context));
+      }
     } else if (isActive && step == null) {
       title = l.syncCardSyncingTitle;
       action = pill(l.cancel, OmiColors.danger, () => _confirmCancel(context, p));

@@ -206,7 +206,7 @@ the verdict and forwards the refusal status to the client.
 
 | Event | Fields | When |
 |-------|--------|------|
-| `service_status` | `{type, status: "ready", provider?, reason?, server_batch_only?, local_preview?, mobile_standard_batch?}` | After WS connect, services initialized. `server_batch_only=true` explicitly identifies server batch custody when live STT is suppressed; absent means ordinary live/deferred behavior. Web shows “Recording — transcript processes after you stop.” `provider` names the STT provider actually serving (absent for custom-STT sessions); `reason` is `fallback_from_<selected>` only when the fallback chain moved the session off the selected provider |
+| `service_status` | `{type, status: "ready", provider?, reason?, server_batch_only?, local_preview?, mobile_standard_batch?, idle_heartbeat?}` | After WS connect, services initialized. `server_batch_only=true` explicitly identifies server batch custody when live STT is suppressed; absent means ordinary live/deferred behavior. Web shows “Recording — transcript processes after you stop.” `provider` names the STT provider actually serving (absent for custom-STT sessions); `reason` is `fallback_from_<selected>` only when the fallback chain moved the session off the selected provider |
 | `conversation_session` | `{type, conversation_id, recording_session_id?, status}` | Exact recording-to-conversation binding; identified clients require IDs to match |
 | `memory_processing_started` | `{type, recording_session_id?, memory: {id, ...}}` | Conversation sent to pusher for LLM; only emitted for the listen session's current conversation |
 | `memory_created` | `{type, recording_session_id?, memory: {id, structured: {title, overview, ...}}}` | LLM processing complete; only emitted for the listen session's current conversation |
@@ -221,7 +221,8 @@ on backend-sync before Listen advertises permission. During rollback keep accept
 | Type | Format | Notes |
 |------|--------|-------|
 | Audio | Binary frames | PCM16LE bytes |
-| Silence keepalive | `b'\x00' * 320` | Resets `last_activity_time` but NOT `finished_at` |
+| Legacy silence keepalive | `b'\x00' * 320` | Binary audio. Indistinguishable from genuine digital silence, including for archive and held custody. |
+| [Negotiated idle heartbeat](listen_pusher_pipeline/live-listen.md#desktop-idle-heartbeat) | WS text `{"type":"listen_idle_v1"}` | Refreshes transport activity and renews the active recording lease without advancing audio. |
 
 ## 7. Timing Constants
 

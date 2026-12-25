@@ -77,3 +77,28 @@ def test_stale_snapshot_turns_both_scopes_off_at_the_bound(monkeypatch):
         monkeypatch.setattr(omi_flags, 'snapshot_age_seconds', lambda age=age: age)
         assert cloud_admission_enabled('t') is on
         assert (cloud_admission_upload_scope('p', True) == 'percent') is on
+
+
+PAIRED = 1_800_000_000
+WINDOW_END = PAIRED + 7 * 86400
+
+
+@pytest.mark.parametrize(
+    'plan,paired,scope,expected',
+    [
+        ('basic', PAIRED, 'percent', WINDOW_END),
+        ('basic', PAIRED, 'named', WINDOW_END),
+        ('basic', PAIRED, None, None),
+        ('basic', None, 'percent', None),
+        ('plus', PAIRED, 'percent', None),
+        (None, PAIRED, 'percent', None),
+    ],
+)
+def test_window_end_is_offered_only_to_covered_free_accounts(env_on, monkeypatch, plan, paired, scope, expected):
+    from types import SimpleNamespace
+
+    from utils import subscription as sub
+
+    enroll_named(monkeypatch, 'u') if scope == 'named' else enroll_percent(monkeypatch, 100 if scope else 0)
+    subscription = None if plan is None else SimpleNamespace(plan=plan)
+    assert sub.pairing_cloud_window_ends_at('u', subscription, paired) == expected

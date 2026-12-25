@@ -65,10 +65,6 @@ COLLAPSE_PUSH_GUARDED_WORKFLOW_GROUPS = {
 }
 
 PUSH_RANGE_WORKFLOW_GROUPS = {
-    "backend-go-checks.yml": (
-        "backend-go-checks-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name == 'push' && format('push-{0}', github.run_id) || (inputs.nightly_main_sha != '' && format('nightly-{0}', github.run_id) || 'normal') }}",
-        "true",
-    ),
     "repo-checks.yml": (
         "repo-checks-${{ github.event.pull_request.number || (github.event_name == 'push' && format('push-{0}', github.run_id)) || github.ref }}-" + NIGHTLY_SUFFIX,
         PR_CANCEL,
@@ -82,6 +78,7 @@ TRIMMED_MAIN_PUSH_WORKFLOWS = {
     "desktop-backend-contracts.yml": {"workflow_call"},
     "runtime_image_contracts.yml": {"workflow_call", "workflow_dispatch"},
     "backend-emulator-proofs.yml": {"workflow_call", "pull_request", "merge_group"},
+    "backend-go-checks.yml": {"workflow_call", "pull_request", "merge_group"},
 }
 
 # Workflows whose push-event runs are consumed as per-SHA release evidence;
@@ -119,7 +116,6 @@ PULL_REQUEST_PATH_FILTERS = {
     "hermetic_applies": "backend-hermetic-e2e.yml",
 }
 PUSH_ONLY_JOBS = {
-    "backend-go-checks.yml": {"port-tasks"},
     "backend-hermetic-e2e.yml": {"post-merge-failure-issues"},
     "desktop-swift-ci.yml": {"post-merge-failure-issue"},
     "repo-checks.yml": {"main-push-manifest"},
@@ -307,37 +303,16 @@ class MainPushCICollapseContractTests(unittest.TestCase):
         self.assertEqual(clauses[0], "inputs.nightly_main_sha != '' && 'true'")
         self.assertIn("(github.event_name == 'push' && 'false')", clauses)
 
-    def test_backend_go_publisher_keeps_main_pushes_without_running_checks(self):
+    def test_backend_go_checks_leave_main_pushes_to_the_merge_group_and_the_nightly(self):
         workflow = load_workflow("backend-go-checks.yml")
-        triggers = workflow["on"]
-        self.assertEqual(
-            {
-                "branches": ["main"],
-                "paths": [
-                    "backend-go/**",
-                    "backend/**/*.py",
-                    ".github/scripts/go_port_tasks.py",
-                    ".github/scripts/test_go_port_tasks.py",
-                    ".github/workflows/backend-go-checks.yml",
-                ],
-            },
-            triggers["push"],
-        )
         # The pull-request trigger carries no path filter: "Backend Go gate" must
         # report on every pull request, and port-task-tests scopes it in the job.
-        self.assertNotIn("paths", triggers["pull_request"])
-
-        jobs = workflow["jobs"]
-        self.assertIn("github.event_name == 'push'", jobs["port-tasks"]["if"])
-        self.assertIn("github.event_name == 'pull_request'", jobs["port-task-tests"]["if"])
-        self.assertNotIn("github.event_name == 'push'", jobs["port-task-tests"]["if"])
+        self.assertNotIn("paths", workflow["on"]["pull_request"])
+        self.assertEqual({"port-task-tests", "check", "gate"}, set(workflow["jobs"]))
+        self.assertIn("inputs.nightly_main_sha != ''", workflow["jobs"]["check"]["if"])
         self.assertEqual(
-            "${{ github.event_name == 'push' && 'false' || steps.scope.outputs.go_changed }}",
-            jobs["port-tasks"]["outputs"]["go_changed"],
-        )
-        self.assertIn(
-            "github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true'",
-            jobs["check"]["if"],
+            "backend-go-checks-${{ github.event.pull_request.number || github.ref }}-" + NIGHTLY_SUFFIX,
+            workflow["concurrency"]["group"],
         )
 
     def test_main_push_ranges_keep_distinct_workflow_runs(self):

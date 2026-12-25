@@ -289,7 +289,7 @@ checks:
     reason: "K-087 (#29406) routed zero sync uploads. Run declared predicates against the measured 24h shape and verify the excluded route fails."
   - id: feature-flag-registry
     command: ["python3", "scripts/check_feature_flag_registry.py"]
-    triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-admission-baseline.json", "config/feature-flag-registry-rulings.json", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/render_feature_flag_registry.py", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", "backend/docs/feature-flag-registry.md", "backend/**/*.py", "llm_gateway/**/*.py", "backend-go/**/*.go", "backend/deploy/runtime_env/**", "backend/charts/**", ".github/actions/**/action.yml", ".github/workflows/*prod*.y*ml", "desktop/macos/Desktop/Sources/**/*.swift", "app/lib/**/*.dart", "web/**/*.ts", "web/**/*.tsx", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
+    triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-admission-baseline.json", "config/feature-flag-registry-rulings.json", "config/feature-flag-settlements.json", "scripts/render_shadow_expiry.py", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/render_feature_flag_registry.py", "scripts/posthog_flag_sync.py", "scripts/test_posthog_flag_sync.py", "backend/docs/feature-flag-registry.md", "backend/**/*.py", "llm_gateway/**/*.py", "backend-go/**/*.go", "backend/deploy/runtime_env/**", "backend/charts/**", ".github/actions/**/action.yml", ".github/workflows/*prod*.y*ml", "desktop/macos/Desktop/Sources/**/*.swift", "app/lib/**/*.dart", "web/**/*.ts", "web/**/*.tsx", "desktop/windows/src/**/*.ts", "desktop/windows/src/**/*.tsx", ".github/checks-manifest.yaml", ".github/scripts/run_checks.py"]
     lanes: ["local", "ci"]
     reason: "The 2026-09-24 inventory found an incorrect notes-v2 default and missing calendar, memory and JIT gates in the handwritten catalog; code reads and deploy declarations now require reviewed registry entries and a deterministic rendered doc"
   - id: feature-flag-registry-admission
@@ -301,7 +301,7 @@ checks:
     reason: "Dark-code ruling (David 2026-12-18): the Dec 17 OMI_AUTO_FOLDER_ENABLED config_switch merged default-off and an unregistered backend-go flag went unseen; the pre-push tier refuses new fail-closed rows without typed human intent or an executable rollout, non-canonical owners, and unregistered flag reads in the changed files. ci_p90_s is the local wall time (0.5 s) until Hygiene logs record a CI p90"
   - id: feature-flag-registry-fixtures
     command: ["python3", "scripts/test_check_feature_flag_registry.py"]
-    triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-admission-baseline.json", "config/feature-flag-registry-rulings.json", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/report_feature_flag_deadlines.py", "scripts/git_test_env.py", "scripts/render_feature_flag_registry.py", ".github/workflows/feature-flag-deadlines.yml", ".github/scripts/run_checks.py", ".github/checks-manifest.yaml"]
+    triggers: ["config/feature-flags.yaml", "config/feature-flag-registry-baseline.json", "config/feature-flag-admission-baseline.json", "config/feature-flag-registry-rulings.json", "config/feature-flag-settlements.json", "scripts/render_shadow_expiry.py", "scripts/feature_flag_registry.py", "scripts/check_feature_flag_registry.py", "scripts/test_check_feature_flag_registry.py", "scripts/report_feature_flag_deadlines.py", "scripts/git_test_env.py", "scripts/render_feature_flag_registry.py", ".github/workflows/feature-flag-deadlines.yml", ".github/scripts/run_checks.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "Registry extraction, uniqueness, date warnings, retirement and rendered-doc drift must remain covered by hermetic fixtures"
   - id: posthog-flag-sync-fixtures
@@ -1575,12 +1575,12 @@ checks:
     lanes: ["local", "ci"]
     local: fast
     ci_p90_s: 2.8
-    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve. Fast tier since #29304 hit a 253-byte overage only in CI; ci_p90_s is the slower of two Hygiene runs (2.16 s, 2.76 s; 1.1 s local)"
+    reason: "the pipeline doc grew from 40 KB to 773 KB in three months with no budget; index and topic docs carry byte budgets that ratchet down, and every anchor into them must resolve. PRs and pre-push stop at 95 % of a budget to leave room for queued PRs on the same doc; every other event uses 100 %. Fast tier since #29304 hit a 253-byte overage only in CI; ci_p90_s is the slower of two Hygiene runs (2.16 s, 2.76 s; 1.1 s local)"
   - id: pipeline-docs-tests
     command: ["python3", ".github/scripts/test_check_pipeline_docs.py"]
     triggers: [".github/scripts/check_pipeline_docs.py", ".github/scripts/test_check_pipeline_docs.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
-    reason: "budget, index-completeness and anchor rules must keep failing on a fixture that violates each"
+    reason: "budget (95 % PR ceiling, 100 % merge-group cap), index-completeness and anchor rules must keep failing on a fixture that violates each"
   - id: version-prefixed-filename-tests
     command: ["python3", ".github/scripts/test_check_version_prefixed_filenames.py"]
     triggers: [".github/scripts/check_version_prefixed_filenames.py", ".github/scripts/test_check_version_prefixed_filenames.py", ".github/checks-manifest.yaml"]
@@ -1737,9 +1737,14 @@ checks:
     reason: "SCA-9202 (2026-12-18): Mobile App Checks no longer runs in the merge queue (no ruleset requires it) and supplies exact-SHA release evidence from a SHA-keyed, never-cancelled main push run, keeping workflow_dispatch for manual re-minting; desktop-swift-ci still keeps unfiltered per-SHA push evidence"
   - id: mobile-ci-infra-guards
     command: ["python3", ".github/scripts/test_mobile_ci_infra_guards.py"]
-    triggers: [".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/detect-changes/action.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/verify_mobile_release_admission.py", ".github/scripts/test_verify_mobile_release_admission.py", ".github/scripts/prepare_mobile_patch.py", ".github/scripts/test_install_android_ndk.py", ".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
+    triggers: [".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/*/action.yml", ".github/scripts/install_android_ndk.py", ".github/scripts/test_mobile_ci_infra_guards.py", ".github/scripts/verify_mobile_release_admission.py", ".github/scripts/test_verify_mobile_release_admission.py", ".github/scripts/prepare_mobile_patch.py", ".github/scripts/test_install_android_ndk.py", ".github/scripts/install_gradle_wrapper_distribution.py", ".github/scripts/test_install_gradle_wrapper_distribution.py", "app/android/app/build.gradle", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "2026-10-21 infra flakes: every Gradle-configuring mobile job auto-downloaded the pinned NDK inside Gradle configure with no retry (corrupt dl.google.com archive, runs 39506049904/39469917718/39626150998), and iOS Compile Check's 40-min ceiling sat below the measured cold path (39:25 real steps + ~1 min post-job cache save, run 39634604539 attempt 1); the NDK pin must stay equal to build.gradle's fallback, be preinstalled through install_android_ndk.py under one cache writer, and the iOS ceiling must stay above the cold path. 2026-12-13: the moving subosito/flutter-action v2 tag is briefly unresolved on each release (Repo Checks/Formatting and Mobile PR Checks failed in action setup, 49169047347/49169047549 attempt 1), so every use must name a full commit SHA"
+  - id: select-dart-tests
+    command: ["python3", ".github/scripts/test_select_dart_tests.py"]
+    triggers: [".github/scripts/select_dart_tests.py", ".github/scripts/test_select_dart_tests.py", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9202: pull requests run only the Dart tests their diff can reach, so the selector must widen to the whole suite on packages, generated code, shared helpers, unknown paths, its kill switch or its own failure"
   - id: mobile-ci-ndk-installer
     command: ["python3", ".github/scripts/test_install_android_ndk.py"]
     triggers: [".github/scripts/install_android_ndk.py", ".github/scripts/test_install_android_ndk.py", ".github/workflows/mobile-app-checks.yml", ".github/checks-manifest.yaml"]
@@ -2113,6 +2118,11 @@ checks:
     triggers: [".github/workflows/backend-go-checks.yml", ".github/scripts/test_backend_go_gate.py", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "SCA-8664: 47 merge groups in a row failed make check on 2026-12-12 and merged anyway because Backend Go Checks was path-filtered and so could not be required; the Backend Go gate job must report on every pull request and merge group and pass only on a real make check pass or a decided out-of-scope change"
+  - id: backend-go-test-cache
+    command: ["python3", "backend-go/scripts/test_go_test_cache.py"]
+    triggers: ["backend-go/scripts/package_sets.py", "backend-go/scripts/content_mtimes.py", "backend-go/scripts/test_go_test_cache.py", "backend-go/Makefile", "backend-go/**/*.go", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    reason: "SCA-9202: go replays a cached test pass without seeing service state, child processes or files outside the module, so every package that uses one must stay in the set that always runs"
   - id: backend-go-dockerignore-sources
     command: ["python3", "backend-go/scripts/check-dockerignore.py"]
     triggers: ["backend-go/**", ".dockerignore", "backend/utils/stt/assets/**", ".github/checks-manifest.yaml"]

@@ -36,7 +36,7 @@ func openPendingFixture(t *testing.T) pendingFixture {
 	store, privacy, pool, q := openSessionHTTPTestStores(t)
 	docs := docstoretest.Open(t)
 	return pendingFixture{t: t, pool: pool, queue: q, store: store, privacy: privacy, docs: docs, edge: sessionHTTP{
-		queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.Admit,
+		queue: q, store: store, intake: session.Intake{Queue: q, Store: store}, admitUpload: privacy.AdmitPrepared,
 		ownerPending: func(ctx context.Context, uid string) (bool, error) {
 			return sessionprivacy.OwnerPending(ctx, docs.Store, uid)
 		},

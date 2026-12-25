@@ -84,13 +84,19 @@ class _OnThisPhoneSectionState extends State<OnThisPhoneSection> {
       final outcome = await provider.upload(r);
       outcomes.add(outcome);
       // Out of allowance or the server is full: the rest would only fail the same way.
-      if (outcome == LocalUploadOutcome.fairUseLimited || outcome == LocalUploadOutcome.backendBusy) break;
+      if (outcome == LocalUploadOutcome.fairUseLimited ||
+          outcome == LocalUploadOutcome.backendBusy ||
+          outcome == LocalUploadOutcome.planRefused) {
+        break;
+      }
     }
     if (!mounted) return;
     setState(() => _sending = false);
     final l = context.l10n;
     if (outcomes.contains(LocalUploadOutcome.fairUseLimited)) {
       OmiFeedback.error(context, l.fairUseBudgetExhausted);
+    } else if (outcomes.contains(LocalUploadOutcome.planRefused)) {
+      OmiFeedback.error(context, l.phoneKeptAudioUnsupported);
     } else if (outcomes.contains(LocalUploadOutcome.backendBusy)) {
       AppReviewService().recordBadExperience(AppReviewBadExperience.captureFailure);
       OmiFeedback.error(context, l.msgUploadFileFailed);

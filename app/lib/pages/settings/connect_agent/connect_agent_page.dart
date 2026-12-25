@@ -209,6 +209,7 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
         service: _service,
         isLeadAgent: _connections?.leadAgent == agent,
         voiceReady: key.voiceInbox?.ready ?? false,
+        keyPrefix: key.keyPrefix,
       );
       // The key is gone whatever the reload says.
       if (action == ActiveAgentAction.revoked && mounted) {
@@ -238,7 +239,10 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
     if (connections == null) return;
     final name = await showAddAgentSheet(
       context,
-      takenNames: {for (final agent in connections.customAgents) agent.name.toLowerCase()},
+      takenNames: {
+        for (final agent in connections.customAgents)
+          if (!agent.isManual) agent.name.toLowerCase(),
+      },
     );
     if (name == null || !mounted) return;
     switch (name.toLowerCase()) {
@@ -374,8 +378,11 @@ class _ConnectAgentPageState extends State<ConnectAgentPage> with WidgetsBinding
 
   Widget _agentRow(BuildContext context, KeyAgent agent, AgentConnections connections) {
     final key = connections.keyFor(agent);
+    // Two keys made elsewhere may share a name, so their rows are told apart by key.
+    final id =
+        agent.isManual ? 'manual_${agent.manualKeyId}' : agent.listed?.name ?? 'custom_${agent.name.toLowerCase()}';
     return OmiSettingsRow(
-      key: ValueKey('connect_agent_${agent.listed?.name ?? 'custom_${agent.name.toLowerCase()}'}'),
+      key: ValueKey('connect_agent_$id'),
       leading: AgentLogo.forAgent(agent),
       title: agent.name,
       subtitle: agentRowSubtitle(context, agent, connections, leadAgentEnabled: _service.leadAgentEnabled),

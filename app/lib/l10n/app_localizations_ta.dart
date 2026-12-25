@@ -16580,7 +16580,7 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'இந்த மாத கிளவுட் நிமிட வரம்பை மீறியது. சார்ஜ் ஆகும்போது உங்கள் போன் பதிவுகளை இலவசமாக எழுத்தாக்கும்.';
+      'Omi இதை உங்கள் மொபைலில் வைத்துள்ளது. உங்கள் மொபைல் சார்ஜ் ஆகும் போது இலவசமாக எழுத்துப்பெயர்க்கும்.';
 
   @override
   String get phoneKeptAudioTranscribing => 'இந்த போனில் எழுத்தாக்குகிறது…';
@@ -16593,10 +16593,10 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'இந்த போனால் இதை எழுத்தாக்க முடியாது. இந்த மாத நிமிடங்களைப் பயன்படுத்துங்கள் அல்லது மேம்படுத்துங்கள்.';
+      'இந்த மொபைலால் சாதனத்திலேயே எழுத்துப்பெயர்க்க முடியாது. கிளவுட் எழுத்துப்பெயர்ப்புக்கு Omi Pro-க்கு மேம்படுத்தவும்.';
 
   @override
-  String get processOnPhoneNow => 'இப்போது போனில் செயலாக்கவும்';
+  String get processOnPhoneNow => 'இந்த மொபைலில் எழுத்துப்பெயர்க்கவும்';
 
   @override
   String get useThisMonthsMinutes => 'இந்த மாத நிமிடங்களைப் பயன்படுத்தவும்';
@@ -17926,6 +17926,92 @@ class AppLocalizationsTa extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'மீட்டமைப்பு முடிக்கப்படவில்லை';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'உங்கள் இலவச திட்டம் உங்கள் மொபைலிலேயே எழுத்துப்பெயர்க்கிறது. கிளவுட்டில் எழுத்துப்பெயர்க்க மேம்படுத்தவும்.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'ஒவ்வொரு அழுத்தமும் ஒரு ஒலிபதிவை சுருக்கமில்லாமல் ஒரு எழுத்துப்பெயர்ப்பாக மாற்றும்; இதற்கு இந்த மாத நிமிடங்கள் பயன்படும்.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'இந்த ஒலி சேமித்த உரையாடல்களைச் சேர்ந்தது, எனவே உங்கள் மொபைலால் அதை எழுத்துப்பெயர்க்க முடியாது. கிளவுட் எழுத்துப்பெயர்ப்புக்கு Omi Pro-க்கு மேம்படுத்தவும்.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'உங்கள் மொபைல் சார்ஜ் ஆகும் போது $freeAmount இலவசமாக எழுத்துப்பெயர்க்கும். மற்ற $linkedAmount சேமித்த உரையாடல்களைச் சேர்ந்தது, Omi Pro தேவை.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'இந்த மொபைலில் தொடரவும்';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'கிளவுட் எழுத்துப்பெயர்ப்பு $date அன்று முடிவடைகிறது';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'கிளவுட் எழுத்துப்பெயர்ப்பு $date வரை';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Omi Pro-உடன் உடனடி கிளவுட் எழுத்துப்பெயர்ப்புகளைத் தொடர்ந்து பெறுங்கள். இல்லையெனில் Omi வரம்பற்ற இலவச சாதன எழுத்துப்பெயர்ப்புக்கு மாறும் — உங்கள் மொபைல் சார்ஜ் ஆகும்போது இரவில் தானாகவே, அல்லது எப்போது வேண்டுமானாலும் கோரிக்கையின் பேரில் (பேட்டரியைப் பயன்படுத்தும்).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'இந்த மொபைலால் சாதனத்திலேயே எழுத்துப்பெயர்க்க முடியாது. $date க்குப் பிறகும் எழுத்துப்பெயர்க்க தொடர Omi Pro-க்கு மேம்படுத்தவும்.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'இந்த மொபைலால் ஏன் எழுத்துப்பெயர்க்க முடியாது';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'Android 17-இல் ஆஃப்லைன் எழுத்துப்பெயர்ப்பு செயலிழப்புகளைத் தடுக்க தற்காலிகமாக இடைநிறுத்தப்பட்டுள்ளது. உங்கள் ஒலிபதிவுகள் பாதுகாப்பாக மொபைலில் இருக்கும் — அல்லது உடனடி கிளவுட் எழுத்துப்பெயர்ப்புக்கு Omi Pro-க்கு மேம்படுத்தவும்.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'சாதனத்தில் எழுத்துப்பெயர்ப்புக்கு ஆதரவான 64-பிட் மொபைல் புரொசெசர் தேவை. உங்கள் ஒலிபதிவுகள் பாதுகாப்பாக மொபைலில் இருக்கும் — அல்லது உடனடி கிளவுட் எழுத்துப்பெயர்ப்புக்கு Omi Pro-க்கு மேம்படுத்தவும்.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'இந்த மொபைல் அல்லது மொழிக்கு சாதனத்தில் எழுத்துப்பெயர்ப்பு இன்னும் கிடைக்கவில்லை. உங்கள் ஒலிபதிவுகள் பாதுகாப்பாக மொபைலில் இருக்கும் — அல்லது உடனடி கிளவுட் எழுத்துப்பெயர்ப்புக்கு Omi Pro-க்கு மேம்படுத்தவும்.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'உங்கள் மொபைலால் இதை ஏன் எழுத்துப்பெயர்க்க முடியாது';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'இந்த ஒலி கிளவுட்டில் ஏற்கனவே சேமிக்கப்பட்ட உரையாடல்களின் கூடுதல் பேச்சு. இதை மொபைலில் எழுத்துப்பெயர்த்தால் நகல் உரையாடல்கள் உருவாகும். இதை உங்கள் சேமித்த உரையாடல்களுடன் தானாக இணைக்க Omi Pro-க்கு மேம்படுத்தவும்.';
+
+  @override
+  String get phoneHelpHowTitle => 'மொபைல் எழுத்துப்பெயர்ப்பு எப்படி வேலை செய்கிறது';
+
+  @override
+  String get phoneHelpChargingTitle => 'சார்ஜ் ஆகும்போது இரவில் இலவசம்';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'சார்ஜரில் இணைக்கப்பட்டிருக்கும்போது Omi சேமித்த ஒலிபதிவுகளைத் தானாக எழுத்துப்பெயர்க்கும் (பேச்சு மாதிரியைப் பதிவிறக்க ஒருமுறை Wi-Fi தேவை).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'எப்போது வேண்டுமானாலும் கோரிக்கையின் பேரில்';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'உடனடியாகச் செயல்படுத்த $button பொத்தானைத் தட்டவும் (பேட்டரியைப் பயன்படுத்தும்).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Omi Pro-உடன் உடனடியாக';
+
+  @override
+  String get phoneHelpProBody =>
+      'சார்ஜருக்காகக் காத்திருக்காமல், நிகழ்நேர கிளவுட் எழுத்துப்பெயர்ப்புகளுக்கும் பேச்சாளர் லேபிள்களுக்கும் மேம்படுத்தவும்.';
 
   @override
   String get leadAgentTitle => 'முதன்மை ஏஜென்ட்';

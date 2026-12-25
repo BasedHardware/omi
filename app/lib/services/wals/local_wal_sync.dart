@@ -1279,17 +1279,14 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   void reportStaleMissingWals({required String trigger}) {
     final now = _now();
     final cutoff = now.subtract(const Duration(minutes: 15)).millisecondsSinceEpoch ~/ 1000;
-    final stale = _wals
-        .where(
-          (w) =>
-              !w.holdForUser &&
-              w.status == WalStatus.miss &&
-              w.storage == WalStorage.disk &&
-              walAudioSeconds(w) > 0 &&
-              w.timerStart > 0 &&
-              w.timerStart + w.seconds <= cutoff,
-        )
-        .toList();
+    final failures = LocalWalFailures();
+    final stale = <Wal>[];
+    for (final w in _wals) {
+      failures.consider(w);
+      if (w.holdForUser || w.status != WalStatus.miss || w.storage != WalStorage.disk) continue;
+      if (walAudioSeconds(w) > 0 && w.timerStart > 0 && w.timerStart + w.seconds <= cutoff) stale.add(w);
+    }
+    unawaited(_backlogTelemetry.localFailures(failures, now));
     if (stale.isEmpty) {
       _lastStaleWalReportAt = null;
       return;
