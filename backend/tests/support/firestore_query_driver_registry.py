@@ -1919,6 +1919,12 @@ _add(
 )
 _add(
     DriverEntry(
+        'database.late_rollover_reads.deletions_since',
+        base={'uid': UID, 'since': T0},
+    )
+)
+_add(
+    DriverEntry(
         'database.recording_speakers.scope_conversation_ids',
         base={'uid': UID, 'scopes': frozenset({'stream:1'})},
     )

@@ -77,7 +77,13 @@ from utils.capture.batch_coverage import covered_response
 from utils.batch_pipeline import go_record_wal, go_session, go_session_intake
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
-from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, record_wal_rollover_shadow, refused_speech
+from utils.batch_pipeline import (
+    late_rollover,
+    record_wal_packet_diff,
+    record_wal_rollover,
+    record_wal_rollover_shadow,
+    refused_speech,
+)
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -760,6 +766,7 @@ async def _registered_record_response(
     rollover_s1=False,
     rollover_unsigned=None,
     measurement_clock=None,
+    late_admit=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
@@ -1145,6 +1152,22 @@ async def _registered_record_response(
                         response, 'replayed', s1=rollover_s1, unsigned=rollover_unsigned is not None
                     )
                     return response
+            if binding and not (prior or coalesced or coverage_recovery_handle or recovery_file_ids):
+                accepted = await late_rollover.accept(
+                    store=store,
+                    uid=uid,
+                    sid=recording_session_id,
+                    cid=conversation_id,
+                    source=source,
+                    device=client_device_id,
+                    content_id=content_id,
+                    clock=measurement_clock,
+                    paths=paths,
+                    pin=replay_pin,
+                    admit=late_admit,
+                )
+                if accepted is not None:
+                    return accepted
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
             probe = await record_wal_rollover_shadow.observe(
                 *proof_args,

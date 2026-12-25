@@ -270,6 +270,7 @@ AUDIO_PATH = '/internal/batch/session-audio'
 AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
 AUDIO_OWNED_PATH = '/internal/batch/session-audio-owned'
 AUDIO_PIECES_PER_CALL = 5000
+PIECES_PATH = '/internal/batch/session-pieces'
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
 COVER_DUE_PATH = '/internal/batch/session-cover-due'
 USAGE_PATH = '/internal/batch/session-usage'
@@ -539,6 +540,17 @@ def owns_pieces(uid, session, keys):
         if not reply['owned']:
             return False
     return True
+
+
+def pieces(uid, conversation_id, source, device, start, end):
+    """``[{key, start, end, state}]`` that Go holds of one conversation's time (cmd/workerd/session_pieces.go).
+
+    None when Go cannot tell: the route is missing, the account is being erased, or the stretch holds too many.
+    """
+    body = {'conversation_id': conversation_id, 'source': source, 'client_device_id': device}
+    reply = _call('POST', PIECES_PATH, uid, _json_bytes({**body, 'start': start, 'end': end}), timeout=15)
+    found = reply.get('pieces') if reply is not None and reply.get('version') == 1 else None
+    return found if isinstance(found, list) else None
 
 
 def settle_audio(uid, session, states, *, finished):

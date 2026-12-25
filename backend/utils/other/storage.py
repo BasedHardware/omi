@@ -19,6 +19,7 @@ from utils.other.gcs_read_reuse import (
 from utils.observability.held_content import record_temporary_file
 from utils.observability.reasons import TemporaryFileReason
 from utils.observability.sync_phases import sync_phase
+import base64
 import datetime
 from utils.other.record_wal_readback import verified_original
 import hashlib
@@ -54,12 +55,13 @@ from utils.other.raw_audio_read import (
 )
 from utils.other.raw_audio import provenance, filename_provenance, packet_provenance
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from concurrent.futures import as_completed, wait, FIRST_COMPLETED
 
 from utils.executors import postprocess_executor, storage_executor
 from utils.other import audio_opus
 from utils.other.audio_opus import decode_opus_to_pcm, encode_pcm_to_opus
+import google_crc32c
 from google.api_core.exceptions import PreconditionFailed
 from google.cloud.exceptions import NotFound, NotFound as BlobNotFound
 
@@ -2892,6 +2894,59 @@ def archive_mobile_batch_raw_files(uid: str, paths: List[str], metadata: Optiona
             )
         )
     return archived
+
+
+def archive_upload_originals(
+    uid: str, conversation_id: str, content_id: str, paths: List[str], conversation_ids: Sequence[str] = ()
+) -> bool:
+    """Store every file of one upload exactly as it arrived. True only once each one was read back and matches.
+
+    The phone may delete its copy on that answer, so a file of any name counts and none is skipped. False when cloud
+    sync is off or a stored object is not what arrived; other failures raise. Deleting ``conversation_id`` or one of
+    ``conversation_ids`` erases the files too (database/audio_purge.py).
+    """
+    if not paths or not users_db.get_user_private_cloud_sync_enabled(uid):
+        return False
+    protection = users_db.get_data_protection_level(uid)
+    bucket = get_private_cloud_sync_bucket()
+    links = sorted({conversation_id, *conversation_ids})
+    for path in paths:
+        raw = Path(path).read_bytes()
+        name = Path(path).name
+        prefix = 'raw-mobile-batch' if name.startswith('audio_omimobilebatch') else 'raw-sync'
+        details = {
+            **filename_provenance(path),
+            'consent_state': 'private_cloud_sync_enabled',
+            'consent_scope': 'cloud_audio_storage',
+            'custody_schema': 'audio_custody_v1',
+            'conversation_id': conversation_id,
+            'conversation_ids': json.dumps(links),
+            'sync_content_id': content_id,
+        }
+        stored = archive_capture_bytes(
+            uid,
+            raw,
+            prefix,
+            name,
+            packet_provenance(raw, details),
+            data_protection_level=protection,
+            bucket=bucket,
+        )
+        # An earlier try may have stored this file already, before these conversations were known.
+        link_archive_captures(uid, [stored], links)
+        blob = bucket.blob(stored)
+        blob.reload(timeout=10, retry=None)
+        encrypted = protection == 'enhanced'
+        size = len(encryption.encrypt_audio_chunk(raw, uid)) if encrypted else len(raw)
+        checksum = base64.b64encode(google_crc32c.value(raw).to_bytes(4, 'big')).decode()
+        if (
+            blob.size != size
+            or (blob.metadata or {}).get('sha256') != hashlib.sha256(raw).hexdigest()
+            or not encrypted
+            and blob.crc32c not in (None, checksum)
+        ):
+            return False
+    return True
 
 
 def link_archive_captures(uid: str, paths: List[str], conversation_ids: List[str]) -> None:

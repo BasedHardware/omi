@@ -88,6 +88,20 @@ def claim_gap_fill_marker(record_key: str, wal_key: str, ttl: int) -> bool:
         return True
 
 
+def claim_late_rollover_files(file_ids: list[str], seconds: int = 180) -> bool:
+    """Whether this request alone works on these exact files now. False when another one took any of them.
+
+    A phone that gave up waiting may group the same files differently while the first request still runs. Afterwards
+    Go's own log shows what was taken, so the claims only have to outlive one request and are never released.
+    """
+    client = _marker_client()
+    with client.pipeline(transaction=False) as pipe:
+        for file_id in file_ids:
+            key = hashlib.sha256(file_id.encode()).hexdigest()
+            pipe.set(f'sync:late_rollover:v1:{key}', '1', ex=seconds, nx=True)
+        return all(pipe.execute())
+
+
 def claim_refused_speech_marker(content_id: str) -> bool | None:
     """First measurement of one refused upload (SCA-9435). Without Redis it cannot count once, so it does not count.
 

@@ -59,6 +59,7 @@ SPEECH_FIRST_LID_FLAG_KEY = 'speech_first_lid'
 GPU_PAST_HELD_HEAD_FLAG_KEY = 'gpu_past_held_head'
 HELD_BACKLOG_SUMMARIES_FLAG_KEY = 'held_backlog_summaries'
 PARAKEET_PHRASE_BOOST_FLAG_KEY = 'batch_parakeet_phrase_boost'
+LATE_ROLLOVER_UPLOAD_FLAG_KEY = 'late_rollover_upload'
 
 # name -> what turning it on changes. Register here before using a name.
 EXPERIMENTS = {
@@ -405,6 +406,11 @@ EXPERIMENTS = {
         'the 72 h age gate. Each attempt needs a privacy-fenced claim that commits a prepaid charge against the '
         'held_summary_credits campaign ceiling, at most two per revision. Off stops new charges at once. Never '
         'unparks history, appends or v3 recordings.'
+    ),
+    LATE_ROLLOVER_UPLOAD_FLAG_KEY: (
+        'Accept audio over an hour old that the phone still sends under the first session of a recording that silence '
+        'has split (utils/batch_pipeline/late_rollover.py), for accounts in Go custody. Only what no conversation holds '
+        'is transcribed, into a conversation of its own. Off, the upload is refused as before, with no added read.'
     ),
     PARAKEET_PHRASE_BOOST_FLAG_KEY: (
         'Batch GPU Parakeet phrase boosting per owner (SCA-9157; utils/batch_pipeline/admission_vocabulary.py). A worker '

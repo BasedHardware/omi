@@ -1,0 +1,70 @@
+"""Which time of an upload the finished units of a recording already hold. Compares times, never audio or words."""
+
+from pathlib import Path
+
+from config.record_audio import record_identity
+from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
+from utils.batch_pipeline.record_wal_sample import staged_provenance
+from utils.other.audio_opus import opus_packet_samples
+from utils.other.raw_audio import wal_packets
+
+MAX_AUDIO_SECONDS = 1200  # decoded audio held in memory
+# A shorter hole is a unit boundary, not evidence of missing audio.
+MIN_GAP_SECONDS = 2.0
+
+
+class Unclear(Exception):
+    """The record cannot say which time is covered, or its owner removed or restricted it. ``args`` may say which."""
+
+
+def phone_clock_offset(clock) -> int | None:
+    """Seconds the phone's clock is ahead: its own send time against the arrival. None when that proves nothing.
+
+    Late file ends predate receipt even on fast phones, so never compare with worker time. WAL names have
+    whole-second precision.
+    """
+    try:
+        offset = float(clock[0]) - clock[1] if clock else None
+    except (ValueError, TypeError):
+        return None
+    return round(offset) if offset is not None and abs(offset) <= CLOCK_SKEW_SECONDS else None
+
+
+def staged_seconds(path) -> float:
+    """Duration from packet headers, before anything is decoded."""
+    info = staged_provenance(path, normalize_names=True)
+    packets = wal_packets(Path(path).read_bytes())
+    if info.get('codec') == 'pcm16':
+        samples = sum(len(packet) // 2 for packet in packets)
+    elif info.get('codec') == 'opus':
+        samples = sum(opus_packet_samples(packet, info['sample_rate']) for packet in packets)
+    else:
+        raise Unclear
+    return samples / info['sample_rate']
+
+
+def uncovered(start: float, end: float, spans, *, minimum: float = MIN_GAP_SECONDS) -> list[tuple[float, float]]:
+    """Holes of at least ``minimum`` seconds left in [start, end) by ``spans``."""
+    holes, cursor = [], start
+    for left, right in [*sorted(spans), (end, end)]:
+        left = min(left, end)
+        if left > cursor and left - cursor >= minimum:
+            holes.append((cursor, left))
+        cursor = max(cursor, right)
+    return holes
+
+
+def unit_spans(tx, uid, cid, start: float, end: float) -> list[tuple[float, float]] | None:
+    """Time in [start, end) that finished units of one conversation hold. None when it has no units."""
+    segments = tx.get('intakes', 'bp_' + record_identity(uid, cid)[0]).get('segment_ids', [])
+    spans = []
+    for job in (tx.get('jobs', segment) for segment in segments):
+        left = job.get('capture_at')
+        length = job.get('duration_seconds')
+        if left is None or length is None:
+            raise Unclear('no_units')
+        if left < end and left + length > start:
+            if job.get('state') != 'committed':
+                raise Unclear('unfinished')
+            spans.append((left, left + length))
+    return spans if segments else None

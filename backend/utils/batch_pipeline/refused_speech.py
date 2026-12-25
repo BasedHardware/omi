@@ -29,7 +29,6 @@ from config.batch_pipeline_refused_speech import (
     refused_speech_selected,
 )
 from config.record_audio import record_identity
-from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
 from database import users as users_db
 from database.batch_pipeline_privacy import read_batch_owner_snapshot
 from database.record_wal_duplicate import AuthorityReads, PointReads
@@ -37,11 +36,16 @@ from database.sync_record_wait_cache import claim_refused_speech_marker, refused
 from database.sync_recording_lineage import get_recording_generations
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.record_gap_fill import RATE, source_units, wav_pcm
-from utils.batch_pipeline.record_wal_sample import staged_provenance
+from utils.batch_pipeline.recording_coverage import (
+    MAX_AUDIO_SECONDS,
+    Unclear as _Unclear,
+    phone_clock_offset,
+    staged_seconds as _staged_seconds,
+    uncovered,
+    unit_spans,
+)
 from utils.executor_marks import no_provider_call
 from utils.executors import submit_with_context, sync_executor
-from utils.other.audio_opus import opus_packet_samples
-from utils.other.raw_audio import wal_packets
 from utils.stt.local_vad import offline_pcm_speech_segments
 from utils.subscription import is_paid_plan
 from utils.sync.capture_receipt_telemetry import MARKER_ATTR
@@ -50,10 +54,7 @@ logger = logging.getLogger(__name__)
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_GENERATIONS = 8
-MAX_AUDIO_SECONDS = 1200  # decoded audio held in memory
 DEADLINE_SECONDS = 60.0
-# A shorter hole is a unit boundary, not evidence of missing audio.
-MIN_GAP_SECONDS = 2.0
 # Uncovered time this close to covered time may only be clock error. Of 18,555 recordings that also sent a file
 # within two minutes of capture (2026-12-21 and 22), 59 showed a phone more than 10 seconds ahead.
 CLOCK_EDGE_SECONDS = 10.0
@@ -87,10 +88,6 @@ go_refusals = Counter(
 )
 
 _slot = threading.BoundedSemaphore(1)
-
-
-class _Unclear(Exception):
-    """The record cannot say which time is covered, or its owner removed or restricted it. ``args`` may say which."""
 
 
 def _report(go, outcome, *, uid='', plan=None, age=None, kinds=()) -> None:
@@ -139,32 +136,8 @@ def count_refusal(uid, response) -> None:
         _note('refusal', error)
 
 
-def uncovered(start: float, end: float, spans, *, minimum: float = MIN_GAP_SECONDS) -> list[tuple[float, float]]:
-    """Holes of at least ``minimum`` seconds left in [start, end) by ``spans``."""
-    holes, cursor = [], start
-    for left, right in [*sorted(spans), (end, end)]:
-        left = min(left, end)
-        if left > cursor and left - cursor >= minimum:
-            holes.append((cursor, left))
-        cursor = max(cursor, right)
-    return holes
-
-
 def _overlap(start, end, spans) -> float:
     return sum(max(0.0, min(end, right) - max(start, left)) for left, right in spans)
-
-
-def _staged_seconds(path) -> float:
-    """Duration from packet headers, before anything is decoded."""
-    info = staged_provenance(path, normalize_names=True)
-    packets = wal_packets(Path(path).read_bytes())
-    if info.get('codec') == 'pcm16':
-        samples = sum(len(packet) // 2 for packet in packets)
-    elif info.get('codec') == 'opus':
-        samples = sum(opus_packet_samples(packet, info['sample_rate']) for packet in packets)
-    else:
-        raise _Unclear
-    return samples / info['sample_rate']
 
 
 def _plan_class(uid, now) -> str:
@@ -220,19 +193,11 @@ def _covered_spans(store, uid, sid, cid, source, device, start, end, go=None) ->
             # Go does not say which audio of a recording it holds has failed, so its time proves nothing here.
             if go and tx.get('content', f'{uid}/{content}').get('engine') == 'go':
                 raise _Unclear('go_held')
-            segments = tx.get('intakes', 'bp_' + content).get('segment_ids', [])
+            held = unit_spans(tx, uid, key, start, end)
             # An overlapping conversation without native units is transcribed elsewhere, not missing.
-            if key in overlapping and not segments:
+            if held is None and key in overlapping:
                 raise _Unclear('no_units')
-            for job in (tx.get('jobs', segment) for segment in segments):
-                left = job.get('capture_at')
-                length = job.get('duration_seconds')
-                if left is None or length is None:
-                    raise _Unclear('no_units')
-                if left < end and left + length > start:
-                    if job.get('state') != 'committed':
-                        raise _Unclear('unfinished')
-                    spans.append((left, left + length))
+            spans.extend(held or ())
         return spans
 
     return store.run_read_only(read)
@@ -318,13 +283,8 @@ def _launch(*, store, uid, sid, cid, source, device, content_id, clock, paths, g
     selected = refused_speech_selected(content_id) if go is None else go_refused_speech_selected(uid, content_id)
     if not selected or not device:
         return
-    # Late file ends predate receipt even on fast phones. Use the app's send timestamp
-    # against server arrival, never worker time. WAL names have whole-second precision.
-    try:
-        offset = float(clock[0]) - clock[1] if clock else None
-    except (ValueError, TypeError):
-        offset = None
-    if offset is None or not abs(offset) <= CLOCK_SKEW_SECONDS:
+    offset = phone_clock_offset(clock)
+    if offset is None:
         _report(go, 'unclear' if go is None else 'unclear_clock')
         return
     directory = refused_speech_dir(os.getpid())
@@ -346,7 +306,7 @@ def _launch(*, store, uid, sid, cid, source, device, content_id, clock, paths, g
         for path, link in zip(paths, links):
             os.link(path, link)
         future = submit_with_context(
-            sync_executor, _run, store, uid, sid, cid, source, device, content_id, round(offset), go, links
+            sync_executor, _run, store, uid, sid, cid, source, device, content_id, offset, go, links
         )
     except Exception as error:
         finish()
