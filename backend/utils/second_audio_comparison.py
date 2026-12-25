@@ -564,7 +564,7 @@ atexit.register(_shutdown)
 
 def _run(job, cap):
     timer = threading.Timer(max(0.0, job.deadline - time.monotonic()), _finish, (job, 'no_answer', 'timeout'))
-    secret = None
+    redis = secret = token = None
     answer, reason = 'no_answer', 'read_error'
     try:
         timer.start()
