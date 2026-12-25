@@ -5605,6 +5605,9 @@ class AppLocalizationsCs extends AppLocalizations {
   String get photoLibrary => 'Knihovna fotek';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Vybrat soubor';
 
   @override

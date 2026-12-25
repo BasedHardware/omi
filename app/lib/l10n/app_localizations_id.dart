@@ -5619,6 +5619,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get photoLibrary => 'Galeri Foto';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Pilih File';
 
   @override

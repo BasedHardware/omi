@@ -1733,6 +1733,7 @@
     "noChatAppsEnabled": "チャットアプリが有効になっていません。\n「アプリを有効化」をタップして追加してください。",
     "disable": "無効化",
     "photoLibrary": "フォトライブラリ",
+    "chooseAList": "Choose a list",
     "chooseFile": "ファイルを選択",
     "connectAiAssistantsToYourData": "AIアシスタントをデータに接続",
     "oAuth": "OAuth",

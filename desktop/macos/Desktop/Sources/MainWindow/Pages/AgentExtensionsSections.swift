@@ -58,8 +58,9 @@ struct McpServersSection: View {
               detail: status.detail ?? server.summary,
               statusText: status.label,
               statusActive: status.isHealthy,
-              actionTitle: status == .needsAuth ? "Sign In" : "Manage",
-              actionIsSecondary: status != .needsAuth
+              connection: status.connection,
+              actionTitle: status.connection?.action ?? "Manage",
+              actionIsSecondary: status.connection?.action == nil
             ) {
               onSelectLocal(server)
             }
@@ -360,6 +361,8 @@ struct AgentExtensionCard: View {
   let detail: String
   let statusText: String
   let statusActive: Bool
+  /// Set for a server, which can stop working; nil for skills and catalog entries.
+  var connection: ConnectionStatus? = nil
   /// Trailing button label. Installed cards manage; marketplace cards install.
   var actionTitle: String = "Manage"
   var actionIsSecondary: Bool = true
@@ -398,9 +401,14 @@ struct AgentExtensionCard: View {
           .frame(maxWidth: .infinity, minHeight: 28, alignment: .topLeading)
 
         HStack {
-          Text(statusText)
-            .scaledFont(size: OmiType.caption, weight: .medium)
-            .foregroundColor(statusActive ? Ink.primary : Ink.secondary)
+          VStack(alignment: .leading, spacing: OmiSpacing.hairline) {
+            if let connection {
+              SettingsStatusChip(connection)
+            }
+            Text(statusText)
+              .scaledFont(size: OmiType.caption, weight: .medium)
+              .foregroundColor(statusActive ? Ink.primary : Ink.secondary)
+          }
 
           Spacer()
 

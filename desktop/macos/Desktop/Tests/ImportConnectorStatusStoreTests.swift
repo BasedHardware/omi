@@ -208,6 +208,79 @@ final class ImportConnectorStatusStoreTests: XCTestCase {
     _ = cancellable
   }
 
+  func testCalendarThatSyncedOnceNeedsReconnectWhenItsSignInDied() async {
+    let testDefaults = makeDefaults()
+    defer { testDefaults.defaults.removePersistentDomain(forName: testDefaults.suiteName) }
+    guard let connector = ImportConnector.all.first(where: { $0.id == "calendar" }) else {
+      XCTFail("calendar connector is not registered")
+      return
+    }
+    var answer: ConnectionStatus? = .needsAttention(action: "Reconnect")
+    let store = ImportConnectorStatusStore(
+      defaults: testDefaults.defaults,
+      sessionUserID: "test-user",
+      readServerStatus: { $0 == "calendar" ? answer : nil })
+    store.markSynced(connectorID: "calendar", sourceCount: 12)
+    XCTAssertEqual(store.snapshot(for: connector).status, .connected)
+
+    await store.refreshServerStatuses()
+    XCTAssertEqual(store.snapshot(for: connector).status, .needsAttention(action: "Reconnect"))
+    XCTAssertEqual(store.snapshot(for: connector).actionTitle, "Reconnect")
+    XCTAssertTrue(store.hasEverSynced(connectorID: "calendar"))
+
+    // Signed in again, for example on the phone.
+    answer = nil
+    await store.refreshServerStatuses()
+    XCTAssertEqual(store.snapshot(for: connector).status, .connected)
+    XCTAssertEqual(store.snapshot(for: connector).actionTitle, "Sync now")
+  }
+
+  func testStatusReadOvertakenByAFreshSyncIsIgnored() async {
+    let testDefaults = makeDefaults()
+    defer { testDefaults.defaults.removePersistentDomain(forName: testDefaults.suiteName) }
+    guard let connector = ImportConnector.all.first(where: { $0.id == "calendar" }) else {
+      XCTFail("calendar connector is not registered")
+      return
+    }
+    var duringRead: () -> Void = {}
+    let store = ImportConnectorStatusStore(
+      defaults: testDefaults.defaults,
+      sessionUserID: "test-user",
+      readServerStatus: { _ in
+        duringRead()
+        return .needsAttention(action: "Reconnect")
+      })
+    duringRead = { store.markSynced(connectorID: "calendar", sourceCount: 12) }
+
+    await store.refreshServerStatuses()
+
+    XCTAssertEqual(store.snapshot(for: connector).status, .connected)
+  }
+
+  func testFailedStatusReadKeepsTheLastKnownStatus() async {
+    let testDefaults = makeDefaults()
+    defer { testDefaults.defaults.removePersistentDomain(forName: testDefaults.suiteName) }
+    guard let connector = ImportConnector.all.first(where: { $0.id == "x" }) else {
+      XCTFail("x connector is not registered")
+      return
+    }
+    var isOffline = false
+    let store = ImportConnectorStatusStore(
+      defaults: testDefaults.defaults,
+      sessionUserID: "test-user",
+      readServerStatus: { connectorID in
+        if isOffline { throw URLError(.notConnectedToInternet) }
+        return connectorID == "x" ? .notConnected : nil
+      })
+    store.markSynced(connectorID: "x", sourceCount: 3)
+    await store.refreshServerStatuses()
+    XCTAssertEqual(store.snapshot(for: connector).status, .notConnected)
+
+    isOffline = true
+    await store.refreshServerStatuses()
+    XCTAssertEqual(store.snapshot(for: connector).status, .notConnected)
+  }
+
   func testCalendarDisconnectRemainsAvailableForBackendGrantWithoutLocalSync() {
     XCTAssertTrue(
       ImportConnectorSheet.shouldShowCalendarDisconnect(

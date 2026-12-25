@@ -5640,6 +5640,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get photoLibrary => 'Bibliotecă foto';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Alege fișier';
 
   @override

@@ -5637,6 +5637,9 @@ class AppLocalizationsMk extends AppLocalizations {
   String get photoLibrary => 'Библиотека на фотографии';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Избери датотека';
 
   @override

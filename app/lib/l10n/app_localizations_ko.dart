@@ -5526,6 +5526,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get photoLibrary => '사진 라이브러리';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => '파일 선택';
 
   @override

@@ -339,6 +339,13 @@ enum ConnectorImportOperations {
     }
   }
 
+  /// Sign in again when the server's grant is dead. A plain import could succeed through browser
+  /// cookies and leave that grant, which the phone and chat also use, broken.
+  @MainActor
+  static func reconnectCalendar(progress: ConnectorImportRunner.ProgressSink) async -> Outcome {
+    await connectCalendarViaOAuth(progress: progress, cookieFailure: .savedSelectionNeedsGrant)
+  }
+
   /// Backend-mediated Google OAuth, same shape as `connectX`: open the consent
   /// URL, poll until the grant lands, then read through it.
   @MainActor
@@ -586,6 +593,21 @@ enum ConnectorImportOperations {
     } catch {
       log("ConnectorImportOperations: Failed to read indexed file count: \(error)")
       return 0
+    }
+  }
+}
+
+extension ImportConnectorStatusStore {
+  static func liveServerStatus(connectorID: String) async throws -> ConnectionStatus? {
+    guard let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return nil }
+    switch connectorID {
+    case "calendar":
+      let grant = try await APIClient.shared.googleCalendarSignIn(authorizationSnapshot: owner)
+      return grant.needsReconnect ? .needsAttention(action: "Reconnect") : nil
+    case "x":
+      return try await APIClient.shared.xConnectionStatus().connected ? nil : .notConnected
+    default:
+      return nil
     }
   }
 }

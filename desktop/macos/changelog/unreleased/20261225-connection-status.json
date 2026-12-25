@@ -1,0 +1,3 @@
+{
+  "change": "Fixed connected services that stopped working still showing as connected, and added Reconnect for Google Calendar"
+}

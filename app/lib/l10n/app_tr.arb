@@ -1732,6 +1732,7 @@
     "noChatAppsEnabled": "Etkin sohbet uygulaması yok.\nEklemek için \"Uygulamaları Etkinleştir\"e dokunun.",
     "disable": "Devre Dışı Bırak",
     "photoLibrary": "Fotoğraf Kütüphanesi",
+    "chooseAList": "Choose a list",
     "chooseFile": "Dosya Seç",
     "connectAiAssistantsToYourData": "AI asistanlarını verilerinize bağlayın",
     "oAuth": "OAuth",

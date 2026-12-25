@@ -82,6 +82,25 @@ void main() {
     expect(browser.launches, isEmpty);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
 
+  testWidgets('a phone keeps Google Calendar in view when its sign-in died, and Reconnect signs in', (tester) async {
+    final integrations = IntegrationProvider(
+      fetchStatus: (key) async => IntegrationResponse(
+        appKey: key,
+        connected: false,
+        needsReconnect: key == IntegrationApp.googleCalendar.key,
+      ),
+      persistPref: (_, __) async {},
+    );
+    await pumpIntegrations(tester, integrations);
+    expect(find.text('Google Calendar'), findsOneWidget);
+    expect(find.text('Needs attention'), findsOneWidget);
+    expect(find.text('Disconnect'), findsNothing);
+
+    await tester.tap(find.text('Reconnect'));
+    await tester.pumpAndSettle();
+    expect(find.text('Continue'), findsOneWidget);
+  }, variant: const TargetPlatformVariant({TargetPlatform.iOS, TargetPlatform.android}));
+
   const desktop = TargetPlatformVariant({TargetPlatform.macOS});
   testWidgets('an integration the server cannot connect yet reads Coming soon and does not start OAuth',
       (tester) async {

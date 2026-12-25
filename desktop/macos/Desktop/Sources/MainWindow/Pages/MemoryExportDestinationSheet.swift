@@ -151,34 +151,9 @@ struct MemoryExportRow: View {
   @State private var isHovering = false
 
   private var actionTitle: String {
-    if destination.supportsAgentSetup {
-      return showsConnectedState ? "Connected" : "Connect"
-    }
-    if destination.supportsMCP {
-      if status.needsUpdate { return "Update" }
-      return showsConnectedState ? "Connected" : "Connect"
-    }
-    switch destination {
-    case .obsidian:
-      return status.isConfigured ? "Sync" : "Connect"
-    case .notion, .chatgpt, .claude, .gemini, .agents, .claudeCode, .codex, .openclaw, .hermes:
-      return status.hasConnection ? "Open" : "Connect"
-    }
-  }
-
-  private var showsConnectedState: Bool {
-    guard destination.supportsMCP || destination.supportsAgentSetup else { return false }
-    return status.hasConnection
-  }
-
-  private var statusPrimaryText: String {
-    if status.exportedCount > 0 {
-      return "\(status.exportedCount.formatted()) memories exported"
-    }
-    if status.needsUpdate {
-      return "Needs update"
-    }
-    return status.hasConnection ? "Connected" : "Not connected"
+    if let action = status.connection.action { return action }
+    if destination == .obsidian { return status.isConfigured ? "Sync" : "Connect" }
+    return status.hasConnection ? "Open" : "Connect"
   }
 
   private var rowSecondaryText: String {
@@ -193,7 +168,9 @@ struct MemoryExportRow: View {
       if let detailText = status.detailText, !detailText.isEmpty {
         return detailText
       }
-      return statusPrimaryText
+      if status.exportedCount > 0 {
+        return "\(status.exportedCount.formatted()) memories exported"
+      }
     }
     if let descriptionOverride {
       return descriptionOverride
@@ -205,9 +182,8 @@ struct MemoryExportRow: View {
     return subtitle.isEmpty ? destination.description : subtitle
   }
 
-  // Mirrors ImportConnectorRow: one horizontal row with the integration name,
-  // a single status line, and the action pill — no stacked description block that
-  // wraps "Claude / Claude Code" away from its Connect control.
+  // One horizontal row: the integration name, a single line with its status and detail, and the action
+  // pill — no stacked description block that wraps "Claude / Claude Code" away from its Connect control.
   var body: some View {
     Button(action: action) {
       HStack(spacing: OmiSpacing.md) {
@@ -220,16 +196,20 @@ struct MemoryExportRow: View {
             .lineLimit(1)
             .truncationMode(.tail)
 
-          Text(rowSecondaryText)
-            .scaledFont(size: OmiType.caption)
-            .foregroundColor(Ink.secondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
+          HStack(spacing: OmiSpacing.sm) {
+            SettingsStatusChip(status.connection)
+
+            Text(rowSecondaryText)
+              .scaledFont(size: OmiType.caption)
+              .foregroundColor(Ink.secondary)
+              .lineLimit(1)
+              .truncationMode(.tail)
+          }
         }
 
         Spacer(minLength: 12)
 
-        ImportConnectorActionButton(title: actionTitle, isConnected: showsConnectedState)
+        ImportConnectorActionButton(title: actionTitle, isConnected: status.connection == .connected)
       }
       .padding(.horizontal, OmiSpacing.md)
       .padding(.vertical, OmiSpacing.md)

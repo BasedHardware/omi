@@ -5625,6 +5625,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get photoLibrary => 'Фотогалерея';
 
   @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Выбрать файл';
 
   @override

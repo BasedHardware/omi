@@ -41,7 +41,10 @@ func (s *Store) Status(ctx context.Context, call apix.Call) (taskintegrations.St
 type pager func(context.Context, docstore.Live, docstore.GroupScan) ([]docstore.ScanRow, error)
 
 func scanConnections(ctx context.Context, call apix.Call, scan pager) (map[taskintegrations.AppKey]taskintegrations.Connection, error) {
-	page := docstore.GroupScan{Collection: integrations, Fields: []string{"connected"}, Limit: 100}
+	// The whole projection, so no provider token reaches the process.
+	page := docstore.GroupScan{Collection: integrations, Limit: 100, Fields: []string{
+		"connected", "workspace_gid", "project_gid", "team_id", "space_id", "list_id", "default_list_id",
+	}}
 	result := make(map[taskintegrations.AppKey]taskintegrations.Connection)
 	for {
 		rows, err := scan(ctx, call, page)
@@ -50,13 +53,25 @@ func scanConnections(ctx context.Context, call apix.Call, scan pager) (map[taski
 		}
 		for _, row := range rows {
 			key := taskintegrations.AppKey(path.Base(row.Path))
-			result[key] = taskintegrations.Connection{AppKey: key, Connected: truthy(row.Fields["connected"])}
+			result[key] = taskintegrations.Connection{
+				AppKey: key, Connected: truthy(row.Fields["connected"]),
+				WorkspaceGID: chosen(row.Fields["workspace_gid"]), ProjectGID: chosen(row.Fields["project_gid"]),
+				TeamID: chosen(row.Fields["team_id"]), SpaceID: chosen(row.Fields["space_id"]),
+				ListID: chosen(row.Fields["list_id"]), DefaultListID: chosen(row.Fields["default_list_id"]),
+			}
 		}
 		if len(rows) < page.Limit {
 			return result, nil
 		}
 		page.AfterPath = rows[len(rows)-1].Path
 	}
+}
+
+func chosen(value any) *string {
+	if id, ok := value.(string); ok && id != "" {
+		return &id
+	}
+	return nil
 }
 
 func truthy(value any) bool {
