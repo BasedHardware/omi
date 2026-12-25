@@ -48,7 +48,7 @@ class Part:
 
     said: Recording
     kind: str
-    todo: list = field(default_factory=list)
+    ahead: list = field(default_factory=list)
     conversation: str = ''
     tokens: list[str] = field(default_factory=list)  # pusher sessions that are still alive
     jobs: list[str] = field(default_factory=list)
@@ -143,9 +143,9 @@ class Journey:
         part = Part(said, kind, conversation=f'c{self.plan.seed}x{index}')
         length = len(said.voices)
         if kind == 'upload':
-            part.todo = [(self.upload, 0, length)]
+            part.ahead = [(self.upload, 0, length)]
             return part
-        part.todo = [(self.start,)]
+        part.ahead = [(self.start,)]
         pieces = [(at, min(at + PIECE, length)) for at in range(0, length, PIECE)]
         missing = None
         if 'offline' in self.extras:  # the socket delivers nothing, and the phone brings the whole recording
@@ -154,14 +154,14 @@ class Journey:
             index = self.rng.randrange(len(pieces)) if self.plan.late_piece is None else self.plan.late_piece
             missing = pieces.pop(index)
         for start, end in pieces:
-            part.todo += [(self.save, start, end)] + ([(self.caption, end, missing)] if kind == 'live' else [])
-        part.todo += [(self.end,), (self.close,)]
+            part.ahead += [(self.save, start, end)] + ([(self.caption, end, missing)] if kind == 'live' else [])
+        part.ahead += [(self.end,), (self.close,)]
         if missing:
             if 'overlap' in self.extras:  # the phone's file also holds seconds the socket delivered
                 missing = max(0, missing[0] - 5), min(length, missing[1] + 5)
-            part.todo += [(self.quiet,)] * self.plan.quiet_last + [(self.upload, *missing)]
+            part.ahead += [(self.quiet,)] * self.plan.quiet_last + [(self.upload, *missing)]
         elif 'copy' in self.extras:
-            part.todo.append((self.upload, 0, length))
+            part.ahead.append((self.upload, 0, length))
         return part
 
     # --- running a step, perhaps breaking it
@@ -257,7 +257,7 @@ class Journey:
             part.jobs.append(body['job_id'])
         if status < 300:
             part.refused -= set(range(start, end))
-            part.todo.append((self.poll, start, end))
+            part.ahead.append((self.poll, start, end))
             return True
         if status == 409:
             part.refused |= set(range(start, end))
@@ -282,7 +282,7 @@ class Journey:
         part.answers.append((status, state))
         if status == 404 or state in ('failed', 'partial_failure', 'expired'):
             if len(part.jobs) < 4:
-                part.todo.append((self.upload, start, end))
+                part.ahead.append((self.upload, start, end))
             return True
         return state in ('completed', 'kept_on_device')
 
@@ -430,13 +430,13 @@ class Journey:
         started_with = self.engine
         storm = self.rng.randint(5, 20) if self.trouble else 0  # what still breaks once the devices are done
         for _ in range(MOST_TURNS):
-            if not self.once and not any(todo[0] != self.poll for part in self.parts for todo in part.todo):
+            if not self.once and not any(act[0] != self.poll for part in self.parts for act in part.ahead):
                 if not storm:
                     break
                 storm -= 1
                 self.production()
                 continue
-            waiting = [part for part in self.parts if part.todo]
+            waiting = [part for part in self.parts if part.ahead]
             choice = self.rng.random()
             if self.once and (choice < 0.08 or not waiting):
                 action = self.rng.choice(self.once)
@@ -444,9 +444,9 @@ class Journey:
                     self.once.remove(action)
             elif waiting and choice < 0.5:
                 part = self.rng.choice(waiting)
-                action, *args = part.todo[0]
+                action, *args = part.ahead[0]
                 if action != self.poll and action(part, *args):
-                    part.todo.pop(0)
+                    part.ahead.pop(0)
             else:
                 self.production()
             self.trouble *= 0.995  # an endless storm would only test patience
@@ -460,11 +460,11 @@ class Journey:
 
     def check(self) -> list[str]:
         for part in self.parts:
-            while part.todo:
-                action, *args = part.todo[0]
+            while part.ahead:
+                action, *args = part.ahead[0]
                 if not action(part, *args):
                     break
-                part.todo.pop(0)
+                part.ahead.pop(0)
         ok, seen = self.step('home', 'look', self.uid, calm=True)
         for task in self._due(everything=True):  # a person who presses play waits for the merge
             if 'audio-merge' in task['path']:
