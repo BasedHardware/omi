@@ -16,14 +16,17 @@ from prometheus_client import Counter
 
 from config.record_drain import TAIL_NOT_DURABLE, record_go_tail_since
 from utils.batch_pipeline import go_session
-from utils.executors import db_executor, run_blocking
+from utils.executors import run_blocking, sync_executor
 
+# A record refused after comparing its decoded audio is compared again when this, its audio or Go's pieces change.
+# Change it together with the comparison or the decoder.
+RULE = 'go-tail-1'
 QUIET_SECONDS = 2 * 3600
 LONGEST_QUESTION_SECONDS = 24 * 3600
 SHORTEST_QUESTION_SECONDS = 60
 MAX_QUESTIONS = 32
 SLACK_SECONDS = 0.1  # As in validate_record_tail.
-PHONE_CLOCK_SECONDS = 1.0  # A phone file starts on a whole second, up to one second off its audio.
+PHONE_CLOCK_SECONDS = 1.0  # A phone file is timed to the whole second, so a row of them drifts by up to one second.
 # Go recognized these or found nothing to recognize. A state this build does not know is not one of them.
 SETTLED = frozenset({'text', 'silence', 'no_words'})
 # In this order one of them names the wait. speech_no_text: speech was measured, and no words came back.
@@ -102,8 +105,9 @@ def _digest(pieces):
 class GoTail:
     """The tail of one recording during one admission attempt. Asks workerd at most once."""
 
-    def __init__(self, pending, current, chunks, *, now):
-        self.pending, self.current, self.chunks, self.now = pending, current, chunks, now
+    def __init__(self, pending, current, chunks, proof, *, now):
+        """``proof`` names everything that decides what the audio decodes to. None: it cannot be named."""
+        self.pending, self.current, self.chunks, self.proof, self.now = pending, current, chunks, proof, now
         self.pieces = None
         self.finish = self.quiet = 0.0
         self.asks = False
@@ -111,7 +115,7 @@ class GoTail:
         accepted = _epoch(current.get('go_batch_last_accepted_at'))  # None: Go never took audio of this recording.
         finishes = [_epoch(row.get('finished_at')) for row in (current, pending['record_snapshot'])]
         finishes = [finish for finish in finishes if finish is not None]
-        if since is None or started is None or accepted is None or not finishes:
+        if since is None or started is None or accepted is None or not finishes or proof is None:
             return
         self.finish = max(finishes)
         self.quiet = max(self.finish, accepted)
@@ -126,10 +130,10 @@ class GoTail:
             return False
         try:
             if self.pieces is None:
-                self.pieces = await run_blocking(db_executor, self._read)
+                self.pieces = await run_blocking(sync_executor, self._read)
             self._settled(self.pieces, refusal)
             if units is not None:
-                for state, seconds in self._beyond(self.pieces, units).items():
+                for state, seconds in self._compared(refusal, units).items():
                     SECONDS.labels(state).inc(seconds)
                 ATTEMPTS.labels('handled').inc()
         except TailWait as wait:
@@ -151,17 +155,27 @@ class GoTail:
     def _settled(self, pieces, refusal):
         digest = _digest(pieces)
         before = self.pending.get('record_go_tail') or {}
-        since = before['since'] if before.get('digest') == digest else self.now
+        kept = before if before.get('digest') == digest else {'digest': digest, 'since': self.now}
         # The drain stores this on the job, so the next attempt knows how long the pieces have been the same.
-        setattr(refusal, 'go_tail', {'digest': digest, 'since': since})
+        setattr(refusal, 'go_tail', kept)
         states = {state for _, _, state in pieces.values()}
         for state in UNSETTLED:
             if state in states:
                 raise TailWait(state)
         if not states <= SETTLED:
             raise TailWait('unknown')
-        if self.now < max(since, self.quiet) + QUIET_SECONDS:
+        if self.now < max(kept['since'], self.quiet) + QUIET_SECONDS:
             raise TailWait('recent')
+        if kept.get('proof') == self.proof:
+            raise TailWait(kept['refused'])
+
+    def _compared(self, refusal, units):
+        try:
+            return self._beyond(self.pieces, units)
+        except TailWait as wait:
+            # The same pieces and the same audio would be refused again after downloading all of it.
+            setattr(refusal, 'go_tail', {**getattr(refusal, 'go_tail'), 'proof': self.proof, 'refused': wait.outcome})
+            raise
 
     def _beyond(self, pieces, units):
         """Seconds of the tail by state. Raises unless the pieces cover all of it and nothing Python holds.
@@ -173,11 +187,13 @@ class GoTail:
             if any(min(end, at + length) - max(start, at) > SLACK_SECONDS for at, length, _ in units):
                 raise TailWait('overlap')
         reached = units[-1][0] + units[-1][1]
+        missing = 0.0
         handled = Tally()
         for start, end, state in pieces:
             if end <= reached:
                 continue
-            if start > reached + PHONE_CLOCK_SECONDS:
+            missing = max(0.0, missing + start - reached)
+            if missing > PHONE_CLOCK_SECONDS:
                 raise TailWait('hole')
             handled[state] += end - max(start, reached)
             reached = end

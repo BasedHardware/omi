@@ -185,7 +185,7 @@ def record_tail_refusal_reuse_enabled() -> bool:
 
 
 # Recordings begun before this wait as they always did, until RECORD_GO_TAIL_SINCE names an earlier time.
-RECORD_GO_TAIL_FROM = 1798308000  # 2026-12-26T18:00Z
+RECORD_GO_TAIL_FROM = 1798480800  # 2026-12-28T18:00Z
 
 
 def record_go_tail_since() -> float | None:

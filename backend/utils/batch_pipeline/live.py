@@ -81,7 +81,7 @@ from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
-from utils.batch_pipeline.go_tail import GoTail
+from utils.batch_pipeline.go_tail import RULE, GoTail
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.batch_pipeline.source_audio import (
@@ -204,13 +204,14 @@ def _attempt_reason(error):
     return 'other'
 
 
-def _tail_refusal_fingerprint(chunks, *finishes) -> str | None:
+def _tail_refusal_fingerprint(chunks, *finishes, release=None) -> str | None:
     """Every input of the tail proof: listed objects, both Finish clocks and the running proof code.
 
     The serving revision gives each row one fresh walk per deploy, so a decoder or
-    tail-proof change is never hidden behind refusals counted by older code.
+    tail-proof change is never hidden behind refusals counted by older code. A caller that
+    must not pay for a walk after every deploy names its own ``release``.
     """
-    release = runtime_revision()
+    release = release or runtime_revision()
     if release == 'unknown':
         return None
     # A metadata-only sample rate correction changes decoded duration without
@@ -952,7 +953,8 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
     tail_fingerprint = _tail_refusal_fingerprint(chunks, row.get('finished_at'), current.get('finished_at'))
-    go_tail = GoTail(pending, current, chunks, now=now)
+    go_tail_proof = _tail_refusal_fingerprint(chunks, row.get('finished_at'), current.get('finished_at'), release=RULE)
+    go_tail = GoTail(pending, current, chunks, go_tail_proof, now=now)
     if default_on('RECORD_READ_CUT_ENABLED'):
         _admission_stage.set('tail')
         try:

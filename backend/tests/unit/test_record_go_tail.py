@@ -78,10 +78,12 @@ def row(**changes):
     }
 
 
-async def attempt(pending, *, now, current=None, units=((START, 100.0, []),), chunks=({'timestamp': START},)):
+async def attempt(
+    pending, *, now, current=None, units=((START, 100.0, []),), chunks=({'timestamp': START},), proof='p'
+):
     """One admission attempt, storing on the row what the drain stores."""
     refusal = ValueError(TAIL_NOT_DURABLE)
-    tail = go_tail.GoTail(pending, current or row(), chunks, now=now)
+    tail = go_tail.GoTail(pending, current or row(), chunks, proof, now=now)
     excused = await tail.excuses(refusal) and await tail.excuses(refusal, units)
     if hasattr(refusal, 'go_tail'):
         pending['record_go_tail'] = refusal.go_tail
@@ -194,6 +196,11 @@ async def test_no_answer_does_not_restart_the_two_hours(workerd):
         ([piece('b', HELD + 30, FINISH)], 'hole'),
         ([piece('a', HELD, HELD + 20), piece('b', HELD + 30, FINISH)], 'hole'),
         ([piece('a', HELD, FINISH - 0.2)], 'hole'),
+        # Two pieces of the same audio do not make up for audio nobody holds.
+        ([piece('a', HELD, HELD + 20), piece('b', HELD + 10, HELD + 30), piece('c', HELD + 35, FINISH)], 'hole'),
+        # One second is what a row of phone files drifts by, all of them together.
+        ([piece('a', HELD + 0.6, HELD + 30), piece('b', HELD + 30.6, FINISH)], 'hole'),
+        ([piece(str(i), HELD + i, HELD + i + 0.5) for i in range(1, 50)] + [piece('z', FINISH, FINISH + 1)], 'hole'),
         ([piece('a', HELD - 0.2, FINISH)], 'overlap'),
         ([*TAIL, piece('c', START + 10, START + 20)], 'overlap'),
         ([*TAIL, piece('c', START - 50, START + 20)], 'overlap'),
@@ -209,7 +216,10 @@ async def test_the_pieces_must_cover_the_tail_and_nothing_python_holds(workerd, 
     'held, seconds',
     [
         ([piece('a', HELD - 0.1, HELD + 30), piece('b', HELD + 29, FINISH)], 50),
-        ([piece('a', HELD + 1, HELD + 30), piece('b', HELD + 31, FINISH - 0.1)], 47.9),
+        ([piece('a', HELD + 1, HELD + 30), piece('b', HELD + 30, FINISH - 0.1)], 48.9),
+        ([piece('a', HELD + 0.4, HELD + 30), piece('b', HELD + 30.5, FINISH)], 49.1),
+        # Each file is up to a second early or late, never more in total.
+        ([piece('a', HELD + 1, HELD + 20), piece('b', HELD + 19, HELD + 30), piece('c', HELD + 31, FINISH)], 48),
         ([piece('a', HELD, FINISH), piece('b', HELD + 10, HELD + 20)], 50),
     ],
 )
@@ -220,6 +230,34 @@ async def test_whole_second_file_clocks_do_not_hold_the_record(monkeypatch, work
     assert await settled(workerd)
     # Audio that two pieces hold, or Python too, counts once.
     assert sum(call.args[0] for call in counted.labels().inc.call_args_list) == pytest.approx(seconds)
+
+
+async def test_a_refused_comparison_is_not_repeated_until_something_changes(workerd, outcomes):
+    decoded = []
+
+    class Units(list):
+        def __iter__(self):
+            decoded.append(1)
+            return super().__iter__()
+
+    pending, units = waiting(), Units([(START, 100.0, [])])
+    workerd.held = [piece('a', HELD - 5, FINISH)]
+    await attempt(pending, now=ACCEPTED, units=units)
+    for hour in range(4):
+        assert not await attempt(pending, now=READY + hour * HOURS, units=units)
+    assert outcomes == ['recent'] + ['overlap'] * 4 and len(decoded) == 1
+    # Other audio, or other code to decode it with.
+    assert not await attempt(pending, now=READY + 4 * HOURS, units=units, proof='other')
+    assert len(decoded) == 2
+    workerd.held = TAIL
+    assert not await attempt(pending, now=READY + 4 * HOURS, units=units, proof='other')
+    assert await attempt(pending, now=READY + 6 * HOURS, units=units, proof='other')
+
+
+async def test_a_record_whose_audio_cannot_be_told_apart_waits(workerd):
+    pending = waiting()
+    assert not await attempt(pending, now=READY, proof=None)
+    assert not workerd.asked and 'record_go_tail' not in pending
 
 
 async def test_audio_between_two_python_units_is_no_overlap(workerd):
@@ -326,7 +364,7 @@ def test_the_switch(monkeypatch, value, since):
 
 
 async def test_only_a_missing_tail_is_excused(workerd):
-    tail = go_tail.GoTail(waiting(), row(), ({'timestamp': START},), now=READY)
+    tail = go_tail.GoTail(waiting(), row(), ({'timestamp': START},), 'p', now=READY)
     assert not await tail.excuses(ValueError('retained capture unit budget exceeded'))
     assert not workerd.asked
 
@@ -411,7 +449,7 @@ async def test_the_drain_admits_the_record_after_two_quiet_hours(monkeypatch, ad
         job = store.rows['jobs', segment]
         assert job['state'] == 'record_pending' and job['record_go_tail']['since'] == ACCEPTED
         clock[0] = job['available_at']
-    # Refusing costs the same downloads as before: none, or three without the read cut.
+    # Until then no download is added: none, or three without the read cut.
     assert len(walks) == (0 if read_cut == 'on' else 3)
     assert not routed.await_count
     await live.drain_recordings(store)
@@ -419,21 +457,27 @@ async def test_the_drain_admits_the_record_after_two_quiet_hours(monkeypatch, ad
     assert [unit[:2] for unit in routed.await_args.args[3]] == [(START, 100.0)]
 
 
+@pytest.mark.parametrize('read_cut', ['on', 'off'])
 @pytest.mark.parametrize(
     'held, outcome', [([piece('a', HELD - 5, FINISH)], 'overlap'), ([piece('a', HELD + 5, FINISH)], 'hole')]
 )
-async def test_the_drain_compares_the_pieces_with_the_decoded_audio(
-    monkeypatch, admission, workerd, outcomes, held, outcome
+async def test_the_drain_compares_the_pieces_with_the_decoded_audio_once(
+    monkeypatch, admission, workerd, outcomes, held, outcome, read_cut
 ):
     """The object's clock is enough to start decoding, but not to admit the record."""
+    monkeypatch.setenv('RECORD_READ_CUT_ENABLED', read_cut)
     workerd.held = held
     store, segment, walks, routed = admission
     clock = [ACCEPTED]
     monkeypatch.setattr(live.time, 'time', lambda: clock[0])
-    await live.drain_recordings(store)
-    clock[0] = READY
-    await live.drain_recordings(store)
-    assert outcomes == ['recent', outcome] and len(walks) == 1
+    while clock[0] < READY + 24 * HOURS:
+        if len(outcomes) == 50 and read_cut == 'on':
+            monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'f' * 40)  # A deploy is no reason to compare again.
+        await live.drain_recordings(store)
+        clock[0] = store.rows['jobs', segment]['available_at']
+    # A day of retries costs one download more than without the question.
+    assert len(walks) == (1 if read_cut == 'on' else 4)
+    assert set(outcomes) == {'recent', outcome} and outcomes.count(outcome) > 90
     assert store.rows['jobs', segment]['state'] == 'record_pending' and not routed.await_count
 
 
