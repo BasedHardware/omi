@@ -193,7 +193,15 @@ def push_owner_privacy(client, uid: str) -> None:
         policy = row.get('go_user_refused') is True
         # Cloud sync off alone: workerd takes no new audio, finishes what it accepted and keeps none
         # of it (allowed + purge_staging). A deletion grace period must not end work a restore resumes.
-        sync_off = policy and not deleting and row.get('go_sync_off') is True and _sync_off_only(client, uid)
+        sync_off = policy and not deleting and row.get('go_sync_off') is True
+        if sync_off:
+            try:
+                sync_off = _sync_off_only(client, uid)
+            except Exception:
+                # A deletion grace period or a cleanup refuses this owner whatever the account says.
+                # A later refresh can still add the audio cleanup at this revision.
+                if not restorable:
+                    raise
         refused = deleting or restorable or (policy and not sync_off)
         staging = {'purge_staging': True} if policy and not deleting and not (sync_off and restorable) else {}
         _send(

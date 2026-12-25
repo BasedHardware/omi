@@ -111,6 +111,32 @@ def test_notice_tells_cloud_sync_off_from_a_refusal(destination, monkeypatch, pa
     assert body.get('purge_staging', False) is purge_staging
 
 
+@pytest.mark.parametrize(
+    ('reasons', 'sent'),
+    [({}, None), ({'go_deletion_refused': True}, 'refused'), ({'purging': True}, 'refused')],
+)
+def test_unreadable_account_never_allows_and_never_delays_a_refusal(destination, monkeypatch, reasons, sent):
+    projection = {'go_user_refused': True, 'go_sync_off': True, **reasons}
+    projection['go_revision'] = DatetimeWithNanoseconds.from_rfc3339('2026-12-05T02:00:00Z')
+
+    def read(name):
+        reference = MagicMock()
+        get = reference.document.return_value.get
+        get.return_value = SimpleNamespace(exists=True, to_dict=lambda: projection)
+        get.side_effect = TimeoutError if name == 'users' else None
+        return reference
+
+    client = MagicMock()
+    client.collection.side_effect = read
+    send = MagicMock()
+    monkeypatch.setattr(batch_go_privacy, '_send', send)
+
+    batch_go_privacy.push_owner_privacy(client, 'fixture')
+
+    bodies = [call.args[1] for call in send.call_args_list]
+    assert [(body['state'], 'purge_staging' in body) for body in bodies] == ([(sent, False)] if sent else [])
+
+
 @pytest.mark.parametrize('change', ['level', 'migration-start', 'migration-finalize', 'cloud-sync'])
 def test_protection_and_cloud_sync_push_after_commit(destination, monkeypatch, change):
     client = MagicMock()

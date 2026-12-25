@@ -136,6 +136,9 @@ func (o owner) Tenant() string { return string(o) }
 // projection holds. A Python server without go_sync_off moves an account to E2EE and leaves the
 // old reason behind.
 func protectionAllows(ctx context.Context, docs *docstore.Store, uid string) (bool, error) {
+	// Less than the three seconds a refresh gives one owner, so a refusal can still be stored.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	var user map[string]any
 	found, err := docs.ReadTenantRoot(ctx, owner(uid), []string{"data_protection_level", "migration_status"}, &user)
 	if err != nil || !found {
@@ -161,9 +164,13 @@ func (s Store) refreshOwner(ctx context.Context, docs *docstore.Store, uid strin
 	// end work that a restore would resume.
 	syncOff := policy && !deleting && fields["go_sync_off"] == true
 	if syncOff {
-		if syncOff, err = protectionAllows(ctx, docs, uid); err != nil {
+		allows, err := protectionAllows(ctx, docs, uid)
+		// A grace period or a cleanup refuses this owner whatever the account says, so it does not
+		// wait for the account. A later refresh can still add the audio cleanup at this revision.
+		if err != nil && !restorable {
 			return err
 		}
+		syncOff = allows || err != nil
 	}
 	var generation int64
 	if stored, ok := fields["generation"].(int64); ok {

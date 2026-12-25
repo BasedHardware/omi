@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore/docstoretest"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -201,6 +203,48 @@ func TestDeletionAfterCloudSyncOffErasesEverything(t *testing.T) {
 }
 
 // The refresh reads the same authority as the push and must reach the same decision.
+func TestRefreshWithoutAnAccountAnswer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		reason string
+		stored bool
+	}{
+		"cloud sync off alone waits for the account": {},
+		"a deletion grace is refused at once":        {reason: "go_deletion_refused", stored: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openTestStore(t)
+			var reads atomic.Int32
+			docs := docstoretest.OpenAccounted(t, docstore.Accounting{Enabled: func(ctx context.Context) bool {
+				if reads.Add(1) == 2 { // The projection is read first, then the account.
+					<-ctx.Done()
+				}
+				return false
+			}})
+			key := fmt.Sprintf("%x", sha256.Sum256([]byte("owner")))
+			flags := map[string]any{"go_owner_key": key, "go_revision": syncOffAt, "go_user_refused": true, "go_sync_off": true}
+			if tc.reason != "" {
+				flags[tc.reason] = true
+			}
+			if _, err := docs.Raw.Collection(privacyCollection).Doc(key).Set(t.Context(), flags); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			if err := s.refreshOwner(ctx, docs.Store, "owner"); (err == nil) != tc.stored {
+				t.Fatal(err)
+			}
+			var refused, purge bool
+			err := s.pool.QueryRow(t.Context(), "SELECT refused,purge_staging FROM session_owner_privacy WHERE uid='owner'").Scan(&refused, &purge)
+			if tc.stored && (err != nil || !refused || purge) || !tc.stored && !errors.Is(err, pgx.ErrNoRows) {
+				t.Fatalf("refused %t, keeps no audio %t, %v", refused, purge, err)
+			}
+			if reads.Load() != 2 {
+				t.Fatalf("%d reads, want the projection and the account", reads.Load())
+			}
+		})
+	}
+}
+
 func TestRefreshTellsCloudSyncOffFromOtherRefusals(t *testing.T) {
 	encrypted := map[string]any{"data_protection_level": "e2ee", "private_cloud_sync_enabled": false}
 	for name, tc := range map[string]struct {
