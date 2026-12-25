@@ -119,14 +119,12 @@ func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Ou
 	missing := "openai mint: no client secret in response"
 	switch r.Provider {
 	case "openai":
-		tooOld := p.olderThanMinimum(in.Header("X-App-Platform"), in.Header("X-App-Version"))
-		if !p.OpenAI || tooOld {
-			// Installed apps switch to Gemini on this answer. Windows repeats a 503 for 32 seconds first, but not a 502.
-			status := 503
-			if tooOld {
-				status = 502
-			}
-			return response(problem(status, "provider_not_configured", "OpenAI realtime is not configured", "OpenAI", true))
+		// Installed apps switch to Gemini on this answer. Windows repeats a 503 for 32 seconds first, but not a 502.
+		if p.olderThanMinimum(in.Header("X-App-Platform"), in.Header("X-App-Version")) {
+			return response(problem(502, "provider_not_configured", "OpenAI realtime is not configured", "OpenAI", true))
+		}
+		if !p.OpenAI {
+			return response(problem(503, "provider_not_configured", "OpenAI realtime is not configured", "OpenAI", true))
 		}
 		r.Model = "gpt-realtime-2.1"
 	case "gemini":
