@@ -231,8 +231,10 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     tests/integration/test_conversation_batch_purge_emulator.py \
     tests/integration/test_conversation_purge_coalescing_emulator.py \
     tests/integration/test_conversation_purge_mixed_version_emulator.py \
+    tests/integration/test_go_transcript_parts_app_delete_firestore.py \
     tests/integration/test_session_audio_purge_emulator.py \
     tests/integration/test_upload_originals_emulator.py \
+    tests/integration/test_transcript_parts_owner_edits_firestore.py \
     tests/unit/test_record_wal_handoff_emulator.py
 elif [[ "$phase" == run ]]; then
   echo "FAIL account and conversation erasure proofs: a loopback Firestore emulator is required" >&2
