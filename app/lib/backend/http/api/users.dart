@@ -520,8 +520,6 @@ Future<bool> deletePersonSpeechSample(String personId, int sampleIndex) async {
     url: '${Env.apiBaseUrl}v1/users/people/$personId/speech-samples/$sampleIndex',
     headers: {},
     method: 'DELETE',
-    // The index names whichever sample holds that place now: a resend would delete the next one.
-    retries: 0,
     body: '',
   );
   if (response == null) return false;

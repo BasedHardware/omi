@@ -90,15 +90,6 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
     await routeToPage(context, ConversationDetailPage(conversation: conversation));
   }
 
-  Future<void> _playPause(PeopleProvider provider, int personIdx, int sampleIdx, String url) async {
-    try {
-      await provider.playPause(personIdx, sampleIdx, url);
-    } catch (e) {
-      Logger.debug('Voice sample did not play: ${e.runtimeType}');
-      if (mounted) OmiFeedback.error(context, context.l10n.errorLoadingAudio);
-    }
-  }
-
   Future<void> _confirmDeleteSample(PeopleProvider provider, int personIdx, Person person, int sampleIdx) async {
     final connectivity = Provider.of<ConnectivityProvider>(context, listen: false);
     if (!connectivity.isConnected) {
@@ -112,8 +103,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
       confirmLabel: context.l10n.delete,
       destructive: true,
     );
-    if (!confirmed || await provider.deletePersonSample(personIdx, sampleIdx) || !mounted) return;
-    OmiFeedback.error(context, context.l10n.checkConnectionTryAgain);
+    if (confirmed) await provider.deletePersonSample(personIdx, sampleIdx);
   }
 
   /// A pinned person gets the name-bearing confirm; this is the only way to delete one.
@@ -218,7 +208,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
                     playing: provider.currentPlayingPersonIndex == index &&
                         provider.currentPlayingIndex == j &&
                         provider.isPlaying,
-                    onPlayPause: () => _playPause(provider, index, j, sample),
+                    onPlayPause: () => provider.playPause(index, j, sample),
                     onDelete: () => _confirmDeleteSample(provider, index, person, j),
                   ),
               ],
@@ -470,21 +460,32 @@ class PersonSampleRow extends StatelessWidget {
   final String title;
   final String? transcript;
   final bool playing;
-  final VoidCallback onPlayPause;
+
+  /// Throws when the sample cannot be loaded.
+  final Future<void> Function() onPlayPause;
   final VoidCallback onDelete;
+
+  Future<void> _playPause(BuildContext context) async {
+    try {
+      await onPlayPause();
+    } catch (e) {
+      Logger.debug('Voice sample did not play: ${e.runtimeType}');
+      if (context.mounted) OmiFeedback.error(context, context.l10n.errorLoadingAudio);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final hasTranscript = transcript != null && transcript!.isNotEmpty;
     return InkWell(
-      onTap: onPlayPause,
+      onTap: () => _playPause(context),
       child: Row(
         children: [
           OmiIconButton(
             icon: Icon(playing ? Icons.pause : Icons.play_arrow),
             label: playing ? l10n.pausePlayback : l10n.play,
-            onPressed: onPlayPause,
+            onPressed: () => _playPause(context),
           ),
           Expanded(
             child: Padding(

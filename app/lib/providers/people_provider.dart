@@ -229,14 +229,12 @@ class PeopleProvider extends BaseProvider {
     return updated;
   }
 
-  /// False when the delete is not confirmed. The list is then read again, because the sample may be
-  /// gone and the others may have moved up.
-  Future<bool> deletePersonSample(int personIdx, int sampleIdx) async {
+  Future<void> deletePersonSample(int personIdx, int sampleIdx) async {
     String personId = people[personIdx].id;
 
     final generation = _sessionGeneration;
     bool success = await _deleteSample(personId, sampleIdx);
-    if (generation != _sessionGeneration) return true;
+    if (generation != _sessionGeneration) return;
     if (success) {
       people[personIdx].speechSamples!.removeAt(sampleIdx);
       if (people[personIdx].speechSamples!.isEmpty) {
@@ -250,9 +248,7 @@ class PeopleProvider extends BaseProvider {
       notifyListeners();
     } else {
       Logger.debug('Failed to delete speech sample at index: $sampleIdx');
-      await setPeople();
     }
-    return success;
   }
 
   Future<void> deletePersonProvider(Person person) async {
