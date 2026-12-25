@@ -727,7 +727,11 @@ async def registered_record_response(
     ):
         # An unresolved Go replay, immutable prior receipt, or wrong device
         # must never fall through to an unrelated Python/Go dispatcher.
-        return _custody_conflict(response.wait_reason)
+        go_held = getattr(response, 'go_held', False)
+        response = _custody_conflict(response.wait_reason)
+        setattr(response, 'go_held', go_held)
+    if expired and replay_pin is not None:
+        refused_speech.count_refusal(uid, response)
     return response
 
 
@@ -761,6 +765,7 @@ async def _registered_record_response(
     if replay_pin is not None:
         owner = (loaded_conversation or {}).get('record_lane_owner')
         go_recording = True
+        go_held = False
         if owner != OWNER:
             response = _mismatch(ReplayMismatch.CALLER_OWNER)
         elif not conversation_id:
@@ -773,6 +778,7 @@ async def _registered_record_response(
                 go_recording = await run_blocking(
                     db_executor, store.run_read_only, lambda tx: _go_recording(tx, uid, conversation_id, content_id)
                 )
+                go_held = go_recording
                 # A Go-pinned owner's recording without a Go native_record fence is
                 # Python-owned batch_live_v1: settle it on the Python path below.
                 # Each Python WAL writer re-reads that fence in its transaction.
@@ -805,6 +811,7 @@ async def _registered_record_response(
             except Exception:
                 response = _pending(RecordUploadWait.RECEIPT_STATUS_READ_FAILED)
         if response is not None:
+            setattr(response, 'go_held', go_held)
             if response.status_code == 503:
                 go_session_intake.count_record_refusal(owner)
             return response
@@ -953,6 +960,23 @@ async def _registered_record_response(
                 session_id=recording_session_id,
                 artifacts=lambda: artifacts_for(store),
             )
+            if (
+                replay_pin is not None
+                and recording_session_id
+                and record_wal_device_shadow.same_platform(row.get('client_device_id'), client_device_id)
+            ):
+                refused_speech.launch(
+                    clock=measurement_clock,
+                    store=store,
+                    uid=uid,
+                    sid=recording_session_id,
+                    cid=conversation_id,
+                    source=source,
+                    device=row['client_device_id'],
+                    content_id=content_id,
+                    paths=paths,
+                    go='changed',
+                )
         return _pending(RecordUploadWait.OWNER_CONTEXT_MISMATCH)
     content, _ = record_identity(uid, conversation_id)
 
@@ -1146,7 +1170,7 @@ async def _registered_record_response(
             upload_response_attribution.mark_rollover(
                 response, outcome, s1=rollover_s1, unsigned=rollover_unsigned is not None
             )
-            if binding and replay_pin is None:
+            if binding:
                 refused_speech.launch(
                     clock=measurement_clock,
                     store=store,
@@ -1157,6 +1181,7 @@ async def _registered_record_response(
                     device=client_device_id,
                     content_id=content_id,
                     paths=paths,
+                    go=None if replay_pin is None else 'same',
                 )
             return response
     if expired and coverage_recovery_handle is not None and not coverage_recovery:

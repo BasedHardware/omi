@@ -511,10 +511,15 @@ def test_a_long_pass_keeps_at_most_its_smaller_window_in_flight():
 def test_a_slow_long_pass_does_not_starve_a_concurrent_short_finish():
     long_unit, long_read = recording(4000, offset=0)
     short_unit, short_read = recording(200, offset=5000)
-    blocked, release = threading.Event(), threading.Event()
+    filled, release = threading.Event(), threading.Event()
 
     def stall(provider):
-        blocked.set()
+        # The provider increments in_flight before calling hold; wait for the whole long window so
+        # worker spin-up does not race the concurrent short pass.
+        with provider.lock:
+            full = provider.in_flight >= fast_finish.LONG_PASS_WINDOW
+        if full:
+            filled.set()
         release.wait(10)
 
     slow = Provider(hold=stall)
@@ -522,7 +527,7 @@ def test_a_slow_long_pass_does_not_starve_a_concurrent_short_finish():
     thread = threading.Thread(target=lambda: results.update(long=run([long_unit], long_read, slow)[0]))
     thread.start()
     try:
-        assert blocked.wait(5)
+        assert filled.wait(5)
         started = time.monotonic()
         outcome, segments = run([short_unit], short_read, Provider())
         # Written while every long request is still stalled.

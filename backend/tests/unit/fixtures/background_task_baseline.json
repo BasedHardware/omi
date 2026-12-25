@@ -9,7 +9,7 @@
     },
     {
       "path": "utils/batch_pipeline/refused_speech.py",
-      "function": "launch",
+      "function": "_launch",
       "kind": "submit_with_context",
       "count": 1,
       "why": "SCA-10811 samples a decided 409 for aggregate metrics only. SIGKILL loses at most one sample per worker, the phone keeps its audio, the Redis marker expires and backend_server reaps the worker's temporary links."
