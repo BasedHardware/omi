@@ -121,9 +121,14 @@ final class ConnectorImportRunner: ObservableObject {
     )
 
     let sink = ProgressSink(runner: self, connectorID: connectorID, runToken: token)
+    // What an import reads for one account is never saved, or shown, for the next one.
+    let account = OwnerBoundWork.accountToBind()
     let task = Task { [weak self] in
-      let outcome = await operation(sink)
+      let outcome = await OwnerBoundWork.$account.withValue(account) { await operation(sink) }
       self?.finish(connectorID: connectorID, runToken: token, outcome: outcome)
+      if let account, !RuntimeOwnerIdentity.isAuthorizationCurrent(account) {
+        self?.runs[connectorID] = nil
+      }
     }
     tasks[connectorID] = task
     return task

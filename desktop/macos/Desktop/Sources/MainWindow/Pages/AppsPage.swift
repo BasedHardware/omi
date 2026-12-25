@@ -1133,6 +1133,7 @@ final class ImportConnectorStatusStore: ObservableObject {
     availabilityText: String? = nil,
     syncedAt: Date = Date()
   ) {
+    guard (try? OwnerBoundWork.require()) != nil else { return }
     var metrics = metricsByID[connectorID] ?? ConnectorMetrics()
     if let sourceCount {
       metrics.sourceCount = max(sourceCount, 0)
