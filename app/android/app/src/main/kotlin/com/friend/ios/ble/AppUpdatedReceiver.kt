@@ -6,9 +6,11 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.friend.ios.R
+import java.util.Locale
 
 /**
  * An app update kills the process and Android restarts neither a sticky service nor the
@@ -29,7 +31,8 @@ class AppUpdatedReceiver : BroadcastReceiver() {
     }
 
     private fun showReconnectNotice(app: Context) {
-        val title = app.getString(R.string.app_updated_title)
+        val texts = inAppLanguage(app)
+        val title = texts.getString(R.string.app_updated_title)
         val manager = app.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, title, NotificationManager.IMPORTANCE_DEFAULT)
@@ -39,12 +42,22 @@ class AppUpdatedReceiver : BroadcastReceiver() {
             NOTIFICATION_ID,
             NotificationCompat.Builder(app, CHANNEL_ID)
                 .setContentTitle(title)
-                .setContentText(app.getString(R.string.app_updated_reconnect))
+                .setContentText(texts.getString(R.string.app_updated_reconnect))
                 .setSmallIcon(BleForegroundStart.NOTIFICATION_ICON)
                 .setContentIntent(PendingIntent.getActivity(app, 0, launch, PendingIntent.FLAG_IMMUTABLE))
                 .setAutoCancel(true)
                 .build(),
         )
+    }
+
+    /** The language picked in Omi (LocaleProvider) can differ from the phone's. */
+    private fun inAppLanguage(app: Context): Context {
+        val language = app.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+            .getString("flutter.app_locale", null) ?: return app
+        val config = Configuration(app.resources.configuration)
+        // Android files Norwegian under nb.
+        config.setLocale(Locale.forLanguageTag(if (language == "no") "nb" else language))
+        return app.createConfigurationContext(config)
     }
 
     companion object {

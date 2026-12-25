@@ -2,13 +2,16 @@ package com.friend.ios.ble
 
 import android.app.Application
 import android.app.NotificationManager
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
+import android.content.res.Configuration
 import android.content.res.Resources
 import com.friend.ios.R
+import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -34,20 +37,43 @@ class AppUpdatedReceiverTest {
     private val context = object : ContextWrapper(app) {
         override fun getApplicationContext(): Context = this
         override fun getResources(): Resources = texts
+        override fun createConfigurationContext(config: Configuration): Context {
+            language = config.locales[0].language
+            return this
+        }
     }
+    private var language: String? = null
     private val address = "AA:BB:CC:DD:EE:FF"
 
     @Before fun connectedOwnerWithBackgroundModeOff() {
         shadowOf(app).grantPermissions("android.permission.BLUETOOTH_CONNECT")
         prefs("ble_config").putString("managed_device", "$address|true").commit()
         DeviceHealthPersistence.setPolicy(app, true, 7, true)
-        DeviceHealthPersistence.sessions(app).start(address, 1000, "1.0+1")
+        run(startedAt = 1_000, endedAt = 90_000)
+        DeviceHealthPersistence.sessions(app).start(address, 5_000, "1.0+1")
+        updatedAt(90_500)
+        bluetooth(true)
+        OmiBleManager.isAppForeground = false
         val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(app.packageName)
         val activity = ActivityInfo().apply { packageName = app.packageName; name = "com.friend.ios.MainActivity" }
         shadowOf(app.packageManager).addResolveInfoForIntent(launcher, ResolveInfo().apply { activityInfo = activity })
     }
 
     private fun prefs(name: String) = app.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
+
+    /** What MyApp records about the process that ended before this one. */
+    private fun run(startedAt: Long, endedAt: Long?) = prefs("ble_diagnostics")
+        .putLong("previous_run_started_at_ms", startedAt)
+        .putString("previous_run_exit", JSONObject().put("exit", endedAt?.let { JSONObject().put("timestamp_ms", it) }
+            ?: JSONObject.NULL).toString())
+        .commit()
+
+    private fun updatedAt(time: Long) {
+        shadowOf(app.packageManager).getInternalMutablePackageInfo(app.packageName).lastUpdateTime = time
+    }
+
+    private fun bluetooth(on: Boolean) =
+        shadowOf(app.getSystemService(BluetoothManager::class.java).adapter).setEnabled(on)
 
     private fun update(action: String = Intent.ACTION_MY_PACKAGE_REPLACED) =
         AppUpdatedReceiver().onReceive(context, Intent(action))
@@ -97,6 +123,44 @@ class AppUpdatedReceiverTest {
         shadowOf(app).denyPermissions("android.permission.BLUETOOTH_CONNECT")
         update()
         assertTrue(notices().isEmpty())
+    }
+
+    @Test fun `no notice when a crash or reboot ended the link before the update`() {
+        updatedAt(3 * 24 * 3600_000L)
+        update()
+        assertTrue(notices().isEmpty())
+    }
+
+    @Test fun `no notice when the updated process never held the link`() {
+        // The row is from an older run; a push started this one, or an earlier update asked already.
+        run(startedAt = 60_000, endedAt = 90_000)
+        update()
+        assertTrue(notices().isEmpty())
+    }
+
+    @Test fun `no notice when Android did not record the exit`() {
+        run(startedAt = 1_000, endedAt = null)
+        update()
+        assertTrue(notices().isEmpty())
+    }
+
+    @Test fun `no notice with Bluetooth off or with the app already open`() {
+        bluetooth(false)
+        update()
+        bluetooth(true)
+        OmiBleManager.isAppForeground = true
+        update()
+        assertTrue(notices().isEmpty())
+    }
+
+    @Test fun `the notice uses the language picked in Omi`() {
+        prefs("FlutterSharedPreferences").putString("flutter.app_locale", "de").commit()
+        update()
+        assertEquals("de", language)
+        prefs("FlutterSharedPreferences").putString("flutter.app_locale", "no").commit()
+        update()
+        assertEquals("nb", language)
+        assertEquals(1, notices().size)
     }
 
     @Test fun `other broadcasts are ignored`() {
