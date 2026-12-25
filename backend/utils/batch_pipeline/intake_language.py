@@ -48,8 +48,10 @@ async def classify_unsampled_unit(classify, memo, store, item, input_language, w
     """A unit's LID decision from its speech, like a sampled upload's: a quiet start alone reads as ja or nb.
 
     With too little speech to name a language the person's own one is used. Without one the whole unit is
-    probed, and that answer never decides the rest of the conversation.
+    probed, and that answer never decides the rest of the conversation. While the vendor's LID is down the
+    whole unit is asked as well: the worker takes a self-hosted answer only about the unit's own first 30 s.
     """
+    whole, unremembered = wav, ConversationLanguageMemo(store, item.owner_id, None, input_language)
     if batch_language.would_probe(input_language):
         if (reused := await memo.reusable()) is not None:
             return reused
@@ -67,11 +69,15 @@ async def classify_unsampled_unit(classify, memo, store, item, input_language, w
             if len(speech) >= SPEECH_FLOOR_SECONDS * 32000:
                 wav = audio_unit(0, speech).wav
             else:
-                memo = ConversationLanguageMemo(store, item.owner_id, None, input_language)  # remembers nothing
+                memo = unremembered
                 own = language_inheritance_enabled() and inherited_language(
                     target.get('language'), user.get('language')
                 )
                 if own and language_class(own) == 'supported' and item.duration_seconds <= SAMPLE_SCAN_SECONDS:
                     return batch_language.LanguageDecision(own, 1.0, 'declared')
     decision, _ = await classify(memo, store, item, input_language, wav)
+    if wav is not whole and decision.evidence != 'audio_lid':
+        decision, _ = await classify(unremembered, store, item, input_language, whole)
+        if not decision.parakeet_safe:  # a vendor back by now may have named the quiet start
+            decision = batch_language.LanguageDecision('und', 0.0, 'unavailable')
     return decision

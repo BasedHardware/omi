@@ -12,12 +12,16 @@ import wave
 import numpy as np
 import pytest
 
+from config.prerecorded_language import language_class
+from diarizer.batch_pipeline_models import stt_language
 from tests.unit.test_batch_language_eligibility import admitted, upload
 from utils import funded_processing, stt_cap_dispatch
 from utils.batch_pipeline import intake_language
 from utils.batch_pipeline.audio import audio_unit
 from utils.batch_pipeline.language_decision_reuse import ConversationLanguageMemo
+from utils.stt import batch_language
 from utils.stt.batch_language import LanguageDecision
+from utils.stt.language_gate import SelfVerdict
 
 RATE = 16000
 PUBLIC_SPEECH = Path(__file__).parents[2] / 'testing/pipeline_lab/speakers/fixtures/public-libri/conversations'
@@ -64,6 +68,7 @@ async def multi_upload(monkeypatch, pcm, *, decision=hears_japanese_in_quiet, la
     )
     # The recording is stored whole whatever the language says.
     assert admitted(response, staged) and staged[0].duration_seconds == len(pcm) / (2 * RATE)
+    probe.staged_item = staged[0]
     return probe
 
 
@@ -116,3 +121,67 @@ def test_the_scan_stops_once_it_has_thirty_seconds_of_speech(monkeypatch):
     monkeypatch.setattr(local_vad, 'offline_pcm_speech_segments', scan)
     assert len(intake_language.leading_speech(audio_unit(0, quiet(300)).wav)) == 30 * 2 * RATE
     assert scan.call_count == 2
+
+
+def self_hosted(quiet_start, voice):
+    """The self-hosted gate's answers as (language, P(supported)), or None while it is missing too."""
+
+    def answer(probe, *, surface):
+        with wave.open(io.BytesIO(probe), 'rb') as source:
+            seconds = source.getnframes() / RATE
+        heard = quiet_start if loudness(probe) < 100 else voice
+        return None if heard is None else SelfVerdict(heard[0], heard[1], heard[1], seconds)
+
+    return answer
+
+
+SURE, UNSURE = ('en', 0.99), ('en', 0.6)
+UNAVAILABLE = LanguageDecision('und', 0.0, 'unavailable')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'start,quiet_start,voice,read',
+    [
+        (0, UNSURE, SURE, 'en'),
+        (0, UNSURE, UNSURE, 'und'),
+        (0, None, None, 'und'),
+        (35, UNSURE, SURE, 'und'),
+        (35, SURE, SURE, 'en'),
+        (35, UNSURE, UNSURE, 'und'),
+        (35, None, None, 'und'),
+    ],
+)
+async def test_the_worker_can_read_what_intake_froze_while_the_vendor_is_down(
+    monkeypatch, start, quiet_start, voice, read
+):
+    """Real resolver and real worker reader. 'und' leaves for the multilingual lane, which waits for a vendor."""
+    down = Mock(side_effect=lambda *_a, outcome_sink, **_k: outcome_sink.append('http_5xx') or UNAVAILABLE)
+    monkeypatch.setattr(batch_language, 'detect', down)
+    monkeypatch.setattr(batch_language.language_gate, 'self_detect', self_hosted(quiet_start, voice))
+    pcm = (quiet(start) if start else b'') + speech(8)
+    probe = await multi_upload(monkeypatch, pcm, decision=batch_language.resolve_language)
+    item, context = probe.staged_item, probe.staged_context
+    frozen = stt_language(
+        context,
+        duration_seconds=item.duration_seconds,
+        expected_owner_id=item.owner_id,
+        expected_segment_id=item.segment_id,
+    )
+    assert frozen == context['stt_language'] == read
+    if read == 'en':
+        assert context['stt_language_evidence'] == 'self_lid'
+        assert context['stt_language_probe_seconds'] == min(len(pcm) / (2 * RATE), 30)
+    else:
+        # Unknown is what sends a unit to the multilingual lane instead of the GPU worker that refuses it.
+        assert language_class(read) == 'unknown' and context['stt_language_evidence'] == 'unavailable'
+
+
+@pytest.mark.asyncio
+async def test_a_vendor_back_for_the_second_question_does_not_name_the_quiet_start(monkeypatch):
+    remembered = AsyncMock()
+    monkeypatch.setattr(ConversationLanguageMemo, 'remember', lambda memo, *_: remembered(memo.enabled))
+    answers = iter([LanguageDecision('en', 0.99, 'self_lid', 7.0), LanguageDecision('ja', 0.99, 'audio_lid', 30.0)])
+    probe = await multi_upload(monkeypatch, quiet(35) + speech(8), decision=lambda *_a, **_k: next(answers))
+    assert probe.call_count == 2 and probe.staged_context['stt_language'] == 'und'
+    assert remembered.await_args.args == (False,)  # one bad moment never decides the conversation

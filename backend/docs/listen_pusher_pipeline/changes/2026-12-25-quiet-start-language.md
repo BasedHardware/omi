@@ -13,6 +13,9 @@ at a time and stops at 30 s of speech or at `SAMPLE_SCAN_SECONDS`.
 - An unsure answer about real speech still goes to the multilingual vendor: these are people known to speak a language
   Parakeet cannot serve.
 - A failed speech check probes the whole unit as before and counts as a `sync_dispatch` fallback (`vad_failed`).
+- While the vendor's LID is down, the whole unit is asked as well, as before. The worker accepts a self-hosted answer
+  only about the unit's own first 30 s, so an answer about the packed speech would be refused as an unsupported
+  language. An answer that is not safe for Parakeet is frozen as unknown and takes the multilingual route.
 
 Only the language changes. The recording is stored, admitted and shown exactly as before, and nothing is closed as
 silent by this. Uploads that inherit a language, and owners whose batch intake runs in Go, never reach this probe.
