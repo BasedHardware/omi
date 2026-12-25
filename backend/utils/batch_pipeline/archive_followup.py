@@ -1,0 +1,247 @@
+"""Bounded, repeatable archive metadata delivery on the periodic maintenance owner."""
+
+import asyncio
+import json
+import logging
+import time
+
+from google.api_core.exceptions import NotFound
+from google.cloud import firestore
+from google.cloud.firestore_v1.base_query import FieldFilter
+from prometheus_client import Gauge
+
+from config.record_audio import record_identity
+from database import archive_links as links
+from database._client import db
+from database.sync_content_documents import sync_content_document
+from utils.executors import run_blocking, sync_executor
+from utils.other import storage
+from utils.other.private_sync_get_metrics import Reader, object_get_reader
+
+logger = logging.getLogger(__name__)
+_next_counts = 0.0
+
+
+def patch(blob, uid, ids, uncertain):
+    if not blob.name.startswith((f'raw-mobile-batch/{uid}/', f'raw-sync/{uid}/')) or any(
+        part in ('', '.', '..') for part in blob.name.split('/')
+    ):
+        raise ValueError('archive owner mismatch')
+    blob.reload(timeout=5, retry=None)
+    metadata = dict(blob.metadata or {})
+    previous = links.final_ids(metadata)
+    combined = sorted(previous | set(ids))
+    if not combined:
+        return previous
+    metadata[links.FINAL] = json.dumps(combined, separators=(',', ':'))
+    if uncertain or len(combined) > 1:
+        metadata[links.UNCERTAIN] = 'true'
+    if metadata != blob.metadata:
+        blob.metadata = metadata
+        blob.patch(
+            if_generation_match=int(blob.generation),
+            if_metageneration_match=int(blob.metageneration),
+            timeout=5,
+            retry=None,
+        )
+    return set(combined)
+
+
+def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partial):
+    """The final deletion and redirect reads share the queue acknowledgement transaction."""
+    ref = snapshot.reference
+
+    @firestore.transactional
+    def commit(tx):
+        current = ref.get(transaction=tx)
+        if current.update_time != snapshot.update_time:
+            return
+        row = current.to_dict()
+        uid = row['owner']
+        resolved = dict(edges)
+        states = [links.resolve(client, uid, cid, tx, resolved) for cid in applied]
+        deleted = {cid for cid, state in states if state == 'deleted'}
+        now = time.time()
+        if deleted or suppressed:
+            debt = links.collection(client).document(links.key('missed', uid, blob.name, str(blob.generation)))
+            previous = debt.get(transaction=tx).to_dict() or {}
+            since = previous.get('since', now)
+            tx.set(
+                debt,
+                {
+                    **previous,
+                    'owner': uid,
+                    'path': blob.name,
+                    'generation': int(blob.generation),
+                    'state': 'missed',
+                    'deleted': sorted(deleted.union(previous.get('deleted', []))),
+                    'since': since,
+                    'missed_since': since,
+                    'due': now + 86400,
+                    'uncertain': bool(suppressed or uncertain or previous.get('uncertain')),
+                    **({'expiry': row['expiry'], 'missed_expiry': row['expiry']} if row.get('expiry') else {}),
+                },
+            )
+        changed = set(resolved.values()) - applied
+        unknown = any(state == 'unknown' for _, state in states)
+        source = row.get('merge_source')
+        if source and source in applied and source not in resolved and source not in deleted:
+            unknown = True
+        if unknown and not changed and row.get('offset', 0) + 1 < len(row['paths']):
+            # One missing destination must not strand unrelated siblings.
+            child = links.collection(client).document(links.key('retry', ref.id, blob.name, str(blob.generation)))
+            tx.set(
+                child,
+                {
+                    **{k: v for k, v in row.items() if not k.endswith(('_since', '_expiry'))},
+                    'paths': [blob.name],
+                    'offset': 0,
+                    'generation': int(blob.generation),
+                    'state': 'unresolved',
+                    'unresolved_since': row['since'],
+                    'edges': resolved,
+                    'due': now + 3600,
+                    **({'unresolved_expiry': row['expiry']} if row.get('expiry') else {}),
+                },
+            )
+            tx.update(ref, {'offset': row.get('offset', 0) + 1, 'due': now})
+        elif changed or unknown:
+            tx.update(
+                ref, {**links.transition(row, 'unresolved'), 'edges': resolved, 'due': now + (1 if changed else 3600)}
+            )
+        elif row.get('offset', 0) + 1 < len(row['paths']):
+            tx.update(ref, {'offset': row.get('offset', 0) + 1, 'edges': resolved, 'due': now})
+        elif partial:
+            tx.update(ref, {**links.transition(row, 'waiting'), 'offset': 0, 'edges': resolved, 'due': now + 300})
+        else:
+            tx.delete(ref)
+
+    commit(client.transaction())
+
+
+def deliver(client, bucket, snapshot):
+    row = snapshot.to_dict()
+    uid = row['owner']
+    option = client.write_option(last_update_time=snapshot.update_time)
+    ref = snapshot.reference
+    if row['state'] == 'missed':
+        blob = bucket.blob(row['path'], generation=row['generation'])
+        if blob.exists(timeout=5, retry=None):
+            ref.update({'due': time.time() + 86400}, option=option)
+        else:
+            ref.delete(option=option)
+        return
+    ids = set(row.get('ids', []))
+    suppressed = row.get('suppressed', False)
+    uncertain = row.get('uncertain', False)
+    partial = row.get('partial', False)
+    if row['state'] == 'waiting':
+        # Cache hit, live alias, Go handback, or admission still pending.
+        ledger = sync_content_document(client, uid, row['content']).get().to_dict() or {}
+        canonical = ledger.get('record_content_id')
+        if canonical and row.get('hint') and canonical == record_identity(uid, row['hint'])[0]:
+            # A coverage alias can be a snapshot of an unfinished recording.
+            latest = sync_content_document(client, uid, canonical).get().to_dict() or {}
+            if latest.get('status') == 'completed' and latest.get('job_id') == ledger.get('job_id'):
+                ledger = latest
+        result = ledger.get('result') or {}
+        if ledger.get('status') != 'completed':
+            attempts = row.get('attempts', 0) + 1
+            delay = min(86400, 60 * 2 ** min(attempts, 11))
+            if time.time() - row['since'] > 600 and not any(
+                bucket.blob(name).exists(timeout=5, retry=None) for name in row['paths']
+            ):
+                ref.delete(option=option)
+            else:
+                ref.update({'attempts': attempts, 'due': time.time() + delay}, option=option)
+            return
+        expiry = ledger.get('expires_at')
+        ids.update(links.destinations(result))
+        suppressed |= links.suppressed(result)
+        # A cached ledger may have lost the original joined membership.
+        ref.update(
+            {
+                **links.transition(row, 'ready'),
+                'ids': sorted(ids),
+                **({'expiry': expiry.timestamp(), 'ready_expiry': expiry.timestamp()} if expiry else {}),
+                'uncertain': True,
+                'suppressed': suppressed,
+                'partial': False,
+                'due': time.time(),
+            },
+            option=option,
+        )
+        return
+    if not ids and not suppressed:
+        if partial:
+            ref.update({**links.transition(row, 'waiting'), 'due': time.time() + 300}, option=option)
+        else:
+            ref.delete(option=option)
+        return
+    edges = dict(row.get('edges', {}))
+    for cid in ids:
+        links.resolve(client, uid, cid, edges=edges)
+    name = row['paths'][row.get('offset', 0)]
+    blob = bucket.blob(name, generation=row.get('generation'))
+    try:
+        applied = patch(blob, uid, ids.union(edges.values()), uncertain)
+    except NotFound:
+        if time.time() - row['since'] < 600:
+            raise
+        applied, edges, suppressed = set(), {}, False
+    settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partial)
+
+
+@object_get_reader(Reader.ARCHIVE_RECONCILE)
+def reconcile(snapshot):
+    row = snapshot.to_dict()
+    bucket = storage.get_private_cloud_sync_bucket()
+    try:
+        with storage.owner_storage_write_gate(row['owner'], bucket):
+            deliver(db, bucket, snapshot)
+    except Exception:
+        snapshot.reference.update(
+            {'due': time.time() + 300}, option=db.write_option(last_update_time=snapshot.update_time)
+        )
+        raise
+
+
+WAITING = Gauge('omi_sync_archive_waiting_rows', 'Outstanding archive work', ['cause'])
+OLDEST = Gauge('omi_sync_archive_oldest_seconds', 'Age of oldest outstanding archive work', ['cause'])
+OVERDUE = Gauge('omi_sync_archive_overdue_rows', 'Archive work over 30 days beyond original expiry', ['cause'])
+
+
+def report(work, now):
+    for state in ('waiting', 'ready', 'unresolved', 'missed'):
+        since = state + '_since'
+        oldest = next(work.order_by(since).select([since]).limit(1).stream(), None)
+        age = max(0, now - oldest.to_dict()[since]) if oldest else 0
+        count = work.where(filter=FieldFilter('state', '==', state)).count().get()[0][0].value
+        overdue = work.where(filter=FieldFilter(state + '_expiry', '<', now - 30 * 86400)).count().get()[0][0].value
+        WAITING.labels(state).set(count)
+        OLDEST.labels(state).set(age)
+        OVERDUE.labels(state).set(overdue)
+        logger.info('event=archive_followup cause=%s rows=%d oldest_seconds=%d overdue=%d', state, count, age, overdue)
+
+
+def due(work):
+    return list(work.where(filter=FieldFilter('due', '<=', time.time())).order_by('due').limit(64).stream(timeout=5))
+
+
+async def sweep():
+    global _next_counts
+    work = links.collection(db)
+    deadline = time.monotonic() + 4
+    page = await run_blocking(sync_executor, due, work)
+    for index in range(0, len(page), 4):
+        results = await asyncio.gather(
+            *(run_blocking(sync_executor, reconcile, row) for row in page[index : index + 4]), return_exceptions=True
+        )
+        for error in results:
+            if isinstance(error, Exception):
+                logger.warning('event=archive_followup outcome=retry exception_type=%s', type(error).__name__)
+        if time.monotonic() >= deadline:
+            break
+    if time.monotonic() >= _next_counts:
+        _next_counts = time.monotonic() + 600
+        await run_blocking(sync_executor, report, work, time.time())

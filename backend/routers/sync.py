@@ -1460,7 +1460,7 @@ async def sync_local_files_v2(
             if archive_paths:
                 await run_blocking(sync_executor, delete_rejected_upload_archives, uid, job_id, archive_paths)
 
-        async def archive_originals(*, verified_cid: str | None = None):
+        async def archive_originals(*, verified_cid: str | None = None, hint_cid: str | None = None):
             nonlocal archive_paths
             if archive_paths is not None:
                 return
@@ -1476,6 +1476,8 @@ async def sync_local_files_v2(
                     'device_model': x_omi_device_model if isinstance(x_omi_device_model, str) else None,
                     'conversation_id': verified_cid or (conversation_id if isinstance(conversation_id, str) else None),
                     'sync_job_id': job_id,
+                    '_archive_content': content_id,
+                    '_archive_hint': hint_cid or verified_cid,
                 },
             )
 

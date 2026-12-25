@@ -14,7 +14,7 @@ from google.cloud import firestore
 from google.cloud.storage.retry import DEFAULT_RETRY
 from prometheus_client import Counter
 
-from database import legal_holds as holds
+from database import archive_links, legal_holds as holds
 
 logger = logging.getLogger(__name__)
 GCS_DELETES = Counter(
@@ -36,10 +36,11 @@ def recoverable() -> bool:
     return not (os.getenv('BUCKET_CANONICAL_AUDIO') or os.getenv('OMI_LOCAL_STORAGE_ROOT'))
 
 
-def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs):
+def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs, merged_into=None):
     # Original sync files may span conversations; deleting a linked
     # conversation removes the shared original too, so its audio cannot
     # remain in another conversation's canonical object.
+    cache = {}
     for prefix in ('raw-sync', 'raw-mobile-batch'):
         for blob in list(bucket.list_blobs(prefix=f'{prefix}/{uid}/', versions=True)):
             metadata = blob.metadata or {}
@@ -52,6 +53,8 @@ def delete_linked_originals(bucket, uid, conversation_id, *, real_gcs):
                     delete_generation(blob)
                 else:
                     blob.delete()
+            elif real_gcs and archive_links.FINAL in metadata:
+                archive_links.observe_delete(uid, blob, conversation_id, cache, merged_into)
 
 
 def _check_target(uid, path, generation, metageneration):

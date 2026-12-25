@@ -94,7 +94,7 @@ from utils.other.audio_chunk_replay import (
 from utils.other import temporary_files
 from utils.other.deferred_delete import DeferredDeleter
 from utils.other.local_storage import create_storage_client, iam_signing_kwargs, local_public_url
-from database import users as users_db, conversation_tombstones
+from database import archive_links, users as users_db, conversation_tombstones
 import logging
 
 logger = logging.getLogger(__name__)
@@ -1362,7 +1362,9 @@ def delete_conversation_audio_files(uid: str, conversation_id: str, *, merged_in
                 tolerate_object_races=False,
             )
         if bucket_name == private_cloud_sync_bucket:
-            audio_purge.delete_linked_originals(bucket, uid, conversation_id, real_gcs=uses_real_gcs_bucket(bucket))
+            audio_purge.delete_linked_originals(
+                bucket, uid, conversation_id, real_gcs=uses_real_gcs_bucket(bucket), merged_into=merged_into
+            )
         invalidate_pack_index(bucket, uid, conversation_id)
     if blocked:
         raise StoragePrefixPurgeBlocked(blocked, unverified=unverified)
@@ -2756,12 +2758,17 @@ def archive_capture_bytes(
         raise ValueError('invalid deterministic manifest identity')
     path = f'{prefix}/{uid}/{name}/{manifest_identity or digest}.bin{suffix}'
     blob = bucket.blob(path)
+    metadata = dict(metadata)
+    content = metadata.pop('_archive_content', None)
+    hint = metadata.pop('_archive_hint', None)
     blob.metadata = provenance(raw, {**metadata, 'encrypted': str(encrypted).lower()})
     custody_conversation = (
         metadata.get('conversation_id') if metadata.get('custody_schema') == 'audio_custody_v1' else None
     )
     created = True
     with owner_storage_write_gate(uid, bucket):
+        if content and prefix == 'raw-mobile-batch' and uses_real_gcs_bucket(bucket):
+            archive_links.register(uid, content, path, hint)
         # Before the write only: a live operation's socket lease may answer (SCA-3508 L1).
         with live_privacy_lease.before_write():
             deleted = bool(custody_conversation) and conversation_tombstones.is_deleted(uid, str(custody_conversation))
@@ -2926,6 +2933,11 @@ def link_archive_captures(uid: str, paths: List[str], conversation_ids: List[str
 
 
 def _archive_linked(metadata: Dict[str, Any]) -> bool | None:
+    try:
+        if archive_links.final_ids(metadata):
+            return True
+    except (ValueError, TypeError):
+        return None
     if metadata.get('conversation_id') not in (None, '', 'unknown'):
         return True
     try:

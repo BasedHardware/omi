@@ -67,6 +67,7 @@ from utils.batch_pipeline.allowance_hold import OWNER_BATCH_SIZE, AllowanceHolds
 from utils.batch_pipeline.allowance_grace import AutoGrace
 from utils.batch_pipeline.retention import CLEANUP_LEASE_TTL_SECONDS, CLEANUP_TICK_SECONDS, cleanup_completed_artifacts
 from utils.sync.stage import current_stage
+from utils.batch_pipeline import archive_followup
 from utils.sync import reprocess
 
 HELD_PARTIAL_INTERVAL_SECONDS = 300
@@ -979,6 +980,8 @@ def start_serving_from_env():
                 await observe_stock_pass(
                     service.reconcile_async(recover_quarantine=recover_inline, periodic=True, run_held_expiry=False)
                 )
+                if service.recent_lead.current() is True:
+                    await archive_followup.sweep()
             except Exception as error:
                 logging.getLogger(__name__).error(
                     'event=batch_serving outcome=retry exception_type=%s', type(error).__name__

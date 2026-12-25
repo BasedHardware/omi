@@ -19,6 +19,10 @@
 schema_version: 1
 
 firestore_collections:
+  sync_archive_links: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links and missed deletions until resolved or owner erasure"}
+  sync_archive_links_dev: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links and missed deletions until resolved or owner erasure"}
+  sync_archive_links_local: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links and missed deletions until resolved or owner erasure"}
+  sync_archive_links_offline: {"retention_class": "user_data", "owner": "field:owner", "notes": "Pending archive links and missed deletions until resolved or owner erasure"}
   users: {"retention_class": "user_data", "notes": "Canonical user accounts", "owner": "code"}
   conversations: {"retention_class": "user_data", "notes": "User conversations"}
   people: {"retention_class": "user_data", "notes": "User-defined speaker profiles"}
@@ -149,6 +153,8 @@ firestore_collections:
   x_connector_users: {"retention_class": "user_data", "owner": "doc_id"}
 
 gcs_prefixes:
+  raw-mobile-batch/: {"retention_class": "user_data", "notes": "Private originals. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
+  raw-sync/: {"retention_class": "user_data", "notes": "Private originals. final_conversation_ids and final_conversation_ids_uncertain are owner-scoped metadata."}
   merged/: {"retention_class": "internal_ttl:3d", "notes": "Derived merged audio cache (prod.json Delete 3d)"}
   playback/: {"retention_class": "internal_ttl:30d", "notes": "Derived playback audio cache (prod.json Delete 30d)"}
   chunks/: {"retention_class": "coldline:30d", "notes": "Capture audio chunks (Coldline 30d; retained until user erasure)"}

@@ -14,7 +14,7 @@ from math import isfinite
 from time import time
 from typing import Any
 
-from database import batch_pipeline_queue_flow as flow
+from database import archive_links, batch_pipeline_queue_flow as flow
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import track_queue_transaction
 from google.cloud import firestore
@@ -345,7 +345,13 @@ class ProjectionStore:
                 'enrichment_required': False,
                 'disposition': 'output_deleted',
             }
+            archive_rows = archive_links.prepare(self.client, transaction, binding, session.ledger)
             sibling_held = session.write_receipt(transaction, settled)
+            # Preserve the destination before the receipt drops it. A partial
+            # link cannot release the waiter for the remaining siblings.
+            archive_links.publish(
+                transaction, archive_rows, {'updated_memories': [output], 'deleted_output_segments': 1}, partial=True
+            )
             return settled, sibling_held
 
         settled, sibling_held = self.run(commit, policy=policy)
@@ -997,6 +1003,7 @@ class ProjectionStore:
             members = coalescing_completion.prepare(
                 self.client, self.store.namespace, transaction, binding, session.ledger
             )
+            archive_rows = archive_links.prepare(self.client, transaction, binding, session.ledger)
             delivered_uploads.extend(member for _, _, member, _ in members)
             coalescing_receipts.extend(
                 ('intakes', member['job_id']) for member in (session.ledger.get('coalescing') or {}).get('members', [])
@@ -1209,6 +1216,7 @@ class ProjectionStore:
                     if suppressed != old:
                         # Repair an older completion's output only. Its usage
                         # and original part receipts remain unchanged.
+                        archive_links.publish(transaction, archive_rows, suppressed, old)
                         transaction.update(session.ledger_ref, {'result': suppressed})
                         for sibling in live_siblings:
                             transaction.update(self.ref('jobs', sibling), {'client_result': suppressed})
@@ -1227,6 +1235,7 @@ class ProjectionStore:
                         'updated_memories': updated,
                         'deleted_output_segments': deleted_output_count,
                     }
+                archive_links.publish(transaction, archive_rows, old, session.ledger.get('result'))
                 coalescing_completion.write(transaction, members, old, now)
                 return old, False, 0
             # Part-level attribution need not sum to the worker's speech union
@@ -1495,6 +1504,7 @@ class ProjectionStore:
                 )
             from database.sync_ledger import complete_batch_projection_in_transaction
 
+            archive_links.publish(transaction, archive_rows, result, session.ledger.get('result'), completed_at=now)
             complete_batch_projection_in_transaction(
                 transaction,
                 session.ledger_ref,
@@ -1694,6 +1704,7 @@ class ProjectionStore:
             ):
                 raise ProjectionBlocked('content ledger owner lost')
             check_retained_target(self.client, transaction, binding)
+            archive_rows = archive_links.prepare(self.client, transaction, binding, ledger)
             receipts, seconds, held = [], 0.0, 0
             settled_ids = []
             finish_jobs = []
@@ -1791,6 +1802,7 @@ class ProjectionStore:
             chain = charge_chain(ledger) if ledger.get('status') == BATCH_PARTIAL_STATUS else ([0.0], [])
             if not source_deleted:
                 self._commit_usage(transaction, ledger_ref, ledger, binding, accounting, seconds, now)
+            archive_links.publish(transaction, archive_rows, result, ledger.get('result'), partial=True)
             complete_batch_partial_in_transaction(
                 transaction,
                 ledger_ref,

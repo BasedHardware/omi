@@ -1587,7 +1587,7 @@ async def _answer_registered_upload(
             return start_response(held)
 
     if before_coverage is not None:
-        await before_coverage()
+        await before_coverage(hint_cid=conversation_id)
     from utils.batch_pipeline.record_lease_append import rearm_partial, retain_upload
 
     coverage_key = identity = None
