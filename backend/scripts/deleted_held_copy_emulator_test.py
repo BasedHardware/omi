@@ -202,13 +202,13 @@ class Owner:
     def assert_erased(self, path):
         assert path not in self.bucket.objects, f'the copy is still stored; hold states {self.states()}'
 
-    def transcribed(self, segment):
+    def transcribed(self, segment, **projection):
         self.client.collection(f'{NS}_results').document(segment).set(
             {
                 'owner_id': self.uid,
                 'owner_key': privacy_owner_key(self.uid),
                 'segment_id': segment,
-                'projection': {'state': 'ready', 'conversation_id': 'live'},
+                'projection': {'state': 'ready', 'conversation_id': 'live', **projection},
                 'projection_state': 'completed',
             }
         )
@@ -546,6 +546,28 @@ def shared_upload_that_lost_a_part_to_a_manual_merge(owner):
         assert upload['segment_ids'] == [f'bp_{needed}-1'], upload['segment_ids']
         assert owner.kept_reason(needed) == why, owner.kept_reason(needed)
         owner.delete(f'gone-{needed}')
+        owner.sweep(slow_pass_arrived=True)
+        (owner.assert_kept if why else owner.assert_erased)(path)
+
+
+def shared_upload_whose_merged_part_was_settled_as_deleted(owner):
+    """Projection may reach a part after its tombstone is written and before its job is purged. The part then looks
+    finished, but its words were dropped, and the merged conversation still needs the audio."""
+    dropped = {'conversation_id': None, 'disposition': 'superseded', 'privacy_reason': 'conversation_deleted'}
+    owner.conversation('donor', deleted=True, sync_merged_into='joined')
+    owner.conversation('joined', sync_merged_from=['donor'])
+    owner.tombstone('go-donor', merged_into=None, sync_merged_into='joined')
+    owner.client.collection(f'{NS}_owners').document(privacy_owner_key(owner.uid)).set({'owner_id': owner.uid})
+    owner.conversation('plain')
+    for part, why in (('donor', 'merged'), ('go-donor', 'merged'), ('plain', None)):
+        owner.conversation(f'gone-{part}')
+        owner.python_upload(f'bp_{part}', [part, f'gone-{part}'])
+        owner.transcribed(f'bp_{part}-0', **dropped)
+        path = owner.held(part, job=f'bp_{part}')
+        if part != 'go-donor':  # The Go worker writes the tombstone and leaves the Python rows alone.
+            conversation_tombstones.record_deletion(owner.uid, part)
+            assert owner.kept_reason(part) == why, owner.kept_reason(part)
+        owner.delete(f'gone-{part}')
         owner.sweep(slow_pass_arrived=True)
         (owner.assert_kept if why else owner.assert_erased)(path)
 
@@ -1073,6 +1095,7 @@ CASES = (
     shared_upload_whose_deleted_part_feeds_another_card,
     shared_upload_that_lost_its_needed_part_first,
     shared_upload_that_lost_a_part_to_a_manual_merge,
+    shared_upload_whose_merged_part_was_settled_as_deleted,
     shared_upload_whose_deleted_part_lost_its_job,
     transcribed_part_that_also_names_an_earlier_deletion,
     merged_part_of_an_upload_that_completes_later,

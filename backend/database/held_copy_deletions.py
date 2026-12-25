@@ -294,7 +294,8 @@ def _parts(tx: Any, client: Any, namespace: str, parts: Iterable[str]) -> list[s
 
 
 def _have_words(tx: Any, client: Any, namespace: str, parts: list[str]) -> bool:
-    """Every part is published, or silent. Speech without words, and a part under recovery, need the original."""
+    """Every part is published, or silent. Speech without words, and a part under recovery, need the original, and so
+    does a part whose words were dropped because its conversation had a tombstone: the row may have been merged."""
 
     def rows(table: str) -> dict[str, dict[str, Any]]:
         references = [client.collection(f'{namespace}_{table}').document(part) for part in parts]
@@ -303,6 +304,7 @@ def _have_words(tx: Any, client: Any, namespace: str, parts: list[str]) -> bool:
     results, jobs = rows('results'), rows('jobs')
     return all(
         (results[part].get('projection') or {}).get('state') == 'ready'
+        and not (results[part].get('projection') or {}).get('privacy_reason')
         and (results[part].get('result') or {}).get('outcome') != 'no_recoverable_speech'
         and not jobs[part].get('recovery_state')
         for part in parts

@@ -2,8 +2,8 @@
 
 Held audio keeps its original in `chunks/{uid}/cap-held/` until it is transcribed, and a slow rotation erases it days
 later. Deleting a conversation did not touch that copy. When the conversation was deleted before its transcription, or
-only Python had its upload record, the copy stayed for good: Go kept it for a part without words, and Python erased the
-one record that linked the two.
+only Python had its upload record, the copy stayed for good: Go kept it for a part without words, and Python erased
+the one record that linked the two.
 
 A purge now owes an erasure row (`database/held_copy_deletions.py`, stored beside the purge obligations) before it
 erases anything. A cancelled upload owes one in the commit that fences it. Python releases the copy in the transaction
@@ -12,25 +12,28 @@ that erases the upload record. Go reports `released` when the owner has deleted 
 cap-hold sweep: at once, then after 1, 6 and 24 hours, because Go erases in its own time.
 
 A copy stays when a living conversation can still need it: another part waits for its words, holds speech that
-recognition could not read or is under recovery, a card claims the recording, or the recording was merged. Its hold row
-says why (`held_copy_kept`). The conversation's row is gone before its purge runs, so every tombstone, in Python and in
-Go, now names the conversation that took it in (`merged_into`, null for none) and the cards that claimed it
-(`claimed_by`). A tombstone without `merged_into` proves nothing, so that copy stays: an older worker wrote it, or the
-row was already gone, as when a second phone deletes a card that a manual merge removed. A merge is not a deletion: the
-end of the merge chain gives the date. A manual merge purges its sources at once through `purge_batch_owner`, which marks
-the copy before it erases a part that a living conversation still needs. If another purge took the job of a part, and with
-it the names, the copy stays as `unknown`.
+recognition could not read or is under recovery, a card claims the recording, or the recording was merged. Its hold
+row says why (`held_copy_kept`), except while another part still waits for its words: that upload completes the usual
+way. The conversation's row is gone before its purge runs, so every tombstone, in Python and in Go, now names the
+conversation that took it in (`merged_into`, null for none) and the cards that claimed it (`claimed_by`). A tombstone
+without `merged_into` proves nothing, so that copy stays: an older worker wrote it, or the row was already gone, as
+when a second phone deletes a card that a manual merge removed. A merge is not a deletion: the end of the merge chain
+gives the date. A manual merge purges the rows merged earlier into its source at once through `purge_batch_owner`,
+which marks the copy before it erases a part that a living conversation still needs. Projection can reach a part after
+its tombstone is written: it drops the words, so that part counts as one without words. If another purge took the job
+of a part, and with it the names, the copy stays, as `unknown` or `shared`. When a manual merge or a data-protection
+purge erases a whole upload record, its copy stays without a reason.
 
 Copies that no delete touched keep their place in the slow rotation. Every erase rechecks the legal hold and takes the
 background gate from [the earlier change](2026-12-24-background-erase-gate.md), so live audio stays open.
 
 Only conversations deleted since `HELD_COPY_DELETIONS_SINCE` (default 2026-12-27) lose their copy. The date must be
 later than the end of this rollout. Older ones, and those with no readable deletion date, stay and are counted. The
-value `all` removes the limit. A copy without words stays even then if an older worker wrote the tombstone, or Go erased
-a part without words before migration 023: nothing says that no living conversation needs it. If that older Go worker had
-counted the part as published, though it held speech without text, the copy goes, as in the slow rotation today. Copies
-whose upload record was erased before this change carry no proof of a deletion and are not covered.
+value `all` removes the limit. A copy without words stays even then if an older worker wrote the tombstone, or Go
+erased a part without words before migration 023: nothing says that no living conversation needs it. If that older Go
+worker had counted the part as published, though it held speech without text, the copy goes, as in the slow rotation
+today. Copies whose upload record was erased before this change carry no proof of a deletion and are not covered.
 
 Deploy order is free. An older Go worker sends no `released`, and the copy waits as `go_outdated`. An older Python
-worker can erase a released copy and leave its reservation, which the next allowance read drops as `abandoned`. Covered
-by `scripts/deleted_held_copy_emulator_test.py` and `tests/unit/test_held_copy_deletions.py`.
+worker can erase a released copy and leave its reservation, which the next allowance read drops as `abandoned`.
+Covered by `scripts/deleted_held_copy_emulator_test.py` and `tests/unit/test_held_copy_deletions.py`.
