@@ -17,7 +17,7 @@ every caller treats it as before:
 | Recovery of a held recording | Soniox is asked when the recording may go there. If that fails too, its one automatic attempt is spent and it stays held as `failed_held`, with its audio |
 | Old cap-hold recovery | one request, a second one at least 30 minutes later, then the audio is kept and not tried again |
 | Fast finish | the default path sends each chunk at most twice under its own, shorter limit, unchanged; then the batch pipeline takes the recording |
-| Speaker sample check | its own, shorter limit, unchanged; a failure is temporary and the sample stays |
+| Speaker sample check | the checks that run under a deadline keep their own, shorter limit; the others now get the ten seconds too. A failure is temporary and the sample stays, as before |
 | Voice message in the chat | one more attempt, then an error answer; the person sends it again, as before |
 
 While Modulate does not accept connections at all, held recordings use up their one attempt faster than before: each

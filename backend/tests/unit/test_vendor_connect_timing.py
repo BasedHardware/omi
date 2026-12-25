@@ -3,17 +3,20 @@
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import httpcore
 import httpx
 import pytest
 
-from utils.stt import modulate_batch, pre_recorded as stt
+from utils.stt import connect_timing, modulate_batch, pre_recorded as stt
 from utils.stt.connect_timing import CONNECT_SECONDS
 
 BODY = json.dumps({'text': '', 'duration_ms': 120, 'utterances': []}).encode()
 ANSWER = b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n' % len(BODY) + BODY
 OUTCOMES = ('ok', 'tcp_timeout', 'tcp_error', 'tls_timeout', 'tls_error')
+TCP_SECONDS, TLS_SECONDS = 3, 6
+CLOCK = SimpleNamespace(now=1000.0)
 
 
 class Backend(httpcore.MockBackend):
@@ -24,15 +27,18 @@ class Backend(httpcore.MockBackend):
         self.tcp, self.tls = tcp, tls
 
     def connect_tcp(self, *args, **kwargs):
+        CLOCK.now += TCP_SECONDS
         if self.tcp:
             raise self.tcp
         stream = super().connect_tcp(*args, **kwargs)
-        if tls := self.tls:
 
-            def refuse(*a, **kw):
-                raise tls
+        def start_tls(*a, **kw):
+            CLOCK.now += TLS_SECONDS
+            if self.tls:
+                raise self.tls
+            return stream
 
-            stream.start_tls = refuse
+        stream.start_tls = start_tls
         return stream
 
 
@@ -42,33 +48,37 @@ class AsyncBackend(httpcore.AsyncMockBackend):
         self.tcp, self.tls = tcp, tls
 
     async def connect_tcp(self, *args, **kwargs):
+        CLOCK.now += TCP_SECONDS
         if self.tcp:
             raise self.tcp
         stream = await super().connect_tcp(*args, **kwargs)
-        if tls := self.tls:
 
-            async def refuse(*a, **kw):
-                raise tls
+        async def start_tls(*a, **kw):
+            CLOCK.now += TLS_SECONDS
+            if self.tls:
+                raise self.tls
+            return stream
 
-            stream.start_tls = refuse
+        stream.start_tls = start_tls
         return stream
 
 
-def counts():
+def counts(what='_count'):
     return {
         outcome: sum(
             sample.value
             for metric in CONNECT_SECONDS.labels('modulate', outcome).collect()
             for sample in metric.samples
-            if sample.name.endswith('_count')
+            if sample.name.endswith(what)
         )
         for outcome in OUTCOMES
     }
 
 
 @pytest.fixture(autouse=True)
-def key(monkeypatch):
+def vendor(monkeypatch):
     monkeypatch.setenv('MODULATE_API_KEY', 'synthetic-test-key')
+    monkeypatch.setattr(connect_timing, 'time', SimpleNamespace(monotonic=lambda: CLOCK.now))
 
 
 def through(pool):
@@ -106,14 +116,16 @@ def call_async(monkeypatch, times=1, **failure):
         ('tls_error', {'tls': httpcore.ConnectError()}),
     ],
 )
-def test_one_connection_is_counted_once_by_how_it_ended(monkeypatch, call, outcome, failure):
-    before = counts()
+def test_one_connection_is_timed_once_by_how_it_ended(monkeypatch, call, outcome, failure):
+    before, seconds = counts(), counts('_sum')
     if failure:
         with pytest.raises(RuntimeError):
             call(monkeypatch, **failure)
     else:
         assert call(monkeypatch) == []
     assert counts() == {**before, outcome: before[outcome] + 1}
+    took = TCP_SECONDS if outcome.startswith('tcp') else TCP_SECONDS + TLS_SECONDS
+    assert counts('_sum') == {**seconds, outcome: seconds[outcome] + took}
 
 
 def test_a_reused_connection_is_not_a_new_one(monkeypatch):
