@@ -58,7 +58,7 @@ UPLOAD_TRACE_BUILD_FLOORS = {'ios': 1620, 'android': 1500}
 UPLOAD_TRACE_MAX_EXACT_BUILDS = 8
 UPLOAD_TRACE_SIX_HOURS = 21600
 RETURNED_FILES_MAX = 20  # ``utils.sync.input_limits.MAX_BACKFILL_FILES``: what one upload can carry.
-RETURNED_MAX_EXACT_BUILDS = 16
+RETURNED_MAX_EXACT_BUILDS = 64  # Two builds appear on an ordinary day.
 _returned_builds: set[str] = set()  # Only builds that send ``returned``.
 
 
@@ -197,7 +197,7 @@ def _returned_recordings() -> Counter:
     return _collector(
         Counter,
         'omi_sync_returned_recordings_total',
-        'Recordings a phone had lost from its list and found again, by first durable admission or repeat of one',
+        'Recordings a phone had lost from its list and found again, in uploads that were admitted (new) or only accepted',
         ['outcome', 'platform', 'build_band'],
     )
 
@@ -465,7 +465,7 @@ def observe_returned(
 ) -> None:
     """Count the recordings of an accepted upload that the phone had lost and found again (``returned=<n>``).
 
-    ``admitted`` is a durable admission. Any other accepted answer means there was nothing new to take.
+    ``admitted`` is a durable admission, also of an upload without speech. An accepted answer without one is a repeat.
     """
     files = _returned_files(header)
     if files and enabled() and status_code < 300:

@@ -883,8 +883,8 @@ clamped to 60..1800, `0` withdraws it) is sent to phones as `end_silence_seconds
 header is ignored. The trace's `in_flight` label applies to a WAL that became ready during an active transfer pass.
 `returned=<n>` follows: n of the files had been lost from the phone's list and were found again. An app that counts them sends 0 too.
 `omi_sync_returned_recordings_total{outcome,platform,build_band}` adds n when the batch pipeline accepts the upload: `new` when it
-admits work for it, `repeat` when there was nothing new to take (the same upload again, sound that other uploads brought, a
-cancelled upload, no speech).
+admits it, also without speech, and `repeat` when it answers from what it has: the same upload again or, for an iOS account on the
+Python engine, sound that other uploads had brought whole. The few answers that end before the pipeline are not counted.
 
 These optional headers label latency and never control admission, processing priority, or custody:
 

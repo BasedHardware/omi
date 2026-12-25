@@ -199,7 +199,7 @@ def test_a_build_that_counts_has_its_own_series_from_zero(monkeypatch):
     for build in range(1900, 1930):
         upload(build, 'sealed=100;first=110;gate=none;attempts=1')
     assert not list(counter.collect()[0].samples)
-    for build in range(1950, 1970):
+    for build in range(1950, 1953 + capture_end.RETURNED_MAX_EXACT_BUILDS):
         upload(build, 'sealed=100;first=110;gate=none;attempts=1;returned=0')
     samples = [s for s in counter.collect()[0].samples if s.name.endswith('_total')]
     assert {s.value for s in samples} == {0}
