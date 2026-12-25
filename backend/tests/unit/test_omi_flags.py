@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -1414,3 +1415,36 @@ def test_cloud_admission_goes_off_with_an_unreadable_store_and_stays_off_on_redi
     store.fail = False
     store.now[0] += omi_flags.STORE_POLL_SECONDS
     assert scopes() == (True, 'percent')
+
+
+def test_emergency_switches_name_no_one_and_list_only_answers_that_hold_for_everyone(store):
+    on = {'active': True, 'rollout_percentage': 100, 'surfaces': ['mobile']}
+    store.docs = {
+        'mobile-phone-mic-disabled': on,
+        'mobile-phone-first-disabled': {**on, 'active': False},
+        'mobile-wal-delta-index-off': {**on, 'platforms': ['ios']},
+        'mobile-ring-raw-record-off': {**on, 'rollout_percentage': 10},
+        'mobile-cv1-wal-repair-off': {**on, 'deny_uids': ['someone']},
+        'wal_sqlite_store_off': {**on, 'rollout_percentage': 0, 'allow_uids': ['someone']},
+        'an-experiment': on,
+    }
+    app = FastAPI()
+    app.include_router(flags_router.router)
+    client = TestClient(app)
+    shared = {'mobile-phone-first-disabled': False, 'mobile-phone-mic-disabled': True}
+    for platform, ios_only in (('ios', True), ('android', False)):
+        response = client.get('/v1/flags/emergency', params={'platform': platform})
+        assert response.status_code == 200
+        assert response.json() == {'version': 1, 'switches': {**shared, 'mobile-wal-delta-index-off': ios_only}}
+    assert client.get('/v1/flags/emergency').status_code == 422
+
+
+def test_emergency_switches_match_the_registry():
+    registry = yaml.safe_load((Path(__file__).resolve().parents[3] / 'config' / 'feature-flags.yaml').read_text())
+    assert omi_flags.MOBILE_EMERGENCY_SWITCHES == {
+        row['key']
+        for row in registry['flags']
+        if row.get('lifecycle') == 'ops_kill'
+        and 'mobile' in row.get('surfaces', ())
+        and (row.get('posthog') or {}).get('role') == 'kill'
+    }

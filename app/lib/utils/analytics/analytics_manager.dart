@@ -28,6 +28,7 @@ import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_choice.dart';
 import 'package:omi/utils/analytics/device_health_telemetry.dart';
 import 'package:omi/utils/analytics/intercom.dart';
+import 'package:omi/services/experiments/emergency_switches.dart';
 import 'package:omi/services/capture/empty_recording_notice.dart';
 import 'package:omi/services/experiments/reliability_flags.dart';
 import 'package:omi/services/retention_tuning.dart';
@@ -311,6 +312,7 @@ class AnalyticsManager {
         // Off never starts the SDK: a started one also sends what it saved before the choice.
         if (!_trackingEnabled) {
           _queuedEvents.clear();
+          unawaited(_instance.reloadFeatureFlags());
           return;
         }
         await PlatformService.executeIfSupportedAsync(PlatformService.isAnalyticsSupported, adapter.init);
@@ -589,6 +591,7 @@ class AnalyticsManager {
   Future<void> optOutTracking() async {
     _consentRevision++;
     _trackingEnabled = false;
+    unawaited(reloadFeatureFlags());
     final revokeTiming = _preferences.saveInt('chunk_diagnostics_revoked_at', DateTime.now().millisecondsSinceEpoch);
     _trackingConsent.value = false;
     final persistConsent = _persistTrackingPreference(false);
@@ -656,48 +659,62 @@ class AnalyticsManager {
 
   /// Off-path refresh updates the account's Omi flag snapshot.
   /// Set [requireSuccessfulReload] when a cached answer cannot authorize the operation.
-  Future<bool> refreshBooleanFeatureFlag(String key, {bool requireSuccessfulReload = false}) async =>
-      await _readFlag((a) async {
-        final reloaded = await _reloadFlags(a);
-        if (requireSuccessfulReload && !reloaded) return false;
-        return a is AnalyticsBooleanFlagAdapter &&
-            (a as AnalyticsBooleanFlagAdapter).isBooleanFeatureEnabledCached(key);
-      }, timeout: const Duration(seconds: 6)) ??
-      false;
+  Future<bool> refreshBooleanFeatureFlag(String key, {bool requireSuccessfulReload = false}) async {
+    if (!_trackingEnabled) {
+      final reloaded = await _reloadEmergencySwitches();
+      return (reloaded || !requireSuccessfulReload) && (EmergencySwitches.answer(key) ?? false);
+    }
+    return await _readFlag((a) async {
+          final reloaded = await _reloadFlags(a);
+          if (requireSuccessfulReload && !reloaded) return false;
+          return a is AnalyticsBooleanFlagAdapter &&
+              (a as AnalyticsBooleanFlagAdapter).isBooleanFeatureEnabledCached(key);
+        }, timeout: const Duration(seconds: 6)) ??
+        false;
+  }
 
   /// Returns null while an authenticated flag answer is unavailable.
-  Future<bool?> resolvedBooleanFeatureFlag(String key, {required bool refresh}) => _readFlag<bool?>((adapter) async {
-        if (adapter is! AnalyticsBooleanFlagAdapter) return null;
-        final boolean = adapter as AnalyticsBooleanFlagAdapter;
-        if (refresh && await _reloadFlags(adapter)) return boolean.isBooleanFeatureEnabledCached(key);
-        if (adapter is AnalyticsResolvedFlagAdapter &&
-            await (adapter as AnalyticsResolvedFlagAdapter).resolvedFeatureEnabled(key) != null) {
-          return boolean.isBooleanFeatureEnabledCached(key);
-        }
-        return null;
-      }, timeout: const Duration(seconds: 6));
+  Future<bool?> resolvedBooleanFeatureFlag(String key, {required bool refresh}) async {
+    if (!_trackingEnabled) {
+      if (refresh) await _reloadEmergencySwitches();
+      return EmergencySwitches.answer(key);
+    }
+    return _readFlag<bool?>((adapter) async {
+      if (adapter is! AnalyticsBooleanFlagAdapter) return null;
+      final boolean = adapter as AnalyticsBooleanFlagAdapter;
+      if (refresh && await _reloadFlags(adapter)) return boolean.isBooleanFeatureEnabledCached(key);
+      if (adapter is AnalyticsResolvedFlagAdapter &&
+          await (adapter as AnalyticsResolvedFlagAdapter).resolvedFeatureEnabled(key) != null) {
+        return boolean.isBooleanFeatureEnabledCached(key);
+      }
+      return null;
+    }, timeout: const Duration(seconds: 6));
+  }
 
   bool? resolvedCachedBoolean(String key) {
+    if (!_trackingEnabled) return EmergencySwitches.answer(key);
     final adapter = _adapter;
-    if (!_trackingEnabled || _settledDistinctId == null || adapter is! PostHogAnalyticsAdapter) return null;
+    if (_settledDistinctId == null || adapter is! PostHogAnalyticsAdapter) return null;
     return adapter.cachedBoolean(key);
   }
 
   bool isBooleanFeatureEnabledCached(String key) {
+    if (!_trackingEnabled) return EmergencySwitches.answer(key) ?? false;
     final adapter = _adapter;
-    return _trackingEnabled &&
-        _settledDistinctId != null &&
+    return _settledDistinctId != null &&
         adapter is AnalyticsBooleanFlagAdapter &&
         (adapter as AnalyticsBooleanFlagAdapter).isBooleanFeatureEnabledCached(key);
   }
 
   Future<bool> isBooleanFeatureEnabled(String key) async =>
+      (_trackingEnabled ? null : EmergencySwitches.answer(key)) ??
       await _readFlag((a) => a is AnalyticsBooleanFlagAdapter
           ? (a as AnalyticsBooleanFlagAdapter).isBooleanFeatureEnabled(key)
           : Future.value(false)) ??
       false;
 
   Future<bool> isFeatureEnabled(String key, {bool fallback = false}) async =>
+      (_trackingEnabled ? null : EmergencySwitches.answer(key)) ??
       await _readFlag<bool?>((a) => fallback
           ? (a is AnalyticsResolvedFlagAdapter
               ? (a as AnalyticsResolvedFlagAdapter).resolvedFeatureEnabled(key)
@@ -708,7 +725,9 @@ class AnalyticsManager {
   Future<String?> getFeatureFlagVariant(String key) => _readFlag<String?>((a) => a.getFeatureFlagVariant(key));
 
   /// Re-fetches flags for the settled identity (a read right after sign-in would otherwise see the anonymous id's).
-  Future<bool> reloadFeatureFlags() async => await _readFlag<bool>(_reloadFlags) ?? false;
+  /// With analytics off only the emergency switches are read, by a request that names no one.
+  Future<bool> reloadFeatureFlags() async =>
+      _trackingEnabled ? await _readFlag<bool>(_reloadFlags) ?? false : await _reloadEmergencySwitches();
   String? get settledDistinctId => _settledDistinctId; // null until an identity settles
   final Set<String> _recordedFlagExposures = {};
 
