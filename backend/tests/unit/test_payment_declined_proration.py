@@ -59,6 +59,7 @@ def _install_stub_modules() -> None:
 
     for mod_name in [
         "database._client",
+        "utils.prepaid_trial",
         "database.fsr_read_cache",
         "database.redis_db",
         "database.locked_content",
