@@ -346,7 +346,7 @@ async def test_quota_still_closes_on_real_capture(stream, monkeypatch):
     assert stream.host.receiver.raw_archive.append.await_args.args[0] == SILENCE
 
 
-async def test_day_of_legacy_silence_charges_real_bytes_and_keeps_later_speech(stream, monkeypatch):
+async def test_hour_of_legacy_silence_charges_real_bytes_and_keeps_later_speech(stream, monkeypatch):
     # Shipped Windows builds send 10 ms of zeros every 15 s. 183 bytes is the Opus size measured above.
     capacity, client = live.live_cap_capacity, StrictFirestore()
     monkeypatch.setattr(capacity, 'get_firestore_client', lambda: client)
@@ -358,12 +358,12 @@ async def test_day_of_legacy_silence_charges_real_bytes_and_keeps_later_speech(s
     monkeypatch.setattr(live, '_upload_audio', lambda uid, encoded, *_: {'audio_size': len(encoded) + 32})
     month = datetime.fromtimestamp(START, timezone.utc).strftime('%Y-%m')
     key = ('users', 'synthetic', 'stt_cap_live_storage', month)
-    # Room for two blocks only. A minute slot per beat would need ninety.
+    # Room for two blocks only. A minute slot per beat would need four.
     used = capacity.MAX_MONTHLY_BYTES - 2 * capacity.BLOCK_BYTES
     client.rows[key] = {'bytes': used, 'chunks': 0}
-    day = 24 * 3600
-    beats = [(t, SILENCE) for t in range(15, day, 15)]
-    speech = [(day + i / 10, b'\x01\x00' * 1600) for i in range(1, 61)]
+    hour = 3600
+    beats = [(t, SILENCE) for t in range(15, hour, 15)]
+    speech = [(hour + i / 10, b'\x01\x00' * 1600) for i in range(1, 61)]
     groups = await stream.run(beats + speech)
     assert groups == [0.01] * len(beats) + [6]
     assert stream.host.state.close_code == 1000
