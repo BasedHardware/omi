@@ -23,6 +23,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from operator import itemgetter
 from typing import Any, Dict, List, Optional
 
 from pydantic import ValidationError
@@ -90,6 +91,8 @@ def _apply_cap_and_roles(
     first), pick the banner among survivors, assign role/rank. A new frame
     with the same bytes as an existing one is evicted: a merge widens the
     content window, so the Mac offers pictures that already moved here again.
+    The stored copy then counts as taken when the repeat was, or the cap could
+    drop it as the oldest and leave neither.
 
     Returns (survivors, evicted); each survivor dict has 'role'/'rank' set
     in place.
@@ -99,7 +102,13 @@ def _apply_cap_and_roles(
     repeated = [doc for doc in new_docs if doc['id'] not in by_id and doc.get('canonical_sha256') in stored]
     repeated_ids = {doc['id'] for doc in repeated}
     by_id.update({doc['id']: doc for doc in new_docs if doc['id'] not in repeated_ids})
-    pool = sorted(by_id.values(), key=lambda d: d['captured_at'])
+    repeated_at = {
+        doc['canonical_sha256']: doc['captured_at'] for doc in sorted(repeated, key=itemgetter('captured_at'))
+    }
+    pool = sorted(
+        by_id.values(),
+        key=lambda d: max(d['captured_at'], repeated_at.get(d.get('canonical_sha256'), d['captured_at'])),
+    )
 
     if len(pool) > max_persisted:
         evicted = pool[: len(pool) - max_persisted]

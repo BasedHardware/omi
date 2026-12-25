@@ -4,6 +4,9 @@ They move to the conversation that now holds its words, also when the account ha
 off: that only hides them. The bytes and docs are in place there before anything of the donor's goes, so an
 interrupted move loses nothing and running it again finishes it.
 
+A merge deletes no picture for the cap. The survivor keeps all of its own, the newest of the donor's fill the
+places that are free, and the rest stay where they are, doc and files.
+
 Every attempt copies to names of its own and records them for cleanup first; the commit that names a copy
 takes it off that list. So no worker can delete a file another one needs, and no copy is ever unrecorded.
 A delete storage refuses is recorded too and never stops a merge.
@@ -75,8 +78,9 @@ def settle_merged_screen_frames(
 ) -> None:
     """Move the donor's pictures to the living conversation that now holds its words.
 
-    A picture leaves the donor only once it is at a living conversation (or the cap left it out there), or when
-    the owner's deletion record exists. Otherwise this raises, and the donor and its pictures stay for the retry.
+    A picture leaves the donor only once it is at a living conversation, or when the owner's deletion record
+    exists. One the living conversation has no place for stays with the donor and is settled. For any other this
+    raises, and the donor and its pictures stay for the retry.
 
     ``donor_kept``: the donor stays as a hidden redirect that is purged with its survivor, so its pictures can
     stay with it. What will not pass (a legal hold, a host that may not write the bucket) is counted and never
@@ -107,9 +111,13 @@ def _settle(uid: str, donor_id: str, survivor_id: Optional[str], donor_kept: boo
         frames = screen_frames_db.get_conversation_screen_frames(uid, donor_id)
         if not frames:
             return
-        assert_account_deletion_permitted(uid)
         living_id, deleted_by_owner = _living_end(uid, survivor_id or donor_id)
         deleted_by_owner = deleted_by_owner or _deleted_by_owner(uid, donor_id)
+        if not deleted_by_owner:
+            frames = [frame for frame in frames if not screen_frames_db.left_with_donor(frame)]
+            if not frames:
+                return
+        assert_account_deletion_permitted(uid)
         if donor_kept and (deleted_by_owner or living_id in (None, donor_id)):
             return
         if not deleted_by_owner:
@@ -121,8 +129,9 @@ def _settle(uid: str, donor_id: str, survivor_id: Optional[str], donor_kept: boo
             # A bridge runs beside live capture and must not take the exclusive gate, so it checks the hold again.
             assert_account_deletion_permitted(uid)
         with nullcontext() if donor_kept else destructive_operation_gate(uid):
-            _assert_moved_files_exist(uid, donor_id)
-            settled = {frame['id'] for frame in frames}
+            decided = _assert_moved_files_exist(uid, donor_id)
+            stay = set() if deleted_by_owner else {f['id'] for f in decided if screen_frames_db.left_with_donor(f)}
+            settled = {frame['id'] for frame in frames} - stay
             screen_frame_store.delete_conversation_screen_frames(uid, donor_id, defer_refused=True, only=settled)
     raise ScreenFrameMovePending('the merged conversations keep changing')
 
@@ -156,8 +165,8 @@ def _living_end(uid: str, conversation_id: str) -> Tuple[Optional[str], bool]:
 
 
 def _move(uid: str, donor_id: str, survivor_id: str, frames: List[Dict[str, Any]]) -> bool:
-    """Whether every one of ``frames`` is settled: at the survivor, or left out of it. False: either conversation
-    changed meanwhile and nothing moved."""
+    """Whether every one of ``frames`` is settled: at the survivor, or marked to stay with the donor. False: either
+    conversation changed meanwhile and nothing moved."""
     bucket = storage.configured_screen_frames_bucket()
     if not bucket:
         raise RuntimeError('this host has no screen-frame bucket, so it cannot move merged pictures')
@@ -167,20 +176,33 @@ def _move(uid: str, donor_id: str, survivor_id: str, frames: List[Dict[str, Any]
         return True
     attempt = {frame_id: str(uuid4()) for frame_id in arriving}
     # A failure from here on leaves its copies to the drain: the commit may have gone through unanswered.
-    evicted = screen_frames_db.move_conversation_screen_frames(
+    moved = screen_frames_db.move_conversation_screen_frames(
         uid,
         survivor_id,
         donor_id=donor_id,
         copies={fid: cid for fid, cid in attempt.items() if _copy_files(uid, donor_id, survivor_id, fid, cid)},
         bucket=bucket,
-        choose=lambda present, new: _apply_cap_and_roles(present, new, MAX_FRAMES),
-        object_paths=lambda frame_id: storage.screen_frame_object_paths(uid, survivor_id, frame_id),
+        choose=_fill_free_places,
     )
-    # On the list: copies the commit did not take, and the survivor's own pictures it left out.
-    for frame_id in [*attempt.values(), *(evicted or ())]:
+    # Still on the list: the copies the commit did not take.
+    for frame_id in attempt.values():
         if record := screen_frames_db.get_screen_frame_cleanup(bucket, frame_id):
             screen_frame_store.finish_screen_frame_cleanup(record, bucket)
-    return evicted is not None
+    return moved
+
+
+def _fill_free_places(
+    present: List[Dict[str, Any]], arriving: List[Dict[str, Any]]
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """All of ``present`` and the newest arriving pictures that fit, with their roles; and what is left out. A
+    picture whose bytes the survivor already has takes no place."""
+    stored = {frame.get('canonical_sha256') for frame in present} - {None}
+    newest_first = sorted(arriving, key=lambda frame: frame['captured_at'], reverse=True)
+    fresh = [frame for frame in newest_first if frame.get('canonical_sha256') not in stored]
+    taken = fresh[: max(0, MAX_FRAMES - len(present))]
+    taken_ids = {frame['id'] for frame in taken}
+    kept, _none = _apply_cap_and_roles(present, taken, max_persisted=len(present) + len(taken))
+    return kept, [frame for frame in arriving if frame['id'] not in taken_ids]
 
 
 def _copy_files(uid: str, donor_id: str, survivor_id: str, frame_id: str, copy_id: str) -> bool:
@@ -202,10 +224,12 @@ def _copy_files(uid: str, donor_id: str, survivor_id: str, frame_id: str, copy_i
     return True
 
 
-def _assert_moved_files_exist(uid: str, donor_id: str) -> None:
-    """Refuse to delete a source while the note names its copy and the copy is not in the bucket."""
+def _assert_moved_files_exist(uid: str, donor_id: str) -> List[Dict[str, Any]]:
+    """Refuse to delete a source while the note names its copy and the copy is not in the bucket. Returns what the
+    donor holds now."""
     client = storage._get_storage_client()  # type: ignore[reportPrivateUsage]
-    for frame in screen_frames_db.get_conversation_screen_frames(uid, donor_id):
+    frames = screen_frames_db.get_conversation_screen_frames(uid, donor_id)
+    for frame in frames:
         if not frame.get('moved_as'):
             continue
         bucket = client.bucket(screen_frames_db.frame_storage_bucket(frame))
@@ -214,3 +238,4 @@ def _assert_moved_files_exist(uid: str, donor_id: str) -> None:
             continue
         if screen_frames_db.get_conversation_screen_frame_doc(uid, frame['moved_to'], frame['moved_as']) is not None:
             raise RuntimeError('a moved screen frame has no file, so its source stays')
+    return frames

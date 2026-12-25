@@ -3498,7 +3498,6 @@ _add(
             'copies': {'frame-1': 'copy-1'},
             'bucket': 'bucket-1',
             'choose': lambda present, arriving: (present, arriving),
-            'object_paths': lambda frame_id: [frame_id],
         },
         setup=_seed_screen_frame_merge,
     )

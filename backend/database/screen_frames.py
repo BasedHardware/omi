@@ -149,6 +149,11 @@ def store_conversation_screen_frames(
     return _store(transaction)
 
 
+def left_with_donor(frame: Mapping[str, Any]) -> bool:
+    """A merge had no free place for this picture, so it stays with the conversation it is in."""
+    return bool(frame.get('moved_to')) and not frame.get('moved_as')
+
+
 def move_conversation_screen_frames(
     uid: str,
     survivor_id: str,
@@ -157,20 +162,18 @@ def move_conversation_screen_frames(
     copies: Mapping[str, str],
     bucket: str,
     choose: Callable[[List[Dict[str, Any]], List[Dict[str, Any]]], Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]],
-    object_paths: Callable[[str], List[str]],
-) -> Optional[List[str]]:
+) -> bool:
     """Commit a merge's frame move. ``copies``: the donor's frame ids and the new ids their files are copied to.
 
-    ``choose(present, arriving)`` returns the survivor's new set and what is left out of it. Both sides are
-    read in the same transaction as the writes, so two donors at once keep the cap, two workers on one donor
-    move a frame once, and a frame its owner deleted meanwhile does not come back. Every decided frame is marked
-    ``moved_to`` on the donor (``moved_as`` is None for one left out), so a retry cannot bring back what the owner
-    has since removed from the survivor.
+    ``choose(present, arriving)`` returns the survivor's new set, which keeps all of ``present``, and the arriving
+    frames that are left out of it. Both sides are read in the same transaction as the writes, so two donors at
+    once keep the cap, two workers on one donor move a frame once, and a frame its owner deleted meanwhile does
+    not come back. Every decided frame is marked ``moved_to`` on the donor. ``moved_as`` is None for one left out:
+    it stays there (``left_with_donor``), and no retry puts it where the owner has since removed another.
     A copy leaves the cleanup list in the commit that names it; one whose record ran out fails the move, because
-    a drain may be deleting it. The survivor's own frames that are left out go onto that list in the same commit,
-    with ``object_paths`` of each, so a stop right after it cannot leave the note over the cap.
-    Returns the ids of those. None, writing nothing, when either conversation is gone, was deleted, or has itself
-    been merged away: the caller looks up where it went.
+    a drain may be deleting it.
+    False, writing nothing, when either conversation is gone, was deleted, or has itself been merged away: the
+    caller looks up where it went.
     """
     user_ref = db.collection('users').document(uid)
     survivor_ref = _conversation_ref(uid, survivor_id)
@@ -179,15 +182,15 @@ def move_conversation_screen_frames(
     donor_frames = donor_ref.collection(screen_frames_subcollection)
 
     @firestore.transactional
-    def _move(transaction) -> Optional[List[str]]:
+    def _move(transaction) -> bool:
         survivor = survivor_ref.get(transaction=transaction).to_dict()
         donor = donor_ref.get(transaction=transaction).to_dict()
         if survivor is None or not _takes_frames(survivor) or not donor:
-            return None
+            return False
         for conversation_id in (survivor_id, donor_id):
             tombstone = user_ref.collection('deleted_conversations').document(conversation_id)
             if tombstone.get(transaction=transaction).exists:
-                return None
+                return False
         _assert_hold_inactive(db.collection(LEGAL_HOLDS_COLLECTION).document(uid).get(transaction=transaction))
         arriving: Dict[str, Dict[str, Any]] = {}
         for frame_id, copy_id in copies.items():
@@ -201,30 +204,13 @@ def move_conversation_screen_frames(
             arriving[copy_id] = {**row, 'id': copy_id}
         present = own_frames(get_conversation_screen_frames(uid, survivor_id, transaction=transaction), bucket)
         kept, left_out = choose(present, list(arriving.values()))
-        evicted = [frame['id'] for frame in left_out if frame['id'] not in arriving]
         donor_id_of = {copy_id: frame_id for frame_id, copy_id in copies.items()}
         for frame in left_out:
-            if frame['id'] in arriving:
-                transaction.update(
-                    donor_frames.document(donor_id_of[frame['id']]), {'moved_to': survivor_id, 'moved_as': None}
-                )
-                continue
-            now = datetime.now(timezone.utc)
-            transaction.set(
-                _cleanup_ref(bucket, frame['id']),
-                {
-                    'bucket': bucket,
-                    'uid': uid,
-                    'conversation_id': survivor_id,
-                    'frame_id': frame['id'],
-                    'object_paths': object_paths(frame['id']),
-                    'created_at': now,
-                    'retry_at': now,
-                },
+            transaction.update(
+                donor_frames.document(donor_id_of[frame['id']]), {'moved_to': survivor_id, 'moved_as': None}
             )
-            transaction.delete(survivor_frames.document(frame['id']))
         if not any(frame['id'] in arriving for frame in kept):
-            return evicted
+            return True
         for frame in kept:
             if frame['id'] in arriving:
                 transaction.set(survivor_frames.document(frame['id']), frame)
@@ -248,7 +234,7 @@ def move_conversation_screen_frames(
             },
             merge=True,
         )
-        return evicted
+        return True
 
     return _move(db.transaction())
 
