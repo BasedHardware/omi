@@ -323,9 +323,10 @@ def perform_merge_async(
         v3_merge = any(c.get('v3_derived') for c in sorted_convs)
         # Every source's own folder is listed and copied, because step 9 erases all of them. A v3 source
         # mostly references its recordings' audio, but it can hold audio of its own, with or without a record.
+        # Step 9 erases the folders of the sources' own donors too.
         merged_audio_files = _copy_audio_chunks_for_merge(
             uid,
-            sorted_convs,
+            [*sorted_convs, *_uncopied_donors(uid, sorted_convs)],
             new_conversation_id,
             strict=True,
             skip_existing=True,
@@ -471,22 +472,16 @@ def perform_merge_async(
         # Its created webhook is held until a failure can no longer roll the record back.
         created_webhook_sends: List[Callable[[], None]] = []
         if reprocess or new_conversation.manual_end:
-            try:
-                with lifecycle_service.processing_admission_guard(uid, new_conversation_id, rollback_on_failure=False):
-                    processed_conversation = process_conversation(
-                        uid,
-                        new_conversation.language or "en",
-                        new_conversation,
-                        trigger=ProcessingTrigger.MERGE,
-                        created_webhook_observer=created_webhook_sends.append,
-                    )
-            except FinalizationOwnedElsewhere:
-                raise
-            except Exception as e:
-                logger.error(f"Error processing merged conversation: {e}")
-                # Even if processing fails, continue with cleanup
-                # Mark conversation as completed
-                lifecycle_service.complete(uid, new_conversation_id)
+            # A failure here propagates to the rollback below: the sources still hold the only
+            # title, notes and tasks these recordings have, so they outlive a blank merge.
+            with lifecycle_service.processing_admission_guard(uid, new_conversation_id, rollback_on_failure=False):
+                process_conversation(
+                    uid,
+                    new_conversation.language or "en",
+                    new_conversation,
+                    trigger=ProcessingTrigger.MERGE,
+                    created_webhook_observer=created_webhook_sends.append,
+                )
         else:
             # If not reprocessing, just mark as completed
             lifecycle_service.complete(uid, new_conversation_id)
@@ -755,6 +750,29 @@ def _collect_all_photos(uid: str, conversations: List[Dict]) -> List[Dict]:
 def _owns_audio_file(conversation: Dict, audio_file: Dict) -> bool:
     """The file's chunks are stored under the conversation itself, not under a recording it references."""
     return not audio_file.get('recording_id') and audio_file.get('conversation_id') == conversation['id']
+
+
+def _uncopied_donors(uid: str, conversations: List[Dict]) -> List[Dict]:
+    """Rows an automatic merge folded into one of these conversations without recording that their audio was copied.
+
+    That merge commits the words first and copies the audio afterwards, so until its receipt names the
+    conversation the donor's folder can be the only one with the donor's audio.
+    """
+    fields = ['sync_content_revision', 'sync_bridge_cleaned_revision', 'sync_bridge_audio_target']
+    seen = {conv['id'] for conv in conversations}
+    donors = []
+    for conv in conversations:
+        for donor_id in conv.get('sync_merged_from') or []:
+            if donor_id in seen:
+                continue
+            seen.add(donor_id)
+            row = conversations_db.get_conversation_raw_snapshot(uid, donor_id, field_paths=fields)
+            if row is None:
+                continue
+            copied = row.get('sync_bridge_audio_target') == conv['id']
+            if not copied or row.get('sync_bridge_cleaned_revision') != row.get('sync_content_revision'):
+                donors.append({'id': donor_id})
+    return donors
 
 
 def _copy_audio_chunks_for_merge(
