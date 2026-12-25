@@ -8,3 +8,33 @@ Use a Developer API key with `conversations:read`. See [Quick Start](/doc/develo
 | Method | Endpoint |
 |--------|----------|
 | `POST` | `/v1/dev/user/ask` |
+
+## Request
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `question` | string | **Yes** | 1-1000 characters |
+| `limit` | integer | No | Most conversations to use as sources, 1-10 (default: 5) |
+| `timezone` | string | No | IANA name, such as `Europe/Paris`, used for "today" and "last week" (default: `UTC`) |
+
+```bash
+curl -X POST "https://api.omi.me/v1/dev/user/ask" \
+  -H "Authorization: Bearer $API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"question": "What did I promise Sam last week?", "timezone": "Europe/Paris"}'
+```
+
+## Response
+
+```json
+{
+  "answer": "You said you would send the draft on Friday.",
+  "sources": [
+    {
+      "id": "conv_123",
+      "title": "Planning with Sam",
+      "created_at": "2025-01-20T14:00:00Z"
+    }
+  ]
+}
+```

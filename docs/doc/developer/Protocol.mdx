@@ -26,11 +26,13 @@ for packaging, promotion and rollout details.
 
 ## BLE discovery
 
-The official app discovers the device by scanning for BLE devices with the name `Omi`.
+Scan for the audio service UUID, `19B10000-E8F2-537E-4F6C-D104768A1214`. Every Omi device advertises it, and the official app filters on it.
+
+Do not match on the name. A current pendant is called `Omi` plus the last four characters of its serial number, and its owner can rename it.
 
 ## BLE services
 
-The Omi wearable implements three BLE services:
+These are the three services you need to stream audio:
 
 <CardGroup cols={3}>
   <Card title="Battery service" icon="battery-full">
@@ -43,6 +45,8 @@ The Omi wearable implements three BLE services:
     Audio streaming and codec configuration
   </Card>
 </CardGroup>
+
+Newer firmware has more services, such as the button, settings, features, time sync and offline storage. The [GATT map](https://github.com/BasedHardware/omi/blob/main/omi/firmware/docs/gatt-map.md) lists them all.
 
 ## Battery service
 
@@ -72,12 +76,14 @@ This is the standard [BLE Device Information Service](https://www.bluetooth.com/
 
 ### Characteristics
 
-| Characteristic | UUID | Value |
-|----------------|------|-------|
-| Manufacturer Name | `0x2A29` | "Based Hardware" |
-| Model Number | `0x2A24` | "Omi" |
-| Hardware Revision | `0x2A27` | "Seeed Xiao BLE Sense" |
-| Firmware Revision | `0x2A26` | e.g., "1.0.3" |
+| Characteristic | UUID | Omi (current pendant) | Omi DevKit 2 |
+|----------------|------|-----------------------|--------------|
+| Manufacturer Name | `0x2A29` | "Based Hardware" | "Based Hardware" |
+| Model Number | `0x2A24` | "Omi CV 1" | "Omi DevKit 2" |
+| Hardware Revision | `0x2A27` | "5.0" | "Seeed Xiao BLE Sense" |
+| Firmware Revision | `0x2A26` | e.g., "3.0.26" | e.g., "2.0.10" |
+
+Older devices report other names. Do not reject a device because you do not know its model number: read the codec type instead.
 
 ## Audio streaming service
 
@@ -98,16 +104,19 @@ This is the main service for streaming audio from the device to the app.
 
 The codec type characteristic determines how to decode the audio data:
 
-| Value | Codec | Sample Rate | Bit Depth |
-|-------|-------|-------------|-----------|
-| `0` | PCM | 16 kHz | 16-bit mono |
-| `1` | PCM | 8 kHz | 16-bit mono |
-| `10` | Mu-law | 16 kHz | 8-bit mono |
-| `11` | Mu-law | 8 kHz | 8-bit mono |
-| `20` | Opus | 16 kHz | 16-bit mono |
+| Value | Codec | Sample Rate | Bit Depth | Samples per frame |
+|-------|-------|-------------|-----------|-------------------|
+| `0` | PCM | 16 kHz | 16-bit mono | 160 |
+| `1` | PCM | 8 kHz | 16-bit mono | 160 |
+| `10` | Mu-law | 16 kHz | 8-bit mono | 160 |
+| `11` | Mu-law | 8 kHz | 8-bit mono | 160 |
+| `20` | Opus | 16 kHz | 16-bit mono | 160 (10 ms) |
+| `21` | Opus | 16 kHz | 16-bit mono | 320 (20 ms) |
+
+The current pendant sends codec `21`. DevKit devices send codec `20`. Read the codec type each time you connect, and give your Opus decoder the matching number of samples per frame.
 
 <Info>
-Starting with firmware v1.0.3, the default codec is **Opus**. Earlier versions used PCM 16-bit at 8 kHz.
+Only firmware older than v1.0.3 sends PCM or mu-law.
 </Info>
 
 ## Audio data format
@@ -124,7 +133,7 @@ flowchart LR
     end
 
     subgraph Payload["Audio Payload"]
-        DATA[Audio Samples<br/>160 samples/packet]
+        DATA[One audio frame,<br/>or part of one]
     end
 
     Header --> Payload
@@ -136,20 +145,25 @@ flowchart LR
 
     | Bytes | Field | Description |
     |-------|-------|-------------|
-    | 0-1 | Packet Number | Overall packet counter (0-65535, wraps around) |
-    | 2 | Index | Position of this value within the current packet |
+    | 0-1 | Packet Number | Counts every notification (0-65535, then wraps around). A gap means one was lost. |
+    | 2 | Index | Position of this notification within the current audio frame. `0` starts a new frame. |
   </Accordion>
   <Accordion title="Packet fragmentation" icon="puzzle-piece">
-    Each audio packet contains 160 samples. If the packet exceeds `(negotiated BLE MTU - 3 bytes)`, it will be split across multiple value notifications.
+    Each notification carries at most `negotiated BLE MTU - 6` bytes of audio: 3 bytes go to BLE and 3 to the header above. A longer frame is split across several notifications.
 
-    **Example:** PCM 16-bit at 16 kHz
-    - 160 samples × 2 bytes = 320 bytes per packet
-    - On iOS devices, this typically results in:
-      - Notification 1: packet n, index 0, 251 bytes
-      - Notification 2: packet n+1, index 1, 75 bytes
+    To rebuild a frame, join the audio bytes of the notification with index `0` and of the ones after it, up to the next index `0`. Then decode the frame. If a packet number is missing, drop the frame it belongs to.
+
+    **Example:** a 160-byte Opus frame with an MTU of 100
+    - Notification 1: packet n, index 0, 94 bytes of audio
+    - Notification 2: packet n+1, index 1, 66 bytes of audio
+
+    With an MTU of 166 or more, every Opus frame from the current pendant fits in one notification.
+  </Accordion>
+  <Accordion title="Minimum MTU" icon="ruler">
+    Ask for a larger MTU after you connect. The BLE default is 23, and the device sends **no audio** while the negotiated MTU is below 100. The official Android app asks for 512. iOS negotiates a larger MTU by itself.
   </Accordion>
   <Accordion title="Byte order" icon="arrows-left-right">
-    All audio data is sent in **little-endian** format.
+    The packet number and PCM samples are **little-endian**. An Opus frame is a plain byte string.
   </Accordion>
 </AccordionGroup>
 

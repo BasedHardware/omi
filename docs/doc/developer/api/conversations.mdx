@@ -53,7 +53,7 @@ allowance. Transcript retrieval remains available throughout.
   <Accordion title="Query Parameters" icon="sliders" defaultOpen={true}>
     | Parameter | Type | Default | Description |
     |-----------|------|---------|-------------|
-    | `limit` | integer | 25 | Maximum number to return |
+    | `limit` | integer | 25 | Maximum number to return (max: 200; a larger value is lowered to 200) |
     | `offset` | integer | 0 | Number to skip. Large offsets may exhaust the read budget and return an incomplete page. |
     | `cursor` | string | - | Opaque `X-Omi-Next-Cursor` from the previous page; use with `offset=0`, `include_transcript=false`, and no folder/starred filter. Keep date/category filters unchanged. |
     | `start_date` | datetime | - | Filter by start date (inclusive) |
@@ -335,15 +335,15 @@ List results may be up to 10 seconds stale after any write. Response bodies rema
 
     - **Discard Detection**: Determines if content is meaningful enough to save
     - **Structured Generation**: Creates title, overview, category, and emoji
-    - **Action Item Extraction**: Identifies and creates action items (with deduplication against past 2 days)
-    - **Memory Extraction**: Extracts interesting facts and insights (up to 4 per conversation)
+    - **Action Item Extraction**: Identifies and creates action items, and skips ones you already have
+    - **Memory Extraction**: Extracts interesting facts and insights
     - **App Integration**: Triggers enabled summarization apps
     - **Webhooks**: Notifies external systems
   </Accordion>
 </AccordionGroup>
 
 <Note>
-Memories and action items are extracted asynchronously. Use the GET endpoints to retrieve them after creation.
+Memories and action items can appear a little after the reply. Use the GET endpoints to retrieve them.
 </Note>
 
 ## Create Conversation from Transcript Segments
@@ -369,8 +369,8 @@ intent prevents backlog recreation. No automatic tombstone expiry is currently c
     | `transcript_segments` | array | **Yes** | List of transcript segments (1-500 segments) |
     | `client_session_id` | string | No | Stable upload identity (aliases: `client_conversation_id`, `session_id`, `client_id`); retries return the same conversation ID |
     | `source` | string | No | Source of conversation (default: `phone`); segments use transcript processing for every source |
-    | `started_at` | datetime | No | When conversation started (defaults to now) |
-    | `finished_at` | datetime | No | When conversation finished (calculated from last segment if not provided) |
+    | `started_at` | datetime | No | When conversation started (defaults to now). Must include a timezone offset, or the request returns 422 |
+    | `finished_at` | datetime | No | When conversation finished, with a timezone offset (calculated from last segment if not provided) |
     | `language` | string | No | Language code (default: 'en') |
     | `geolocation` | object | No | Geolocation data |
     | `folder_id` | string | No | ID of one of your folders (from `GET /v1/dev/user/folders`). The conversation is filed there and AI folder assignment is skipped; an unknown ID returns 422 |
@@ -388,7 +388,7 @@ intent prevents backlog recreation. No automatic tombstone expiry is currently c
     | `end` | float | **Yes** | End time in seconds (e.g., 1.5, 3.0, 65.8) |
   </Accordion>
   <Accordion title="Available Sources" icon="microchip">
-    `omi`, `friend`, `openglass`, `phone`, `desktop`, `apple_watch`, `bee`, `plaud`, `frame`, `screenpipe`, `workflow`, `sdcard`, `external_integration`
+    `omi`, `friend`, `openglass`, `phone`, `desktop`, `apple_watch`, `bee`, `plaud`, `frame`, `screenpipe`, `workflow`, `sdcard`, `external_integration`, `fieldy`, `friend_com`, `phone_call`, `limitless`, `rayban_meta`. Any other value is stored as `unknown`.
   </Accordion>
 </AccordionGroup>
 
@@ -859,7 +859,7 @@ This action is permanent. Deleted conversations and their associated photos cann
     # Fetch only the first page, not a complete backup. Inspect the saved
     # X-Omi-Has-More and X-Omi-List-Truncated headers before paging further.
     curl --fail-with-body --dump-header conversations_first_page.headers -H "Authorization: Bearer $API_KEY" \
-      "https://api.omi.me/v1/dev/user/conversations?limit=1000&include_transcript=true" \
+      "https://api.omi.me/v1/dev/user/conversations?limit=200&include_transcript=true" \
       > conversations_first_page.json &&
       echo "Saved first page; inspect conversations_first_page.headers"
     ```
@@ -874,7 +874,7 @@ This action is permanent. Deleted conversations and their associated photos cann
     # Paginate through all conversations
     all_conversations = []
     offset = 0
-    limit = 100
+    limit = 200  # the largest page
 
     while True:
         response = requests.get(
@@ -887,19 +887,19 @@ This action is permanent. Deleted conversations and their associated photos cann
             }
         )
 
-        response.raise_for_status()
+        response.raise_for_status()  # 429: wait Retry-After seconds, then repeat this page
         if response.headers.get("X-Omi-List-Truncated", "").lower() == "true":
             raise RuntimeError(
                 "Export incomplete; no backup saved. Use narrower date windows "
                 "for transcript/folder/starred exports."
             )
-        conversations = response.json()
-        if not conversations:
-            break
-
-        all_conversations.extend(conversations)
-        offset += limit
+        all_conversations.extend(response.json())
         print(f"Fetched {len(all_conversations)} conversations...")
+
+        # A page can be short or empty before the end, so follow the headers.
+        if response.headers.get("X-Omi-Has-More") != "true":
+            break
+        offset = int(response.headers["X-Omi-Next-Offset"])
 
     # Save to file
     with open("conversations_backup.json", "w") as f:
@@ -916,7 +916,7 @@ This action is permanent. Deleted conversations and their associated photos cann
     async function exportConversations() {
       const allConversations = [];
       let offset = 0;
-      const limit = 100;
+      const limit = 200; // the largest page
 
       while (true) {
         const response = await fetch(
@@ -931,12 +931,14 @@ This action is permanent. Deleted conversations and their associated photos cann
             'for transcript/folder/starred exports.'
           );
         }
-        const conversations = await response.json();
-        if (conversations.length === 0) break;
-
-        allConversations.push(...conversations);
-        offset += limit;
+        allConversations.push(...await response.json());
         console.log(`Fetched ${allConversations.length} conversations...`);
+
+        // A page can be short or empty before the end, so follow the headers.
+        if (response.headers.get('X-Omi-Has-More') !== 'true') break;
+        const next = response.headers.get('X-Omi-Next-Offset');
+        if (!next) throw new Error('Export incomplete; no backup saved.');
+        offset = Number(next);
       }
 
       fs.writeFileSync(
@@ -950,6 +952,9 @@ This action is permanent. Deleted conversations and their associated photos cann
     ```
   </Tab>
 </Tabs>
+
+You can fetch 25 pages with transcripts per hour. A larger account gets a 429: wait for the seconds in
+`Retry-After` and ask for the same offset again.
 
 ## Public shared notes for agents
 

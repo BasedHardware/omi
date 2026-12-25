@@ -1757,6 +1757,25 @@
       "invariants": [
         "a workflows/web-checks.yml edit selects every backend unit test that reads it, in PR and merge-group selection alike (SCA-9202)"
       ]
+    },
+    {
+      "id": "developer_docs_examples",
+      "risk": "medium",
+      "sources": [
+        "backend/routers/developer.py",
+        "backend/routers/developer_segments_models.py",
+        "backend/routers/integration.py",
+        "backend/models/integrations.py",
+        "docs/api-reference/app-client-openapi.json",
+        "app/lib/backend/schema/bt_device/bt_device.dart"
+      ],
+      "tests": [
+        "tests/unit/test_developer_docs_examples.py"
+      ],
+      "checks": [],
+      "invariants": [
+        "examples on the public API pages match the exported schemas, and the protocol page matches the firmware and the app"
+      ]
     }
   ]
 }

@@ -200,7 +200,7 @@ description: "Create and retrieve action items (tasks/to-dos) via the Developer 
 </Accordion>
 
 <Tip>
-Omi sends a push notification to the app if you set a `due_at` date.
+If you set a future `due_at`, the user's phone schedules a reminder for that time. Nothing is shown when you create the item.
 </Tip>
 
 ## Create Action Items (Batch)
@@ -282,8 +282,26 @@ Omi sends a push notification to the app if you set a `due_at` date.
   ```json
   {
     "action_items": [
-      { "id": "action_001", "description": "Review Q1 report", ... },
-      { "id": "action_002", "description": "Schedule team meeting", ... }
+      {
+        "id": "action_001",
+        "description": "Review Q1 report",
+        "completed": false,
+        "created_at": "2025-12-06T10:30:00Z",
+        "updated_at": "2025-12-06T10:30:00Z",
+        "due_at": "2025-12-10T17:00:00Z",
+        "completed_at": null,
+        "conversation_id": null
+      },
+      {
+        "id": "action_002",
+        "description": "Schedule team meeting",
+        "completed": false,
+        "created_at": "2025-12-06T10:30:00Z",
+        "updated_at": "2025-12-06T10:30:00Z",
+        "due_at": null,
+        "completed_at": null,
+        "conversation_id": null
+      }
     ],
     "created_count": 2
   }
@@ -307,7 +325,7 @@ Omi sends a push notification to the app if you set a `due_at` date.
     |-----------|------|----------|-------------|
     | `description` | string | No | New description (1-500 characters) |
     | `completed` | boolean | No | New completion status |
-    | `due_at` | datetime | No | New due date (ISO 8601 format) |
+    | `due_at` | datetime | No | New due date (ISO 8601 format). Send `null` to remove it |
 
     At least one field must be provided. Setting `completed: true` automatically sets `completed_at`.
   </Accordion>
@@ -377,7 +395,7 @@ Omi sends a push notification to the app if you set a `due_at` date.
 </Accordion>
 
 <Tip>
-When updating `due_at`, a push notification is sent to the Omi app to remind the user.
+If you change `due_at`, the user's phone moves the reminder to the new time. Nothing is shown when you make the change.
 </Tip>
 
 ## Delete Action Item

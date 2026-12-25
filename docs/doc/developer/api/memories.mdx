@@ -59,7 +59,7 @@ must not be treated as a key or scope error.
   <Accordion title="Query Parameters" icon="sliders" defaultOpen={true}>
     | Parameter | Type | Default | Description |
     |-----------|------|---------|-------------|
-    | `limit` | integer | 25 | Maximum number of memories to return |
+    | `limit` | integer | 25 | Maximum number of memories to return (max: 1000) |
     | `offset` | integer | 0 | Number of memories to skip |
     | `categories` | string | - | Comma-separated list (e.g., `"interesting,system"`) |
   </Accordion>
@@ -121,7 +121,7 @@ must not be treated as a key or scope error.
     |-------|------|-------------|
     | `id` | string | Unique identifier |
     | `content` | string | The memory content |
-    | `category` | string | `interesting`, `system`, or `manual` |
+    | `category` | string | Usually `interesting`, `system`, or `manual`. Older memories can have another value, such as `work` or `hobbies` |
     | `visibility` | string | `public` or `private` |
     | `tags` | array | List of tags |
     | `created_at` | datetime | When created |
@@ -312,8 +312,34 @@ must not be treated as a key or scope error.
   ```json
   {
     "memories": [
-      { "id": "mem_001", "content": "User prefers async communication over meetings", "category": "system", ... },
-      { "id": "mem_002", "content": "User speaks fluent Japanese and French", "category": "interesting", ... }
+      {
+        "id": "mem_001",
+        "content": "User prefers async communication over meetings",
+        "category": "system",
+        "visibility": "private",
+        "tags": [],
+        "created_at": "2025-12-06T10:35:00Z",
+        "updated_at": "2025-12-06T10:35:00Z",
+        "manually_added": true,
+        "scoring": null,
+        "reviewed": false,
+        "user_review": null,
+        "edited": false
+      },
+      {
+        "id": "mem_002",
+        "content": "User speaks fluent Japanese and French",
+        "category": "interesting",
+        "visibility": "private",
+        "tags": [],
+        "created_at": "2025-12-06T10:35:00Z",
+        "updated_at": "2025-12-06T10:35:00Z",
+        "manually_added": true,
+        "scoring": null,
+        "reviewed": false,
+        "user_review": null,
+        "edited": false
+      }
     ],
     "created_count": 2
   }
@@ -323,7 +349,7 @@ must not be treated as a key or scope error.
 ## Update Memory
 
 <Card title="PATCH /v1/dev/user/memories/{memory_id}" icon="pen" color="#a855f7" horizontal>
-  Update a memory's content or visibility
+  Update a memory's content, visibility, tags or category
 </Card>
 
 <AccordionGroup>
@@ -337,6 +363,8 @@ must not be treated as a key or scope error.
     |-----------|------|----------|-------------|
     | `content` | string | No | New content (1-500 characters) |
     | `visibility` | string | No | New visibility: `public` or `private` |
+    | `tags` | array | No | New list of tags. Replaces the old list |
+    | `category` | string | No | New category |
 
     At least one field must be provided.
   </Accordion>

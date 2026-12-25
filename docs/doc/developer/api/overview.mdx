@@ -205,11 +205,13 @@ Wait at least the indicated time before retrying. Retry writes only when you kno
     | `204 No Content` | Request succeeded with no response body |
     | `400 Bad Request` | Invalid request parameters |
     | `401 Unauthorized` | Invalid or missing API key |
+    | `402 Payment Required` | This item is locked; it needs a paid plan |
     | `403 Forbidden` | Required scope, key grant, or server-side memory availability is missing |
     | `404 Not Found` | Resource not found |
     | `422 Unprocessable Entity` | Validation error |
     | `429 Too Many Requests` | Rate limit exceeded |
     | `500 Internal Server Error` | Server error |
+    | `503 Service Unavailable` | Temporary problem. Wait and try again |
   </Accordion>
   <Accordion title="Error Response Format" icon="code">
     ```json

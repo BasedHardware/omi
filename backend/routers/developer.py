@@ -1381,16 +1381,9 @@ def get_user_folders(uid: str = Depends(get_uid_with_conversations_read)):
     (violating the read-only contract) and opens a TOCTOU window where concurrent first
     requests can race past the outer empty-check and create duplicate system folders.
 
-    System folders (Work, Personal, Social) are still initialized lazily through other paths:
-    - The mobile app calls the internal `GET /v1/folders` whenever the conversations screen
-      is rendered (`app/lib/pages/conversations/conversations_page.dart`), which triggers
-      `initialize_system_folders` on first access.
-    - The conversation post-processing pipeline calls `initialize_system_folders` whenever
-      a new conversation is created (`backend/utils/conversations/process_conversation.py`).
-
-    In practice, any user who can issue a Developer API key has already gone through one of
-    those paths, so the empty-list case here only affects users who have never opened the
-    conversations tab nor created a single conversation.
+    System folders (Work, Personal, Social) are created the first time an Omi app loads
+    `GET /v1/folders`, or when a new conversation is processed and kept. An account can have a
+    Developer API key before either happens, so callers must handle an empty list.
     """
     folders = folders_db.get_folders(uid)
     valid_folders = []
@@ -2716,10 +2709,10 @@ def create_conversation_from_segments(
     - **end**: End time in seconds, e.g., 1.5, 3.0, 65.8 (required)
 
     **Other Parameters:**
-    - **source**: Source of conversation (default: external_integration). Options:
+    - **source**: Source of conversation (default: phone). Options:
       - omi, friend, openglass, phone, desktop, apple_watch, bee, plaud, frame, etc.
-    - **started_at**: When conversation started (defaults to now)
-    - **finished_at**: When conversation finished (calculated from last segment if not provided)
+    - **started_at**: When conversation started, with a timezone offset (defaults to now)
+    - **finished_at**: When conversation finished, with a timezone offset (calculated from last segment if not provided)
     - **language**: Language code (default: 'en')
     - **geolocation**: Optional geolocation data
     - **folder_id**: Optional ID of one of your folders (from GET /v1/dev/user/folders); skips AI folder assignment

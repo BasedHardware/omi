@@ -19,7 +19,7 @@ description: "Retrieve user-defined folders for organizing conversations via the
 </Card>
 
 <Note>
-This endpoint is strictly read-only. If the user has not yet had folders initialized, an empty array is returned. System folders (Work, Personal, Social) are created lazily through other paths: when the mobile app opens the conversations screen or when a new conversation is created. In normal usage, any user who can issue a Developer API key has already gone through one of those paths.
+This endpoint only reads. It returns an empty array for an account that has no folders yet, so handle that case. Omi creates the system folders (Work, Personal, Social) the first time one of its apps loads the folder list, or when it processes and keeps a new conversation. An account can have a Developer API key before either of those happens.
 </Note>
 
 <Tabs>
@@ -66,7 +66,6 @@ This endpoint is strictly read-only. If the user has not yet had folders initial
         "order": 0,
         "is_default": false,
         "is_system": true,
-        "category_mapping": "work",
         "conversation_count": 12
       },
       {
@@ -80,7 +79,6 @@ This endpoint is strictly read-only. If the user has not yet had folders initial
         "order": 1,
         "is_default": false,
         "is_system": true,
-        "category_mapping": "personal",
         "conversation_count": 7
       },
       {
@@ -94,7 +92,6 @@ This endpoint is strictly read-only. If the user has not yet had folders initial
         "order": 2,
         "is_default": false,
         "is_system": true,
-        "category_mapping": "social",
         "conversation_count": 4
       }
     ]
@@ -113,7 +110,6 @@ This endpoint is strictly read-only. If the user has not yet had folders initial
     | `order` | integer | Display order index (lower = earlier) |
     | `is_default` | boolean | Whether this is the default folder for unassigned conversations |
     | `is_system` | boolean | `true` for category-based system folders (Work, Personal, Social) |
-    | `category_mapping` | string \| null | Maps to a conversation category for backwards compatibility |
     | `conversation_count` | integer | Number of non-discarded conversations in this folder |
   </Accordion>
 </AccordionGroup>

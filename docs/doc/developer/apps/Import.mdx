@@ -28,7 +28,9 @@ Omi's Data Import APIs allow your app to programmatically interact with user dat
 | Create Conversation | `POST` | `/v2/integrations/{app_id}/user/conversations?uid={user_id}` |
 | Create Memories | `POST` | `/v2/integrations/{app_id}/user/memories?uid={user_id}` |
 | Read Conversations | `GET` | `/v2/integrations/{app_id}/conversations?uid={user_id}` |
+| Search Conversations | `POST` | `/v2/integrations/{app_id}/search/conversations?uid={user_id}` |
 | Read Memories | `GET` | `/v2/integrations/{app_id}/memories?uid={user_id}` |
+| Read Tasks | `GET` | `/v2/integrations/{app_id}/tasks?uid={user_id}` |
 
 **Base URL:** `https://api.omi.me`
 
@@ -96,8 +98,8 @@ POST https://api.omi.me/v2/integrations/{app_id}/user/conversations?uid={user_id
 | Field | Required | Default | Description |
 |-------|----------|---------|-------------|
 | `text` | Yes | - | The full text content of the conversation |
-| `started_at` | No | Current time | When the conversation started (ISO 8601) |
-| `finished_at` | No | started_at + 5min | When the conversation ended (ISO 8601) |
+| `started_at` | No | Current time | When the conversation started (ISO 8601, with a timezone) |
+| `finished_at` | No | started_at + 5min | When the conversation ended (ISO 8601, with a timezone) |
 | `text_source` | No | `audio_transcript` | Source type: `audio_transcript`, `message`, or `other_text` |
 | `text_source_spec` | No | - | Additional source detail (e.g., `phone_call`, `sms`, `email`) |
 | `language` | No | `en` | Language code |
@@ -107,10 +109,13 @@ POST https://api.omi.me/v2/integrations/{app_id}/user/conversations?uid={user_id
 
 **Success (200 OK):**
 ```json
-{}
+{
+  "status": "success",
+  "conversation_id": "0b7e2d52-6f0c-4c3f-9d4e-2f6f2d1f0a11"
+}
 ```
 
-The conversation is created asynchronously in the user's account.
+Omi writes the title and summary before it answers, so allow a long timeout (a minute or more). Save `conversation_id`: a retry after a timeout can create a second conversation.
 
 <AccordionGroup>
   <Accordion title="Example: phone call transcript" icon="phone">
@@ -242,7 +247,7 @@ POST https://api.omi.me/v2/integrations/{app_id}/user/memories?uid={user_id}
 {}
 ```
 
-Memories are extracted/saved asynchronously in the user's account.
+Omi extracts and saves the memories before it answers. The reply does not list them.
 
 <AccordionGroup>
   <Accordion title="Example: extract from email" icon="envelope">
@@ -276,7 +281,7 @@ Memories are extracted/saved asynchronously in the user's account.
 
 ## Read conversations API
 
-Retrieve conversations from a user's Omi account.
+Retrieve conversations from a user's Omi account, newest first.
 
 ### Endpoint
 
@@ -291,7 +296,14 @@ GET https://api.omi.me/v2/integrations/{app_id}/conversations?uid={user_id}
 | `limit` | 100 | Maximum conversations to return (max: 1000) |
 | `offset` | 0 | Number to skip for pagination |
 | `include_discarded` | false | Include discarded conversations |
-| `statuses` | - | Filter by statuses (comma-separated) |
+| `statuses` | - | Filter by status. Repeat the parameter for each value: `statuses=completed&statuses=processing` (max: 20). A comma-separated list matches nothing. |
+| `start_date` | - | Only conversations after this date (ISO 8601 or `YYYY-MM-DD`) |
+| `end_date` | - | Only conversations before this date (ISO 8601 or `YYYY-MM-DD`) |
+| `max_transcript_segments` | 100 | Most transcript segments to return for each conversation (max: 1000). Use `-1` for no limit. |
+
+<Warning>
+By default you get only the **first 100 transcript segments** of each conversation, and nothing in the answer says that more were cut. Send `max_transcript_segments=-1` when you need the whole transcript.
+</Warning>
 
 ### Response
 
@@ -303,26 +315,36 @@ GET https://api.omi.me/v2/integrations/{app_id}/conversations?uid={user_id}
       "created_at": "2024-03-15T12:00:00Z",
       "started_at": "2024-03-15T12:00:00Z",
       "finished_at": "2024-03-15T12:05:00Z",
-      "text": "Full conversation text content...",
+      "source": "omi",
+      "language": "en",
+      "status": "completed",
+      "discarded": false,
       "structured": {
         "title": "Conversation Title",
-        "overview": "Brief overview of the conversation"
+        "overview": "Brief overview of the conversation",
+        "emoji": "🧠",
+        "category": "work",
+        "action_items": [
+          {"description": "Send the draft to Sam", "completed": false, "exported": false}
+        ],
+        "events": []
       },
       "transcript_segments": [
-        {"text": "Segment text...", "start_time": 0, "end_time": 10}
-      ],
-      "geolocation": {"latitude": 37.7749, "longitude": -122.4194}
+        {"text": "Segment text...", "speaker": "SPEAKER_00", "is_user": true, "start": 0.0, "end": 10.0}
+      ]
     }
   ]
 }
 ```
+
+`start` and `end` are seconds from the start of the conversation. A field with no value is left out, so check that it is there before you read it. A conversation made with the create API has its `text` in `external_data` and no `transcript_segments`. Location is never returned.
 
 <Accordion title="Example: paginated retrieval" icon="list">
 ```python
 response = requests.get(
     f"https://api.omi.me/v2/integrations/{APP_ID}/conversations?uid={USER_ID}",
     headers={"Authorization": f"Bearer {API_KEY}"},
-    params={"limit": 50, "offset": 0}
+    params={"limit": 50, "offset": 0, "max_transcript_segments": -1}
 )
 
 conversations = response.json()["conversations"]
@@ -330,6 +352,29 @@ for conv in conversations:
     print(f"{conv['structured']['title']} - {conv['created_at']}")
 ```
 </Accordion>
+
+## Search conversations API
+
+Find conversations by keyword. This needs the same capability as reading conversations. `max_transcript_segments` works as above.
+
+```
+POST https://api.omi.me/v2/integrations/{app_id}/search/conversations?uid={user_id}
+```
+
+### Request body
+
+```json
+{
+  "query": "product launch",
+  "page": 1,
+  "per_page": 10,
+  "include_discarded": false,
+  "start_date": "2024-03-01",
+  "end_date": "2024-03-31"
+}
+```
+
+Every field is optional. `include_discarded` is `true` if you leave it out. The answer has `conversations` in the shape above, with `total_pages`, `current_page` and `per_page`.
 
 ## Read memories API
 
@@ -355,13 +400,20 @@ GET https://api.omi.me/v2/integrations/{app_id}/memories?uid={user_id}
   "memories": [
     {
       "id": "memory_id_1",
+      "uid": "user_id",
       "content": "User prefers vegetarian food options",
+      "category": "interesting",
+      "tags": ["preferences", "food"],
+      "visibility": "private",
+      "layer": "long_term",
       "created_at": "2024-03-15T12:00:00Z",
-      "tags": ["preferences", "food"]
+      "updated_at": "2024-03-15T12:00:00Z"
     }
   ]
 }
 ```
+
+The answer has more fields than this sample. Ignore the ones you do not know.
 
 <Accordion title="Example: retrieve all memories" icon="brain">
 ```python
@@ -377,22 +429,52 @@ for memory in memories:
 ```
 </Accordion>
 
-## Error handling
+## Read tasks API
 
-All endpoints return consistent error codes:
+Retrieve a user's tasks (action items).
+
+```
+GET https://api.omi.me/v2/integrations/{app_id}/tasks?uid={user_id}
+```
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `limit` | 100 | Maximum tasks to return (max: 1000) |
+| `offset` | 0 | Number to skip for pagination |
+| `completed` | - | `true` or `false` |
+| `conversation_id` | - | Only tasks from this conversation |
+| `start_date`, `end_date` | - | When the task was created (ISO 8601 or `YYYY-MM-DD`) |
+| `due_start_date`, `due_end_date` | - | When the task is due (ISO 8601 or `YYYY-MM-DD`) |
+
+```json
+{
+  "tasks": [
+    {
+      "id": "task_id_1",
+      "description": "Send the draft to Sam",
+      "completed": false,
+      "created_at": "2024-03-15T12:00:00Z",
+      "due_at": "2024-03-18T17:00:00Z",
+      "conversation_id": "conversation_id_1"
+    }
+  ]
+}
+```
+
+## Error handling
 
 | Status | Error | Description |
 |--------|-------|-------------|
-| 400 | Bad Request | Invalid request format or missing required fields |
+| 400 | Bad Request | A date filter that is not a date, or too many `statuses` |
 | 401 | Unauthorized | Missing or invalid `Authorization` header |
 | 403 | Forbidden | Invalid API key, app not enabled by user, or app lacks required capability |
 | 404 | Not Found | App not found |
-| 422 | Unprocessable Entity | Valid format but invalid content (e.g., empty text and memories) |
-| 429 | Too Many Requests | Rate limit exceeded - implement exponential backoff |
+| 422 | Unprocessable Entity | A field or parameter is missing or invalid (e.g., empty `text` and `memories`) |
+| 429 | Too Many Requests | Rate limit exceeded. The `Retry-After` header says how many seconds to wait. |
 
-<Tip>
-Implement exponential backoff when you receive a 429 error. Start with a 1-second delay and double it on each retry.
-</Tip>
+<Note>
+For each user, your app can create 10 conversations and make 60 memory requests per hour. After a 429, wait for the number of seconds in `Retry-After`. Retrying sooner does not help.
+</Note>
 
 ## Best practices
 
@@ -458,11 +540,12 @@ Implement exponential backoff when you receive a 429 error. Start with a 1-secon
 | Authentication errors | Verify your API key is correct and matches the app_id in the URL |
 | Permission errors | Ensure the user has enabled your app and your app has the required capability |
 | Empty response | Check that you're providing `text` or `memories` (for memory creation) |
-| Rate limiting | Implement exponential backoff starting at 1 second |
+| Rate limiting | Wait for the seconds in the `Retry-After` header |
+| Transcripts stop early | Send `max_transcript_segments=-1` |
 
 ## Capabilities
 
-The Import API supports creating and updating conversations, memories, and action items. See the [API Reference](/api-reference/introduction) for the full endpoint list.
+The Import API creates conversations and memories, and reads conversations, memories and tasks. It cannot change or delete anything, and it cannot create tasks. Omi finds the tasks in the conversations you create.
 
 ## Related
 

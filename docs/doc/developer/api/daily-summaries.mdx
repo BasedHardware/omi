@@ -9,3 +9,5 @@ Use a Developer API key with `conversations:read`. See [Quick Start](/doc/develo
 |--------|----------|
 | `GET` | `/v1/dev/user/daily-summaries` |
 | `GET` | `/v1/dev/user/daily-summaries/{summary_id}` |
+
+The list returns `{"summaries": [...]}` and accepts `limit` (1-100, default 30), `offset`, and `start_date` and `end_date` (`YYYY-MM-DD`).
