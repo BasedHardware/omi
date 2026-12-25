@@ -87,61 +87,6 @@ class LinearComment(BaseModel):
     updated_at: Optional[datetime] = None
 
 
-class ChatToolRequest(BaseModel):
-    """Base request model for Omi chat tools."""
-
-    uid: str
-    app_id: str = ""
-    tool_name: str = ""
-
-
-class CreateIssueRequest(ChatToolRequest):
-    """Request model for creating an issue."""
-
-    title: str
-    description: Optional[str] = ""
-    priority: Optional[str] = None
-    team_id: Optional[str] = None
-    # alias for the manifest's `team` parameter (key, name, or UUID)
-    team: Optional[str] = None
-    # optional initial workflow state name (e.g. "In Progress")
-    status: Optional[str] = None
-
-
-class ListMyIssuesRequest(ChatToolRequest):
-    """Request model for listing user's issues."""
-
-    limit: int = 10
-    status: Optional[str] = None
-
-
-class UpdateIssueStatusRequest(ChatToolRequest):
-    """Request model for updating issue status."""
-
-    issue_identifier: str
-    new_status: str
-
-
-class SearchIssuesRequest(ChatToolRequest):
-    """Request model for searching issues."""
-
-    query: str
-    limit: int = 5
-
-
-class GetIssueRequest(ChatToolRequest):
-    """Request model for getting issue details."""
-
-    issue_identifier: str
-
-
-class AddCommentRequest(ChatToolRequest):
-    """Request model for adding a comment."""
-
-    issue_identifier: str
-    comment: str
-
-
 class ChatToolResponse(BaseModel):
     """Response model for Omi chat tools."""
 

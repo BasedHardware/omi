@@ -13,23 +13,6 @@ from omi_plugin_sdk.models import Conversation, EndpointResponse, Structured, Tr
 # ============================================
 
 
-class HiveUser(BaseModel):
-    """Hive user information."""
-
-    id: str
-    email: Optional[str] = None
-    name: Optional[str] = None
-    profile_url: Optional[str] = None
-
-
-class HiveWorkspace(BaseModel):
-    """Hive workspace information."""
-
-    id: str
-    name: str
-    description: Optional[str] = None
-
-
 class HiveProject(BaseModel):
     """Hive project information."""
 
@@ -73,65 +56,6 @@ class HiveAction(BaseModel):
 # ============================================
 # Omi Chat Tool Models
 # ============================================
-
-
-class ChatToolRequest(BaseModel):
-    """Base request model for Omi chat tools."""
-
-    uid: str
-    app_id: Optional[str] = None
-    tool_name: Optional[str] = None
-
-
-class GetProjectsRequest(ChatToolRequest):
-    """Request model for getting projects."""
-
-    workspace_name: Optional[str] = None
-    limit: int = 10
-
-
-class CreateTaskRequest(ChatToolRequest):
-    """Request model for creating a task."""
-
-    task_name: str
-    project_name: Optional[str] = None
-    project_id: Optional[str] = None
-    description: Optional[str] = None
-    due_date: Optional[str] = None
-
-
-class GetTasksRequest(ChatToolRequest):
-    """Request model for getting tasks."""
-
-    project_name: Optional[str] = None
-    project_id: Optional[str] = None
-    status: Optional[str] = None
-    limit: int = 10
-
-
-class CreateActionRequest(ChatToolRequest):
-    """Request model for creating an action item."""
-
-    action_name: str
-    task_name: Optional[str] = None
-    task_id: Optional[str] = None
-    assignee: Optional[str] = None
-    due_date: Optional[str] = None
-
-
-class SearchRequest(ChatToolRequest):
-    """Request model for searching tasks/projects."""
-
-    query: str
-    limit: int = 10
-
-
-class UpdateTaskStatusRequest(ChatToolRequest):
-    """Request model for updating task status."""
-
-    task_name: Optional[str] = None
-    task_id: Optional[str] = None
-    status: str
 
 
 class ChatToolResponse(BaseModel):
