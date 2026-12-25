@@ -182,7 +182,8 @@ MESSAGE: Hello everyone, this is a test message"""
             
         except Exception as e:
             print(f"⚠️  AI extraction failed: {e}", flush=True)
-            return None, None, all_segments_text
+            # The channel the person named is unknown too, so the raw words must not go to the default one.
+            return None, None, None
     
     @classmethod
     async def ai_match_channel(cls, spoken_channel: str, available_channels: list) -> Optional[dict]:

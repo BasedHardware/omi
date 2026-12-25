@@ -269,7 +269,8 @@ class SlackClient:
         Returns message data if successful.
         """
         try:
-            client = WebClient(token=access_token)
+            # The default handler sends again after a dropped connection, when the message may be posted already.
+            client = WebClient(token=access_token, retry_handlers=[])
             
             # Debug: Check token type
             token_type = "USER" if access_token and access_token.startswith("xoxp-") else "BOT" if access_token and access_token.startswith("xoxb-") else "UNKNOWN"

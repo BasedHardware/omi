@@ -88,6 +88,15 @@ class ResolveChannelTests(unittest.TestCase):
         self.assertEqual(self.extract("CHANNEL: ops\nMESSAGE: Build is green", channels), ("C2", "dev-ops", "Build is green"))
 
 
+    def test_a_failed_extraction_returns_no_message(self):
+        """The raw words may name a channel, so they must not be posted to the default one."""
+        self.client.chat.completions.create = AsyncMock(side_effect=RuntimeError("sample outage"))
+        result = asyncio.run(
+            self.detector.ai_extract_message_and_channel("to dev-ops saying hello", [{"id": "C2", "name": "dev-ops"}])
+        )
+        self.assertEqual(result, (None, None, None))
+
+
 class NamedChannelNeverFallsBackTests(unittest.TestCase):
     """process_segments must not post to the default channel when the user
     named a channel that did not resolve."""
@@ -154,6 +163,11 @@ class NamedChannelNeverFallsBackTests(unittest.TestCase):
         self.handler.slack_client.send_message.assert_awaited_once()
         self.assertEqual(self.handler.slack_client.send_message.await_args.kwargs["channel_id"], "C1")
         self.assertTrue(result.startswith("✅"))
+
+    def test_a_failed_extraction_is_reported_and_not_sent(self):
+        self.detector.ai_extract_message_and_channel = AsyncMock(return_value=(None, None, None))
+        self.assertTrue(self.fifth_segment().startswith("❌"))
+        self.handler.slack_client.send_message.assert_not_called()
 
     def test_resolved_channel_is_sent(self):
         self.detector.ai_extract_message_and_channel = AsyncMock(return_value=("C2", "dev-ops", "The build is green"))

@@ -211,6 +211,11 @@ class SlackErrorHandlingTests(unittest.TestCase):
             self.assertEqual(res.content, {"error": "Internal server error"})
             self.assertNotIn("0xdeadbeef", str(res.content))
 
+    def test_a_message_is_posted_once(self):
+        """The SDK posts again after a dropped connection, even when Slack took the first message."""
+        asyncio.run(self.client_mod.SlackClient().send_message("fake-token", "C123", "hello"))
+        self.client_mod.WebClient.assert_called_with(token="fake-token", retry_handlers=[])
+
     def test_slack_client_methods_hide_raw_exception(self):
         client_inst = self.client_mod.SlackClient()
         with patch.object(self.client_mod, "WebClient", side_effect=RuntimeError("connection pool secret leak")):
