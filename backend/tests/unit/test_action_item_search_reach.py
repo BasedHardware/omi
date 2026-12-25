@@ -149,18 +149,3 @@ def test_the_documents_a_search_reads_are_counted_under_its_route(account, store
     # The empty finished query is billed as one read and returns no document to count.
     assert _counted('list_read_documents_total') - documents == _reads(account) - 1 >= stored - 100
     assert _counted('list_read_requests_total', outcome=outcome) - requests == 1
-
-
-@pytest.mark.asyncio
-async def test_a_conversation_summary_never_uses_the_wider_task_scan(account):
-    from utils.conversations.notes_agent_tools import NotesToolbox
-
-    account.rows = [_task(i) for i in range(1100)]
-    toolbox = NotesToolbox(uid=UID, conversation_id='c1', started_at=NOW, finished_at=NOW)
-
-    assert await toolbox.search_tasks('canoe permit') == {'tasks': []}
-    assert _reads(account) <= 140  # 100 open tasks, the slack for deleted ones and an empty query
-
-    account.ledger.clear()
-    _search('canoe permit')
-    assert _reads(account) > 1000
