@@ -44,3 +44,11 @@ def test_work_that_retries_forever_is_reported_by_its_age():
         assert f'{metric}{{job="prod-omi-workerd"}}' in expr(RULES[uid])
         cond = next(n for n in RULES[uid]['data'] if n['refId'] == 'C')['model']['expression']
         assert not math_expression(cond, {'A': quiet}) and math_expression(cond, {'A': firing})
+
+
+def test_a_partly_transcribed_recording_is_reported():
+    from utils.batch_pipeline import go_native_record
+
+    rule = RULES['omi-go-native-record-partial']
+    assert 'omi_batch_pipeline_go_native_record_total{outcome="completed_partial"}' in expr(rule)
+    assert "'completed_partial'" in Path(go_native_record.__file__).read_text()
