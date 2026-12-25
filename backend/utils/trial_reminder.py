@@ -8,7 +8,8 @@ what it says. Pure functions over Stripe dicts, so the webhook stays thin.
 
 A trial with one fixed-amount, one-time coupon (the cancel flow's US$199 first year) is still
 reminded, with the discounted first charge and the list price after it. Any other discount
-makes the next charge something we would have to guess, so it sends nothing.
+makes the next charge something we would have to guess, so that reminder names no amount: only
+when the trial ends and where to cancel.
 """
 
 import logging
@@ -57,7 +58,7 @@ def _one_time_amount_off(
 ) -> Optional[tuple[int, str]]:
     """(amount_off, currency) when the only discount is a fixed amount off the next charge, once.
 
-    None for any other shape, including a discount whose coupon cannot be read: then no reminder.
+    None for any other shape, including a discount whose coupon cannot be read: then the reminder names no amount.
     """
     discount = subscription.get('discount')
     if not isinstance(discount, Mapping) or any(item.get('discounts') for item in items):
@@ -99,8 +100,8 @@ def trial_ending_reminder_body(
     """Push body for a trial that will convert to a paid charge, or None when no reminder applies.
 
     No reminder when the trial is already set to cancel, belongs to another account, is not a
-    paid Omi plan, or has a discount other than one fixed amount off once in the billed currency
-    (an included-year code makes the next charge something we cannot state).
+    paid Omi plan, or bills an amount that cannot be read. A discount other than one fixed amount off
+    once in the billed currency (a percentage, an included-year code) is reminded without an amount.
     """
     if subscription.get('status') != 'trialing':
         return None
@@ -119,8 +120,6 @@ def trial_ending_reminder_body(
         return None
     discounted = bool(subscription.get('discount') or subscription.get('discounts') or items[0].get('discounts'))
     one_time = _one_time_amount_off(subscription, items, retrieve_coupon) if discounted else None
-    if discounted and one_time is None:
-        return None
     price = items[0].get('price') or {}
     price_id = price.get('id')
     if not isinstance(price_id, str):
@@ -130,6 +129,13 @@ def trial_ending_reminder_body(
             return None
     except ValueError:
         return None
+    # True for a free first year too, so it neither promises a charge nor says that cancelling saves money.
+    no_amount = (
+        f"It ends {_when(trial_end, now)}, then your Pro plan starts. "
+        "If you don't want it, cancel before then in Settings."
+    )
+    if discounted and one_time is None:
+        return no_amount
     billed = _billed(price, subscription, retrieve_price)
     if billed is None:
         return None
@@ -142,7 +148,7 @@ def trial_ending_reminder_body(
     if one_time is not None:
         amount_off, coupon_currency = one_time
         if coupon_currency != currency.lower() or amount_off >= total:
-            return None
+            return no_amount
         first = (money or format_money)(total - amount_off, currency)
         period = 'year' if interval == 'year' else 'month'
         terms = f'{first} for the first {period} and {recurring_terms(total, currency, interval, money)} after that'
