@@ -201,6 +201,45 @@ def test_monthly_with_active_prepaid_year_discount_preserves_discount_on_both_ph
     assert phases[1]['items'] == [{'price': PRO_YEAR}]
 
 
+@pytest.mark.parametrize('current,target', [(PRO_MONTH, PRO_YEAR), (PRO_YEAR, PRO_MONTH)])
+def test_scheduled_interval_change_is_invoiced_at_the_switch(monkeypatch, current, target):
+    env = _build_env(monkeypatch, current_price_id=current)
+
+    response = env.client.post('/v1/payments/upgrade-subscription', json={'price_id': target})
+
+    assert response.status_code == 200, response.text
+    phases = env.schedule_modify.call_args.kwargs['phases']
+    # Only the new phase restarts billing: the period already paid for must not be invoiced again.
+    assert 'billing_cycle_anchor' not in phases[0]
+    assert phases[0]['end_date'] == env.period_end
+    assert phases[1]['billing_cycle_anchor'] == 'phase_start'
+
+
+def test_repeated_switch_request_replaces_the_schedule_with_one_equal_schedule(monkeypatch):
+    schedules = []
+    env = _build_env(monkeypatch, existing_schedules=schedules)
+    monkeypatch.setattr(stripe.SubscriptionSchedule, 'list', lambda **kw: SimpleNamespace(data=list(schedules)))
+
+    first = env.client.post('/v1/payments/upgrade-subscription', json={'price_id': PRO_YEAR})
+    first_phases = env.schedule_modify.call_args.kwargs['phases']
+    schedules.append(
+        SimpleNamespace(
+            id='sched_new',
+            status='active',
+            subscription='sub_fixture',
+            current_phase={'start_date': env.period_start, 'end_date': env.period_end},
+            phases=first_phases,
+        )
+    )
+    second = env.client.post('/v1/payments/upgrade-subscription', json={'price_id': PRO_YEAR})
+
+    assert (first.status_code, second.status_code) == (200, 200)
+    env.schedule_release.assert_called_once_with('sched_new')
+    assert env.schedule_modify.call_args.kwargs['phases'] == first_phases
+    assert first_phases[1]['billing_cycle_anchor'] == 'phase_start'
+    env.sub_modify.assert_not_called()
+
+
 def test_unexpanded_multi_discounts_expand_and_carry_only_discounts_still_active_in_phase_1(monkeypatch):
     now = int(time.time())
     period_end = now + 25 * 86400

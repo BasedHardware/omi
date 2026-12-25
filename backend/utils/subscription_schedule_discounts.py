@@ -787,6 +787,8 @@ def build_upgrade_schedule_phases(
         },
         {
             'items': [{'price': target_price_id}],
+            # Flexible billing keeps the old anchor, so Stripe would leave the new price uninvoiced until renewal.
+            'billing_cycle_anchor': 'phase_start',
             **({'discounts': phase1_discounts} if phase1_discounts else {}),
             **({'currency': option_currency} if option_currency else {}),
         },
