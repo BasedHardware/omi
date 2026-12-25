@@ -194,12 +194,22 @@ summaries takes over 30 minutes, or while the ledger's CPU is at 65% or above. O
 a restart with the same journal. `workerd` goes on asking for it. More than 500 end the run. Look at them with `check`.
 
 **Leaving out more people.** Replace the `--leave-out` file in one move. The next step reads it. A recording that is
-already open is still saved, so stop and `undo` first if that matters.
+already open is still saved, so stop and `undo` first if that matters. `mark` compares the file with
+`--leave-out-sha256` once, at its start. Note the checksum when you build the file, not when you start `mark`.
 
 **Leaving out single recordings.** A save settles a file that is gone from staging as `staged_missing` for good. If
 another way to bring back such files still needs them listed, give `mark` its recordings with `--leave-out-recordings
-FILE SHA256`. It starts only if the file has that checksum. Compare `recordings_left_out` in the dry run with the
-number you expect: 0 means a wrong file or a forgotten option.
+FILE SHA256`, in every step and after every restart. Without such recordings say `--no-recordings-left-out`:
+`mark` needs one of the two. Compare these counts in the dry run, or in the first line of `--apply`, with the number of
+recordings in the file:
+
+- `recordings_left_out`: on the list, not marked. With an `--input` of hand-picked lines 0 can be right.
+- `recordings_left_out_too_late`: in the journal, so an earlier run marked them. Stop, `undo --apply` and look at them
+  with `check` before you go on. What `workerd` has already taken is saved.
+- `recordings_left_out_unknown`: neither. `list` left them out, they have nothing to save, or the names are wrong. All
+  of them means a wrong file.
+
+The file is read once, at the start. If it changes, create the stop file and start `mark` again with the new checksum.
 
 **Stopping.** Create the stop file: within a minute nothing more is marked, and up to 299 open recordings finish. `undo
 --apply` takes back those `workerd` has not asked for yet. If that is not enough, turn saving off as below; that also

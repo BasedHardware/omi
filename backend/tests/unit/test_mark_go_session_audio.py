@@ -762,6 +762,11 @@ def test_parts_depend_on_the_buckets_the_people_left_out_and_the_code(monkeypatc
         marker.parts_read(tmp_path / 'part', 5.0, one)
 
 
+def _people(tmp_path):
+    names = tmp_path / 'names'
+    return '--leave-out', names, '--leave-out-sha256', hashlib.sha256(names.read_bytes()).hexdigest()
+
+
 @pytest.fixture
 def command(tmp_path, monkeypatch, capsys):
     """Runs the script's own ``main`` on a ledger with the given CPU values. Returns its code and its last line."""
@@ -829,7 +834,7 @@ def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, comm
     listed.write_text(json.dumps(row) + '\n')
     arguments = ['check', '--journal', journal]
     if what != 'check':
-        arguments = ['mark', '--leave-out', tmp_path / 'names', '--input', listed, '--journal', journal]
+        arguments = ['mark', *_people(tmp_path), '--no-recordings-left-out', '--input', listed, '--journal', journal]
         arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if what in ('mark --apply', 'restart') else [])]
     # Busy only once the list is polled and the owners are read: the journal's marks or the others come next.
     if what in ('restart', 'dry run'):
@@ -840,38 +845,90 @@ def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, comm
     assert asked == (['poll', 'owners'] if what in ('restart', 'dry run') else [])
 
 
-@pytest.mark.parametrize('apply', [False, True])
-def test_recordings_left_out_are_never_marked_and_their_file_is_checked_first(tmp_path, command, monkeypatch, apply):
-    asked, plain = [], [{'uid': 'u', 'session': s, 'listed_at': time.time(), 'files': 1, 'missing': 0} for s in 'abc']
-    listed, theirs = tmp_path / 'listed', tmp_path / 'theirs'
-    listed.write_text(''.join(json.dumps({**row, 'staged_at': None}) + '\n' for row in plain))
-    # The same session of another person, and one that is not on the list, change nothing.
-    theirs.write_text(
-        ''.join(json.dumps(dict(uid=u, session=s)) + '\n' for u, s in (('u', 'b'), ('v', 'a'), ('u', 'z')))
-    )
+@pytest.fixture
+def leaving_out(tmp_path, command, monkeypatch):
+    """Runs ``mark`` on recordings a, b and c. ``asked`` is what the ledger was asked, ``ahead`` what may be marked."""
+    now, asked, ahead = time.time(), [], []
+    listed, theirs, journal = (tmp_path / name for name in ('listed', 'theirs', 'journal'))
+    rows = [{'uid': 'u', 'session': s, 'listed_at': now, 'files': 1, 'missing': 0, 'staged_at': None} for s in 'abc']
+    listed.write_text(''.join(json.dumps(row) + '\n' for row in rows))
 
     def answer(name, arguments=(), **_options):
         asked.append((name, [row['session'] for row in arguments] if name == 'poll' else None))
         states = [['u', row['session'], 'unmarked', {}] for row in arguments]
         return {'poll': states, 'others': [[0, '']]}.get(name, [['u']])
 
-    ahead = []
     monkeypatch.setattr(marker, 'trouble', lambda *_: (None, None))
     monkeypatch.setattr(marker, 'delete_after', lambda _bucket: 0)
-    monkeypatch.setattr(marker.Run, 'go', lambda run, rows: ahead.append((run.totals, rows)) or 'done')
-    arguments = ['mark', '--leave-out', tmp_path / 'names', '--input', listed, '--journal', tmp_path / 'journal']
-    arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if apply else []), '--leave-out-recordings', theirs]
+    monkeypatch.setattr(marker.Run, 'go', lambda _run, rows: ahead.extend(row['session'] for row in rows) or 'done')
     ledger = SimpleNamespace(run=answer, saving_on=lambda: True)
+
+    def mark(*choice, people=None, apply=False):
+        arguments = ['mark', *(people or _people(tmp_path)), '--input', listed, '--journal', journal]
+        arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if apply else []), *choice]
+        return command((), ledger, *arguments)
+
+    def recordings(*pairs):
+        theirs.write_text(''.join(json.dumps({'uid': uid, 'session': session}) + '\n' for uid, session in pairs))
+        return '--leave-out-recordings', theirs, hashlib.sha256(theirs.read_bytes()).hexdigest()
+
+    return SimpleNamespace(mark=mark, recordings=recordings, journal=journal, asked=asked, ahead=ahead)
+
+
+@pytest.mark.parametrize('apply', [False, True])
+def test_recordings_left_out_are_never_marked_and_their_file_is_checked_first(leaving_out, apply):
+    # The same session of another person, and one that is not on the list, change nothing.
+    choice = leaving_out.recordings(('u', 'b'), ('v', 'a'), ('u', 'z'))
     with pytest.raises(SystemExit, match='checksum'):
-        command((), ledger, *arguments, 'f' * 64)
-    assert not asked
-    code, said = command((), ledger, *arguments, hashlib.sha256(theirs.read_bytes()).hexdigest())
-    assert code == 0 and asked[0] == ('poll', ['a', 'c'])
+        leaving_out.mark(*choice[:2], 'f' * 64, apply=apply)
+    assert not leaving_out.asked
+    code, said = leaving_out.mark(*choice, apply=apply)
+    assert code == 0 and leaving_out.asked[0] == ('poll', ['a', 'c'])
     if apply:
-        [(totals, rows)] = ahead
-        assert totals['recordings_left_out'] == 1 and [row['session'] for row in rows] == ['a', 'c']
+        assert leaving_out.ahead == ['a', 'c']
     else:
-        assert (said['listed'], said['recordings_left_out'], said['to_mark']) == (3, 1, 2)
+        assert (said['listed'], said['to_mark']) == (3, 2)
+        assert _left_out(said) == (1, 0, 2)
+
+
+def _left_out(said):
+    return tuple(said['recordings_left_out' + name] for name in ('', '_too_late', '_unknown'))
+
+
+@pytest.mark.parametrize('apply', [False, True])
+def test_mark_says_whether_recordings_are_left_out(leaving_out, apply):
+    both = '--no-recordings-left-out', *leaving_out.recordings(('u', 'b'))
+    for choice in ((), both):
+        with pytest.raises(SystemExit):
+            leaving_out.mark(*choice, apply=apply)
+    with pytest.raises(SystemExit, match='empty'):
+        leaving_out.mark(*leaving_out.recordings(), apply=apply)
+    assert not leaving_out.asked
+    assert leaving_out.mark('--no-recordings-left-out', apply=apply)[0] == 0
+    assert leaving_out.asked[0] == ('poll', ['a', 'b', 'c'])
+
+
+def test_a_recording_that_was_marked_before_it_was_left_out_is_counted_apart(leaving_out, capsys, monkeypatch):
+    marks = [{'uid': 'u', 'session': session, 'at': DAY.isoformat()} for session in 'bz']
+    leaving_out.journal.write_text(''.join(json.dumps(mark) + '\n' for mark in marks))
+    choice = leaving_out.recordings(('u', 'a'), ('u', 'b'), ('u', 'z'), ('u', 'y'))
+    assert _left_out(leaving_out.mark(*choice)[1]) == (1, 2, 1)
+
+    said = []  # A real run says it before its first mark.
+    monkeypatch.setattr(marker.Run, 'go', lambda *_: said.append(json.loads(capsys.readouterr().out)) or 'done')
+    leaving_out.mark(*choice, apply=True)
+    assert _left_out(said[0]) == (1, 2, 1) and said[0]['to_mark'] == 1
+
+
+@pytest.mark.parametrize('apply', [False, True])
+def test_mark_starts_only_with_the_expected_people_left_out(tmp_path, leaving_out, apply):
+    people = _people(tmp_path)
+    (tmp_path / 'names').write_text('b\n')  # Newer, and not the file that was meant.
+    with pytest.raises(SystemExit, match='--leave-out is not the file'):
+        leaving_out.mark('--no-recordings-left-out', people=people, apply=apply)
+    with pytest.raises(SystemExit):
+        leaving_out.mark('--no-recordings-left-out', people=people[:2], apply=apply)
+    assert not leaving_out.asked
 
 
 def test_private_files_are_new_and_the_named_people_recent(tmp_path, monkeypatch):

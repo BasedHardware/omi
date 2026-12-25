@@ -21,9 +21,13 @@ exists, because a save would settle that file as ``staged_missing`` for good. ``
 conversations and reads --leave-out again for each step, and the save repeats its own checks for each recording. The
 save knows neither legal holds nor --leave-out. ``names_unmatched`` counts the names there that fit nobody with a
 recording. Replace that file in one move, never in place. A list or --leave-out file older than a day is refused:
-rebuild both and run again with the same journal. ``--leave-out-recordings FILE SHA256`` leaves out single recordings,
-one {"uid", "session"} a line. ``mark`` refuses a file with another checksum before it asks the ledger anything, and
-counts them as ``recordings_left_out``.
+rebuild both and run again with the same journal.
+
+``mark`` needs ``--leave-out-recordings FILE SHA256`` or ``--no-recordings-left-out``. The file names single recordings,
+one {"uid", "session"} a line, and is read once, at the start. ``recordings_left_out`` were taken off the list,
+``recordings_left_out_too_late`` are in the journal already, so an earlier run marked them, and
+``recordings_left_out_unknown`` are in neither. ``mark`` also needs the checksum that --leave-out has at the start. A
+file with another checksum is refused before the ledger is asked anything.
 
 ``list`` reads every piece in the ledger. So it, ``check`` and the start of ``mark`` ask one question at a time, rest as
 long as each answer took, ask nothing while the ledger's CPU is at 65% or above, and end at 75%, after an hour of
@@ -70,8 +74,9 @@ credentials that read Firestore and the buckets, and this environment:
     BUCKET_BATCH_PIPELINE=based-hardware-batch-pipeline-staging BUCKET_PRIVATE_CLOUD_SYNC=omi-private-cloud-sync
 
     python scripts/mark_go_session_audio.py list --leave-out P/leave-out.txt --copies-bucket B --output P/list.jsonl
-    python scripts/mark_go_session_audio.py mark --leave-out P/leave-out.txt --input P/list.jsonl \\
-        --journal P/journal.jsonl --stop-file P/STOP [--limit 10] [--apply]
+    python scripts/mark_go_session_audio.py mark --leave-out P/leave-out.txt --leave-out-sha256 SHA256 \\
+        --leave-out-recordings P/recordings.jsonl SHA256 --input P/list.jsonl --journal P/journal.jsonl \\
+        --stop-file P/STOP [--limit 10] [--apply]
 """
 
 from __future__ import annotations
@@ -783,18 +788,26 @@ def private(path: Path, mode: str):
     return os.fdopen(descriptor, 'w' if mode == 'x' else 'a')
 
 
-def named_people(path: Path) -> set[str]:
-    names = {line.strip() for line in path.read_text().splitlines() if line.strip()}
+def with_checksum(option: str, path: Path, checksum: str) -> bytes:
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != checksum:
+        raise SystemExit(f'{option} is not the file with that checksum')
+    return raw
+
+
+def named_people(path: Path, checksum: str | None = None) -> set[str]:
+    raw = with_checksum('--leave-out', path, checksum) if checksum is not None else path.read_bytes()
+    names = {line.strip() for line in raw.decode().splitlines() if line.strip()}
     if not names or time.time() - path.stat().st_mtime > MAX_AGE:
         raise Unreadable('--leave-out is empty or older than a day: rebuild it')
     return names
 
 
 def named_recordings(path: str, checksum: str) -> set[tuple[str, str]]:
-    raw = Path(path).read_bytes()
-    if hashlib.sha256(raw).hexdigest() != checksum:
-        raise SystemExit('--leave-out-recordings is not the file with that checksum')
-    return {identity(json.loads(line)) for line in raw.splitlines() if line.strip()}
+    raw = with_checksum('--leave-out-recordings', Path(path), checksum)
+    if not (named := {identity(json.loads(line)) for line in raw.splitlines() if line.strip()}):
+        raise SystemExit('--leave-out-recordings is empty: use --no-recordings-left-out')
+    return named
 
 
 def main() -> int:
@@ -806,7 +819,10 @@ def main() -> int:
     listing.add_argument('--copies-bucket', required=True, help='the bucket with other copies of staged audio')
     listing.add_argument('--output', type=Path, required=True)
     marking.add_argument('--input', type=Path, required=True)
-    marking.add_argument('--leave-out-recordings', nargs=2, metavar=('FILE', 'SHA256'), help='never mark these')
+    marking.add_argument('--leave-out-sha256', required=True, help='the checksum of --leave-out at the start')
+    single = marking.add_mutually_exclusive_group(required=True)
+    single.add_argument('--leave-out-recordings', nargs=2, metavar=('FILE', 'SHA256'), help='never mark these')
+    single.add_argument('--no-recordings-left-out', action='store_true')
     marking.add_argument('--stop-file', type=Path, required=True)
     marking.add_argument('--limit', type=int, help='mark at most this many recordings')
     marking.add_argument('--others', type=int, default=OTHERS, help='mark only while at most this many others owe')
@@ -846,7 +862,8 @@ def main() -> int:
         print(json.dumps({'mode': 'check', **dict(sorted(counts.items())), 'files_after_delete': late}))
         return int(late > 0)
 
-    records = Records(get_firestore_client(), named_people(args.leave_out))
+    named = named_people(args.leave_out, args.leave_out_sha256 if args.command == 'mark' else None)
+    records = Records(get_firestore_client(), named)
     if args.command == 'list':
         staging, copies = buckets.bucket(os.environ['BUCKET_BATCH_PIPELINE']), buckets.bucket(args.copies_bucket)
         now, partial = time.time(), args.output.with_name(args.output.name + '.part')
@@ -884,10 +901,15 @@ def main() -> int:
     rows = [json.loads(line) for line in args.input.read_text().splitlines()]
     if not rows or min(row['listed_at'] for row in rows) < time.time() - MAX_AGE:
         raise SystemExit('the list is empty or older than a day: rebuild it')
-    others_run = named_recordings(*args.leave_out_recordings) if args.leave_out_recordings else set()
-    listed = len(rows)
-    rows = [row for row in rows if identity(row) not in others_run]
-    left_out = listed - len(rows)
+    single = named_recordings(*args.leave_out_recordings) if args.leave_out_recordings else set()
+    listed = set(map(identity, rows))
+    marked = set(map(identity, journaled(args.journal))) if args.journal.exists() else set()
+    left_out = {
+        'recordings_left_out': len(single & listed - marked),
+        'recordings_left_out_too_late': len(single & marked),
+        'recordings_left_out_unknown': len(single - listed - marked),
+    }
+    rows = [row for row in rows if identity(row) not in single]
     states = poll(gently, rows)
     # Files that an earlier save already found missing are expected too.
     ahead = deque(
@@ -910,9 +932,9 @@ def main() -> int:
         plan.update({'names': len(records.named), 'names_unmatched': unmatched(records.named, owners)})
         soon = time.time() + ERASE_MARGIN - delete_after(staging)
         expiring = sum(bool(row['staged_at']) and row['staged_at'] < soon for row in ahead)
-        plan['recordings_left_out'] = left_out
-        print(json.dumps({'mode': 'dry_run', 'listed': listed, **plan, 'expiring': expiring}))
+        print(json.dumps({'mode': 'dry_run', 'listed': len(listed), **plan, **left_out, 'expiring': expiring}))
         return 0
+    print(json.dumps({'mode': 'start', 'listed': len(listed), 'to_mark': len(ahead), **left_out}), flush=True)
     with private(args.journal, 'a') as journal:
         try:
             fcntl.flock(journal, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -932,7 +954,6 @@ def main() -> int:
             others=args.others,
             files_per_minute=args.files_per_minute,
         )
-        run.totals['recordings_left_out'] = left_out
         marks = journaled(args.journal)
         run.resume(marks, poll(gently, marks))
         end = run.go(ahead)
