@@ -36,6 +36,13 @@ rollout watch can run directly on GitHub Actions or dispatch to Codemagic.
    with the usual source pin and `OMI_ANDROID_BUILD_ONLY=true`. It retains
    the AAB without uploading or issuing a distribution receipt. Verify its
    public certificate fingerprint before restoring the previous variable state.
+   For the key stored in GitHub, set `ANDROID_INTERNAL_BUILD_DIRECT_GHA=true` and
+   dispatch `android_internal_build.yml` with `build_only=true`. It keeps no AAB,
+   the fingerprint is in the run summary. While paused it refuses any other run.
+   Every run stops before Play unless the AAB carries the certificate in
+   `PLAY_UPLOAD_CERT_SHA1`; update that value with the upload key. This route
+   makes no Shorebird release, so do not ship its builds to production while
+   `OMI_SHOREBIRD_ANDROID=true`.
 2. **iOS review and release** (`mobile_daily_train.yml`, mode `ios-cycle`).
    At :17 and :47 UTC the train checks for the newest processed build and
    submits it for `MANUAL` release on the first eligible run. It promotes the
