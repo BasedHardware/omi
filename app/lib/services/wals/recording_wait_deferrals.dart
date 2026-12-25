@@ -9,6 +9,7 @@ import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/recording_park_preferences.dart';
 import 'package:omi/services/wals/recording_upload_counts.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 
 /// Paces repeat custody probes for one recording. The WAL ledger owns audio and
 /// acknowledgment. This state only controls when the gate can send another POST.
@@ -55,6 +56,18 @@ class RecordingWaitDeferrals {
   final Map<String, ({String fingerprint, int nextMs})> _accountHolds = {};
 
   final _counts = RecordingUploadCounts();
+
+  /// The stored choice counts too: at launch the analytics state is not loaded yet.
+  bool get _counting =>
+      AnalyticsManager.trackingEnabled && (_prefs?.getBool('product_analytics_enabled', defaultValue: true) ?? true);
+
+  /// Notes why [id] stopped, for the counts only. Null removes an earlier reason. True when that changed.
+  bool _noteStop(String id, UploadStop? stop) {
+    if (stop == null || !_counting) return _counts.stops.remove(id) != null;
+    if (_counts.stops[id] == stop) return false;
+    _counts.stops[id] = stop;
+    return true;
+  }
 
   /// When each batch of checks was reserved, and how many recordings it covered. The last 24 hours only.
   List<({int ms, int count})> _parkChecks = [];
@@ -203,10 +216,10 @@ class RecordingWaitDeferrals {
       final first = min(now, _waits[id]!.firstMs);
       if (allowed) {
         _daily.add(id);
-        _counts.stops.remove(id);
-        _counts.reopened++;
+        _noteStop(id, null);
+        if (_counting) _counts.reopened++;
       } else {
-        _counts.stops[id] = UploadStop.recheckRefused;
+        _noteStop(id, UploadStop.recheckRefused);
       }
       _waits[id] = allowed
           ? (deadlineMs: now, baseSeconds: _maxBaseSeconds, firstMs: first)
@@ -220,7 +233,7 @@ class RecordingWaitDeferrals {
   /// The check was sent and got no usable answer. [finishParkChecks] stores it.
   void noteUnansweredParkCheck(Set<String> keys) {
     for (final key in keys.where(isUnexplainedPark)) {
-      _counts.stops[_storageKey(key)] = UploadStop.recheckNoAnswer;
+      _noteStop(_storageKey(key), UploadStop.recheckNoAnswer);
     }
   }
 
@@ -289,9 +302,9 @@ class RecordingWaitDeferrals {
     var changed = target._dirty;
     for (final key in keys) {
       final id = _storageKey(key);
-      // Without a reason an earlier one still explains a file that is stopped, never a new stop.
-      if (target._counts.stops[id] != stop && (stop != null || target._waits[id]?.deadlineMs != _parked)) {
-        stop == null ? target._counts.stops.remove(id) : target._counts.stops[id] = stop;
+      // Without a reason an earlier one still explains a file that is stopped, never a new stop. Another
+      // account's row gets none: turning analytics off erases only the counts of the account that is signed in.
+      if (identical(target, this) && (stop != null || _waits[id]?.deadlineMs != _parked) && _noteStop(id, stop)) {
         changed = true;
       }
       if (fingerprints == null && target._accountHolds.remove(id) != null) changed = true;
@@ -390,7 +403,7 @@ class RecordingWaitDeferrals {
         continue;
       }
       if (_daily.remove(id) || terminal) transientOnly = false;
-      if (terminal && !park) _counts.stops[id] = UploadStop.age;
+      if (terminal && !park) _noteStop(id, UploadStop.age);
       final base = min(_maxBaseSeconds, max(hint, (previous?.baseSeconds ?? 0) * 2));
       final jitter = base >= maxServerWaitSeconds ? 0 : min(_maxBaseSeconds - base, base ~/ 4);
       _waits[id] = (
@@ -423,37 +436,35 @@ class RecordingWaitDeferrals {
     await _save();
   }
 
-  /// When the server first refused any of [keys], in epoch milliseconds, as far as this phone remembers.
-  int? firstRefusedAt(Set<String> keys) {
+  /// Counts files the server refused with [status], each once per status. Nothing while analytics is off.
+  void countRefusal(Set<String> keys, int status) {
+    if (!_counting) return;
     _loadOwner();
-    if (_waits.isEmpty && _counts.isEmpty) return null;
-    int? first;
-    for (final id in keys.map(_storageKey)) {
-      for (final ms in [_waits[id]?.firstMs, _counts.refusedAt(id)]) {
-        if (ms != null) first = first == null ? ms : min(first, ms);
-      }
+    if (_counts.addRefusal(keys.map(_storageKey), status, _now().millisecondsSinceEpoch) > 0) {
+      unawaited(_saveTransient());
     }
-    return first;
   }
 
-  /// Counts files the server refused with [status]. Returns how many were not counted under it before.
-  int countRefusal(Set<String> keys, int status) {
+  /// Analytics was turned off: nothing counted so far may be sent, also not after it is turned on again.
+  void eraseUploadCounts() {
     _loadOwner();
-    final added = _counts.addRefusal(keys.map(_storageKey), status, _now().millisecondsSinceEpoch);
-    if (added > 0) unawaited(_saveTransient());
-    return added;
+    if (_counts.isEmpty) return;
+    _counts.clear();
+    unawaited(_save());
   }
 
-  /// Files by state for one report, zeros left out. Every key is a registered fleet state. Refusals since
-  /// the last report are handed out once: if that cannot be stored they wait for the next report.
-  Future<Map<String, int>> takeUploadCounts(Set<String> keys) async {
+  /// Files by state for one report, zeros left out. Every key is a registered fleet state. Of [keys],
+  /// [exhausted] have no automatic try left. Refusals stay stored until `delivered` is called.
+  ({Map<String, int> counts, Future<void> Function() delivered}) uploadCounts(Set<String> keys, Set<String> exhausted) {
     _loadOwner();
-    final session = _ownerSession;
     final counts = <String, int>{};
     void add(String state) => counts[state] = (counts[state] ?? 0) + 1;
     for (final key in keys) {
       if (isDailyProbe(key)) add('daily_retry');
-      if (!isParked(key)) continue;
+      if (!isParked(key)) {
+        if (exhausted.contains(key)) add('retries_used_up');
+        continue;
+      }
       final id = _storageKey(key);
       // A stored account hold is itself the proof that cloud sync was off, also from an earlier build.
       final stop = _accountHolds.containsKey(id) ? UploadStop.syncOff : _counts.stops[id];
@@ -464,10 +475,16 @@ class RecordingWaitDeferrals {
       });
     }
     if (_counts.reopened > 0) counts['recheck_reopened'] = _counts.reopened;
-    final refused = _counts.takeUnreported();
-    if (refused.isEmpty || await _save()) return counts..addAll(refused);
-    if (session == _ownerSession) _counts.putBack(refused);
-    return counts;
+    final session = _ownerSession, sent = _counts.unreported;
+    return (
+      counts: counts..addAll(sent),
+      delivered: () async {
+        _loadOwner();
+        if (sent.isEmpty || session != _ownerSession) return;
+        _counts.delivered(sent);
+        await _save();
+      },
+    );
   }
 
   Future<void> clear(Set<String> keys) async {

@@ -37,18 +37,17 @@ class RecordingUploadCounts {
 
   final Map<String, UploadStop> stops = {};
 
-  /// For each refused file: when the first refusal came, then every status it was counted under. A file counts
+  /// For each refused file: when it was first counted, then every status it was counted under. A file counts
   /// once per status, so an earlier 503 never hides a later 413.
   final Map<String, List<int>> _refused = {};
 
-  /// Files counted since the last report.
+  /// Files counted since the last delivered report.
   final Map<String, int> _unreported = {};
 
   /// Files the permission check has moved to the daily retry since this account signed in.
   int reopened = 0;
 
-  bool get isEmpty => stops.isEmpty && _refused.isEmpty;
-  int? refusedAt(String id) => _refused[id]?.first;
+  bool get isEmpty => stops.isEmpty && _refused.isEmpty && _unreported.isEmpty && reopened == 0;
 
   /// Returns how many of [ids] were not counted under [status] before.
   int addRefusal(Iterable<String> ids, int status, int nowMs) {
@@ -70,14 +69,13 @@ class RecordingUploadCounts {
     return added;
   }
 
-  Map<String, int> takeUnreported() {
-    final taken = Map.of(_unreported);
-    _unreported.clear();
-    return taken;
-  }
+  Map<String, int> get unreported => Map.of(_unreported);
 
-  void putBack(Map<String, int> taken) =>
-      taken.forEach((key, files) => _unreported[key] = (_unreported[key] ?? 0) + files);
+  /// The server has [sent]. Files refused since stay for the next report.
+  void delivered(Map<String, int> sent) => sent.forEach((key, files) {
+        final left = (_unreported[key] ?? 0) - files;
+        left > 0 ? _unreported[key] = left : _unreported.remove(key);
+      });
 
   /// The file was accepted. True when something was stored for it.
   bool forget(String id) {

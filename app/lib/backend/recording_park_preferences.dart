@@ -3,7 +3,6 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
-import 'package:omi/services/wals/recording_upload_counts.dart';
 import 'package:omi/utils/off_ui_isolate.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -57,18 +56,12 @@ final class _ParkInput {
       final waits = <String, List<int>>{};
       final holds = <String, List<Object>>{};
       final disabled = data['accountDisabled'];
-      final counts = data['counts'];
-      final reasons = counts is Map ? counts['stops'] : null;
-      final stops = <String, String>{};
       for (final entry in (data['waits'] as Map).entries) {
         final id = entry.key;
         final tuple = entry.value;
         if (id is! String || !digest.hasMatch(id) || tuple is! List || tuple.firstOrNull != -1) continue;
         if ((tuple.length != 2 && tuple.length != 3) || !tuple.every((value) => value is int)) continue;
         waits[id] = tuple.cast<int>();
-        if (reasons is Map) {
-          if (UploadStop.parse(reasons[id]) case final stop?) stops[id] = stop.code;
-        }
         if (disabled is! Map) continue;
         if (disabled[id] case [String fingerprint, int nextMs] when digest.hasMatch(fingerprint)) {
           holds[id] = [fingerprint, nextMs];
@@ -77,12 +70,7 @@ final class _ParkInput {
       if (waits.isEmpty) return null;
       return (
         key: '$recordingWaitsKey.$hash',
-        value: jsonEncode({
-          'ownerHash': hash,
-          'waits': waits,
-          if (holds.isNotEmpty) 'accountDisabled': holds,
-          if (stops.isNotEmpty) 'counts': {'stops': stops},
-        }),
+        value: jsonEncode({'ownerHash': hash, 'waits': waits, if (holds.isNotEmpty) 'accountDisabled': holds}),
       );
     } on FormatException {
       return null;

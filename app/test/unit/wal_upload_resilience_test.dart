@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/http/api/sync_upload_refusal.dart';
 import 'package:omi/services/experiments/wal_temporary_503_retry.dart';
+import 'package:omi/services/telemetry/sync_backlog_fleet.dart';
 import 'package:omi/services/wals/wal_coverage_waits.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
@@ -99,6 +100,7 @@ Wal _makeWal({
 
 void main() {
   late LocalWalSyncImpl sync;
+  late SyncUploadGate gate;
   late _MockListener listener;
   late Directory tempDir;
   // What the injected uploader throws. Defaults to a generic failure; groups
@@ -129,28 +131,28 @@ void main() {
     uploadResponse = null;
     uploadAttempts = [];
     liveClaims = [];
-    sync = LocalWalSyncImpl(
-      listener,
-      uploadGate: SyncUploadGate(
-        limiter: SyncRateLimiter.instance,
-        uploader: (files,
-            {onUploadProgress,
-            conversationId,
-            captureEvidence,
-            recordingSessionId,
-            audioStartSeconds,
-            audioEndSeconds,
-            claimLiveCapture = false,
-            geolocation}) async {
-          uploadAttempts.add(files.map((file) => file.uri.pathSegments.last).toList());
-          liveClaims.add(claimLiveCapture);
-          if (uploadResponse != null) return uploadResponse!(files);
-          throw uploadFailure;
-        },
-        fairUseStatusLoader: () async => {'stage': 'none'},
-      ),
+    gate = SyncUploadGate(
+      limiter: SyncRateLimiter.instance,
+      uploader: (files,
+          {onUploadProgress,
+          conversationId,
+          captureEvidence,
+          recordingSessionId,
+          audioStartSeconds,
+          audioEndSeconds,
+          claimLiveCapture = false,
+          geolocation}) async {
+        uploadAttempts.add(files.map((file) => file.uri.pathSegments.last).toList());
+        liveClaims.add(claimLiveCapture);
+        if (uploadResponse != null) return uploadResponse!(files);
+        throw uploadFailure;
+      },
+      fairUseStatusLoader: () async => {'stage': 'none'},
     );
+    sync = LocalWalSyncImpl(listener, uploadGate: gate);
   });
+
+  Map<String, int> fleetCounts() => uploadFileCounts(sync.testWals, DateTime.now(), gate.uploadCounts).counts;
 
   SyncUploadGate abortableUploadGate(Completer<void> started, Completer<void> aborted, {Completer<void>? finish}) =>
       SyncUploadGate(
@@ -930,6 +932,8 @@ void main() {
       expect(oldestInBatch.status, WalStatus.outsideRecoveryWindow);
       expect(outsideBatch.status, WalStatus.outsideRecoveryWindow, reason: 'older than a proven-rejected capture');
       expect(newest.status, WalStatus.miss, reason: 'newer than the proven bound — still the server\'s call');
+      expect(uploadAttempts.expand((files) => files), isNot(contains('tail_8000.bin')));
+      expect(fleetCounts(), {'too_old': 2}, reason: 'the fleet report also counts the file that was never sent');
     });
 
     test('a generic upload failure stays retryable', () async {
@@ -1000,6 +1004,8 @@ void main() {
         expect(wals.last.status, statusCode == 400 ? WalStatus.uploadRejected : WalStatus.uploaded);
         expect(result?.localUploadPermanentFailures, 0);
         expect(result?.localUploadFailures, 0);
+        expect(fleetCounts(), statusCode == 400 ? {'refused_400': 1, 'rejected_retrying': 1} : isEmpty,
+            reason: 'the refused batch counts nothing, only the file refused by itself');
         for (final wal in wals) {
           expect(File('${tempDir.path}/${wal.filePath}').existsSync(), isTrue);
           expect(wal.timerStart, 10000 + wals.indexOf(wal), reason: 'recovery never invents a capture time');
@@ -1027,6 +1033,8 @@ void main() {
         expect(second, isNull, reason: 'a connectivity wake must not re-offer a definitive refusal');
         expect(wal.status, WalStatus.uploadRejected);
         expect(wal.syncDisplayState, WalSyncDisplayState.uploadRejected);
+        expect(fleetCounts(),
+            statusCode == 400 ? {'refused_400': 1, 'rejected_retrying': 1} : {'refused_413': 1, 'rejected_final': 1});
         expect(await sync.getMissingWals(), isEmpty);
         expect(File('${tempDir.path}/${wal.filePath}').existsSync(), isTrue,
             reason: 'terminal means stop retrying, not silently delete user audio');
@@ -1052,6 +1060,7 @@ void main() {
         expect(uploadAttempts, hasLength(1), reason: 'do not repeat the same denied credentials automatically');
         expect(wal.status, WalStatus.miss, reason: 'credentials are not an audio verdict');
         expect(wal.syncDisplayState, WalSyncDisplayState.failed);
+        expect(fleetCounts(), {'retries_used_up': 1, if (statusCode == 403) 'refused_other': 1});
         expect(File('${tempDir.path}/${wal.filePath}').existsSync(), isTrue);
       });
 

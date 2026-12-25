@@ -44,7 +44,6 @@ void main() {
   late DateTime now;
   late RecordingWaitDeferrals waits;
   late SyncUploadGate gate;
-  late List<Map<String, dynamic>> failures;
   Object? refusal;
   var answer = SyncPrivacyAnswer.allowed;
 
@@ -59,9 +58,6 @@ void main() {
       fairUseStatusLoader: () async => null,
       clock: () => now,
       recordingWaits: waits,
-      telemetryEmitter: (name, properties) {
-        if (name == RecordingUploadTelemetry.failedEvent) failures.add(properties);
-      },
       privacyCheck: (_, __, ___) async => false,
       parkCheck: (_, __, ___) async => answer,
       uploader: (files,
@@ -91,7 +87,13 @@ void main() {
     error == null ? await sent : await expectLater(sent, throwsA(same(error)));
   }
 
-  Future<Map<String, int>> take(List<String> names) => gate.takeUploadCounts(names.map(path));
+  /// A report the server accepted.
+  Future<Map<String, int>> take(List<String> names) async {
+    final report = gate.uploadCounts(names.map(path), const []);
+    await report.delivered();
+    return report.counts;
+  }
+
   Future<void> store(Map<String, Object> value, {String account = owner}) =>
       SharedPreferencesUtil().saveString(row(account), jsonEncode({'owner': account, ...value}));
   Map<String, dynamic> stored([String account = owner]) =>
@@ -103,7 +105,6 @@ void main() {
     await SharedPreferencesUtil.init();
     dir = await Directory.systemTemp.createTemp('upload-counts');
     now = DateTime(2026, 12, 29, 12);
-    failures = [];
     refusal = null;
     answer = SyncPrivacyAnswer.allowed;
     restart();
@@ -125,6 +126,12 @@ void main() {
           'daily_retry',
           'recheck_reopened',
           'recheck_no_answer',
+          'too_old',
+          'unsupported_audio',
+          'unreadable',
+          'rejected_retrying',
+          'rejected_final',
+          'retries_used_up',
           ...RecordingUploadCounts.refusalStates,
         ]));
   });
@@ -183,7 +190,7 @@ void main() {
     });
   });
 
-  test('each stop keeps its reason across a restart and sign-out, and a sent file is not counted', () async {
+  test('each stop keeps its reason across a restart, and a sent file is not counted', () async {
     await upload(['privacy'], _privacy);
     await upload(['own'], _ownKey);
     await upload(['off'], _accountOff);
@@ -196,19 +203,36 @@ void main() {
     restart();
     expect(await take(files), {...stops, 'refused_409': 3, 'refused_503': 1});
 
-    await clearPreferencesForSignOut();
-    expect((stored()['counts'] as Map).keys, ['stops'], reason: 'sign-out keeps reasons, not the refusal marks');
-    await SharedPreferencesUtil().saveString('uid', owner);
-    restart();
-    expect(await take(files), stops);
-
     await waits.clear({'wal:own'});
     restart();
     expect(await take(files), {...stops}..remove('stopped_own_key'));
+
+    await clearPreferencesForSignOut();
+    expect(stored().containsKey('counts'), isFalse);
+    await SharedPreferencesUtil().saveString('uid', owner);
+    restart();
+    expect(await take(files), {'stopped_sync_off': 1, 'stopped_refused_unlabelled': 2},
+        reason: 'sign-out drops the counts; the proof that sync was off belongs to the stop itself');
   });
 
   group('refusals', () {
-    test('a file counts once per status, and each count is handed out once', () async {
+    test('a refused batch does not count under 400, 413 and 422, its single files do', () async {
+      for (final status in [400, 413, 422]) {
+        now = now.add(RecordingWaitDeferrals.saveWindow);
+        final names = [for (var i = 0; i < 20; i++) '$status-$i'];
+        await upload(names, _http(status));
+        expect(await take([]), isEmpty);
+        await upload([names.first]);
+        await upload([names.last], _http(status));
+        expect(await take([]), {'refused_$status': 1});
+      }
+      await upload(['old', 'older'], const SyncRecoveryWindowExceededException());
+      expect(await take([]), isEmpty);
+      await upload(['a', 'b'], _http(503));
+      expect(await take([]), {'refused_503': 2}, reason: 'an outage is about every file of the request');
+    });
+
+    test('a file counts once per status, and each count is reported once', () async {
       await upload(['a', 'b'], _http(500));
       await upload(['a', 'b'], _http(500));
       restart();
@@ -243,13 +267,27 @@ void main() {
       expect(await take([]), {'refused_413': 2});
     });
 
-    test('a count that could not be stored as sent waits for the next report', () async {
+    test('refusals wait for a report the server accepted, also across a restart', () async {
+      await upload(['a'], _http(500));
+      expect(gate.uploadCounts([], []).counts, {'refused_500': 1});
+      restart();
+      final report = gate.uploadCounts([], []);
+      expect(report.counts, {'refused_500': 1}, reason: 'the first report failed');
+      now = now.add(RecordingWaitDeferrals.saveWindow);
+      await upload(['b', 'c'], _http(500));
+      await report.delivered();
+      restart();
+      expect(await take([]), {'refused_500': 2}, reason: 'refused while the report was on its way');
+      expect(await take([]), isEmpty);
+    });
+
+    test('an accepted report that could not be stored is reported once more after a restart', () async {
       await upload(['a'], _http(500));
       final store = SharedPreferencesStorePlatform.instance;
       SharedPreferencesStorePlatform.instance = _FullStorage();
-      expect(await take([]), isEmpty);
-      SharedPreferencesStorePlatform.instance = store;
       expect(await take([]), {'refused_500': 1});
+      SharedPreferencesStorePlatform.instance = store;
+      expect(await take([]), isEmpty);
     });
 
     test('a full list counts no further file instead of counting old ones again', () {
@@ -262,40 +300,16 @@ void main() {
       expect(counts.addRefusal(ids, 503, 2), 0);
       final loaded = RecordingUploadCounts()..load(jsonDecode(jsonEncode(counts.toJson())), 3);
       expect(loaded.addRefusal(ids, 503, 3), 0);
-      expect(loaded.takeUnreported(), {'refused_503': max, 'refused_413': max ~/ 2});
+      expect(loaded.unreported, {'refused_503': max, 'refused_413': max ~/ 2});
       final later = RecordingUploadCounts()
         ..load(jsonDecode(jsonEncode(counts.toJson())), const Duration(days: 61).inMilliseconds);
       expect(later.addRefusal(ids, 503, 3), max ~/ 2, reason: 'marks of files long gone make room');
     });
 
-    test('the event carries the exact status, the age and how many files are new', () async {
-      Map<String, Object?> facts() => {
-            for (final key in ['http_status', 'first_refusal_age', 'new_file_count'])
-              if (failures.last.containsKey(key)) key: failures.last[key]
-          };
-      await upload(['a'], _http(413));
-      expect(facts(), {'http_status': 413, 'first_refusal_age': 'first', 'new_file_count': 1});
-      for (final (wait, age) in const [
-        (Duration(minutes: 30), 'under_1h'),
-        (Duration(hours: 2), 'under_1d'),
-        (Duration(days: 1), 'under_3d'),
-        (Duration(days: 3), 'under_7d'),
-        (Duration(days: 4), 'over_7d'),
-      ]) {
-        now = now.add(wait);
-        restart();
-        await upload(['a'], _http(413));
-        expect(facts(), {'http_status': 413, 'first_refusal_age': age, 'new_file_count': 0});
-      }
-      await upload(['a', 'b'], _http(418));
-      expect(facts(), {'http_status': 418, 'first_refusal_age': 'over_7d', 'new_file_count': 2});
-      for (final error in [const SocketException('offline'), _http(401)]) {
-        await upload(['c'], error);
-        expect(facts(), isEmpty, reason: 'the server did not refuse the file');
-      }
-      final sent = jsonEncode(failures);
-      expect(sent, isNot(contains(id('wal:a'))));
-      expect(sent, isNot(contains(path('a'))));
+    test('no answer and a sign-in refusal are not counted', () async {
+      await upload(['a'], const SocketException('offline'));
+      await upload(['a'], _http(401));
+      expect(await take(['a']), isEmpty);
     });
   });
 
@@ -306,9 +320,6 @@ void main() {
       limiter: SyncRateLimiter.instance,
       fairUseStatusLoader: () async => null,
       recordingWaits: waits,
-      telemetryEmitter: (name, properties) {
-        if (name == RecordingUploadTelemetry.failedEvent) failures.add(properties);
-      },
       uploader: (files,
           {onUploadProgress,
           conversationId,
@@ -325,7 +336,7 @@ void main() {
     await expectLater(other.upload([File(path('a'))]), throwsA(same(_privacy)));
     expect(await take(['a']), isEmpty);
     await SharedPreferencesUtil().saveString('uid', owner);
-    expect(await take(['a']), {'stopped_privacy_or_deleted': 1});
+    expect(await take(['a']), {'stopped_refused_unlabelled': 1}, reason: 'stopped, without a stored reason');
   });
 
   test('unreadable counts are dropped and the stored waits still apply', () async {
@@ -355,16 +366,47 @@ void main() {
     }
   });
 
-  test('with tracking off no refusal is counted', () async {
-    addTearDown(AnalyticsManager.resetForTesting);
-    await AnalyticsManager().optOutTracking();
-    await upload(['a'], _http(413));
-    expect(failures.single.containsKey('new_file_count'), isFalse);
-    expect(await take(['a']), isEmpty);
+  group('analytics turned off', () {
+    tearDown(AnalyticsManager.resetForTesting);
+
+    test('nothing is stored, and a file still stops', () async {
+      await AnalyticsManager().optOutTracking();
+      await upload(['a'], _privacy);
+      await upload(['b'], _http(413));
+      WalTemporary503Retry.readFlag = (_) => true;
+      await upload(['c'], _http(503));
+      now = now.add(const Duration(days: 4));
+      await upload(['c'], _http(503));
+      expect(waits.isParked('wal:a') && waits.isParked('wal:c'), isTrue);
+      expect(stored().containsKey('counts'), isFalse);
+
+      AnalyticsManager().optInTracking();
+      expect(await take(['a', 'b', 'c']), {'stopped_refused_unlabelled': 2});
+      await upload(['b'], _http(413));
+      expect(await take([]), {'refused_413': 1}, reason: 'counting starts again');
+    });
+
+    test('at launch the stored choice counts before the analytics state is loaded', () async {
+      await SharedPreferencesUtil().saveBool('product_analytics_enabled', false);
+      expect(AnalyticsManager.trackingEnabled, isTrue);
+      await upload(['a'], _privacy);
+      expect(stored().containsKey('counts'), isFalse);
+    });
+
+    test('turning it off erases what was counted', () async {
+      await upload(['a'], _privacy);
+      expect(stored().containsKey('counts'), isTrue);
+      gate.eraseUploadCounts();
+      expect(stored().containsKey('counts'), isFalse);
+      expect(await take(['a']), {'stopped_refused_unlabelled': 1});
+    });
   });
 
-  test('the report covers files waiting on this phone and stays inside what the server accepts', () async {
-    Wal wal(String name, {WalStatus status = WalStatus.miss, bool local = false, WalStorage? storage}) => Wal(
+  test('the report covers files on this phone and stays inside what the server accepts', () async {
+    final at = now.millisecondsSinceEpoch ~/ 1000;
+    Wal wal(String name, WalStatus status,
+            {bool local = false, WalStorage? storage, int retries = 0, String? reason, int days = 0}) =>
+        Wal(
           timerStart: 1790000000,
           seconds: 60,
           codec: BleAudioCodec.opus,
@@ -372,20 +414,52 @@ void main() {
           status: status,
           filePath: name,
           onDeviceOnly: local,
-        );
-    late List<String?> asked;
-    final counts = await uploadFileCounts([
-      wal('waiting'),
-      wal('sent', status: WalStatus.synced),
-      wal('local', local: true),
-      wal('pendant', storage: WalStorage.sdcard),
-    ], (paths) async {
+          retryCount: retries,
+        )
+          ..uploadRejectionReason = reason
+          ..uploadRejectedAt = reason == null ? 0 : at - days * 86400
+          ..uploadRefusalLastAttemptAt = reason == null ? 0 : at - 3600;
+    late List<String?> asked, askedExhausted;
+    final report = uploadFileCounts([
+      wal('waiting', WalStatus.miss),
+      wal('spent', WalStatus.miss, retries: walMaxAutoRetries),
+      wal('sent', WalStatus.synced),
+      wal('processing', WalStatus.uploaded),
+      wal('local', WalStatus.miss, local: true),
+      wal('pendant', WalStatus.miss, storage: WalStorage.sdcard),
+      wal('pendant old', WalStatus.outsideRecoveryWindow, storage: WalStorage.sdcard),
+      wal('old', WalStatus.outsideRecoveryWindow),
+      wal('older', WalStatus.outsideRecoveryWindow),
+      wal('format', WalStatus.unsupportedAudio),
+      wal('gone', WalStatus.corrupted),
+      wal('today', WalStatus.uploadRejected, reason: WalUploadRejection.serverRefused, days: 1),
+      wal('clock', WalStatus.uploadRejected, reason: WalUploadRejection.invalidCaptureTime, days: 30),
+      wal('last day', WalStatus.uploadRejected, reason: WalUploadRejection.serverRefused, days: 7),
+      wal('large', WalStatus.uploadRejected, reason: WalUploadRejection.tooLarge, days: 1),
+    ], now, (paths, exhausted) {
       asked = paths.toList();
-      return {'stopped_age': 3, 'refused_503': maxReportedUploadFiles + 1};
+      askedExhausted = exhausted.toList();
+      return (counts: {'stopped_age': 3, 'refused_503': maxReportedUploadFiles + 1}, delivered: () async {});
     });
-    expect(asked, ['waiting']);
-    expect(counts, {'stopped_age': 3, 'refused_503': maxReportedUploadFiles});
+    expect(asked, ['waiting', 'spent']);
+    expect(askedExhausted, ['spent']);
+    expect(report.counts, {
+      'stopped_age': 3,
+      'refused_503': maxReportedUploadFiles,
+      'too_old': 2,
+      'unsupported_audio': 1,
+      'unreadable': 1,
+      'rejected_retrying': 2,
+      'rejected_final': 2,
+    });
     final schema = jsonDecode(File('../backend/telemetry/fleet_schema.json').readAsStringSync());
     expect(jsonEncode(schema), contains('"maximum":$maxReportedUploadFiles'));
+  });
+
+  test('a file without automatic tries left counts once, as stopped when it is stopped', () async {
+    await upload(['stopped'], _privacy);
+    await take([]);
+    final files = ['stopped', 'spent'].map(path);
+    expect(gate.uploadCounts(files, files).counts, {'stopped_privacy_or_deleted': 1, 'retries_used_up': 1});
   });
 }

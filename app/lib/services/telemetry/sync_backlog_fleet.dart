@@ -53,6 +53,7 @@ class SyncBacklogFleet with WidgetsBindingObserver {
     if (_poll.active || !(Platform.isIOS || Platform.isAndroid)) return;
     WidgetsBinding.instance.addObserver(this);
     AnalyticsManager.trackingConsent.addListener(_consentChanged);
+    _consentChanged();
     _poll.start();
   }
 
@@ -69,6 +70,7 @@ class SyncBacklogFleet with WidgetsBindingObserver {
     if (!AnalyticsManager.trackingEnabled) {
       _run++;
       _clearRing();
+      SyncUploadGate.instance.eraseUploadCounts();
     }
   }
 
@@ -244,12 +246,15 @@ class SyncBacklogFleet with WidgetsBindingObserver {
       } catch (_) {
         // Keep the eligible backlog and any resource families already reserved.
       }
+      Future<void> Function()? filesDelivered;
       try {
         // Once a day per installation, so the server's totals count phones and not open hours.
         final day =
             _uploadFilesDay ??= FleetInstallationHour(await getApplicationSupportDirectory(), name: 'upload_files_day');
         if (current() && await day.reserve(hour ~/ 24) && current()) {
-          values['upload_files'] = await uploadFileCounts(rows, SyncUploadGate.instance.takeUploadCounts);
+          final files = uploadFileCounts(rows, capturedAt, SyncUploadGate.instance.uploadCounts);
+          values['upload_files'] = files.counts;
+          filesDelivered = files.delivered;
         }
       } catch (_) {
         // Keep the eligible backlog.
@@ -268,7 +273,9 @@ class SyncBacklogFleet with WidgetsBindingObserver {
       });
       final client = http.Client();
       try {
-        await client.send(request).timeout(const Duration(seconds: 10));
+        final response = await client.send(request).timeout(const Duration(seconds: 10));
+        // Any other answer, or none, keeps the refusals for the next day's report.
+        if (response.statusCode ~/ 100 == 2) await filesDelivered?.call();
       } finally {
         client.close();
       }
@@ -346,18 +353,51 @@ Map<String, Object> phoneBacklogSnapshot(List<Wal> rows, DateTime now) {
   };
 }
 
-/// Refused files still waiting for an upload from this phone, by registered state; `{}` when there are none.
+/// Files on this phone that are stopped, given up on or refused, by registered state; `{}` when there are none.
+/// The ledger keeps every row the server never confirmed in memory, so [rows] has all of them.
 @visibleForTesting
-Future<Map<String, int>> uploadFileCounts(
+({Map<String, int> counts, Future<void> Function() delivered}) uploadFileCounts(
   List<Wal> rows,
-  Future<Map<String, int>> Function(Iterable<String?> filePaths) take,
-) async {
-  final counts = await take([
+  DateTime now,
+  ({Map<String, int> counts, Future<void> Function() delivered}) Function(
+    Iterable<String?> filePaths,
+    Iterable<String?> exhausted,
+  ) read,
+) {
+  final files = [
     for (final wal in rows)
-      if (wal.status == WalStatus.miss && !wal.onDeviceOnly && !walIsOnDevice(wal)) wal.filePath,
-  ]);
-  return counts.map((state, files) => MapEntry(state, min(files, maxReportedUploadFiles)));
+      if (!wal.onDeviceOnly && !walIsOnDevice(wal)) wal,
+  ];
+  final waiting = files.where((wal) => wal.status == WalStatus.miss);
+  final report = read(
+    waiting.map((wal) => wal.filePath),
+    waiting.where((wal) => wal.retryCount >= walMaxAutoRetries).map((wal) => wal.filePath),
+  );
+  final counts = Map.of(report.counts);
+  for (final wal in files) {
+    final state = switch (wal.status) {
+      WalStatus.outsideRecoveryWindow => 'too_old',
+      WalStatus.unsupportedAudio => 'unsupported_audio',
+      WalStatus.corrupted => 'unreadable',
+      WalStatus.uploadRejected =>
+        _refusalWillRetry(wal, now.millisecondsSinceEpoch ~/ 1000) ? 'rejected_retrying' : 'rejected_final',
+      _ => null,
+    };
+    if (state != null) counts[state] = (counts[state] ?? 0) + 1;
+  }
+  return (
+    counts: counts.map((state, files) => MapEntry(state, min(files, maxReportedUploadFiles))),
+    delivered: report.delivered,
+  );
 }
+
+/// Whether [Wal.refusalRetryDue] is true now or at the row's next daily or weekly turn.
+bool _refusalWillRetry(Wal wal, int now) =>
+    wal.refusalRetryDue(now) ||
+    const [86400, 7 * 86400].any((interval) {
+      final at = wal.uploadRefusalLastAttemptAt + interval;
+      return at > now && wal.refusalRetryDue(at);
+    });
 
 /// The server refuses a summary with a larger count.
 @visibleForTesting
