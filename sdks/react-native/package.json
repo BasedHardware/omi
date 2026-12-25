@@ -100,17 +100,6 @@
   "engines": {
     "node": ">= 16.0.0"
   },
-  "jest": {
-    "preset": "react-native",
-    "modulePathIgnorePatterns": [
-      "<rootDir>/example/node_modules",
-      "<rootDir>/lib/"
-    ],
-    "testPathIgnorePatterns": [
-      "/node_modules/",
-      "<rootDir>/src/__tests__/zero-value.test.ts"
-    ]
-  },
   "commitlint": {
     "extends": [
       "@commitlint/config-conventional"
