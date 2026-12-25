@@ -27,6 +27,7 @@ import {
 import { embedBatch, embedOne, type EmbedSession } from './embeddingClient'
 import { linkRewindEmbedding, rewindFramesNeedingEmbedding, upsertRewindEmbedding } from '../ipc/db'
 import { requestFreshSession, tokenLooksExpired } from '../assistants/core/session'
+import { getRewindAccount, onRewindAccountChange } from './rewindAccount'
 import { recordFallback } from '../observability/fallback'
 
 /** How often the flush timer checks the queue (the 60s deadline lives in the queue). */
@@ -73,8 +74,14 @@ async function refreshEmbedSession(): Promise<EmbedSession | null> {
   return session
 }
 
+/** Stored frames belong to the Rewind account, so only a session for that same account
+ *  may send them. The two arrive separately, in either order. */
+function mayEmbed(): boolean {
+  return session !== null && sessionUid !== null && sessionUid === getRewindAccount()
+}
+
 async function liveEmbedSession(): Promise<EmbedSession | null> {
-  if (!session) return null
+  if (!session || !mayEmbed()) return null
   if (tokenLooksExpired(session.token)) return (await refreshEmbedSession()) ?? session
   return session
 }
@@ -112,8 +119,8 @@ let backfilled = 0
 let generation = 0
 
 /** Firebase uid (`sub`) inside an id token, or null if it isn't a readable JWT
- *  (E2E stubs, malformed tokens). Never throws — a failure to read the uid must
- *  not disarm indexing, it just means we can only detect sign-OUT, not a switch. */
+ *  (E2E stubs, malformed tokens). Never throws. Without a uid nothing is indexed: the
+ *  session cannot be matched to the Rewind account. */
 function tokenUid(token: string): string | null {
   const payload = token.split('.')[1]
   if (!payload) return null
@@ -178,12 +185,17 @@ export function configureRewindEmbedSession(next: EmbedSession | null): void {
 
   session = valid
   sessionUid = nextUid
-  if (session) kickBackfill()
+  if (mayEmbed()) kickBackfill()
 }
 
-/** True when semantic search is usable right now (a signed-in session exists). */
+onRewindAccountChange(() => {
+  forgetSession()
+  if (mayEmbed()) kickBackfill()
+})
+
+/** True when semantic search is usable right now. */
 export function rewindEmbeddingsAvailable(): boolean {
-  return session !== null
+  return mayEmbed()
 }
 
 /**
@@ -326,7 +338,7 @@ async function drain(current: EmbedSession, force: boolean): Promise<void> {
  * immediately rather than queueing up behind a slow API call.
  */
 async function flushDue(force = false): Promise<void> {
-  if (!session) return
+  if (!mayEmbed()) return
   if (!force && (flushInFlight || !queue.shouldFlush(Date.now()))) return
 
   // Chain onto whatever is running so two flushes can never overlap (which would
@@ -402,7 +414,7 @@ async function runBackfill(): Promise<void> {
   const mine = generation
   while (backfilled < BACKFILL_MAX_PER_LAUNCH) {
     if (generation !== mine) return // torn down while we were suspended
-    if (!session) return // signed out mid-sweep; the next session push resumes it
+    if (!mayEmbed()) return // signed out mid-sweep; the next session push resumes it
     const remaining = BACKFILL_MAX_PER_LAUNCH - backfilled
     const frames = rewindFramesNeedingEmbedding(Math.min(EMBED_BATCH_SIZE, remaining), [
       ...failedThisLaunch,
@@ -444,10 +456,11 @@ async function runBackfill(): Promise<void> {
 function kickBackfill(): void {
   if (backfilling) return
   backfilling = true
+  const mine = generation
   void runBackfill()
     .catch((e) => console.warn(`[rewind-embed] backfill stopped: ${(e as Error).message}`))
     .finally(() => {
-      backfilling = false
+      if (generation === mine) backfilling = false
     })
 }
 

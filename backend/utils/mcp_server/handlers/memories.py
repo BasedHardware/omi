@@ -19,6 +19,7 @@ from utils.memory.product_authorization import (
     authorize_memory_external_default_memory_read,
     authorize_memory_external_default_memory_write,
 )
+from utils.memory_search_coverage import INCOMPLETE_RESULTS_NOTE, incomplete_empty_message, track_search_coverage
 from utils.mcp_dates import localize_timestamps, resolve_timezone
 from utils.mcp_memories import (
     filter_and_sort_memories,
@@ -1059,8 +1060,11 @@ def search_memories(
 
 def search_memories_core(uid: str, query: str, *, limit: int) -> Dict[str, Any]:
     """Shared authorized-by-caller search; eligibility remains in MemoryService."""
-    rows = MemoryService(db_client=db).search_mcp(uid, query, limit=limit, project_fields=_memory_search_fields)
+    with track_search_coverage() as coverage:
+        rows = MemoryService(db_client=db).search_mcp(uid, query, limit=limit, project_fields=_memory_search_fields)
     result = {"memories": rows, "effective_limit": min(limit, 20), "search_coverage": "eligible_indexed_memories"}
-    if not rows:
+    if not coverage.complete:
+        result["message"] = INCOMPLETE_RESULTS_NOTE.strip() if rows else incomplete_empty_message(query)
+    elif not rows:
         result["message"] = "No eligible indexed matches. This does not establish absence; use the memory list."
     return result

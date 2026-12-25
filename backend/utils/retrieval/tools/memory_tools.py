@@ -12,6 +12,7 @@ from langchain_core.runnables import RunnableConfig
 from database._client import db as firestore_db
 from models.memories import MemoryDB
 from utils.memory.memory_service import MemoryService
+from utils.memory_search_coverage import INCOMPLETE_RESULTS_NOTE, incomplete_empty_message, track_search_coverage
 from utils.model_text import format_date, format_instant, lookup_failed, truncation_note
 from utils.user_clock import clock_for_config
 from utils.messaging.memory_privacy import (
@@ -408,11 +409,12 @@ def search_memories_tool(
     limit = min(limit, 20)
 
     try:
-        if not (scope_start_dt or scope_end_dt):
-            matches = MemoryService(db_client=firestore_db).search(uid, query, limit=limit)
-        else:
-            service = MemoryService(db_client=firestore_db)
-            matches = service.search(uid, query, limit=limit, candidate_limit=limit * 3)
+        with track_search_coverage() as coverage:
+            if not (scope_start_dt or scope_end_dt):
+                matches = MemoryService(db_client=firestore_db).search(uid, query, limit=limit)
+            else:
+                service = MemoryService(db_client=firestore_db)
+                matches = service.search(uid, query, limit=limit, candidate_limit=limit * 3)
         hide_private = channel_private_filter_active(configurable)
         matches = [
             match
@@ -434,6 +436,9 @@ def search_memories_tool(
             if channel_msg is not None:
                 logger.info('search_memories_tool empty channel result')
                 return channel_msg
+            if not coverage.complete:
+                logger.info('search_memories_tool incomplete result')
+                return incomplete_empty_message(query)
             msg = (
                 f"No memories found matching '{query}'. The user may not have any recorded facts about this topic yet."
             )
@@ -466,6 +471,8 @@ def search_memories_tool(
         )
         _publish_memory_refs(configurable, [matches[index].memory for index in included_indices])
 
+        if not coverage.complete:
+            result += INCOMPLETE_RESULTS_NOTE
         if len(included_indices) < len(records):
             result += _memory_truncation_suffix(len(included_indices))
 

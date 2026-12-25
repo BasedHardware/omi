@@ -406,6 +406,13 @@ class WorkerEnvPrimaryTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         env.reviewed_change(change, read)
 
+    def test_private_archive_bucket_moves_only_between_unset_and_the_reviewed_value(self):
+        key, value = "BUCKET_PRIVATE_CLOUD_SYNC", "omi-private-cloud-sync"
+        change = {"key": key, "from": None, "to": value}
+        self.assertEqual(env.reviewed_change(change, reviewed), (key, None, value))
+        with self.assertRaises(ValueError):
+            env.reviewed_change({"key": key, "from": None, "to": "other-bucket"}, reviewed)
+
     def test_value_comes_only_from_the_reviewed_chart(self):
         def chart(**files):
             return lambda path: files[path] if path in files else reviewed(path)

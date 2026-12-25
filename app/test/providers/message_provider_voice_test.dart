@@ -12,6 +12,8 @@ import 'package:omi/env/env.dart';
 import 'package:omi/models/plan_storefront.dart';
 import 'package:omi/models/voice_question_result.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/utils/app_channel.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/providers/message_provider.dart';
@@ -51,6 +53,20 @@ class _TestEnvFields implements EnvFields {
   bool? get useAuthCustomToken => false;
 }
 
+class _Firebase implements AuthTokenGateway {
+  _Firebase(this.uid);
+  String? uid;
+
+  @override
+  AuthUserSnapshot? get currentUser => uid == null ? null : AuthUserSnapshot(uid: uid!);
+
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async => null;
+
+  @override
+  Future<void> signOut() async {}
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -71,6 +87,43 @@ void main() {
     await SharedPreferencesUtil.init();
     await PlatformManager.initializeServices();
   });
+
+  for (final changed in ['the saved account', 'the Firebase account']) {
+    test('a question is not sent once $changed is another one', () async {
+      SharedPreferencesUtil().uid = 'owner';
+      final firebase = _Firebase('owner');
+      AuthService.installLocalHarnessTokenGateway(firebase);
+      addTearDown(() => firebase.uid = null);
+      final saved = Completer<File>();
+      var sends = 0;
+      final provider = MessageProvider(
+        voiceAudioFileSaver: (_, __, ___) => saved.future,
+        voiceReplyStreamer: (_, {language, source, abort}) {
+          sends++;
+          return _answeredVoiceQuestion();
+        },
+      );
+      addTearDown(provider.dispose);
+      Future<VoiceQuestionResult> ask() => provider.sendVoiceMessageStreamToServer([
+            <int>[1]
+          ], codec: BleAudioCodec.opus);
+
+      final asked = ask();
+      if (changed == 'the saved account') {
+        SharedPreferencesUtil().uid = 'someone-else';
+      } else {
+        firebase.uid = 'someone-else';
+      }
+      saved.complete(File('/tmp/unused-voice-question.opus'));
+      expect((await asked).failure, VoiceQuestionFailure.unavailable);
+      expect(sends, 0);
+      expect(provider.messages, isEmpty);
+
+      SharedPreferencesUtil().uid = firebase.uid = 'owner';
+      expect((await ask()).answer, 'Call him on Friday.');
+      expect(sends, 1);
+    });
+  }
 
   test('typed no-speech reply becomes visible and invokes the failure-haptic callback', () async {
     var failureHaptics = 0;
