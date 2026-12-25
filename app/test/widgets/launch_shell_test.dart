@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -9,8 +8,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/settings/restore_account.dart';
 import 'package:omi/providers/auth_provider.dart';
@@ -178,115 +175,6 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text('Product'), findsOneWidget);
-    });
-  });
-
-  group('saved conversations', () {
-    Map<String, dynamic> row(String title, {bool locked = false, bool discarded = false, String status = 'completed'}) {
-      return ServerConversation(
-        id: title,
-        createdAt: DateTime(2026, 12, 20, 9),
-        startedAt: DateTime(2026, 12, 20, 9),
-        finishedAt: DateTime(2026, 12, 20, 9, 14),
-        structured: Structured(title, 'Overview', emoji: '📅'),
-        isLocked: locked,
-        discarded: discarded,
-        status: ConversationStatus.values.byName(status),
-      ).toJson();
-    }
-
-    Future<void> save({String savedFor = 'a', String signedIn = 'a'}) async {
-      SharedPreferences.setMockInitialValues({
-        'uid': signedIn,
-        'cachedConversationsOwner': savedFor,
-        'cachedConversations': [
-          jsonEncode(row('Weekly Sync')),
-          jsonEncode(row('Locked One', locked: true)),
-          jsonEncode(row('Discarded One', discarded: true)),
-          jsonEncode(row('Unfinished One', status: 'processing')),
-        ],
-      });
-      await SharedPreferencesUtil.init();
-    }
-
-    testWidgets('are listed while waiting, open nothing and stay when there is no answer', (tester) async {
-      await save();
-      final before = SharedPreferences.getInstance().then((p) => {for (final k in p.getKeys()) k: '${p.get(k)}'});
-      await tester.pumpWidget(LaunchShell(onRetry: () {}, savedOwner: 'a'));
-      await tester.pump();
-      expect(find.text('Weekly Sync'), findsOneWidget);
-      expect(find.text('Loading…'), findsOneWidget);
-      for (final other in ['Locked One', 'Discarded One', 'Unfinished One']) {
-        expect(find.text(other), findsNothing);
-      }
-      await tester.tap(find.text('Weekly Sync'));
-      await tester.longPress(find.text('Weekly Sync'));
-      await tester.pump();
-      expect(tester.takeException(), isNull);
-      expect(find.byType(Navigator), findsNothing);
-      await tester.pump(launchAnswerLimit);
-      expect(_noAnswer, findsOneWidget);
-      expect(find.text('Try Again'), findsOneWidget);
-      expect(find.text('Weekly Sync'), findsOneWidget);
-      final after = await SharedPreferences.getInstance();
-      expect({for (final k in after.getKeys()) k: '${after.get(k)}'}, await before, reason: 'nothing is written');
-    });
-
-    for (final (name, savedFor, signedIn) in [
-      ('saved for another account', 'b', 'a'),
-      ('when another account signed in since', 'a', 'b'),
-      ('saved before accounts were named', '', 'a'),
-    ]) {
-      testWidgets('$name never show', (tester) async {
-        await save(savedFor: savedFor, signedIn: signedIn);
-        await tester.pumpWidget(LaunchShell(onRetry: () {}, savedOwner: 'a'));
-        await tester.pump();
-        expect(find.text('Weekly Sync'), findsNothing);
-        expect(find.text('Loading…'), findsOneWidget);
-      });
-    }
-
-    testWidgets('go when the account is being deleted or its check is refused', (tester) async {
-      await save();
-      for (final (answer, shown) in <(ApiResult<AccountDeletionStatus>, String)>[
-        (const ApiSuccess(AccountDeletionStatus(pendingDeletion: true)), 'Restore my account'),
-        (const ApiFailure(ApiProblem(ApiProblemKind.authTerminal)), 'Try Again'),
-      ]) {
-        final check = Completer<ApiResult<AccountDeletionStatus>>();
-        await tester.pumpWidget(_host(AccountDeletionGate(
-          key: UniqueKey(),
-          savedOwner: 'a',
-          check: ({bool refresh = false}) => check.future,
-          productBuilder: (_) => const Text('Product'),
-          onFinished: () {},
-          onRestored: () {},
-        )));
-        await tester.pump();
-        expect(find.text('Weekly Sync'), findsOneWidget);
-        check.complete(answer);
-        await tester.pumpAndSettle();
-        expect(find.text('Weekly Sync'), findsNothing);
-        expect(find.text('Product'), findsNothing);
-        expect(find.text(shown), findsOneWidget);
-      }
-    });
-
-    testWidgets('go when the account moved', (tester) async {
-      await save();
-      final runtime = AccountCutoverRuntime.instance..resetForTesting();
-      addTearDown(runtime.resetForTesting);
-      final control = Completer<AccountCutoverFetchResult>();
-      unawaited(runtime.bindAuthenticatedOwner('a', client: AccountCutoverControlClient(fetch: () => control.future)));
-      await tester.pumpWidget(_host(const AccountCutoverBlockingGate(savedOwner: 'a', child: Text('Product'))));
-      await tester.pump();
-      expect(find.text('Weekly Sync'), findsOneWidget);
-      control.complete(AccountCutoverFetchResult.success(_control(allowed: false)));
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('Weekly Sync'), findsNothing);
-      expect(find.text('Product'), findsNothing);
-      expect(find.text('Migration in Progress'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
     });
   });
 

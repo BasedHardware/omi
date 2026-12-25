@@ -66,11 +66,9 @@ class _MobileAppState extends State<MobileApp> {
           // Cutover gate sits above onboarding and home so completed-onboarding
           // navigator replacements cannot bypass enforcement, and product
           // widgets are not constructed while blocked.
-          final savedOwner = MobileApp.opensHome() ? authProvider.savedOwnerWhileChecking : null;
           return AccountDeletionGate(
             key: ValueKey(authProvider.user?.uid ?? SharedPreferencesUtil().uid),
             check: authProvider.checkAccountDeletion,
-            savedOwner: savedOwner,
             onAdmitted: widget.onAdmitted,
             onErrorShown: (kind) => const TypedEvents().emit(AccountCheckErrorShown(
               reason: switch (kind) {
@@ -87,7 +85,6 @@ class _MobileAppState extends State<MobileApp> {
               Navigator.of(context).pushAndRemoveUntil(omiPageRoute(builder: (_) => const AppShell()), (_) => false);
             },
             productBuilder: (context) => AccountCutoverBlockingGate(
-              savedOwner: savedOwner,
               productBuilder: (context) {
                 // Returning users who haven't yet given consent under the new
                 // model must see the consent screen before any AI processing
