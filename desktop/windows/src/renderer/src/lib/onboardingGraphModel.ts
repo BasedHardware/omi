@@ -2,12 +2,13 @@ import type { OnboardingGraphNode, OnboardingGraphEdge } from '../../../shared/t
 
 export const USER_NODE_ID = 'user'
 
-// Stable, URL-safe id fragment from a display label.
+// Stable id fragment from a display label. Keeps letters of every alphabet, so names
+// in different scripts don't all collapse to one id.
 export function slugId(label: string): string {
   return label
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '')
 }
 
