@@ -32,7 +32,6 @@ import type {
   MeetingToastPayload,
   WhatsNewPayload,
   AutomationPlan,
-  StepResult,
   TranslationResult,
   CodingAgentCommandOverrides,
   CodingAgentEvent,
@@ -51,7 +50,6 @@ import type {
   ActionItemRecord,
   TaskCreateFields,
   TaskUpdateFields,
-  TaskDashboardSlices,
   TaskOpFailure,
   LiveNote,
   GoalGenerateResult,
@@ -76,8 +74,6 @@ let checkoutRequestId = 0
 
 const omi: OmiBridgeApi = {
   getCaptureSources: () => ipcRenderer.invoke('capture:getSources'),
-  remapConversationId: (fromId: string, toId: string) =>
-    ipcRenderer.invoke('db:remapConversationId', fromId, toId),
   insertLocalConversation: (c: LocalConversation) =>
     ipcRenderer.invoke('db:insertLocalConversation', c),
   getLocalConversation: (id: string) => ipcRenderer.invoke('db:getLocalConversation', id),
@@ -171,7 +167,6 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('localGraph:upsert', nodes, edges) as Promise<KnowledgeGraph>,
   localGraphClear: () => ipcRenderer.invoke('localGraph:clear') as Promise<void>,
   getAppUsage: () => ipcRenderer.invoke('usage:list'),
-  usageFlush: () => ipcRenderer.invoke('usage:flush'),
   usageGetSettings: () => ipcRenderer.invoke('usage:getSettings'),
   usageSetSettings: (next: UsageSettings) => ipcRenderer.invoke('usage:setSettings', next),
   getChatScreenshotSharing: () => ipcRenderer.invoke('chat:getScreenshotSharing'),
@@ -263,10 +258,6 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('tasks:listIncomplete', opts) as Promise<ActionItemRecord[]>,
   tasksListCompleted: (opts?: { limit?: number; offset?: number }) =>
     ipcRenderer.invoke('tasks:listCompleted', opts) as Promise<ActionItemRecord[]>,
-  tasksListDeleted: (opts?: { limit?: number; offset?: number }) =>
-    ipcRenderer.invoke('tasks:listDeleted', opts) as Promise<ActionItemRecord[]>,
-  tasksDashboardSlices: () =>
-    ipcRenderer.invoke('tasks:dashboardSlices') as Promise<TaskDashboardSlices>,
   tasksCreate: (fields: TaskCreateFields) =>
     ipcRenderer.invoke('tasks:create', fields) as Promise<ActionItemRecord>,
   tasksToggle: (args: { backendId: string; completed: boolean }) =>
@@ -335,7 +326,6 @@ const omi: OmiBridgeApi = {
   rewindFrames: (from: number, to: number) => ipcRenderer.invoke('rewind:frames', from, to),
   rewindFramesSampled: (from: number, to: number) =>
     ipcRenderer.invoke('rewind:framesSampled', from, to),
-  rewindDayBounds: () => ipcRenderer.invoke('rewind:dayBounds'),
   rewindFrameCount: () => ipcRenderer.invoke('rewind:frameCount'),
   onRewindCaptured: (cb: () => void) => {
     const listener = (): void => cb()
@@ -412,10 +402,8 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('pimono:setSession', session),
   byokGetAll: () => ipcRenderer.invoke('byok:getAll'),
   byokSet: (provider: ByokProvider, key: string) => ipcRenderer.invoke('byok:set', provider, key),
-  byokClear: (provider: ByokProvider) => ipcRenderer.invoke('byok:clear', provider),
   byokClearAll: () => ipcRenderer.invoke('byok:clearAll'),
   byokClearCodex: () => ipcRenderer.invoke('byok:clearCodex'),
-  byokIsActive: () => ipcRenderer.invoke('byok:isActive'),
   // Providers whose stored key matches the last successful enrollment — the
   // validated-capability evidence (never raw keys) for quota/plan UI.
   byokValidatedProviders: () => ipcRenderer.invoke('byok:validatedProviders'),
@@ -549,7 +537,6 @@ const omi: OmiBridgeApi = {
   micaEnabled: process.argv.includes('--omi-mica=1'),
   perfAnimResult: (stats: Record<string, number>) => ipcRenderer.send('perf:animResult', stats),
   isAnimBench: process.env.OMI_ANIM_BENCH === '1',
-  benchEcho: (x: number) => ipcRenderer.invoke('bench:echo', x),
   isBench: process.env.OMI_BENCH === '1',
   // True only in the E2E harness (OMI_E2E=1) — gates renderer-side test hooks
   // (e.g. the capture window's YAMNet classify hook). Never true in prod.
@@ -566,11 +553,6 @@ const omi: OmiBridgeApi = {
   // Exposing a consent-free run primitive to web content would let any future
   // renderer-side code (XSS, hostile navigation) silently drive Windows UI input.
   automationConfirmRun: (plan: AutomationPlan) => ipcRenderer.invoke('automation:confirmRun', plan),
-  onAutomationStep: (cb: (r: StepResult) => void) => {
-    const listener = (_e: unknown, r: StepResult): void => cb(r)
-    ipcRenderer.on('automation:step', listener)
-    return () => ipcRenderer.removeListener('automation:step', listener)
-  },
   // PTT system-audio mute (Track 2 A4). `send`, never `invoke` — the hold path
   // is never awaited, so a slow or missing helper can't delay a capture.
   muteSystemAudio: () => ipcRenderer.send('audio:muteSystemAudio'),
@@ -695,10 +677,9 @@ const omi: OmiBridgeApi = {
   resetWindowSize: () => ipcRenderer.invoke('window:resetSize'),
   // --- Track 1 (agent control plane) — trusted direct control ---
   agentControlCall: (name: string, input: Record<string, unknown> = {}) =>
-    ipcRenderer.invoke('agentControl:call', name, input),
+    ipcRenderer.invoke('agentControl:call', name, input)
   // No agentControlSetOwner: the renderer must not be able to repoint the
   // kernel's active owner. See src/main/ipc/agentControl.ts.
-  agentControlTools: () => ipcRenderer.invoke('agentControl:tools')
 }
 
 const omiOverlay: OmiOverlayApi = {
@@ -729,14 +710,6 @@ const omiOverlay: OmiOverlayApi = {
     ipcRenderer.invoke('overlay:setAccelerator', accelerator),
   suspendShortcut: () => ipcRenderer.send('overlay:suspendShortcut'),
   resumeShortcut: () => ipcRenderer.invoke('overlay:resumeShortcut'),
-  onVisibilityChange: (cb: (state: { open: boolean; active: boolean }) => void) => {
-    const listener = (
-      _e: Electron.IpcRendererEvent,
-      state: { open: boolean; active: boolean }
-    ): void => cb(state)
-    ipcRenderer.on('overlay:visibility', listener)
-    return () => ipcRenderer.removeListener('overlay:visibility', listener)
-  },
   notifyVoiceCaptured: () => ipcRenderer.send('overlay:voiceCaptured'),
   onVoiceCaptured: (cb: () => void) => {
     const listener = (): void => cb()
@@ -748,12 +721,6 @@ const omiOverlay: OmiOverlayApi = {
     const listener = (_e: Electron.IpcRendererEvent, message: string): void => cb(message)
     ipcRenderer.on('overlay:voiceFailed', listener)
     return () => ipcRenderer.removeListener('overlay:voiceFailed', listener)
-  },
-  notifyAsked: () => ipcRenderer.send('overlay:asked'),
-  onAsked: (cb: () => void) => {
-    const listener = (): void => cb()
-    ipcRenderer.on('overlay:asked', listener)
-    return () => ipcRenderer.removeListener('overlay:asked', listener)
   }
 }
 

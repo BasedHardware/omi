@@ -2,7 +2,6 @@ import { ipcMain } from 'electron'
 import { listAppUsage } from './db'
 import { getUsageSettings, setUsageSettings } from '../usage/usageSettings'
 import {
-  flushForegroundMonitor,
   pruneUsageNow,
   startForegroundMonitor,
   stopForegroundMonitor
@@ -12,11 +11,6 @@ import type { UsageSettings } from '../../shared/types'
 
 export function registerUsageHandlers(): void {
   ipcMain.handle('usage:list', async () => listAppUsage())
-  // Force an immediate flush of the in-memory tally, then return the fresh rows.
-  ipcMain.handle('usage:flush', async () => {
-    flushForegroundMonitor()
-    return listAppUsage()
-  })
   ipcMain.handle('usage:getSettings', async () => getUsageSettings())
   ipcMain.handle('usage:setSettings', async (_e, next: UsageSettings) => {
     const saved = setUsageSettings(next)

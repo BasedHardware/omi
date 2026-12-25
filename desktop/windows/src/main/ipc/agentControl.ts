@@ -14,7 +14,7 @@
 // `agentControlToolDefinitionsFor()` returns for it.
 
 import { ipcMain } from 'electron'
-import { agentControlToolDefinitionsFor, isAgentControlToolName } from '../agentKernel/controlTools'
+import { isAgentControlToolName } from '../agentKernel/controlTools'
 import { callAgentControlTool } from '../agentKernel/controlPlane'
 
 // NO OWNER SETTER HERE, DELIBERATELY. The active owner is the identity every
@@ -39,11 +39,5 @@ export function registerAgentControlIpc(): void {
       }
       return callAgentControlTool(name, input ?? {})
     }
-  )
-
-  // What this caller may see. Trusted direct control sees every tool; this is
-  // here so the UI can render the capability surface without hardcoding it.
-  ipcMain.handle('agentControl:tools', () =>
-    agentControlToolDefinitionsFor({ trustedUserControl: true, executionRole: 'coordinator' })
   )
 }

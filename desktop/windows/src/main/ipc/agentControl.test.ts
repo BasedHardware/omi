@@ -37,9 +37,9 @@ beforeEach(() => {
 })
 
 describe('agent-control IPC surface', () => {
-  it('exposes exactly the call and tools channels', () => {
+  it('exposes exactly the call channel', () => {
     registerAgentControlIpc()
-    expect([...registeredChannels].sort()).toEqual(['agentControl:call', 'agentControl:tools'])
+    expect(registeredChannels).toEqual(['agentControl:call'])
   })
 
   it('exposes NO owner-setting channel — the renderer cannot repoint the kernel owner', () => {

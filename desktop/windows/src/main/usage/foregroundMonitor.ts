@@ -70,14 +70,6 @@ export function startForegroundMonitor(): void {
   console.log('[usage] foreground monitor started')
 }
 
-// Force the in-memory accumulator to persist immediately, instead of waiting for
-// the next FLUSH_MS tick. Used by the usage:flush IPC so the running tally is
-// visible right away (the periodic flush only writes every 60s). No-op when the
-// monitor isn't running.
-export function flushForegroundMonitor(): void {
-  flush()
-}
-
 export function stopForegroundMonitor(): void {
   if (pollTimer) clearInterval(pollTimer)
   if (flushTimer) clearInterval(flushTimer)

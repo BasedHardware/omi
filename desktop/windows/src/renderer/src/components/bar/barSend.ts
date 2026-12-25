@@ -61,8 +61,6 @@ export function createBarSender(
         })
         return verdict.message
       }
-      // Onboarding: the user asked something in the bar.
-      window.omiOverlay.notifyAsked()
       window.omiBar.sendChat(text, fromVoice)
       // Optimistic count so back-to-back sends between two server syncs can't
       // slip past the cap (Mac's FloatingBarUsageLimiter.recordQuery).

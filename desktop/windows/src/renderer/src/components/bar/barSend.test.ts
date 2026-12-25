@@ -27,13 +27,11 @@ const quota = (over: Partial<ChatUsageQuota> = {}): ChatUsageQuota => ({
 
 const sendChat = vi.fn()
 const notifyUsageLimit = vi.fn()
-const notifyAsked = vi.fn()
 
 beforeEach(() => {
   vi.clearAllMocks()
   h.authObj.currentUser = { uid: 'u1' }
   ;(window as unknown as { omiBar: unknown }).omiBar = { sendChat, notifyUsageLimit }
-  ;(window as unknown as { omiOverlay: unknown }).omiOverlay = { notifyAsked }
 })
 
 describe('bar send — usage-limit gate', () => {
@@ -43,7 +41,6 @@ describe('bar send — usage-limit gate', () => {
 
     // The send never reaches the shared chat engine.
     expect(sendChat).not.toHaveBeenCalled()
-    expect(notifyAsked).not.toHaveBeenCalled()
     // The main window is told to raise the popup (the bar is a separate renderer
     // and cannot show the shared modal itself). A typed block shows the modal
     // (popup:true) and is not spoken — Mac's typed floating_bar path.
@@ -78,7 +75,6 @@ describe('bar send — usage-limit gate', () => {
     const notice = await sender.send('hello', false)
 
     expect(sendChat).toHaveBeenCalledWith('hello', false)
-    expect(notifyAsked).toHaveBeenCalledTimes(1)
     expect(notifyUsageLimit).not.toHaveBeenCalled()
     expect(notice).toBeNull()
   })

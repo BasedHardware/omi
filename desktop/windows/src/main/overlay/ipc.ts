@@ -17,8 +17,7 @@ import {
  * Wire the overlay-compat IPC channels. Renderer → main: hide, focusMain,
  * setEnabled, plus shortcut rebinding (setAccelerator) and suspend/resume used
  * while the onboarding step records a custom shortcut. Main → renderer
- * 'overlay:shown'/'overlay:summoned'/'overlay:visibility' are sent from
- * bar/window.ts.
+ * 'overlay:shown'/'overlay:summoned' are sent from bar/window.ts.
  */
 export function registerOverlayHandlers(focusMain: () => void): void {
   ipcMain.on('overlay:hide', () => hideBar())
@@ -66,14 +65,6 @@ export function registerOverlayHandlers(focusMain: () => void): void {
     const text = typeof message === 'string' ? message : ''
     for (const w of BrowserWindow.getAllWindows()) {
       if (!w.isDestroyed()) w.webContents.send('overlay:voiceFailed', text)
-    }
-  })
-
-  // The bar reports any message sent (typed or spoken); relay it so the
-  // onboarding demo step knows the user asked something in the bar.
-  ipcMain.on('overlay:asked', () => {
-    for (const w of BrowserWindow.getAllWindows()) {
-      if (!w.isDestroyed()) w.webContents.send('overlay:asked')
     }
   })
 }

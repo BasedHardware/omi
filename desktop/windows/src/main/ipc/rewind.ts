@@ -9,7 +9,6 @@ import {
   listRewindFrames,
   listRewindFramesSampled,
   searchRewindFrames,
-  rewindDayBounds,
   rewindFrameCount,
   getRewindFrameOcrLines,
   searchRewindEmbeddings,
@@ -73,7 +72,6 @@ export function registerRewindHandlers(): void {
   ipcMain.handle('rewind:framesSampled', async (_e, from: number, to: number) =>
     listRewindFramesSampled(from, to)
   )
-  ipcMain.handle('rewind:dayBounds', async () => rewindDayBounds())
   ipcMain.handle('rewind:frameCount', async () => rewindFrameCount())
   // Hybrid search, in TWO PHASES.
   //

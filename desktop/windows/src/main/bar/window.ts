@@ -196,13 +196,6 @@ function broadcast(channel: string, ...args: unknown[]): void {
   }
 }
 
-/** Overlay-compat visibility broadcast (onboarding voice step relies on it). */
-function broadcastVisibility(): void {
-  const open = isBarVisible()
-  const active = open && !!barWindow && barWindow.isFocused()
-  broadcast('overlay:visibility', { open, active })
-}
-
 export function createBarWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 560,
@@ -242,11 +235,9 @@ export function createBarWindow(): BrowserWindow {
 
   win.on('focus', () => {
     send('overlay:active', true)
-    broadcastVisibility()
   })
   win.on('blur', () => {
     send('overlay:active', false)
-    broadcastVisibility()
   })
   win.on('close', (e) => {
     if (!isQuitting()) {
@@ -498,7 +489,6 @@ function commitReveal(token: number): void {
   if (pending.mode !== 'expanded') startPeekWatch()
   else stopPeekWatch()
   send('overlay:shown')
-  broadcastVisibility()
 }
 
 // --- Peek retract watchdog ----------------------------------------------------
@@ -742,7 +732,6 @@ export function setBarMode(mode: BarMode): void {
   if (mode !== 'expanded') startPeekWatch()
   else stopPeekWatch()
   send('bar:mode', mode)
-  broadcastVisibility()
 }
 
 /** Graceful hide: the renderer plays its slide-out, then asks for the real
@@ -796,7 +785,6 @@ function hideBarNow(): void {
   win.setFocusable(false)
   applyClickThrough(win)
   currentMode = null
-  broadcastVisibility()
 }
 
 // --- Summon gesture (hotkey tap = toggle chat, hold = push-to-talk) ----------
