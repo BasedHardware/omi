@@ -71,14 +71,6 @@ class DefaultReadRolloutDecision:
         return self.consumer == 'mcp' and self.memory_default_enabled
 
     @property
-    def memory_default_developer_enabled(self) -> bool:
-        return self.consumer == 'developer_api' and self.memory_default_enabled
-
-    @property
-    def memory_default_chat_enabled(self) -> bool:
-        return self.consumer == 'omi_chat' and self.memory_default_enabled
-
-    @property
     def grant_reason_key(self) -> str:
         if self.consumer == 'developer_api':
             return 'developer'

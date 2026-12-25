@@ -1763,10 +1763,6 @@ class _HistoricalRawStream:
         self._peek_scan = None
         self._advance_raw_slot()
 
-    @property
-    def peek_keyset(self) -> Optional[StreamKeyset]:
-        return self._peek_keyset
-
 
 class _HistoricalCursorStream:
     """Merge updated_at-present and created_at-only historical keyset streams."""

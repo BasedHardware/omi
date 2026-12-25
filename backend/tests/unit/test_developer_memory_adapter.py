@@ -242,7 +242,6 @@ def test_developer_rollout_reader_derives_default_memory_grant_without_reading_m
     assert decision.rollout_capabilities.memory_reads_enabled is True
     assert decision.app_has_default_memory_grant is True
     assert decision.archive_capability is False
-    assert decision.memory_default_developer_enabled is True
 
 
 def test_developer_default_memory_adapter_keeps_expired_unadjudicated_short_term_and_excludes_archive():

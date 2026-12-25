@@ -104,14 +104,6 @@ class CanonicalShortTermMaintenanceReport:
             len(self.observations.promoted_memory_ids) if self.observations is not None else 0
         )
 
-    @property
-    def routed_count(self) -> int:
-        return (
-            (len(self.required_intake.promoted_memory_ids) + len(self.required_intake.failed_memory_ids))
-            if self.required_intake is not None
-            else 0
-        ) + (len(self.observations.decided_memory_ids) if self.observations is not None else 0)
-
 
 def _delete_atom_projection_and_citations(uid: str, memory_id: str, *, db_client: Any) -> bool:
     """Delete derived projections; canonical apply owns graph assertions.
