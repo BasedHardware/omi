@@ -53,7 +53,7 @@ export function pendingFetch<T>(key: string): Promise<T> | undefined {
 const cache = new Map<string, CacheEntry<unknown>>();
 
 // Keys that should persist to sessionStorage for instant loads
-const PERSISTENT_KEYS = ['memories:', 'conversations:', 'actionItems', 'folders'];
+const PERSISTENT_KEYS = ['memories:', 'conversations:'];
 
 // Try to hydrate cache from sessionStorage on module load
 if (typeof window !== 'undefined') {
@@ -297,24 +297,6 @@ export const cacheKeys = {
     `memories:${scope ? `${memoryCacheScopeKey(scope)}:` : ''}${
       categories.length === 0 ? 'all' : [...categories].sort().join(',')
     }`,
-
-  memory: (id: string) => `memory:${id}`,
-
-  recaps: (offset: number) => `recaps:${offset}`,
-
-  actionItems: () => 'actionItems',
-
-  folders: () => 'folders',
-
-  knowledgeGraph: () => 'knowledgeGraph',
-
-  search: (type: string, query: string) => `search:${type}:${query}`,
-
-  apps: (tab: string, filters?: string) => `apps:${tab}:${filters || ''}`,
-
-  goals: (includeEnded: boolean) => `goals:${includeEnded ? 'all' : 'active'}`,
-
-  scores: (date?: string) => `scores:${date || 'today'}`,
 };
 
 // Invalidation patterns for mutations
@@ -322,7 +304,4 @@ export const invalidationPatterns = {
   conversations: 'conversations',
   memories: 'memories',
   actionItems: 'actionItems',
-  folders: 'folders',
-  apps: 'apps',
-  goals: 'goals',
 };
