@@ -1756,6 +1756,22 @@ class AnalyticsManager {
         ),
       );
 
+  /// `Paywall Opened` for a Pro moment, with whether the reader has an Omi and whether it was
+  /// recording. Sent by name: an over-the-air patch runs on builds whose generated event has neither
+  /// these properties nor the Pro moments' sources.
+  void proMomentPaywallOpened(
+    String source, {
+    required String currentPlan,
+    required bool hasOmi,
+    required bool omiRecording,
+  }) =>
+      track('Paywall Opened', properties: {
+        'source': source,
+        'current_plan': _planWire(currentPlan),
+        'has_omi': hasOmi,
+        'omi_recording': omiRecording,
+      });
+
   /// [plan] is the tier id. [billingInterval] is `month` or `year`, not the
   /// sheet's yearly/monthly toggle. [source] is the surface that opened the sheet.
   void upgradePlanSelected({required String plan, required String billingInterval, required String source}) =>

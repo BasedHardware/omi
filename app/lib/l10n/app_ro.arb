@@ -4080,6 +4080,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/an} other{/lună}}",
     "billingTrialPrice": "{days} zile gratuite, apoi {price}{interval, select, year{/an} other{/lună}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Înregistrați-vă apelurile telefonice cu Omi",
     "paywallTrialHeadline": "Iată cum funcționează perioada ta de probă gratuită.",
     "paywallTrialSlideSummariesTitle": "Rezumat nelimitat, salvat permanent",
     "paywallTrialSlideSummariesBody": "Fiecare conversație devine un rezumat clar cu pași următori, astfel încât nimic să nu-ți scape.",

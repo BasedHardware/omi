@@ -11417,6 +11417,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/година} other{/месец}}",
     "billingTrialPrice": "{days} дана бесплатно, затим {price}{interval, select, year{/година} other{/месец}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Snimajte svoje telefonske pozive uz Omi",
     "paywallTrialHeadline": "Evo kako funkcioniše vaša besplatna proba.",
     "paywallTrialSlideSummariesTitle": "Unlimited rezimea, zauvek sačuvani",
     "paywallTrialSlideSummariesBody": "Svaki razgovor postaje jasan rezime sa sledećim koracima, tako da ništa ne promakne.",

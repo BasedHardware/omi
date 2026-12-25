@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'package:provider/provider.dart';
 
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/pages/settings/task_integrations_page.dart';
 import 'package:omi/pages/action_items/widgets/task_projects_sheet.dart';
 import 'package:omi/providers/action_items_provider.dart';
@@ -135,6 +136,10 @@ class _TaskSelectionActionBarState extends State<TaskSelectionActionBar> with Si
       {TaskIntegrationApp? retryTarget}) async {
     if (_busy) return;
     OmiHaptics.light();
+    if (retryTarget == null) {
+      if (!await ValueMomentPaywall.proMoment(context, ProMoment.taskIntegration)) return;
+      if (!context.mounted || _busy) return;
+    }
     final selection = provider.selectedItems;
     final ids = Set<String>.of(selection);
     final integrations = context.read<TaskIntegrationProvider>();
