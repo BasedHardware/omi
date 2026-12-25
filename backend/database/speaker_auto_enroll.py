@@ -27,7 +27,7 @@ from database import (
     speaker_profile_authority,
     transcript_pointer,
 )
-from database.legal_holds import external_write_fence
+from database.legal_holds import DestructiveOperationInProgress, external_write_fence, wait_out_running_erase
 from utils.observability.fallback import record_fallback
 from utils.speakers import auto_enroll as policy
 from utils.stt.voiceprints import usable_person_voiceprint
@@ -36,6 +36,8 @@ OWNER_INDEX = 'speaker_auto_enroll_people'
 PRIVACY_VERSION = SPEAKER_PRIVACY_VERSION
 MAX_PEOPLE = policy.MAX_PEOPLE
 MAX_SOURCE_PEOPLE = 32
+# Kept back from the wait for a running erase, for the commit.
+PRIVACY_COMMIT_RESERVE_SECONDS = 5
 logger = logging.getLogger(__name__)
 
 
@@ -306,7 +308,15 @@ def update_privacy(
     else:
         with rpc_deadline.rpc_deadline(request_deadline):
             rpc_deadline.bind_firestore_client(client)
-            needs_scrub, pending = _client.run_transactional(client, commit)
+            while True:
+                try:
+                    needs_scrub, pending = _client.run_transactional(client, commit)
+                    break
+                except DestructiveOperationInProgress:
+                    # Nothing was saved. A short erase on the account ends in seconds; the choice must not be lost.
+                    until = request_deadline - PRIVACY_COMMIT_RESERVE_SECONDS
+                    if not wait_out_running_erase(uid, until=until, firestore_client=client):
+                        raise
     recurring_voice_privacy.log_phase('committed', started, trace_id)
     if changes_cloud_sync:
         push_owner_privacy(client, uid)
