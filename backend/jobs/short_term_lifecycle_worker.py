@@ -459,16 +459,13 @@ def process_short_term_lifecycle_items(
 
 
 __all__ = [
-    "ExpiryUrgentShortTermCandidate",
     "FirestoreShortTermLifecycleTransitionStore",
-    "InMemoryShortTermLifecycleTransitionStore",
     "ShortTermLifecyclePersistResult",
     "ShortTermLifecycleTransitionRecord",
     "ShortTermLifecycleTransitionStore",
     "ShortTermLifecycleWorkerReport",
     "build_short_term_lifecycle_transition_record",
     "fetch_expired_short_term_memory_items_firestore",
-    "fetch_expiry_urgent_short_term_memory_items_firestore",
     "process_short_term_lifecycle_item",
     "process_short_term_lifecycle_items",
     "run_short_term_lifecycle_firestore",
