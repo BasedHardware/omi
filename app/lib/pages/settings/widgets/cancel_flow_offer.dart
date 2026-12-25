@@ -222,7 +222,7 @@ class CancelTrialOfferBody extends StatelessWidget {
   static const _gradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xFF4F9BD9), Color(0xFF5877D9), Color(0xFF5458D0)],
+    colors: [Color(0xFF4A97D6), Color(0xFF3A84CB), Color(0xFF2B70B8)],
   );
   static const _onGradient = Color(0xFFFFFFFF);
 
@@ -255,7 +255,7 @@ class CancelTrialOfferBody extends StatelessWidget {
                   child: Text(
                     l10n.cancelTrialBadge,
                     textAlign: TextAlign.center,
-                    style: OmiType.footnote.copyWith(color: const Color(0xFF4A4FCF), fontWeight: FontWeight.w700),
+                    style: OmiType.footnote.copyWith(color: const Color(0xFF2563A8), fontWeight: FontWeight.w700),
                   ),
                 ),
                 const SizedBox(height: OmiSpacing.md),
