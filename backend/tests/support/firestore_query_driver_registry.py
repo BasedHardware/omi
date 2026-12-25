@@ -5651,5 +5651,13 @@ for _entry in (
         'database.raw_live_route_writes.delete_conversation_routes',
         base={'uid': UID, 'cid': 'conv-1'},
     ),
+    CoveredByEntry(
+        'database.conversation_merge_jobs._deleting_jobs',
+        covered_by=(
+            'database.conversation_merge_jobs.merged_away',
+            'database.conversation_merge_jobs.merged_into',
+        ),
+        reason='the one query behind both lookups',
+    ),
 ):
     _add(_entry)
