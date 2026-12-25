@@ -4,6 +4,7 @@ import json
 import zlib
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI, HTTPException, Response
@@ -324,6 +325,18 @@ def test_single_card_readers_still_answer_hidden_when_a_read_fails(store, monkey
 
     monkeypatch.setattr(store, 'get_all', get_all)
     assert project_card(UID, 'card', row) is None
+
+
+def test_a_single_read_tells_a_failed_account_lookup_from_an_account_without_a_date(store, monkeypatch):
+    row = dict(_add(store, 'card', sources=['source']), transcript_segments=SPEECH)
+    _source(store, 'source', [_claim('neighbor', 0, 1), _claim('card', 1)], capture_time_trust='untrusted')
+    lookup = Mock(side_effect=UnavailableError('synthetic'))
+    monkeypatch.setattr(sync_capture_clock, 'account_created_at', lookup)
+    with pytest.raises(media_disclosure.CardUnreadable):  # the caller tries again later
+        media_disclosure.read_card(UID, 'card', row)
+    assert project_card(UID, 'card', row) is None
+    lookup.side_effect = UserNotFoundError('synthetic')
+    assert media_disclosure.read_card(UID, 'card', row).view is None
 
 
 @both
