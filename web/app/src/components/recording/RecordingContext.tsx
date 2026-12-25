@@ -76,7 +76,6 @@ interface RecordingContextValue {
   transcriptionSocketRef: React.MutableRefObject<TranscriptionSocket | null>;
   durationIntervalRef: React.MutableRefObject<NodeJS.Timeout | null>;
   startTimeRef: React.MutableRefObject<number>;
-  pausedDurationRef: React.MutableRefObject<number>;
 }
 
 const RecordingContext = createContext<RecordingContextValue | null>(null);
@@ -109,7 +108,6 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
   const transcriptionSocketRef = useRef<TranscriptionSocket | null>(null);
   const durationIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const startTimeRef = useRef<number>(0);
-  const pausedDurationRef = useRef<number>(0);
 
   // Action wrappers that call the refs
   const startRecording = useCallback(async (overrideMode?: AudioMode) => {
@@ -187,7 +185,6 @@ export function RecordingProvider({ children }: { children: ReactNode }) {
         transcriptionSocketRef,
         durationIntervalRef,
         startTimeRef,
-        pausedDurationRef,
       }}
     >
       {children}

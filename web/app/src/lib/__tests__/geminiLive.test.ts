@@ -4,6 +4,7 @@ const doubles = vi.hoisted(() => ({
   captureOptions: null as null | {
     onAudioData: (pcm: Int16Array) => void;
     onMicLevel: (level: number) => void;
+    onMicrophoneLost: () => void;
   },
   start: vi.fn(async () => undefined),
   stop: vi.fn(),
@@ -149,6 +150,26 @@ describe('GeminiLiveClient', () => {
       'Remember this unfinished turn',
       '',
     );
+  });
+
+  it('ends the session and says why when the microphone disconnects', async () => {
+    const callbacks = {
+      onReady: vi.fn(),
+      onLevel: vi.fn(),
+      onTranscript: vi.fn(),
+      onExchange: vi.fn(),
+      onUsage: vi.fn(),
+      onError: vi.fn(),
+      onClose: vi.fn(),
+    };
+    new GeminiLiveClient(callbacks, []).connect('token');
+    FakeWebSocket.instances[0]!.emit({ setupComplete: {} });
+    await vi.waitFor(() => expect(callbacks.onReady).toHaveBeenCalled());
+
+    doubles.captureOptions!.onMicrophoneLost();
+
+    expect(callbacks.onError).toHaveBeenCalledWith('Microphone disconnected');
+    expect(doubles.stop).toHaveBeenCalled();
   });
 
   it('maps Gemini fallback token counts without inventing audio usage', () => {

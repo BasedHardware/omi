@@ -22,6 +22,7 @@ interface RecordingAttempt {
   timer: ReturnType<typeof setInterval> | null;
   conversationId: string | null;
   started: boolean;
+  paused: boolean;
 }
 
 /**
@@ -61,7 +62,6 @@ export function useRecording() {
     transcriptionSocketRef,
     durationIntervalRef,
     startTimeRef,
-    pausedDurationRef,
   } = context;
 
   // Local ref for preventing state updates after unmount (this one is local since it's component-specific)
@@ -102,6 +102,7 @@ export function useRecording() {
         timer: null,
         conversationId: null,
         started: false,
+        paused: false,
       };
       attemptRef.current = attempt;
       const isCurrent = () => isMountedRef.current && attemptRef.current === attempt;
@@ -111,7 +112,6 @@ export function useRecording() {
       setDuration(0);
       setError(null);
       startTimeRef.current = Date.now();
-      pausedDurationRef.current = 0;
 
       try {
         // Fetch user's transcription preferences to get language and single_language_mode
@@ -222,7 +222,17 @@ export function useRecording() {
             if (isCurrent()) setSystemLevel(level);
           },
           onError: (err) => {
-            if (isCurrent()) setError(err);
+            if (!isCurrent()) return;
+            setError(err);
+            if (attempt.started) showToast(err, 'error', 0);
+          },
+          onMicrophoneLost: () => {
+            if (!isCurrent()) return;
+            const message =
+              'Recording stopped because the microphone was disconnected. Reconnect it and start again.';
+            setError(message);
+            showToast(message, 'error', 0);
+            void stopRecordingRef.current?.();
           },
         });
 
@@ -239,9 +249,9 @@ export function useRecording() {
 
         // Start duration timer
         attempt.timer = durationIntervalRef.current = setInterval(() => {
-          if (!isCurrent()) return;
+          if (!isCurrent() || attempt.paused) return;
           const elapsed = Math.floor((Date.now() - startTimeRef.current) / 1000);
-          setDuration(elapsed - pausedDurationRef.current);
+          setDuration(elapsed);
         }, 1000);
 
         setState('recording');
@@ -273,6 +283,8 @@ export function useRecording() {
       setWidgetExpanded,
       setReconnecting,
       showToast,
+      startTimeRef,
+      stopRecordingRef,
     ],
   );
 
@@ -284,14 +296,12 @@ export function useRecording() {
       audioCaptureRef.current.pause();
     }
 
-    // Track paused duration
-    pausedDurationRef.current =
-      Math.floor((Date.now() - startTimeRef.current) / 1000) - duration;
+    if (attemptRef.current) attemptRef.current.paused = true;
 
     setState('paused');
     setMicLevel(0);
     setSystemLevel(0);
-  }, [state, duration, setState, setMicLevel, setSystemLevel]);
+  }, [state, setState, setMicLevel, setSystemLevel]);
 
   // Resume recording
   const resumeRecording = useCallback(() => {
@@ -300,6 +310,8 @@ export function useRecording() {
     if (audioCaptureRef.current) {
       audioCaptureRef.current.resume();
     }
+
+    if (attemptRef.current) attemptRef.current.paused = false;
 
     // Adjust start time to account for pause
     startTimeRef.current = Date.now() - duration * 1000;
