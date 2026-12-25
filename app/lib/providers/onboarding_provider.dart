@@ -413,7 +413,9 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       if (Platform.isAndroid) {
         try {
           BleHostApi().stopScan();
-          final associatedAddress = await BleHostApi().requestCompanionDeviceAssociation(device.id);
+          // Without an answer every row on Connect would stay disabled. The chooser waits for a person.
+          final associatedAddress =
+              await BleHostApi().requestCompanionDeviceAssociation(device.id).timeout(const Duration(seconds: 90));
           Logger.debug('CompanionDeviceManager association result: $associatedAddress');
         } catch (e) {
           Logger.debug('CompanionDeviceManager association failed (non-fatal): $e');

@@ -2465,7 +2465,11 @@ class CaptureController extends ChangeNotifier
         tutorial.onButtonEvent(buttonState);
         return;
       }
-      if (buttonState != 1 || tutorial.questionSent) return;
+      if (buttonState != 1 || tutorial.questionSent) {
+        // This step takes one press. Answer the others, but not a plain press or release (4, 5).
+        if (buttonState < 4) unawaited(_acknowledgeButton(deviceId, link, level: _questionFailedPulse));
+        return;
+      }
       // A question started before the tutorial is not this step's question.
       if (_voiceCommandSession != null && !_voiceCommandStartedDuringOnboarding) cancelActiveVoiceSession();
     }
@@ -2500,23 +2504,15 @@ class CaptureController extends ChangeNotifier
         // Pause/resume recording
         Logger.debug("Double tap: toggling pause/mute");
         _isProcessingButtonEvent = true;
-        if (isPaused) {
-          PlatformManager.instance.analytics.omiDoubleTap(feature: 'unmute');
-          resumeDeviceRecording(source: CaptureMuteSource.pendantDoubleTap).then((_) {
-            _isProcessingButtonEvent = false;
-          }).catchError((e) {
-            Logger.debug("Error resuming device recording: $e");
-            _isProcessingButtonEvent = false;
-          });
-        } else {
-          PlatformManager.instance.analytics.omiDoubleTap(feature: 'mute');
-          pauseDeviceRecording(source: CaptureMuteSource.pendantDoubleTap).then((_) {
-            _isProcessingButtonEvent = false;
-          }).catchError((e) {
-            Logger.debug("Error pausing device recording: $e");
-            _isProcessingButtonEvent = false;
-          });
-        }
+        PlatformManager.instance.analytics.omiDoubleTap(feature: isPaused ? 'unmute' : 'mute');
+        final toggled = isPaused
+            ? resumeDeviceRecording(source: CaptureMuteSource.pendantDoubleTap)
+            : pauseDeviceRecording(source: CaptureMuteSource.pendantDoubleTap);
+        unawaited(toggled.catchError((Object error) {
+          // The tap was acknowledged, but the Omi did not change. Do not leave the person thinking it did.
+          Logger.debug("Error toggling device recording: $error");
+          return _acknowledgeButton(deviceId, link, level: _questionFailedPulse);
+        }).whenComplete(() => _isProcessingButtonEvent = false));
       } else if (doubleTapAction == 2) {
         // Star ongoing conversation (doesn't end it)
         Logger.debug("Double tap: marking conversation for starring");
