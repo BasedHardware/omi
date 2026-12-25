@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -13,33 +12,9 @@ import 'package:omi/services/devices/ring_protocol.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
 
-/// Stored audio: dated for good, or known only by its boot and the uptime then.
-typedef _Audio = ({int? date, int boot, int uptime});
-
 /// A pendant whose clock is only as good as the last time write on this boot.
-/// After 3.0.26 (rtc.c and date_records_for_read in sd_card.c) audio recorded
-/// before the first write of a boot is dated when it is read, from the latest
-/// write; a clock restored at boot is behind and dates nothing.
 class _Pendant extends DeviceTransport {
   _Pendant(this.firmware);
-
-  int uptime = 100, boot = 0;
-  int? _clockStart, _savedClock;
-  final stored = <_Audio>[];
-
-  int get _clock => _clockStart != null ? _clockStart! + uptime : 0;
-
-  void record() => stored.add((date: clockSet ? _clock : null, boot: boot, uptime: uptime));
-
-  int? dateOf(_Audio audio) =>
-      audio.date ?? (clockSet && audio.boot == boot && firmware == '3.0.27' ? _clockStart! + audio.uptime : null);
-
-  void restart() {
-    boot++;
-    uptime = 3;
-    clockSet = false;
-    _clockStart = _savedClock;
-  }
 
   final String firmware;
   int failTimeWrites = 0;
@@ -53,7 +28,7 @@ class _Pendant extends DeviceTransport {
 
   /// The operating system restored the link on its own: no Dart connect() ran.
   void linkReturns({bool restarted = true}) {
-    if (restarted) restart();
+    if (restarted) clockSet = false;
     _state.add(DeviceTransportState.connected);
   }
 
@@ -81,12 +56,6 @@ class _Pendant extends DeviceTransport {
   @override
   Future<List<int>> readCharacteristic(String serviceUuid, String characteristicUuid) async {
     if (characteristicUuid == firmwareRevisionCharacteristicUuid) return firmware.codeUnits;
-    if (characteristicUuid == timeSyncReadCharacteristicUuid) {
-      return (ByteData(4)..setUint32(0, _clock, Endian.little)).buffer.asUint8List();
-    }
-    if (characteristicUuid == diagnosticsCharacteristicUuid) {
-      return (ByteData(38)..setUint32(5, uptime, Endian.little)).buffer.asUint8List();
-    }
     if (characteristicUuid != storageReadControlCharacteristicUuid) return const [];
     ops.add('status');
     final status = ByteData(16)..setUint32(12, clockSet ? 1 : 0, Endian.little);
@@ -104,12 +73,9 @@ class _Pendant extends DeviceTransport {
       }
       ops.add('time');
       clockSet = true;
-      _savedClock = ByteData.sublistView(Uint8List.fromList(data)).getUint32(0, Endian.little);
-      _clockStart = _savedClock! - uptime;
     } else if (characteristicUuid == storageDataStreamCharacteristicUuid && data.first == RingProtocol.cmdInfo) {
       final info = ByteData(41)
         ..setUint8(0, RingProtocol.notifyInfo)
-        ..setUint64(9, stored.length, Endian.big)
         ..setUint32(17, 1024, Endian.big)
         ..setUint16(29, 444, Endian.big)
         ..setUint8(32, RingProtocol.custodyContractVersion)
@@ -132,9 +98,6 @@ void main() {
 
   late _Pendant pendant;
   late OmiDeviceConnection connection;
-  var phoneClock = DateTime.now;
-
-  setUp(() => phoneClock = DateTime.now);
 
   Future<void> start(String firmware, {int failTimeWrites = 0}) async {
     SharedPreferences.setMockInitialValues({});
@@ -144,7 +107,6 @@ void main() {
       BtDevice(id: 'pendant-1', name: 'Omi', type: DeviceType.omi, rssi: -45, firmwareRevision: 'Unknown'),
       pendant,
       clockRetryDelay: const Duration(milliseconds: 5),
-      phoneClock: () => phoneClock(),
     );
     addTearDown(() async {
       await connection.disconnect();
@@ -224,86 +186,5 @@ void main() {
     pendant.holdTimeWrite!.complete();
     await _settle();
     expect(pendant.ops.where((op) => op.startsWith('time')), ['time', 'time failed']);
-  });
-
-  Future<void> relink({bool restarted = false}) async {
-    pendant.linkDrops();
-    await _settle(5);
-    pendant.linkReturns(restarted: restarted);
-    await _settle(20);
-  }
-
-  for (final hours in [-3, 3]) {
-    test('3.0.27: a phone clock that moved $hours h does not move audio the pendant already dated', () async {
-      final now = DateTime.now();
-      phoneClock = () => now;
-      SharedPreferences.setMockInitialValues({});
-      await start('3.0.27');
-      pendant.restart();
-      pendant.record(); // Before this boot has a date.
-      await relink();
-      final date = pendant.dateOf(pendant.stored.single);
-      expect(date, isNotNull, reason: 'the first write of a boot dates it');
-
-      phoneClock = () => now.add(Duration(hours: hours));
-      await relink();
-      expect(pendant.dateOf(pendant.stored.single), date);
-
-      // Once that audio is on the phone, the clock follows the phone again.
-      pendant.stored.clear();
-      await relink();
-      pendant.record();
-      expect(pendant.dateOf(pendant.stored.single), closeTo(phoneClock().millisecondsSinceEpoch ~/ 1000, 5));
-    });
-  }
-
-  for (final firmware in ['3.0.23', '3.0.26']) {
-    test('$firmware never changes a stored date, so it always gets the time', () async {
-      final now = DateTime.now();
-      phoneClock = () => now;
-      await start(firmware);
-      pendant.record();
-      final date = pendant.dateOf(pendant.stored.single);
-      phoneClock = () => now.add(const Duration(hours: 3));
-      await relink();
-      expect(pendant.timeWrites, 2);
-      expect(pendant.dateOf(pendant.stored.single), date);
-    });
-  }
-
-  test('3.0.27: in any order of links, restarts, recordings and clock changes no date moves', () async {
-    for (var seed = 0; seed < 15; seed++) {
-      final random = Random(seed);
-      final began = DateTime.now();
-      var elapsed = 0, wrongBy = 0;
-      phoneClock = () => began.add(Duration(seconds: elapsed + wrongBy));
-      await start('3.0.27', failTimeWrites: random.nextInt(2));
-      final dates = <_Audio, int>{};
-      for (var step = 0; step < 40; step++) {
-        final passed = 10 + random.nextInt(2000);
-        elapsed += passed;
-        pendant.uptime += passed;
-        switch (random.nextInt(6)) {
-          case 0 || 1:
-            pendant.record();
-          case 2:
-            await relink();
-          case 3:
-            await relink(restarted: true);
-          case 4:
-            wrongBy = (random.nextInt(9) - 4) * 3600;
-          case 5:
-            pendant.restart();
-        }
-        for (final audio in pendant.stored) {
-          final date = pendant.dateOf(audio);
-          final before = dates[audio];
-          if (date == null) continue;
-          if (before != null) expect(date, closeTo(before, 5), reason: 'seed $seed, step $step');
-          dates[audio] = date;
-        }
-      }
-      await connection.disconnect();
-    }
   });
 }

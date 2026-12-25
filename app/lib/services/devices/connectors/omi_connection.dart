@@ -102,11 +102,9 @@ class OmiDeviceConnection extends DeviceConnection {
     PendantRingCustody? custody,
     Duration enableAckTimeout = _defaultEnableAckTimeout,
     Duration clockRetryDelay = const Duration(seconds: 1),
-    DateTime Function() phoneClock = DateTime.now,
   })  : _custody = custody ?? PendantRingCustody.shared,
         _enableAckTimeout = enableAckTimeout,
-        _clockRetryDelay = clockRetryDelay,
-        _phoneClock = phoneClock {
+        _clockRetryDelay = clockRetryDelay {
     final t = transport;
     if (t is NativeBleTransport) {
       t.beforeAudioResubscribe = (_) => _audioResubscribeGate();
@@ -121,7 +119,6 @@ class OmiDeviceConnection extends DeviceConnection {
 
   static const int _clockAttempts = 3;
   final Duration _clockRetryDelay;
-  final DateTime Function() _phoneClock;
 
   /// Setting the pendant clock on this link, retries included.
   Future<void>? _clockFuture;
@@ -517,51 +514,10 @@ class OmiDeviceConnection extends DeviceConnection {
     }
   }
 
-  static const int _clockToleranceSeconds = 5;
-  static String _clockStartKey(String deviceId) => 'pendantClockStart:$deviceId';
-
-  /// When this boot of the pendant began, by the pendant's own clock [now].
-  Future<int?> _bootStart(int now) async {
-    final value = await transport.readCharacteristic(diagnosticsServiceUuid, diagnosticsCharacteristicUuid);
-    return value.length < 9 ? null : now - ByteData.sublistView(Uint8List.fromList(value)).getUint32(5, Endian.little);
-  }
-
-  Future<int> _readPendantClock() async {
-    final value = await transport.readCharacteristic(timeSyncServiceUuid, timeSyncReadCharacteristicUuid);
-    return ByteData.sublistView(Uint8List.fromList(value)).getUint32(0, Endian.little);
-  }
-
-  /// Whether writing [phone] could give stored audio another date. Until the
-  /// first write of a boot that audio has no date and needs one; after it, a
-  /// phone whose own clock is wrong would move it. Then the pendant keeps its
-  /// clock, right or wrong, until that audio is on a phone.
-  Future<bool> _clockWriteWouldMoveAudio(int phone) async {
-    if (!RingProtocol.clockWriteMovesStoredAudio(device.firmwareRevision) || _lastRingInfo?.unreadPackets == 0) {
-      return false;
-    }
-    try {
-      final pendant = await _readPendantClock();
-      if (pendant == 0 || (pendant - phone).abs() <= _clockToleranceSeconds) return false;
-      // A clock carried over from before a restart is always behind.
-      if (pendant > phone) return true;
-      final started = SharedPreferencesUtil().getInt(_clockStartKey(device.id));
-      final start = await _bootStart(pendant);
-      // Both sides count whole seconds of the same pendant clock.
-      return start == null || (start - started).abs() <= 2;
-    } catch (e) {
-      Logger.debug('OmiDeviceConnection: could not read the pendant clock: $e');
-      return true;
-    }
-  }
-
   Future<bool> performSyncTime() async {
-    final epochSeconds = _phoneClock().millisecondsSinceEpoch ~/ 1000;
-    if (await _clockWriteWouldMoveAudio(epochSeconds)) {
-      DebugLogManager.logEvent('pendant_clock_kept', {'unread': _lastRingInfo?.unreadPackets});
-      return true;
-    }
     _timeSyncedThisConnection = true;
     try {
+      final epochSeconds = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
       final byteData = ByteData(4)..setUint32(0, epochSeconds, Endian.little);
 
       await transport.writeCharacteristic(
@@ -570,10 +526,6 @@ class OmiDeviceConnection extends DeviceConnection {
         byteData.buffer.asUint8List(),
       );
       Logger.debug('OmiDeviceConnection: Time synced to device: $epochSeconds');
-      if (RingProtocol.clockWriteMovesStoredAudio(device.firmwareRevision)) {
-        final start = await _bootStart(epochSeconds).catchError((Object _) => null);
-        if (start != null) await SharedPreferencesUtil().saveInt(_clockStartKey(device.id), start);
-      }
       return true;
     } catch (e) {
       Logger.debug('OmiDeviceConnection: Error syncing time: $e');
@@ -1615,13 +1567,6 @@ class OmiDeviceConnection extends DeviceConnection {
     if (observedMuted != muted) {
       throw StateError('Device did not confirm capture mute');
     }
-  }
-
-  /// Whether another phone released recordings since this one last could. Its
-  /// choices on this pendant are then newer than anything this phone still holds back.
-  Future<bool> readByAnotherPhone() async {
-    await _probeRingCustody();
-    return _custody.readElsewhere(device.id, _custodyEpoch);
   }
 
   @visibleForTesting

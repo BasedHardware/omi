@@ -279,34 +279,6 @@ void main() {
       expect(replayed, [10]);
     });
 
-    group('audio released that this phone never held', () {
-      Future<bool> afterReconnect(RingInfo next) async {
-        await custody.beginConnection('dev', 1, info(writeSeq: 20));
-        await custody.recordDurableRingRange('dev', 1, 42, 0, 10, [
-          const CustodyWalRef(fileName: 'a.bin', bytes: 100, frames: 10),
-        ]);
-        custody.endConnection('dev', 1);
-        await custody.beginConnection('dev', 2, next);
-        return custody.readElsewhere('dev', 2);
-      }
-
-      test('means another phone read the pendant', () async {
-        expect(await afterReconnect(info(readSeq: 15, writeSeq: 20)), isTrue);
-      });
-
-      test('is not claimed for what this phone released itself', () async {
-        expect(await afterReconnect(info(readSeq: 10, writeSeq: 20)), isFalse);
-      });
-
-      test('is not claimed when a full pendant dropped its oldest audio', () async {
-        expect(await afterReconnect(info(readSeq: 50, writeSeq: 150)), isFalse);
-      });
-
-      test('is not claimed for a wiped pendant', () async {
-        expect(await afterReconnect(info(ringId: 77, readSeq: 15, writeSeq: 20)), isFalse);
-      });
-    });
-
     test('a changed ring id discards the stale checkpoint — zero replay', () async {
       await custody.beginConnection('dev', 1, info(ringId: 42));
       await custody.recordDurableRingRange('dev', 1, 42, 0, 10, [
