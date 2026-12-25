@@ -9,8 +9,8 @@ LISTING_USD = 8.85 / 1_000_000
 
 
 def mode() -> str:
-    """``count`` classifies markers and writes nothing but its own position; ``apply`` repairs."""
-    value = os.getenv('PLAYBACK_REPAIR_MODE', 'count').strip().lower()
+    """``apply`` repairs; ``count`` classifies markers and writes nothing but its own position."""
+    value = os.getenv('PLAYBACK_REPAIR_MODE', 'apply').strip().lower()
     if value not in {'count', 'apply'}:
         raise ValueError('invalid playback repair mode')
     return value
