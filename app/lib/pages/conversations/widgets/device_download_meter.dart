@@ -54,7 +54,7 @@ class DeviceDownloadMeter extends StatelessWidget {
           child: LinearProgressIndicator(
             value: known ? fraction.clamp(0.0, 1.0) : null,
             minHeight: barHeight,
-            backgroundColor: OmiColors.active == OmiPalette.light ? OmiColors.surface3 : Colors.grey.shade800,
+            backgroundColor: OmiColors.isLight ? OmiColors.surface3 : Colors.grey.shade800,
             color: OmiColors.accent,
           ),
         ),
