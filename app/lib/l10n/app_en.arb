@@ -22758,35 +22758,138 @@
         "description": "Connect-first onboarding, notifications page, for a reader who just started a free trial"
     },
     "trialReminderManageTitle": "Manage your trial",
-    "@trialReminderManageTitle": { "description": "App bar title for the trial reminder screen.", "allowEnglishFallback": true },
+    "@trialReminderManageTitle": {
+        "description": "App bar title for the trial reminder screen.",
+        "allowEnglishFallback": true
+    },
     "trialReminderLoading": "Loading your plan…",
-    "@trialReminderLoading": { "description": "Loading status while the app checks live trial terms.", "allowEnglishFallback": true },
+    "@trialReminderLoading": {
+        "description": "Loading status while the app checks live trial terms.",
+        "allowEnglishFallback": true
+    },
     "trialReminderLoadFailure": "We couldn’t load your current plan. Refresh to check whether the trial has changed.",
-    "@trialReminderLoadFailure": { "description": "Error when the read-only trial preview cannot load or the trial is no longer eligible.", "allowEnglishFallback": true },
+    "@trialReminderLoadFailure": {
+        "description": "Error when the read-only trial preview cannot load or the trial is no longer eligible.",
+        "allowEnglishFallback": true
+    },
     "trialReminderHeadline": "Your Omi Pro trial ends {dateTime}.",
-    "@trialReminderHeadline": { "description": "Trial end time in the account timezone.", "allowEnglishFallback": true, "placeholders": { "dateTime": { "type": "String" } } },
+    "@trialReminderHeadline": {
+        "description": "Trial end time in the account timezone.",
+        "allowEnglishFallback": true,
+        "placeholders": {
+            "dateTime": {
+                "type": "String"
+            }
+        }
+    },
     "trialReminderAnnualLabel": "Annual",
-    "@trialReminderAnnualLabel": { "description": "Annual plan terms card label.", "allowEnglishFallback": true },
+    "@trialReminderAnnualLabel": {
+        "description": "Annual plan terms card label.",
+        "allowEnglishFallback": true
+    },
     "trialReminderAnnualTerms": "You pay {firstCharge} on {date}, then {renewalTerms}.",
-    "@trialReminderAnnualTerms": { "description": "Actual first annual charge and recurring annual amount, with the trial-end date.", "allowEnglishFallback": true, "placeholders": { "firstCharge": { "type": "String" }, "date": { "type": "String" }, "renewalTerms": { "type": "String" } } },
+    "@trialReminderAnnualTerms": {
+        "description": "Actual first annual charge and recurring annual amount, with the trial-end date.",
+        "allowEnglishFallback": true,
+        "placeholders": {
+            "firstCharge": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "renewalTerms": {
+                "type": "String"
+            }
+        }
+    },
     "trialReminderAnnualTermsUnavailable": "Your annual price couldn’t be confirmed. Refresh to check your trial terms.",
-    "@trialReminderAnnualTermsUnavailable": { "description": "Shown when the first annual trial charge cannot be read safely.", "allowEnglishFallback": true },
+    "@trialReminderAnnualTermsUnavailable": {
+        "description": "Shown when the first annual trial charge cannot be read safely.",
+        "allowEnglishFallback": true
+    },
     "trialReminderMonthlyTerms": "You pay {firstCharge} on {date}, then {renewalTerms}.",
-    "@trialReminderMonthlyTerms": { "description": "Actual first monthly charge and recurring monthly amount, with the trial-end date.", "allowEnglishFallback": true, "placeholders": { "firstCharge": { "type": "String" }, "date": { "type": "String" }, "renewalTerms": { "type": "String" } } },
+    "@trialReminderMonthlyTerms": {
+        "description": "Actual first monthly charge and recurring monthly amount, with the trial-end date.",
+        "allowEnglishFallback": true,
+        "placeholders": {
+            "firstCharge": {
+                "type": "String"
+            },
+            "date": {
+                "type": "String"
+            },
+            "renewalTerms": {
+                "type": "String"
+            }
+        }
+    },
     "trialReminderMonthlyRecurringTerms": "Your monthly plan starts {date}. Future charges are {renewalTerms}.",
-    "@trialReminderMonthlyRecurringTerms": { "description": "Recurring monthly amount and its start date when the first charge cannot be verified.", "allowEnglishFallback": true, "placeholders": { "date": { "type": "String" }, "renewalTerms": { "type": "String" } } },
+    "@trialReminderMonthlyRecurringTerms": {
+        "description": "Recurring monthly amount and its start date when the first charge cannot be verified.",
+        "allowEnglishFallback": true,
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "renewalTerms": {
+                "type": "String"
+            }
+        }
+    },
     "trialReminderMonthlyTermsUnavailable": "Your monthly price couldn’t be confirmed. Refresh to check your trial terms.",
-    "@trialReminderMonthlyTermsUnavailable": { "description": "Shown when the monthly trial price cannot be read safely.", "allowEnglishFallback": true },
+    "@trialReminderMonthlyTermsUnavailable": {
+        "description": "Shown when the monthly trial price cannot be read safely.",
+        "allowEnglishFallback": true
+    },
     "trialReminderNoChargeToday": "No charge today. Your current Omi Pro trial access continues through {dateTime}.",
-    "@trialReminderNoChargeToday": { "description": "Reassurance that the trial remains active through its end time.", "allowEnglishFallback": true, "placeholders": { "dateTime": { "type": "String" } } },
+    "@trialReminderNoChargeToday": {
+        "description": "Reassurance that the trial remains active through its end time.",
+        "allowEnglishFallback": true,
+        "placeholders": {
+            "dateTime": {
+                "type": "String"
+            }
+        }
+    },
     "trialReminderActionFailed": "We couldn’t confirm the change. Check your plan status or try again; the next charge may still be scheduled for {date}.",
-    "@trialReminderActionFailed": { "description": "Failure after a trial plan action; the next charge may still be scheduled.", "allowEnglishFallback": true, "placeholders": { "date": { "type": "String" } } },
+    "@trialReminderActionFailed": {
+        "description": "Failure after a trial plan action; the next charge may still be scheduled.",
+        "allowEnglishFallback": true,
+        "placeholders": {
+            "date": {
+                "type": "String"
+            }
+        }
+    },
     "trialReminderSwitched": "Your plan will switch to Monthly at the end of your trial. No charge today. Your trial access continues through {dateTime}.",
-    "@trialReminderSwitched": { "description": "Success after switching an annual trial to monthly.", "allowEnglishFallback": true, "placeholders": { "dateTime": { "type": "String" } } },
+    "@trialReminderSwitched": {
+        "description": "Success after switching an annual trial to monthly.",
+        "allowEnglishFallback": true,
+        "placeholders": {
+            "dateTime": {
+                "type": "String"
+            }
+        }
+    },
     "trialReminderCancelled": "Your trial is canceled. You won’t be charged when it ends, and your Omi Pro access continues through {dateTime}.",
-    "@trialReminderCancelled": { "description": "Success after canceling a trial; access remains through its end.", "allowEnglishFallback": true, "placeholders": { "dateTime": { "type": "String" } } },
+    "@trialReminderCancelled": {
+        "description": "Success after canceling a trial; access remains through its end.",
+        "allowEnglishFallback": true,
+        "placeholders": {
+            "dateTime": {
+                "type": "String"
+            }
+        }
+    },
     "trialReminderCancelTrial": "Cancel Trial",
-    "@trialReminderCancelTrial": { "description": "Button that cancels the current trial before it converts to a paid plan.", "allowEnglishFallback": true },
+    "@trialReminderCancelTrial": {
+        "description": "Button that cancels the current trial before it converts to a paid plan.",
+        "allowEnglishFallback": true
+    },
     "trialReminderNotificationTitle": "Your Omi Pro free trial ends soon",
-    "@trialReminderNotificationTitle": { "description": "Title of the existing Stripe trial-ending reminder notification.", "allowEnglishFallback": true }
+    "@trialReminderNotificationTitle": {
+        "description": "Title of the existing Stripe trial-ending reminder notification.",
+        "allowEnglishFallback": true
+    }
 }
