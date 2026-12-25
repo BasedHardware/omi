@@ -166,6 +166,26 @@ void main() {
     await app.close(tester);
   });
 
+  testWidgets('docked, the page keeps its header and title below the status area', (tester) async {
+    tester.view.padding = const FakeViewPadding(top: 82, bottom: 20);
+    tester.view.viewPadding = const FakeViewPadding(top: 82, bottom: 20);
+    final app = _App();
+    await app.pump(tester);
+    await app.tapRow(tester, 'alpha');
+    final page = find.byType(ConversationDetailPage);
+    expect(MediaQuery.paddingOf(tester.element(page)).top, 82);
+    expect(tester.getRect(find.descendant(of: page, matching: find.byType(OmiBackButton)).first).top,
+        greaterThanOrEqualTo(82));
+    final titles = _inPane('Alpha plan', leading: false);
+    expect(titles, findsWidgets);
+    for (final title in titles.evaluate()) {
+      final box = title.renderObject! as RenderBox;
+      expect(box.localToGlobal(Offset.zero).dy, greaterThanOrEqualTo(82));
+    }
+    expect(tester.takeException(), isNull);
+    await app.close(tester);
+  });
+
   testWidgets('a page closed under another conversation does not give its row that one\'s title', (tester) async {
     final app = _App();
     await app.pump(tester);
