@@ -21,7 +21,7 @@ from tests.unit.test_conversations_v3_live_passes import T0, decoded, production
 from tests.unit.test_conversations_v3_review import MemoryQuery
 from utils.agent_capabilities.transcripts import apply_entries
 from utils.conversations.final_pass_split import split_segment_id
-from utils.conversations.v3 import locked_append, replaced_text, service, size_check, sync_repeats
+from utils.conversations.v3 import locked_append, planner, replaced_text, service, size_check, sync_repeats
 from utils.firestore_document_size import estimate_firestore_document_bytes
 
 LETTERS = 'bcdfghjklmnpqrstvwz'
@@ -776,6 +776,46 @@ def test_another_wording_of_one_moment_answers_for_no_later_one(later, shown):
     assert told([*card, segment('old2', 14, 18.8, other)], one, two)['b1'] == shown
 
 
+def test_a_line_that_stands_for_another_wording_is_not_found_by_its_text():
+    """The first device's new text misspells the stored line; the second hears it said back a second after its end."""
+    said, wrong = 'okay then we will all see you at home tomorrow', 'okey than wi wil al sea yu ad hom tomorow'
+    more, other = ' '.join(speech(12)), ' '.join(speech(12, seed=2))
+    card = card_of([segment('old0', 0, 4.8, more), segment('old1', 5, 9, said), segment('old2', 18, 22.8, other)])
+    one = [segment('a0', 0, 4.8, more), segment('a1', 5, 9, wrong)]
+    again = segment('b1', 10.8, 14.8, said)
+    recordings = {'one': recording_of('one', one), 'two': recording_of('two', [segment('b0', 0.3, 5.1, more), again])}
+    compared = replaced_text.repeats([card], recordings)['card']
+    assert 'old1' in compared.answered and ('two', 'b1') not in compared.words
+    assert planner.present_in(card['transcript_segments'])(again)
+    assert not planner.present_in(card['transcript_segments'], answered=compared.answered)(again)
+
+
+def test_a_device_with_the_stored_wording_shares_a_line_another_device_misspells():
+    """A number is never another wording, so the second device's line must be found by its own words."""
+    more = ' '.join(speech(12))
+    card = [segment('old0', 0, 4.8, more), segment('old1', 5, 8, 'we will meet on pier 15 tonight')]
+    one = [segment('a0', 0, 4.8, more), segment('a1', 5, 8, 'wee wil meat onn peer tonite')]
+    two = [segment('b0', 0.3, 5.1, more), segment('b1', 5.3, 8.3, 'we will meet on pier 15 tonight')]
+    assert told(card, one, two) == {'a0': None, 'a1': None, 'b0': None, 'b1': None}
+
+
+def test_another_wording_of_a_repeated_passage_needs_a_line_of_its_own():
+    """One device heard only the end of the passage, the other the passage said again six seconds later. The one stored
+    end stands for one of them, whichever comes first."""
+    more, other = ' '.join(speech(12)), ' '.join(speech(12, seed=2))
+    card = [segment('old0', 0, 4.8, more), segment('old1', 9, 11, 'okay see you tomorrow then')]
+    card.append(segment('old2', 30, 34.8, other))
+    one = [segment('a1', 9, 11, 'okey sea yu tomorow than'), segment('a2', 30, 34.8, other)]
+    two = [
+        segment('b0', 6, 10.8, more),
+        segment('b1', 15, 17, 'okai cee u tomoro thenn'),
+        segment('b2', 30, 34.8, other),
+    ]
+    added = told(card, one, two)
+    assert (added.pop('a1') is None) != (added.pop('b1') is None)
+    assert added == {'a2': None, 'b0': None, 'b2': None}
+
+
 def test_the_next_pass_decides_the_same():
     """Two devices, and the second one goes on after the first. The first pass adds a line; the next one finds it on the
     card and must still compare the devices apart."""
@@ -816,6 +856,16 @@ def test_a_two_word_line_is_a_repeat_only_where_it_was_said():
     card = [segment('old', 10, 10.8, 'yes okay')]
     assert told(card, [segment('new', 11.2, 12, 'yes okay')]) == {'new': None}
     assert told(card, [segment('new', 15, 15.8, 'yes okay')]) == {'new': 'yes okay'}
+
+
+def test_a_full_card_gives_away_a_sentence_said_again():
+    first, said, last = (' '.join(speech(8, seed=i)) for i in range(3))
+    card = [segment('old0', 0, 3.2, first), segment('old1', 4, 7.2, said), segment('old2', 12, 15.2, last)]
+    new = [segment('new0', 0, 3.2, first), segment('new1', 4, 7.2, said), segment('new2', 7.6, 10.8, said)]
+    new.append(segment('new3', 12, 15.2, last))
+    window = {'lines': lines_of('r', new)}
+    _, held, late = locked_append.split(window, card_of(card), {'r': recording_of('r', new)})
+    assert [line['segment']['id'] for line in held] == ['new0', 'new1', 'new3'] and [l['text'] for l in late] == [said]
 
 
 def test_a_full_card_gives_away_only_the_new_words():
