@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show PlatformException;
+
+import 'package:clock/clock.dart';
 
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
@@ -58,6 +61,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
   Timer? _audioLivenessTimer;
   int _audioSilenceResubscribes = 0;
   int _subscriptionGeneration = 0;
+  int _hapticSequence = 0;
   bool _nativeIngressOwned = false;
   final Map<String, Object> subscriptionFailures = {};
   final _audioSubscriptionErrors = StreamController<Object>.broadcast();
@@ -415,6 +419,47 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
     }
   }
 
+  /// Ordinary writes skip absent characteristics. A button acknowledgement
+  /// must instead report whether native accepted a write.
+  Future<bool> writeHaptic(int level, {required bool Function() isCurrentLink}) async {
+    final sequence = ++_hapticSequence;
+    final generation = _subscriptionGeneration;
+    bool ready() =>
+        _state == DeviceTransportState.connected &&
+        !_nativeReleased &&
+        !_connectionStateController.isClosed &&
+        _hasCharacteristic(speakerDataStreamServiceUuid, speakerDataStreamCharacteristicUuid);
+    if (!ready()) return false;
+
+    Future<void> send() =>
+        writeCharacteristic(speakerDataStreamServiceUuid, speakerDataStreamCharacteristicUuid, [level & 0xFF]);
+    final age = clock.stopwatch()..start();
+    try {
+      await send();
+    } on PlatformException catch (error) {
+      // Only these Pigeon replies precede dispatch. A lost reply or timeout
+      // could follow a real vibration, so never replay it.
+      final refused = (error.code == 'NOT_FOUND' && error.message == 'Characteristic not found') ||
+          (error.code == 'Exception' &&
+              (error.message == 'java.lang.Exception: Characteristic not found' ||
+                  error.message == 'java.lang.Exception: Write request rejected'));
+      if (!refused) rethrow;
+
+      bool current() =>
+          sequence == _hapticSequence &&
+          generation == _subscriptionGeneration &&
+          age.elapsed < const Duration(milliseconds: 300) &&
+          isCurrentLink() &&
+          ready();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      if (!current()) return false;
+      final connected = await isConnected().timeout(const Duration(milliseconds: 150), onTimeout: () => false);
+      if (!connected || !current()) return false;
+      await send();
+    }
+    return true;
+  }
+
   // MARK: - Dispose
 
   @override
@@ -534,6 +579,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       _services = services;
 
       // Native re-emits ready for a link that is already up, so keep live controllers.
+      final generation = _subscriptionGeneration;
       final controlSubscriptions = <Future<void>>[];
       for (final key in _activeSubscriptionKeys) {
         final parts = key.split(':');
@@ -549,6 +595,7 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
       }
       unawaited(
         Future.wait(controlSubscriptions).then((_) {
+          if (generation != _subscriptionGeneration) return;
           for (final key in _activeSubscriptionKeys) {
             final parts = key.split(':');
             if (parts.length != 2 || !isBleAudioCharacteristicUuid(parts[1])) continue;

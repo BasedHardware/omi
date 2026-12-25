@@ -78,13 +78,13 @@ extension AppState {
       case .keep:
         break
       case .drop:
-        log("Transcription [ECHO]: dropped Omi's own playback heard back: \(segment.text.prefix(60))")
+        log("Transcription [ECHO]: dropped Omi's own playback heard back")
         continue
       case .keepResidue(let spoken):
         // The user talked over the end of the playback. There is no pause to close the
         // window on while Omi is speaking, so both land in one segment; keeping only the
         // part Omi did not say is what lets a barge-in survive.
-        log("Transcription [ECHO]: kept the user's words from a segment Omi spoke over: \(spoken.prefix(60))")
+        log("Transcription [ECHO]: kept the user's words from a segment Omi spoke over")
         segment.text = spoken
       }
 
@@ -136,7 +136,7 @@ extension AppState {
         speakerSegments[existingIdx] = updatedSeg
         wakeWordSegment = updatedSeg
         log(
-          "Transcript [UPDATE] Speaker \(speakerId) [\(String(format: "%.1f", segment.start))s-\(String(format: "%.1f", segment.end))s]: \(segment.text.prefix(80))"
+          "Transcript [UPDATE] Speaker \(speakerId) [\(String(format: "%.1f", segment.start))s-\(String(format: "%.1f", segment.end))s]"
         )
         segmentsToPersist.append(segment)
       } else if sttSession.useLocalSTT {
@@ -286,7 +286,7 @@ extension AppState {
     captureAttempt?.noteSpeech()
     segmentsToPersist.append(segment)
     log(
-      "Transcript [ADD] Speaker \(newSegment.speaker) [\(String(format: "%.1f", newSegment.start))s-\(String(format: "%.1f", newSegment.end))s]: \(segment.text.prefix(80))"
+      "Transcript [ADD] Speaker \(newSegment.speaker) [\(String(format: "%.1f", newSegment.start))s-\(String(format: "%.1f", newSegment.end))s]"
     )
   }
 

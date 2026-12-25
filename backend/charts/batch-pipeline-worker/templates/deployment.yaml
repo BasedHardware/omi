@@ -23,7 +23,7 @@
 {{- end }}
 {{- /* SCA-5987: the primary and its CPU canary (the same pod, fewer cores) serve live embedding
      as one more MPS client; the T4 fallback and borrowers never do. */}}
-{{- $liveEmbedding := and (.Values.liveEmbedding | default dict).enabled (or (eq .instance.name .Release.Name) (hasKey .instance "cpu")) }}
+{{- $liveEmbedding := and (.Values.liveEmbedding | default dict).enabled (or (eq .instance.name .Release.Name) (hasKey .instance "cpu") .instance.phraseBoost) }}
 {{- if $liveEmbedding }}
 {{- if lt $processes 2 }}
 {{- fail "liveEmbedding needs worker.processes >= 2: the supervisor and its MPS daemon run the embedding client" }}
@@ -53,6 +53,9 @@
 {{- fail "dedicated batch units must be in [1,7200] seconds" }}
 {{- end }}
 {{- $preserveLiveEnv := concat (.Values.worker.preserveLiveEnv | default list) (.instance.preserveLiveEnv | default list) }}
+{{- if .Values.phraseBoostCanary.enabled }}
+{{- $preserveLiveEnv = without $preserveLiveEnv "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED" }}
+{{- end }}
 {{- $current := dict }}
 {{- if or $preserveLiveEnv .Values.autoscaling.enabled (hasKey .instance "fixedReplicas") }}
 {{- $current = lookup "apps/v1" "Deployment" .Release.Namespace .instance.name }}
@@ -60,6 +63,9 @@
 {{- /* SCA-6800: the CPU canary runs the primary's live env. Its preserved names, the allowlist binding
      included, come from the live primary (never chart defaults); its own lookup above only sizes it. */}}
 {{- $liveSource := $current }}
+{{- if .instance.phraseBoost }}
+{{- $liveSource = lookup "apps/v1" "Deployment" .Release.Namespace .Release.Name }}
+{{- end }}
 {{- if .instance.liveEnvFrom }}
 {{- $liveSource = include "batch-pipeline-worker.liveDeployment" (dict "namespace" .Release.Namespace "name" .instance.liveEnvFrom) | fromYaml }}
 {{- if not $liveSource }}
@@ -300,11 +306,18 @@ spec:
             # SCA-9157: per-owner phrase boosting; the flag store rule batch_parakeet_phrase_boost picks the owners.
             # Preserved from the live Deployment where listed: only worker-env-primary moves it.
             {{- if not (has "BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED" $preserveLiveEnv) }}
+            {{- if .Values.phraseBoostCanary.enabled }}
+            - {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: {{ ternary "true" "false" (hasKey .instance "phraseBoost") | quote }}}
+            {{- if .instance.phraseBoost }}
+            - {name: BATCH_PIPELINE_PHRASE_CANARY_STARTED_AT, value: {{ .Values.phraseBoostCanary.startedAt | quote }}}
+            {{- end }}
+            {{- else }}
             {{- /* With no live binding to preserve, only the primary gets the reviewed value. */}}
             {{- if eq .instance.name .Release.Name }}
             - {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: {{ .Values.parakeetPhraseBoostingEnabled | quote }}}
             {{- else }}
             - {name: BATCH_PIPELINE_PARAKEET_PHRASE_BOOSTING_ENABLED, value: ""}
+            {{- end }}
             {{- end }}
             {{- end }}
             {{- $goComputeRaw := printf "%v" (.Values.worker.goComputeEnabled | default "0") }}

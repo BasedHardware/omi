@@ -89,7 +89,7 @@ fi
 
 # SCA-9678: prod admits native Record and emits route depth only with intake on; both are closed-valued.
 # SCA-10220: prod vendor slots stay above the binary default, which cannot keep up at 100% Go.
-for fragment in '{name: GO_BATCH_VENDOR_CONCURRENCY, value: "6"}' '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
+for fragment in '{name: GO_BATCH_VENDOR_CONCURRENCY, value: "24+7"}' '{name: GO_BATCH_SESSION_NATIVE_RECORD, value: "on"}' '{name: GO_BATCH_ROUTE_METRICS_ENABLED, value: "true"}'; do
   [[ "$intake_render" == *"$fragment"* ]] || { echo "intake render missing $fragment" >&2; exit 1; }
 done
 quiet="$(render "${intake[@]}" --set-string intake.nativeRecord= --set-string intake.routeMetrics=)"
@@ -109,11 +109,54 @@ if render "${intake[@]}" --set-string intake.gpuSecondTranscriber=false >/dev/nu
 fi
 
 # SCA-7612: keeping settled audio is on in the binary; the chart renders only an explicit choice.
+# SCA-10393: recovery is off in the chart's own values; only values-prod.yaml selects the count, which sends nothing.
+chart_default="$(helm template prod-omi-workerd "$chart" --namespace prod-omi-backend --set-string "image.digest=$digest" \
+  --set-string environment=prod --set-string firestoreDatabaseId=omi-uc1 "${intake[@]}")"
+[[ "$chart_default" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "off"}'* ]] || { echo 'recovery must default off' >&2; exit 1; }
+[[ "$intake_render" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "count"}'* ]] || { echo 'prod recovery must only count' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set intake.chunkRecovery=50)" == *'{name: GO_BATCH_CHUNK_RECOVERY, value: "50"}'* ]] || { echo 'recovery refused a limit' >&2; exit 1; }
+! render "${intake[@]}" --set-string intake.chunkRecovery=on >/dev/null 2>&1 || { echo 'recovery accepted a value without a limit' >&2; exit 1; }
 [[ "$intake_render" != *GO_BATCH_KEEP_STAGED_AUDIO* ]] || { echo 'default intake pinned the staged audio switch' >&2; exit 1; }
 [[ "$(render "${intake[@]}" --set-string intake.keepStagedAudio=off)" == *'{name: GO_BATCH_KEEP_STAGED_AUDIO, value: "off"}'* ]] ||
   { echo 'staged audio kill switch did not render' >&2; exit 1; }
 if render "${intake[@]}" --set-string intake.keepStagedAudio=false >/dev/null 2>&1; then
   echo 'intake accepted a staged audio value the binary would not read' >&2; exit 1
+fi
+[[ "$chart_default" != *GO_BATCH_SAVE_SESSION_AUDIO* ]] || { echo 'default intake pinned the audio save switch' >&2; exit 1; }
+[[ "$intake_render" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] || { echo 'prod must keep audio saving off' >&2; exit 1; }
+[[ "$(render "${intake[@]}" --set-string intake.saveSessionAudio=off)" == *'{name: GO_BATCH_SAVE_SESSION_AUDIO, value: "off"}'* ]] ||
+  { echo 'audio save kill switch did not render' >&2; exit 1; }
+
+# SCA-10726: workerd reads the multipart transcript switch and cohort the Python backend reads. Prod renders
+# neither until Release turns them on, together, after SCA-2520.
+[[ "$intake_render" != *CONVERSATIONS_V3_MULTIPART_WRITE* && "$disabled" != *CONVERSATIONS_V3_MULTIPART_WRITE* ]] ||
+  { echo 'default render pinned the multipart transcript switch' >&2; exit 1; }
+multipart="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set-string intake.multipartWriteCohort=uid:fixture)"
+for fragment in '{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}' \
+    '{name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: "uid:fixture"}'; do
+  [[ "$multipart" == *"$fragment"* ]] || { echo "multipart render missing $fragment" >&2; exit 1; }
+done
+# As workerd-install renders it: values-prod.yaml, then the release values. A value in a values file
+# reaches the pod; without one neither variable renders.
+multipart_values="$(mktemp)"
+printf 'intake:\n  multipartWrites: "on"\n  multipartWriteCohort: "uid:fixture"\n' > "$multipart_values"
+multipart_release="$(render "${intake[@]}" -f "$multipart_values")"
+rm -f "$multipart_values"
+[[ "$multipart_release" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITES, value: "on"}'* &&
+   "$multipart_release" == *'{name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT, value: "uid:fixture"}'* ]] ||
+  { echo 'a values-file multipart switch did not reach the pod' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.multipartWrites=on >/dev/null 2>&1 ||
+   render "${intake[@]}" --set-string intake.multipartWrites=true --set-string intake.multipartWriteCohort=all >/dev/null 2>&1; then
+  echo 'intake accepted a multipart switch without a cohort or a value the chart does not allow' >&2; exit 1
+fi
+
+# A cohort of user IDs comes from the runtime secret. The pod starts without the key and then admits nobody.
+cohort_secret="$(render "${intake[@]}" --set-string intake.multipartWrites=on --set intake.multipartWriteCohortSecret=true)"
+[[ "$(grep -A5 'name: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT' <<<"$cohort_secret" | tr -s ' \n' ' ')" == \
+   *'secretKeyRef: name: prod-omi-workerd-runtime key: CONVERSATIONS_V3_MULTIPART_WRITE_COHORT optional: true'* ]] ||
+  { echo 'the multipart cohort did not come from the runtime secret' >&2; exit 1; }
+if render "${intake[@]}" --set intake.multipartWriteCohortSecret=true --set-string intake.multipartWriteCohort=all >/dev/null 2>&1; then
+  echo 'intake accepted two multipart cohorts' >&2; exit 1
 fi
 
 # SCA-9476: intake projects the monitored image revision by default. The kill
@@ -159,9 +202,17 @@ claims_ok() {
 toggles='[{"name":"GO_BATCH_SESSION_NATIVE_RECORD","value":"on"},{"name":"GO_BATCH_ROUTE_METRICS_ENABLED","value":"true"},{"name":"GO_BATCH_VENDOR_CONCURRENCY","value":"6"}]'
 claims_ok '[]' "$toggles" || { echo 'claims preflight refused adding the running-worker settings' >&2; exit 1; }
 claims_ok "$toggles" '[]' || { echo 'claims preflight refused removing the running-worker settings' >&2; exit 1; }
-off_switch='[{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"}]'
+claims_ok "$toggles" "${toggles/\"6\"/\"24+7\"}" || { echo 'claims preflight refused splitting the vendor slots' >&2; exit 1; }
+off_switch='[{"name":"GO_BATCH_CHUNK_RECOVERY","value":"off"},{"name":"GO_BATCH_GPU_SECOND_TRANSCRIBER","value":"off"},{"name":"GO_BATCH_KEEP_STAGED_AUDIO","value":"off"},{"name":"GO_BATCH_SAVE_SESSION_AUDIO","value":"off"}]'
 claims_ok '[]' "$off_switch" && claims_ok "$off_switch" '[]' ||
   { echo 'claims preflight refused the running-worker kill switches' >&2; exit 1; }
+# SCA-10726: Release may set or clear the multipart transcript switch and cohort on a running worker.
+multipart_env='[{"name":"CONVERSATIONS_V3_MULTIPART_WRITES","value":"on"},{"name":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","value":"uid:fixture"}]'
+claims_ok '[]' "$multipart_env" && claims_ok "$multipart_env" '[]' ||
+  { echo 'claims preflight refused the multipart transcript switch' >&2; exit 1; }
+multipart_secret="${multipart_env/'"value":"uid:fixture"'/'"valueFrom":{"secretKeyRef":{"name":"prod-omi-workerd-runtime","key":"CONVERSATIONS_V3_MULTIPART_WRITE_COHORT","optional":true}}'}"
+[[ "$multipart_secret" == *secretKeyRef* ]] && claims_ok '[]' "$multipart_secret" && claims_ok "$multipart_secret" '[]' ||
+  { echo 'claims preflight refused the multipart cohort secret' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"GO_BATCH_UNLISTED","value":"3"}]' ||
   { echo 'claims preflight admitted an unlisted env change' >&2; exit 1; }
 ! claims_ok '[]' '[{"name":"SHUTDOWN_SECONDS","value":"9"}]' ||

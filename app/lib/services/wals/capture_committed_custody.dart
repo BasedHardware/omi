@@ -84,7 +84,7 @@ extension CaptureCommittedCustody on LocalWalSyncImpl {
     // Each candidate is validated once here; its identity is revalidated after
     // every await below before any custody change.
     final identities = <Object?>[];
-    List<Wal> judgeable(List<Wal> rows) {
+    List<Wal> judgeable(Iterable<Wal> rows) {
       final judged = <Wal>[];
       for (final wal in rows) {
         final root = wal.captureRoot, epoch = wal.sourceClockEpoch;

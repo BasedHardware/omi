@@ -15,10 +15,16 @@ from zoneinfo import ZoneInfo
 
 
 @pytest.fixture(autouse=True)
-def _calendar_day_recap_window(monkeypatch):
-    # These cases pin the calendar-day window and its backfill walk (the RECAP_WINDOW_MODE
-    # kill switch); test_recap_window and test_recap_window_cron cover the since-last default.
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+def _stubbed_recap_inputs(monkeypatch):
+    # Input selection is covered by test_recap_window; these cases stub the conversation read.
+    from utils.other import notifications as notif
+    from utils.other import recap_window
+
+    def inputs(uid, date_str, start, now):
+        read = notif.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
+
+    monkeypatch.setattr(recap_window, 'uncovered_inputs', inputs)
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -875,6 +881,12 @@ class TestWebhookLockEnforcement:
 class TestActionItemsLockEnforcement:
     """M4: Per-conversation action items endpoint must return 402 for locked."""
 
+    @pytest.fixture(autouse=True)
+    def _unmarked_conversation(self, monkeypatch):
+        from routers import action_items
+
+        monkeypatch.setattr(action_items, 'removed_action_item_sources', lambda uid, ids: set())
+
     def test_conversation_action_items_rejects_locked(self):
         """get_conversation_action_items must raise 402 for locked conversations."""
         import database.conversations as conversations_db
@@ -941,6 +953,8 @@ class TestMcpSseLockRedaction:
             result = mcp_sse.execute_tool('test-uid', 'get_conversations', {})
         convs = result['conversations']
 
+        budget = fetch.call_args.kwargs['budget']
+        assert isinstance(budget, _conv_handler.ListReadBudget)
         fetch.assert_called_once_with(
             'test-uid',
             20,
@@ -950,6 +964,7 @@ class TestMcpSseLockRedaction:
             categories=[],
             extra_field_paths=None,
             hide_home=True,
+            budget=budget,
         )
         assert 'action_items' not in convs[0]['structured']
         assert 'events' not in convs[0]['structured']
@@ -1068,6 +1083,8 @@ class TestUsersLockEnforcement:
         )
         monkeypatch.setattr(data_export.conversations_db, 'iter_all_conversation_photos', lambda uid: iter(()))
         monkeypatch.setattr(data_export.chat_db, 'iter_all_messages', lambda uid: iter(()))
+        monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])
+        monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
 
         memory_service = MagicMock()
         exported_memory = MagicMock(model_dump=MagicMock(return_value={"id": "mem-1"}))
@@ -1162,7 +1179,7 @@ class TestScheduledDailySummaryLockFilter:
         # The account-deletion fences read Firestore; this test owns only the lock filter.
         with patch('utils.other.notifications.try_acquire_daily_summary_lock', return_value=True), patch(
             'utils.other.notifications.account_deletion_blocks_user_work', return_value=False
-        ), patch('utils.other.daily_recap.account_deletion_blocks_user_work', return_value=False):
+        ):
             with patch(
                 'utils.other.notifications.generate_comprehensive_daily_summary',
                 return_value={'headline': 'Test', 'day_emoji': '📅', 'overview': 'ok'},
@@ -1171,16 +1188,12 @@ class TestScheduledDailySummaryLockFilter:
                 daily_summaries_db.get_daily_summary_by_date = MagicMock(return_value=None)
                 daily_summaries_db.mark_daily_summary_delivery_completed = MagicMock()
                 with patch('utils.other.notifications.send_notification_result', return_value=1):
-                    import utils.other.notifications as notifications_module
                     from utils.other.notifications import _send_summary_notification
 
                     _send_summary_notification(('test-uid', 'token', 'UTC'))
 
         # generate_comprehensive_daily_summary must be called only with unlocked conversations.
-        # The tick now also backfills behind the current day, so the exact expected count is the
-        # current day plus the backfill cap — pinned, not `>= 1`, because a loose bound here would
-        # hide the one regression that matters: backfill spending unbounded LLM calls.
-        assert mock_gen.call_count == 1 + notifications_module._DAILY_SUMMARY_BACKFILL_GENERATE_CAP
+        assert mock_gen.call_count == 1
         for call in mock_gen.call_args_list:
             conversations_passed = call[0][1]
             assert len(conversations_passed) == 1

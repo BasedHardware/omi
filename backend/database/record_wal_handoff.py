@@ -42,6 +42,7 @@ from database.batch_pipeline_privacy import (
     read_batch_owner_snapshot,
 )
 from database.batch_pipeline_store import FirestoreTransaction
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget, status_read_budget
 from database import record_wal_capacity as capacity
 
 SCHEMA = 'record_wal_handoff_v1'
@@ -129,23 +130,22 @@ def check_owner_authority(
     user = snapshots.get('user')
     conversations = snapshots.setdefault('conversations', {})
     row = conversations.get(cid)
+
+    def read_row(ref):
+        budget = status_read_budget.get()
+        options = {'timeout': budget.timeout(10), 'retry': None} if budget is not None else {}
+        return ref.get(transaction=tx, **options).to_dict() or {}
+
     if user is None:
-        user_snapshot = client.collection('users').document(uid).get(transaction=tx)
-        user = user_snapshot.to_dict() or {}
+        user = read_row(client.collection('users').document(uid))
         snapshots['user'] = user
     if row is None:
-        row_snapshot = (
-            client.collection('users').document(uid).collection('conversations').document(cid).get(transaction=tx)
-        )
-        row = row_snapshot.to_dict() or {}
+        row = read_row(client.collection('users').document(uid).collection('conversations').document(cid))
         conversations[cid] = row
     target_id = row.get(MERGE_TARGET_FIELD)
     successor = conversations.get(target_id)
     if successor is None and target_id:
-        successor_snapshot = (
-            client.collection('users').document(uid).collection('conversations').document(target_id).get(transaction=tx)
-        )
-        successor = successor_snapshot.to_dict() or {}
+        successor = read_row(client.collection('users').document(uid).collection('conversations').document(target_id))
         conversations[target_id] = successor
     if successor is None:
         successor = {}
@@ -662,8 +662,9 @@ def original_card(client, tx, uid, cid, row, generation):
         or any(c.get('conversation_id') != card_id for c in claims)
     ):
         raise OriginalUnavailable('ambiguous original claim')
-    from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
-
+    deadline = time.monotonic() + 3
+    if poll_budget := status_read_budget.get():
+        deadline = min(deadline, poll_budget.deadline)
     snapshots = {}
     read_batch_owner_snapshot(
         client,
@@ -672,7 +673,7 @@ def original_card(client, tx, uid, cid, row, generation):
         conversation_ids=(card_id,),
         expected_generation=generation,
         snapshots=snapshots,
-        read_budget=ArtifactReadBudget(time.monotonic() + 3, 0, 0),
+        read_budget=ArtifactReadBudget(deadline, 0, 0),
     )
     card = snapshots['conversations'].get(card_id) or {}
     if (
@@ -714,8 +715,8 @@ def original_ids(row):
     return ids
 
 
-def read_status(client, namespace, uid, job_id, *, poll: bool = False):
-    result = _read_verified(client, namespace, uid, job_id, poll=poll, playback_cid=None)
+def read_status(client, namespace, uid, job_id, *, poll: bool = False, read_only=None):
+    result = _read_verified(client, namespace, uid, job_id, poll=poll, playback_cid=None, read_only=read_only)
     return result if isinstance(result, dict) else None
 
 
@@ -727,10 +728,10 @@ def read_original_audio(client, namespace, uid, cid, job_id) -> bytes | None:
     return result if isinstance(result, bytes) else None
 
 
-def _read_verified(client, namespace, uid, job_id, *, poll, playback_cid):
-    @firestore.transactional
-    def read(tx):
-        receipt = _ref(client, namespace, job_id).get(transaction=tx).to_dict() or {}
+def _read_verified(client, namespace, uid, job_id, *, poll, playback_cid, read_only=None):
+    def read(view):
+        tx = view.transaction
+        receipt = view.get('intakes', job_id)
         if receipt.get('owner_id') != uid or receipt.get('state') != 'accepted':
             return None
         if playback_cid is not None and (
@@ -757,7 +758,14 @@ def _read_verified(client, namespace, uid, job_id, *, poll, playback_cid):
             recordings = []
             for cid in (receipt['first_conversation_id'], receipt['conversation_id']):
                 _, protection, row = check_owner_authority(
-                    client, tx, uid, cid, receipt['source'], receipt['client_device_id'], receipt['privacy_generation']
+                    client,
+                    tx,
+                    uid,
+                    cid,
+                    receipt['source'],
+                    receipt['client_device_id'],
+                    receipt['privacy_generation'],
+                    sampling_read_budget=view.read_budget,
                 )
                 if protection != receipt['data_protection_level'] or original_blocked(row):
                     raise HandoffConflict('original no longer available')
@@ -788,10 +796,20 @@ def _read_verified(client, namespace, uid, job_id, *, poll, playback_cid):
                 uid,
                 conversation_ids=(receipt['conversation_id'],),
                 expected_generation=receipt['privacy_generation'],
+                read_budget=view.read_budget,
+                allow_token_mint=view.read_budget is None,
             )
         return status(receipt)
 
-    result = run_transactional(client, read)
+    @firestore.transactional
+    def unbounded(tx):
+        return read(FirestoreTransaction(client, namespace, tx))
+
+    def fetch():
+        # Both authority reads around original verification share the poll deadline.
+        return read_only(read) if read_only is not None else run_transactional(client, unbounded)
+
+    result = fetch()
     if not result or result.get('schema') != ORIGINAL_ONLY:
         return result
     from utils.other.record_wal_readback import retained_pcm
@@ -800,6 +818,6 @@ def _read_verified(client, namespace, uid, job_id, *, poll, playback_cid):
         pcm = retained_pcm(result)
     except Exception as error:
         raise HandoffConflict('retained original verification failed') from error
-    if run_transactional(client, read) != result:
+    if fetch() != result:
         raise HandoffConflict('retained original authority changed during verification')
     return pcm if playback_cid is not None else status(result)

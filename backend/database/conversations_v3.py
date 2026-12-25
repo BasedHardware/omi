@@ -9,12 +9,13 @@ import logging
 import os
 import time
 from bisect import bisect_right
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from itertools import islice
 from typing import Any
 
 from google.api_core.exceptions import DeadlineExceeded, InvalidArgument
+from database.conversation_tombstones import deletion_metadata
 from database.conversation_queue_flow import stage_conversation_flow
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from google.cloud import firestore
@@ -73,7 +74,7 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
-from database import go_conversation_purge
+from database import go_conversation_purge, session_audio_purge_jobs
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
 from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
@@ -81,12 +82,15 @@ from config.record_wal_duplicate import (
     MERGE_TARGET_FIELD,
     RETAINED_DONORS_FIELD,
     AUDIO_PURGE_CUSTODY_FIELDS,
+    DEVICE_ORIGINAL_IDS_FIELD,
+    DEVICE_ORIGINAL_FIELD,
     ORIGINAL_FIELD,
     ORIGINAL_IDS_FIELD,
     PROJECTED_ORIGINAL_IDS_FIELD,
     SETTLED_FIELD,
+    has_device_original,
     has_retained_custody,
-    has_separate_original,
+    holds_original,
 )
 from config.refactor_modes import pipeline_ledger_enabled
 from config.reliability_experiments import TOMBSTONE_CHECK_WRITTEN_ROWS_FLAG_KEY, enabled as experiment
@@ -128,6 +132,7 @@ from database.conversations_v3_source_fence import (
 )
 from config.firestore_read_levers import lever_enabled
 from utils.conversations import terminal_settled
+from utils.conversations.v3.budget_group import extend_budget_group, stable_budget_member
 from utils.conversations.v3 import (
     Conflict,
     SiblingReads,
@@ -603,10 +608,11 @@ def record_blocked(
     settled, before, owed = _settled_quarantine(client, uid, ref) if pruning else (frozenset(), {}, {})
     # The head's own time is read only on a park that could set it aside (the lease as just read says so).
     due = heading and _head_due(before, head, reason, datetime.now(timezone.utc))
-    revisions = {} if reason == 'v3_derived_budget' else None
+    extend = due and reason in HEAD_BUDGET_REASONS and extend_budget_group(uid)
+    revisions = {} if reason == 'v3_derived_budget' or extend else None
     if due:
         verdict, pended, peers = _head_check(
-            client, uid, head, strict=reason == 'document_too_large', revisions=revisions
+            client, uid, head, strict=reason == 'document_too_large', revisions=revisions, extend=extend
         )
     else:
         verdict, pended, peers = None, None, ()
@@ -800,27 +806,11 @@ def _budget_group_current(client, uid, tx, revisions):
     } == revisions
 
 
-def _stable_budget_member(row, revision, cutoff):
-    """A new or changing source has not waited out the backoff ladder."""
-    return (
-        policy.builder_eligible(row)
-        and row.get('v3_pending') is True
-        and row.get('status') == 'completed'
-        and isinstance(row.get('finished_at'), datetime)
-        and row['finished_at'] >= row['started_at']
-        and isinstance(row.get('v3_pending_since'), datetime)
-        and isinstance(revision, datetime)
-        and row['v3_pending_since'] <= revision <= cutoff
-        and not policy.awaiting_batch_transcript(row)
-        and (not row.get(policy.SETTLE_UNTIL_FIELD) or row[policy.SETTLE_UNTIL_FIELD] <= cutoff)
-    )
-
-
-def _head_check(client, uid, head, *, strict=False, revisions=None):
+def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False):
     """Return the verdict, pending timestamp and ids of completed overlapping peers.
 
-    Deleted targets take completed overlaps. For a derived budget fill revisions only for a complete,
-    stable group contained in the head's time. The loader still fences every held id.
+    Deleted targets take completed overlaps. Budget groups require a complete, stable set of pending
+    peers. By default each fits inside the head. The loader still fences every held id.
     """
     pended = None
     try:
@@ -833,17 +823,23 @@ def _head_check(client, uid, head, *, strict=False, revisions=None):
         span = _speech_span(source)
         if span is None or span[1] == FOREVER:
             return 'unproven', pended, ()
-        window = _pending_started_between(
-            coll, span[0] - HEAD_PEERS_REACH, span[1] + SET_ASIDE_SLACK, HEAD_PEERS_LIMIT + 2
-        )
+        right = span[1] + SET_ASIDE_SLACK + (HEAD_PEERS_REACH if extend else timedelta())
+        window = _pending_started_between(coll, span[0] - HEAD_PEERS_REACH, right, HEAD_PEERS_LIMIT + 2)
         peers = list(window.stream())
         overlaps = []
-        truncated = len(peers) > HEAD_PEERS_LIMIT + 1
+        truncated = not extend and len(peers) > HEAD_PEERS_LIMIT + 1
         cutoff = datetime.now(timezone.utc) - HEAD_SET_ASIDE_SPAN
-        complete = revisions is not None and _stable_budget_member(
+        complete = revisions is not None and stable_budget_member(
             source, getattr(snapshot, 'update_time', None), cutoff
         )
-        for doc in peers:
+        for index, doc in enumerate(peers):
+            if extend:
+                # Ascending starts let us close the union at the first gap. Even a full page
+                # proves that gap if its final (overflow) document starts beyond it.
+                if (doc.to_dict() or {})['started_at'] > span[1] + SET_ASIDE_SLACK:
+                    break
+                if index > HEAD_PEERS_LIMIT:
+                    return 'unproven', pended, ()
             if doc.id == head:
                 if revisions is not None and complete and doc.update_time == snapshot.update_time:
                     revisions[head] = doc.update_time
@@ -859,22 +855,28 @@ def _head_check(client, uid, head, *, strict=False, revisions=None):
                 if truncated or other[1] == FOREVER:
                     return 'overlap', pended, ()
                 overlaps.append(doc.id)
-                # Extending the span could require peers outside this read. A claimed peer has
-                # a closure of its own. Neither is evidence for setting the whole group aside.
+                # Never extend left into an already scanned interval or beyond the bounded read.
+                # A claimed peer has its own closure and cannot join this group.
+                if extend and other[1] > span[1]:
+                    if other[1] + SET_ASIDE_SLACK > right:
+                        return 'unproven', pended, ()
+                    span = span[0], other[1]
                 if (
                     revisions is not None
                     and complete
                     and peer is not None
                     and span[0] <= other[0] <= other[1] <= span[1]
                     and not peer.get('claims')
-                    and _stable_budget_member(peer, doc.update_time, cutoff)
+                    and stable_budget_member(peer, doc.update_time, cutoff)
                 ):
                     revisions[doc.id] = doc.update_time
         if overlaps:
             if revisions is not None and not (complete and set(revisions) == {head, *overlaps}):
                 return 'overlap', pended, ()
             return 'overlap', pended, tuple(overlaps)
-        return ('unproven' if truncated else 'alone'), pended, ()
+        if truncated or (extend and not (complete and revisions and head in revisions)):
+            return 'unproven', pended, ()
+        return 'alone', pended, ()
     except Exception as error:
         logger.warning('event=v3_head_set_aside_peers outcome=error exception_type=%s', type(error).__name__)
         return 'unproven', pended, ()
@@ -3618,6 +3620,13 @@ def undo_backfill_group(uid, token, donor_ids, row_ids, *, run_id, firestore_cli
 AUDIO_PURGE_INTAKES_FIELD = 'v3_audio_purge_intakes'
 # A merge target's retained donors, kept from the custody clear until the blob erase runs.
 AUDIO_PURGE_DONORS_FIELD = 'v3_audio_purge_source_ids'
+# Recordings merged into this one that hold audio saved for a Go Batch session, whose chunks are erased with it.
+# Kept like the donors.
+AUDIO_PURGE_GO_SOURCES_FIELD = 'v3_audio_purge_go_source_ids'
+# Merged sources one claim transaction writes to. Each takes at most three writes (a Go notice, its server
+# timestamp and the mark), which leaves 200 of Firestore's 500 for the recording, its 16 donors at most and the
+# rows of its deleted cards.
+AUDIO_PURGE_SOURCE_BATCH = 100
 
 
 def _custody_clear(row):
@@ -3630,6 +3639,8 @@ def _custody_clear(row):
         ORIGINAL_FIELD: firestore.DELETE_FIELD,
         ORIGINAL_IDS_FIELD: firestore.DELETE_FIELD,
         PROJECTED_ORIGINAL_IDS_FIELD: firestore.DELETE_FIELD,
+        DEVICE_ORIGINAL_FIELD: firestore.DELETE_FIELD,
+        DEVICE_ORIGINAL_IDS_FIELD: firestore.DELETE_FIELD,
         SETTLED_FIELD: firestore.DELETE_FIELD,
         RETAINED_DONORS_FIELD: firestore.DELETE_FIELD,
         MERGE_TARGET_FIELD: firestore.DELETE_FIELD,
@@ -3648,9 +3659,86 @@ class AudioPurgeClaim:
     custody_invalidated: bool = False
     intakes: str = 'none'
     donor_ids: tuple[str, ...] = ()
+    go_source_ids: tuple[str, ...] = ()
 
 
-def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=None):
+def _audio_purge_due(row):
+    return bool(
+        row.get('recording')
+        and row.get('v3_audio_purge_pending')
+        and not row.get('v3_backfill_run')
+        and not row.get('claims')
+        and not row.get('v3_pending')
+        and row.get('status') == 'completed'
+    )
+
+
+def _merged_ids(row, *excluded):
+    ids = dict.fromkeys(row.get('sync_merged_from') or [])
+    return [cid for cid in ids if isinstance(cid, str) and cid and '/' not in cid and cid not in excluded]
+
+
+def _go_sources(rid, row, read):
+    """``({id: row}, {id: row})``: the recording and merged rows Go Batch published to, and the proven audio sources.
+
+    A merged row keeps its binding, and nothing else tells Go when its survivor is erased. A listed row that is
+    live, or that now leads to another live conversation, is not this recording's. Only a row whose redirects
+    are followed all the way to the recording is proven.
+
+    A session's audio is saved under the conversation that was live at the time. So a recording Go never
+    published to holds some too if a Go recording had merged into it, and its own ``sync_merged_from`` still
+    names that one. Go has nothing to close there. Any other merged recording is left alone. One an earlier claim
+    listed needs no second look at what it holds, only at where it leads.
+    """
+    binding = go_conversation_purge.GO_SESSION_BINDING
+    listed = row.get(AUDIO_PURGE_GO_SOURCES_FIELD) or []
+    rows = {rid: row} if row.get(binding) else {}
+    proven = {}
+    for source in _merged_ids(row, rid):
+        merged = read(source)
+        if not merged.get('sync_merged_into'):
+            continue
+        published = bool(merged.get(binding))
+        if not (published or source in listed or any(read(cid).get(binding) for cid in _merged_ids(merged, rid))):
+            continue
+        end = go_conversation_purge.merge_end(source, merged, read, stop=rid)
+        if published and end in (rid, None):
+            rows[source] = merged
+        if end == rid:
+            proven[source] = merged
+    return rows, proven
+
+
+def _go_audio_sources(rid, row, proven, donors, read):
+    """The proven sources whose saved audio nothing but this recording can still play."""
+    sources = [
+        source
+        for source, merged in proven.items()
+        if source not in donors
+        and not merged.get('claims')
+        and not merged.get('v3_backfill_run')
+        and merged.get(MERGE_TARGET_FIELD) in (None, rid)
+    ]
+    # An earlier claim proved the saved ones. One that has lost its row since belongs to nobody; any other must
+    # be proven again.
+    saved = [s for s in row.get(AUDIO_PURGE_GO_SOURCES_FIELD) or [] if s not in sources and not read(s)]
+    return sources, saved
+
+
+def go_purge_sources(uid, rid, *, firestore_client=None):
+    """The IDs Go Batch must finish and close before ``claim_audio_purge`` may erase the recording."""
+    client = firestore_client or get_firestore_client()
+    conversations_ref = user_conversations(client, uid)
+
+    @functools.cache
+    def read(cid):
+        return conversations_ref.document(cid).get().to_dict() or {}
+
+    row = read(rid)
+    return frozenset(_go_sources(rid, row, read)[0]) if _audio_purge_due(row) else frozenset()
+
+
+def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset(), firestore_client=None):
     """Close the owner before prefix deletion so late sync cannot reuse it.
 
     A user deletion outranks record-WAL duplicate custody: the same commit that
@@ -3658,28 +3746,39 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=No
     intakes are owed erasure (arming the obligations when ``defer_intake_purge``).
     A merge target's retained donors are erased with it, so the commit also
     writes each donor's deletion intent and clears its custody; an erased donor
-    is removed from its live successor's lineage. Returns False when the row is
-    not purgeable, else an ``AudioPurgeClaim``.
+    is removed from its live successor's lineage. ``go_closed`` holds the
+    ``go_purge_sources`` Go Batch has closed; one it has not raises, because Go
+    may still hold speech no card shows. The Go audio saved under a source that
+    provably ends here is erased too, and the commit marks that source and each
+    donor as erased. The first commit lists every such source on the recording;
+    past ``AUDIO_PURGE_SOURCE_BATCH``, further commits prove them all again and mark
+    the rest before this returns. Where purges are dispatched
+    (``defer_intake_purge``), the last commit also owes the later erasures of
+    everything the caller is about to erase, in one row that also takes over
+    those of the recording's deleted cards. Returns False when the row is not
+    purgeable, else an ``AudioPurgeClaim``.
     """
     client = firestore_client or get_firestore_client()
     conversations_ref = user_conversations(client, uid)
     ref = conversations_ref.document(rid)
     tombstones = client.collection('users').document(uid).collection('deleted_conversations')
+    settled: set[str] = set()
 
     @firestore.transactional
     def claim(tx):
         row = ref.get(transaction=tx).to_dict() or {}
         intent = tombstones.document(rid).get(transaction=tx)
-        if (
-            not row.get('recording')
-            or not row.get('v3_audio_purge_pending')
-            or row.get('v3_backfill_run')
-            or row.get('claims')
-            or row.get('v3_pending')
-            or row.get('status') != 'completed'
-        ):
-            return False
-        custody = has_retained_custody(row) or bool(row.get(MERGE_PLAN_FIELD))
+        if not _audio_purge_due(row):
+            return False, []
+
+        @functools.cache
+        def read(cid):
+            return conversations_ref.document(cid).get(transaction=tx).to_dict() or {}
+
+        go_sources, proven = _go_sources(rid, row, read)
+        if not go_sources.keys() <= go_closed:
+            raise Conflict('go_speech_unfinished')
+        custody = has_retained_custody(row) or has_device_original(row) or bool(row.get(MERGE_PLAN_FIELD))
         owed = row.get(AUDIO_PURGE_INTAKES_FIELD)
         if custody and owed is None:
             owed = 'inline'
@@ -3698,6 +3797,7 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=No
             if not isinstance(target := (donor_rows[donor].to_dict() or {}).get(MERGE_TARGET_FIELD), str)
             or target == rid
         ]
+        go_audio, go_audio_unowned = _go_audio_sources(rid, row, proven, donors, read)
         owners = (rid, *donors)
         armed = {owner: job_ref(client, uid, owner).get(transaction=tx).exists for owner in owners} if owed else {}
         successor_id = row.get(MERGE_TARGET_FIELD) if custody else None
@@ -3705,25 +3805,25 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=No
             conversations_ref.document(successor_id) if isinstance(successor_id, str) and successor_id else None
         )
         successor = (successor_ref.get(transaction=tx).to_dict() or {}) if successor_ref is not None else {}
+        later, cards = [], []
+        if defer_intake_purge:
+            later = session_audio_purge_jobs.covered_by_delete(tx, client, uid, rid)
+            if not later:
+                deleted_cards = [span.get('conversation_id') for span in row.get('deleted_spans') or []]
+                cards = session_audio_purge_jobs.replaceable_cards(tx, client, uid, deleted_cards, rid)
         now = datetime.now(timezone.utc)
         if not intent.exists:
-            tx.set(
-                tombstones.document(rid),
-                {'conversation_id': rid, 'deleted_at': now, 'created_at': row.get('created_at')},
-            )
+            tx.set(tombstones.document(rid), deletion_metadata(rid, row, now))
         for donor in donors:
             snapshot = donor_rows[donor]
             donor_row = (snapshot.to_dict() or {}) if snapshot.exists else {}
             if not donor_intents[donor]:
                 # The donor's own deletion intent: its batch purge requires it, and handoff,
                 # live upload and merge publication refuse a tombstoned donor.
-                tx.set(
-                    tombstones.document(donor),
-                    {'conversation_id': donor, 'deleted_at': now, 'created_at': donor_row.get('created_at')},
-                )
+                tx.set(tombstones.document(donor), deletion_metadata(donor, donor_row, now))
             stale = _custody_clear(donor_row)
-            if stale:
-                tx.update(conversations_ref.document(donor), stale)
+            if snapshot.exists and (stale or not donor_row.get('v3_audio_erased')):
+                tx.update(conversations_ref.document(donor), {**stale, 'v3_audio_erased': True})
         lineage = {}
         retained_lineage = successor.get(RETAINED_DONORS_FIELD) or []
         if rid in retained_lineage:
@@ -3734,13 +3834,22 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=No
         if lineage:
             # The erased donor leaves its successor's lineage, so no later delete or merge resolves it.
             tx.update(successor_ref, lineage)
-        # Go Batch keeps its own copy of the words it published to this recording.
-        go_conversation_purge.arm(tx, client, uid, rid, row)
+        unsettled = [source for source in dict.fromkeys([*go_sources, *go_audio]) if source not in settled]
+        batch = unsettled[:AUDIO_PURGE_SOURCE_BATCH]
+        for source in batch:
+            if source in go_sources:
+                # Go Batch keeps its own copy of the words it published to each of these.
+                go_conversation_purge.arm(tx, client, uid, source, go_sources[source])
+            if source in go_audio and not proven[source].get('v3_audio_erased'):
+                tx.update(conversations_ref.document(source), {'v3_audio_erased': True})
+        go_audio += go_audio_unowned
         updates: dict[str, Any] = {'deleted': True, 'v3_audio_erased': True}
         if custody:
             updates.update(_custody_clear(row))
         if donors != list(row.get(AUDIO_PURGE_DONORS_FIELD) or []):
             updates[AUDIO_PURGE_DONORS_FIELD] = donors
+        if go_audio != list(row.get(AUDIO_PURGE_GO_SOURCES_FIELD) or []):
+            updates[AUDIO_PURGE_GO_SOURCES_FIELD] = go_audio
         if owed == 'inline' and defer_intake_purge:
             for owner in owners:
                 if not armed[owner]:
@@ -3751,15 +3860,27 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, firestore_client=No
         if owed and owed != row.get(AUDIO_PURGE_INTAKES_FIELD):
             updates[AUDIO_PURGE_INTAKES_FIELD] = owed
         tx.update(ref, updates)
+        more = len(batch) < len(unsettled)
+        if defer_intake_purge and not more:
+            session_audio_purge_jobs.schedule(tx, client, uid, [*go_audio, *donors], rid, later, cards)
         pending = any(armed.values())
         if owed == 'armed':
             # Without dispatch the sweep erases inline; absent armed obligations were run to completion.
             intakes = ('pending' if defer_intake_purge else 'inline') if pending else 'done'
         else:
             intakes = owed or 'none'
-        return AudioPurgeClaim(custody_invalidated=custody, intakes=intakes, donor_ids=tuple(donors))
+        purge = AudioPurgeClaim(
+            custody_invalidated=custody, intakes=intakes, donor_ids=tuple(donors), go_source_ids=tuple(go_audio)
+        )
+        return purge, batch if more else []
 
-    return claim(client.transaction())
+    purge, more = claim(client.transaction())
+    custody_invalidated = purge and purge.custody_invalidated
+    while purge and more:
+        settled.update(more)
+        purge, more = claim(client.transaction())
+    # The first commit clears the custody, so a later one no longer sees it.
+    return replace(purge, custody_invalidated=custody_invalidated) if purge else False
 
 
 def transfer_claims(uid, sources, target, *, firestore_client=None):
@@ -3776,7 +3897,7 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
         records = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
         if not target_row or target_row.get('deleted'):
             raise Conflict('merge_target_unavailable')
-        if any(has_separate_original(snap.to_dict()) for _, snap in source_rows):
+        if any(holds_original(snap.to_dict()) for _, snap in source_rows):
             raise Conflict('merge_original_unavailable')
         for rid, snapshot in records:
             row = snapshot.to_dict() or {}

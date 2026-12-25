@@ -210,7 +210,9 @@ export async function startOmiListen(
       if (stopped) return
       try {
         // getIdToken refreshes an expired token; the session may be hours old.
-        await open(await user.getIdToken())
+        const refreshedToken = await user.getIdToken()
+        if (stopped) return
+        await open(refreshedToken)
       } catch (e) {
         if (!stopped) cb.onError(transportError(e instanceof Error ? e.message : String(e)), true)
       }

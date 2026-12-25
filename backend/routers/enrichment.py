@@ -135,6 +135,30 @@ def consume(key: str, token: str, accepted: float | None = None, abandoned: thre
             )
 
 
+def _go_session_audio(payload: object) -> tuple[str, str] | None:
+    """workerd asks for one published session's playable audio. It owns the obligation, so there is no row."""
+    if not isinstance(payload, dict) or set(payload) != {'kind', 'uid', 'session'}:
+        return None
+    uid, session = payload['uid'], payload['session']
+    if payload['kind'] != 'go_session_audio' or not isinstance(uid, str) or not isinstance(session, str):
+        return None
+    if not 0 < len(uid) <= 128 or '/' in uid or not re.fullmatch('bss_[0-9a-f]{64}', session):
+        return None
+    return uid, session
+
+
+async def _save_go_session_audio(uid: str, session: str) -> JSONResponse:
+    from utils.batch_pipeline import go_session_audio
+
+    try:
+        await run_blocking(postprocess_executor, go_session_audio.save, uid, session)
+    except Exception as error:
+        if not go_session_audio.transient(error):
+            raise
+        return retry_response(RetryReason.DEPENDENCY_WARMING)
+    return JSONResponse(status_code=200, content={'status': 'consumed'})
+
+
 @router.post('/v2/enrichment/run', include_in_schema=False)
 async def run_enrichment_task(request: Request, _retry_count: int = Depends(verify_enrichment_task)):
     with enrichment_route.attempt() as observation:
@@ -146,6 +170,9 @@ async def _run_enrichment(request, observation):
         payload = await request.json()
     except ValueError:
         payload = None
+    if (owned := _go_session_audio(payload)) is not None:
+        observation.path = 'go_session_audio'
+        return await _save_go_session_audio(*owned)
     if isinstance(payload, dict) and payload.get('kind') == 'v3_wake':
         return await _wake_v3(payload)
     task = _task(payload)

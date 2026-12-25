@@ -209,3 +209,31 @@ func TestBackpressureMidFrameBoundsRelayShutdown(t *testing.T) {
 		t.Fatalf("close failures = %d, want one on stalled leg", failures)
 	}
 }
+
+func TestPythonRestartWaitsForClientAck(t *testing.T) {
+	t.Parallel()
+	client, socket := loopback(t, heartbeatClock{})
+	python, upstream := loopback(t, heartbeatClock{})
+	done := runRelay(t, socket, upstream, nil)
+	const reason = "server restart"
+	payload := string(websocket.FormatCloseMessage(websocket.CloseServiceRestart, reason))
+	client.SetCloseHandler(func(int, string) error { return nil }) // delay the echo
+	sendFrame(t, client, websocket.BinaryMessage, "tail")
+	kind, data, err := python.ReadMessage()
+	if err != nil || kind != websocket.BinaryMessage || string(data) != "tail" {
+		t.Fatalf("tail before restart: %d %q %v", kind, data, err)
+	}
+	sendFrame(t, python, websocket.CloseMessage, payload)
+	wantClose(t, client, websocket.CloseServiceRestart, reason)
+	wantClose(t, python, websocket.CloseServiceRestart, reason)
+	select {
+	case <-done:
+		t.Fatal("relay aborted the client before it could acknowledge 1012")
+	case <-time.After(50 * time.Millisecond):
+	}
+	sendFrame(t, client, websocket.CloseMessage, payload)
+	awaitSignal(t, done, "client acknowledgment")
+	if !socket.peerClosed.Load() {
+		t.Fatal("client echo was not read")
+	}
+}

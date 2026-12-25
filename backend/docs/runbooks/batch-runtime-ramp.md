@@ -103,6 +103,61 @@ operator must CAS-write the remote value to zero and verify it after the TTL
 rolling back to an artifact that lacks the remote reader. Already admitted
 obligations drain under their persisted policies.
 
+Purges of Go recordings in v3 wait until `workerd` serves
+`/conversation-close`, and wait again after a `workerd`-only rollback: the
+call returns 404, the purge reports `go_waiting` and retries every 5 minutes.
+Nothing is lost, but deleted audio is kept in the meantime, and no alert
+watches `go_waiting`.
+
+## Playable audio for Go uploads
+
+`workerd` asks Python to save the playable audio of each recording once its text
+is published. At most one save per recording is out at a time. How deleted audio
+stays deleted: [change note](../listen_pusher_pipeline/changes/2026-12-23-go-session-audio-purge.md).
+
+Deploy in this order:
+
+1. Apply `workerd` SQL migration 022. The new `workerd` reads its columns, so it
+   must not start first. An older `workerd` ignores them.
+2. Roll `backend-sync`, then `backend`, `backend-listen`, `backend-integration`
+   and `backend-sync-backfill` to 100%. `backend-sync` runs the save and erasure
+   tasks; any of the first three can hold the purge lease and dispatch erasures.
+   v3 purges of Go recordings wait from here until step 3.
+3. Install `workerd`. Saving is on by default.
+4. In the first hour read `omi_go_session_audio_sessions_total` (saves),
+   `omi_go_session_audio_listings_total` (bucket listings) and
+   `omi_go_session_audio_chunks_total{outcome="stored"}` (objects written).
+   `omi_go_session_audio_purge_passes_total{result="clear"}` rises about once a minute.
+5. Provision both `omi-go-session-audio-*` alerts. Recordings published before
+   this need a [backfill](../../../backend-go/deploy/workerd/README.md).
+
+`omi_go_session_audio_sessions_total{outcome=~"row_sync_off_.*"}` counts saves refused because the conversation's
+row has cloud sync off. Those recordings have no player, and their staged copies expire. Before it refuses, a save
+corrects an off that only an old summary's default can have written, and saves as usual (`corrected_rows` in its log
+line). The label says why an off stayed:
+
+| Label | The off stays because |
+| --- | --- |
+| `joined`, `merged` | Go did not create the row: it was a live recording, or the session was merged into another row |
+| `merged_sources`, `other_writer` | Another recording was merged into the row, or an assignment wrote to it |
+| `other_speech`, `unattributed`, `no_words` | A line is not from this session's pieces, carries no piece, or there is none |
+| `unproven` | Some lines are from pieces that were settled earlier, and `workerd` is too old to confirm they are this session's. Install the new one; the next save looks again |
+| `disabled` | `GO_SESSION_AUDIO_CORRECT_SYNC_OFF_ENABLED` is false. That stops new corrections and undoes none |
+
+`unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so
+nothing is stored there.
+
+To stop saving, install `workerd` with `intake.saveSessionAudio: "off"`
+(`GO_BATCH_SAVE_SESSION_AUDIO`). No new save starts, running ones finish, and
+recordings stay owed with their staged copies until it is on again. Keep the new
+Python services: an older dispatcher does not read `session_audio_purge_jobs`, so
+its rows wait, and audio that landed after a delete waits with them.
+
+Accepted risk: a delete erases its audio at once, about 1 hour later and about 24
+hours later. A write that was allowed before the delete and lands after the last of
+these stays in the bucket until the account is deleted. Nobody has measured how
+often a write takes that long.
+
 ## External Go Batch hold for #29267
 
 Keep [the incident file](../../config/incident-29267.txt) on HOLD. Both the
@@ -269,6 +324,21 @@ their next retry (50 are blocked only by an unflushed or unsummarized session, a
 includes native records). Held audio is the main blocker. A hold parked at that time clears by
 2026-12-28 at the latest. A steady `handback_error` or `custody_conflict` among the 2,759 clear owners
 is a real bug, not a wait. Counts only, no ids: run the aggregate query with the SELECT-only login.
+
+While intake is open the drain no longer decides. Each upload retry of a `to_python` owner that Go would take
+as a first move copies its receipts and returns it to Go at the next epoch (`settle_parked_go_owner` in
+`backend/database/batch_engine_pin.py`); held and unpublished audio finishes in the old epoch
+([why this is safe](../listen_pusher_pipeline/changes/2026-12-23-go-parked-return.md)). An owner with
+cloud sync off, whom Go refuses, goes to Python the same way. Owners on BYOK, outside the percent, with a held
+coalescing group, or with any other privacy refusal still wait for the drain, and an unfinished purge still
+blocks everyone but `restore` waits. workerd must serve the early seal first: until then Python falls back to
+the old form. Watch it with:
+- `to_python` from `python -m scripts.go_owner_pin_counts`: the owners still parked. No metric holds this count.
+- `omi_batch_pipeline_go_handback_total{outcome="returned_to_go"}`: owners returned, and `complete` for Python.
+- `omi_sync_upload_responses_total{branch="go_epoch_draining"}`: the refusals this removes; it should fall close to zero.
+- `omi_batch_rollout_failures_total{reason="handback_error"}`: falls by the share that is cloud sync off.
+
+An owner moves only when their phone retries, so an idle one stays counted.
 
 `backend-listen` likely serves no upload route. Evidence: at 2026-12-22 21:20Z
 `omi_sync_upload_responses_total` existed only for Cloud Run `backend` and `backend-sync`, none from

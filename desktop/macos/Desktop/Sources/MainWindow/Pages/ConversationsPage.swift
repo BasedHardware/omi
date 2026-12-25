@@ -922,7 +922,7 @@ struct ConversationsPage: View {
 
     isSearching = true
     searchError = nil
-    log("Search: Starting search for '\(query)'")
+    log("Search: Starting search")
     let searchOwner = AuthState.shared.userId
 
     Task {

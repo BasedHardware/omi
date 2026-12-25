@@ -1,5 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
+import 'package:provider/provider.dart';
+
+import 'package:omi/app_globals.dart';
+import 'package:omi/providers/device_provider.dart';
 import 'package:omi/services/capture/capture_controller.dart';
 import 'package:omi/services/capture/capture_lifetime.dart';
 import 'package:omi/utils/enums.dart';
@@ -14,11 +19,16 @@ abstract interface class CaptureSystemSurfaceSink {
 /// Projects the existing capture owner into an OS presentation. Owns only the
 /// presentation clock and delivery, never audio, recovery, or mute authority.
 class CaptureSystemSurface {
-  CaptureSystemSurface(this.capture, this.sink, {DateTime Function()? now}) : _now = now ?? DateTime.now;
+  CaptureSystemSurface(this.capture, this.sink, {DateTime Function()? now, int Function()? pendantBattery})
+      : _now = now ?? DateTime.now,
+        _pendantBattery = pendantBattery ?? _shownPendantBattery;
 
   final CaptureController capture;
   final CaptureSystemSurfaceSink sink;
   final DateTime Function() _now;
+
+  /// The pendant's shown battery percent, or -1 when there is none.
+  final int Function() _pendantBattery;
   String? _recordingId;
   int? _conversationRevision;
   DateTime? _anchor;
@@ -31,6 +41,7 @@ class CaptureSystemSurface {
   bool _busy = false;
   bool _ready = false;
   CaptureOwned? _listener;
+  AppLifecycleListener? _lifecycle;
   Timer? _heartbeat;
   Timer? _hourMark;
   Future<void> _delivery = Future.value();
@@ -38,8 +49,7 @@ class CaptureSystemSurface {
   Future<void> start() async {
     _listener = capture.lifetime.listenTo(capture, _changed);
     capture.lifetime.own(close);
-    // A bounded health refresh advances the stale deadline, not the timer.
-    _heartbeat = capture.lifetime.periodic(const Duration(seconds: 30), (_) => _changed(force: true, heartbeat: true));
+    _lifecycle = AppLifecycleListener(onStateChange: (_) => _changed());
     try {
       await sink.start(_act);
       if (_closed) return;
@@ -140,6 +150,42 @@ class CaptureSystemSurface {
     return key.toString();
   }
 
+  static int _shownPendantBattery() {
+    try {
+      return globalNavigatorKey.currentContext?.read<DeviceProvider>().displayBatteryLevel ?? -1;
+    } catch (_) {
+      return -1;
+    }
+  }
+
+  /// At or below this the native card warns about the pendant's battery (OmiCapturePresentationPolicy.swift).
+  static const _lowPendantBattery = 15;
+
+  /// Whether a card may be on screen for [value]. Healthy pendant capture shows none unless the pendant's
+  /// battery is low (OmiCapturePresentationPolicy.swift); a status this does not know may show one.
+  bool _mayShowCard(Map<String, Object?> value) {
+    if (value['active'] != true) return false;
+    if (value['source'] == 'phone') return true;
+    if (!const {'listening', 'recording', 'reconnecting', 'interrupted'}.contains(value['status'])) return true;
+    final battery = _pendantBattery();
+    return battery >= 0 && battery <= _lowPendantBattery;
+  }
+
+  /// Runs the 30 s health refresh, which advances a card's stale deadline and retries a failed delivery,
+  /// only while one can matter. In front it also lets the OS start a card, which it does only there.
+  void _syncHeartbeat(Map<String, Object?> value) {
+    final state = WidgetsBinding.instance.lifecycleState;
+    final inFront = state == null || state == AppLifecycleState.resumed || state == AppLifecycleState.inactive;
+    final needed = _lastFingerprint == null || (inFront ? value['active'] == true : _mayShowCard(value));
+    if (!needed) {
+      _heartbeat?.cancel();
+      _heartbeat = null;
+    } else {
+      _heartbeat ??=
+          capture.lifetime.periodic(const Duration(seconds: 30), (_) => _changed(force: true, heartbeat: true));
+    }
+  }
+
   /// [heartbeat] refreshes a running card's stale deadline. An ended card already delivered has none to
   /// refresh, so a locked phone with no capture makes no 30 s publishes.
   void _changed({bool force = false, bool heartbeat = false}) {
@@ -150,13 +196,18 @@ class CaptureSystemSurface {
     if (_failedState != state) _failedState = null;
     value['actionFailed'] = _failedState != null;
     final key = '$state ${value['busy']} ${value['actionFailed']}';
-    if (key == _lastFingerprint && (!force || (heartbeat && value['active'] != true))) return;
+    if (key == _lastFingerprint && (!force || (heartbeat && value['active'] != true))) {
+      _syncHeartbeat(value);
+      return;
+    }
     _lastFingerprint = key;
+    _syncHeartbeat(value);
     _armHourMark(value);
     _delivery = _delivery.then((_) async {
       if (!_closed) await sink.publish(value);
     }).catchError((Object error) {
       _lastFingerprint = null;
+      if (!_closed && !capture.lifetime.isClosed) _syncHeartbeat(value);
       Logger.debug('Live Activity update failed: $error');
     });
   }
@@ -227,6 +278,7 @@ class CaptureSystemSurface {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _lifecycle?.dispose();
     _heartbeat?.cancel();
     _hourMark?.cancel();
     await _listener?.release();

@@ -1,5 +1,23 @@
 package docstore
 
+import "time"
+
+// ConversationTombstone retains only the timing and merge evidence needed
+// to rule out a deleted recording when an upload lost its original binding.
+func ConversationTombstone(id string, row map[string]any, now time.Time) map[string]any {
+	marker := map[string]any{"conversation_id": id, "deleted_at": now,
+		"created_at": row["created_at"], "started_at": row["started_at"]}
+	if sources, ok := row["sync_merged_from"].([]any); len(sources) > 0 || (!ok && row["sync_merged_from"] != nil) {
+		marker["has_merged_sources"] = true
+	}
+	// A manual merge names its sources here. Its own times come from one
+	// source and cannot exclude the others.
+	if external, ok := row["external_data"].(map[string]any); ok && external["merge_metadata"] != nil {
+		marker["has_merged_sources"] = true
+	}
+	return marker
+}
+
 // A merge redirects at most once per absorbed row. The cap only stops corrupt data.
 const maxMergeHops = 16
 

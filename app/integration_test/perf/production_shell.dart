@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 06e020e3dc06fff720a4befdccaf196b0d469f8b31e420f91a8919593d6070a5
+// Extracted shell SHA256 (imports, telemetry field, builder chain): b29cf0188f8804ebac10e144ff1e073398981efdb566119da17d5a1dbbf0771c
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
@@ -122,6 +122,7 @@ import 'package:omi/utils/analytics/mobile_performance_telemetry.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/debugging/crashlytics_manager.dart';
+import 'package:omi/utils/debugging/non_fatal_reporter.dart';
 import 'package:omi/utils/environment_detector.dart';
 import 'package:omi/utils/analytics/rage_click_context_tracker.dart';
 import 'package:omi/utils/analytics/session_replay.dart';
@@ -174,10 +175,11 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
           ChangeNotifierProvider(create: (_) => LocaleProvider()),
         ],
         builder: (context, child) {
-          final mode = context.watch<AppearanceProvider>().mode;
+          final appearance = context.watch<AppearanceProvider>();
+          final mode = appearance.shown;
           final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
           final brightness = resolveAppearanceBrightness(mode, platformBrightness);
-          OmiColors.active = OmiColors.forBrightness(brightness);
+          OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
           return WithForegroundTask(
             child: MaterialApp(
               debugShowCheckedModeBanner: F.env == Environment.dev,
@@ -192,7 +194,7 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
                 GlobalCupertinoLocalizations.delegate,
               ],
               supportedLocales: AppLocalizations.supportedLocales,
-              theme: buildOmiTheme(brightness: Brightness.light),
+              theme: buildOmiTheme(brightness: Brightness.light, fresh: appearance.fresh),
               darkTheme: buildOmiTheme(brightness: Brightness.dark),
               themeMode: mode,
               builder: (context, child) {
@@ -201,8 +203,12 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
                   return CustomErrorWidget(errorMessage: errorDetails.exceptionAsString());
                 };
                 final content = AnnotatedRegion<SystemUiOverlayStyle>(
-                  value: brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-                  child: KeyedSubtree(key: ValueKey(brightness), child: child!),
+                  value: brightness == Brightness.dark
+                      ? SystemUiOverlayStyle.light
+                      : appearance.fresh
+                          ? OmiFresh.systemBars
+                          : SystemUiOverlayStyle.dark,
+                  child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
                 );
                 final guidedContent = BluetoothGuidanceListener(child: content);
                 return PrimaryLanguageSync(

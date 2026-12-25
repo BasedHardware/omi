@@ -1,6 +1,7 @@
 """Independent follow-up scheduling hints; never a receipt or completion fence."""
 
 import math
+import secrets
 
 from google.cloud import firestore
 
@@ -15,6 +16,23 @@ def state_fields(state: str | None, now: float, *, entry: bool = False) -> dict:
     if state in STATES:
         return {DUE_FIELD: now}
     return {} if entry else {DUE_FIELD: firestore.DELETE_FIELD}
+
+
+def random_open_commit(client, namespace: str) -> float | None:
+    """Commit time of a random open row, each row equally likely (segment ids are uniform sha256 hex).
+
+    A discovery start point only. None when no row sorts after the random key.
+    """
+    results = client.collection(f'{namespace}_results')
+    query = (
+        results.where('projection_state', 'in', list(STATES))
+        .order_by('__name__')
+        .start_at({'__name__': results.document(secrets.token_hex(32))})
+        .limit(1)
+    )
+    for row in query.stream():
+        return float(row.to_dict()['committed_at'])
+    return None
 
 
 def defer_unchanged(store, segment: str, expected: dict, now: float, delay: float) -> bool:

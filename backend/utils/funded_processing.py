@@ -66,7 +66,7 @@ def allowance(uid: str, *, subscription: Any = _UNSET, usage: Any = _UNSET, fire
                 raise ValueError('Invalid subscription plan')
             if (
                 plan
-                and (plan != 'basic' or not cloud_admission_enabled())
+                and (plan != 'basic' or not cloud_admission_enabled(uid))
                 and allocation_limit(plan, 'transcription') is not None
             ):
                 if usage is _UNSET:

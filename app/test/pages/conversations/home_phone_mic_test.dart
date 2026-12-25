@@ -239,12 +239,14 @@ class _FakeCapture extends ChangeNotifier implements CaptureProvider {
   }
 
   int pendantStarts = 0;
+  bool pendantStartUserInitiated = false;
   @override
   bool get isPendantBatchRecording => false;
   @override
   bool get isPendantAwaitingReconnect => false;
   @override
-  Future<void> streamDeviceRecording({BtDevice? device}) async {
+  Future<void> streamDeviceRecording({BtDevice? device, bool userInitiated = false}) async {
+    pendantStartUserInitiated = userInitiated;
     pendantStarts++;
     liveCaptureSource = 'omi';
   }
@@ -1534,6 +1536,7 @@ void main() {
       await pumpApp(tester, capture, connected: BtDevice(id: 'd', name: 'Omi', type: DeviceType.omi, rssi: 0));
       await siri.setListening(true);
       expect(capture.pendantStarts, 1);
+      expect(capture.pendantStartUserInitiated, isTrue);
       expect(capture.starts, 0);
     });
   });

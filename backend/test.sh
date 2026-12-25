@@ -507,13 +507,14 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
   # complete import-time isolate set (direct writes, patch.dict, same-file and
   # imported local helpers), tests/unit/conftest.py restores function-scope
   # sys.modules mutations and guards upb protobuf identity across collections, and
-  # the clean complement runs in bounded chunks (default 20, no -n) through the
-  # same worker pool so memory stays bounded. Set BACKEND_PYTEST_PARALLEL_SESSION=0
-  # to fall back to one process per file.
+  # the clean complement runs in bounded chunks (default 60, no -n) through the
+  # same worker pool so memory stays bounded. BACKEND_PYTEST_BATCH_CHUNK=20 restores
+  # the size used until 2026-12-24. Set BACKEND_PYTEST_PARALLEL_SESSION=0 to fall
+  # back to one process per file.
   parallel_session="${BACKEND_PYTEST_PARALLEL_SESSION:-1}"
-  batch_chunk_size="${BACKEND_PYTEST_BATCH_CHUNK:-20}"
-  if ! [[ "$batch_chunk_size" =~ ^([1-9]|1[0-9]|20)$ ]]; then
-    batch_chunk_size=20
+  batch_chunk_size="${BACKEND_PYTEST_BATCH_CHUNK:-60}"
+  if ! [[ "$batch_chunk_size" =~ ^([1-9]|[1-5][0-9]|60)$ ]]; then
+    batch_chunk_size=60
   fi
   checker_script="${BACKEND_MODULE_STUB_CHECKER:-scripts/check_module_stub_pollution.py}"
 
@@ -592,6 +593,11 @@ if [[ "$use_file_isolation" == "1" || "$use_file_isolation" == "true" ]]; then
   chunk_count=0
   if [[ "$batched_count" -gt 0 ]]; then
     chunk_count=$(( (batched_count + batch_chunk_size - 1) / batch_chunk_size ))
+    # A small selection still fills every worker: large chunks must not leave
+    # workers idle that chunks of 20 files would have used.
+    small_chunk_count=$(( (batched_count + 19) / 20 ))
+    [[ "$small_chunk_count" -le "$worker_count" ]] || small_chunk_count="$worker_count"
+    [[ "$chunk_count" -ge "$small_chunk_count" ]] || chunk_count="$small_chunk_count"
     echo "Partition: $batched_count file(s) in $chunk_count chunk(s) of up to $batch_chunk_size, $isolated_count file(s) in per-file isolation."
   fi
 

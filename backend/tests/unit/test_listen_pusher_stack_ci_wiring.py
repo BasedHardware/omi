@@ -403,7 +403,12 @@ def test_every_self_sourced_ubuntu_refresh_retries_a_mirror_sync() -> None:
             if not stripped.startswith('until ') and not stripped.startswith('recycle_download '):
                 offenders.append(f'{path.name}:{number}: {stripped}')
 
-    assert self_sourced == ['backend-emulator-proofs.yml', 'backend-hermetic-e2e.yml', 'backend-unit-tests.yml']
+    assert self_sourced == [
+        'backend-emulator-proofs.yml',
+        'backend-hermetic-e2e.yml',
+        'backend-unit-tests.yml',
+        'mobile-app-checks.yml',
+    ]
     assert not offenders, 'apt index refresh must retry a mirror sync:\n' + '\n'.join(offenders)
 
 

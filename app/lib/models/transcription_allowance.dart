@@ -13,10 +13,23 @@ class TranscriptionAllowanceSnapshot {
   final String reason;
   final int? remainingSeconds;
 
+  /// False: the free plan has no monthly cloud minutes, so a "N of 300 min" total would be false.
+  /// Older servers omit it; true then.
+  final bool monthlyCloudMinutes;
+
+  /// False: uploaded or kept recordings are refused and stay on the phone, whatever minutes remain.
+  final bool uploadsUseCloudMinutes;
+
+  /// Unix seconds; null while unknown.
+  final int? pairingCloudWindowEndsAt;
+
   const TranscriptionAllowanceSnapshot({
     required this.mode,
     required this.reason,
     this.remainingSeconds,
+    this.monthlyCloudMinutes = true,
+    this.uploadsUseCloudMinutes = true,
+    this.pairingCloudWindowEndsAt,
   });
 
   bool get isManaged => mode == modeManaged;
@@ -28,6 +41,9 @@ class TranscriptionAllowanceSnapshot {
       mode: generated.mode,
       reason: generated.reason,
       remainingSeconds: generated.remainingSeconds,
+      monthlyCloudMinutes: generated.monthlyCloudMinutes,
+      uploadsUseCloudMinutes: generated.uploadsUseCloudMinutes,
+      pairingCloudWindowEndsAt: generated.pairingCloudWindowEndsAt,
     );
   }
 
@@ -36,6 +52,9 @@ class TranscriptionAllowanceSnapshot {
       mode: mode,
       reason: reason,
       remainingSeconds: remainingSeconds,
+      monthlyCloudMinutes: monthlyCloudMinutes,
+      uploadsUseCloudMinutes: uploadsUseCloudMinutes,
+      pairingCloudWindowEndsAt: pairingCloudWindowEndsAt,
     );
   }
 

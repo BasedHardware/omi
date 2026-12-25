@@ -625,6 +625,15 @@ class PreservationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "drift"):
             worker.verify(receipt, self.cluster)
 
+    def test_active_phrase_boost_canary_on_old_image_refuses(self):
+        # SCA-9157: the writer never moves <target>-pb, so an active one on another build refuses the roll.
+        canary = deployment(worker.PB_TARGET)
+        worker.require_t4_serves([canary], OLD)
+        with self.assertRaisesRegex(ValueError, "active phrase-boost canary"):
+            worker.require_t4_serves([canary], NEW)
+        canary["spec"]["replicas"] = 0
+        worker.require_t4_serves([canary], NEW)  # a canary scaled to 0 never blocks
+
     def test_require_t4_serves_is_a_direct_guard(self):
         t4 = copy.deepcopy(self.cluster.siblings[-1])
         worker.require_t4_serves([t4], NEW)  # inactive T4 is ignored
@@ -772,6 +781,105 @@ class PreservationTests(unittest.TestCase):
         worker.verify(receipt, self.cluster)
         self.assertEqual(actual, {"target": receipt["after"], "consumers": receipt["consumers"]})
 
+    def sweeper_with_stale_history(self):
+        # Live shape behind run 51461695496 (SCA-10762): record-seal-sweeper is on c1e0e279 and keeps two
+        # failed runs; the older ones still run d01ab2c3, so they are bound consumers, not history.
+        sweeper = cronjob("record-seal-sweeper")
+        worker.pod_spec(sweeper)["containers"][0]["image"] = THIRD
+        stale = [job("record-seal-sweeper-" + n, sweeper) for n in ("29947260", "29958120")]
+        for obj in stale:
+            worker.pod_spec(obj)["containers"][0]["image"] = OLD
+        self.cluster.siblings += [sweeper, *stale]
+        self.baseline = worker.snapshot(self.cluster)[1]
+        self.assertEqual([b["name"] for b in self.baseline["consumers"] if b["kind"] == "Job"],
+                         ["record-seal-sweeper-29947260", "record-seal-sweeper-29958120"])
+        return sweeper
+
+    def gc_failed_run(self, sweeper, deleted, created):
+        # failedJobsHistoryLimit: 2. A new failed run on the current template evicts the oldest failed run.
+        self.cluster.siblings = [s for s in self.cluster.siblings if s["metadata"]["name"] != deleted]
+        self.cluster.siblings.append(job(created, sweeper))
+
+    def test_replay_2026_12_24_failed_sweeper_history_gc_now_verifies(self):
+        sweeper = self.sweeper_with_stale_history()
+        receipt = self.deploy()
+        self.gc_failed_run(sweeper, "record-seal-sweeper-29947260", "record-seal-sweeper-29967840")
+        worker.verify(receipt, self.cluster)
+        # Rollback over a second GC, and its verify over a third, use the same rule.
+        self.gc_failed_run(sweeper, "record-seal-sweeper-29958120", "record-seal-sweeper-29968080")
+        baseline = worker.snapshot(self.cluster)[1]
+        self.assertFalse([b for b in baseline["consumers"] if b["kind"] == "Job"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            reverse = worker.deploy(baseline, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
+        worker.verify(reverse, self.cluster)
+        self.assertEqual(self.cluster.writes, 2)
+
+    def test_rollback_baseline_may_drop_only_jobs_the_live_read_proves_gone(self):
+        sweeper = self.sweeper_with_stale_history()
+        receipt = self.deploy()
+        baseline = worker.snapshot(self.cluster)[1]
+        baseline["consumers"] = [b for b in baseline["consumers"] if b["name"] != "record-seal-sweeper-29947260"]
+        with self.assertRaisesRegex(ValueError, "drift|rollback baseline"):  # the Job is still listed
+            with contextlib.redirect_stdout(io.StringIO()):
+                worker.deploy(baseline, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
+        trimmed = [b for b in baseline["consumers"] if b["kind"] != "Deployment" or b["name"] != "record-seal-worker"]
+        with self.assertRaisesRegex(ValueError, "rollback baseline"):  # only Jobs may be missing
+            worker.deploy({**baseline, "consumers": trimmed}, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
+        self.assertEqual(self.cluster.writes, 1)
+        self.gc_failed_run(sweeper, "record-seal-sweeper-29947260", "record-seal-sweeper-29967840")
+        with contextlib.redirect_stdout(io.StringIO()):
+            worker.deploy(baseline, OLD, self.receipt_path, self.cluster, rollback_receipt=receipt)
+        self.assertEqual(self.cluster.writes, 2)
+
+    def test_history_gc_between_baseline_and_deploy_is_tolerated(self):
+        sweeper = self.sweeper_with_stale_history()
+        self.gc_failed_run(sweeper, "record-seal-sweeper-29947260", "record-seal-sweeper-29967840")
+        receipt = self.deploy()
+        self.assertNotIn("record-seal-sweeper-29947260", [b["name"] for b in receipt["consumers"]])
+        worker.verify(receipt, self.cluster)
+
+    def test_changed_or_added_bound_consumer_still_refuses_after_history_gc(self):
+        sweeper = self.sweeper_with_stale_history()
+        receipt = self.deploy()
+        self.gc_failed_run(sweeper, "record-seal-sweeper-29947260", "record-seal-sweeper-29967840")
+        survivor = next(s for s in self.cluster.siblings if s["metadata"]["name"] == "record-seal-sweeper-29958120")
+        worker.pod_spec(survivor)["containers"][0]["image"] = NEW  # a bound Job that changes still refuses
+        with self.assertRaisesRegex(ValueError, "drift"):
+            worker.verify(receipt, self.cluster)
+        worker.pod_spec(survivor)["containers"][0]["image"] = OLD
+        worker.verify(receipt, self.cluster)
+        stale = job("record-seal-sweeper-29968080", sweeper)
+        worker.pod_spec(stale)["containers"][0]["image"] = OLD
+        self.cluster.siblings.append(stale)  # an added bound Job still refuses
+        with self.assertRaisesRegex(ValueError, "drift"):
+            worker.verify(receipt, self.cluster)
+        self.cluster.siblings.pop()
+        survivor["metadata"]["uid"] = "recreated-uid"  # same name, new object: a change, not GC
+        with self.assertRaisesRegex(ValueError, "drift"):
+            worker.verify(receipt, self.cluster)
+
+    def test_only_cronjob_named_jobs_may_vanish(self):
+        sweeper = self.sweeper_with_stale_history()
+        manual = job("manual-repair")  # standalone Job: deletion is not CronJob history
+        self.cluster.siblings.append(manual)
+        self.baseline = worker.snapshot(self.cluster)[1]
+        receipt = self.deploy()
+        self.cluster.siblings.remove(manual)
+        with self.assertRaisesRegex(ValueError, "drift"):
+            worker.verify(receipt, self.cluster)
+        self.cluster.siblings.append(manual)
+        self.cluster.siblings.remove(sweeper)  # the CronJob itself is bound; so are runs it no longer lists
+        self.cluster.siblings = [s for s in self.cluster.siblings if s["metadata"]["name"] != "record-seal-sweeper-29947260"]
+        with self.assertRaisesRegex(ValueError, "drift"):
+            worker.verify(receipt, self.cluster)
+        sibling = self.cluster.siblings.pop(0)  # a vanished Deployment consumer refuses
+        self.cluster.siblings.append(sweeper)
+        with self.assertRaisesRegex(ValueError, "drift"):
+            worker.verify(receipt, self.cluster)
+        self.cluster.siblings.insert(0, sibling)
+        self.assertFalse(worker.history_gc({"kind": "Deployment", "name": "record-seal-sweeper-1", "uid": "x"},
+                                           self.cluster.siblings))
+
 
 
 class Recorder:
@@ -808,6 +916,19 @@ class DryRunTests(unittest.TestCase):
             result = worker.dry_run(self.baseline, image, self.receipt_path, recorder)
         self.output = output.getvalue()
         return result, recorder
+
+    def test_dry_run_tolerates_cronjob_history_gc_since_baseline(self):
+        sweeper = cronjob("record-seal-sweeper")
+        worker.pod_spec(sweeper)["containers"][0]["image"] = THIRD
+        stale = job("record-seal-sweeper-29947260", sweeper)
+        worker.pod_spec(stale)["containers"][0]["image"] = OLD
+        self.cluster.siblings += [sweeper, stale]
+        self.baseline = worker.snapshot(self.cluster)[1]
+        self.cluster.siblings.remove(stale)
+        self.cluster.siblings.append(job("record-seal-sweeper-29967840", sweeper))
+        result, recorder = self.dry_run(NEW)
+        self.assert_nothing_written(recorder)
+        self.assertNotIn("record-seal-sweeper-29947260", [b["name"] for b in result["baseline"]["consumers"]])
 
     def assert_nothing_written(self, recorder):
         self.assertEqual(self.cluster.writes, 0)
@@ -1263,6 +1384,114 @@ class WorkflowTests(unittest.TestCase):
     def step(self, name):
         return next(s for s in self.steps if s.get("name") == name)
 
+    def replay_rollout(self, *, revoke_credentials=False, ready_at=4800, report_unauthorized=False, pending_t4=False):
+        step = self.step("Verify rollout")
+        # Run the workflow shell with a virtual clock and a Kubernetes client fixture.
+        fixture = r"""
+unset SECONDS
+SECONDS=0
+sleep() { SECONDS=$((SECONDS + $1)); }
+timeout() { shift; "$@"; }
+python3() {
+  echo "diagnostics via $auth_mode at ${SECONDS}s"
+  if [[ "$REPORT_UNAUTHORIZED" == true ]]; then
+    echo 'error: You must be logged in to the server (Unauthorized)' >&2
+    return 1
+  fi
+}
+kubectl() {
+  case "$1 $2" in
+    'config set-credentials')
+      [[ "$*" == *'--exec-command=gke-gcloud-auth-plugin'* ]] &&
+        [[ "$*" == *'--exec-arg=--use_application_default_credentials'* ]]
+      return
+      ;;
+    'config set-context')
+      [[ "$*" == *'--user=rollout-verifier'* ]] || return 2
+      auth_mode=refreshable
+      return
+      ;;
+  esac
+  if (( SECONDS >= 3600 )) && [[ "$auth_mode" != refreshable || "$REVOKE" == true ]]; then
+    echo 'error: You must be logged in to the server (Unauthorized)' >&2
+    return 1
+  fi
+  [[ "$3" == --request-timeout=* ]] || return 2
+  case "$4 $5" in
+    'rollout status')
+      [[ "$7" == --watch=false ]] || return 2
+      if (( SECONDS >= READY_AT )) && [[ "$6" != "deploy/$TARGET_RELEASE-t4" ]]; then
+        echo "deployment ${6#deploy/} successfully rolled out"
+      else
+        echo 'Waiting for rollout: 11 out of 12 new replicas have been updated...'
+      fi
+      ;;
+    "get deploy/$TARGET_RELEASE-t4") echo "$T4_REPLICAS" ;;
+    "get deploy/$TARGET_RELEASE") echo "worker@$EXPECTED_DIGEST" ;;
+    *) return 2 ;;
+  esac
+}
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "output"
+            output.touch()
+            result = subprocess.run(
+                ["bash", "-e", "-o", "pipefail", "-c", fixture + step["run"]],
+                env=dict(os.environ, SERVICE="batch-pipeline-worker", DEPLOY_ENV="prod",
+                         DEPLOY_NAMESPACE=worker.NAMESPACE, TARGET_RELEASE=worker.TARGET,
+                         EXPECTED_DIGEST=NEW.split("@")[1], PRESERVE_LIVE="true", auth_mode="static",
+                         REVOKE=str(revoke_credentials).lower(), READY_AT=str(ready_at), GITHUB_OUTPUT=str(output),
+                         REPORT_UNAUTHORIZED=str(report_unauthorized).lower(), T4_REPLICAS=str(int(pending_t4))),
+                capture_output=True, text=True, timeout=10,
+            )
+            return result, output.read_text()
+
+    def test_rollout_reads_and_diagnostics_survive_the_first_credential(self):
+        result, output = self.replay_rollout()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("11 out of 12", result.stdout)
+        self.assertIn("successfully rolled out", result.stdout)
+        self.assertIn("diagnostics via refreshable at 4800s", result.stdout)
+        self.assertEqual(output, "")
+
+    def test_rollout_reports_a_revoked_credential_before_the_rollout_deadline(self):
+        result, output = self.replay_rollout(revoke_credentials=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("GKE credential expired", result.stderr)
+        self.assertIn("diagnostics via refreshable at 3600s", result.stdout)
+        self.assertNotIn("timed out waiting", result.stderr)
+        self.assertEqual(output, "credential_expired=true\n")
+        marker = self.step("GKE rollout credential expired")
+        self.assertIn(f"steps.{self.step('Verify rollout')['id']}.outputs.credential_expired == 'true'", marker["if"])
+        self.assertEqual(marker["run"], "exit 1")
+
+    def test_credential_loss_during_required_diagnostics_is_classified(self):
+        result, output = self.replay_rollout(report_unauthorized=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("successfully rolled out", result.stdout)
+        self.assertIn("GKE credential expired", result.stderr)
+        self.assertEqual(output, "credential_expired=true\n")
+
+    def test_diagnostics_credential_loss_after_primary_or_t4_timeout(self):
+        for pending_t4 in (False, True):
+            with self.subTest(pending_t4=pending_t4):
+                result, output = self.replay_rollout(
+                    ready_at=4800 if pending_t4 else 6000, pending_t4=pending_t4, report_unauthorized=True,
+                )
+                target = worker.TARGET + ("-t4" if pending_t4 else "")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"timed out waiting for deploy/{target} to roll out", result.stderr)
+                self.assertIn("diagnostics via refreshable at 5400s", result.stdout)
+                self.assertIn("GKE credential expired", result.stderr)
+                self.assertEqual(output, "credential_expired=true\n")
+
+    def test_pending_rollout_with_valid_credentials_uses_the_full_budget(self):
+        result, output = self.replay_rollout(ready_at=6000)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("timed out waiting", result.stderr)
+        self.assertIn("diagnostics via refreshable at 5400s", result.stdout)
+        self.assertEqual(output, "")
+
     def validation_script(self):
         """The input validation the deploy job delegates to, as a command to execute.
 
@@ -1689,7 +1918,7 @@ class WorkflowTests(unittest.TestCase):
         ('deploy', 16, 'Verify promoted worker digest'): "056e49857ac17eed185f56054b279491c8b1179a2add910494721987d3eca406",
         ('deploy', 17, 'Admit producer-proof contract'): "3aeb57679efe41d3fee284916d1c1679e9f48bacaf5311c805b1fadafee9e8e4",
         ('deploy', 24, 'Dry-run worker image preserving live runtime'): "69e8633b819c9b41d41bdca246ae545afb064f73e4d14ab9f0b33e8129080c94",
-        ('deploy', 28, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
+        ('deploy', 29, 'Dry-run the dormant T4 image repin'): "79e2c18c35b95cc5bfc964c60df03c62bea7d69c2e014bb695ea7e74524490de",
     }
 
     @staticmethod
@@ -1735,10 +1964,10 @@ class WorkflowTests(unittest.TestCase):
         ('deploy', 9, './.github/firestore-workflow/.github/actions/firestore-readiness'): "bc196d6b07b06009eca4e1d26212bfdfb1a6a37ebd28229b48ff8a945f2dc8d5",
         ('deploy', 11, 'google-github-actions/auth@v3'): "3286efbdc0d1bd5adf1bf9c3afe2c88d539cd036e9aa5a42b0edb88fd9a62f40",
         ('deploy', 12, 'google-github-actions/auth@v3'): "6fc980f3f5bfc28ac2316bf7d0b0a8d3742dcb06f095984d3b19f5db6849f6b4",
-        ('deploy', 13, 'google-github-actions/setup-gcloud@v3'): "81788bbf5c63a19208a6c40180026073562ec37f254843f07dfeae9348f616c9",
+        ('deploy', 13, 'google-github-actions/setup-gcloud@v3'): "e3fd7e6baeab8ee7db74e6663c5ab2aa64e920cda51244892d565afbf67e34dd",
         ('deploy', 18, 'google-github-actions/get-gke-credentials@v3'): "8a9d8e3f7f225df5a89848df7a79275196ee00d189e97b336b808e67fc9968d1",
-        ('deploy', 30, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
-        ('deploy', 31, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
+        ('deploy', 31, 'BasedHardware/omi/.github/actions/deployment-summary@979b573718fd74b31edab3530adf2ed6082622dc'): "498ffc07e6298380cd1f1d525e80e4ced421b55f61d1dcd7c8e6a85f1545bdd4",
+        ('deploy', 32, 'BasedHardware/omi/.github/actions/deployment-notifier@979b573718fd74b31edab3530adf2ed6082622dc'): "3e4f1023d7be669b318d1bbbbecafdd9f63aa8f8b64f80af6eda38a5c49449ed",
     }
 
     @staticmethod

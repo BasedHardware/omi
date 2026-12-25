@@ -469,6 +469,54 @@ def test_partition_isolates_checker_offenders_and_chunks_the_rest_by_default(tmp
     assert "Partition: 3 file(s) in 2 chunk(s) of up to 2, 1 file(s) in per-file isolation." in result.stdout
 
 
+@pytest.mark.parametrize(
+    ("file_count", "workers", "chunk_setting", "expected_sizes"),
+    [
+        (130, "1", None, [44, 43, 43]),
+        # A selection too small to fill every worker with 60-file chunks is split as chunks of 20 were.
+        (70, "4", None, [18, 18, 17, 17]),
+        (25, "4", None, [13, 12]),
+        # Rollback value, and a value past the cap falling back to the default.
+        (70, "4", "20", [18, 18, 17, 17]),
+        (130, "1", "20", [19, 19, 19, 19, 18, 18, 18]),
+        (130, "1", "61", [44, 43, 43]),
+    ],
+)
+def test_chunk_size_default_cap_rollback_and_worker_floor(tmp_path, file_count, workers, chunk_setting, expected_sizes):
+    paths = [f"tests/unit/test_clean_{index}.py" for index in range(file_count)]
+    selected_tests = tmp_path / "selected-tests.txt"
+    selected_tests.write_text("\n".join(paths) + "\n", encoding="utf-8", newline="\n")
+    invocation_log = tmp_path / "invocations.txt"
+    env = os.environ | {
+        "PYTHON": bash_path(_recording_python(tmp_path), cwd=BACKEND_DIR),
+        "BACKEND_UNIT_TEST_FILE_LIST": bash_path(selected_tests, cwd=BACKEND_DIR),
+        "BACKEND_PYTEST_WORKERS": workers,
+        "INVOCATION_LOG": bash_path(invocation_log, cwd=BACKEND_DIR),
+    }
+    env.pop("BACKEND_PYTEST_PARALLEL_SESSION", None)
+    env.pop("BACKEND_PYTEST_BATCH_CHUNK", None)
+    if chunk_setting is not None:
+        env["BACKEND_PYTEST_BATCH_CHUNK"] = chunk_setting
+
+    result = subprocess.run(
+        bash_command(TEST_RUNNER, cwd=BACKEND_DIR),
+        cwd=BACKEND_DIR,
+        env=env,
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=30,
+    )
+
+    assert result.returncode == 0, result.stderr
+    chunks = [
+        [word for word in line.split() if word.startswith("tests/unit/")]
+        for line in invocation_log.read_text(encoding="utf-8").splitlines()
+    ]
+    assert sorted(map(len, chunks), reverse=True) == expected_sizes
+    assert sorted(path for chunk in chunks for path in chunk) == sorted(paths)
+
+
 def test_every_file_gets_its_own_process_when_parallel_session_is_disabled(tmp_path):
     """BACKEND_PYTEST_PARALLEL_SESSION=0 disables chunking and isolates every file."""
     selected_tests = tmp_path / "selected-tests.txt"
@@ -737,7 +785,7 @@ def test_shipped_checker_isolates_direct_and_helper_offenders(tmp_path):
     batched = [line for line in invocations if "test_goals_sort_missing_created_at.py" in line]
     assert len(batched) == 1
     assert "tests/unit/test_goals_id_fallback.py" in batched[0]
-    assert "Partition: 2 file(s) in 1 chunk(s) of up to 20, 2 file(s) in per-file isolation." in result.stdout
+    assert "Partition: 2 file(s) in 1 chunk(s) of up to 60, 2 file(s) in per-file isolation." in result.stdout
 
 
 def test_absolute_offender_and_non_unit_paths_are_isolated(tmp_path):

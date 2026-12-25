@@ -15,7 +15,7 @@ void main() {
     // AuthService swallows that failure, so restore_onboarding rarely trips
     // the boot circuit breaker even when the restore itself fails.
     expect(() => Env.apiBaseUrl, throwsA(isA<Error>()));
-    await expectLater(AuthService.instance.restoreOnboardingState(), completes);
+    await expectLater(AuthService.instance.restoreOnboardingState(), completion(isFalse));
   });
 
   test('sign-in restores a pending language after session expiry even with the server unavailable', () async {

@@ -12,6 +12,7 @@ import {
   type CreateGoalParams,
   type UpdateGoalParams,
 } from '@/lib/api';
+import { cacheSession } from '@/lib/cache';
 import { sortGoals } from '@/lib/goals';
 import type { Goal } from '@/types/goals';
 
@@ -45,9 +46,15 @@ export function createGoalsStore() {
   const error = createSignal<string | null>(null);
   const mutationTails = new Map<string, Promise<void>>();
 
-  const enqueueMutation = <T>(id: string, mutation: () => Promise<T>): Promise<T> => {
+  const enqueueMutation = (
+    id: string,
+    mutation: () => Promise<boolean>,
+  ): Promise<boolean> => {
+    const isCurrentSession = cacheSession();
     const previous = mutationTails.get(id);
-    const result = previous ? previous.then(mutation) : mutation();
+    const result = previous
+      ? previous.then(() => (isCurrentSession() ? mutation() : false))
+      : mutation();
     const tail = result.then(
       () => undefined,
       () => undefined,

@@ -149,30 +149,6 @@ def test_add_app_to_db_missing_id_raises_value_error(monkeypatch):
         apps_db.add_app_to_db({'name': 'No ID'})
 
 
-def test_update_persona_in_db_uses_set_merge(monkeypatch):
-    fake_db = MagicMock()
-    fake_coll = MagicMock()
-    fake_doc = MagicMock()
-
-    fake_db.collection.return_value = fake_coll
-    fake_coll.document.return_value = fake_doc
-    monkeypatch.setattr(apps_db, 'db', fake_db)
-
-    payload = {'id': 'persona-123', 'name': 'Persona'}
-    apps_db.update_persona_in_db(payload)
-
-    fake_coll.document.assert_called_once_with('persona-123')
-    fake_doc.set.assert_called_once_with(payload, merge=True)
-
-
-def test_update_persona_in_db_missing_id_raises_value_error(monkeypatch):
-    fake_db = MagicMock()
-    monkeypatch.setattr(apps_db, 'db', fake_db)
-
-    with pytest.raises(ValueError, match="persona_data must include 'id'"):
-        apps_db.update_persona_in_db({'name': 'No ID'})
-
-
 def _fake_tester_db(doc_exists, doc_data, apps_by_id):
     seen_chunks = []
 

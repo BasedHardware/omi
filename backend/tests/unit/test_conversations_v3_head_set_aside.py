@@ -1,9 +1,11 @@
 """One pending recording that trips a closure budget on every pass must not freeze the owner's backlog (#27655)."""
 
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from config import rollout_cohorts
 from database import _client, account_deletion_marker, conversations_v3 as store
 from database.conversations_v3_row_codec import HARD_DOCUMENT_LIMIT
 from utils.conversations.v3 import Conflict, UnlockedPage, metrics, outline, receipt_copy, service, sync_repeats
@@ -1331,3 +1333,140 @@ def test_derived_budget_cannot_take_over_a_size_hold(frozen, budget_group, membe
     assert held[LIST] == [member]
     assert held[WHY] == {member: 'document_too_large'}
     assert held[store.SIZE_QUARANTINE_AT_FIELD] == before
+
+
+@pytest.fixture
+def extended_group(frozen, budget_group, monkeypatch):
+    assert rollout_cohorts.COHORT_ENVS['v3-budget-groups']() == ''
+    monkeypatch.setattr(
+        rollout_cohorts, '_membership_resolver', lambda uid, name, **kw: uid == 'u' and name == 'v3-budget-groups'
+    )
+    # a ends at +30. b ends at +35. d meets only b, with the ten-second duplicate fence.
+    late_copy(frozen.rows, seconds=25)
+    late_copy(frozen.rows, 'd', seconds=44)
+    return budget_group
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('reason,deleted', [(BUDGET, False), (SOURCES, False), (BUDGET, True)])
+async def test_extended_budget_group_admits_only_an_independent_live_card(
+    frozen, extended_group, monkeypatch, reason, deleted
+):
+    rows = frozen.rows
+    if reason == SOURCES:
+        rows[C + 'a']['claims'] = [claim('a0', AT, 10)]
+        rows[C + 'a0']['v3_recording_ids'] = ['a', 'x', 'y']
+        for rid in 'xy':
+            rows[C + rid] = source(rid, v3_pending=False)
+        for rid in ('a1', 'a2'):
+            del rows[C + rid]
+        monkeypatch.setattr(store, 'SOURCE_LIMIT', 2)
+    del rows[C + 'dc']
+    rows[C + 'c']['claims'] = []
+    before = {k: deepcopy(v) for k, v in rows.items() if k not in (LEASE, C + 'c')}
+    # Commit the real plan on the same strict in-memory rows as the lease.
+    monkeypatch.setattr(store, 'encrypt', lambda value, uid: value)
+    monkeypatch.setattr(store.conversations, '_prepare_conversation_for_write', lambda row, *a, **kw: deepcopy(row))
+    monkeypatch.setattr(
+        store,
+        'decode_row',
+        lambda uid, snap: {**snap.to_dict(), '_v3_revision': snap.update_time} if snap.exists else None,
+    )
+
+    def commit(uid, token, recordings, existing, planned, cache, **kw):
+        if deleted:
+            cid = planned[0]['id']
+            rows['/users/u/deleted_conversations/' + cid] = {'conversation_id': cid}
+        return store.commit_projection(
+            uid, token, recordings, existing, planned, cache, firestore_client=frozen.strict, **kw
+        )
+
+    monkeypatch.setattr(service, '_commit', commit)
+    assert await frozen.run(PASSES - 1) == ['blocked'] * (PASSES - 1)
+    assert LIST not in rows[LEASE]
+    ripen(rows[LEASE])
+    assert await frozen.run(1) == ['blocked']
+    assert rows[LEASE][WHY] == dict.fromkeys('abd', reason)
+    if deleted:
+        assert await service.reconcile('u') == 'blocked'
+        assert rows[LEASE]['v3_blocked_reason'] == DELETED
+    else:
+        assert await service.reconcile('u') == 'committed'
+        await service.reconcile('u')  # A duplicate wake cannot publish a second copy.
+    assert rows[C + 'c']['v3_pending'] is deleted
+    cards = [v for k, v in rows.items() if k.startswith(C) and k not in before and v.get('v3_derived')]
+    assert [card['v3_recording_ids'] for card in cards] == ([] if deleted else [['c']])
+    assert {k: rows[k] for k in before} == before
+    assert all(rows[C + rid]['v3_pending'] for rid in 'abd')
+
+
+@pytest.mark.parametrize(
+    'case',
+    ['claims', 'open', 'unreadable', 'recent', 'overshoot', 'truncated', 'wrong_owner', 'left', 'off', 'denied'],
+)
+def test_extended_budget_group_rejects_an_unproven_tail(frozen, extended_group, monkeypatch, case):
+    tail = frozen.rows[C + 'd']
+    if case == 'claims':
+        tail['claims'] = [claim('missing', tail['started_at'], 10)]
+    elif case == 'open':
+        tail['status'] = 'in_progress'
+    elif case == 'unreadable':
+        tail['data_protection_level'] = 'private'
+    elif case == 'recent':
+        extended_group['d'] = datetime.now(timezone.utc)
+    elif case == 'overshoot':
+        tail['finished_at'] += store.HEAD_PEERS_REACH
+    elif case == 'truncated':
+        monkeypatch.setattr(store, 'HEAD_PEERS_LIMIT', 1)
+    elif case == 'wrong_owner':
+        monkeypatch.setattr(rollout_cohorts, '_membership_resolver', lambda uid, name, **kw: uid == 'other')
+    elif case == 'left':
+        late_copy(frozen.rows, 'e', seconds=-5)
+    elif case == 'off':
+        monkeypatch.setattr(rollout_cohorts, '_membership_resolver', None)
+    elif case == 'denied':
+        monkeypatch.setattr(rollout_cohorts, '_membership_resolver', lambda *a, **kw: False)
+    run_out(frozen.rows[LEASE])
+    assert LIST not in frozen.rows[LEASE]
+    assert store.backoff_state('u')[0] is not None
+
+
+def test_extended_budget_group_rechecks_the_indirect_peer_in_the_lease(frozen, extended_group, monkeypatch):
+    get_all = frozen.strict.get_all
+    checked = []
+
+    def edit_tail(refs, *, field_paths=None, transaction=None):
+        if transaction is not None:
+            checked.append(({ref.id for ref in refs}, field_paths))
+            extended_group['d'] = AT + timedelta(hours=3)
+        return get_all(refs, field_paths=field_paths, transaction=transaction)
+
+    monkeypatch.setattr(frozen.strict, 'get_all', edit_tail)
+    run_out(frozen.rows[LEASE])
+    assert checked == [(set('abd'), ['v3_pending'])]
+    assert LIST not in frozen.rows[LEASE]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('arrival', ['time', 'claim'])
+async def test_late_dependency_pulls_the_entire_budget_group_back_before_planning(frozen, extended_group, arrival):
+    rows = frozen.rows
+    run_out(rows[LEASE])
+    assert rows[LEASE][LIST] == ['a', 'b', 'd']
+    if arrival == 'time':
+        late_copy(rows, 'e', seconds=63)  # meets only the last member
+    else:
+        rows[C + 'dc']['v3_recording_ids'].append('d')  # a stored link despite the six-hour gap
+    # A pass can overflow before it follows the next link. Each retry then seeds the
+    # member pulled back in the previous pass. No pass may publish the copy alone.
+    assert await frozen.run(3) == ['blocked'] * 3
+    assert frozen.passes == []
+    assert all(rows[C + rid]['v3_pending'] for rid in 'abcd')
+    assert rows[LEASE][WHY] == dict.fromkeys('abd', store.PULLED_BACK)
+
+
+def test_extended_budget_group_closes_at_the_first_proven_gap(frozen, extended_group, monkeypatch):
+    monkeypatch.setattr(store, 'HEAD_PEERS_LIMIT', 2)
+    # c is the overflow document. It proves closure and is never itself held.
+    run_out(frozen.rows[LEASE])
+    assert frozen.rows[LEASE][LIST] == ['a', 'b', 'd']

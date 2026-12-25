@@ -34,6 +34,7 @@ firestore_collections:
   deleted_conversations: {"retention_class": "internal_ttl:30d", "notes": "Soft-deleted conversation tombstones"}
   account_deletions: {"retention_class": "internal_ttl:90d", "notes": "Account deletion orchestration receipts", "owner": "code"}
   go_session_erase_gates: {"retention_class": "internal_ttl:1d", "notes": "Go session erase gate: deleted on release; expires after 20 s and the next cleanup of the owner replaces and deletes a leftover", "owner": "code"}
+  session_audio_purge_jobs: {"retention_class": "internal_ttl:2d", "notes": "Erasures a delete, a manual merge or a playable-audio save owes for audio that lands late. Holds a plain uid and conversation ids. No TTL policy: the save or its runner deletes the row, within about 25 hours, or later under a legal hold or failures. Rows outlive an account wipe until drained, because a write can land after it", "owner": "code"}
   recording_sessions: {"retention_class": "internal_ttl:30d", "notes": "Live capture session bookkeeping"}
   import_jobs: {"retention_class": "internal_ttl:30d", "notes": "Import job state", "owner": "field:uid"}
   conversation_finalization_jobs: {"retention_class": "internal_ttl:14d", "notes": "Finalization worker bookkeeping", "owner": "code"}
@@ -70,7 +71,7 @@ firestore_collections:
   conversation_recovery_state: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   counts: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   csat_config: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
-  csat_ratings: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  csat_ratings: {"retention_class": "user_data", "owner": "field:uid", "keep": ["platform", "score", "created_at"], "notes": "One rating per account and platform; the account wipe keeps the score unlinked and erases the comment"}
   desktop_beta_admission: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_beta_breakglass_audits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   desktop_preview_manifests: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
@@ -91,6 +92,7 @@ firestore_collections:
   experiments: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   feedback_events: {"retention_class": "user_data", "owner": "field:uid", "keep": ["surface", "target_kind", "feedback_kind", "value", "created_at", "model_name", "model_version", "prompt_name", "prompt_commit"], "notes": "Ratings; the account wipe keeps them unlinked"}
   feedback_reports: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
+  go_late_notes_budget: {"retention_class": "user_data", "owner": "none", "notes": "One count per UTC day of extra Go late-words notes runs (SCA-10978); no owner, conversation or text"}
   go_paid_releases: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   held_summary_credits: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   lake_upload_candidates: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

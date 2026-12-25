@@ -139,8 +139,9 @@ not inner feature-off tool/model requests), and delivery counts `policy_rejected
 never completes can report zero; this is not a separate timeout-duration metric.
 Event properties contain no screen/task text, window/app titles, IDs or scores.
 Frame-terminal counts describe processing at that moment; deferred receipts do
-not rewrite a prior terminal event. Analytics association uses the capture owner, including revocation outcomes, so
-an account swap cannot attribute a prior owner’s delivery to the incoming user.
+not rewrite a prior terminal event. Analytics association uses the capture owner while that owner is signed in.
+After a sign-out, deletion or account swap the event goes to `screen-task-unowned`, so it reaches neither the
+incoming user nor the erased person.
 
 `desktop_health_event` / `event=fallback_triggered` retains the registered areas
 `screen_task_gate` and `screen_task_extraction`, with bounded reasons
@@ -169,7 +170,8 @@ Completion properties are `schema_version=1`, `extractor`, `gate_outcome`,
 `audit_sample`, `delivery_status` (pending/accepted/rejected/expired/unknown),
 `pending_delivered` (one only for a first pending receipt), and `delivery_path`
 (immediate/deferred). They contain no screen/task text, titles or identifiers.
-The SDK envelope associates the event with the receipt owner's `distinctId`.
+The SDK envelope associates the event with the receipt owner's `distinctId` while that
+owner is signed in, and with `screen-task-unowned` afterwards.
 Local transactional claiming prevents duplicate events on receipt replays and
 process restarts; SDK delivery is best effort, and a crash between the receipt
 commit and SDK enqueue can lose the event. This is not an exactly-once analytics

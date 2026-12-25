@@ -86,24 +86,49 @@ type recordPublisher struct {
 	publicationSchedule
 	writer batchconv.RecordWriter
 	logger *slog.Logger
-	parked map[sessionprivacy.PublicationTarget]time.Time
+	parked map[sessionprivacy.PublicationTarget]publicationHold
 }
 
+// publicationHold is what this replica remembers of a session's last failed
+// attempt. New text ends it, except that no new text avoids a handoff.
+type publicationHold struct {
+	until    time.Time
+	revision int64
+	failures int
+	handoff  bool
+}
+
+// sweep forgets sessions that stopped being offered, such as erased ones. A
+// session waiting for its turn keeps its failure count.
 func (p *recordPublisher) sweep(now time.Time) {
-	maps.DeleteFunc(p.parked, func(_ sessionprivacy.PublicationTarget, until time.Time) bool {
-		return !now.Before(until)
+	maps.DeleteFunc(p.parked, func(_ sessionprivacy.PublicationTarget, hold publicationHold) bool {
+		return now.Sub(hold.until) > publicationForget
 	})
 }
 
-func (p *recordPublisher) park(target sessionprivacy.PublicationTarget, now time.Time) {
-	p.deferUntil(target, now.Add(recordHandoffPark))
+func (p *recordPublisher) hold(row sessionprivacy.PublicationCandidate) (publicationHold, bool) {
+	hold, ok := p.parked[row.PublicationTarget]
+	return hold, ok && (hold.handoff || hold.revision == row.Revision)
 }
 
-func (p *recordPublisher) deferUntil(target sessionprivacy.PublicationTarget, until time.Time) {
-	if p.parked == nil {
-		p.parked = map[sessionprivacy.PublicationTarget]time.Time{}
+func (p *recordPublisher) park(row sessionprivacy.PublicationCandidate, now time.Time) {
+	p.set(row, publicationHold{until: now.Add(recordHandoffPark), handoff: true})
+}
+
+func (p *recordPublisher) failed(row sessionprivacy.PublicationCandidate, err error, now time.Time) {
+	failures := 1
+	if prior, held := p.hold(row); held {
+		failures += prior.failures
 	}
-	p.parked[target] = until
+	p.set(row, publicationHold{until: now.Add(publicationDelay(err, now.Sub(row.Since), failures)),
+		revision: row.Revision, failures: failures})
+}
+
+func (p *recordPublisher) set(row sessionprivacy.PublicationCandidate, hold publicationHold) {
+	if p.parked == nil {
+		p.parked = map[sessionprivacy.PublicationTarget]publicationHold{}
+	}
+	p.parked[row.PublicationTarget] = hold
 }
 
 // promote records the promotion of every finished recording whose latest

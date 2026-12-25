@@ -9,7 +9,7 @@ from google.cloud import firestore
 from utils.observability.queue_flow_transaction import stage_queue_rows, track_queue_transaction
 from config.capture_retention import RETAINED_AT
 from config import record_seal_rules
-from config.record_wal_duplicate import MERGE_TARGET_FIELD, ORIGINAL_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD
+from config.record_wal_duplicate import MERGE_TARGET_FIELD, RETAINED_DONORS_FIELD, SETTLED_FIELD, holds_original
 from database.record_wal_merge import RetainedMergeDeferred
 from database import pipeline_ledger, record_pause_custody as custody
 from database._client import get_data_plane_firestore_client, get_firestore_client, run_transactional
@@ -18,7 +18,7 @@ from database.record_seal_wake import prepare_native_wake
 from database.record_producer_marker import pushd_marker_patch
 
 
-def fence_record_audio_removal(uid: str, conversation_id: str, *, firestore_client=None) -> bool:
+def fence_record_audio_removal(uid: str, conversation_id: str, *, firestore_client=None, merge_claim=None) -> bool:
     """Return whether published merge custody must be retained before cleanup."""
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     user = client.collection('users').document(uid)
@@ -33,9 +33,11 @@ def fence_record_audio_removal(uid: str, conversation_id: str, *, firestore_clie
                 raise NotFound('merge audio removal has no source or deletion fence')
             return False
         row = current.to_dict() or {}
+        if merge_claim is not None:
+            merge_claim.check(client, tx, uid, conversation_id, row)
         if row.get(SETTLED_FIELD) is True and row.get(MERGE_TARGET_FIELD) and row.get('deleted') is True:
             return True
-        if row.get(ORIGINAL_FIELD) or row.get(SETTLED_FIELD) or row.get(RETAINED_DONORS_FIELD):
+        if holds_original(row) or row.get(SETTLED_FIELD) or row.get(RETAINED_DONORS_FIELD):
             raise RetainedMergeDeferred('retained merge is not published')
         if row.get('record_audio_removal_pending') is not True:
             tx.update(ref, {'record_audio_removal_pending': True})

@@ -11,6 +11,9 @@ from google.api_core.exceptions import GoogleAPICallError, RetryError
 from database import conversation_tombstones
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 
+# The title of the row a Finish without speech leaves (utils/conversations/v3/silent_finish.py).
+NO_SPEECH_TITLE = 'No speech detected'
+
 
 @dataclass(frozen=True)
 class Disclosure:
@@ -32,13 +35,41 @@ def _offset(value: object) -> float:
     return float(value)
 
 
-def _interval(segment) -> tuple[float, float]:
+def _interval(segment, *, point_limit: float | None = None) -> tuple[float, float]:
     if not isinstance(segment, Mapping):
         raise ValueError('Missing segment')
     start, end = _offset(segment.get('start')), _offset(segment.get('end'))
+    if point_limit is not None and 0 < start == end < point_limit:
+        return start, end
     if not 0 <= start < end:
         raise ValueError('Invalid segment range')
     return start, end
+
+
+def transcript_fits_card(segments: object, duration: float) -> bool:
+    """Only for a fully authorized card. STT can timestamp a word at a single interior instant."""
+    if not isinstance(segments, list) or not segments:
+        return False
+    try:
+        return all(_interval(segment, point_limit=duration)[1] <= duration for segment in segments)
+    except (ValueError, OverflowError):
+        return False
+
+
+def recorded_no_speech(row: Mapping[str, Any]) -> bool:
+    """The untouched row of a Finish without speech: no lines, that title and no other notes.
+
+    Any other card with no lines has lost them, to a repeat of deleted speech or to a transcript that
+    could not be read, and its notes may still retell them.
+    """
+    notes = row.get('structured')
+    return (
+        row.get('transcript_segments') == []
+        and isinstance(notes, Mapping)
+        and notes.get('title') == NO_SPEECH_TITLE
+        and not any(value for key, value in notes.items() if key not in ('title', 'emoji', 'category'))
+        and not row.get('apps_results')
+    )
 
 
 def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> Disclosure:

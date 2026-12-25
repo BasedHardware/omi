@@ -16,10 +16,13 @@ Covers the contract from SCA-452 (round 2):
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 import json
+import re
 
+from fastapi import BackgroundTasks
 import pytest
 
 import os
@@ -32,8 +35,11 @@ os.environ.setdefault(
 # other suites' account-deletion wipes into real Typesense network attempts
 # (round-2 regression). Each test sets the env it needs via `index_env`.
 
+from config import stt_cap_dispatch
 from database import conversations as conversations_db
+from database import go_conversation_purge, proactivity
 from database import helpers as database_helpers
+from routers import conversations as routes
 from utils.conversations import lifecycle as conversations_lifecycle
 from utils.conversations import typesense_index
 from utils.conversations.typesense_index import (
@@ -80,10 +86,12 @@ def _fake_typesense() -> tuple[MagicMock, dict]:
         return doc
 
     def _delete_filter(params):
-        filter_by = params.get("filter_by", "")
-        quoted = [value for value in filter_by.split("`") if value and ":" not in value and "[" not in value]
-        user_id = quoted[0] if quoted else None
-        to_delete = [doc_id for doc_id, doc in docs_store.items() if doc.get("userId") == user_id]
+        wanted = dict(
+            re.fullmatch(r"(\w+):=`([^`]*)`", clause).groups() for clause in params["filter_by"].split(" && ")
+        )
+        to_delete = [
+            doc_id for doc_id, doc in docs_store.items() if all(doc.get(key) == value for key, value in wanted.items())
+        ]
         for doc_id in to_delete:
             docs_store.pop(doc_id, None)
         return {"num_deleted": len(to_delete)}
@@ -451,6 +459,68 @@ class TestDelete:
         assert delete_conversation_index_doc(UID, CONVERSATION_ID) is True
         assert docs_store == {}
 
+    def test_delete_matches_the_owner_as_well_as_the_id(self, mock_typesense):
+        _, docs_store = mock_typesense
+        docs_store[CONVERSATION_ID] = {"id": CONVERSATION_ID, "userId": "other-owner"}
+
+        # Nothing to remove for this owner is still a success: released clients retry.
+        assert delete_conversation_index_doc(UID, CONVERSATION_ID) is True
+        assert set(docs_store) == {CONVERSATION_ID}
+
+    def test_an_id_that_cannot_be_quoted_is_not_sent(self, mock_typesense):
+        typesense_client, docs_store = mock_typesense
+        docs_store[CONVERSATION_ID] = {"id": CONVERSATION_ID, "userId": UID}
+
+        assert delete_conversation_index_doc(UID, f"{CONVERSATION_ID}` || id:=") is False
+        typesense_client.collections.__getitem__.return_value.documents.delete.assert_not_called()
+        assert set(docs_store) == {CONVERSATION_ID}
+
+    def test_delete_route_keeps_204_for_an_unknown_id(self, monkeypatch, mock_typesense):
+        _, docs_store = mock_typesense
+        docs_store[CONVERSATION_ID] = {"id": CONVERSATION_ID, "userId": "other-owner"}
+        db = MagicMock()
+        db.collection.return_value.document.return_value.get.return_value = _Snapshot({})
+        db.collection.return_value.document.return_value.collection.return_value.document.return_value = _Ref(
+            _Snapshot(None)
+        )
+        db.transaction.return_value = _Transaction()
+        monkeypatch.setattr(conversations_db, "db", db)
+        for name in (
+            "delete_pipeline_ledger_row",
+            "invalidate_people_stats_cache",
+            "stop_quiet_check_for_conversation",
+        ):
+            monkeypatch.setattr(conversations_db, name, MagicMock())
+        monkeypatch.setattr(conversations_db, "bump_conversation_epoch", lambda *a, **k: nullcontext())
+        monkeypatch.setattr(conversations_db.speaker_auto_enroll, "retract_conversation", MagicMock())
+        monkeypatch.setattr(conversations_db, "leave_capture_group", MagicMock())
+        monkeypatch.setattr(go_conversation_purge, "delete_document", MagicMock())
+        monkeypatch.setattr(proactivity, "purge_source_items", MagicMock())
+        monkeypatch.setattr(stt_cap_dispatch, "any_execution_admission_enabled", lambda uid: False)
+        monkeypatch.setattr(routes.conversation_tombstones, "is_deleted", lambda uid, cid: False)
+        monkeypatch.setattr(routes.conversation_tombstones, "record_deletion", MagicMock())
+        monkeypatch.setattr(conversations_db, "get_conversation_raw_snapshot", lambda *a, **k: None)
+        monkeypatch.setattr(routes, "_legal_hold_defers_delete", lambda uid: False)
+        monkeypatch.setattr(routes, "destructive_operation_gate", lambda *a, **k: nullcontext())
+        monkeypatch.setattr(routes, "deferred_batch_purges", lambda uid: nullcontext())
+        for name in (
+            "delete_owner_prompt_embedding_cache",
+            "delete_privacy_conversation_audio",
+            "delete_conversation_screen_frames",
+            "delete_vector",
+            "delete_transcript_chunk_vectors",
+            "record_product_event",
+        ):
+            monkeypatch.setattr(routes, name, MagicMock())
+        monkeypatch.setattr(routes, "delete_conversation_and_frame_evidence", conversations_db.delete_conversation)
+
+        response = routes.delete_conversation(
+            CONVERSATION_ID, BackgroundTasks(), cascade=False, http_request=None, uid=UID
+        )
+
+        assert response.status_code == 204
+        assert set(docs_store) == {CONVERSATION_ID}
+
     def test_delete_ignores_the_kill_switch(self, mock_typesense, monkeypatch):
         monkeypatch.setenv(typesense_index.CONVERSATION_INDEX_WRITES_ENV, "0")
         _, docs_store = mock_typesense
@@ -466,21 +536,13 @@ class TestDelete:
             pass
 
         ObjectNotFound.__module__ = "typesense.exceptions"
-        failing_doc = MagicMock()
-        failing_doc.delete.side_effect = ObjectNotFound("not found")
-        typesense_client.collections.__getitem__.return_value.documents.__getitem__.side_effect = (
-            lambda doc_id: failing_doc
-        )
+        typesense_client.collections.__getitem__.return_value.documents.delete.side_effect = ObjectNotFound("not found")
 
         assert delete_conversation_index_doc(UID, "missing-conv") is True
 
     def test_typesense_down_does_not_raise_on_delete(self, mock_typesense):
         typesense_client, _ = mock_typesense
-        failing_doc = MagicMock()
-        failing_doc.delete.side_effect = Exception("timeout")
-        typesense_client.collections.__getitem__.return_value.documents.__getitem__.side_effect = (
-            lambda doc_id: failing_doc
-        )
+        typesense_client.collections.__getitem__.return_value.documents.delete.side_effect = Exception("timeout")
 
         assert delete_conversation_index_doc(UID, CONVERSATION_ID) is False
 
@@ -756,9 +818,7 @@ class TestFailOpenWiring:
 
         broken_client = MagicMock()
         broken_client.collections.__getitem__.return_value.documents.upsert.side_effect = Exception("typesense down")
-        broken_client.collections.__getitem__.return_value.documents.__getitem__.side_effect = Exception(
-            "typesense down"
-        )
+        broken_client.collections.__getitem__.return_value.documents.delete.side_effect = Exception("typesense down")
         monkeypatch.setattr(typesense_index, "_typesense_client", lambda: broken_client)
         monkeypatch.setattr(typesense_index, "_resolve_default_db_client", lambda: _policy_db())
         # The projection read must be faked like the other I/O seams: against

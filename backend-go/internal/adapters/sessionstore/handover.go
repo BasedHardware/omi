@@ -33,6 +33,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		moved = new(string(raw))
 	}
 	var handles []string
+	var seconds float64
 	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET
 		state=CASE WHEN $6::jsonb IS NULL THEN 'complete' ELSE 'pending' END,
 		route=CASE WHEN $6::jsonb IS NULL THEN c.route ELSE 'modulate' END,
@@ -46,8 +47,8 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 			ELSE (COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',$6::jsonb) END
 		FROM sessions s
 		WHERE c.route='gpu' AND ($5 OR c.attempts >= $4) AND `+liveComputeReservation+` AND `+visibleSession+`
-		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END`,
-		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles)
+		RETURNING CASE WHEN c.kind='external_upload' THEN c.upload_ids END,c.capture_end_s-c.capture_start_s`,
+		a.Tenant(), key, token, maxAttempts, terminal, moved).Scan(&handles, &seconds)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -59,6 +60,7 @@ func (s *Store) HandoverGPU(ctx context.Context, a queue.Admitting, key session.
 		return true, nil
 	}
 	s.observeHandoverTo("no_speech")
+	s.observeAudio(AudioEvent{Kind: "completed", Outcome: "silence", Seconds: seconds})
 	if s.observeRoute != nil {
 		s.observeRoute(session.GPU, "settled")
 	}
@@ -77,34 +79,47 @@ func (s *Store) HandoverSoniox(ctx context.Context, a queue.Admitting, key sessi
 	if err := a.Err(); err != nil {
 		return false, err
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE session_chunks c SET state='pending',route='soniox',attempts=0,reservation=NULL,reserved_at=NULL,
+	var seconds float64
+	err := s.pool.QueryRow(ctx, `UPDATE session_chunks c SET state='pending',route='soniox',attempts=0,reservation=NULL,reserved_at=NULL,
 			lease_until=NULL,authorized_at=NULL,ready_at=statement_timestamp()
 		FROM sessions s
-		WHERE c.route='modulate' AND c.authorized_at IS NOT NULL AND `+handedOver+` AND `+liveComputeReservation+` AND `+visibleSession, a.Tenant(), key, token)
-	if tag.RowsAffected() == 1 {
-		s.observeHandoverTo("soniox")
+		WHERE c.route='modulate' AND c.authorized_at IS NOT NULL AND `+handedOver+` AND `+liveComputeReservation+` AND `+visibleSession+`
+		RETURNING c.capture_end_s-c.capture_start_s`, a.Tenant(), key, token).Scan(&seconds)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
 	}
-	return tag.RowsAffected() == 1, err
+	if err != nil {
+		return false, err
+	}
+	s.observeHandoverTo("soniox")
+	// Modulate answered with no words: a paid attempt, ended empty.
+	s.observeAudio(AudioEvent{Vendor: string(session.Modulate), VendorOutcome: "empty_validated", Seconds: seconds})
+	return true, nil
 }
 
-// reopenable is a chunk whose GPU failure left nothing transcribed. Only
+// gpuFailed is a chunk whose GPU failure left nothing transcribed. Only
 // FailGPU leaves a failed GPU row unsettled: cancellation, erasure, deletion,
 // privacy refusal, engine seals and allowance or lease expiry all stamp
 // settled_at.
-const reopenable = `c.state='failed' AND c.route='gpu' AND c.kind='external_upload' AND c.settled_at IS NULL
-	AND s.uid=c.uid AND s.session_id=c.session_id AND ` + visibleSession
+const gpuFailed = `(c.state='failed' AND c.route='gpu' AND c.settled_at IS NULL)`
+
+const reopenScope = `c.kind='external_upload' AND s.uid=c.uid AND s.session_id=c.session_id AND ` + visibleSession
+
+const reopenable = `(` + gpuFailed + ` OR ` + expiredHold + `) AND ` + reopenScope
 
 // Reopenable reports whether a new upload of this chunk's audio may reopen it,
-// so intake knows to stage that audio again.
-func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) (bool, error) {
-	if err := a.Err(); err != nil || !s.SecondTranscriber {
-		return false, err
+// so intake knows to stage that audio again, and whether that copy must be new.
+func (s *Store) Reopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) (reopen, replace bool, err error) {
+	if err = a.Err(); err != nil || !s.SecondTranscriber {
+		return false, false, err
 	}
-	_, err := s.checkedReopenable(ctx, a, key)
+	if _, err = s.checkedReopenable(ctx, a, key); err == nil {
+		err = s.pool.QueryRow(ctx, replaceCopySQL, a.Tenant(), key).Scan(&replace)
+	}
 	if errors.Is(err, pgx.ErrNoRows) || errors.Is(err, session.ErrDeleted) {
-		return false, nil
+		return false, false, nil
 	}
-	return err == nil, err
+	return err == nil, replace, err
 }
 
 func (s *Store) checkedReopenable(ctx context.Context, a queue.Admitting, key session.IdempotencyKey) (*int64, error) {
@@ -123,7 +138,8 @@ func (s *Store) ReopenableUpload(ctx context.Context, a queue.Admitting, handle 
 	if err := a.Err(); err != nil || !s.SecondTranscriber {
 		return false, err
 	}
-	rows, err := s.pool.Query(ctx, `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,settled_at FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
+	rows, err := s.pool.Query(ctx, `WITH c AS MATERIALIZED (SELECT uid,session_id,chunk_key,state,route,kind,settled_at,
+			allowance_deadline,authorized_at,result,object_uri,staging_purge_at,staging_purge_if_refused_at,metadata FROM session_chunks WHERE upload_ids @> ARRAY[$2::text])
 		SELECT c.chunk_key FROM c,sessions s WHERE c.uid=$1 AND `+reopenable, a.Tenant(), handle)
 	if err != nil {
 		return false, err
@@ -133,7 +149,7 @@ func (s *Store) ReopenableUpload(ctx context.Context, a queue.Admitting, handle 
 		return false, err
 	}
 	for _, key := range keys {
-		if ok, err := s.Reopenable(ctx, a, key); ok || err != nil {
+		if ok, _, err := s.Reopenable(ctx, a, key); ok || err != nil {
 			return ok, err
 		}
 	}
@@ -174,7 +190,7 @@ func reopen(ctx context.Context, tx pgx.Tx, c session.Chunk) (bool, error) {
 			attempts=0,authorized_at=NULL,ready_at=statement_timestamp(),staging_purge_at=NULL,staging_purge_if_refused_at=NULL,
 			metadata=(COALESCE(c.metadata,'{}'::jsonb)-'vendor_spans')||jsonb_build_object('gpu_handover',
 				jsonb_build_array(jsonb_build_object('start',0,'end',c.capture_end_s-c.capture_start_s)))
-		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND `+reopenable+`
+		FROM sessions s WHERE c.uid=$1 AND c.chunk_key=$2 AND `+gpuFailed+` AND `+reopenScope+`
 		RETURNING c.uid,c.session_id
 	)
 	UPDATE sessions s SET last_chunk_at=clock_timestamp(),empty_at=NULL,

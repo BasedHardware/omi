@@ -121,7 +121,10 @@ func incumbentReply(code int, body string) *http.Response {
 func (f *uploads) wave(t *testing.T, send uploadTransport) {
 	t.Helper()
 	f.b.mode = ModeRoutes
-	u, err := f.b.uploadUnit(clock.Fixed{T: time.Unix(1800000100, 0)})
+	// Bound as the registry binds it, so a route field the binding drops is missing here too.
+	u, err := readUnit(synchttp.UploadDeclaration(userstail.BYOKHeaders()), func(b *batch) (apix.Unit, error) {
+		return b.uploadUnit(clock.Fixed{T: time.Unix(1800000100, 0)})
+	}).bind(f.b)
 	if err != nil {
 		t.Fatal(err)
 	}

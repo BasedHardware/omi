@@ -79,7 +79,7 @@ class _ReaderStore(_Client):
                     snapshot = SimpleNamespace(exists=False, to_dict=lambda: None)
             else:
                 exists = collection == 'deleted_conversations' and cid in self.tombstones
-                snapshot = SimpleNamespace(exists=exists, to_dict=lambda: None)
+                snapshot = SimpleNamespace(id=cid, exists=exists, to_dict=lambda: None)
             snapshot.reference = ref
             return snapshot
 
@@ -155,6 +155,7 @@ def test_mcp_projects_visibility_on_search_and_detail(store, monkeypatch):
 def test_authorized_integration_only_receives_surviving_card(store, monkeypatch):
     app = {'id': 'app', 'external_integration': {'actions': [{'action': 'read_conversations'}]}}
     monkeypatch.setattr(integration.apps_utils, 'get_api_key_by_hash_db', lambda app_id, key: {'id': app_id})
+    monkeypatch.setattr(integration.apps_utils, 'get_app_by_id_db', lambda app_id: app)
     monkeypatch.setattr(integration.apps_db, 'get_app_by_id_db', lambda app_id: app)
     monkeypatch.setattr(integration, 'search_conversations', _index)
     result = integration.search_conversations_via_integration(
@@ -454,7 +455,7 @@ def test_shared_and_owner_views_require_live_reciprocal_sources(store, monkeypat
     calls = []
     read = store.get_all
 
-    def masked(refs, field_paths):
+    def masked(refs, field_paths, **kwargs):
         if any(ref.path.endswith('/source') for ref in refs):
             assert not set(field_paths).intersection({'transcript_segments', 'audio_files', 'structured'})
             calls.append(len(refs))
@@ -462,7 +463,7 @@ def test_shared_and_owner_views_require_live_reciprocal_sources(store, monkeypat
                 raise TimeoutError
             if reason == 'missing':
                 return []
-        return read(refs, field_paths)
+        return read(refs, field_paths, **kwargs)
 
     monkeypatch.setattr(store, 'get_all', masked)
     if reason in ('ordinary', 'separate', 'claim_marker'):
@@ -484,3 +485,21 @@ def test_shared_and_owner_views_require_live_reciprocal_sources(store, monkeypat
         with pytest.raises(shared_chat.SharedConversationUnavailable):
             shared_chat.resolve_shared_public_conversation('visible')
     assert calls == [2, 2, 2]
+
+
+@pytest.mark.parametrize(
+    'read',
+    [routes.get_conversation_photos, routes.get_conversation_transcripts_by_models, routes.get_conversation_analytics],
+)
+def test_detail_readers_require_visible_source_before_enrichment(store, monkeypatch, read):
+    store.tombstones.add('visible')
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('supplemental data loaded before visibility check')
+
+    monkeypatch.setattr(routes.conversations_db, 'get_conversation_photos', unexpected)
+    monkeypatch.setattr(routes.conversations_db, 'get_conversation_transcripts_by_model', unexpected)
+    monkeypatch.setattr(routes, 'deserialize_conversation', unexpected)
+    with pytest.raises(HTTPException) as error:
+        read('visible', uid=UID)
+    assert error.value.status_code == 404

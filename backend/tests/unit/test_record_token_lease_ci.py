@@ -1,7 +1,9 @@
 """The strongest local lease proofs must have an automatic CI caller."""
 
 from functools import lru_cache
+import os
 from pathlib import Path
+import subprocess
 import yaml
 import pytest
 
@@ -40,6 +42,27 @@ def test_transaction_and_lifecycle_proofs_are_in_the_emulator_ci_lane():
     steps = workflow['jobs']['emulator-proofs']['steps']
     assert any('redis-server' in step.get('run', '') and 'ffmpeg' in step.get('run', '') for step in steps)
     assert any('run-emulator-proofs.sh' in step.get('run', '') for step in steps)
+
+
+def test_emulator_deals_run_every_proof_exactly_once():
+    def labels(shard):
+        # `true` stands in for Python, so every dealt proof reports PASS at once.
+        env = {**os.environ, 'PYTHON': 'true', 'FIRESTORE_EMULATOR_HOST': '127.0.0.1:1', 'EMULATOR_PROOF_SHARD': shard}
+        result = subprocess.run(
+            ['bash', str(ROOT / 'backend/scripts/run-emulator-proofs.sh')], env=env, capture_output=True, text=True
+        )
+        assert result.returncode == 0, result.stderr
+        return [line.removeprefix('PASS ') for line in result.stdout.splitlines() if line.startswith('PASS ')]
+
+    workflow = yaml.safe_load((ROOT / '.github/workflows/backend-emulator-proofs.yml').read_text())
+    step = next(s for s in workflow['jobs']['emulator-proofs']['steps'] if s.get('name') == 'Run emulator proofs')
+    assert 'for deal in 1 2 3; do\n  run_deal "$deal/3"' in step['run']
+    assert 'if ! run_deal timing' in step['run']
+    # Deals start together, and firebase-tools shares one hub file per project in the temp directory.
+    assert 'TMPDIR="$RUNNER_TEMP/deal-$name" EMULATOR_PROOF_SHARD=' in step['run']
+    dealt = [labels(shard) for shard in ('1/3', '2/3', '3/3', 'timing')]
+    assert all(dealt)
+    assert sorted(label for deal in dealt for label in deal) == sorted(labels(''))
 
 
 def test_real_promql_proof_is_required_in_local_and_ci_manifests():

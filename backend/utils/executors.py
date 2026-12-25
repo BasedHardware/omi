@@ -24,6 +24,8 @@ Provides shared executors with strict separation (bulkhead pattern):
   starve normal post-processing.
 - erasure_executor: conversation batch purges and accepted-delete erasures
   (conversation-erasure queue), apart from account-deletion wipes.
+- account_purge_executor: object deletes of account wipes. All wipes in a process share its
+  few workers, so a huge account cannot crowd out uploads and reads on storage_executor.
 - storage_executor: audio file precaching, GCS operations.
 - pinecone_shutdown: lazy single-worker mutation settlement, isolated from
   provider calls and the event loop's default executor during termination.
@@ -57,7 +59,6 @@ from contextlib import contextmanager
 from typing import Any, Callable, Coroutine, Dict, List, ParamSpec, TypeVar, cast
 
 from prometheus_client import REGISTRY, Gauge
-from config.backend_sync_workers import worker_budget, worker_directory
 from config.occasion_conversations import LIFECYCLE_V2_MODE_ENV
 from utils.executor_marks import holds_provider_permit
 from config.refactor_modes import serving_for
@@ -123,10 +124,6 @@ class MonitoredThreadPoolExecutor(ThreadPoolExecutor):
     def __init__(
         self, name: str, *, max_queue_size: int | None = None, wait_on_saturation: bool = False, **kwargs: Any
     ):
-        if kwargs.get('max_workers') is not None:
-            kwargs['max_workers'] = worker_budget(kwargs['max_workers'])
-        if max_queue_size is not None and worker_directory():
-            max_queue_size //= 2
         super().__init__(**kwargs)
         self.name = name
         EXECUTOR_MAX_WORKERS.labels(executor=name).set(self._max_workers)
@@ -349,48 +346,21 @@ batch_vocabulary_executor = MonitoredThreadPoolExecutor(
 )
 stripe_executor = MonitoredThreadPoolExecutor(name="stripe", max_workers=4, thread_name_prefix="stripe")
 sync_executor = MonitoredThreadPoolExecutor(name="sync", max_workers=16, thread_name_prefix="sync")
-# The from-segments route bounds its auth dependency by the request deadline. A
+# Auth dependencies under a request deadline are bounded by it. A
 # stalled identity/Firestore call cannot be interrupted, so the wait is
 # abandoned at the deadline; this pool holds those abandoned calls apart from
 # the critical pool that gates every other request.
 auth_deadline_executor = MonitoredThreadPoolExecutor(
     name="auth_deadline", max_workers=16, max_queue_size=64, thread_name_prefix="auth-deadline"
 )
-# The HTTP waiter can leave while an admitted segment upload finishes. Keep
-# those workers bounded and isolated from completed retries on the DB pool.
+# Uploads no durable job can take run their notes here, and may outlive the HTTP wait.
+# Bounded and apart from the shared postprocess pool, which they could otherwise fill.
 from_segments_executor = MonitoredThreadPoolExecutor(
     name="from_segments",
     max_workers=8,
     max_queue_size=4,
     wait_on_saturation=True,
     thread_name_prefix="from-segments",
-)
-# Isolate read-only enrichment calls which can outlive their stage waiter.
-# Covers every active from_segments (8), ios_from_segments (4), and
-# macos_from_segments (8) worker plus headroom for abandoned reads.
-from_segments_enrichment_executor = MonitoredThreadPoolExecutor(
-    name="from_segments_enrichment",
-    max_workers=20,
-    max_queue_size=8,
-    wait_on_saturation=True,
-    thread_name_prefix="from-segments-enrichment",
-)
-# Keyed iOS work can outlive the HTTP wait. Keep its longer provider calls
-# from filling the pool used by the other from-segments clients.
-ios_from_segments_executor = MonitoredThreadPoolExecutor(
-    name="ios_from_segments",
-    max_workers=4,
-    max_queue_size=4,
-    wait_on_saturation=True,
-    thread_name_prefix="ios-from-segments",
-)
-# The same for keyed macOS uploads, kept apart so long Mac notes cannot hold up iOS.
-macos_from_segments_executor = MonitoredThreadPoolExecutor(
-    name="macos_from_segments",
-    max_workers=8,
-    max_queue_size=4,
-    wait_on_saturation=True,
-    thread_name_prefix="macos-from-segments",
 )
 # Optional per-window LID must not hold the shared sync coordination pool.
 # Bound outstanding calls; run_blocking awaits capacity without blocking a loop.
@@ -422,6 +392,10 @@ cleanup_executor = MonitoredThreadPoolExecutor(name="cleanup", max_workers=4, th
 # never waits here against its dispatch deadline, and a cleanup burst never waits in
 # front of account wipes on cleanup's four workers.
 erasure_executor = MonitoredThreadPoolExecutor(name="erasure", max_workers=20, thread_name_prefix="erasure")
+# Leaves only: cleanup_executor's four wipes submit here and wait.
+account_purge_executor = MonitoredThreadPoolExecutor(
+    name="account_purge", max_workers=16, thread_name_prefix="account-purge"
+)
 storage_executor = MonitoredThreadPoolExecutor(name="storage", max_workers=128, thread_name_prefix="storage")
 # Revalidation is the bounded fan-out after batch identity decoding. Keep it
 # shared across conversations so concurrent passes cannot each create a pool.
@@ -514,14 +488,12 @@ _ALL_EXECUTORS = [
     sync_executor,
     auth_deadline_executor,
     from_segments_executor,
-    from_segments_enrichment_executor,
-    ios_from_segments_executor,
-    macos_from_segments_executor,
     record_language_executor,
     intake_vad_executor,
     postprocess_executor,
     cleanup_executor,
     erasure_executor,
+    account_purge_executor,
     storage_executor,
     batch_identity_revalidation_executor,
     batch_identity_lookup_executor,

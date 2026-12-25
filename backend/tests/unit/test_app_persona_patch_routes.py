@@ -68,8 +68,14 @@ def failing_upload(monkeypatch, storage):
 
 def _stub_app_store(monkeypatch, events, stored):
     """Shared by both PATCH routes: read returns `stored`, writes are recorded, cache drop is a no-op."""
-    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda app_id, uid: dict(stored))
+    monkeypatch.setattr(apps_router, 'get_available_app_by_id', lambda app_id, uid, fresh=False: dict(stored))
     monkeypatch.setattr(apps_router, 'update_app_in_db', lambda data: events.append(('db', data.get('image'))))
+
+    def _save(persona_id, uid, edit, **_):
+        events.append(('db', edit.get('image')))
+        return {**stored, **edit}
+
+    monkeypatch.setattr(apps_router, 'save_persona_edit', _save)
     monkeypatch.setattr(apps_router, 'delete_app_cache_by_id', lambda *a, **k: None)
 
 
@@ -138,7 +144,7 @@ def _persona_patch(monkeypatch, events, payload, stored=None, file=None):
     monkeypatch.setattr(apps_router, 'run_blocking', _run_blocking)
     _stub_app_store(monkeypatch, events, stored)
     monkeypatch.setattr(apps_router, 'claim_username', lambda *a: None)
-    monkeypatch.setattr(apps_router, 'generate_persona_desc', lambda uid, name: 'generated')
+    monkeypatch.setattr(apps_router, 'generate_persona_desc', lambda uid, name, sources: 'generated')
     monkeypatch.setattr(apps_router, 'generated_compute_configured', lambda: False)
 
     async def _prompt(uid, persona):
@@ -186,13 +192,13 @@ def test_persona_patch_tolerates_null_or_absent_connected_accounts(monkeypatch, 
 
 
 def test_upload_logo_unlinks_staging_on_success(storage, staging):
-    assert apps_router._upload_logo('app-1', b'png') == NEW_LOGO
+    assert apps_router._upload_logo('app-1', b'png') == NEW_LOGO  # pyright: ignore[reportPrivateUsage]
     assert not list(staging.iterdir())
 
 
 def test_upload_logo_unlinks_staging_on_failure(failing_upload, staging):
     with pytest.raises(RuntimeError):
-        apps_router._upload_logo('app-1', b'png')
+        apps_router._upload_logo('app-1', b'png')  # pyright: ignore[reportPrivateUsage]
     assert not list(staging.iterdir())
 
 
@@ -204,5 +210,5 @@ def test_a_username_another_account_holds_is_a_409(monkeypatch):
     monkeypatch.setattr(apps_router, 'claim_username', taken)
 
     with pytest.raises(apps_router.HTTPException) as error:
-        asyncio.run(apps_router._claim_username('alice', 'uid-b'))
+        asyncio.run(apps_router._claim_username('alice', 'uid-b'))  # pyright: ignore[reportPrivateUsage]
     assert error.value.status_code == 409

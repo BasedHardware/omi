@@ -11,6 +11,7 @@ import (
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/sessionstore"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/clock"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -45,7 +46,7 @@ func TestHiddenTextReachesOneConversation(t *testing.T) {
 }
 
 // The recording a live session was bound to is unknown once it was closed.
-func TestHiddenLiveTextWaitsForAnyDeletion(t *testing.T) {
+func TestHiddenLiveTextWaitsForPossibleDeletion(t *testing.T) {
 	for _, tc := range []struct {
 		name            string
 		deleted, before bool
@@ -184,4 +185,139 @@ func TestHeldAudioReleasedDaysLaterGetsItsConversation(t *testing.T) {
 	})
 	f.settle()
 	f.checkOneConversation()
+}
+
+// Simulate an older worker losing the device binding. The upload can only
+// reappear if every deletion excludes its original live recording.
+func TestLostMatchDeletionWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		markers []map[string]any
+		publish bool
+	}{
+		{"only later legacy deletions", []map[string]any{{"created_at": time.Hour + time.Microsecond}, {"created_at": 2 * time.Hour}}, true},
+		{"at legacy margin", []map[string]any{{"created_at": time.Hour}}, false},
+		{"exact start just later", []map[string]any{{"created_at": time.Minute, "started_at": time.Microsecond}}, true},
+		{"exact start at end", []map[string]any{{"created_at": 2 * time.Hour, "started_at": time.Duration(0)}}, false},
+		{"start moved past the upload by first server audio", []map[string]any{{"created_at": -4 * time.Minute, "started_at": 5 * time.Minute}}, false},
+		{"created at end with a later start", []map[string]any{{"created_at": time.Duration(0), "started_at": time.Minute}}, false},
+		{"later card beside its own earlier recording", []map[string]any{
+			{"created_at": time.Minute, "started_at": time.Minute},
+			{"created_at": -4 * time.Minute, "started_at": -4 * time.Minute},
+		}, false},
+		{"earlier deletion among later ones", []map[string]any{
+			{"created_at": 2 * time.Hour},
+			{"created_at": -time.Minute},
+		}, false},
+		{"missing creation", []map[string]any{{"started_at": time.Hour}}, false},
+		{"invalid creation", []map[string]any{{"created_at": "bad"}}, false},
+		{"unknown start", []map[string]any{{"created_at": 2 * time.Hour, "started_at": nil}}, false},
+		{"invalid start", []map[string]any{{"created_at": 2 * time.Hour, "started_at": "bad"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _ := openDeviceUpload(t)
+			f.runtime.writer.Clock = clock.System{}
+			f.closeEmpty(true)
+			ctx := t.Context()
+			var end time.Time
+			if err := f.pool.QueryRow(ctx, "SELECT to_timestamp(capture_end_s) FROM sessions").Scan(&end); err != nil {
+				t.Fatal(err)
+			}
+			user := f.db.Raw.Collection("users").Doc(f.uid)
+			for _, marker := range tc.markers {
+				for key, offset := range marker {
+					if d, ok := offset.(time.Duration); ok {
+						marker[key] = end.Add(d)
+					}
+				}
+				marker["deleted_at"] = time.Now()
+				if _, err := user.Collection("deleted_conversations").NewDoc().Set(ctx, marker); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.reopenHidden()
+			if tc.publish {
+				for range 2 {
+					if err := f.publishExternal(f.runtime.writer); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if f.count("SELECT count(*) FROM sessions WHERE conversation_id='recording' AND flushed=revision") != 1 ||
+					f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) {
+					t.Fatal("did not publish to exactly the original recording")
+				}
+				return
+			}
+			for range 2 {
+				if err := f.publishExternal(f.runtime.writer); !errors.Is(err, session.ErrMissingBinding) {
+					t.Fatalf("publish: %v", err)
+				}
+			}
+			if f.count("SELECT count(*) FROM sessions WHERE conversation_id IS NULL AND deleted_at IS NULL") != 1 ||
+				f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) || f.recording()["sync_batch_session_id"] != nil {
+				t.Fatal("a possible deletion did not keep the text hidden")
+			}
+		})
+	}
+}
+
+// The surviving conversation can start later than the lost recording.
+// Acceptance hides the upload even before the donor's own marker lands.
+func TestLostMatchMergedThenDeleted(t *testing.T) {
+	f, _ := openDeviceUpload(t)
+	f.runtime.writer.Clock = clock.System{}
+	f.closeEmpty(true)
+	donor := f.recording()
+	f.setConversation("survivor", map[string]any{"created_at": time.Now(), "started_at": time.Now(), "sync_merged_from": []any{"recording"}})
+	f.mergeAway("recording", "survivor")
+	f.reopenHidden()
+	user := f.db.Raw.Collection("users").Doc(f.uid)
+	survivor, err := user.Collection("conversations").Doc("survivor").Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The original binding is gone, so recovery has only deletion evidence.
+	f.removeConversation("recording")
+	f.removeConversation("survivor")
+	for _, deleted := range []struct {
+		id  string
+		row map[string]any
+	}{{"survivor", survivor.Data()}, {"recording", donor}} {
+		marker := docstore.ConversationTombstone(deleted.id, deleted.row, time.Now())
+		if _, err := user.Collection("deleted_conversations").Doc(deleted.id).Set(t.Context(), marker); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.publishExternal(f.runtime.writer); !errors.Is(err, session.ErrMissingBinding) ||
+			f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) {
+			t.Fatalf("deleting %s exposed the lost upload: %v", deleted.id, err)
+		}
+	}
+}
+
+// A legacy survivor alone looks unrelated. Its redirect must protect the
+// original recording until deletion writes the donor's own tombstone.
+func TestLostMatchLegacySurvivorDuringCleanup(t *testing.T) {
+	f, _ := openDeviceUpload(t)
+	f.runtime.writer.Clock = clock.System{}
+	f.closeEmpty(true)
+	f.reopenHidden()
+	donor := f.recording()
+	f.setConversation("survivor", map[string]any{"created_at": time.Now(), "sync_merged_from": []any{"recording"}})
+	// Closing as empty cleared the session binding before the merge.
+	f.setConversation("recording", map[string]any{"deleted": true, "sync_merged_into": "survivor"})
+	markers := f.db.Raw.Collection("users").Doc(f.uid).Collection("deleted_conversations")
+	for _, deleted := range []struct {
+		id      string
+		created any
+	}{{"survivor", time.Now()}, {"recording", donor["created_at"]}} {
+		legacy := map[string]any{"created_at": deleted.created, "deleted_at": time.Now()}
+		if _, err := markers.Doc(deleted.id).Set(t.Context(), legacy); err != nil {
+			t.Fatal(err)
+		}
+		f.removeConversation(deleted.id)
+		if err := f.publishExternal(f.runtime.writer); !errors.Is(err, session.ErrMissingBinding) ||
+			f.db.Exists(t, "users/"+f.uid+"/conversations/"+f.sid) {
+			t.Fatalf("published after deleting %s: %v", deleted.id, err)
+		}
+	}
 }

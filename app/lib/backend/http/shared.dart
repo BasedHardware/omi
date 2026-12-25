@@ -738,6 +738,10 @@ Future<http.Response> sendUncaughtApiCall({
   return response;
 }
 
+/// A caller that owns bounded diagnostics can distinguish null responses
+/// without receiving an exception containing a URL or a response body.
+enum ApiNoResponse { authUnavailable, timeout, connection, unexpected }
+
 Future<http.Response?> makeApiCall({
   required String url,
   required Map<String, String> headers,
@@ -749,6 +753,7 @@ Future<http.Response?> makeApiCall({
   bool signOutOn401 = true,
   ApiExecutionSeams? execution,
   bool Function()? canSend,
+  void Function(ApiNoResponse)? onNoResponse,
 }) async {
   try {
     return await sendUncaughtApiCall(
@@ -766,11 +771,18 @@ Future<http.Response?> makeApiCall({
   } on AuthTokenUnavailableException catch (e) {
     await _handleAuthUnavailable(e,
         expireTerminalSession: signOutOn401 && (canSend?.call() ?? true), authService: execution?.auth);
+    onNoResponse?.call(ApiNoResponse.authUnavailable);
     Logger.debug('Authenticated HTTP request blocked before send: ${e.result.runtimeType}');
     return null;
   } catch (e, stackTrace) {
     Logger.debug('HTTP request failed: ${e.runtimeType}, $stackTrace');
-    if (!isTransientNetworkError(e)) {
+    if (onNoResponse != null) {
+      onNoResponse(e is TimeoutException
+          ? ApiNoResponse.timeout
+          : isTransientNetworkError(e) || e is http.ClientException
+              ? ApiNoResponse.connection
+              : ApiNoResponse.unexpected);
+    } else if (!isTransientNetworkError(e)) {
       PlatformManager.instance.crashReporter.reportCrash(e, stackTrace, userAttributes: {'method': method});
     }
     return null;

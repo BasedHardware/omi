@@ -52,7 +52,7 @@ class InMemoryFairUseDB:
     def get_fair_use_events(self, uid, limit=50):
         return [e for e in self.events if e['uid'] == uid][:limit]
 
-    def get_violation_counts(self, uid):
+    def get_violation_counts(self, uid, min_score):
         events = [e for e in self.events if e['uid'] == uid]
         now = datetime.utcnow()
         count_7d = sum(1 for e in events if e.get('enforcement_action', 'none') != 'none')

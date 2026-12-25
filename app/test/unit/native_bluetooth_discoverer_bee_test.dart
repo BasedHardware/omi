@@ -13,6 +13,14 @@ void main() {
       expect(NativeBluetoothDiscoverer.peripheralToDevice(_peripheral('Bee', [])).type, DeviceType.bee);
     });
 
+    test('Android expanded service identifies a nameless reset Bee', () {
+      final p = _peripheral('', ['0000d5c4-0000-1000-8000-00805f9b34fb']);
+      expect(NativeBluetoothDiscoverer.isSupportedPeripheral(p), isTrue);
+      final device = NativeBluetoothDiscoverer.peripheralToDevice(p);
+      expect(device.type, DeviceType.bee);
+      expect(device.name, 'Bee');
+    });
+
     test('a Bee advertising only the 16-bit service is a Bee', () {
       final p = _peripheral('', ['D5C4']);
       expect(NativeBluetoothDiscoverer.isSupportedPeripheral(p), isTrue);

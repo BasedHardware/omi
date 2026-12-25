@@ -644,6 +644,21 @@ class TestProviderRouting(unittest.TestCase):
             self.assertEqual(mod.main(["--event", event, "--app-id", "app", "--source-sha", ANDROID_SHA]), 0)
         return output.getvalue()
 
+    def test_android_pause_preserves_ios_and_skips_both_android_providers(self):
+        for direct in ("false", "true"):
+            for event in ("schedule", "workflow_dispatch"):
+                with self.subTest(direct=direct, event=event), patch.dict(
+                    mod.os.environ, ANDROID_INTERNAL_BUILD_PAUSED="true", ANDROID_INTERNAL_BUILD_DIRECT_GHA=direct
+                ), patch.object(mod, "last_built", return_value=None), patch.object(
+                    mod, "last_github_android_build"
+                ) as baseline, patch.object(mod, "app_commits_since", return_value=["HEAD"]), patch.object(
+                    mod, "ios_beta_wait", return_value=None
+                ), patch.object(mod, "dispatch") as cm, patch.object(mod, "dispatch_github_android") as gh:
+                    self.assertIn("android-internal-auto paused", self._main(event))
+                    cm.assert_called_once_with("app", "ios-internal-auto", "cm-token", "main", ANDROID_SHA)
+                    baseline.assert_not_called()
+                    gh.assert_not_called()
+
     def test_queued_ios_keeps_pending_count_and_dispatches_android(self):
         with patch.object(mod, "_api_get", return_value={"builds": [queued_ios()]}), patch.object(
             mod, "app_commits_since", return_value=["HEAD"]

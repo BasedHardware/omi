@@ -854,3 +854,77 @@ def test_new_audio_that_touches_no_processed_row_keeps_the_earliest_parent_choic
         ('u', 2),
     ]
     assert not any(row.get('sync_merged_into') for row in store.rows.values())
+
+
+# SCA-9435: a conversation with saved phone audio keeps its own id, and new audio beside it is never refused.
+SAVED = 'record_wal_device_original_v1'
+
+
+def saved_neighbours():
+    """An ordinary conversation, then one with saved phone audio, both within reach of audio at 1030."""
+    store = StrictFirestore()
+    row, _, _ = intake(store, chunk('seed', 1000))
+    del store.rows[('users', 'u', 'conversations', 'seed')]
+    for cid, at in (('plain', 1000), ('held', 1060)):
+        times = {key: chunk(cid, at)[key] for key in ('started_at', 'finished_at')}
+        segments = [{**row['transcript_segments'][0], 'id': f'{cid}-line', 'text': f'Words spoken in {cid}.'}]
+        store.rows[('users', 'u', 'conversations', cid)] = {
+            **deepcopy(row),
+            **times,
+            'id': cid,
+            'transcript_segments': segments,
+        }
+    store.rows[('users', 'u', 'sync_assignment', 'recent')] = {
+        'entries': [
+            {
+                **{key: chunk(cid, at)[key] for key in ('started_at', 'finished_at', 'source', 'client_device_id')},
+                'id': cid,
+                'is_locked': False,
+            }
+            for cid, at in (('plain', 1000), ('held', 1060))
+        ]
+    }
+    return store
+
+
+def test_new_audio_joins_a_conversation_with_saved_phone_audio():
+    store = saved_neighbours()
+    del store.rows[('users', 'u', 'conversations', 'plain')]
+    store.rows[('users', 'u', 'conversations', 'held')][SAVED] = 1
+    result, created, survivors = intake(store, chunk('late', 1075, text='More of the same talk.'), candidate_id='held')
+    assert result['id'] == 'held' and not created and survivors
+    assert store.rows[('users', 'u', 'conversations', 'held')][SAVED] == 1
+
+
+@pytest.mark.parametrize('saved', [False, True])
+def test_new_audio_between_conversations_never_absorbs_saved_phone_audio(saved):
+    store = saved_neighbours()
+    held = store.rows[('users', 'u', 'conversations', 'held')]
+    if saved:
+        held[SAVED] = 1
+    before = deepcopy(held)
+    result, created, survivors = intake(store, chunk('late', 1030, text='Said in between.'), candidate_id='plain')
+    # Either way the audio lands in the earlier conversation. Without the mark the later one is absorbed too.
+    assert result['id'] == 'plain' and not created and survivors
+    assert (store.rows[('users', 'u', 'conversations', 'held')] == before) is saved
+    assert ('held' in result['sync_merged_from']) is not saved
+
+
+def test_a_neighbour_may_join_a_conversation_with_saved_phone_audio():
+    store = saved_neighbours()
+    store.rows[('users', 'u', 'conversations', 'held')][SAVED] = 1
+    # The marked conversation keeps its id, so its archived audio stays within reach of a deletion.
+    result, created, survivors = intake(store, chunk('late', 1030, text='Said in between.'), target_id='held')
+    assert result['id'] == 'held' and not created and survivors
+    assert 'plain' in result['sync_merged_from']
+
+
+def test_a_retry_held_by_a_conversation_with_saved_phone_audio_returns_to_it():
+    store = saved_neighbours()
+    held = store.rows[('users', 'u', 'conversations', 'held')]
+    held[SAVED] = 1
+    plain = deepcopy(store.rows[('users', 'u', 'conversations', 'plain')])
+    result, created, _ = intake(store, chunk('held', 1060, text='Words spoken in held.'), candidate_id='plain')
+    assert result['id'] == 'held' and not created
+    assert store.rows[('users', 'u', 'conversations', 'plain')] == plain
+    assert len(store.rows[('users', 'u', 'conversations', 'held')]['transcript_segments']) == 1

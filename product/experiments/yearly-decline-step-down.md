@@ -65,6 +65,13 @@ at `users/{uid}.paywall_tests.yearly_decline` on the first eligible decline so i
      or not. Declined: collection of the yearly invoice is put back as it was, Stripe's retries go on, and no
      second automatic charge is ever made for that invoice.
 
+  Stripe sends `invoice.payment_failed` before it dates its next attempt, usually about 7 seconds after the
+  charge. The handler therefore asks again for up to a minute until the date is there, and neither notifies
+  nor charges while it is missing. If the invoice is tried again meanwhile (the customer's own try), it stops. **Correction, 2026-12-24:** from 2026-12-14 until this wait shipped, steps 2 and 3 ran
+  only when the date happened to be there in time. 16 of 21 `auto_monthly` invoices with a soft failure at
+  attempt 5 or later and a retry still to come got no notice, and no move was ever tried. Read the arm's
+  results from the release of the wait, not from 2026-12-14.
+
   Never automatically: before attempt N; without an accepted notice (no device, or no usable time zone); after
   a hard decline (expired, lost, stolen, pickup, incorrect number or CVC, invalid account,
   transaction_not_allowed, previously_declined_do_not_retry, Radar block, authentication_required, or any code

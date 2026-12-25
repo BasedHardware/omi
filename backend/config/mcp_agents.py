@@ -69,6 +69,11 @@ MCP_AGENTS = frozenset(
     | {"custom", "manual_key", "other_oauth", "unknown"}
 )
 
+# Hosted agents that can neither hold a long-poll open nor take an inbound webhook, so a pendant
+# prompt would wait in their voice inbox unread. The app hides Lead Agent for the same agents
+# (``ComputerAgent.supportsLeadAgent``).
+VOICE_INBOX_UNSUPPORTED_AGENTS = frozenset({"instinct"})
+
 
 def agent_for_key_name(name: object) -> str:
     """Label for an MCP API key from its name."""
@@ -79,6 +84,11 @@ def agent_for_key_name(name: object) -> str:
         return "manual_key"
     base = text[: -len(APP_KEY_SUFFIX)].strip().lower()
     return _KEY_NAME_AGENTS.get(base, "custom")
+
+
+def key_supports_voice_inbox(name: object) -> bool:
+    """Whether the agent holding a key with this name can receive pendant prompts."""
+    return agent_for_key_name(name) not in VOICE_INBOX_UNSUPPORTED_AGENTS
 
 
 def agent_for_oauth_client(client_id: Optional[str]) -> str:

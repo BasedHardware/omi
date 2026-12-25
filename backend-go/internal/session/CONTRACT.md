@@ -49,9 +49,16 @@ sync enrichment handler and its full Cloud Tasks queue name, handler and
 invoker at `GO_BATCH_SESSION_SUMMARY_QUEUE`, `GO_BATCH_SESSION_SUMMARY_HANDLER`
 and `GO_BATCH_SESSION_SUMMARY_INVOKER`.
 
-Sessions bind by a two-minute capture gap. A chunk bridging existing sessions
-joins the nearer interval, with the session ID resolving ties. Previously
-acknowledged chunks retain their session. The first publication with the
+Without a usable conversation ID, a chunk may join an open session of the same
+owner, kind and journal generation within a two-minute capture gap. Every chunk
+in that session must match its source, client device ID, lock state and clock
+trust. A guessed time (`untrusted_capture`) ignores any conversation ID and
+requires the same nonempty `recovery_id` on every piece of the recovered file.
+Old edges may omit it. Their guessed chunks are accepted separately.
+
+Among compatible sessions the nearest interval wins, with the session ID
+resolving ties. Previously acknowledged chunks retain their session, including
+in older mixed recordings. Deleted intervals still fence replays. The first publication with the
 Platform session transaction uses the placeholder version as a precondition.
 A version conflict or an ambiguous commit reads the current conversation so
 a retry preserves intervening edits.

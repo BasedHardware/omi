@@ -88,7 +88,6 @@ test_core_feature_headline_contract.py
 test_core_features_recording_rules.py
 test_credit_limit_notification_async.py
 test_cutover_evidence_readiness.py
-test_daily_summary_depth_prompt.py
 test_daily_summary_location_address_fill.py
 test_daily_summary_monitoring_contract.py
 test_db_resize_workflow.py
@@ -119,6 +118,7 @@ test_evaluate_conversation_flex.py
 test_export_openapi_hint.py
 test_external_oauth_public_contract.py
 test_fair_use_classifier_offload.py
+test_fast_collect.py
 test_fast_unit_duration_guard.py
 test_file_tools_sanitization.py
 test_finops_auth_http.py

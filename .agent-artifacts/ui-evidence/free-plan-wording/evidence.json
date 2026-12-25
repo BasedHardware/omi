@@ -1,0 +1,313 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-before-paywall-new-policy-dark.png",
+      "platform": "mobile-ios",
+      "description": "before: paywall, new-policy user, dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-before-paywall-new-policy-light.png",
+      "platform": "mobile-ios",
+      "description": "before: paywall, new-policy user, light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-before-kept-ready-new-policy-dark.png",
+      "platform": "mobile-ios",
+      "description": "before: kept-ready, new-policy user, dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-before-kept-ready-new-policy-light.png",
+      "platform": "mobile-ios",
+      "description": "before: kept-ready, new-policy user, light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-before-kept-unsupported-new-policy-dark.png",
+      "platform": "mobile-ios",
+      "description": "before: kept-unsupported, new-policy user, dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-before-kept-unsupported-new-policy-light.png",
+      "platform": "mobile-ios",
+      "description": "before: kept-unsupported, new-policy user, light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-after-settings-row-new-policy-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: settings transcription newPolicy dark",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-after-settings-row-new-policy-light.png",
+      "platform": "mobile-ios",
+      "description": "after: settings transcription newPolicy light",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "009-mobile-ios-after-paywall-new-policy-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: paywall newPolicy dark",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "010-mobile-ios-after-paywall-new-policy-light.png",
+      "platform": "mobile-ios",
+      "description": "after: paywall newPolicy light",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "011-mobile-ios-after-cloud-held-new-policy-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: cloud held process now newPolicy dark",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "012-mobile-ios-after-cloud-held-new-policy-light.png",
+      "platform": "mobile-ios",
+      "description": "after: cloud held process now newPolicy light",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "013-mobile-ios-after-usage-linked-mixed-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: plan usage linked mixed dark",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "014-mobile-ios-after-usage-linked-mixed-light.png",
+      "platform": "mobile-ios",
+      "description": "after: plan usage linked mixed light",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "015-mobile-ios-after-usage-linked-only-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: plan usage linked only dark",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "016-mobile-ios-after-usage-linked-only-light.png",
+      "platform": "mobile-ios",
+      "description": "after: plan usage linked only light",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "017-mobile-ios-after-usage-unsupported-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: plan usage unsupported phone dark",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "018-mobile-ios-after-usage-unsupported-light.png",
+      "platform": "mobile-ios",
+      "description": "after: plan usage unsupported phone light",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "019-mobile-ios-after-usage-refused-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: plan usage uploads refused dark",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "020-mobile-ios-after-usage-refused-light.png",
+      "platform": "mobile-ios",
+      "description": "after: plan usage uploads refused light",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "021-mobile-ios-after-sync-refused-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: offline sync uploads refused dark",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "022-mobile-ios-after-sync-refused-light.png",
+      "platform": "mobile-ios",
+      "description": "after: offline sync uploads refused light",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "023-mobile-ios-after-home-window-row-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: Home row on the last day of the cloud week, dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "024-mobile-ios-after-home-window-row-light.png",
+      "platform": "mobile-ios",
+      "description": "after: Home row on the last day of the cloud week, light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "025-mobile-ios-after-settings-window-active-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: Settings > Transcription while the cloud week is open, dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "026-mobile-ios-after-settings-window-active-light.png",
+      "platform": "mobile-ios",
+      "description": "after: Settings > Transcription while the cloud week is open, light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "027-mobile-ios-after-usage-kept-ready-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: Plan & Usage, recordings this phone can transcribe, dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "028-mobile-ios-after-usage-kept-ready-light.png",
+      "platform": "mobile-ios",
+      "description": "after: Plan & Usage, recordings this phone can transcribe, light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "029-mobile-ios-after-usage-window-active-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: Plan & Usage while the cloud week is open, dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "030-mobile-ios-after-usage-window-active-light.png",
+      "platform": "mobile-ios",
+      "description": "after: Plan & Usage while the cloud week is open, light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "031-mobile-ios-after-way-kept-ready-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: On the Way, recordings this phone can transcribe, dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "032-mobile-ios-after-way-kept-ready-light.png",
+      "platform": "mobile-ios",
+      "description": "after: On the Way, recordings this phone can transcribe, light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "033-mobile-ios-after-window-page-capable-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: page opened from the Home row, capable phone (dark in both modes)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "034-mobile-ios-after-window-page-unsupported-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: page opened from the Home row, unsupported phone (dark in both modes)",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "035-mobile-ios-after-sheet-how-phone-works-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: sheet how phone works dark, opened from Plan & Usage",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "036-mobile-ios-after-sheet-how-phone-works-light.png",
+      "platform": "mobile-ios",
+      "description": "after: sheet how phone works light, opened from Plan & Usage",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "037-mobile-ios-after-sheet-linked-why-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: sheet linked why dark, opened from Plan & Usage",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "038-mobile-ios-after-sheet-linked-why-light.png",
+      "platform": "mobile-ios",
+      "description": "after: sheet linked why light, opened from Plan & Usage",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "039-mobile-ios-after-sheet-unsupported-android17-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: sheet unsupported android17 dark, opened from Plan & Usage",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "040-mobile-ios-after-sheet-unsupported-android17-light.png",
+      "platform": "mobile-ios",
+      "description": "after: sheet unsupported android17 light, opened from Plan & Usage",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "041-mobile-ios-after-sheet-unsupported-generic-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: sheet unsupported generic dark, opened from Plan & Usage",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "042-mobile-ios-after-sheet-unsupported-generic-light.png",
+      "platform": "mobile-ios",
+      "description": "after: sheet unsupported generic light, opened from Plan & Usage",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "043-mobile-ios-after-sheet-unsupported-processor-dark.png",
+      "platform": "mobile-ios",
+      "description": "after: sheet unsupported processor dark, opened from Plan & Usage",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "044-mobile-ios-after-sheet-unsupported-processor-light.png",
+      "platform": "mobile-ios",
+      "description": "after: sheet unsupported processor light, opened from Plan & Usage",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from importlib.machinery import PathFinder
+from itertools import repeat
 import os
 import subprocess
 import sys
@@ -43,7 +44,9 @@ if 'tiktoken' not in sys.modules:
     _tiktoken_stub.get_encoding = lambda name: _Encoding()
     sys.modules['tiktoken'] = _tiktoken_stub
 
+from testing.fast_collect import pytest_collect_directory  # noqa: F401
 from testing.hermetic_network import block_local_redis, block_outbound_network
+from testing.import_isolation import same_module_entries
 
 
 @pytest.fixture
@@ -112,6 +115,32 @@ def _read_duration_allowlist():
     return entries
 
 
+_namespace_modules = {}
+_plain_namespaces = []
+_other_namespaces = []
+
+
+def _account_deletion_predicates():
+    """Every loaded module's current ``account_deletion_blocks_user_work``.
+
+    The namespaces to read are listed again only when ``sys.modules`` changes. The name
+    is read from each of them for every test, so a rebinding is never missed.
+    """
+    global _namespace_modules, _plain_namespaces, _other_namespaces
+    modules = dict(sys.modules)
+    if not same_module_entries(_namespace_modules, modules):
+        namespaces = [getattr(module, '__dict__', None) for module in modules.values()]
+        _plain_namespaces = [namespace for namespace in namespaces if type(namespace) is dict]
+        # For example a class, whose __dict__ is a mappingproxy.
+        _other_namespaces = [
+            namespace for namespace in namespaces if namespace is not None and type(namespace) is not dict
+        ]
+        _namespace_modules = modules
+    name = 'account_deletion_blocks_user_work'
+    found = [predicate for predicate in map(dict.get, _plain_namespaces, repeat(name)) if predicate is not None]
+    return found + [namespace.get(name) for namespace in _other_namespaces]
+
+
 def _stub_unrelated_account_deletion_reads(item):
     """Keep unrelated unit tests hermetic while worker fences default to active users.
 
@@ -126,11 +155,7 @@ def _stub_unrelated_account_deletion_reads(item):
 
     originals = []
     seen = set()
-    for module in tuple(sys.modules.values()):
-        namespace = getattr(module, '__dict__', None)
-        if namespace is None:
-            continue
-        predicate = namespace.get('account_deletion_blocks_user_work')
+    for predicate in _account_deletion_predicates():
         if getattr(predicate, '__module__', None) != 'database.account_deletion_marker':
             continue
         function_globals = getattr(predicate, '__globals__', None)

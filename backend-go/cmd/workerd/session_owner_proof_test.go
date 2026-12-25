@@ -138,7 +138,7 @@ func TestSessionAdmissionAcceptsOnlyWithinTheProofExpiry(t *testing.T) {
 		t.Helper()
 		calls, limit := 0, time.Duration(0)
 		edge := sessionHTTP{clock: clock.Fixed{T: now}, observeIntake: func(o string) { outcomes = append(outcomes, o) },
-			admitUpload: func(ctx context.Context, _ string, _ []sessionprivacy.Capture, _ float64, _ func() error) error {
+			admitUpload: func(ctx context.Context, _ string, _ sessionprivacy.PrepareCaptures, _ float64, _ func() error) error {
 				calls++
 				deadline, ok := ctx.Deadline()
 				if !ok {

@@ -11,8 +11,8 @@ and the old path is deleted in a follow-up PR after the bake.
 | Speaker evidence | `models/speaker_evidence.py` | L2 speaker identity service | L3 notes and episodes, L4 lifecycle, L5 clients |
 | Boundary evidence | `models/boundary_evidence.py` | L5 desktop, calendar and screen integrations | L4 conversation and episode boundaries |
 
-Mode flags: `CAPTURE_COVERAGE_MODE`, `SPEAKER_EVIDENCE_MODE`, `NOTES_PACKET_V2_MODE`,
-`LIFECYCLE_V2_MODE`. The serve cohort uses
+Mode flags: `CAPTURE_COVERAGE_MODE`, `SPEAKER_EVIDENCE_MODE`,
+`LIFECYCLE_V2_MODE`. `NOTES_PACKET_V2_MODE` was retired on 2026-11-28; notes use the legacy packet. The serve cohort uses
 `<FLAG>_SERVE_PERCENT` and `<FLAG>_SERVE_UID_SHA256S` (digests only; never a raw uid).
 
 ## Integrated seams

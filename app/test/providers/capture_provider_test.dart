@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -778,6 +779,7 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     expect(locationCapture.calls, 1);
+    expect(locationCapture.promptIfDeniedArgs, [false]);
     provider.dispose();
   });
 
@@ -809,6 +811,32 @@ void main() {
     expect(events, isEmpty, reason: 'a no-device homepage entry must not emit Recording Start Failed');
     expect(telemetry.recordingId, isNull);
     provider.dispose();
+  });
+
+  test('a connected pendant checks denied location silently unless started by the user', () async {
+    SharedPreferencesUtil().batchModeEnabled = true;
+    addTearDown(() => SharedPreferencesUtil().batchModeEnabled = false);
+    var checks = 0;
+    var requests = 0;
+    final location = ConversationLocationCapture(
+      isLocationServiceEnabled: () async => true,
+      checkPermission: () async {
+        checks++;
+        return LocationPermission.denied;
+      },
+      requestPermission: () async {
+        requests++;
+        return LocationPermission.deniedForever;
+      },
+    );
+    final device = _device(id: 'omi-1', type: DeviceType.omi);
+    final provider = CaptureProvider(conversationLocationCapture: location);
+    addTearDown(provider.dispose);
+    await provider.streamDeviceRecording(device: device);
+    expect(checks, 1);
+    expect(requests, 0);
+    await provider.streamDeviceRecording(device: device, userInitiated: true);
+    expect(requests, 1);
   });
 
   test('failed device streamDeviceRecording emits capture_unavailable', () async {
