@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -12,7 +13,6 @@ import pytest
 from database import conversation_merge_jobs as jobs, review_overlay_merge
 from database.conversation_markers import ConversationMarkersUnavailable
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils import notification_dispatch
 from utils.conversations import merge_conversations as merge, merge_conversations_job, process_conversation as pc
 
 NOW = datetime(2026, 12, 1, tzinfo=timezone.utc)
@@ -27,19 +27,23 @@ def world(monkeypatch):
         {('users', uid, 'conversations', cid): {'id': cid, 'status': 'completed', **times} for cid in SOURCES}
     )
     monkeypatch.setattr(jobs, 'get_firestore_client', lambda: store)
-    monkeypatch.setattr(jobs, '_now', lambda: NOW)
-    rows = merge.conversations_db
+    clock = [NOW]
+    monkeypatch.setattr(jobs, '_now', lambda: clock[0])
     monkeypatch.setattr(
-        rows, 'get_conversation', lambda _uid, cid: dict(store.rows[('users', uid, 'conversations', cid)])
+        merge.conversations_db,
+        'get_conversation',
+        lambda _uid, cid: dict(store.rows[('users', uid, 'conversations', cid)]),
     )
     monkeypatch.setattr(merge, '_collect_all_photos', lambda *a: [])
     monkeypatch.setattr(merge, '_copy_audio_chunks_for_merge', lambda *a, **k: [])
-    lifecycle = merge.lifecycle_service
-    monkeypatch.setattr(lifecycle, 'create_processing_conversation', MagicMock())
-    monkeypatch.setattr(lifecycle, 'processing_admission_guard', lambda *a, **k: nullcontext())
-    monkeypatch.setattr(lifecycle, 'complete', MagicMock())
+    lifecycle = SimpleNamespace(
+        merge_jobs=merge.lifecycle_service.merge_jobs,
+        create_processing_conversation=MagicMock(),
+        processing_admission_guard=lambda *a, **k: nullcontext(),
+        complete=MagicMock(),
+    )
+    monkeypatch.setattr(merge, 'lifecycle_service', lifecycle)
     monkeypatch.setattr(review_overlay_merge, 'transfer', lambda *a, **k: False)
-    monkeypatch.setattr(notification_dispatch, 'dispatch_merge_completed', lambda *a: None)
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', MagicMock())
     # The real summary run, up to its first look at the marker.
     monkeypatch.setattr(pc.funded_processing, 'enabled', lambda *a: False)
@@ -47,7 +51,7 @@ def world(monkeypatch):
     monkeypatch.setattr(pc, '_enrich_meeting_context', lambda *a: None)
     monkeypatch.setattr(pc, 'resolve_speakers_for_processing', lambda *a, **k: False)
     monkeypatch.setattr(pc, 'deleted_ids', MagicMock(side_effect=ConversationMarkersUnavailable('down')))
-    return uid, store
+    return uid, store, clock
 
 
 def statuses(uid, store):
@@ -55,8 +59,8 @@ def statuses(uid, store):
 
 
 @pytest.mark.asyncio
-async def test_an_unreadable_marker_ends_the_merge_with_every_source_back(world, monkeypatch):
-    uid, store = world
+async def test_an_unreadable_marker_ends_the_merge_with_every_source_back(world):
+    uid, store, clock = world
     job = jobs.admit(uid, list(SOURCES), True)
     assert statuses(uid, store) == {'merging'}
 
@@ -67,13 +71,13 @@ async def test_an_unreadable_marker_ends_the_merge_with_every_source_back(world,
     merge.lifecycle_service.complete.assert_not_called()
 
     # The sweeper recovers the job once its lease is over.
-    monkeypatch.setattr(jobs, '_now', lambda: NOW + jobs.LEASE + timedelta(seconds=1))
+    clock[0] += jobs.LEASE + timedelta(seconds=1)
     assert merge_conversations_job.reconcile(job['job_id']) == 'rolled_back'
     assert statuses(uid, store) == {'completed'}
 
 
 def test_a_merge_outside_a_job_gives_the_sources_back_itself(world, monkeypatch):
-    uid, _store = world
+    uid, _store, _clock = world
     rolled_back = MagicMock()
     monkeypatch.setattr(merge, '_handle_merge_failure', rolled_back)
     merge.perform_merge_async(uid, list(SOURCES))
