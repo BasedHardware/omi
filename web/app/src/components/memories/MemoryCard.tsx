@@ -294,6 +294,13 @@ export const MemoryCard = memo(function MemoryCard({
             </div>
           )}
 
+          {memory.owner_only && (
+            <p className="mt-1 flex items-center gap-1 text-xs text-text-quaternary">
+              <Lock className="h-3 w-3 flex-shrink-0" aria-hidden />
+              Only you can see this
+            </p>
+          )}
+
           {/* Metadata row */}
           {!isEditing && (
             <div
@@ -342,7 +349,7 @@ export const MemoryCard = memo(function MemoryCard({
                 </span>
 
                 {/* Private indicator */}
-                {memory.visibility === 'private' && (
+                {memory.visibility === 'private' && !memory.owner_only && (
                   <button
                     onClick={handleToggleVisibility}
                     className={cn(
