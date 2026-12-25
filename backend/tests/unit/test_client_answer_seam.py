@@ -181,7 +181,10 @@ def cut_list_routes():
     """Paths of the GET routes that can answer 200 with a cut page."""
     paths = set()
     for path in python_files('routers'):
-        for node in ast.parse(path.read_text(encoding='utf-8')).body:
+        source = path.read_text(encoding='utf-8')
+        if 'finish_list_budget' not in source:
+            continue
+        for node in ast.parse(source).body:
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             if not any(isinstance(n, ast.Name) and n.id == 'finish_list_budget' for n in ast.walk(node)):
