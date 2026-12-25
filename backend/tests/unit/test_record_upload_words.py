@@ -402,13 +402,14 @@ def test_a_long_talk_uploaded_twice_on_two_clocks_does_not_stand_beside_the_serv
     assert text(land(recording(*stored(*phone)), server)) == text({'transcript_segments': server})
 
 
+@pytest.mark.parametrize('scope', [PHONE, AGAIN])
 @pytest.mark.parametrize('overlap', [-1, 0, 0.5, 1.4])
-def test_a_pupil_who_repeats_every_phrase_after_the_teacher_is_not_a_second_upload(overlap):
+def test_a_pupil_who_repeats_every_phrase_after_the_teacher_is_not_a_second_upload(overlap, scope):
     # Each time after the same delay. The server wrote only the teacher.
     phrases = [' '.join(WORDS[index : index + 7]) for index in range(0, 35, 7)]
     server = [line(SERVER, index * 8, index * 8 + 3, phrase) for index, phrase in enumerate(phrases)]
     pupil = [
-        line(PHONE, index * 8 + 3 - overlap, index * 8 + 6 - overlap, phrase, speaker_id=1)
+        line(scope, index * 8 + 3 - overlap, index * 8 + 6 - overlap, phrase, speaker_id=1)
         for index, phrase in enumerate(phrases)
     ]
     teacher = [line(PHONE, index * 8, index * 8 + 3, phrase) for index, phrase in enumerate(phrases)]
@@ -416,11 +417,54 @@ def test_a_pupil_who_repeats_every_phrase_after_the_teacher_is_not_a_second_uplo
     assert sorted(landed) == sorted(phrases * 2)
 
 
-@pytest.mark.parametrize('late', [1.5, -1.5])
-def test_one_sentence_uploaded_twice_does_not_stand_beside_the_server_text(late):
+@pytest.mark.parametrize('stored', [lambda *lines: lines, named], ids=['as uploaded', 'after the speaker pass'])
+def test_people_who_repeat_after_someone_who_talks_on_are_not_a_second_upload(stored):
+    # One piece of the upload has both, so it cannot be one sound twice. The server wrote only the first.
+    words = [f'{word}{index // len(WORDS)}' for index, word in enumerate(WORDS * 2)]
+    phone = said(PHONE, 10, 20, 30, 40, 50, 60, 70, words=words)
+    echo = [
+        {**entry, 'id': f'echo-{entry["id"]}', 'speaker_id': 1}
+        for entry in said(PHONE, *range(10, 71, 10), late=3, words=words)
+    ]
+    server = said(SERVER, 25, 50, 70, words=words)
+    landed = text(land(recording(*stored(*phone, *echo)), server))
+    assert [landed.count(entry['text']) for entry in echo] == [1] * len(echo)
+
+
+@pytest.mark.parametrize('starts', [(3, 11, 19.5, 28), (3, 45)], ids=['each after another delay', 'far apart'])
+def test_phrases_somebody_repeats_while_the_other_one_talks_on_are_not_a_second_upload(starts):
+    # Nobody can tell whether he is in the same piece of the upload. The server wrote only the one who talks on.
+    words = [f'{word}{index // len(WORDS)}' for index, word in enumerate(WORDS * 4)]
+    first = [0, 18, 35, 56] if len(starts) == 4 else [0, 105]
+    server = said(SERVER, 25, 50, 75, 100, 125, 140, words=words)
+    phone = said(PHONE, 14, 33, 51, 70, 88, 105, 123, 140, words=words)
+    echo = [line(AGAIN, at, at + 2.4, ' '.join(words[low : low + 6])) for at, low in zip(starts, first)]
+    landed = text(land(recording(*phone, *echo), server))
+    assert [landed.count(entry['text']) for entry in echo] == [1] * len(echo)
+
+
+@pytest.mark.parametrize('scope', [PHONE, AGAIN])
+def test_a_phrase_somebody_says_before_the_other_one_does_stays(scope):
+    # The server wrote it only the second time.
+    talk = [line(PHONE, 0, 6, ' '.join(WORDS[:14])), line(PHONE, 10, 13, ' '.join(WORDS[20:27]))]
+    phrase = line(scope, 3, 6, talk[1]['text'], speaker_id=1)
+    server = [{**entry, 'id': f'server-{entry["id"]}', 'speaker_id_scope': SERVER} for entry in talk]
+    assert text(land(recording(*talk, phrase), server)).count(phrase['text']) == 2
+
+
+@pytest.mark.parametrize('late, clock', [(1.5, 0), (-1.5, 0), (1.5, 5)])
+def test_one_sentence_uploaded_twice_does_not_stand_beside_the_server_text(late, clock):
     # Nothing else was said that could show how late the second upload is.
-    server = said(SERVER, 10)
-    assert text(land(recording(*said(PHONE, 10), *said(AGAIN, 10, late=late)), server)) == [server[0]['text']]
+    phone = [*said(PHONE, 10, late=clock), *said(AGAIN, 10, late=clock + late)]
+    assert text(land(recording(*phone), said(SERVER, 10))) == [' '.join(WORDS[:10])]
+
+
+def test_one_line_of_a_long_talk_uploaded_twice_does_not_stand_beside_the_server_text_with_the_clock_off():
+    words = [f'{word}{index // len(WORDS)}' for index, word in enumerate(WORDS * 4)]
+    phone = said(PHONE, 14, 33, 51, 70, 88, 105, 123, 140, late=40, words=words)
+    again = said(AGAIN, 70, first=51, late=40.2, words=words)
+    server = said(SERVER, 25, 50, 75, 100, 125, 140, words=words)
+    assert text(land(recording(*phone, *again), server)) == text({'transcript_segments': server})
 
 
 def test_short_words_go_with_the_sentence_that_was_uploaded_twice_with_them():

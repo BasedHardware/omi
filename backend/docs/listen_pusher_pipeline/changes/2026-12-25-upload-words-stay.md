@@ -21,9 +21,11 @@
   wrote one. A sound uploaded twice, or two pieces that overlap, are the exception: a line is a second copy if most of
   what the server wrote of it is phrases of 5 words or more that an overlapping line already stands for, at most half
   the length of the phrase away from it. Further away it is one if at least half of it, and of another such line within
-  30 s that is as late (give or take 0.75 s on the phone's clock), lies over the first copy. A line with fewer words in a
-  row goes with a second copy at most 10 s from it that is as late. Someone who repeats phrases, even each one after the
-  same delay, keeps his lines unless they lie over the first ones by half or more.
+  30 s that is as late (give or take 0.75 s on the phone's clock), lies over lines of another piece of the upload: one
+  piece has a sound once. A line with fewer words in a row goes with a second copy at most 10 s from it that is as late.
+  Someone who repeats what another one says keeps his lines, unless he is half the length of a phrase behind or less.
+  Where the scopes of the pieces are gone (past 256 lines), he also needs a pause of the other one, or another delay each
+  time.
 - A sound uploaded twice on two clocks 1 s apart or more can still stand twice in part: lines the transcripts word
   differently, short turns, and the ends of the copy. Beyond 10 s most of it can. The same goes for phone lines beside
   the text of a server unit that landed earlier.

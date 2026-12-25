@@ -106,13 +106,19 @@ def _transcripts(lines, stored) -> dict[str, list[dict]]:
 
 
 def _origin(line) -> str:
-    scope = (line.get('provider_speaker') or {}).get('scope') or ''
-    scope = scope if ':' in scope else line.get('speaker_id_scope') or ''
+    scope = _scope(line)
     if (line.get('audio_source') or {}).get('type') == 'sync':
         return 'upload'
-    if scope.startswith(SHARED_SCOPES) or ':' not in scope:
+    if not scope:
         return 'unknown'
     return 'upload' if scope.startswith(('sync:', sync_repeats.BATCH_SCOPE)) else 'live'
+
+
+def _scope(line) -> str:
+    """Which transcript the line was written by, or an empty text where only the speaker pass's own scope is left."""
+    scope = (line.get('provider_speaker') or {}).get('scope') or ''
+    scope = scope if ':' in scope else line.get('speaker_id_scope') or ''
+    return '' if scope.startswith(SHARED_SCOPES) or ':' not in scope else scope
 
 
 def _compared(placed, heard):
@@ -125,7 +131,7 @@ def _compared(placed, heard):
     placed = sorted(placed, key=lambda entry: (entry[3]['start'], -entry[3]['end'], entry[2]))
     for entry in placed:
         line, late = _timed(entry[3], entry[0]), None
-        if _overlap(entry[3], placed) >= 3 / 2:  # Itself and at least half of it again.
+        if _overlap(entry[3], placed) >= 1 / 2:
             late = _late(entry, _paired([line], heard, MATCH_SECONDS)[0], instants, heard)
         for entries, words, lates in strands:
             if entries[-1][3]['end'] <= entry[3]['start'] + EDGE_SECONDS and _as_late(lates[-1], late):
@@ -163,11 +169,12 @@ def _late(entry, found, instants, heard, least=PHRASE_WORDS) -> float | None:
 
 
 def _overlap(line, strand) -> float:
-    """The share of the line's time that the lines of the strand take up, on the phone's clock."""
-    start, end = line['start'], line['end']
+    """The share of the line's time that lines of other units take up, on the phone's clock. One unit has a sound once."""
+    start, end, scope = line['start'], line['end'], _scope(line)
     low = bisect_left(strand, start - LONGEST_LINE_SECONDS, key=lambda entry: entry[3]['start'])
     high = bisect_left(strand, end, key=lambda entry: entry[3]['start'])
-    shared = sum(max(0.0, min(end, line['end']) - max(start, line['start'])) for *_, line in strand[low:high])
+    others = [other for *_, other in strand[low:high] if other is not line and (not scope or _scope(other) != scope)]
+    shared = sum(max(0.0, min(end, other['end']) - max(start, other['start'])) for other in others)
     return shared / max(end - start, 0.1)
 
 
