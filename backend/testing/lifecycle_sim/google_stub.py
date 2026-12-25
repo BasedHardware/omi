@@ -8,6 +8,7 @@ the worker just before or just after one takes effect.
 from __future__ import annotations
 
 import base64
+from contextlib import suppress
 from email import message_from_bytes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -23,6 +24,8 @@ from google.api_core.exceptions import PreconditionFailed
 from google.cloud.exceptions import NotFound
 
 from utils.other.local_storage import LocalStorageClient
+
+COMMIT = 'Firestore commit'
 
 
 def _reads_a_clock(part: str) -> bool:
@@ -83,25 +86,39 @@ class FaultPlan:
     def __init__(self, path: Path):
         self.path, self.lock = path, threading.Lock()
 
-    def arm(self, at: int, mode: str, pid: int) -> None:
-        self.path.with_suffix('.tmp').write_text(json.dumps({'at': at, 'mode': mode, 'pid': pid}))
+    def arm(self, at: int, mode: str, pid: int, commit: bool = False) -> None:
+        """``commit`` counts only Firestore commits, else everything counts."""
+        plan = {'at': at, 'mode': mode, 'pid': pid, 'commit': commit}
+        self.path.with_suffix('.tmp').write_text(json.dumps(plan))
         self.path.with_suffix('.tmp').replace(self.path)
 
     def disarm(self) -> None:
         self.path.unlink(missing_ok=True)
 
-    def next(self, commit: bool = False) -> dict | None:
+    def fired(self) -> list[str]:
+        """What broke since the last call, for the story."""
+        with suppress(FileNotFoundError):
+            lines = self.path.with_suffix('.fired').read_text().splitlines()
+            self.path.with_suffix('.fired').unlink()
+            return lines
+        return []
+
+    def next(self, where: str) -> dict | None:
         with self.lock:
             try:
                 plan = json.loads(self.path.read_text())
             except FileNotFoundError:
                 return None
+            if plan['commit'] and where != COMMIT:
+                return None
             plan['at'] -= 1
             if plan['at'] > 0:
-                self.arm(plan['at'], plan['mode'], plan['pid'])
+                self.arm(**plan)
                 return None
-            if not commit or plan['mode'] != 'error':
+            if where != COMMIT or plan['mode'] != 'error':
                 self.disarm()
+            with self.path.with_suffix('.fired').open('a') as log:
+                log.write(f"{plan['mode']} {where}\n")
             return plan
 
 
@@ -135,8 +152,8 @@ class Handler(BaseHTTPRequestHandler):
     def _serve(self) -> None:
         body = self._body()
         if self.path == '/__bench/commit':  # the worker asks before each Firestore commit and breaks itself
-            return self._reply(200, ((self.faults.next(commit=True) or {}).get('mode') or '').encode())
-        fault = self.faults.next()
+            return self._reply(200, ((self.faults.next(COMMIT) or {}).get('mode') or '').encode())
+        fault = self.faults.next(f'{self.command} {self.path[:80]}')
         if fault and fault['mode'] == 'before':
             os.kill(fault['pid'], signal.SIGKILL)
             return

@@ -78,7 +78,8 @@ from utils.pusher_audio_projection import PusherAudioProjection  # noqa: E402
 from utils.rollout import runtime_percent  # noqa: E402
 import utils.stt.local_vad as local_vad  # noqa: E402
 
-DEVICE = 'invented1'
+DEVICE_HASH = '1a2b3c4d'
+DEVICE = 'ios_' + DEVICE_HASH  # as utils/client_device.py names a phone; any other form is an unknown device
 OPEN_TRANSACTIONS = 'transactions'
 HOUSEKEEPING = (
     main._drain_pending_deletion_wipes,
@@ -401,7 +402,7 @@ def _send_file(uid: str, start: int, framed: bytes, query: dict | None = None) -
         'POST',
         '/v2/sync-local-files',
         uid,
-        headers={'X-App-Platform': 'ios', 'X-Device-Id-Hash': DEVICE},
+        headers={'X-App-Platform': 'ios', 'X-Device-Id-Hash': DEVICE_HASH},
         params=query,
         files=[('files', (f'audio_omi_pcm16_16000_1_fs160_{start}.bin', framed, 'application/octet-stream'))],
     )

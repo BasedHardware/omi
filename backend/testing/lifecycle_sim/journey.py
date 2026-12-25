@@ -161,13 +161,13 @@ class Journey:
 
     def step(self, role: str, name: str, *args, calm=False):
         """``(True, answer)``, or ``(False, None)`` when the step died or raised."""
-        fault = None
+        fault, blameless = None, not self.w.go_faults.path.exists()
         if not calm and (not self.plan.only or name in self.plan.only) and self.rng.random() < self.trouble:
-            fault = {'at': self.rng.randint(1, self.writes[name] + 1), 'mode': self.rng.choice(PYTHON_TROUBLE)}
+            fault = {'at': self.rng.randint(1, max(3, self.writes[name] + 1)), 'mode': self.rng.choice(PYTHON_TROUBLE)}
         try:
             answer = self.w.step(role, name, *args, fault=fault)
         except StepFailed as failure:
-            if fault is None and self.w.go.poll() is None:
+            if fault is None and blameless and self.w.go.poll() is None:
                 self.surprises.append(str(failure))
             self._after(name, fault, False, None)
             return False, None
@@ -177,6 +177,8 @@ class Journey:
         return not entry.get('killed'), answer
 
     def _after(self, name, fault, ok, answer) -> None:
+        for line in self.w.go_faults.fired():
+            self.note('  workerd broke:', line)
         if self.w.go.poll() is not None:
             self.w.kill_go()
             self.w.start_go()
@@ -185,18 +187,20 @@ class Journey:
         self.note(name, fault or '', ok, answer)
 
     def go(self, name: str, calm=False) -> None:
-        trouble = None
+        trouble, blameless = None, not self.w.go_faults.path.exists()
         if not calm and (not self.plan.only or name in self.plan.only) and self.rng.random() < self.trouble:
             trouble = self.rng.choice(GO_TROUBLE)
-            self.w.go_faults.arm(self.rng.randint(1, 4), trouble, self.w.go.pid)
+            commit = self.rng.random() < 0.5
+            self.w.go_faults.arm(1 if commit else self.rng.randint(1, 4), trouble, self.w.go.pid, commit)
         ok = True
         try:
             self.w.go_pass(name)
         except (StepFailed, OSError) as failure:
             ok = False
-            if trouble is None:
+            if trouble is None and blameless:
                 self.surprises.append(str(failure))
-        self.w.go_faults.disarm()
+        if trouble == 'error':  # the others wait for the next write, whoever asks for it, even in the calm
+            self.w.go_faults.disarm()
         self._after('go ' + name, trouble, ok, None)
 
     # --- the devices
@@ -364,7 +368,7 @@ class Journey:
         elif turn == 'sweep':
             self.sweep()
         elif turn == 'go':
-            self.go(self.rng.choice(GO_PASSES))
+            self.go(self.rng.choice([name for name in GO_PASSES if name in self.plan.only] or GO_PASSES))
         elif turn == 'wait':
             self.w.wait(self.rng.choice((15, 61, 61, 400)))
         elif self.trouble:
@@ -416,9 +420,14 @@ class Journey:
             self.upload(part, 0, 12)
             self.trouble = trouble
         started_with = self.engine
+        storm = self.rng.randint(5, 20) if self.trouble else 0  # what still breaks once the devices are done
         for _ in range(MOST_TURNS):
-            if not self.once and not any(part.todo for part in self.parts):
-                break
+            if not self.once and not any(todo[0] != self.poll for part in self.parts for todo in part.todo):
+                if not storm:
+                    break
+                storm -= 1
+                self.production()
+                continue
             waiting = [part for part in self.parts if part.todo]
             choice = self.rng.random()
             if self.once and (choice < 0.08 or not waiting):
@@ -428,10 +437,7 @@ class Journey:
             elif waiting and choice < 0.5:
                 part = self.rng.choice(waiting)
                 action, *args = part.todo[0]
-                if action == self.poll:
-                    if all(todo[0] == self.poll for other in waiting for todo in other.todo):
-                        break
-                elif action(part, *args):
+                if action != self.poll and action(part, *args):
                     part.todo.pop(0)
             else:
                 self.production()

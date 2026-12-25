@@ -7,6 +7,7 @@ from contextlib import suppress
 import json
 import os
 from pathlib import Path
+import random
 import shutil
 import signal
 import socket
@@ -33,9 +34,12 @@ class StepFailed(RuntimeError):
 
 
 def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        return sock.getsockname()[1]
+    """Below the range the kernel hands to clients, which could take the port while its server is restarting."""
+    while True:
+        port = random.SystemRandom().randrange(12000, 32000)
+        with socket.socket() as sock, suppress(OSError):
+            sock.bind(('127.0.0.1', port))
+            return port
 
 
 class World:
@@ -129,6 +133,7 @@ class World:
         self.go.kill()
         self.go.wait()
         self.go_faults.disarm()
+        self._release_locks(self.state / 'go-transactions')
 
     def _until(self, ready, label: str) -> None:
         deadline = time.monotonic() + 60
@@ -166,6 +171,9 @@ class World:
     # --- time and expiry
 
     def wait(self, seconds: int) -> None:
+        if seconds >= 300:  # the worker keeps its own pauses in memory and on the real clock; a new one has none left
+            self.kill_go()
+            self.start_go()
         self.go_call('POST', f'age/{seconds}')
         self.tasks.wait(seconds)
         self.step('home', 'wait', seconds)
@@ -228,7 +236,7 @@ class World:
             raw = answers.read()
         _, status = os.waitpid(pid, 0)
         code = os.waitstatus_to_exitcode(status)
-        self._release_locks()
+        self._release_locks(self.state / self.steps.OPEN_TRANSACTIONS)
         entry = {'step': name, 'role': role, 'fault': fault, 'seconds': round(time.monotonic() - started, 2)}
         self.log.append(entry)
         if code == KILLED:
@@ -243,9 +251,8 @@ class World:
             raise StepFailed(f"{name}: {answer['error']}")
         return answer['value']
 
-    def _release_locks(self) -> None:
+    def _release_locks(self, log: Path) -> None:
         """Firestore drops a gone client's locks after a minute; the emulator would hold up every later step."""
-        log = self.state / self.steps.OPEN_TRANSACTIONS
         if not log.exists():
             return
         begun = log.read_text().split()

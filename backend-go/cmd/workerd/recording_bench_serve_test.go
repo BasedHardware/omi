@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -64,6 +66,7 @@ func TestServeRecordingBench(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.firestoreEmulator = serveFaultyFirestore(t, os.Getenv("FIRESTORE_EMULATOR_HOST"), os.Getenv("OMI_RECORDING_BENCH_GOOGLE_URL"))
+	t.Setenv("FIRESTORE_EMULATOR_HOST", cfg.firestoreEmulator) // the client reads this before its options
 	q, err := queue.Open(ctx, cfg.databaseURL, cfg.policy, cfg.session.profile.kinds(), nil, clock.System{})
 	if err != nil {
 		t.Fatal(err)
@@ -125,6 +128,14 @@ func serveFaultyFirestore(t *testing.T, emulator, bench string) string {
 	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: emulator})
 	proxy.Transport, proxy.FlushInterval = &http.Transport{Protocols: &protocols}, -1
 	proxy.ErrorLog = log.New(io.Discard, "", 0)
+	proxy.ModifyResponse = func(response *http.Response) error {
+		if !strings.HasSuffix(response.Request.URL.Path, "/BeginTransaction") {
+			return nil
+		}
+		body, err := io.ReadAll(response.Body)
+		response.Body = io.NopCloser(bytes.NewReader(body))
+		return errors.Join(err, noteTransaction(body))
+	}
 	unavailable := func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/grpc")
 		w.Header().Set("Grpc-Status", "14")
@@ -154,6 +165,21 @@ func serveFaultyFirestore(t *testing.T, emulator, bench string) string {
 	server.Start()
 	t.Cleanup(server.Close)
 	return server.Listener.Addr().String()
+}
+
+// noteTransaction saves the id in a BeginTransaction reply: five bytes of gRPC framing, then one
+// field of bytes. The emulator keeps a dead worker's locks until the bench rolls it back.
+func noteTransaction(body []byte) error {
+	const head = 7
+	if len(body) < head {
+		return nil
+	}
+	file, err := os.OpenFile(filepath.Join(os.Getenv("OMI_RECORDING_BENCH_DIR"), "go-transactions"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(file, "%x\n", body[head:min(len(body), head+int(body[head-1]))])
+	return errors.Join(err, file.Close())
 }
 
 func commitFault(ctx context.Context, bench string) string {
