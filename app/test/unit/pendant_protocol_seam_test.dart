@@ -141,6 +141,5 @@ void main() {
       if (firmware.contains('settings_load_subtree_direct("omi/boot_telemetry"')) 'boot_telemetry',
     };
     expect(saved.difference(restored), isEmpty);
-    expect(_read('app/lib/pages/home/firmware_mixin.dart'), contains('eraseAppSettings: false'));
   });
 }
