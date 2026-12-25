@@ -2691,10 +2691,10 @@ def commit_projection(
             if photo_marker and row['id'] in created:
                 # This transaction proved the document absent (target_exists above), so it has no photos yet.
                 row.setdefault('has_photos', False)
-            row.pop(PROJECTED_ORIGINAL_IDS_FIELD, None)
-            projected = (observed.get(row['id']) or {}).get(PROJECTED_ORIGINAL_IDS_FIELD)
-            if projected:
-                row[PROJECTED_ORIGINAL_IDS_FIELD] = projected
+            for field in (PROJECTED_ORIGINAL_IDS_FIELD, session_audio_purge_jobs.UNRESOLVED_SOURCES):
+                row.pop(field, None)
+                if stored := (observed.get(row['id']) or {}).get(field):
+                    row[field] = stored
             row.pop(transcript_part_retirement.PLANNED_FIELD, None)
             candidate = row.pop(transcript_multipart.STAGED_FIELD, None)
             if candidate is not None:

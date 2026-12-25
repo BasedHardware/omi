@@ -280,6 +280,7 @@ def test_bridge_ancestor_cleanup_never_implies_canonical_erasure(merged_into):
     merge_mod = sys.modules['utils.conversations.merge_conversations']
     with (
         patch.object(merge_mod.conversations_db, 'get_conversation', return_value={'sync_merged_from': ['donor']}),
+        patch.object(merge_mod.merged_sources, 'claim', return_value=['donor']),
         patch.object(merge_mod, '_delete_conversation_and_related_data') as cleanup,
         patch.object(merge_mod.conversation_tombstones, 'record_deletion'),
         patch.object(merge_mod, 'record_survivor_deleted'),
@@ -325,6 +326,7 @@ def test_deleting_a_live_rederived_conversation_purges_its_undo_copies_first():
     calls = []
     with (
         patch.object(merge_mod.conversations_db, 'get_conversation', return_value=row),
+        patch.object(merge_mod.merged_sources, 'claim', return_value=['bridge']),
         patch.object(
             merge_mod, '_delete_conversation_and_related_data', side_effect=lambda *a, **kw: calls.append('bridge')
         ),
@@ -351,6 +353,7 @@ def test_donor_tombstone_failure_prevents_prefix_cleanup():
     merge_mod = sys.modules['utils.conversations.merge_conversations']
     with (
         patch.object(merge_mod, '_purge_rederive_priors'),
+        patch.object(merge_mod.merged_sources, 'claim', return_value=['donor']),
         patch.object(
             merge_mod.conversation_tombstones, 'record_deletion', side_effect=RuntimeError('tombstone unavailable')
         ),

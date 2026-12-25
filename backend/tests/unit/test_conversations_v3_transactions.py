@@ -1215,6 +1215,7 @@ def test_no_hold_lands_between_canonical_and_prefix_deletes(strict, purge_world,
 
     monkeypatch.setattr(storage.audio_packs, 'delete_conversation', delete_packs)
     monkeypatch.setattr(storage, 'delete_privacy_conversation_audio', REAL_DELETE_PRIVACY_AUDIO)
+    monkeypatch.setattr('database.merged_sources.claim', lambda uid, cid, listed, **_: list(listed))
     acquired = []
     real_acquire = legal_holds.acquire_destructive_operation
 

@@ -143,6 +143,8 @@ def test_audit_is_written_once_inside_the_absorb_transaction(world, recorded, re
     assert [path for txn, path in reads if txn is absorb] == [
         ('users', UID, 'conversations', 'p'),
         ('users', UID, 'conversations', 'n'),
+        ('users', UID, 'deleted_conversations', 'n'),
+        ('users', UID, 'deleted_conversations', 'p'),
         MARKER,
         GATE,
     ]
@@ -372,6 +374,8 @@ def test_flag_off_is_the_pre_audit_absorb(world, recorded, reads, monkeypatch, r
     assert [path for txn, path in reads if txn is absorb] == [
         ('users', UID, 'conversations', 'p'),
         ('users', UID, 'conversations', 'n'),
+        ('users', UID, 'deleted_conversations', 'n'),
+        ('users', UID, 'deleted_conversations', 'p'),
     ]
     assert not any(key[:3] == ('users', UID, 'smart_merge_audit') for key in world.store.rows)
     assert recorded.audit == ['disabled']
@@ -544,6 +548,7 @@ def test_survivor_purge_counts_once_after_the_delete(recorded, monkeypatch):
     }
     purged = []
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(merge_conversations.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
     monkeypatch.setattr(merge_conversations.conversations_db, 'get_conversation', lambda uid, cid: row)
     # Donor tombstone writes bind to their own module-level client; keep the
     # purge hermetic and assert the intent was recorded before the donor purge.

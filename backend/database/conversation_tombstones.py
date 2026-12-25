@@ -321,8 +321,10 @@ def _in_transaction(client: Any, body: Any) -> Any:
 
 @cache_writer('tombstone_negative_cache')
 def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
+    from google.cloud import firestore
+
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
-    from database.session_audio_purge_jobs import covered_by_delete, schedule
+    from database.session_audio_purge_jobs import UNRESOLVED_SOURCES, covered_by_delete, schedule, split_sources
 
     user = db.collection('users').document(uid)
     conversation_ref = user.collection('conversations').document(conversation_id)
@@ -351,6 +353,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
             # A merged source is on the list of the conversation it merged into.
             owes_audio = deferred is not None and not row.get('sync_merged_into')
             covered = covered_by_delete(transaction, db, uid, conversation_id) if owes_audio else []
+            sources, unresolved = split_sources(transaction, db, uid, row) if owes_audio else ([], [])
             for reference, fields in obligations:
                 snapshot = reference.get(transaction=transaction)
                 if not snapshot.exists and not fields.get('post_window'):
@@ -362,7 +365,11 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
             for reference, fields in obligations:
                 transaction.set(reference, fields, merge=True)
             if owes_audio:
-                schedule(transaction, db, uid, row.get('sync_merged_from') or [], conversation_id, covered)
+                schedule(transaction, db, uid, sources, conversation_id, covered)
+            if unresolved:
+                # A repeat adds to the list and never clears it.
+                kept = {UNRESOLVED_SOURCES: firestore.ArrayUnion(unresolved)}
+                transaction.set(tombstone_ref, kept, merge=True)
             return row
 
         row = _in_transaction(db, body)
