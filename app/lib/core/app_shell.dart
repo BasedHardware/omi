@@ -475,13 +475,11 @@ class _AppShellState extends State<AppShell> {
       homeProvider.loadLanguagesThenSetupPrimary();
       context.read<UserProvider>().initialize();
       context.read<PeopleProvider>().initialize();
-      try {
-        await PlatformManager.instance.intercom.syncCurrentUser();
-      } catch (e) {
-        Logger.debug('Failed to identify the Intercom user: $e');
-      }
+      // Not awaited: it fetches a token, and startup must not wait for that. Chat waits for it.
+      unawaited(PlatformManager.instance.intercom.syncCurrentUser().catchError((Object e) {
+        Logger.debug('Failed to identify the Intercom user: ${e.runtimeType}');
+      }));
 
-      if (!mounted) return false;
       context.read<MessageProvider>().setMessagesFromCache();
       context.read<AppProvider>().setAppsFromCache();
       context.read<MessageProvider>().refreshMessages();

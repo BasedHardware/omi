@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Support chat logs in with a signed token when the server offers one. Nothing looks different."
+}
