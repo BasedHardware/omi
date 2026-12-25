@@ -1375,7 +1375,9 @@ def test_late_audio_for_a_merged_conversation_joins_the_living_one_once(world, m
     living = _merged_by_a_person(world, then=then)
     before = len(world.transcript(living))
     for _ in range(2):
-        result, created, _ = _assign(world, _sync_chunk('wal-late', 10, minutes=1), target_id='g1')
+        upload = _sync_chunk('wal-late', 10, minutes=1)
+        upload['transcript_segments'][0]['speaker_id_scope'] = 'sync:wal-late'  # Every sync upload names its file.
+        result, created, _ = _assign(world, upload, target_id='g1')
         assert (result['id'], created) == (living, False)
         assert len(world.transcript(living)) == before + 1
     assert _visible(world) == [living]
