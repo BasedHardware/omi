@@ -376,8 +376,18 @@ def test_a_row_left_in_a_search_index_is_found(stores, name):
 def test_a_search_index_that_does_not_answer_is_an_error_not_a_clean_result(stores, name):
     stores.unsearchable.add(SEARCH_INDEXES[name])
     result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
-    assert result['probe_errors'] == ['search_index:ConnectionError']
+    assert result['probe_errors'] == [f'search_index:{name}:ConnectionError']
     assert result['clean'] is False and result['residual'] is False
+
+
+@pytest.mark.parametrize('name', SEARCH_INDEXES)
+def test_a_search_index_that_does_not_answer_never_hides_a_leftover_in_the_other(stores, name):
+    (other,) = set(SEARCH_INDEXES) - {name}
+    stores.unsearchable.add(SEARCH_INDEXES[name])
+    stores.indexed[SEARCH_INDEXES[other], f'userId:=`{UID}`'] = 1
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+    assert result['search_nonempty_indexes'] == [other] and result['residual'] is True
+    assert result['probe_errors'] == [f'search_index:{name}:ConnectionError']
 
 
 @pytest.mark.parametrize(
@@ -431,7 +441,9 @@ def test_t0_records_the_result_and_preserves_already_armed_t7(monkeypatch, caplo
         }
     )
     monkeypatch.setattr(
-        recheck, 'verify_account_deletion', lambda *_a, **_kw: CLEAN | {'clean': False, 'residual': True}
+        recheck,
+        'verify_account_deletion',
+        lambda *_a, **_kw: CLEAN | {'clean': False, 'residual': True, 'search_nonempty_indexes': ['memories']},
     )
     with caplog.at_level('ERROR', logger=recheck.logger.name):
         recheck.run_t0_check(UID, firestore_client=db, now=NOW)
@@ -441,6 +453,7 @@ def test_t0_records_the_result_and_preserves_already_armed_t7(monkeypatch, caplo
     assert row['post_delete_t7_status'] == 'pending'
     assert row['post_delete_t7_due_at'] == armed_due
     assert 'event=account_deletion_recheck_failed stage=t0' in caplog.text
+    assert ' search_indexes=1 ' in caplog.text
     assert UID not in caplog.text
 
 

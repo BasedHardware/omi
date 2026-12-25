@@ -460,7 +460,7 @@ def user_has_indexed_memories(uid: str) -> bool:
         .documents.search(
             {
                 "q": "*",
-                "query_by": "content",
+                "query_by": "userId",
                 "filter_by": f"userId:={_typesense_filter_literal(uid)}",
                 "include_fields": "id",
                 "per_page": 1,

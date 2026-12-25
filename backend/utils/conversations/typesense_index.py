@@ -457,7 +457,7 @@ def user_has_indexed_conversations(uid: str) -> bool:
         .documents.search(
             {
                 "q": "*",
-                "query_by": "structured.title",
+                "query_by": "userId",
                 "filter_by": f"userId:={_typesense_filter_literal(uid)}",
                 "include_fields": "id",
                 "per_page": 1,

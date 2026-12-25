@@ -138,14 +138,22 @@ def _check_vectors(uid: str, *, sleep: Callable[[float], None] = time.sleep) -> 
     return sorted(hits)
 
 
-def _check_search_indexes(uid: str) -> list[str]:
+def _check_search_indexes(uid: str) -> tuple[list[str], list[str]]:
+    """The indexes that still answer for this owner, and the ones that could not be asked."""
     if _offline():
-        return []
+        return [], []
     from utils.conversations.typesense_index import user_has_indexed_conversations  # lazy, as in the wipe's own purge
     from utils.memory.atom_keyword_index import user_has_indexed_memories
 
     probes = {'conversations': user_has_indexed_conversations, 'memories': user_has_indexed_memories}
-    return [name for name, still_indexed in probes.items() if still_indexed(uid)]
+    nonempty, unreadable = list[str](), list[str]()
+    for name, still_indexed in probes.items():
+        try:
+            if still_indexed(uid):
+                nonempty.append(name)
+        except Exception as exc:
+            unreadable.append(f'search_index:{name}:{type(exc).__name__}')
+    return nonempty, unreadable
 
 
 def _check_redis(uid: str) -> list[str]:
@@ -161,7 +169,6 @@ def verify_account_deletion(
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     errors: list[str] = []
     root_exists, subcollections, vectors, redis_keys = False, list[str](), list[str](), list[str]()
-    indexes = list[str]()
     try:
         root_exists, subcollections = _check_firestore(uid, client)
     except Exception as exc:
@@ -172,10 +179,8 @@ def verify_account_deletion(
         vectors = _check_vectors(uid)
     except Exception as exc:
         errors.append(f'vectors:{type(exc).__name__}')
-    try:
-        indexes = _check_search_indexes(uid)
-    except Exception as exc:
-        errors.append(f'search_index:{type(exc).__name__}')
+    indexes, unasked = _check_search_indexes(uid)
+    errors.extend(unasked)
     try:
         redis_keys = _check_redis(uid)
     except Exception as exc:
