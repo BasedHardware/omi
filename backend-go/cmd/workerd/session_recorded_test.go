@@ -20,7 +20,7 @@ func newRecordedFixture(t *testing.T) *resendFixture {
 	for path, fields := range map[string]map[string]any{
 		"users/owner": {},
 		"users/owner/conversations/live": {"started_at": time.UnixMicro(int64(handoverKeyStart * 1e6)), "source": "omi", "has_content": true,
-			"record_sealed_at": handoverKeyStart + 20, "record_units_landed_seal_at": handoverKeyStart + 20,
+			"record_sealed_at": handoverKeyStart + 20, "record_units_landed_seal_at": handoverKeyStart + 20, "record_audio_closed": true,
 			"audio_files": []any{map[string]any{"chunk_spans": []any{map[string]any{"start": handoverKeyStart, "end": handoverKeyStart + 10}}}}},
 	} {
 		if _, err := db.Raw.Doc(path).Set(t.Context(), fields); err != nil {
@@ -71,6 +71,21 @@ func TestAPhoneKeepsAudioThatWasAlreadyRecorded(t *testing.T) {
 			}
 			if status, _ := f.status(other); status.Reason == "allowance_held" || status.Failed != 0 {
 				t.Fatalf("the other clip = %+v", status)
+			}
+			// A failed transcription and a deleted recording are over for the phone all the same.
+			const repeated = ` WHERE session_id IN (SELECT session_id FROM session_chunks WHERE metadata ? 'already_recorded')`
+			for over, undo := range map[string]string{
+				`UPDATE session_chunks SET reservation='r',reserved_at=now(),authorized_at=now()`: `UPDATE session_chunks SET reservation=NULL,reserved_at=NULL,authorized_at=NULL`,
+				`UPDATE sessions SET deleted_at=now()`:                                            `UPDATE sessions SET deleted_at=NULL`,
+			} {
+				f.exec(over + repeated)
+				if status, _ := f.status(repeat); status.Failed != 1 || status.Reason == "allowance_held" {
+					t.Fatalf("%s: %+v", over, status)
+				}
+				if finished, err := f.gpu.store.Finished(t.Context(), []sessionstore.Upload{{UID: "owner", Handle: repeat}}); err != nil || len(finished) != 1 {
+					t.Fatalf("%s: finished %v %v", over, finished, err)
+				}
+				f.exec(undo + repeated)
 			}
 			f.exec(`UPDATE session_chunks SET metadata=metadata||'{"already_recorded":0}' WHERE metadata ? 'already_recorded'`)
 			if got := f.pay("given back"); got.Chunks != 1 || f.transcribe() != 1 {

@@ -176,7 +176,7 @@ func (status *UploadStatus) addChunk(result *UploadResult, state session.State, 
 // duplicates included; as in statusSQL, each distinct handle is looked up once
 // and the owner filter and queue_tenants key apply outside the lookup.
 const finishedSQL = `WITH w AS (SELECT w.uid,w.handle FROM unnest($1::text[],$2::text[]) AS w(uid,handle)),
-		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.result,c.metadata FROM (SELECT DISTINCT handle FROM w) h
+		c AS MATERIALIZED (SELECT h.handle,c.uid,c.session_id,c.chunk_key,c.state,c.authorized_at,c.result,c.metadata FROM (SELECT DISTINCT handle FROM w) h
 			JOIN session_chunks c ON c.upload_ids @> ARRAY[h.handle])
 		SELECT w.uid, w.handle, c.state, ` + setAside + `,
 		COALESCE(s.deleted_at IS NOT NULL,false),COALESCE(s.revision>s.flushed,false),

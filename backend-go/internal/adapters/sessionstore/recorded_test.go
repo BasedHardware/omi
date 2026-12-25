@@ -22,7 +22,7 @@ func recording(start float64, held ...span) map[string]any {
 		spans = append(spans, map[string]any{"start": s.start, "end": s.end})
 	}
 	return map[string]any{"started_at": moment(start), "source": "omi", "has_content": true, "record_sealed_at": start + 0.5,
-		"record_units_landed_seal_at": start + 0.5, "audio_files": []any{map[string]any{"chunk_spans": spans}}}
+		"record_units_landed_seal_at": start + 0.5, "record_audio_closed": true, "audio_files": []any{map[string]any{"chunk_spans": spans}}}
 }
 
 func with(c map[string]any, key string, value any) map[string]any {
@@ -39,8 +39,9 @@ func TestReleaseSetsAsideOnlyAudioAConversationHolds(t *testing.T) {
 		seconds      float64 // set aside; zero is released
 	}{
 		"the same seconds":                       {same, 40},
-		"half of them":                           {recording(49000, span{49000, 50020}), 20},
-		"in two files, one of them repeated":     {recording(49000, span{49000, 50010}, span{50005, 50020}), 20},
+		"all but ten of them":                    {recording(49000, span{49000, 50030}), 30},
+		"all but eleven of them":                 {recording(49000, span{49000, 50029}), 0},
+		"in two files, one of them repeated":     {recording(49000, span{49000, 50010}, span{50005, 50030}), 30},
 		"a gap inside the recording":             {recording(49000, span{49000, 50000}, span{50040, 51000}), 0},
 		"a second at the edge":                   {recording(49000, span{49000, 50001}), 0},
 		"no exact seconds stored":                {recording(49000), 0},
@@ -53,6 +54,12 @@ func TestReleaseSetsAsideOnlyAudioAConversationHolds(t *testing.T) {
 		"units landed for an older seal only":    {with(same, "record_sealed_at", 49100.0), 0},
 		"a conversation that is no batch lane's": {with(with(same, "record_sealed_at", nil), "record_units_landed_seal_at", nil), 0},
 		"a merged survivor":                      {with(same, "has_merged_sources", true), 0},
+		"reopened after the seal":                {with(same, "record_audio_closed", false), 0},
+		"an upload still open":                   {with(same, "record_upload_sessions", map[string]any{"s": 1}), 0},
+		"every upload closed":                    {with(same, "record_upload_sessions", map[string]any{}), 40},
+		"a failed upload":                        {with(same, "record_upload_failed", true), 0},
+		"audio missing":                          {with(same, "record_audio_partial", true), 0},
+		"a unit without words":                   {with(same, "record_transcription_empty", map[string]any{"version": 1}), 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newCoverFixture(t)

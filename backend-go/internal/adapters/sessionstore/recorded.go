@@ -19,11 +19,13 @@ import (
 // the same words into a second conversation and can charge them twice, so a covered
 // release sets it aside. already_recorded is how many of its seconds were there.
 // Zero is an operator's answer that the chunk is wanted after all: it is not checked again.
+// A chunk with more than newSeconds that no conversation has is released whole.
 const alreadyRecorded = `COALESCE((c.metadata->>'already_recorded')::float8>0,false)`
 
 // setAside is a repeat that a release closed. Its upload reads as held, not failed, so
-// the phone keeps its copy and does not send it again.
-const setAside = `(c.state='failed' AND ` + alreadyRecorded + `)`
+// the phone keeps its copy and does not send it again. One that was transcribed after all
+// and failed is a failure: a release that does not know the key reopens the chunk with it.
+const setAside = `(c.state='failed' AND c.authorized_at IS NULL AND ` + alreadyRecorded + `)`
 
 // setAsideSQL settles repeats as an ended hold does, so that nothing waits for them.
 // Unlike an ended hold they stay closed.
@@ -41,6 +43,8 @@ const (
 	longestRecording = 12 * 3600.0
 	// A chunk is a repeat when more than a tenth of it, or two seconds, is there already.
 	repeatShare, repeatSeconds = 0.1, 2.0
+	// Audio that no conversation has must not wait for long: the bucket deletes it.
+	newSeconds = 10.0
 )
 
 type span struct{ start, end float64 }
@@ -117,7 +121,8 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 			if err := tx.StreamChildren(docstore.Stream{
 				Collection: "conversations",
 				Fields: []string{"started_at", "source", "has_content", "record_sealed_at", "record_units_landed_seal_at",
-					"has_merged_sources", "audio_files"},
+					"has_merged_sources", "audio_files", "record_audio_closed", "record_upload_sessions", "record_upload_failed",
+					"record_audio_partial", "record_transcription_empty"},
 				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
 				Orders:  []docstore.ScanOrder{{Field: "started_at"}},
 			}, func(row docstore.ScanRow) (bool, error) {
@@ -143,13 +148,18 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 // conversationAudio is the exact audio whose words a live recording has, also once it is
 // deleted or merged into another. Stored audio is no proof of words: a unit can wait for
 // allowance while its recording already counts as having content. The proof is that every
-// unit of the last seal landed, as units_landed in capture_end.py reads it. A merged
-// survivor also lists the audio of others, which prove their own.
+// unit of the last seal landed with words, as units_landed in capture_end.py reads it, and
+// that no audio came after that seal, as seal_barrier does. A merged survivor also lists the
+// audio of others, which prove their own.
 func conversationAudio(row docstore.ScanRow) (source string, spans []span) {
 	f := row.Fields
 	sealed, _ := epoch(f["record_sealed_at"])
 	landed, _ := epoch(f["record_units_landed_seal_at"])
 	if sealed <= 0 || landed != sealed || f["has_content"] != true || f["has_merged_sources"] == true {
+		return "", nil
+	}
+	if f["record_audio_closed"] != true || f["record_upload_failed"] == true || f["record_audio_partial"] == true ||
+		len(as[map[string]any](f["record_upload_sessions"])) > 0 || f["record_transcription_empty"] != nil {
 		return "", nil
 	}
 	for _, file := range as[[]any](f["audio_files"]) {
@@ -202,7 +212,8 @@ func disjoint(spans []span) []span {
 	return out
 }
 
-// repeated is how much of a chunk the disjoint spans hold, or zero if too little to matter.
+// repeated is how much of a chunk the disjoint spans hold, or zero if that is too little to
+// matter or the chunk has too much else.
 func repeated(chunk span, spans []span) (seconds float64) {
 	first, _ := slices.BinarySearchFunc(spans, chunk.start, func(s span, at float64) int { return cmp.Compare(s.end, at) })
 	for _, s := range spans[first:] {
@@ -211,7 +222,8 @@ func repeated(chunk span, spans []span) (seconds float64) {
 		}
 		seconds += min(s.end, chunk.end) - max(s.start, chunk.start)
 	}
-	if seconds <= min(repeatSeconds, repeatShare*(chunk.end-chunk.start)) {
+	whole := chunk.end - chunk.start
+	if seconds <= min(repeatSeconds, repeatShare*whole) || whole-seconds > newSeconds {
 		return 0
 	}
 	return seconds
