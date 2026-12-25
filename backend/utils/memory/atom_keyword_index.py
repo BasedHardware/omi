@@ -546,7 +546,7 @@ def keyword_search_memory_ids(
     """Typesense keyword search returning memory ids for hybrid retrieval.
 
     Fail-open: any search error returns [] so callers can fall back to vector-only results,
-    and is reported to ``search_coverage`` so that nobody reads it as "no such memory".
+    and is reported to ``memory_search_coverage`` so that nobody reads it as "no such memory".
     """
     if not user_allows_atom_keyword_index(uid, db_client=db_client):
         return []

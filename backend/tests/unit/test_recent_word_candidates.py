@@ -3,16 +3,20 @@
 Everything below the Firestore client and the keyword index is the real code.
 """
 
-from datetime import timedelta
+import time
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from google.api_core.exceptions import DeadlineExceeded
+from prometheus_client import REGISTRY
 
 from tests.unit.test_indexed_list_read_path import NOW, Db, _row
 from utils import memory_search_coverage as coverage_mod
 from utils.memory import atom_keyword_index, canonical_memory_adapter, memory_service, recent_word_candidates
 from utils.memory import read_resilience
 from utils.memory_search_coverage import track_search_coverage
+from utils.other.list_budget import ListReadBudget
 from utils.retrieval.tool_services import memories as memory_text
 
 UID = 'list-user'
@@ -170,3 +174,136 @@ def test_the_assistant_tool_says_when_the_rows_it_returns_are_not_the_whole_sear
 
     assert [row['content'] for row in result['memories']] == ['The locker is blue']
     assert ("Couldn't look at everything" in result.get('message', '')) is not whole_search
+
+
+def _counted(name, **labels):
+    return REGISTRY.get_sample_value(name, {'route': 'recent-memory-words', **labels}) or 0.0
+
+
+@pytest.mark.parametrize('stored, outcome', [(400, 'complete'), (1500, 'truncated')])
+def test_the_documents_a_scan_reads_are_counted_under_its_route(stored, outcome):
+    documents = _counted('list_read_documents_total')
+    requests = _counted('list_read_requests_total', outcome=outcome)
+    store = _Store(_filler(stored))
+
+    _search(store, 'locker code')
+
+    assert _counted('list_read_documents_total') - documents == store.reads == min(stored, 1000)
+    assert _counted('list_read_requests_total', outcome=outcome) - requests == 1
+
+
+class _SlowPages:
+    """Each page takes ``page_seconds``, or its RPC timeout if that is shorter, as the real client does."""
+
+    def __init__(self, query, page_seconds, timeouts):
+        self._query, self._seconds, self._timeouts = query, page_seconds, timeouts
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: _SlowPages(
+            getattr(self._query, name)(*args, **kwargs), self._seconds, self._timeouts
+        )
+
+    def document(self, doc_id):
+        return self._query.document(doc_id)
+
+    def stream(self, *, timeout, retry):
+        self._timeouts.append(timeout)
+        time.sleep(min(timeout, self._seconds))
+        if timeout < self._seconds:
+            raise DeadlineExceeded('slow database')
+        return self._query.stream(timeout=timeout, retry=retry)
+
+
+def test_a_slow_database_cannot_hold_a_search_past_the_limit(monkeypatch):
+    monkeypatch.setattr(recent_word_candidates, 'RECENT_SCAN_SECONDS', 0.5)
+    store = _Store(['The locker code is 4471', *_filler(1500), 'The locker is blue'])
+    timeouts = []
+    fast = store.collection
+    monkeypatch.setattr(store, 'collection', lambda path: _SlowPages(fast(path), 0.3, timeouts), raising=False)
+    documents = _counted('list_read_documents_total')
+
+    started = time.monotonic()
+    with track_search_coverage() as coverage:
+        found = _search(store, 'locker code')
+
+    assert time.monotonic() - started < 1.5
+    # The second page gets only what the first one left, and what was found by then is kept.
+    assert len(timeouts) == 2 and timeouts[1] <= 0.2 < timeouts[0] <= 0.5
+    assert found == ['The locker is blue'] and coverage.complete is False
+    assert _counted('list_read_documents_total') - documents == 100
+
+
+def test_another_accounts_row_is_refused():
+    with pytest.raises(ValueError, match='uid mismatch'):
+        _search(_Store(['The locker code is 4471'], uid='someone-else'), 'locker code')
+
+
+@pytest.mark.parametrize(
+    'hidden',
+    [
+        {'status': 'tombstoned'},
+        {'status': 'superseded'},
+        {'status': 'hidden'},
+        {'tier': 'archive', 'expires_at': None},
+        {'source_state': 'tombstoned'},
+        {'processing_state': 'pending'},
+        {'sensitivity_labels': ['financial']},
+        {'promotion': {'user_review': False}},
+        {'promotion': {'is_locked': True}},
+    ],
+    ids=lambda changes: '-'.join(f'{key}={value}' for key, value in changes.items() if value)[:50],
+)
+def test_a_memory_the_reader_may_not_see_is_never_returned(hidden):
+    store = _Store(['The locker code is 4471', *_filler(400)])
+    assert [hit.memory.content for hit in _service_search(store)] == ['The locker code is 4471']
+
+    store.rows[0].update(hidden)
+    assert _service_search(store) == []
+
+
+def _service_search(store):
+    return memory_service.MemoryService(db_client=store).search(UID, 'locker code')
+
+
+def _summary_account(monkeypatch):
+    from database import vector_db
+
+    monkeypatch.setattr(vector_db, 'query_memory_vector_candidates', lambda *a, **k: SimpleNamespace(hits=[]))
+    return _Store(['The locker code is 4471', *_filler(1500)])
+
+
+def test_a_conversation_summary_never_scans_memories(monkeypatch):
+    """Summaries search on every conversation; ``vector_only`` and ``owner_summary`` keep them off this scan."""
+    from database import _client
+    from utils.summary_context import composer_context
+
+    store = _summary_account(monkeypatch)
+    monkeypatch.setattr(_client, 'db', store)
+    summary = {'structured': {'title': 'Locker code', 'overview': 'Locker code for the gym'}, 'transcript_segments': []}
+    assert composer_context.retrieval_queries([summary])
+
+    composer_context._search_memories(
+        UID, [summary], budget=ListReadBudget.for_request(None, route='summary-test', seconds=20)
+    )
+    assert store.reads == 0
+
+    _service_search(store)  # The same account and words from a person's own search do scan.
+    assert store.reads == 1000
+
+
+@pytest.mark.asyncio
+async def test_the_notes_agent_reads_only_the_newest_page(monkeypatch):
+    """It writes conversation summaries too, and searches as the owner rather than through the composer."""
+    from utils.agent_capabilities import search as agent_search
+    from utils.conversations.notes_agent_tools import NotesToolbox
+
+    store = _summary_account(monkeypatch)
+    monkeypatch.setattr(agent_search, 'MemoryService', lambda: memory_service.MemoryService(db_client=store))
+    now = datetime.now(timezone.utc)
+    toolbox = NotesToolbox(uid=UID, conversation_id='c1', started_at=now, finished_at=now)
+
+    assert await toolbox.search_memories('locker code') == {'memories': []}
+    assert store.reads == 100
+
+    _service_search(store)  # The limit ends with the notes search.
+    assert store.reads == 1100

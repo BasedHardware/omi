@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
+from prometheus_client import REGISTRY
 
 from database import action_items as items
 from tests.unit.test_dev_action_items_read_cost import Query
@@ -131,3 +132,35 @@ async def test_the_agent_search_reports_a_cut_short_task_scan_as_incomplete(acco
     )
 
     assert result['results'] == [] and result['complete'] is False
+
+
+def _counted(name, **labels):
+    return REGISTRY.get_sample_value(name, {'route': 'action-item-search', **labels}) or 0.0
+
+
+@pytest.mark.parametrize('stored, outcome', [(600, 'complete'), (1100, 'truncated')])
+def test_the_documents_a_search_reads_are_counted_under_its_route(account, stored, outcome):
+    account.rows = [_task(i) for i in range(stored)]
+    documents = _counted('list_read_documents_total')
+    requests = _counted('list_read_requests_total', outcome=outcome)
+
+    _search('canoe permit')
+
+    # The empty finished query is billed as one read and returns no document to count.
+    assert _counted('list_read_documents_total') - documents == _reads(account) - 1 >= stored - 100
+    assert _counted('list_read_requests_total', outcome=outcome) - requests == 1
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_summary_never_uses_the_wider_task_scan(account):
+    from utils.conversations.notes_agent_tools import NotesToolbox
+
+    account.rows = [_task(i) for i in range(1100)]
+    toolbox = NotesToolbox(uid=UID, conversation_id='c1', started_at=NOW, finished_at=NOW)
+
+    assert await toolbox.search_tasks('canoe permit') == {'tasks': []}
+    assert _reads(account) <= 140  # 100 open tasks, the slack for deleted ones and an empty query
+
+    account.ledger.clear()
+    _search('canoe permit')
+    assert _reads(account) > 1000

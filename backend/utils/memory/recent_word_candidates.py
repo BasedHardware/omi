@@ -7,18 +7,18 @@ hydration decides what a search returns.
 
 Bounds per call: ``RECENT_SCAN_LIMIT`` rows in at most ``len(_SCAN_PAGES)``
 queries, ``RECENT_SCAN_SECONDS``, and ``_LINEAGE_READS`` more documents to
-resolve merged duplicates among the rows that matched.
+resolve merged duplicates among the rows that matched. Under ``newest_rows_only``
+(conversation summaries) only the first page is read.
 """
 
 import re
-import time
 from datetime import datetime
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from models.product_memory import MemoryItem
 from utils.client_device import DeviceScopeRequest
 from utils.memory.atom_keyword_index import OWNER_WORDS
-from utils.memory_search_coverage import mark_search_incomplete
+from utils.memory_search_coverage import mark_search_incomplete, searches_newest_rows_only
 from utils.other.list_budget import ListReadBudget
 from utils.retrieval.lexical_recall import Concept, fold, forms, plan_query, words
 
@@ -87,11 +87,13 @@ def recent_word_memory_ids(
     terms = _query_terms(query)
     if not terms:
         return []
+    own_budget = budget is None  # A caller's budget is counted under the caller's route.
     if budget is None:
-        budget = ListReadBudget(
-            deadline_monotonic=time.monotonic() + RECENT_SCAN_SECONDS,
-            max_documents=RECENT_SCAN_LIMIT + _LINEAGE_READS,
+        budget = ListReadBudget.for_request(
+            None,
             route='recent-memory-words',
+            seconds=RECENT_SCAN_SECONDS,
+            max_documents=RECENT_SCAN_LIMIT + _LINEAGE_READS,
         )
     shares: Dict[str, float] = {}
 
@@ -104,25 +106,30 @@ def recent_word_memory_ids(
 
     found: List[str] = []
     cursor = None
-    for page in _SCAN_PAGES:
-        slots, exhausted = canonical_memory_adapter.read_canonical_scan_page(
-            uid,
-            limit=page,
-            start_after=cursor,
-            db_client=db_client,
-            device_scope_request=device_scope_request,
-            budget=budget,
-            as_of=as_of,
-            item_filter=holds_enough,
-        )
-        found.extend(memory.id for memory, _cursor in slots if memory is not None)
-        if exhausted or sum(shares[memory_id] >= 1.0 for memory_id in found) >= limit:
-            break
-        if len(slots) < page:  # Cut short inside a page, or rows without a usable position.
-            mark_search_incomplete()
-            break
-        cursor = slots[-1][1]
-    else:
+    cut_short = True
+    try:
+        for page in _SCAN_PAGES[:1] if searches_newest_rows_only() else _SCAN_PAGES:
+            slots, exhausted = canonical_memory_adapter.read_canonical_scan_page(
+                uid,
+                limit=page,
+                start_after=cursor,
+                db_client=db_client,
+                device_scope_request=device_scope_request,
+                budget=budget,
+                as_of=as_of,
+                item_filter=holds_enough,
+            )
+            found.extend(memory.id for memory, _cursor in slots if memory is not None)
+            if exhausted or sum(shares[memory_id] >= 1.0 for memory_id in found) >= limit:
+                cut_short = False
+                break
+            if len(slots) < page:  # Cut short inside a page, or rows without a usable position.
+                break
+            cursor = slots[-1][1]
+    finally:
+        if own_budget:
+            budget.observe('truncated' if cut_short else 'complete')
+    if cut_short:
         mark_search_incomplete()
     found.sort(key=lambda memory_id: -shares[memory_id])
     floor = shares[found[0]] * _MIN_SHARE_OF_BEST if found else 0.0

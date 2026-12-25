@@ -4,6 +4,9 @@ A search that ran out of budget, or lost its index, returns the same empty list 
 search of an account with no such memory. The readers under ``MemoryService.search``
 and the task search report the difference here, so a tool can say it could not look
 instead of reporting absence. Outside :func:`track_search_coverage` reporting is a no-op.
+
+:func:`newest_rows_only` keeps the same searches to their first page of rows, for callers that
+run far more often than a person asks a question.
 """
 
 from __future__ import annotations
@@ -36,6 +39,23 @@ def mark_search_incomplete() -> None:
     coverage = _coverage.get()
     if coverage is not None:
         coverage.complete = False
+
+
+_newest_rows_only: ContextVar[bool] = ContextVar('memory_search_newest_rows_only', default=False)
+
+
+@contextmanager
+def newest_rows_only() -> Iterator[None]:
+    """Conversation summaries search on every conversation, so they never use the wider scans."""
+    token = _newest_rows_only.set(True)
+    try:
+        yield
+    finally:
+        _newest_rows_only.reset(token)
+
+
+def searches_newest_rows_only() -> bool:
+    return _newest_rows_only.get()
 
 
 def incomplete_empty_message(query: str) -> str:

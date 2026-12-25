@@ -1,11 +1,10 @@
 """Pinecone Exit replacement for ns4 action-item search: bounded Firestore read + term overlap."""
 
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
 import database.action_items as action_items_db
-from utils.memory_search_coverage import mark_search_incomplete
+from utils.memory_search_coverage import mark_search_incomplete, searches_newest_rows_only
 from utils.other.list_budget import ListReadBudget
 from utils.retrieval.token_overlap import rank_by_overlap
 
@@ -13,6 +12,8 @@ from utils.retrieval.token_overlap import rank_by_overlap
 # order): recent completed rows, then open and legacy-open rows. Suggestions nobody accepted are
 # Candidates in their own collection, so they never take up either limit (INV-TASK-2).
 OPEN_SCAN_LIMIT = 1000
+# Conversation summaries (``newest_rows_only``) look no further than this.
+NEWEST_OPEN_SCAN_LIMIT = 100
 COMPLETED_SCAN_LIMIT = 50
 LOOKBACK = timedelta(days=365)
 # Both reads together. An account with rows from before the `completed` field needs a second pass
@@ -33,24 +34,28 @@ def lexical_search_action_item_ids(uid: str, query: str, *, limit: int) -> List[
     if not (query or '').strip() or limit <= 0:
         return []
     since = datetime.now(timezone.utc) - LOOKBACK
-    budget = ListReadBudget(
-        deadline_monotonic=time.monotonic() + MAX_SECONDS, max_documents=MAX_READS, route='action-item-search'
-    )
-    done = action_items_db.get_action_items(
-        uid, completed=True, start_date=since, limit=COMPLETED_SCAN_LIMIT, budget=budget
-    )
-    done_read = budget.docs_scanned
-    rows: List[Dict[str, Any]] = action_items_db.get_action_items(
-        uid,
-        start_date=since,
-        limit=OPEN_SCAN_LIMIT,
-        probe_filtered_legacy=True,
-        fill_with_completed=False,
-        budget=budget,
-    )
-    # Count documents, not rows: deleted and hidden ones use up a read without being returned.
-    open_read = budget.docs_scanned - done_read
-    if budget.truncated or done_read >= COMPLETED_SCAN_LIMIT or open_read >= OPEN_SCAN_LIMIT:
+    open_limit = NEWEST_OPEN_SCAN_LIMIT if searches_newest_rows_only() else OPEN_SCAN_LIMIT
+    budget = ListReadBudget.for_request(None, route='action-item-search', seconds=MAX_SECONDS, max_documents=MAX_READS)
+    cut_short = True
+    try:
+        done = action_items_db.get_action_items(
+            uid, completed=True, start_date=since, limit=COMPLETED_SCAN_LIMIT, budget=budget
+        )
+        done_read = budget.docs_scanned
+        rows: List[Dict[str, Any]] = action_items_db.get_action_items(
+            uid,
+            start_date=since,
+            limit=open_limit,
+            probe_filtered_legacy=True,
+            fill_with_completed=False,
+            budget=budget,
+        )
+        # Count documents, not rows: deleted and hidden ones use up a read without being returned.
+        open_read = budget.docs_scanned - done_read
+        cut_short = budget.truncated or done_read >= COMPLETED_SCAN_LIMIT or open_read >= open_limit
+    finally:
+        budget.observe('truncated' if cut_short else 'complete')
+    if cut_short:
         mark_search_incomplete()
     seen = {row.get('id') for row in rows}
     rows += [row for row in done if row.get('id') not in seen]
