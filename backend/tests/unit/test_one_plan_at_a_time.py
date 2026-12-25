@@ -122,10 +122,8 @@ def person(world, env, monkeypatch):
         return Subscription(**stored) if stored else None, {name: someone.row.get(name) for name in fields}
 
     monkeypatch.setattr(users, 'get_existing_user_subscription_and_fields', read)
-    monkeypatch.setattr(users, 'get_stripe_customer_id', lambda uid: someone.row.get('stripe_customer_id'))
     monkeypatch.setattr(users, 'get_user_subscription', lambda uid, **kwargs: read(uid, ())[0])
     monkeypatch.setattr(users, 'set_stripe_customer_id', lambda uid, cid: someone.row.update(stripe_customer_id=cid))
-    monkeypatch.setattr(subscription_mutation, 'trial_overlap_enabled', lambda uid: False)
     monkeypatch.setattr(payment.subscription_utils, 'stripe', world.stripe)
     for owner, name in (
         (payment.subscription_utils, 'play_admission_refusal'),
