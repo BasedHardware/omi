@@ -16122,8 +16122,8 @@ class AppLocalizationsRu extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Записей в ожидании: $count',
-      one: '1 запись ожидает',
+      other: 'Ожидающие записи: $count',
+      one: '1 ожидающая запись',
     );
     return '$_temp0';
   }

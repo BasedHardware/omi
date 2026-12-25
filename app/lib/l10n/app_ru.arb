@@ -4804,7 +4804,7 @@
     "storageClearOmiUnreachable": "{duration} всё ещё на вашем Omi. Подключите его и попробуйте снова.",
     "storageClearFailed": "Не удалось удалить. Попробуйте снова.",
     "syncDetailsBeingChecked": "Резервные копии сохранённых разговоров",
-    "homeLockedTitle": "{count, plural, =1{1 запись ожидает} other{Записей в ожидании: {count}}}",
+    "homeLockedTitle": "{count, plural, =1{1 ожидающая запись} other{Ожидающие записи: {count}}}",
     "homeLockedSubtitle": "Надёжно сохранено · разблокируйте, чтобы прочитать",
     "homeLockedSubtitleNoPlans": "В сохранности · обработка приостановлена",
     "homeTakingLonger": "Занимает больше времени, чем обычно",

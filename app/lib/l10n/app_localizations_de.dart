@@ -462,7 +462,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get systemDefault => 'Systemstandard';
 
   @override
-  String get planAndUsage => 'Plan & Nutzung';
+  String get planAndUsage => 'Abonnement & Nutzung';
 
   @override
   String get offlineSync => 'Offline-Synchronisierung';

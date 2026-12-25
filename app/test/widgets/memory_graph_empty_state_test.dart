@@ -37,7 +37,7 @@ void main() {
   group('user node label', () {
     test('falls back to the localized "You", not English "Me"', () {
       expect(memoryGraphUserLabel('', lookupAppLocalizations(const Locale('es'))), 'Tú');
-      expect(memoryGraphUserLabel('  ', lookupAppLocalizations(const Locale('de'))), 'Sie');
+      expect(memoryGraphUserLabel('  ', lookupAppLocalizations(const Locale('de'))), 'Du');
       expect(memoryGraphUserLabel('', lookupAppLocalizations(const Locale('en'))), 'You');
     });
 
