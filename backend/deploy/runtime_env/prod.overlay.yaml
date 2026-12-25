@@ -62,6 +62,7 @@ overlay:
       values_file: backend/charts/parakeet/prod_omi_parakeet_lid_values.yaml
     backend-listen:
       env:
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         LIVE_AUDIO_HOLD_ENABLED:
           config_map: {name: prod-omi-backend-config, key: LIVE_AUDIO_HOLD_ENABLED}
           category: ops_kill
@@ -202,7 +203,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -372,6 +373,7 @@ overlay:
           category: rollout
     pusher:
       env:
+        CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
         # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
         CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
         CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -447,7 +449,7 @@ overlay:
           value: omi-audio-derived-uc1
         BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
         AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+        AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
         AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
         PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
         LIVE_CAPTURE_WINDOW_MERGE_UNION:
@@ -624,6 +626,7 @@ overlay:
       name: prod-omi-backend-config
   desktop_backend:
     env:
+      CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
       # SCA-4247 2026-12-18: #29092 falsifier hit (desktop Flex 429 fallback 5-12% vs 5%). Kill switch off;
       # set 'on' to resume desktop extraction/maintenance on Flex.
       OMI_ASYNC_JOB_FLEX: {value: 'off', category: ops_kill}
@@ -679,6 +682,19 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          # Task export renews Google Tasks and Asana sign-ins. Every service that can export needs all four.
+          GOOGLE_TASKS_CLIENT_ID: &google_tasks_client_id
+            secret: GOOGLE_TASKS_CLIENT_ID
+            version: latest
+          GOOGLE_TASKS_CLIENT_SECRET: &google_tasks_client_secret
+            secret: GOOGLE_TASKS_CLIENT_SECRET
+            version: latest
+          ASANA_CLIENT_ID: &asana_client_id
+            secret: ASANA_CLIENT_ID
+            version: latest
+          ASANA_CLIENT_SECRET: &asana_client_secret
+            secret: ASANA_CLIENT_SECRET
+            version: latest
           # Superwall custom store events (#27950): org API key, scope custom_store_events:write,
           # restricted to project 43156. Create version 1 before this merges; without it the deploy fails.
           SUPERWALL_CUSTOM_STORE_API_KEY: &superwall_custom_store_api_key
@@ -766,6 +782,7 @@ overlay:
             secret: PLAY_ACCOUNT_ID_HMAC_KEY
             version: latest
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
@@ -1006,7 +1023,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1333,6 +1350,10 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
+          GOOGLE_TASKS_CLIENT_ID: *google_tasks_client_id
+          GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
+          ASANA_CLIENT_ID: *asana_client_id
+          ASANA_CLIENT_SECRET: *asana_client_secret
           # #29267. One QA owner for signed retries only. Version 1 selects nobody.
           RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
             secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
@@ -1370,6 +1391,7 @@ overlay:
             secret: OMI_PLUGIN_TRANSPORT_JSON
             version: latest
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
@@ -1614,7 +1636,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
@@ -1913,6 +1935,10 @@ overlay:
         service_account: backend-runtime@based-hardware.iam.gserviceaccount.com
       backend-sync-backfill:
         secrets:
+          GOOGLE_TASKS_CLIENT_ID: *google_tasks_client_id
+          GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
+          ASANA_CLIENT_ID: *asana_client_id
+          ASANA_CLIENT_SECRET: *asana_client_secret
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
           GO_QUEUE_ERASE_RECOVERY_DATABASE_URL: *workerd_erase_recovery_v2
@@ -1974,6 +2000,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10135 stage 3 baseline. Release rolls C1 back to zero, keeping C2/C3.
           CONVERSATIONS_V3_WAKE_COALESCE: {value: passes, category: rollout}
           CONVERSATIONS_V3_WAKE_COALESCE_ON_PERCENT: {value: "0", category: rollout}
@@ -2414,6 +2441,10 @@ overlay:
       backend-integration:
         # Approved recovery-only binding; op1 pre-binds and verifies access before deploy.
         secrets:
+          GOOGLE_TASKS_CLIENT_ID: *google_tasks_client_id
+          GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
+          ASANA_CLIENT_ID: *asana_client_id
+          ASANA_CLIENT_SECRET: *asana_client_secret
           SUPERWALL_CUSTOM_STORE_API_KEY: *superwall_custom_store_api_key
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
           GO_BATCH_SESSION_UID_ALLOWLIST: *batch_session_uid_allowlist
@@ -2465,6 +2496,7 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         env:
+          CLOUD_ADMISSION_GATE_ENABLED: {value: 'true', category: rollout}  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
           # SCA-10957: lexical recall fan-out overloaded Typesense (MCP search errors 33.5%). Kill switch off
           # until a single-query fix passes prod-scale latency; then set 'true' (never delete: Cloud Run keeps omitted keys).
           OMI_LEXICAL_RECALL_ENABLED: {value: 'false', category: ops_kill}
@@ -2773,7 +2805,7 @@ overlay:
             value: '100'
           BUCKET_AUDIO_CANONICAL_REGIONAL: {value: 'omi-audio-canonical-uc1', category: rollout}
           AUDIO_CANONICAL_REGIONAL_WAL_PERCENT: {value: '1', category: rollout}
-          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '25', category: rollout}
+          AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT: {value: '100', category: rollout}
           AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED: {value: 'true', category: rollout}
           PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED: {value: 'true', category: rollout}
           AUDIO_ARCHIVE_REGIONAL_CACHE_ENABLED:
