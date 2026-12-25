@@ -166,7 +166,7 @@ def retract_profile(
 
 
 def held_samples(person: Mapping, update: Mapping) -> list[dict[str, Any]]:
-    """What ``update`` takes out of a person, whole, for a legal hold. No product surface reads HELD_KEY."""
+    """What ``update`` takes out of a person, whole, for a legal hold. No answer to the user carries HELD_KEY."""
     if person.get(POOL_KEY) is None:
         taken = [
             {
@@ -189,7 +189,8 @@ def held_samples(person: Mapping, update: Mapping) -> list[dict[str, Any]]:
             for entry in person[POOL_KEY]
             if entry not in update[POOL_KEY]
         ]
-    return [*(person.get(HELD_KEY) or []), *taken]
+    model = person.get('speaker_embedding_model_version')
+    return [*(person.get(HELD_KEY) or []), *({**sample, 'speaker_embedding_model_version': model} for sample in taken)]
 
 
 def held_from(person: Mapping, conversation_id: str) -> list[dict[str, Any]]:

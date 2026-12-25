@@ -25,7 +25,7 @@ from database.account_deletion_projection_fence import ACCOUNT_DELETION_COLLECTI
 from routers import conversations
 from routers import users as users_router
 from utils import cloud_tasks
-from utils.conversations import deletion_batch_purge
+from utils.conversations import deletion_batch_purge, merge_conversations
 from utils.memory.memory_system import CanonicalApplyStateUnavailable, ensure_canonical_apply_control_state
 from utils.other import storage
 from utils.support import holds
@@ -197,7 +197,9 @@ def _drain_erasures(plane, cascade, *, passes=40):
         erasures = [(job, gen) for job, gen, erasure in cascade.sent if erasure]
         per_pass.append(len(erasures))
         for job, gen in erasures:
-            outcomes.append(purge_jobs.run_erasure_job(job, gen, erase=conversations.erase_accepted_conversation))
+            hide = lambda uid, cid: cascade.voices_hidden.append(cid)  # noqa: E731
+            erase = conversations.erase_accepted_conversation
+            outcomes.append(purge_jobs.run_erasure_job(job, gen, erase=erase, hide=hide))
         _advance(plane, deletion_batch_purge.ERASURE_SPREAD_SECONDS + purge_jobs.BUSY_RETRY_SECONDS)
     return outcomes, per_pass
 
@@ -273,10 +275,11 @@ def test_hold_placed_after_acceptance_stops_erasure_and_keeps_it_hidden_and_reta
     plane.docs.pop(GATE_PATH)
     _hold(plane)
 
+    assert cascade.voices_hidden == []  # no hold yet when the delete was accepted
     outcomes, _per_pass = _drain_erasures(plane, cascade, passes=1)
 
     assert outcomes == ['held']
-    assert cascade.erased == []
+    assert cascade.erased == [] and cascade.voices_hidden == ['c1']
     assert plane.docs[_conversation_path('c1')]['deleted'] is True  # retained under the hold
     assert _tombstone(plane, 'c1') and _hidden(plane, 'c1')
     owed = _erasure(plane, 'c1')
@@ -289,6 +292,25 @@ def test_hold_placed_after_acceptance_stops_erasure_and_keeps_it_hidden_and_reta
     _advance(plane, purge_jobs.HOLD_RECHECK_SECONDS + 1)
     outcomes, _per_pass = _drain_erasures(plane, cascade, passes=1)
     assert outcomes == ['erased'] and cascade.erased == ['c1']
+
+
+def test_a_runner_that_cannot_hide_a_held_delete_fails_and_tries_again(plane, cascade):
+    def unavailable(*_args):
+        raise RuntimeError('synthetic outage')
+
+    plane.docs[GATE_PATH] = _gate_doc()
+    assert _accept_behind_peer(cascade).status_code == 204
+    plane.docs.pop(GATE_PATH)
+    _hold(plane)
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    job, gen = next((job, gen) for job, gen, erasure in cascade.sent if erasure)
+    erase = conversations.erase_accepted_conversation
+    with pytest.raises(RuntimeError, match='synthetic outage'):
+        purge_jobs.run_erasure_job(job, gen, erase=erase, hide=unavailable)
+    assert _erasure(plane, 'c1')['last_outcome'] == 'failed' and cascade.erased == []
+    _advance(plane, 3600)
+    outcomes, _per_pass = _drain_erasures(plane, cascade, passes=1)
+    assert outcomes == ['held'] and cascade.voices_hidden == ['c1']
 
 
 def test_hold_racing_the_gate_inside_the_eraser_still_wins(plane, cascade, monkeypatch):
@@ -359,6 +381,7 @@ def test_account_deletion_projection_fence_holds_erasure(plane, cascade, monkeyp
     assert owed['last_outcome'] == 'held' and owed['lease_until'] is None
     assert owed['due_at'] >= before + timedelta(seconds=purge_jobs.HOLD_RECHECK_SECONDS)
     assert _hidden(plane, 'c1') and _tombstone(plane, 'c1') and not cascade.erased
+    assert cascade.voices_hidden == []  # the wipe takes the people, nothing is kept back
 
 
 @pytest.mark.parametrize('failure', ['unreadable', 'malformed'])
@@ -878,8 +901,8 @@ def test_task_handler_routes_erasures_to_the_eraser(monkeypatch):
 
     calls = []
 
-    def run_erasure_job(job, generation, *, erase):
-        calls.append((job, generation, erase))
+    def run_erasure_job(job, generation, *, erase, hide):
+        calls.append((job, generation, erase, hide))
         return 'erased'
 
     monkeypatch.setattr(purge_jobs, 'run_erasure_job', run_erasure_job)
@@ -891,7 +914,7 @@ def test_task_handler_routes_erasures_to_the_eraser(monkeypatch):
 
     response = asyncio.run(users_router.run_conversation_batch_purge(_Request(), 0))
     assert response.status_code == 200
-    assert calls == [('j1', 3, conversations.erase_accepted_conversation)]
+    assert calls == [('j1', 3, conversations.erase_accepted_conversation, merge_conversations.hide_held_voice_samples)]
 
 
 def test_non_cascade_delete_purges_primary_audio_under_audio_gate_without_cascading(plane, cascade, monkeypatch):

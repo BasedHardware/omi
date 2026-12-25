@@ -21,8 +21,9 @@ def remove_deleted_upload(uid: str, conversation_id: str) -> None:
     try:
         assert_account_deletion_permitted(uid)
     except LegalHoldActive:
-        conversation_tombstones.accept_deletion(uid, conversation_id, legal_hold_deferred=True, arm_erasure=False)
+        # The voices first: once the row has its marker, a retry answers ``deleted`` and never comes back here.
         delete_voice_samples_taught_from(uid, [conversation_id], retain=True)
+        conversation_tombstones.accept_deletion(uid, conversation_id, legal_hold_deferred=True, arm_erasure=False)
         return
     conversations_db.delete_conversation(uid, conversation_id)
 

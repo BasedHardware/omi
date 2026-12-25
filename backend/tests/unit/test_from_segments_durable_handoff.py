@@ -5,7 +5,7 @@ import threading
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 import pytest
 
@@ -327,6 +327,19 @@ def test_upload_answers_deleted_only_once_its_row_is_gone_or_hidden(store, clien
             assert response.json()['status'] == 'deleted'
         _row_after(store, attempt_hold)
     assert store.persisted == []
+
+
+def test_a_held_upload_that_cannot_hide_its_voices_is_not_accepted_and_the_retry_hides_both(store, monkeypatch):
+    store.hold = 'active'
+    store.tombstones.add('session-1')
+    store.rows['c1'] = {'id': 'c1', 'external_data': {'from_segments_client_session_id': 'session-1'}}
+    with monkeypatch.context() as outage:
+        outage.setattr(deleted_upload, 'delete_voice_samples_taught_from', MagicMock(side_effect=RuntimeError))
+        with pytest.raises(HTTPException) as refused:
+            deleted_upload.remove_deleted_upload_or_retry('uid1', 'c1')
+    assert refused.value.status_code == 503 and 'deleted' not in store.rows['c1']
+    deleted_upload.remove_deleted_upload_or_retry('uid1', 'c1')
+    _row_after(store, 'active')
 
 
 def test_an_upload_no_retry_can_match_waits_for_its_notes(store, client):

@@ -8,9 +8,10 @@ merge keeps the samples, and the merged row stores `merge_metadata.ancestor_conv
 deleting it later also reaches conversations absorbed by earlier merges.
 
 Under a legal hold the samples leave the person's visible fields when the delete is accepted, so nothing shows, plays or
-matches them. The person's row keeps them whole in `held_voice_samples`, no file is touched, and the delete that runs
-after the hold erases both. A sample file under a storage hold is treated the same. `GET /v3/speech-profile/expand`
-lists the samples that the person's row names instead of the folder.
+matches them, and the account export leaves them out. The person's row keeps them whole in `held_voice_samples` and no
+file is touched. The erasure after the hold takes both. If the hold is newer than the accepted delete, the erasure
+runner hides them (`hide` in `run_erasure_job`). A sample file that only storage holds is hidden too, and its delete
+stays owed. `GET /v3/speech-profile/expand` lists the samples that the person's row names instead of the folder.
 
 Every delete of a person's sample file now retries a storage outage for about 30 seconds. If it still fails, it logs
 `event=voice_sample_delete outcome=failed` and raises an error, both without the path. There is no flag or migration.
