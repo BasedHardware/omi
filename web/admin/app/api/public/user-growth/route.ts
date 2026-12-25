@@ -1,25 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireScope } from "@/lib/auth";
+import { isUserGrowthPublic } from "@/lib/public-user-growth";
 import { getUserGrowthSeries, sliceSeries } from "@/lib/services/user-growth";
 
 export const dynamic = "force-dynamic";
 
-// Public, unauthenticated endpoint. Returns only aggregate counts —
-// no UIDs, emails, or any other user-level data.
+// Aggregate counts only: no UIDs, emails or other user-level data. Needs an
+// admin with analytics:read unless ADMIN_PUBLIC_USER_GROWTH=on.
 export async function GET(request: NextRequest) {
+  let respond: (body: unknown, init?: ResponseInit) => NextResponse =
+    NextResponse.json;
+  let cacheControl = "public, max-age=300, s-maxage=300";
+  if (!isUserGrowthPublic()) {
+    const authResult = await requireScope(request, "analytics:read");
+    if (authResult instanceof NextResponse) return authResult;
+    respond = authResult.json;
+    cacheControl = "private, no-store";
+  }
+
   try {
     const { searchParams } = new URL(request.url);
     const series = await getUserGrowthSeries();
     const body = sliceSeries(series, searchParams.get("days"));
-    return NextResponse.json(body, {
-      headers: {
-        "Cache-Control": "public, max-age=300, s-maxage=300",
-      },
-    });
+    return respond(body, { headers: { "Cache-Control": cacheControl } });
   } catch (error: any) {
     console.error("Public user-growth error:", error);
-    return NextResponse.json(
-      { error: "Failed to fetch user growth" },
-      { status: 500 },
-    );
+    return respond({ error: "Failed to fetch user growth" }, { status: 500 });
   }
 }
