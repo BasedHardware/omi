@@ -19,10 +19,12 @@ from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 
 logger = logging.getLogger(__name__)
 
-_SKIP_TAGS = {'script', 'style', 'noscript', 'head', 'meta', 'link', 'svg', 'iframe', 'nav', 'footer'}
+# Containers only: a void tag such as <meta> has no end tag, so skipping on it would drop the rest of the page.
+_SKIP_TAGS = {'script', 'style', 'noscript', 'head', 'svg', 'iframe', 'nav', 'footer'}
 _BLOCK_TAGS = {'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'br', 'tr', 'blockquote', 'section', 'article'}
 _MAX_CONTENT_CHARS = 8000
 _MAX_BODY_BYTES = 512 * 1024  # cap before HTML parsing
+_MAX_FETCH_SECONDS = 30  # whole fetch; the client's own timeout restarts with every chunk
 _MAX_REDIRECTS = 5
 
 # RFC-1918, loopback, link-local (incl. cloud metadata), carrier-grade NAT, IPv6 private
@@ -317,7 +319,8 @@ async def fetch_url_tool(url: str) -> str:
     }
 
     try:
-        status, content_type, body = await _fetch_page(url, headers)
+        async with asyncio.timeout(_MAX_FETCH_SECONDS):
+            status, content_type, body = await _fetch_page(url, headers)
     except ValueError as e:
         logger.warning(f"fetch_url_tool blocked - {sanitize(str(e))}")
         return f'Error: {sanitize(str(e))}'

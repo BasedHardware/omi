@@ -1,5 +1,7 @@
 """Model-facing contract tests for fetched web-page text."""
 
+import asyncio
+
 from utils.retrieval.tools import web_tools
 
 
@@ -65,3 +67,26 @@ def test_web_tools_is_private_ip_accepts_public_and_mapped_public_addresses():
         "2606:4700:4700::1111",
     ):
         assert web_tools._is_private_ip(public_ip) is False, public_ip
+
+
+def test_page_with_a_normal_html5_head_keeps_its_article():
+    text = web_tools._html_to_text(
+        '<!doctype html><html><head><meta charset="utf-8"><title>T</title>'
+        '<link rel="stylesheet" href="a.css"><script>var hidden = 1;</script></head>'
+        '<body><nav>Menu</nav><link rel="preload" href="b.js"><article><p>The article text.</p></article></body></html>'
+    )
+
+    assert 'The article text.' in text
+    assert 'hidden' not in text and 'Menu' not in text
+
+
+def test_a_page_that_never_finishes_is_given_up(monkeypatch):
+    async def drip(_url, _headers):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(web_tools, '_fetch_page', drip)
+    monkeypatch.setattr(web_tools, '_MAX_FETCH_SECONDS', 0.01)
+
+    answer = asyncio.run(web_tools.fetch_url_tool.ainvoke({'url': 'https://slow.example/'}))
+
+    assert answer.startswith('Error: Failed to fetch the URL')
