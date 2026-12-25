@@ -152,11 +152,10 @@
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "unsampled-pr-sentinel",
       "expected_runs_per_day": 8,
-      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&\n    !cancelled() && (\n      inputs.nightly_main_sha != '' ||\n      (github.event_name == 'push' && needs.port-tasks.outputs.go_changed == 'true') ||\n      (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true') ||\n      (github.event_name == 'merge_group' && needs.port-task-tests.outputs.go_changed != 'false') ||\n      (github.event_name == 'merge_group' && needs.port-task-tests.result != 'success')\n    ) }}",
+      "if": "${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) &&\n    !cancelled() && (\n      inputs.nightly_main_sha != '' ||\n      (github.event_name == 'pull_request' && needs.port-task-tests.outputs.go_changed == 'true') ||\n      (github.event_name == 'merge_group' && needs.port-task-tests.outputs.go_changed != 'false') ||\n      (github.event_name == 'merge_group' && needs.port-task-tests.result != 'success')\n    ) }}",
       "matrix": {},
       "matrix_size": 1,
       "needs": [
-        "port-tasks",
         "port-task-tests"
       ],
       "owner": "CI maintainers",
@@ -202,25 +201,6 @@
       "needs": [],
       "owner": "CI maintainers",
       "rationale": "SCA-3180: a read-only, short PR job checks changed paths against port-map.yaml and runs the task generator's unit tests. It has no issue-write token and does not enter the nightly graph. SCA-6325: provisionally budget one minute for each of 185 daily scope jobs, rounded from 160 merge groups observed over about 21 hours on December 10. Only Go-relevant groups run the generator tests. SCA-8664: the pull_request path filter is removed so the required Backend Go gate reports on every pull request; the scope now reads the change set from Git instead of the pulls API, and the generator tests run only for a Go-relevant change. Forecast 207 pull-request scope jobs per day at the existing one-minute p50, the sampled count of backend-hermetic-e2e.yml/merge-gate; unmeasured until the first day of runs.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "backend-go-checks.yml/port-tasks": {
-      "budget_p50_minutes": 15,
-      "display_name": "port-tasks",
-      "expected_merge_group_runs_per_day": 0,
-      "expected_runs_class": "unsampled-pr-sentinel",
-      "expected_runs_per_day": 5,
-      "if": "github.event_name == 'push' && inputs.nightly_main_sha == ''",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "SCA-3180: main-push port tasks compare emulator replay at each mapped PR's merge and first parent, with SHA reuse within the run. The existing GitHub task route caps new port issues and adds corpus follow-ups to rolling issues. It stays outside the pinned nightly and uses the built-in workflow token with issues:write. P50 is provisional until action runs are measured. SCA-6325: merge groups never run this main-push-only job. SCA-8664: this push-only job is unchanged by the unfiltered pull_request trigger; one more daily run is budgeted because the inventory requires a reviewed forecast on any trigger change. Not reseeded here: 70 main-push runs between 2026-12-11T04:00Z and 2026-12-12T04:00Z, a Go port swarm day that the next audit reseed should weigh.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3478,24 +3458,6 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "mobile-app-checks.yml/analyze-and-test-merge-group": {
-      "budget_p50_minutes": 17,
-      "display_name": "Dart Analyze & Tests (merge group)",
-      "expected_runs_class": "merge-group-only",
-      "expected_runs_per_day": 0,
-      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_dart != 'false' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "merge-group-scope",
-      "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 8.32 selected runs/day use the existing 17-minute p50 plus 0.5 minute for local scope resolution; 51.68 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history. SCA-9202 (2026-12-18, David-approved merge-queue plan): inert: the workflow no longer triggers on merge_group, so this job runs 0 times/day; its 8.32 groups/day move to analyze-and-test as main push runs. The p50 drops to the twin's 17 minutes (no queue-checkout allowance) and is kept so restoring the trigger needs only a run forecast.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
     "mobile-app-checks.yml/android-compile-smoke": {
       "budget_p50_minutes": 13,
       "display_name": "Android Compile Smoke",
@@ -3516,16 +3478,16 @@
       "runs_on": "ubuntu-latest"
     },
     "mobile-app-checks.yml/android-compile-smoke-merge-group": {
-      "budget_p50_minutes": 13,
+      "budget_p50_minutes": 0.5,
       "display_name": "Android Compile Smoke (merge group)",
       "expected_runs_class": "merge-group-only",
       "expected_runs_per_day": 0,
-      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_android != 'false' }}",
+      "if": "${{ github.event_name == 'merge_group' && !cancelled() }}",
       "matrix": {},
       "matrix_size": 1,
-      "needs": "merge-group-scope",
+      "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 13-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history. SCA-9202 (2026-12-18, David-approved merge-queue plan): inert: the workflow no longer triggers on merge_group, so this job runs 0 times/day; its 3.59 groups/day move to android-compile-smoke as main push runs. The p50 drops to the twin's 13 minutes (no queue-checkout allowance) and is kept so restoring the trigger needs only a run forecast.",
+      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 13-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history. SCA-9202 (2026-12-18, David-approved merge-queue plan): inert: the workflow no longer triggers on merge_group, so this job runs 0 times/day; its 3.59 groups/day move to android-compile-smoke as main push runs. The p50 drops to the twin's 13 minutes (no queue-checkout allowance) and is kept so restoring the trigger needs only a run forecast. SCA-9202 (2026-12-24): never starts, because the workflow has no merge_group trigger. The scope job it waited for is deleted with the other merge-group copies; this one stays only because test_android_maven_mirror.py and release admission name it. The p50 drops to the half-minute floor to record that.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3538,13 +3500,13 @@
       "display_name": "Android Emulator Acceptance",
       "expected_nightly_runs_per_day": 1,
       "expected_runs_class": "forecast-selected-pr",
-      "expected_runs_per_day": 17.59,
-      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true') || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.has_app_android_pr == 'true')))",
+      "expected_runs_per_day": 22.014,
+      "if": "!cancelled() && needs.changes.result == 'success' && (github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'push' && needs.changes.outputs.has_app_compile_smoke == 'true')))",
       "matrix": {},
       "matrix_size": 1,
       "needs": "changes",
       "owner": "Mobile maintainers",
-      "rationale": "PR #20437 reproduced a native Android 16 startup cancellation race missed by host tests. Add native stress plus one-ABI minified AOT startup acceptance on Linux; forecast 12 selected full-tier PR runs/day including startup/WAL inputs. Re-seed after first weekly sample.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-02 merge-group admission: the direct has_app_compile_smoke condition now matches main-push Android coverage for every app compile-smoke path, including general app/lib changes outside the narrower PR selector. Forecast 8.32 merge-group runs/day, bounded to the existing app-analysis merge-group path rate (8.32/60). The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. SCA-9202 (2026-12-18, David-approved merge-queue plan): the main push trigger returns for mobile release evidence, so the 3.59 app-path merge groups/day its merge-group twin ran move here as main push runs (14 -> 17.59).",
+      "rationale": "PR #20437 reproduced a native Android 16 startup cancellation race missed by host tests. Add native stress plus one-ABI minified AOT startup acceptance on Linux; forecast 12 selected full-tier PR runs/day including startup/WAL inputs. Re-seed after first weekly sample.. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). 2026-12-02 merge-group admission: the direct has_app_compile_smoke condition now matches main-push Android coverage for every app compile-smoke path, including general app/lib changes outside the narrower PR selector. Forecast 8.32 merge-group runs/day, bounded to the existing app-analysis merge-group path rate (8.32/60). The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. SCA-9202 (2026-12-18, David-approved merge-queue plan): the main push trigger returns for mobile release evidence, so the 3.59 app-path merge groups/day its merge-group twin ran move here as main push runs (14 -> 17.59). SCA-9202 (2026-12-24): no longer runs on pull requests, so the forecast counts the same 20 main pushes a day as Android Compile Smoke, which has the same selector, plus the daily schedule, the nightly call and 0.014 manual runs. The number rises because the old one forecast 3.59 main pushes; the pull request runs it counted end. The p50 budget is unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3553,16 +3515,16 @@
       "runs_on": "ubuntu-latest"
     },
     "mobile-app-checks.yml/android-emulator-checks-merge-group": {
-      "budget_p50_minutes": 20,
+      "budget_p50_minutes": 0.5,
       "display_name": "Android Emulator Acceptance (merge group)",
       "expected_runs_class": "merge-group-only",
       "expected_runs_per_day": 0,
-      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_android != 'false' }}",
+      "if": "${{ github.event_name == 'merge_group' && !cancelled() }}",
       "matrix": {},
       "matrix_size": 1,
-      "needs": "merge-group-scope",
+      "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 20-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history. SCA-9202 (2026-12-18, David-approved merge-queue plan): inert: the workflow no longer triggers on merge_group, so this job runs 0 times/day; its 3.59 groups/day move to android-emulator-checks as main push runs. The p50 drops to the twin's 20 minutes (no queue-checkout allowance) and is kept so restoring the trigger needs only a run forecast.",
+      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 20-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history. SCA-9202 (2026-12-18, David-approved merge-queue plan): inert: the workflow no longer triggers on merge_group, so this job runs 0 times/day; its 3.59 groups/day move to android-emulator-checks as main push runs. The p50 drops to the twin's 20 minutes (no queue-checkout allowance) and is kept so restoring the trigger needs only a run forecast. SCA-9202 (2026-12-24): never starts, because the workflow has no merge_group trigger. The scope job it waited for is deleted with the other merge-group copies; this one stays only because test_android_maven_mirror.py and release admission name it. The p50 drops to the half-minute floor to record that.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3590,16 +3552,16 @@
       "runs_on": "ubuntu-latest"
     },
     "mobile-app-checks.yml/android-unit-tests-merge-group": {
-      "budget_p50_minutes": 7,
+      "budget_p50_minutes": 0.5,
       "display_name": "Android JVM Unit Tests (merge group)",
       "expected_runs_class": "merge-group-only",
       "expected_runs_per_day": 0,
-      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_android != 'false' }}",
+      "if": "${{ github.event_name == 'merge_group' && !cancelled() }}",
       "matrix": {},
       "matrix_size": 1,
-      "needs": "merge-group-scope",
+      "needs": [],
       "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 7-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history. SCA-9202 (2026-12-18, David-approved merge-queue plan): inert: the workflow no longer triggers on merge_group, so this job runs 0 times/day; its 3.59 groups/day move to android-unit-tests as main push runs. The p50 drops to the twin's 7 minutes (no queue-checkout allowance) and is kept so restoring the trigger needs only a run forecast.",
+      "rationale": "2026-12-03 merge-group flattening: 3.59 selected runs/day use the existing 7-minute p50 plus 0.5 minute for local scope resolution; 56.41 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history. SCA-9202 (2026-12-18, David-approved merge-queue plan): inert: the workflow no longer triggers on merge_group, so this job runs 0 times/day; its 3.59 groups/day move to android-unit-tests as main push runs. The p50 drops to the twin's 7 minutes (no queue-checkout allowance) and is kept so restoring the trigger needs only a run forecast. SCA-9202 (2026-12-24): never starts, because the workflow has no merge_group trigger. The scope job it waited for is deleted with the other merge-group copies; this one stays only because test_android_maven_mirror.py and release admission name it. The p50 drops to the half-minute floor to record that.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -3683,24 +3645,6 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "mobile-app-checks.yml/generated-files-merge-group": {
-      "budget_p50_minutes": 4,
-      "display_name": "Generated Files (merge group)",
-      "expected_runs_class": "merge-group-only",
-      "expected_runs_per_day": 0,
-      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_generated != 'false' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "merge-group-scope",
-      "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 6.11 selected runs/day use the existing 4-minute p50 plus 0.5 minute for local scope resolution; 53.89 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history. SCA-9202 (2026-12-18, David-approved merge-queue plan): inert: the workflow no longer triggers on merge_group, so this job runs 0 times/day; its 6.11 groups/day move to generated-files as main push runs. The p50 drops to the twin's 4 minutes (no queue-checkout allowance) and is kept so restoring the trigger needs only a run forecast.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
     "mobile-app-checks.yml/ios-compile-check": {
       "budget_p50_minutes": 19,
       "display_name": "iOS Compile Check",
@@ -3713,24 +3657,6 @@
       "needs": "changes",
       "owner": "CI maintainers",
       "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 6.94 merge-group runs/day, estimated from this job\u2019s existing PR-day selection rate (25.10/217.10) across 60 main merges/day. The dispatcher changes the reusable interface. Allow one additional daily run of this lane during rollout on standard runners. 2026-12-04: merge-group work is accounted in the separate local-scope variant; this shared-scope row excludes merge_group. SCA-9202 (2026-12-18, David-approved merge-queue plan): the main push trigger returns for mobile release evidence, so the 6.94 app-path merge groups/day its merge-group twin ran move here as main push runs (26.1 -> 33.04).",
-      "reusable": null,
-      "runner": "macos",
-      "runner_counts": {
-        "macos": 1
-      },
-      "runs_on": "macos-26"
-    },
-    "mobile-app-checks.yml/ios-compile-check-merge-group": {
-      "budget_p50_minutes": 19,
-      "display_name": "iOS Compile Check (merge group)",
-      "expected_runs_class": "merge-group-only",
-      "expected_runs_per_day": 0,
-      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_ios != 'false' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "merge-group-scope",
-      "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 6.94 selected runs/day use the existing 19-minute iOS check p50 plus 0.5 minute for local scope resolution. The selected path fetches full history only when iOS applies, matching the existing PR p50; 53.06 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history. SCA-9202 (2026-12-18, David-approved merge-queue plan): inert: the workflow no longer triggers on merge_group, so this job runs 0 times/day; its 6.94 groups/day move to ios-compile-check as main push runs. The p50 drops to the twin's 19 minutes (no queue-checkout allowance) and is kept so restoring the trigger needs only a run forecast.",
       "reusable": null,
       "runner": "macos",
       "runner_counts": {
@@ -3757,42 +3683,6 @@
       },
       "runs_on": "ubuntu-latest"
     },
-    "mobile-app-checks.yml/journeys-hermetic-merge-group": {
-      "budget_p50_minutes": 9,
-      "display_name": "Seeded Journeys (hermetic) (merge group)",
-      "expected_runs_class": "merge-group-only",
-      "expected_runs_per_day": 0,
-      "if": "${{ github.event_name == 'merge_group' && !cancelled() && needs.merge-group-scope.outputs.run_journeys != 'false' }}",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": "merge-group-scope",
-      "owner": "CI maintainers",
-      "rationale": "2026-12-03 merge-group flattening: 1.69 selected runs/day use the existing 9-minute p50 plus 0.5 minute for local scope resolution; 58.31 inapplicable groups exit after a shallow base fetch and direct diff at 0.5 minute. The 60/day forecast uses observed main merge volume. 2026-12-15 (SCA-9202): a slim merge-group-scope job now decides every lane once; a lane it excludes is skipped and starts no runner, so the no-op forecast is zero. Measured before this change (120 groups, 2026-12-13/15): each no-op lane held a runner for a ~3-minute p50, not 0.5, because the base fetch pulled full history. SCA-9202 (2026-12-18, David-approved merge-queue plan): inert: the workflow no longer triggers on merge_group, so this job runs 0 times/day; its 1.69 groups/day move to journeys-hermetic as main push runs. The p50 drops to the twin's 9 minutes (no queue-checkout allowance) and is kept so restoring the trigger needs only a run forecast.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "ubuntu-latest"
-    },
-    "mobile-app-checks.yml/merge-group-scope": {
-      "budget_p50_minutes": 0.5,
-      "display_name": "Resolve Mobile Merge-Group Scope",
-      "expected_runs_class": "merge-group-only",
-      "expected_runs_per_day": 0,
-      "if": "github.event_name == 'merge_group'",
-      "matrix": {},
-      "matrix_size": 1,
-      "needs": [],
-      "owner": "CI maintainers",
-      "rationale": "2026-12-15 (SCA-9202): one ubuntu-slim job per merge group replaces seven lane-local scope runs (six ubuntu-latest, one macos-26) that each held a runner ~3 minutes p50 to skip all work in 96 of 120 groups. Depth-one blobless sparse checkout plus a depth-one base fetch; local emulation resolved scope in 0-4 s, so 1 minute covers runner setup. The 60/day forecast matches the lane rows. SCA-9202 (2026-12-18, David-approved merge-queue plan): inert: the workflow no longer triggers on merge_group, so this job runs 0 times/day (was 60 groups/day); p50 halved to record the retired forecast.",
-      "reusable": null,
-      "runner": "linux",
-      "runner_counts": {
-        "linux": 1
-      },
-      "runs_on": "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
-    },
     "mobile-app-checks.yml/mobile-release-eligibility": {
       "budget_p50_minutes": 1,
       "display_name": "Mobile Release Eligibility",
@@ -3812,18 +3702,10 @@
         "android-emulator-checks",
         "ios-compile-check",
         "dart-tests-kiritimati",
-        "dart-tests-pago-pago",
-        "merge-group-scope",
-        "generated-files-merge-group",
-        "analyze-and-test-merge-group",
-        "journeys-hermetic-merge-group",
-        "android-compile-smoke-merge-group",
-        "android-unit-tests-merge-group",
-        "android-emulator-checks-merge-group",
-        "ios-compile-check-merge-group"
+        "dart-tests-pago-pago"
       ],
       "owner": "CI maintainers",
-      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. SCA-9202: use ubuntu-latest for all authors and reserve one extra run per day for a retry on the shared pool. 2026-12-04: aggregate now requires the separate local-scope merge-group variants while retaining the existing release evidence path. 2026-12-15 (SCA-9202): the gate also needs merge-group-scope and accepts a skipped lane only when that job excluded it; runner use is unchanged. SCA-9202 (2026-12-18, David-approved merge-queue plan): main pushes trigger the workflow again for exact-SHA mobile release evidence: +100 runs/day at the existing p50 (the 100 daily main push ranges SCA-7254 forecasts); the merge-group runs end.",
+      "rationale": "2026-09-26 PR sample p50 x 1.25, rounded up Include required native/AOT emulator acceptance; reject an unexpectedly skipped selected lane. SCA-3899 adds dart-tests-pago-pago to the needs graph and requires both far-timezone results whenever their selection applies, so an expected zone that is skipped or cancelled fails the aggregate. Manual admission is conservatively budgeted at 0.1 run/day (folded into the four-run increase for compile/JVM and the 12-run emulator forecast); conditionally selected jobs also retain an allowance. P18 budgets one extra daily invocation at the same p50 and runner; notification/private smoke jobs are excluded (counted conservatively). Queue forecast (2026-12-02): 60 merge groups/day, using the observed ~60 main merges/day; this job runs once per group. Allow one rollout verification run/day. SCA-9202: use ubuntu-latest for all authors and reserve one extra run per day for a retry on the shared pool. 2026-12-04: aggregate now requires the separate local-scope merge-group variants while retaining the existing release evidence path. 2026-12-15 (SCA-9202): the gate also needs merge-group-scope and accepts a skipped lane only when that job excluded it; runner use is unchanged. SCA-9202 (2026-12-18, David-approved merge-queue plan): main pushes trigger the workflow again for exact-SHA mobile release evidence: +100 runs/day at the existing p50 (the 100 daily main push ranges SCA-7254 forecasts); the merge-group runs end. SCA-9202 (2026-12-24): the gate no longer waits for the merge-queue copies, which never ran, and fails a merge group outright; runs and p50 are unchanged.",
       "reusable": null,
       "runner": "linux",
       "runner_counts": {
@@ -4833,18 +4715,6 @@
             "synchronize",
             "reopened",
             "ready_for_review"
-          ]
-        },
-        "push": {
-          "branches": [
-            "main"
-          ],
-          "paths": [
-            "backend-go/**",
-            "backend/**/*.py",
-            ".github/scripts/go_port_tasks.py",
-            ".github/scripts/test_go_port_tasks.py",
-            ".github/workflows/backend-go-checks.yml"
           ]
         },
         "workflow_call": {

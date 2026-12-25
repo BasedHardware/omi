@@ -1471,6 +1471,120 @@ void main() {
     });
   });
 
+  group('charging drain', () {
+    test('a parked phone drains its whole backlog when plugged in, without discovery or the burst budget', () async {
+      var budgeted = 0;
+      var unbudgeted = 0;
+      final coordinator = RecordingTransferCoordinator(
+        reconcile: () async {},
+        discover: () async => fail('uploads only what is on the phone'),
+        refreshPending: () async {},
+        drain: () async {
+          unbudgeted++;
+          return const RecordingTransferDrainResult(attempted: true, failed: false, needsReconciliation: false);
+        },
+        drainParkedBurst: () async {
+          budgeted++;
+          return const RecordingTransferDrainResult.skipped();
+        },
+        backlogPaced: () async => false,
+        autoUploadEnabled: () => true,
+      )
+        ..holdsBacklogForParkedUplink = (() => true)
+        ..charging = () => true;
+      addTearDown(coordinator.dispose);
+      coordinator.setForeground(false);
+      await coordinator.wake(WakeTrigger.chargingStarted);
+      expect((unbudgeted, budgeted), (1, 0));
+      expect(coordinator.heldDispatches, 0);
+    });
+
+    test('unplugging during the drain holds its next dispatch', () async {
+      var charging = true;
+      final held = <bool>[];
+      late final RecordingTransferCoordinator coordinator;
+      coordinator = RecordingTransferCoordinator(
+        reconcile: () async {},
+        discover: () async {},
+        refreshPending: () async {},
+        drain: () async {
+          held.add(coordinator.holdActiveDispatch());
+          charging = false;
+          held.add(coordinator.holdActiveDispatch());
+          return const RecordingTransferDrainResult.held();
+        },
+        autoUploadEnabled: () => true,
+      )
+        ..holdsBacklogForParkedUplink = (() => true)
+        ..charging = () => charging;
+      addTearDown(coordinator.dispose);
+      coordinator.setForeground(false);
+      await coordinator.wake(WakeTrigger.chargingStarted);
+      expect(held, [false, true]);
+    });
+
+    test('a plug-in during a parked burst is not lost', () async {
+      final harness = _TransferHarness();
+      addTearDown(harness.dispose);
+      harness.coordinator
+        ..holdsBacklogForParkedUplink = (() => true)
+        ..charging = (() => true)
+        ..setForeground(false);
+      harness.drainGate = Completer<void>();
+      final burst = harness.coordinator.wake(WakeTrigger.parkedUplinkBurst);
+      await _settle();
+      harness.backlog.add('wal-2');
+      unawaited(harness.coordinator.wake(WakeTrigger.chargingStarted));
+      harness.drainGate!.complete();
+      await burst;
+      await harness.coordinator.waitUntilIdle();
+      expect(harness.drainPasses, 2);
+      expect(harness.backlog, isEmpty);
+    });
+
+    test('while parked the watchdog reads no inventory, and resumes the drain while charging', () async {
+      var charging = false;
+      var inventoryReads = 0;
+      final passes = <String>[];
+      final coordinator = RecordingTransferCoordinator(
+        reconcile: () async {},
+        discover: () async => passes.add('discover'),
+        refreshPending: () async {},
+        drain: () async {
+          passes.add('drain');
+          return const RecordingTransferDrainResult.skipped();
+        },
+        autoUploadEnabled: () => true,
+        hasPendingWork: () {
+          inventoryReads++;
+          return true;
+        },
+      )
+        ..holdsBacklogForParkedUplink = (() => true)
+        ..charging = () => charging;
+      addTearDown(coordinator.dispose);
+      coordinator
+        ..setForeground(false)
+        ..watchdogTick();
+      await coordinator.waitUntilIdle();
+      expect(inventoryReads, 0);
+      expect(passes, isEmpty);
+
+      charging = true;
+      coordinator.watchdogTick();
+      await coordinator.waitUntilIdle();
+      expect(passes, ['drain']);
+
+      charging = false;
+      passes.clear();
+      coordinator
+        ..setForeground(true)
+        ..watchdogTick();
+      await coordinator.waitUntilIdle();
+      expect(passes, ['discover', 'drain'], reason: 'the foreground watchdog is unchanged');
+    });
+  });
+
   group('post-drain refresh (SCA-7213)', () {
     test('a drain that already refreshed is not followed by a second identical refresh', () async {
       final harness = _TransferHarness()..drainRefreshes = true;

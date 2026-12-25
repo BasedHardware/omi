@@ -1897,7 +1897,8 @@ class CaptureController extends ChangeNotifier
     String? source,
     bool ensureOnly = false,
   }) async {
-    if (_lockedPark.holdsUplink()) return; // locked_uplink_park: the uplink stays parked.
+    // locked_uplink_park: the uplink stays parked, or is about to park again after a reconnect.
+    if (_lockedPark.holdsUplink() || _lockedPark.defersUplink) return;
     if (_fenceUplinkForSync() || (isPaused && _capture.stagedReadModel.pendantOwns)) return;
     // Resolve the defaults here so two callers that spell the same
     // configuration differently (null vs the value it defaults to) share a key.

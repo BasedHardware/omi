@@ -298,8 +298,8 @@ def test_regenerate_mixed_daily_summaries_archives_preserves_metadata_and_handle
 
     monkeypatch.setattr(
         regen.recap_window,
-        'regenerate_inputs',
-        lambda uid, summary: (ws, we, [quar_row, buyer_row] if uid == 'user-regen' else [quar_row]),
+        'recorded_rows',
+        lambda uid, summary: [quar_row, buyer_row] if uid == 'user-regen' else [quar_row],
     )
     monkeypatch.setattr(
         regen.conversations_db,
@@ -393,7 +393,7 @@ def test_regenerate_mixed_daily_summaries_archives_preserves_metadata_and_handle
     assert regen.ARCHIVE_SUBCOLLECTION not in users_state['user-held']['subs']
 
 
-def test_calendar_day_fallback_uses_paged_read_window_conversations(monkeypatch):
+def test_calendar_day_fallback_reads_the_whole_day(monkeypatch):
     ws = datetime(2026, 12, 18, 0, 0, tzinfo=timezone.utc)
     we = datetime(2026, 12, 18, 23, 59, 59, tzinfo=timezone.utc)
     buyer_row = _sample_buyer_conv('buyer-cal', ws + timedelta(hours=3)).model_dump()
@@ -401,18 +401,18 @@ def test_calendar_day_fallback_uses_paged_read_window_conversations(monkeypatch)
 
     monkeypatch.setattr(regen, '_day_window_utc', lambda uid, d: (ws, we))
 
-    def fake_read_window(uid, start, end, carry_ids):
-        called.append((uid, start, end, carry_ids))
-        return [buyer_row], []
+    def fake_read(uid, start, end):
+        called.append((uid, start, end))
+        return [buyer_row]
 
-    monkeypatch.setattr(regen.recap_window, 'read_window_conversations', fake_read_window)
+    monkeypatch.setattr(regen.recap_window, 'read_started_between', fake_read)
 
     start_u, end_u, window_kept, eligible = regen._eligible_buyer_conversations(
         'user-cal', {'id': 'sum-cal', 'date': '2026-12-18'}, '2026-12-18'
     )
     assert window_kept is None
     assert (start_u, end_u) == (ws, we)
-    assert called == [('user-cal', ws, we, [])]
+    assert called == [('user-cal', ws, we)]
     assert [c.id for c in eligible] == ['buyer-cal']
 
 

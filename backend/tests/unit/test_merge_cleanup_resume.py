@@ -16,6 +16,7 @@ def test_cleanup_failure_withholds_completion_and_retry_uses_same_survivor(monke
         'lease_epoch': 2,
         'merge_target_id': 'target',
         'conversation_ids': ['a', 'b'],
+        'listen_audio_revisions': {'a': 0, 'b': 0},
     }
     rows = {
         'target': {'id': 'target', 'status': 'completed'},
@@ -30,13 +31,17 @@ def test_cleanup_failure_withholds_completion_and_retry_uses_same_survivor(monke
     failed = False
     deleted = []
 
-    def delete(owner, cid, target):
+    def delete(owner, cid, target, *, merge_claim):
         nonlocal failed
+        assert (merge_claim.job_id, merge_claim.epoch, merge_claim.target) == ('job', 2, target)
         assert owner == 'synthetic-owner' and target == 'target'
         if cid == failed_source and not failed:
             failed = True
             raise RuntimeError('synthetic unavailable')
-        del rows[cid]
+        if cid == 'a':
+            rows[cid].update(deleted=True, sync_merged_into=target)
+        else:
+            del rows[cid]
         deleted.append(cid)
 
     monkeypatch.setattr(merge, 'delete_merged_source', delete)
@@ -46,7 +51,7 @@ def test_cleanup_failure_withholds_completion_and_retry_uses_same_survivor(monke
     assert rows['target']['status'] == 'completed'
     assert coordinator.resume_source_cleanup(job)
     assert deleted == ['a', 'b']
-    assert set(rows) == {'target'}
+    assert set(rows) == {'target', 'a'} and rows['a']['deleted']
     process.assert_not_called()
     notify.assert_called_once_with('synthetic-owner', 'target', ['a', 'b'])
 

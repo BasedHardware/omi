@@ -3855,6 +3855,23 @@ final class MobileHeldWalBacklog extends RegisteredEvent {
   Map<String, Object> get properties => {"trigger": trigger.wireName, "held_wal_count": heldWalCount, "oldest_held_age_s": oldestHeldAgeS, "hold_flag_on": holdFlagOn, "hold_state": holdState.wireName, "cohort": cohort.wireName};
 }
 
+final class WalLocalFailuresDaily extends RegisteredEvent {
+  const WalLocalFailuresDaily({required this.unsupportedAudioCount, required this.retryExhaustedCount, required this.audioMinutes, this.oldestAgeDays, required this.age0To7Count, required this.age8To30Count, required this.age31To45Count, required this.age46To60Count, required this.ageOver60Count});
+  final int unsupportedAudioCount;
+  final int retryExhaustedCount;
+  final int audioMinutes;
+  final int? oldestAgeDays;
+  final int age0To7Count;
+  final int age8To30Count;
+  final int age31To45Count;
+  final int age46To60Count;
+  final int ageOver60Count;
+  @override
+  String get wireName => "WAL Local Failures Daily";
+  @override
+  Map<String, Object> get properties => {"unsupported_audio_count": unsupportedAudioCount, "retry_exhausted_count": retryExhaustedCount, "audio_minutes": audioMinutes, if (oldestAgeDays != null) "oldest_age_days": oldestAgeDays!, "age_0_7_count": age0To7Count, "age_8_30_count": age8To30Count, "age_31_45_count": age31To45Count, "age_46_60_count": age46To60Count, "age_over_60_count": ageOver60Count};
+}
+
 final class WalReconcilePollSummary extends RegisteredEvent {
   const WalReconcilePollSummary({required this.backlogJobs, required this.polledJobs, required this.transientJobs, required this.throttledJobs, required this.missingConfirmationJobs, required this.locallyDeferredJobs});
   final int backlogJobs;
@@ -4369,14 +4386,15 @@ final class OrphanAudioReceiptless extends RegisteredEvent {
 }
 
 final class OfflineSyncCoverage extends RegisteredEvent {
-  const OfflineSyncCoverage({required this.provenUnsent, required this.ambiguous, required this.unknownOwner});
+  const OfflineSyncCoverage({required this.provenUnsent, required this.ambiguous, required this.unknownOwner, this.sqliteRows});
   final int provenUnsent;
   final int ambiguous;
   final int unknownOwner;
+  final int? sqliteRows;
   @override
   String get wireName => "Offline Sync Coverage";
   @override
-  Map<String, Object> get properties => {"proven_unsent": provenUnsent, "ambiguous": ambiguous, "unknown_owner": unknownOwner};
+  Map<String, Object> get properties => {"proven_unsent": provenUnsent, "ambiguous": ambiguous, "unknown_owner": unknownOwner, if (sqliteRows != null) "sqlite_rows": sqliteRows!};
 }
 
 final class OrphanReclaimDryRun extends RegisteredEvent {
