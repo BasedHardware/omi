@@ -673,6 +673,20 @@ _add(
         'Private single-field equality query behind the three public lookups.',
     )
 )
+# Omi buyers (onboarding paywall test): one single-field ``in`` on a keyed hash (no composite index).
+_add(
+    DriverEntry(
+        'database.shopify_omi_orders.has_omi', base={'buyers': ['c' * 64, 'd' * 64]}, neutrals={'timeout': (0.3, 'RPC')}
+    )
+)
+_add(DriverEntry('database.shopify_omi_orders.erase', base={'buyers': ['c' * 64]}))
+_add(
+    CoveredByEntry(
+        'database.shopify_omi_orders._orders_of',
+        ('database.shopify_omi_orders.has_omi', 'database.shopify_omi_orders.erase'),
+        'Private single-field query behind the lookup and the account wipe.',
+    )
+)
 # The pager's separate operations database uses a built-in next_at index.
 _add(DriverEntry('paging.store.due_deliveries', base={'now': T0}))
 # Sealed owner groups use an existing single-field uid index on obligations.

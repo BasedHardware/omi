@@ -1,6 +1,7 @@
 """Onboarding paywall experiment arms (see utils.onboarding_paywall_tests)."""
 
 import logging
+from functools import cache
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -10,7 +11,7 @@ import database.users as users_db
 from database.app_review_config import should_hide_subscription_ui
 from config import play_billing as play_billing_config
 from models.users import PlanType
-from utils import new_owner_offer, omi_flags
+from utils import new_owner_offer, omi_buyers, omi_flags
 from utils import onboarding_paywall_tests as paywall_tests
 from utils.other import endpoints as auth
 
@@ -82,6 +83,7 @@ def onboarding_paywall_tests_endpoint(
     """Asked by app builds that can show every arm: on the onboarding consent step and onboarding
     paywalls (``assign``), and by other trial paywalls to read the stored arm. The only place a reader
     is assigned; the arm is stored and checkout honours it."""
+    plan_is_free = cache(lambda: _plan_is_free(uid))
     arms = paywall_tests.assign(
         uid,
         resolve=_platform_resolve(x_app_platform, x_app_version),
@@ -92,10 +94,12 @@ def onboarding_paywall_tests_endpoint(
         store=lambda test, record: users_db.set_paywall_test_arm(uid, test, record),
         create=assign,
         paywall_plan=paywall_plan,
+        # A plan already frees a held reader below: that is not a release for having bought an Omi.
+        buyer=lambda: plan_is_free() and omi_buyers.bought_omi(uid),
     )
     paywall = arms.hard_position
     dismissible = paywall.dismissible if paywall else None
-    if dismissible is False and not _plan_is_free(uid):
+    if dismissible is False and not plan_is_free():
         # A reader who has a plan (paid in a checkout the phone saw as left, or elsewhere) is never held.
         dismissible = True
     logger.info(

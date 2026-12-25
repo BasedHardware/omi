@@ -200,6 +200,7 @@ def ceremony(monkeypatch, world):
         pytest.fail('an unarmed flag-off wipe must not call the Go queue barrier')
 
     monkeypatch.setattr(service, 'require_committed_erase', unexpected_go_erase)
+    monkeypatch.setattr(service.omi_buyers, 'erase_account', step('omi_buyer_orders'))
     monkeypatch.setattr(service.auth, 'delete_account', step('firebase_auth'))
     monkeypatch.setattr(
         service, 'MessagingStore', lambda: type('Messaging', (), {'delete_account': staticmethod(step('messaging'))})()
@@ -253,6 +254,7 @@ def test_o1_wipe_coverage_gate_and_crash_retry(world, ceremony):
             'agent_vm',
             'messaging',
             'credentials',
+            'omi_buyer_orders',
             'firebase_auth',
             'twilio',
             'derived',

@@ -16,6 +16,7 @@ from unittest.mock import Mock, call
 
 import pytest
 from google.api_core.exceptions import NotFound, ServiceUnavailable
+from firebase_admin import auth as firebase_auth
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore, tasks_v2
 
@@ -201,12 +202,23 @@ def _assert_user_data_deleted(fake_firestore, test_uid: str) -> None:
     assert not user.collection("memories").document("deletion-memory").get().exists
 
 
+def _sign_in_record(*verified_emails: str) -> SimpleNamespace:
+    """The Firebase Auth fields the wipe reads: the account's own email, then one per Google sign-in."""
+    own, *google = verified_emails or (None,)
+    return SimpleNamespace(
+        email=own,
+        email_verified=own is not None,
+        provider_data=[SimpleNamespace(provider_id="google.com", email=email) for email in google],
+    )
+
+
 def _stub_external_deletion_boundaries(monkeypatch) -> None:
     """Keep Firebase, Twilio, billing, and vector service calls inside the harness."""
 
     from services.users import account_deletion
-    from database import user_data_deletion
+    from database import auth as auth_db, user_data_deletion
 
+    monkeypatch.setattr(auth_db, "_firebase_get_user", lambda _uid: _sign_in_record())
     monkeypatch.setattr(account_deletion.auth, "delete_account", lambda _uid: None)
     monkeypatch.setattr(account_deletion.firebase_auth, "revoke_refresh_tokens", lambda _uid: None)
     monkeypatch.setattr(account_deletion.users_db, "get_user_subscription", lambda _uid: None)
@@ -402,6 +414,83 @@ def test_account_deletion_cloud_task_retries_required_purge_failure_without_losi
     assert redelivery.json() == {"status": "dropped", "reason": "completed"}
     assert len(claimed_markers) == 2
     assert storage_purge.call_args_list == [call(test_uid), call(test_uid)]
+
+
+def test_deleting_an_omi_buyer_erases_their_order_rows_and_a_second_wipe_is_harmless(
+    client, fake_firestore, monkeypatch, account_deletion_identity, cloud_tasks_client
+):
+    """No failure on the way leaves the wipe stuck or an order row of the deleted account behind."""
+
+    from database import auth as auth_db
+    from services.users import account_deletion
+
+    uid, auth_headers = account_deletion_identity
+    _configure_durable_account_deletion(monkeypatch)
+    monkeypatch.setenv("ACCOUNT_DELETION_TASKS_MAX_ATTEMPTS", "4")
+    _stub_external_deletion_boundaries(monkeypatch)
+    _seed_deletable_user(fake_firestore, uid)
+
+    orders = fake_firestore.collection("shopify_omi_orders")
+    rows = {
+        "own-email": "buyer@example.invalid",
+        "own-email-again": "buyer@example.invalid",
+        "google-email": "buyer-google@example.invalid",
+        "someone-else": "other@example.invalid",
+    }
+    for order, email in rows.items():
+        orders.document(order).set({"buyer": account_deletion.omi_buyers.buyer_key(email), "units": 1})
+
+    def stored_rows() -> set[str]:
+        return {order for order in rows if orders.document(order).get().exists}
+
+    # Firebase Auth: unreachable at first, then holding the account until the wipe deletes it.
+    sign_in: dict[str, Any] = {"record": ConnectionError("synthetic Firebase outage")}
+
+    def get_user(_uid: str) -> SimpleNamespace:
+        if isinstance(sign_in["record"], Exception):
+            raise sign_in["record"]
+        return sign_in["record"]
+
+    def delete_account(_uid: str) -> None:
+        get_user(_uid)
+        sign_in["record"] = firebase_auth.UserNotFoundError("No user record found for the provided user ID")
+
+    monkeypatch.setattr(auth_db, "_firebase_get_user", get_user)
+    monkeypatch.setattr(account_deletion.auth, "delete_account", delete_account)
+    storage_purge = Mock(side_effect=[ServiceUnavailable("synthetic storage outage"), 0, 0])
+    monkeypatch.setattr(account_deletion, "delete_all_user_storage_objects", storage_purge)
+
+    admitted = client.request("DELETE", "/v1/users/delete-account", headers=auth_headers, json={"erase_now": True})
+    assert admitted.status_code == 200, admitted.text
+    payload = {"job_id": _read_marker(fake_firestore, uid)["wipe_job_id"]}
+
+    def deliver(retry_count: int) -> tuple[int, dict[str, Any]]:
+        response = client.post(
+            "/v1/users/account-deletion-wipes/run", json=payload, headers=_worker_headers(retry_count=retry_count)
+        )
+        return response.status_code, response.json()
+
+    # The emails cannot be read: nothing is lost, and Auth stays so the next attempt can still find the rows.
+    assert deliver(0) == (500, {"status": "retry"})
+    assert stored_rows() == set(rows)
+    assert isinstance(sign_in["record"], ConnectionError)
+
+    # The rows and Auth go, then a later step fails.
+    sign_in["record"] = _sign_in_record("buyer@example.invalid", "buyer-google@example.invalid")
+    assert deliver(1) == (500, {"status": "retry"})
+    assert stored_rows() == {"someone-else"}
+    assert isinstance(sign_in["record"], firebase_auth.UserNotFoundError)
+
+    # The next attempt meets an account with no sign-in record and still finishes.
+    assert deliver(2) == (200, {"status": "done"})
+    assert _read_marker(fake_firestore, uid)["wipe_status"] == "completed"
+    _assert_user_data_deleted(fake_firestore, uid)
+
+    # Delivered again, and the buyer step itself run once more: nothing fails and nobody else's row is touched.
+    assert deliver(3) == (200, {"status": "dropped", "reason": "completed"})
+    assert account_deletion.omi_buyers.erase_account(uid) == 0
+    assert stored_rows() == {"someone-else"}
+    assert _read_marker(fake_firestore, uid)["wipe_status"] == "completed"
 
 
 def test_owner_storage_hold_parks_wipe_until_reviewed_approval(

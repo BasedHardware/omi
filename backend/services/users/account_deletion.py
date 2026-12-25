@@ -55,7 +55,7 @@ from database.vector_db import (
     delete_screen_activity_vectors,
     delete_transcript_chunk_vectors_batch,
 )
-from utils import play_publisher, stripe as stripe_utils
+from utils import omi_buyers, play_publisher, stripe as stripe_utils
 from utils.cloud_tasks import (
     assert_inline_account_deletion_permitted,
     enqueue_account_deletion_wipe,
@@ -548,6 +548,10 @@ def background_wipe_user_data(
         current_operation = 'api_credentials'
         heartbeat()
         delete_account_credentials(uid)
+        # Keyed by the account's emails, which only its sign-in record holds: before Auth is removed.
+        current_operation = 'omi_buyer_orders'
+        heartbeat()
+        omi_buyers.erase_account(uid)
         current_operation = 'firebase_auth'
         heartbeat()
         try:

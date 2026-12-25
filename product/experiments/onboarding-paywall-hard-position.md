@@ -1,11 +1,15 @@
 # Pre-registration: a paywall with or without a close, at the start or the end of onboarding (`onboarding-paywall-hard-position`)
 
-**Status: enrolling since 2026-12-22**, Omi rule v327, PostHog 715894 (results only). Nik ordered
+**Status: enrolling since 2026-12-22**, Omi rule (split since v329), PostHog 715894 (results only). Nik ordered
 the test on Dec 21 2026. The paywall, prices, trial terms and plans are the shipped ones in every
 arm.
 
 ## Changes since launch
 
+- **2026-12-25 02:07 UTC, rule v329:** weights went from 50/50 to `soft_start` 10 and `hard_start`
+  90, on the word of Nik's experiments consultant. The read moved to Jan 5, 2027 and the target of
+  600 exposed accounts per start arm no longer applies. The arms filled at different shares before
+  and after, so compare them within each period, or weight by period, before pooling.
 - **2026-12-24 14:29 UTC, rule v327:** weights went from 25/25/25/25 to `soft_start` 50 and
   `hard_start` 50. `soft_end` and `hard_end` stay in the payload at 0, so they take no new readers
   and keep the ones they have. Nik's experiments consultant asked for it, so the two start arms fill
@@ -15,7 +19,57 @@ arm.
 - **2026-12-23 23:31 UTC, inside Superwall:** English iOS readers get one of two versions of the
   same paywall, 50/50: a close button, or a text link that closes it. A hard arm hides both.
 
+## Omi buyers (`"buyers": "open"`)
+
+**Decided Dec 25, 2026; built switched off.** People who already paid for an Omi and arrive as new
+accounts are let past the paywall that has no close. One key of the rule's payload, beside `arms`, is the whole
+switch. Any other value, or no key, is off, and the other keys are read as before.
+
+**What it does.**
+- A new account with a verified sign-in email (its own, or its Google or Apple one) on a paid order
+  with an Omi still in it is stored in the arm `buyer`: paywall at the start, with a close and the usual
+  downsell. `buyer` is a group of its own, never a share of the soft or hard arms.
+- An account already stored in a hard arm that matches gets a close on its next read, at most about
+  20 seconds while the paywall is open. It keeps its arm name, and the server adds
+  `buyer_released_at` to `users/{uid}.paywall_tests.hard_position`.
+- Everyone else gets the arm they get today, from the same hash and weights. Accounts stored in a
+  soft arm are left alone.
+- An answer that fails or takes over 300 ms counts as "no" (`omi_fallback_total`,
+  `from=omi_buyer_lookup`). A hard reader is asked again on the next read.
+- An account on the rule's `deny_uids` stays outside the test, with the shipped flow and its close.
+- No app release: builds with this test act on `paywall_position` and `paywall_dismissible`, not on
+  the arm name. Older builds are never enrolled.
+
+**Who is missed.** An order under another email, Apple's hidden email, a gift, an Amazon order (its
+email is Amazon's), an order older than the backfill, and an order whose sign-in email is not
+verified.
+
+**The data.** `shopify_omi_orders` holds, per order, a keyed hash of the order id, a keyed hash of
+the email, how many Omi devices are left and when that was true. It is keyed by order because
+Shopify's refund webhook carries no email. The order webhooks fill it only while the switch is on
+(and `SHOPIFY_PREPAID_GRANT_MODE` is not `off`; production runs `pilot`). A refund of the full amount that names no line is
+seen only by the backfill. Nothing about orders goes to PostHog, Superwall or the logs; they see the
+arm name.
+
+**Switch on.** The payload is written whole: take today's from `omi_flags.py show`, and add the key.
+1. Backfill the last 12 months, first with `--dry-run` (`backend/scripts/backfill_omi_buyers.py`; it
+   prints counts only and needs production's `ENCRYPTION_SECRET`). `days covered` must be about 365.
+2. Set the payload with `"buyers": "open"`.
+3. Run the backfill again with `--days 3`, for the orders paid between 1 and 2.
+
+**Read the results.** `buyer` is not a variant of PostHog 715894, so its results stay soft against hard.
+Released accounts were exposed as their hard arm and stay in it. Read the hard arm twice: as it is, and
+without the accounts whose `buyer_released_at` is before they finished onboarding (a later mark is
+another paywall reading the arm, not a release). New buyers leave both arms from the switch on, so also
+compare the arms before and after that moment.
+
+**Rollback.** Remove the key. New accounts are split as before, a stored `buyer` gets the shipped
+flow, and a released account still in onboarding is held again. Switching back on needs the backfill
+again.
+
 ## Stop and read plan, set Dec 24 2026 before any paid result
+
+The size and the date below were replaced on Dec 25, 2026: see the first entry above.
 
 This replaces the sample size, the decision rule's enrolment targets and the 300-per-arm safety stop
 in the pre-registration below.
