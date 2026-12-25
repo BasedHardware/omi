@@ -1563,7 +1563,7 @@ jobs:
       ACTION: ${{ startsWith(inputs.release_version, 'ledger-') && 'ledger' || inputs.mode == 'workerd-install' && startsWith(inputs.release_version, 'migrate-only:') && 'migrate' || startsWith(inputs.mode, 'workerd-install') && 'install' || 'rollback' }}
       REPOSITORY: gcr.io/based-hardware/workerd
       # The newest deployed Helm revision. A failed install, and a failed restore after it, leave only failed or
-      # superseded revisions behind it; any other later state refuses. The live image is compared separately.
+      # superseded revisions behind it; any other later state refuses. After a failed one, live is compared to it.
       SERVING_REVISION: >-
         (map(select(.status == "deployed")) | max_by(.revision)) as $serving |
         select($serving != null and all(.[]; .revision <= $serving.revision or .status == "failed" or .status == "superseded")) |
@@ -1865,6 +1865,12 @@ jobs:
             .chart | select(startswith("workerd-"))' <<< "$history")"
           helm -n "$NAMESPACE" get manifest "$RELEASE" --revision "$REVISION" > "$RUNNER_TEMP/prior.yaml"
           [[ -s "$RUNNER_TEMP/prior.yaml" ]]
+          if [[ "$(jq -r 'max_by(.revision).revision' <<< "$history")" != "$REVISION" ]]; then
+            # The last attempt failed. Go on only if everything it could have touched is still as this revision set it.
+            kubectl -n "$NAMESPACE" get -f "$RUNNER_TEMP/prior.yaml" -o json > "$RUNNER_TEMP/prior-live.json"
+            python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q PyYAML==6.0.3
+            python3 .github/scripts/helm_unchanged_since.py "$RUNNER_TEMP/prior.yaml" "$RUNNER_TEMP/prior-live.json"
+          fi
           manifest_sha="$(shasum -a 256 "$RUNNER_TEMP/prior.yaml" | cut -d' ' -f1)"
           digest="$(helm -n "$NAMESPACE" get values "$RELEASE" --revision "$REVISION" --all -o json |
             jq -er '.image.digest | select(test("^sha256:[0-9a-f]{64}$"))')"

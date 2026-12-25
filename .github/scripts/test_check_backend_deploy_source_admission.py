@@ -987,6 +987,7 @@ class WorkflowContractTests(unittest.TestCase):
           case "$*" in
             'create --dry-run=client'*) cat ;;
             *'get deployment/'*) cat "$RUNNER_TEMP/live" ;;
+            *'get -f '*) cat "$RUNNER_TEMP/objects" ;;
             *'wait --for=condition=Ready externalsecret/prod-omi-backend-external-secret'*) return "$WAIT" ;;
             *'get secret prod-omi-backend-secrets -o json'*) cat "$RUNNER_TEMP/keys" ;;
             *'create -f -'*) cat > "$RUNNER_TEMP/job" ;;
@@ -1046,10 +1047,29 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(container["args"], ["preflight"])
             self.assertEqual(container["image"], repository + "@" + target)
             self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)
+            original = receipt
             # A failed install and its failed restore leave revision 7 serving. It stays the rollback target.
             before = steps["Record current release"]["run"]
             revision = {"run": before[before.index('if [[ "$ACTION" == install'):before.index("# A first batchshadow")]
                         + '\necho "$revision"'}
+            service = {"kind": "Service", "metadata": {"name": "intake"}, "spec": {"ports": [{"port": 443}], "selector": {"app": "a"}}}
+            plain = (root / "manifest").read_text()
+            deployed = {"kind": "Deployment", "metadata": {"name": release}, "spec": live["spec"]}
+            (root / "manifest").write_text(yaml.safe_dump_all([service, deployed]))
+
+            def objects(edit=lambda service, container: None):
+                found = json.loads(json.dumps([service, {**live, "kind": "Deployment"}]))
+                found[0]["spec"]["clusterIP"] = "10.0.0.1"  # The cluster fills in fields of its own.
+                found[0]["spec"]["ports"][0]["protocol"] = "TCP"
+                container = found[1]["spec"]["template"]["spec"]["containers"][0]
+                container["env"].append({"name": "HAND_SET", "value": "off"})
+                edit(found[0], container)
+                (root / "objects").write_text(json.dumps({"kind": "List", "items": found}))
+
+            objects()
+            serving = run(preflight)
+            self.assertEqual(serving.returncode, 0, serving.stderr)
+            receipt = (root / "output").read_text().strip().splitlines()[-1].removeprefix("rollback=")
             for statuses, allowed in ((("deployed", "failed"), True), (("deployed", "failed", "failed"), True),
                                       (("deployed", "superseded", "failed"), True), (("superseded", "deployed"), False),
                                       (("deployed", "pending-upgrade"), False), (("deployed", "failed", "pending-rollback"), False),
@@ -1063,6 +1083,18 @@ class WorkflowContractTests(unittest.TestCase):
             (root / "live").write_text(json.dumps(live).replace(digest, target))
             self.assertNotEqual(run(preflight, HISTORY=history("deployed", "failed")).returncode, 0)
             (root / "live").write_text(json.dumps(live))
+            # So does one that changed anything else the serving revision set, whatever image is live.
+            for edit in (lambda service, container: service["spec"]["selector"].update(app="b"),
+                         lambda service, container: service["spec"]["ports"].append({"port": 80}),
+                         lambda service, container: container.update(resources={}, name="other"),
+                         lambda service, container: service["metadata"].update(name="gone")):
+                objects(edit)
+                result = run(preflight, HISTORY=history("deployed", "failed"))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("A failed install left this changed", result.stderr)
+                self.assertEqual(run(preflight).returncode, 0)
+            (root / "manifest").write_text(plain)
+            receipt = original
             self.assertNotEqual(run(preflight, WAIT="1").returncode, 0)
             for port in ("ERASE_PORT", "INTAKE_PORT"):
                 changed = json.loads(json.dumps(live).replace(digest, target))
