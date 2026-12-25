@@ -7,6 +7,7 @@ extension _PhoneRecordingHandoff on LocalWalSyncImpl {
   /// The microphone keeps admitting frames during fsync. The next route
   /// boundary in [onFrameCaptured] seals those frames with their original flag.
   Future<void> _sealForRouteChange() {
+    unawaited(_proveJournaledFrames());
     final generation = _sessionGeneration;
     final owner = _currentWalOwnerUid();
     bool current() => _isCurrent(generation) && owner == _currentWalOwnerUid();

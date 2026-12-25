@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The pendant journal is behind pendant_journal, off by default. Recordings of other accounts are saved and sent as before."
+}

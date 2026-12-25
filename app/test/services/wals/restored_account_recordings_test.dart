@@ -32,6 +32,8 @@ import 'package:omi/utils/wal_file_manager.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/pendant_journal/journal_fixture.dart';
+
 class _Listener implements IWalSyncListener {
   @override
   void onWalUpdated() {}
@@ -301,16 +303,13 @@ void main() {
   });
 
   group('the pendant journal', () {
-    final key = (owner: _owner, device: 'ab' * 32, epoch: 'cd' * 16, generation: 1);
-    final later = (owner: _owner, device: key.device, epoch: 'ef' * 16, generation: 2);
+    final key = journalSource(owner: _owner);
     String path() => '${dir.path}/omi-pendant-v1.sqlite';
 
-    /// Erased with the deletion, then one packet recorded under the next generation.
-    Future<void> recordedAfterTheDeletion() async {
-      final store = PendantJournalStore.open(path())..start(key);
-      store.erase(_owner, pendingOnly: false);
-      expect(() => store.start(key), throwsStateError);
-      expect(store.append(store.start(later), 1, 0, const [0x98, 1, 2]), isTrue);
+    /// Recorded on this phone, then listed for a deletion that a later sign-in may have undone.
+    Future<void> recordedBeforeTheRestore() async {
+      final store = PendantJournalStore.open(path());
+      expect(store.append(store.start(key), 1, 0, journalPacket(1), live: true), isTrue);
       store.dispose();
       await deletedThenSignedInAgain();
     }
@@ -322,7 +321,7 @@ void main() {
     }
 
     test('takes a restored account again and keeps what it recorded since', () async {
-      await recordedAfterTheDeletion();
+      await recordedBeforeTheRestore();
 
       await settleDeletedAccount(_owner, AccountStanding.active, phone: _Phone(), journal: PendantJournal());
 
@@ -333,13 +332,13 @@ void main() {
     });
 
     test('is erased when the deletion stands', () async {
-      await recordedAfterTheDeletion();
+      await recordedBeforeTheRestore();
 
       await settleDeletedAccount(_owner, AccountStanding.deleting, phone: _Phone(), journal: PendantJournal());
 
       final store = stored();
       expect(store.pendingFrames(_owner), 0);
-      expect(() => store.start(later), throwsStateError);
+      expect(() => store.start(key), throwsStateError);
     });
 
     test('that cannot be opened does not keep a restored account listed', () async {

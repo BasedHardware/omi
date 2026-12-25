@@ -369,7 +369,7 @@ Future<bool> deletePermissionAndRecordings() async {
   if (response.statusCode != 200) return false;
   final data = wire.GeneratedUserStatusResponse.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
   if (data.status != 'ok' || !current()) return false;
-  await PendantJournal.instance.erase(session.ownerUid, pendingOnly: false, authorized: current);
+  await PendantJournal.instance.erase(session.ownerUid, accountDeleted: false, authorized: current);
   return true;
 }
 

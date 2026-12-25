@@ -23,6 +23,8 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../support/recording_analytics.dart';
 
+import '../support/pendant_journal/journal_fixture.dart';
+
 class _Listener implements IWalSyncListener {
   @override
   void onWalUpdated() {}
@@ -211,11 +213,11 @@ void main() {
     final db = File('${dir.path}/omi-pendant-v1.sqlite');
     final journal = PendantJournalStore.open(db.path);
     addTearDown(journal.dispose);
-    final source = journal.start((owner: 'a', device: 'ab' * 32, epoch: 'cd' * 16, generation: 1));
+    final source = journal.start(journalSource(owner: 'a'));
     for (var i = 0; i < 51; i++) {
-      expect(journal.append(source, i, 0, [0xf8, 0xff, 0xfe]), isTrue);
+      expect(journal.append(source, i, i * 20, journalPacket(i), live: true), isTrue);
     }
-    journal.markStored(journal.nextPage('a', 1, live: true));
+    journal.applyReceipt('a', journalEvent([(0, 50)], source: journalSource(owner: 'a')));
     expect(journal.pendingFrames('a'), 1);
     final before = await db.readAsBytes();
     final orphan = await audio(name(old));

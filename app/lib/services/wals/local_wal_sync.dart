@@ -26,6 +26,8 @@ import 'package:omi/utils/analytics/registry/events.g.dart';
 // ignore: unnecessary_import
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/pendant_journal/store.dart';
 import 'package:omi/services/wals/native_recording_intake.dart';
 import 'package:omi/services/wals/storage_clear.dart' show StorageClearScope, walSafeForFreeUpSpace;
 import 'package:omi/services/wals/watch_live_coverage.dart';
@@ -125,6 +127,7 @@ part 'wal_orphan_reclaim.dart';
 part 'wal_server_cancel.dart';
 part 'conversation_wal_snapshot.dart';
 part 'pendant_playback_copy.dart';
+part 'pendant_journal_frames.dart';
 part 'pendant_tail_schedule.dart';
 part 'wal_phone_first_custody.dart';
 part 'phone_recording_review.dart';
@@ -654,6 +657,8 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     // Whose history is cold changes with the account.
     _coldChanged();
     _frames = [];
+    _playbackSource = null;
+    _journalEvidence = null;
     _pendingPhoneOnly = false;
     _frameSynced = [];
     _activeRecordingSessionId = null;
@@ -752,6 +757,12 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<void> _playbackCopyQueue = Future.value();
   Wal? _playbackCopyWal;
   int _playbackCopySavedSeconds = 0;
+
+  /// Who captured the live buffer, read when its first frame arrived.
+  ({String ownerUid, String deviceId})? _playbackSource;
+
+  /// Frames the pendant journal holds that ring custody has not been told about yet.
+  ({WalFrame first, int count})? _journalEvidence;
 
   /// Completes when every queued playback-copy write has landed (tests).
   @visibleForTesting
@@ -1506,6 +1517,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final pending = _stopDrain;
     if (pending != null) return pending;
     _orphanFrameCache = const OrphanAudioFrameCache.empty();
+    unawaited(_proveJournaledFrames());
     final generation = _sessionGeneration;
     BleBridge.instance.removeBatchRecordingFinalizedListener(
       _onNativeRecordingFinalized,
@@ -1828,7 +1840,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         _notifyUpdated(generation);
       } else if (evidenceFrames.isNotEmpty && _isPendantFrame(evidenceFrames.first)) {
         // Delivered live: not custody. A playback copy only (new-install policy).
-        _keepPlaybackCopy(evidenceFrames, endSeconds: timerEnd);
+        _keepBufferedPlayback(evidenceFrames, endSeconds: timerEnd);
       }
     }
 
@@ -1858,7 +1870,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
           runSynced.any((synced) => !synced);
       if (!shouldStored) {
         if (_isPendantFrame(runFrames.first)) {
-          _keepPlaybackCopy(
+          _keepBufferedPlayback(
             runFrames,
             endSeconds: (selectionStartSeconds + run.end / _framesPerSecond).floor(),
           );
@@ -2047,7 +2059,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     var shouldStore = retainUnconfirmed || SharedPreferencesUtil().unlimitedLocalStorageEnabled;
     if (!shouldStore) shouldStore = synced.any((s) => !s);
     if (!shouldStore) {
-      _keepPlaybackCopy(
+      _keepBufferedPlayback(
         frames,
         endSeconds: _now().millisecondsSinceEpoch ~/ 1000,
       );
@@ -3603,6 +3615,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   /// to ensure no audio is lost in memory.
   Future<void> finalizeCurrentSession() async {
     final generation = _sessionGeneration;
+    unawaited(_proveJournaledFrames());
     await _enqueueBuffer(() => _finalizeCurrentSession(generation));
   }
 
@@ -3782,7 +3795,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
         _wals.add(tailWal);
       }
     } else if (evidenceFrames.isNotEmpty && _isPendantFrame(evidenceFrames.first)) {
-      _keepPlaybackCopy(evidenceFrames, endSeconds: timerEnd);
+      _keepBufferedPlayback(evidenceFrames, endSeconds: timerEnd);
     }
 
     return (frames: chunkFrameCount, stored: shouldStored);
@@ -4086,7 +4099,10 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
 
   @override
   @hotPath
-  WalFrame onFrameCaptured(WalFrame frame, {String? captureRoot}) {
+  WalFrame onFrameCaptured(WalFrame frame, {String? captureRoot}) => _admitFrame(frame, captureRoot, null);
+
+  @hotPath
+  WalFrame _admitFrame(WalFrame frame, String? captureRoot, bool Function(WalFrame positioned)? journal) {
     final blockedMicrophone = _deviceId == 'phone-mic' &&
         (_pendantBlockedByStorage || _retentionRisk?.reason == 'disk_reserve') &&
         _frames.length +
@@ -4196,6 +4212,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       liveOrdinal: liveOrdinal,
       liveRingId: liveRingId,
     );
+    if (journal != null && journal(positioned)) {
+      _noteJournaledFrame(positioned);
+      return positioned;
+    }
+    if (_journalEvidence != null) unawaited(_proveJournaledFrames());
     // Route belongs to the accepted frames, never to the entire historical
     // buffer. Split synchronously even on fallback or a rapid second switch.
     final phoneOnly = LocalSttCustody.keepsPhoneAudio || OnDeviceTranscriptionController.instance.shouldKeepAudioLocal;
@@ -4203,6 +4224,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
       _sealCurrentSession(_sessionGeneration, retainUnconfirmed: true, notifyListeners: false);
     }
     _pendingPhoneOnly = phoneOnly;
+    if (_frames.isEmpty) _playbackSource = (ownerUid: _bufferOwner, deviceId: _deviceId ?? '');
     _frames.add(positioned);
     if (_protectedSince != null && _pendantTimer == null) _armProtectedTail();
     _frameSynced.add(false);

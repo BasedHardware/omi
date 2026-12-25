@@ -1,5 +1,14 @@
 part of 'local_wal_sync.dart';
 
+/// The capture a playback copy belongs to, fixed when its audio was captured.
+typedef PlaybackCapture = ({
+  String ownerUid,
+  String deviceId,
+  BleAudioCodec codec,
+  int startSeconds,
+  int sessionGeneration,
+});
+
 /// Pendant playback copies (ruling David 2026-11-29, CUSTODY rule 2 amendment).
 ///
 /// Live pendant frames the socket delivered are not custody and used to be dropped at once. On
@@ -33,21 +42,32 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
     }
   }
 
-  /// Keeps a copy of delivered pendant [frames] that ended at [endSeconds]. Returns at once; the
-  /// write happens on the copy queue.
-  void _keepPlaybackCopy(List<WalFrame> frames, {required int endSeconds}) {
-    final device = _deviceId;
-    if (frames.isEmpty || device == null || device.isEmpty || device == 'phone' || device == 'phone-mic') return;
-    if (!_playbackCopyEnabled) return;
-    final generation = _sessionGeneration;
-    final codec = _codec;
+  /// Keeps a copy of delivered pendant [frames] of the live buffer that ended at [endSeconds].
+  void _keepBufferedPlayback(List<WalFrame> frames, {required int endSeconds}) {
+    final source = _playbackSource;
+    if (source == null) return;
     final fps = _framesPerSecond <= 0 ? 100 : _framesPerSecond;
-    final owner = _currentWalOwnerUid();
-    final payloads = [for (final frame in frames) frame.payload];
-    final startSeconds = endSeconds - payloads.length ~/ fps;
+    _keepPlaybackCopy(
+      (
+        ownerUid: source.ownerUid,
+        deviceId: source.deviceId,
+        codec: _codec,
+        startSeconds: endSeconds - frames.length ~/ fps,
+        sessionGeneration: _sessionGeneration,
+      ),
+      [for (final frame in frames) frame.payload],
+    );
+  }
+
+  /// Keeps a copy of [payloads] for the account and pendant that captured them, never for whoever is signed
+  /// in when the write runs. Returns at once; the write happens on the copy queue.
+  void _keepPlaybackCopy(PlaybackCapture capture, List<List<int>> payloads) {
+    final device = capture.deviceId;
+    if (payloads.isEmpty || device.isEmpty || device == 'phone' || device == 'phone-mic') return;
+    if (!_ownsPlayback(capture) || !_playbackCopyEnabled) return;
     _playbackCopyQueue = _playbackCopyQueue.then((_) async {
       try {
-        await _appendPlaybackCopy(payloads, device, codec, fps, owner, startSeconds, generation);
+        await _appendPlaybackCopy(capture, payloads);
       } catch (e) {
         // A copy is an optimisation: losing one changes nothing about custody.
         Logger.debug('Playback copy skipped: $e');
@@ -56,16 +76,13 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
     });
   }
 
-  Future<void> _appendPlaybackCopy(
-    List<List<int>> payloads,
-    String device,
-    BleAudioCodec codec,
-    int fps,
-    String owner,
-    int startSeconds,
-    int generation,
-  ) async {
-    if (!_isCurrent(generation)) return;
+  bool _ownsPlayback(PlaybackCapture capture) =>
+      _isCurrent(capture.sessionGeneration) && capture.ownerUid == _currentWalOwnerUid();
+
+  Future<void> _appendPlaybackCopy(PlaybackCapture capture, List<List<int>> payloads) async {
+    final (ownerUid: owner, deviceId: device, :codec, :startSeconds, sessionGeneration: generation) = capture;
+    final fps = codec.getFramesPerSecond();
+    if (!_ownsPlayback(capture)) return;
     var wal = _playbackCopyWal;
     final continues = wal != null &&
         _wals.any((tracked) => identical(tracked, wal)) &&
@@ -78,7 +95,7 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
     if (!continues) {
       _playbackCopyWal = null;
       final free = await _freeDiskBytes();
-      if (!_isCurrent(generation)) return;
+      if (!_ownsPlayback(capture)) return;
       if (free == null || free < minFreeDiskReserveBytes + headroomBytes) return;
       final safeDevice = device.replaceAll(RegExp(r'[^A-Za-z0-9-]'), '-');
       final name = 'audio_playback_${safeDevice}_${codec.name}_$startSeconds.bin';
@@ -96,7 +113,7 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
       created = true;
     }
     final path = await (_playbackCopyPathOverride ?? Wal.getFilePath)(wal.filePath);
-    if (path == null || !_isCurrent(generation)) return;
+    if (path == null || !_ownsPlayback(capture)) return;
     final file = File(path);
     if (created) await file.parent.create(recursive: true);
     final bytes = encodeWalFrames(payloads);
@@ -106,7 +123,7 @@ extension _PendantPlaybackCopy on LocalWalSyncImpl {
     } else {
       await write(path, bytes);
     }
-    if (!_isCurrent(generation)) {
+    if (!_ownsPlayback(capture)) {
       // Sign-out can race a new copy before its row is indexed. The stale write
       // owns this file and must remove it before the queue can serve another account.
       try {

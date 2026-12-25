@@ -9,11 +9,12 @@ extension _CaptureContinuityWatch on CaptureController {
     if (_recordingDevice == null) {
       _continuityTimer?.cancel();
       _continuityTimer = null;
-      PendantJournal.instance.disconnect(this);
+      PendantJournal.instance.disconnect(this, keepSending: true);
       // Resolves an open episode: no pendant, nothing to capture.
       _observeContinuity();
       return;
     }
+    unawaited(PendantJournal.instance.prepare());
     // A live subscription rules out connected_not_capturing. Its removal re-arms
     // the watchdog even in the background, including a start that never completes.
     if (_appSuspended && _bleBytesStream != null && LockedParkV2.enabled) {

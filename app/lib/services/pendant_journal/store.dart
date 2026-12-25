@@ -1,15 +1,64 @@
-// The SQLite transaction is the BLE admission boundary. A socket is never fed
-// bytes from the callback. Both transports read the same committed rows.
+// One committed row per pendant frame. The commit comes before the frame reaches the live socket.
+// A row leaves only by a matching server receipt, a durable offline recording or the owner's deletion.
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:sqlite3/sqlite3.dart';
 
-import 'leaf.dart';
+import 'package:omi/backend/schema/audio_custody_event.dart';
+
+/// One capture clock of one account. It never changes for a stored row.
+typedef JournalSource = ({String owner, String captureRoot, int clockEpoch, String device, String? deviceModel});
+
+/// Consecutive frames without a pause between them.
+typedef JournalRun = ({JournalSource source, int sourceId, int first, int startMs, List<Uint8List> packets});
+
+/// Only the released, single-frame, mono 20 ms Opus profile is journaled.
+bool isPendantPacket(List<int> packet) {
+  if (packet.isEmpty || packet.length > 1275 || packet.first & 7 != 0) return false;
+  final config = packet.first >> 3;
+  if (config >= 16) return config % 4 == 3;
+  if (config >= 12) return config.isOdd;
+  return config % 4 == 1;
+}
+
+/// One persisted cut of a gap. Every attempt sends the same frames and neighbours.
+class JournalGap {
+  JournalGap._(this.id, this.source, this.first, this.packets, this._row);
+
+  final int id;
+  final JournalSource source;
+  final int first;
+  final List<Uint8List> packets;
+  final Row _row;
+
+  Map<String, dynamic> toJson() => {
+        'conversation_id': _row['conversation_id'],
+        'recording_session_id': _row['recording_session_id'],
+        'capture_root': source.captureRoot,
+        'clock_epoch': source.clockEpoch,
+        'first_frame': first,
+        'attempt': _row['attempt'],
+        ...jsonDecode(_row['neighbours'] as String) as Map<String, dynamic>,
+        'frames': [for (final packet in packets) base64Encode(packet)],
+      };
+}
 
 class PendantJournalStore {
-  final Database _db;
+  /// What happens to a frame without a receipt. A receipt can still arrive in every state.
+  static const _undecided = 0, _cut = 1, _refused = 2, _held = 3, _offline = 4;
 
-  PendantJournalStore.open(String path, {int maxPages = 65536}) : _db = sqlite3.open(path) {
+  static const pieceFrames = 3000; // 60 s, the server's limit per request.
+  static const offlineFrames = 6000; // A shorter refused stretch is counted, never sent as a recording.
+  static const receiptWaitMs = 90000;
+  static const maxAttempt = 2;
+  static const _pauseMs = 2000;
+  static const _reservePages = 64;
+  static const _evictFrames = 3000;
+
+  PendantJournalStore.open(String path, {this.maxPages = 65536}) : _db = sqlite3.open(path) {
     try {
       _db.execute('PRAGMA page_size=4096');
       _db.execute('PRAGMA journal_mode=DELETE');
@@ -17,23 +66,60 @@ class PendantJournalStore {
       _db.execute('PRAGMA secure_delete=ON');
       _db.execute('PRAGMA foreign_keys=ON');
       _db.execute('PRAGMA max_page_count=$maxPages');
-      _db.execute('''CREATE TABLE IF NOT EXISTS sources(
-        id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, device TEXT NOT NULL, epoch TEXT NOT NULL,
-        generation INTEGER NOT NULL, next INTEGER NOT NULL DEFAULT 0, counter INTEGER, fragment INTEGER, floor INTEGER NOT NULL,
-        closed INTEGER NOT NULL DEFAULT 0, end_state INTEGER NOT NULL DEFAULT 0, UNIQUE(owner,device,epoch))''');
-      _db.execute('''CREATE TABLE IF NOT EXISTS frames(
-        source INTEGER REFERENCES sources(id) ON DELETE CASCADE, seq INTEGER NOT NULL,
-        packet BLOB NOT NULL, first_counter INTEGER NOT NULL, stored INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY(source,seq)) WITHOUT ROWID''');
-      _db.execute('CREATE INDEX IF NOT EXISTS outstanding ON frames(source,stored,seq)');
-      _db.execute('CREATE TABLE IF NOT EXISTS erased(owner TEXT PRIMARY KEY, generation INTEGER NOT NULL)');
-      // A new process cannot witness continuity with a dead BLE producer.
+      if (_db.select('PRAGMA user_version').single['user_version'] != 2) _create();
+      // A new process cannot continue a dead producer's clock.
       _db.execute('UPDATE sources SET closed=1 WHERE closed=0');
     } catch (_) {
       _db.dispose();
       rethrow;
     }
   }
+
+  final Database _db;
+  final int maxPages;
+
+  /// Prepared once each and used again for every frame until [dispose].
+  @visibleForTesting
+  Iterable<PreparedStatement> get statements => _statements.values;
+  final _statements = <String, PreparedStatement>{};
+  int _appended = 0;
+
+  /// The first version never admitted a recording, so its tables hold no audio.
+  void _create() => _transaction(() {
+        for (final table in ['frames', 'sources', 'erased']) {
+          _db.execute('DROP TABLE IF EXISTS $table');
+        }
+        _db.execute('''CREATE TABLE sources(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, capture_root TEXT NOT NULL,
+          clock_epoch INTEGER NOT NULL, device TEXT NOT NULL, device_model TEXT, closed INTEGER NOT NULL DEFAULT 0,
+          UNIQUE(owner,capture_root,clock_epoch))''');
+        _db.execute('''CREATE TABLE frames(
+          source INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE, frame INTEGER NOT NULL,
+          timestamp_ms INTEGER NOT NULL, packet BLOB NOT NULL, sha256 BLOB NOT NULL, live INTEGER NOT NULL,
+          stored INTEGER NOT NULL DEFAULT 0, state INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(source,frame)) WITHOUT ROWID''');
+        _db.execute('CREATE INDEX unreceipted ON frames(source,state,frame) WHERE stored=0');
+        _db.execute('CREATE INDEX receipted ON frames(source,frame) WHERE stored=1');
+        // An edge of -1 was not verified against this phone's bytes.
+        _db.execute('''CREATE TABLE receipts(
+          source INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE, path TEXT NOT NULL,
+          generation TEXT NOT NULL, conversation_id TEXT, recording_session_id TEXT,
+          start_ts REAL NOT NULL, end_ts REAL NOT NULL, first_frame INTEGER NOT NULL, end_frame INTEGER NOT NULL,
+          UNIQUE(source,path,generation,first_frame,end_frame))''');
+        _db.execute('CREATE INDEX receipt_starts ON receipts(source,first_frame)');
+        _db.execute('CREATE INDEX receipt_ends ON receipts(source,end_frame)');
+        _db.execute('''CREATE TABLE gap_pieces(
+          id INTEGER PRIMARY KEY AUTOINCREMENT, source INTEGER NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+          first_frame INTEGER NOT NULL, end_frame INTEGER NOT NULL, conversation_id TEXT NOT NULL,
+          recording_session_id TEXT NOT NULL, neighbours TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'pending', failures INTEGER NOT NULL DEFAULT 0,
+          retry_at INTEGER NOT NULL DEFAULT 0)''');
+        _db.execute("CREATE INDEX pending_pieces ON gap_pieces(source,id) WHERE status='pending'");
+        _db.execute('CREATE TABLE erased(owner TEXT PRIMARY KEY)');
+        _db.execute('PRAGMA user_version=2');
+      });
+
+  PreparedStatement _sql(String sql) => _statements[sql] ??= _db.prepare(sql, persistent: true);
 
   T _transaction<T>(T Function() apply) {
     _db.execute('BEGIN IMMEDIATE');
@@ -47,182 +133,366 @@ class PendantJournalStore {
     }
   }
 
-  // Leave four pages for table/index splits. At capacity the old route can
-  // take a new source before its first packet. STORED never permits eviction.
-  bool get hasWriterCapacity {
-    int pages(String pragma) => _db.select('PRAGMA $pragma').single[pragma] as int;
-    return pages('max_page_count') - pages('page_count') + pages('freelist_count') >= 4;
+  // ---- Recording ------------------------------------------------------------------------------------
+
+  int get _freePages {
+    int pages(String pragma) => _sql('PRAGMA $pragma').select().single[pragma] as int;
+    return maxPages - pages('page_count') + pages('freelist_count');
   }
 
-  int start(JournalKey key, {int fragmentFloor = 17}) => _transaction(() {
-        if (!hasWriterCapacity) throw StateError('Journal capacity reached');
-        final tombstone = _db.select('SELECT generation FROM erased WHERE owner=?', [key.owner]);
-        if (tombstone.isNotEmpty && tombstone.single['generation'] >= key.generation) {
-          throw StateError('Erased generation');
-        }
-        // Reuse of a closed/crashed epoch is intentionally refused.
-        _db.execute('INSERT INTO sources(owner,device,epoch,generation,floor) VALUES(?,?,?,?,?)',
-            [key.owner, key.device, key.epoch, key.generation, fragmentFloor]);
-        return _db.lastInsertRowId;
+  /// Room for more frames, after removing the oldest receipted ones if needed. Frames without a receipt stay.
+  bool makeRoom() {
+    while (_freePages < _reservePages) {
+      final evicted = _transaction(() {
+        // A cut piece keeps all its frames until it is answered: a retry sends exactly the same ones.
+        _sql('''DELETE FROM frames WHERE (source,frame) IN
+          (SELECT source,frame FROM frames WHERE stored=1 AND state<>$_cut ORDER BY source,frame LIMIT $_evictFrames)''')
+            .execute();
+        final count = _db.updatedRows;
+        _sql('DELETE FROM sources WHERE closed=1 AND NOT EXISTS(SELECT 1 FROM frames WHERE source=sources.id)')
+            .execute();
+        return count;
       });
-
-  bool append(int source, int counter, int fragment, List<int> payload) => _transaction(() {
-        final rows = _db.select('SELECT next,counter,fragment,floor FROM sources WHERE id=? AND closed=0', [source]);
-        if (rows.isEmpty) return false;
-        final last = rows.single['counter'] as int?;
-        final previous = rows.single['fragment'] as int?;
-        var seq = rows.single['next'] as int;
-        // Fragment zero starts a frame. Firmware supplies no final-fragment bit.
-        // Only the next consecutive frame start proves the previous boundary.
-        if (payload.isEmpty ||
-            payload.length > 1275 ||
-            (last != null && counter != ((last + 1) & 65535)) ||
-            (fragment != 0 && (previous == null || fragment != previous + 1))) {
-          closeSource(source);
-          return false;
-        }
-        if (fragment == 0) {
-          if (!isPendantPacket(payload)) {
-            closeSource(source);
-            return false;
-          }
-          if (previous != null) seq++;
-          _db.execute('INSERT INTO frames(source,seq,packet,first_counter) VALUES(?,?,?,?)',
-              [source, seq, Uint8List.fromList(payload), counter]);
-        } else {
-          final length = _db
-              .select('SELECT length(packet) n FROM frames WHERE source=? AND seq=?', [source, seq]).single['n'] as int;
-          if (length + payload.length > 1275) {
-            closeSource(source);
-            return false;
-          }
-          _db.execute('UPDATE frames SET packet=CAST(packet || ? AS BLOB) WHERE source=? AND seq=?',
-              [Uint8List.fromList(payload), source, seq]);
-        }
-        // An ATT fragment shorter than the minimum possible payload is final.
-        final complete = payload.length < (rows.single['floor'] as int);
-        _db.execute('UPDATE sources SET next=?,counter=?,fragment=? WHERE id=?',
-            [complete ? seq + 1 : seq, counter, complete ? null : fragment, source]);
-        return true;
-      });
-
-  // The pendant's End marker witnesses the frame boundary itself: firmware sets
-  // it to next_packet - 1 only after push_to_gatt has sent every notification of
-  // the frame (end_checkpoint_marker), so [counter] is a frame's last
-  // notification at any negotiated MTU, even when the fragment floor cannot
-  // tell (a single 94-498 byte notification at MTU > 100).
-  bool endAt(int source, int counter) => _transaction(() {
-        _db.execute(
-            'UPDATE sources SET next=CASE WHEN fragment IS NULL THEN next ELSE next+1 END,fragment=NULL,'
-            'closed=1,end_state=1 WHERE id=? AND closed=0 AND counter=?',
-            [source, counter]);
-        return _db.updatedRows == 1;
-      });
-
-  Map<String, dynamic>? nextEnd(String owner, int generation) {
-    final rows = _db.select(
-        'SELECT device,epoch,next FROM sources WHERE owner=? AND generation=? AND end_state=1 ORDER BY id LIMIT 1',
-        [owner, generation]);
-    if (rows.isEmpty) return null;
-    final row = rows.single;
-    return {
-      'version': 1,
-      'operation': 'end',
-      'device': row['device'],
-      'epoch': row['epoch'],
-      'generation': generation,
-      'end': row['next']
-    };
-  }
-
-  void endStored(String owner, Map request, dynamic reply) {
-    if (reply is! Map ||
-        ['version', 'device', 'epoch', 'generation', 'end'].any((field) => reply[field] != request[field])) {
-      throw const FormatException('Unbound End');
+      if (evicted == 0) return false;
     }
-    _db.execute(
-        'UPDATE sources SET end_state=2 WHERE owner=? AND device=? AND epoch=? AND generation=? AND next=? AND end_state=1',
-        [owner, request['device'], request['epoch'], request['generation'], request['end']]);
+    return true;
   }
 
-  void closeSource(int source) => _db.execute('UPDATE sources SET closed=1 WHERE id=?', [source]);
+  int start(JournalSource source) {
+    if (!makeRoom()) throw StateError('Journal is full');
+    if (_sql('SELECT 1 FROM erased WHERE owner=?').select([source.owner]).isNotEmpty) {
+      throw StateError('Erased account');
+    }
+    _sql('''INSERT INTO sources(owner,capture_root,clock_epoch,device,device_model) VALUES(?,?,?,?,?)
+        ON CONFLICT(owner,capture_root,clock_epoch) DO UPDATE SET closed=0''')
+        .execute([source.owner, source.captureRoot, source.clockEpoch, source.device, source.deviceModel]);
+    return _sourceId(source.owner, source.captureRoot, source.clockEpoch)!;
+  }
 
-  /// Restrict a fetch to one page, one owner and one generation. Only a closed
-  /// writer may publish its short terminal leaf. Replays recover identical cuts.
-  List<JournalLeaf> nextPage(String owner, int generation, {required bool live}) {
-    final rows = _db.select('''SELECT s.*, (SELECT min(seq) FROM frames
-        WHERE source=s.id AND stored=0 AND seq<s.next) AS first FROM sources s
-        WHERE owner=? AND generation=? AND first IS NOT NULL
-        AND (closed=1 OR next-first >= CASE WHEN ? AND first=0 THEN 50 ELSE 3000-(first%3000) END)
-        ORDER BY id LIMIT 1''', [owner, generation, live ? 1 : 0]);
-    if (rows.isEmpty) return [];
-    final s = rows.single;
-    final first = s['first'] as int;
-    final pageEnd = first - first % 3000 + 3000;
-    final frames = _db.select(
-        'SELECT seq,packet FROM frames WHERE source=? AND stored=0 AND seq>=? AND seq<? ORDER BY seq',
-        [s['id'], first, pageEnd < s['next'] ? pageEnd : s['next']]);
-    final key = (owner: owner, device: s['device'] as String, epoch: s['epoch'] as String, generation: generation);
-    final leaves = <JournalLeaf>[];
-    var size = 0;
-    for (var i = 0; i < frames.length;) {
-      final start = frames[i]['seq'] as int;
-      if (start % 50 != 0) throw StateError('Incomplete local leaf');
-      final packets = <Uint8List>[];
-      while (i < frames.length && frames[i]['seq'] == start + packets.length && packets.length < 50) {
-        packets.add(frames[i++]['packet'] as Uint8List);
+  int? _sourceId(String owner, String captureRoot, int clockEpoch) =>
+      _sql('SELECT id FROM sources WHERE owner=? AND capture_root=? AND clock_epoch=?')
+          .select([owner, captureRoot, clockEpoch]).firstOrNull?['id'] as int?;
+
+  /// Commits one frame. [live] means it goes to a connected socket next, so a receipt may still come.
+  bool append(int source, int frame, int timestampMs, List<int> packet, {required bool live}) {
+    if (!isPendantPacket(packet) || (_appended % 50 == 0 && !makeRoom())) return false;
+    _sql('INSERT INTO frames(source,frame,timestamp_ms,packet,sha256,live) VALUES(?,?,?,?,?,?)').execute([
+      source,
+      frame,
+      timestampMs,
+      packet is Uint8List ? packet : Uint8List.fromList(packet),
+      sha256.convert(packet).bytes,
+      live ? 1 : 0,
+    ]);
+    _appended++;
+    return true;
+  }
+
+  void closeSource(int source) => _sql('UPDATE sources SET closed=1 WHERE id=?').execute([source]);
+
+  /// The byte count and digest of [count] frames from [first], or null when this journal does not hold them all.
+  ({int bytes, String digest})? evidence(String owner, String captureRoot, int clockEpoch, int first, int count) {
+    final source = _sourceId(owner, captureRoot, clockEpoch);
+    if (source == null) return null;
+    final rows = _packets(source, first, first + count);
+    if (rows.length != count) return null;
+    final bytes = BytesBuilder(copy: false);
+    for (final row in rows) {
+      bytes.add(row['packet'] as Uint8List);
+    }
+    return (bytes: bytes.length, digest: sha256.convert(bytes.takeBytes()).toString());
+  }
+
+  ResultSet _packets(int source, int first, int end) =>
+      _sql('SELECT frame,timestamp_ms,packet FROM frames WHERE source=? AND frame>=? AND frame<? ORDER BY frame')
+          .select([source, first, end]);
+
+  // ---- Receipts -------------------------------------------------------------------------------------
+
+  /// Marks exactly the frames whose position and bytes [event] names, and returns those newly confirmed.
+  List<JournalRun> applyReceipt(String owner, AudioCustodyEvent event) {
+    if (event.owner != owner) return const [];
+    final wire = event.toJson();
+    final receipt = wire['receipt'] as Map<String, dynamic>;
+    final rate = receipt['sample_rate'] as int;
+    final confirmed = <JournalRun>[];
+    _transaction(() {
+      for (final run in _receiptRuns(wire['frames'] as List)) {
+        final position = run.first['source'] as Map;
+        final root = position['capture_root'] as String, epoch = position['clock_epoch'] as int;
+        final source = _sourceId(owner, root, epoch);
+        if (source == null) continue;
+        final first = position['source_frame'] as int, end = first + run.length;
+        final held =
+            _sql('SELECT frame,timestamp_ms,packet,sha256,stored FROM frames WHERE source=? AND frame>=? AND frame<? '
+                    'ORDER BY frame')
+                .select([source, first, end]);
+        final matched = <Row>[
+          for (final row in held)
+            if (_hex(row['sha256'] as Uint8List) == run[(row['frame'] as int) - first]['sha256']) row
+        ];
+        if (matched.isEmpty) continue;
+        final fresh = [
+          for (final row in matched)
+            if (row['stored'] == 0) row
+        ];
+        for (final part in _runs(_source(source), source, fresh)) {
+          _sql('UPDATE frames SET stored=1 WHERE source=? AND frame>=? AND frame<? AND stored=0')
+              .execute([source, part.first, part.first + part.packets.length]);
+          confirmed.add(part);
+        }
+        final last = run.last;
+        _sql('''INSERT OR IGNORE INTO receipts(source,path,generation,conversation_id,recording_session_id,
+            start_ts,end_ts,first_frame,end_frame) VALUES(?,?,?,?,?,?,?,?,?)''').execute([
+          source,
+          receipt['path'],
+          receipt['generation'],
+          event.conversationId,
+          event.recordingSessionId,
+          (run.first['start'] as num).toDouble(),
+          (last['start'] as num) + (last['samples'] as int) / rate,
+          matched.first['frame'] == first ? first : -1,
+          matched.last['frame'] == end - 1 ? end : -1,
+        ]);
+        _finishPieces(source);
       }
-      if (packets.length < 50 && !(s['closed'] == 1 && start + packets.length == s['next'])) break;
-      final leaf = JournalLeaf.seal(key, start, packets);
-      // Leave room for the pack header and index in the server's 1 MiB limit.
-      if (size + leaf.body.length > 1000000) break;
-      leaves.add(leaf);
-      size += leaf.body.length;
-    }
-    return leaves;
+    });
+    return confirmed;
   }
 
-  void markStored(List<JournalLeaf> leaves) => _transaction(() {
-        for (final leaf in leaves) {
-          final k = leaf.key;
-          _db.execute('''UPDATE frames SET stored=1 WHERE source=(SELECT id FROM sources WHERE
-        owner=? AND device=? AND epoch=? AND generation=?) AND seq>=? AND seq<?''',
-              [k.owner, k.device, k.epoch, k.generation, leaf.start, leaf.start + leaf.count]);
+  static String _hex(Uint8List bytes) => bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+
+  /// The rows of one receipt, split wherever their source positions do not continue.
+  static Iterable<List<Map>> _receiptRuns(List frames) sync* {
+    var run = <Map>[];
+    for (final row in frames.cast<Map>()) {
+      final at = row['source'] as Map?;
+      final before = run.isEmpty ? null : run.last['source'] as Map;
+      if (before != null &&
+          (at == null ||
+              at['capture_root'] != before['capture_root'] ||
+              at['clock_epoch'] != before['clock_epoch'] ||
+              at['source_frame'] != before['source_frame'] + 1)) {
+        yield run;
+        run = [];
+      }
+      if (at != null) run.add(row);
+    }
+    if (run.isNotEmpty) yield run;
+  }
+
+  JournalSource _source(int id) {
+    final row = _sql('SELECT * FROM sources WHERE id=?').select([id]).single;
+    return (
+      owner: row['owner'],
+      captureRoot: row['capture_root'],
+      clockEpoch: row['clock_epoch'],
+      device: row['device'],
+      deviceModel: row['device_model'],
+    );
+  }
+
+  static Iterable<JournalRun> _runs(JournalSource source, int id, List<Row> rows) sync* {
+    for (var i = 0; i < rows.length;) {
+      final start = i++;
+      while (i < rows.length &&
+          rows[i]['frame'] == rows[i - 1]['frame'] + 1 &&
+          (rows[i]['timestamp_ms'] - rows[i - 1]['timestamp_ms']).abs() <= _pauseMs) {
+        i++;
+      }
+      yield (
+        source: source,
+        sourceId: id,
+        first: rows[start]['frame'],
+        startMs: rows[start]['timestamp_ms'],
+        packets: [for (final row in rows.getRange(start, i)) row['packet'] as Uint8List],
+      );
+    }
+  }
+
+  // ---- Gaps -----------------------------------------------------------------------------------------
+
+  /// Decides every stretch whose receipts can no longer come: cut it once into gap pieces when a verified
+  /// receipt touches both sides, else keep it for the offline queue (two minutes or more) or only count it.
+  void decide(String owner, int nowMs) => _transaction(() {
+        for (final row in _sql('SELECT id,closed FROM sources WHERE owner=? ORDER BY id').select([owner])) {
+          _decideMissing(row['id'], row['closed'] == 1, nowMs - receiptWaitMs);
+          _decideRefused(row['id']);
         }
       });
 
-  // An unproven trailing fragment is kept for inspection. It cannot be sent.
-  // A durable End can still need replay after every corresponding frame is STORED.
-  bool hasReplayWork(String owner) => _db.select('''SELECT EXISTS(SELECT 1 FROM sources s
-    WHERE owner=? AND (end_state=1 OR EXISTS(SELECT 1 FROM frames f
-    WHERE f.source=s.id AND f.stored=0 AND f.seq<s.next))) AS pending''', [owner]).single['pending'] == 1;
+  int? _firstIn(int source, int state, int from) =>
+      _sql('SELECT min(frame) AS n FROM frames WHERE source=? AND state=? AND stored=0 AND frame>=?')
+          .select([source, state, from]).single['n'] as int?;
 
-  // Receipts cover whole leaves. A leaf's first ordinal therefore counts it
-  // exactly once, including a short or unproven retained tail.
-  int pendingRanges(String owner) => _db.select('''SELECT count(*) AS n FROM sources
-    JOIN frames ON sources.id=frames.source WHERE owner=? AND stored=0 AND seq%50=0''', [owner]).single['n'] as int;
+  /// The end of the unbroken run of [state] from [first].
+  int _runEnd(int source, int state, int first) => (_sql('''SELECT frame FROM frames f
+      WHERE source=?1 AND state=?2 AND stored=0 AND frame>=?3 AND NOT EXISTS(
+        SELECT 1 FROM frames n WHERE n.source=?1 AND n.frame=f.frame+1 AND n.stored=0 AND n.state=?2)
+      ORDER BY frame LIMIT 1''').select([source, state, first]).single['frame'] as int) + 1;
 
-  int pendingFrames(String owner) => _db.select('''SELECT count(*) AS n FROM sources
-    JOIN frames ON sources.id=frames.source WHERE owner=? AND stored=0''', [owner]).single['n'] as int;
+  void _setState(int source, int first, int end, int state) =>
+      _sql('UPDATE frames SET state=? WHERE source=? AND frame>=? AND frame<?').execute([state, source, first, end]);
 
-  /// The account boundary and generation tombstone commit with the deletion.
-  /// A generation can be admitted again only via a fresh server enrollment, or once the account is restored.
-  void erase(String owner, {required bool pendingOnly}) => _transaction(() {
-        if (!pendingOnly) {
-          _db.execute('''INSERT INTO erased(owner,generation) SELECT owner,max(generation) FROM sources WHERE owner=?
-        GROUP BY owner ON CONFLICT(owner) DO UPDATE SET generation=max(generation,excluded.generation)''', [owner]);
-        }
-        _db.execute('UPDATE sources SET closed=1 WHERE owner=?', [owner]);
-        if (pendingOnly) {
-          _db.execute(
-              'DELETE FROM frames WHERE stored=0 AND source IN (SELECT id FROM sources WHERE owner=?)', [owner]);
-        } else {
-          _db.execute('DELETE FROM sources WHERE owner=?', [owner]);
-        }
+  void _decideMissing(int source, bool closed, int cutoffMs) {
+    var from = 0;
+    while (true) {
+      final first = _firstIn(source, _undecided, from);
+      if (first == null) return;
+      // Constant work while the live tail waits: nothing after it has a receipt yet.
+      final confirmedAfter = _sql('SELECT min(frame) AS n FROM frames WHERE source=? AND stored=1 AND frame>?')
+          .select([source, first]).single['n'];
+      if (confirmedAfter == null && !closed) return;
+      final head =
+          _sql('SELECT timestamp_ms,live FROM frames WHERE source=? AND frame=?').select([source, first]).single;
+      if (head['live'] == 1 && head['timestamp_ms'] > cutoffMs) return;
+      final end = _runEnd(source, _undecided, first);
+      final sent = _sql('SELECT max(timestamp_ms) AS n FROM frames WHERE source=? AND frame>=? AND frame<? AND live=1')
+          .select([source, first, end]).single['n'] as int?;
+      if (sent != null && sent > cutoffMs) return;
+      if (!_cutGap(source, first, end)) _setState(source, first, end, _refused);
+      from = end;
+    }
+  }
+
+  bool _cutGap(int source, int first, int end) {
+    final sides = _sql('''SELECT a.path AS before_path,a.generation AS before_generation,a.end_ts,
+        b.path AS after_path,b.generation AS after_generation,b.start_ts,a.conversation_id,
+        coalesce(a.recording_session_id,b.recording_session_id) AS session
+        FROM receipts a JOIN receipts b ON a.source=b.source AND a.conversation_id=b.conversation_id
+        WHERE a.source=? AND a.end_frame=? AND b.first_frame=? AND session IS NOT NULL LIMIT 1''')
+        .select([source, first, end]).firstOrNull;
+    if (sides == null) return false;
+    final neighbours = jsonEncode({
+      'before_receipt': {
+        'path': sides['before_path'],
+        'generation': sides['before_generation'],
+        'end_ts': sides['end_ts'],
+        'end_frame': first,
+      },
+      'after_receipt': {
+        'path': sides['after_path'],
+        'generation': sides['after_generation'],
+        'start_ts': sides['start_ts'],
+        'start_frame': end,
+      },
+    });
+    for (var at = first; at < end; at += pieceFrames) {
+      _sql('''INSERT INTO gap_pieces(source,first_frame,end_frame,conversation_id,recording_session_id,neighbours)
+          VALUES(?,?,?,?,?,?)''').execute([
+        source,
+        at,
+        at + pieceFrames < end ? at + pieceFrames : end,
+        sides['conversation_id'],
+        sides['session'],
+        neighbours,
+      ]);
+    }
+    _setState(source, first, end, _cut);
+    return true;
+  }
+
+  void _decideRefused(int source) {
+    var from = 0;
+    while (true) {
+      final first = _firstIn(source, _refused, from);
+      if (first == null) return;
+      final end = _runEnd(source, _refused, first);
+      from = end;
+      // A neighbouring piece may still be refused and lengthen this stretch.
+      final open = _sql('SELECT 1 FROM frames WHERE source=? AND frame IN (?,?) AND stored=0 AND state=$_cut')
+          .select([source, first - 1, end]).isNotEmpty;
+      if (!open) _setState(source, first, end, end - first >= offlineFrames ? _offline : _held);
+    }
+  }
+
+  JournalGap? nextGap(String owner, int nowMs) {
+    final row = _sql('''SELECT p.* FROM gap_pieces p JOIN sources s ON s.id=p.source
+        WHERE s.owner=? AND p.status='pending' AND p.retry_at<=? ORDER BY p.id LIMIT 1''')
+        .select([owner, nowMs]).firstOrNull;
+    if (row == null) return null;
+    final first = row['first_frame'] as int;
+    final frames = _packets(row['source'], first, row['end_frame']);
+    return JournalGap._(row['id'], _source(row['source']), first, [for (final f in frames) f['packet']], row);
+  }
+
+  bool isPending(JournalGap gap) =>
+      _sql("SELECT 1 FROM gap_pieces WHERE id=? AND status='pending'").select([gap.id]).isNotEmpty;
+
+  void _finishPieces(int source) {
+    final done = _sql('''SELECT id,first_frame,end_frame FROM gap_pieces p WHERE source=? AND status='pending'
+        AND NOT EXISTS(SELECT 1 FROM frames WHERE source=p.source AND frame>=p.first_frame AND frame<p.end_frame
+        AND stored=0)''').select([source]);
+    for (final piece in done) {
+      _endPiece(piece['id'], source, piece['first_frame'], piece['end_frame'], 'done', _undecided);
+    }
+  }
+
+  void _endPiece(int id, int source, int first, int end, String status, int state) {
+    _sql('UPDATE gap_pieces SET status=? WHERE id=?').execute([status, id]);
+    _setState(source, first, end, state);
+  }
+
+  /// The server's final answer: it did not and will not use this piece.
+  void closed(JournalGap gap) =>
+      _transaction(() => _endPiece(gap.id, gap._row['source'], gap.first, gap._row['end_frame'], 'closed', _refused));
+
+  /// An unknown outcome keeps the audio and the cut. The wait doubles from one minute to one hour.
+  void failed(JournalGap gap, int nowMs) {
+    final failures = gap._row['failures'] as int;
+    final wait = failures >= 6 ? 3600000 : 60000 << failures;
+    _sql('UPDATE gap_pieces SET attempt=min(attempt+1,$maxAttempt),failures=failures+1,retry_at=? WHERE id=?')
+        .execute([nowMs + wait, gap.id]);
+  }
+
+  /// Up to one minute of a stretch that must become an offline recording.
+  JournalRun? nextOffline(String owner) {
+    final row = _sql('''SELECT f.source,f.frame FROM frames f JOIN sources s ON s.id=f.source
+        WHERE s.owner=? AND f.stored=0 AND f.state=$_offline ORDER BY f.source,f.frame LIMIT 1''')
+        .select([owner]).firstOrNull;
+    if (row == null) return null;
+    final source = row['source'] as int, first = row['frame'] as int;
+    final rows = _sql('''SELECT frame,timestamp_ms,packet FROM frames WHERE source=? AND state=$_offline AND stored=0
+        AND frame>=? AND frame<? ORDER BY frame''').select([source, first, first + pieceFrames]);
+    return _runs(_source(source), source, rows.toList()).first;
+  }
+
+  /// The offline queue holds [run] durably now, so this copy goes.
+  void release(JournalRun run) => _sql('DELETE FROM frames WHERE source=? AND frame>=? AND frame<?')
+      .execute([run.sourceId, run.first, run.first + run.packets.length]);
+
+  // ---- Account --------------------------------------------------------------------------------------
+
+  /// Whether a finished recording of [owner] still waits for a decision or an answer.
+  bool hasWork(String owner) =>
+      _sql('''SELECT EXISTS(SELECT 1 FROM sources s WHERE owner=? AND (
+      EXISTS(SELECT 1 FROM gap_pieces WHERE source=s.id AND status='pending') OR
+      EXISTS(SELECT 1 FROM frames WHERE source=s.id AND stored=0 AND state=$_offline) OR
+      EXISTS(SELECT 1 FROM frames WHERE source=s.id AND stored=0 AND state=$_refused) OR
+      (closed=1 AND EXISTS(SELECT 1 FROM frames WHERE source=s.id AND stored=0 AND state=$_undecided)))) AS n''')
+          .select([owner]).single['n'] ==
+      1;
+
+  int pendingFrames(String owner) =>
+      _sql('SELECT count(*) AS n FROM sources s JOIN frames f ON s.id=f.source WHERE s.owner=? AND f.stored=0')
+          .select([owner]).single['n'] as int;
+
+  int pendingRanges(String owner) => _sql('''SELECT count(*) AS n FROM sources s JOIN gap_pieces p ON s.id=p.source
+      WHERE s.owner=? AND p.status='pending' ''').select([owner]).single['n'] as int;
+
+  /// Deletes only [owner]'s rows. A deleted account cannot record here again until it is restored.
+  void erase(String owner, {required bool accountDeleted}) => _transaction(() {
+        if (accountDeleted) _sql('INSERT OR IGNORE INTO erased(owner) VALUES(?)').execute([owner]);
+        _sql('DELETE FROM sources WHERE owner=?').execute([owner]);
       });
 
-  /// Ends the generation tombstone of an account the server says is active again.
-  void accountRestored(String owner) => _db.execute('DELETE FROM erased WHERE owner=?', [owner]);
+  void accountRestored(String owner) => _sql('DELETE FROM erased WHERE owner=?').execute([owner]);
 
-  void dispose() => _db.dispose();
+  void dispose() {
+    for (final statement in _statements.values) {
+      statement.dispose();
+    }
+    _statements.clear();
+    _db.dispose();
+  }
 }

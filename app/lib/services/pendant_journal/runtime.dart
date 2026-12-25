@@ -1,24 +1,29 @@
+// Decides which recordings the pendant journal saves, and sends the audio the live socket lost.
+// One store for the app. Only the signed-in account's rows are ever read, sent or handed on.
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'package:uuid/uuid.dart';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleState, WidgetsBinding;
-import 'package:omi/backend/http/api_result.dart';
-import 'package:omi/backend/preferences.dart';
-import 'package:omi/services/on_device/on_device_transcription_controller.dart';
-import 'package:omi/services/wals/deleted_account_uids.dart';
-
 import 'package:path_provider/path_provider.dart';
+import 'package:provider/provider.dart';
 
+import 'package:omi/app_globals.dart';
+import 'package:omi/backend/preferences.dart';
+import 'package:omi/backend/schema/capture_committed_event.dart';
+import 'package:omi/backend/schema/message_event.dart';
 import 'package:omi/env/env.dart';
+import 'package:omi/providers/user_provider.dart';
 import 'package:omi/services/auth_service.dart';
-import 'package:omi/utils/logger.dart';
-
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
+import 'package:omi/services/services.dart';
 import 'package:omi/services/telemetry/capture_intervals.dart';
-import 'leaf.dart';
+import 'package:omi/services/wals/deleted_account_uids.dart';
+import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
+import 'package:omi/utils/debug_log_manager.dart';
+import 'package:omi/utils/logger.dart';
 import 'store.dart';
 import 'transport.dart';
 
@@ -83,417 +88,361 @@ class JournalDrainCadence {
   }
 }
 
-/// One store for the app. SQLite fences a previous writer across process
-/// restart. Only the authenticated account may enumerate or drain its rows.
-class PendantJournal {
-  static final instance = PendantJournal();
-  Future<PendantJournalStore>? _opening;
-  PendantJournalStore? _store;
-  JournalKey? _key;
-  int? _source;
-  bool _awaitingFrameStart = true;
-  Object? _controller;
-  int _revision = 0;
-  late final _cadence = JournalDrainCadence(() => unawaited(drain()));
-  Timer? _renewal;
-  Future<void>? _sending;
-  final _replay = JournalReplay();
-  bool Function()? _allowed;
-  bool Function()? _eligible;
-  bool Function()? _stream;
-  int _httpUntil = 0;
-  int _retryAfter = 0;
-  final _clock = Stopwatch()..start();
+/// What the journal reads from the rest of the app.
+class PendantJournalHost {
+  const PendantJournalHost();
 
-  static const enabled = bool.fromEnvironment('OMI_PENDANT_JOURNAL', defaultValue: true);
+  bool enrolled() => AnalyticsManager().isBooleanFeatureEnabledCached(PendantJournal.enabledFlag);
 
-  Future<String> _path() async {
+  /// Null until the server has said whether this account keeps audio in the cloud.
+  bool? cloudStorageOn() {
+    final user = globalNavigatorKey.currentContext?.read<UserProvider>();
+    return user == null || !user.privateCloudSyncKnown ? null : user.privateCloudSyncEnabled;
+  }
+
+  /// Whether the session that is signed in now is still the current one. Null when [owner] is not signed in.
+  bool Function()? session(String owner) {
+    final auth = AuthService.instance;
+    final session = auth.captureSessionSnapshot(expectedUid: owner);
+    return session == null ? null : () => auth.isSessionSnapshotCurrent(session);
+  }
+
+  bool sendsAudio() {
+    final preferences = SharedPreferencesUtil();
+    return !preferences.deviceMuted &&
+        !preferences.useCustomStt &&
+        !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal;
+  }
+
+  Uri? endpoint() {
+    final base = Env.apiBaseUrl;
+    return base == null || !Env.journalAuthority(base) ? null : Uri.parse(base).resolve('v1/sync/audio/journal-gaps');
+  }
+
+  Future<String?> token() => AuthService.instance.getIdToken();
+
+  LocalWalSyncImpl? phone() => switch (ServiceManager.instance().wal.getSyncs().phone) {
+        final LocalWalSyncImpl phone => phone,
+        _ => null,
+      };
+
+  Future<String> directory() async {
     final directory = Platform.isIOS
         ? await const MethodChannel('com.omi/pendant_journal').invokeMethod<String>('directory')
         : (await getApplicationSupportDirectory()).path;
     if (directory == null || directory.isEmpty) throw StateError('Journal directory unavailable');
-    return '$directory/omi-pendant-v1.sqlite';
+    return directory;
   }
 
-  Future<PendantJournalStore> _open() async {
-    final cached = _opening;
-    if (cached != null) return cached;
-    final result = () async {
-      final path = await _path();
-      final deleted = await readErasableAccountUids();
-      final store = PendantJournalStore.open(path);
-      for (final owner in deleted) {
-        store.erase(owner, pendingOnly: false);
-      }
-      return _store = store;
-    }();
-    _opening = result;
+  int now() => DateTime.now().millisecondsSinceEpoch;
+}
+
+/// The account whose waiting audio is sent, and whether that is still allowed.
+typedef _Sender = ({String owner, Uri endpoint, bool Function() allowed});
+
+class PendantJournal {
+  PendantJournal({this.host = const PendantJournalHost()});
+
+  /// Replaced only by tests.
+  static PendantJournal instance = PendantJournal();
+
+  static const enabledFlag = 'pendant_journal';
+  static const _decideMs = 30000;
+  static const _roundPieces = 20; // With the pause below, under the server's 60 requests a minute.
+  static const _roundPauseMs = 30000;
+  static const _evidencePrefix = 'pendant_journal:';
+
+  final PendantJournalHost host;
+  Future<PendantJournalStore>? _opening;
+  PendantJournalStore? _store;
+
+  // The recording, decided at its first frame.
+  Object? _controller;
+  String? _recording;
+  bool _enrolled = false;
+  ({JournalSource key, int id})? _source;
+
+  // Sending.
+  late final _cadence = JournalDrainCadence(() => unawaited(drain()));
+  _Sender? _sender;
+  JournalTransport? _transport;
+  Future<void>? _sending;
+  bool _undecided = true; // A receipt, a refusal or an ended recording may settle more frames.
+  int _decidedAt = 0;
+  int _pausedUntil = 0;
+
+  Future<String> _path() async => '${await host.directory()}/omi-pendant-v1.sqlite';
+
+  Future<bool> _exists() async => _store != null || await File(await _path()).exists();
+
+  Future<PendantJournalStore> _open() => _opening ??= () async {
+        try {
+          final path = await _path();
+          final deleted = await readErasableAccountUids();
+          final store = PendantJournalStore.open(path);
+          for (final owner in deleted) {
+            store.erase(owner, accountDeleted: true);
+          }
+          return _store = store;
+        } catch (_) {
+          _opening = null;
+          rethrow;
+        }
+      }();
+
+  /// Opens the store ahead of an enrolled recording's first frame.
+  Future<void> prepare() async {
+    if (_store != null || !host.enrolled()) return;
     try {
-      return await result;
+      await _open();
     } catch (_) {
-      _opening = null;
-      rethrow;
+      _enrolled = false; // This recording stays with the ordinary safety copy.
+      Logger.debug('Pendant journal unavailable');
     }
   }
 
-  void disconnect(Object controller) {
-    if (!identical(controller, _controller)) return;
-    _revision++;
-    _allowed = null;
-    _eligible = null;
-    _stream = null;
-    _renewal?.cancel();
-    _renewal = null;
-    _cadence.stop();
-    final source = _source;
-    _source = null;
-    _key = null;
-    _controller = null;
-    if (source != null) {
-      try {
-        _store?.closeSource(source);
-      } catch (_) {
-        Logger.debug('Pendant journal seal pending');
-      }
+  // ---- Recording ------------------------------------------------------------------------------------
+
+  /// Whether the journal may save the next frame of [recording]. The flag is read once, at the recording's
+  /// first frame. [eligible] is null while the journal has to wait, for the cloud setting or a parked uplink; a
+  /// frame that arrives while it is false leaves the rest of the recording to the ordinary safety copy.
+  bool admits(Object controller, String recording, bool? Function() eligible) {
+    if (!identical(controller, _controller) || recording != _recording) {
+      _controller = controller;
+      _recording = recording;
+      _enrolled = host.enrolled();
+      if (!_enrolled) _closeSource();
     }
+    if (!_enrolled) return false;
+    final now = eligible();
+    if (now == false) _leaveRecording();
+    if (now != true) return false;
+    if (_store == null) unawaited(prepare());
+    return _store != null;
   }
 
-  /// Old listen servers do not advertise v1. A capable phone can explicitly
-  /// negotiate with the REST receiver while legacy capture continues.
-  Future<Object?> register(String owner, String device, bool Function() eligible) async {
-    final base = Env.apiBaseUrl;
-    final auth = AuthService.instance;
-    // Cheap gates first: a socket without an eligible owner never touches the auth session.
-    if (!enabled || base == null || !Env.journalAuthority(base) || !eligible()) return null;
-    final principal = auth.captureSessionSnapshot(expectedUid: owner);
-    if (principal == null) return null;
-    bool current() => Env.apiBaseUrl == base && auth.isSessionSnapshotCurrent(principal) && eligible();
-    final existing = _key;
-    final epoch = _source != null && existing?.owner == owner && existing?.device == device
-        ? existing!.epoch
-        : const Uuid().v4().replaceAll('-', '');
-    final response = await executeApi<Object?>(
-        request: ApiRequest(
-            url: Uri.parse(base).resolve('v1/pendant-journal/epochs').toString(),
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'version': 1, 'device': device, 'epoch': epoch})),
-        decode: jsonDecode,
-        canSend: current);
-    if (!current() || response is! ApiSuccess<Object?>) return null;
-    final data = response.data;
-    return data is Map && data['epoch'] == epoch ? data : null;
-  }
-
-  /// The ready message describes a registered, funded epoch and the current
-  /// privacy generation. No cached advertisement is replayed after restart.
-  Future<void> advertise(
-    Object controller,
-    dynamic capability, {
-    required String owner,
-    required String device,
-    required bool Function() eligible,
-    required bool Function() stream,
-  }) async {
-    if (_key != null &&
-        identical(controller, _controller) &&
-        capability is Map &&
-        _allowed?.call() == true &&
-        capability['version'] is int &&
-        capability['version'] == 1 &&
-        capability['enabled'] == true &&
-        capability['cloud_audio'] == true &&
-        capability['owner'] == _key!.owner &&
-        owner == _key!.owner &&
-        capability['device'] == _key!.device &&
-        device == _key!.device &&
-        capability['epoch'] == _key!.epoch &&
-        capability['generation'] is int &&
-        capability['generation'] == _key!.generation) {
-      return;
-    }
-    if (_controller != null) disconnect(_controller!);
-    if (!enabled ||
-        capability is! Map ||
-        capability['version'] != 1 ||
-        capability['version'] is! int ||
-        capability['enabled'] != true ||
-        capability['cloud_audio'] != true ||
-        capability['owner'] != owner ||
-        capability['device'] != device ||
-        capability['generation'] is! int ||
-        capability['epoch'] is! String ||
-        !RegExp(r'^[a-f0-9]{32}$').hasMatch(capability['epoch']) ||
-        !RegExp(r'^[a-f0-9]{64}$').hasMatch(device) ||
-        owner.isEmpty ||
-        !eligible()) {
-      return;
-    }
-    final gen = capability['generation'] as int;
-    if (gen < 0 || gen >= 9007199254740992) return;
-    final session = AuthService.instance.captureSessionSnapshot(expectedUid: owner);
-    final base = Env.apiBaseUrl;
-    if (session == null || base == null || !Env.journalAuthority(base)) return;
-    final key = (owner: owner, device: device, epoch: capability['epoch'] as String, generation: gen);
-    _retryAfter = 0;
-    _controller = controller;
-    final revision = ++_revision;
-    bool current() =>
-        revision == _revision &&
-        Env.apiBaseUrl == base &&
-        AuthService.instance.isSessionSnapshotCurrent(session) &&
-        eligible();
+  /// Commits one completed frame before it goes to the socket. False leaves it to the ordinary safety copy.
+  bool keep(JournalSource source, int frame, List<int> packet, {required int fragment, required bool live}) {
+    final store = _store;
+    if (store == null || !_enrolled) return false;
     try {
-      final store = await _open();
-      if (!current()) return;
-      // A full journal still owns pending audio. Only start() needs writer capacity.
-      // Offer is read-only. Probe the actual data path while legacy capture
-      // continues. These synthetic bytes are never put or claimed as audio.
-      final probe = [
-        JournalLeaf.seal(key, 0, [
-          Uint8List.fromList([0xf8, 0xff, 0xfe])
-        ])
-      ];
-      final offer = envelope(probe);
-      final adapter =
-          JournalTransport(Uri.parse(base).resolve('v1/pendant-journal'), AuthService.instance.getIdToken, current);
-      final states = receiptStates(probe, offer, await adapter.call(offer, false));
-      if (!current() || states.single != 'missing') return;
-      _key = key;
-      _allowed = current;
-      _eligible = eligible;
-      _stream = stream;
-      // Refuse a reused epoch as a new writer, but recover previous pending
-      // ranges even when this login currently has no new source to write.
-      // The Omi Opus BLE path sends audio only at ATT MTU >= 100.
-      // ATT notification and Omi fragment headers consume three bytes each.
-      if (store.hasWriterCapacity) _source = store.start(key, fragmentFloor: 100 - 3 - 3);
-      _awaitingFrameStart = true;
-    } catch (_) {
-      Logger.debug('Pendant journal writer unavailable');
-    }
-    if (!current() || _key == null) return;
-    _cadence.start();
-  }
-
-  bool append(Object controller, int counter, int fragment, List<int> bytes) {
-    final source = _source;
-    if (source == null || !identical(controller, _controller)) return false;
-    if (!(_allowed?.call() ?? false)) {
-      disconnect(controller);
-      return false;
-    }
-    if (_awaitingFrameStart && fragment != 0) return false;
-    try {
-      if (!_store!.append(source, counter, fragment, bytes)) {
-        _source = null;
+      // Audio that could never be sent does not belong here.
+      if (_sender?.owner != source.owner && !_startSender(source.owner, () => host.cloudStorageOn() == true)) {
+        _leaveRecording();
         return false;
       }
+      if (_source?.key != source) {
+        _closeSource();
+        _source = (key: source, id: store.start(source));
+      }
+      if (fragment == 0 && store.append(_source!.id, frame, host.now(), packet, live: live)) {
+        CaptureIntervals.active?.journaledFrame(source.owner);
+        _cadence.onPacket();
+        return true;
+      }
     } catch (_) {
-      // The failed packet continues immediately through normal capture.
-      _sealWriter();
       Logger.debug('Pendant journal storage unavailable');
-      return false;
     }
-    if (fragment == 0) CaptureIntervals.active?.journaledFrame(_key!.owner);
-    _awaitingFrameStart = false;
-    _cadence.onPacket();
+    _leaveRecording();
+    return false;
+  }
+
+  void _leaveRecording() {
+    _enrolled = false;
+    _closeSource();
+  }
+
+  void _closeSource() {
+    final source = _source;
+    if (source == null) return;
+    _source = null;
+    _undecided = true;
+    try {
+      _store?.closeSource(source.id);
+    } catch (_) {
+      Logger.debug('Pendant journal seal pending');
+    }
+  }
+
+  /// The recording ends here. Sending ends too, for a pause, a sign-out or a shutdown, unless only the pendant left.
+  void disconnect(Object controller, {bool keepSending = false}) {
+    if (!identical(controller, _controller)) return;
+    _closeSource();
+    if (!keepSending) _stopSender();
+  }
+
+  // ---- Receipts -------------------------------------------------------------------------------------
+
+  /// Marks the frames a receipt proves and offers them to the playback copy.
+  void receipt(MessageEvent event, String owner) {
+    final store = _store;
+    final receipt = switch (event) {
+      AudioCustodyEvent() => event,
+      CaptureCommittedEvent() => event.audioCustody,
+      _ => null,
+    };
+    if (store == null || receipt == null) return;
+    final phone = host.phone();
+    final generation = phone?.sessionGeneration;
+    try {
+      _confirm(store, owner, receipt, phone, generation);
+    } catch (_) {
+      Logger.debug('Pendant journal receipt pending');
+    }
+  }
+
+  void _confirm(
+      PendantJournalStore store, String owner, AudioCustodyEvent event, LocalWalSyncImpl? phone, int? generation) {
+    final confirmed = store.applyReceipt(owner, event);
+    if (confirmed.isEmpty) return;
+    _undecided = true;
+    CaptureIntervals.active?.transfer(owner, receipts: 1);
+    if (phone == null || generation == null) return;
+    for (final run in confirmed) {
+      phone.keepJournalPlayback(run, sessionGeneration: generation);
+    }
+  }
+
+  // ---- Sending --------------------------------------------------------------------------------------
+
+  bool _startSender(String owner, bool Function() cloudAllowed) {
+    _stopSender();
+    final session = host.session(owner);
+    final endpoint = host.endpoint();
+    if (session == null || endpoint == null) return false;
+    bool allowed() => session() && cloudAllowed() && host.sendsAudio() && host.endpoint() == endpoint;
+    _sender = (owner: owner, endpoint: endpoint, allowed: allowed);
+    _undecided = true;
+    _cadence.start();
     return true;
   }
 
-  bool endAt(Object controller, int counter) {
-    final source = _source;
-    if (source == null || !identical(controller, _controller)) return false;
-    try {
-      if (!_store!.endAt(source, counter)) return false;
-      _source = null;
-      unawaited(drain());
-      return true;
-    } catch (_) {
-      Logger.debug('Pendant journal End pending');
-      return false;
-    }
+  void _stopSender() {
+    _sender = null;
+    _cadence.stop();
+    _transport?.close();
+    _transport = null;
   }
 
-  Future<void> renewAfterEnd(
-    Object controller, {
-    required bool Function() currentSocket,
-  }) async {
-    final key = _key;
-    final authorized = _allowed;
-    final eligible = _eligible;
-    final stream = _stream;
-    if (key == null ||
-        authorized == null ||
-        eligible == null ||
-        stream == null ||
-        !identical(controller, _controller) ||
-        !authorized()) {
+  /// One round. The frames that wait for longer than a receipt takes are decided, then sent or handed on.
+  Future<void> drain() => _sending ??= _round().whenComplete(() => _sending = null);
+
+  Future<void> _round() async {
+    final store = _store, sender = _sender, now = host.now();
+    if (store == null || sender == null) return;
+    bool current() => identical(sender, _sender) && sender.allowed();
+    if (!current()) {
+      _closeSource();
+      _stopSender();
       return;
     }
-    await _renew(controller, key, eligible, stream, currentSocket);
-  }
-
-  // Retries until this socket has a writer again: a failed registration and a
-  // failed re-advertisement (probe refused, storage full, transport error) both
-  // leave _source null. advertise() bumps the revision, so the retry is keyed
-  // on the controller, eligibility and socket instead of the old writer.
-  Future<void> _renew(Object controller, JournalKey key, bool Function() eligible, bool Function() stream,
-      bool Function() currentSocket) async {
-    bool live() => _source == null && identical(controller, _controller) && eligible() && currentSocket();
-    final offer = await register(key.owner, key.device, live);
-    // The new epoch gets its own writer. Both epochs remain drainable by owner
-    // and generation, including the terminal short page of the earlier epoch.
-    if (offer != null && live()) {
-      await advertise(controller, offer, owner: key.owner, device: key.device, eligible: eligible, stream: stream);
-    }
-    if (!live()) return;
-    _renewal?.cancel();
-    _renewal = Timer(const Duration(seconds: 10), () {
-      if (live()) unawaited(_renew(controller, key, eligible, stream, currentSocket));
-    });
-  }
-
-  void _sealWriter() {
-    final source = _source;
-    _source = null;
-    if (source != null) {
-      try {
-        _store?.closeSource(source);
-      } catch (_) {
-        Logger.debug('Pendant journal seal pending');
-      }
-    }
-  }
-
-  Future<void> drain() {
-    final current = _sending;
-    if (current != null) return current;
-    final run = _pump();
-    _sending = run;
-    return run.whenComplete(() => _sending = null);
-  }
-
-  Future<void> _pump() async {
-    final key = _key;
-    final store = _store;
-    final current = _allowed;
-    if (store == null || key == null || current == null || !current() || _clock.elapsedMilliseconds < _retryAfter) {
-      return;
-    }
-    final endpoint = Uri.parse(Env.apiBaseUrl!).resolve('v1/pendant-journal');
-    final adapter = JournalTransport(endpoint, AuthService.instance.getIdToken, current);
-    final preferSocket = _stream?.call() == true && _clock.elapsedMilliseconds >= _httpUntil;
     try {
-      final end = store.nextEnd(key.owner, key.generation);
-      if (end != null) {
-        final reply = await adapter.call(end, preferSocket);
-        if (!current()) return;
-        store.endStored(key.owner, end, reply);
+      if (_undecided || now - _decidedAt >= _decideMs || now < _decidedAt) {
+        _undecided = false;
+        _decidedAt = now;
+        store.decide(sender.owner, now);
       }
-      for (var i = 0; i < 8 && current(); i++) {
-        if (!await _replay.sendNext(store, key.owner, key.generation,
-            live: _stream?.call() == true || _source == null,
-            send: adapter.call,
-            authorized: current,
-            socket: preferSocket)) {
-          break;
-        }
+      await _handOver(store, sender.owner, current);
+      if (current() && now >= _pausedUntil) await _sendGaps(store, sender, current);
+      // Nothing left and nobody recording: no timer stays behind.
+      if (identical(sender, _sender) && _source == null && !_undecided && !store.hasWork(sender.owner)) {
+        _stopSender();
+        final held = store.pendingFrames(sender.owner);
+        if (held > 0) unawaited(DebugLogManager.logEvent('pendant_journal', {'held_frames': held}));
       }
     } catch (error) {
-      if (!current()) return;
-      if (preferSocket) {
-        _httpUntil = _clock.elapsedMilliseconds + 60000;
-        await _pump();
-      } else {
-        _retryAfter = _clock.elapsedMilliseconds + 60000;
-        // A transport delay does not revoke the writer. An authoritative
-        // refusal hands subsequent notifications back to released capture.
-        if (error is JournalAdmissionRefused) _sealWriter();
-      }
-      Logger.debug('Pendant journal transfer pending');
+      Logger.debug('Pendant journal round pending: ${error.runtimeType}');
     }
   }
+
+  /// Long stretches the server refused become ordinary offline recordings.
+  Future<void> _handOver(PendantJournalStore store, String owner, bool Function() current) async {
+    final phone = host.phone();
+    if (phone == null) return;
+    for (var i = 0; i < _roundPieces && current(); i++) {
+      final run = store.nextOffline(owner);
+      if (run == null || !await phone.adoptJournalRun(run, sessionGeneration: phone.sessionGeneration)) return;
+      store.release(run);
+    }
+  }
+
+  Future<void> _sendGaps(PendantJournalStore store, _Sender sender, bool Function() current) async {
+    final transport = _transport = JournalTransport(sender.endpoint, host.token, current);
+    try {
+      for (var sent = 0; current(); sent++) {
+        if (sent == _roundPieces) {
+          _pausedUntil = host.now() + _roundPauseMs;
+          return;
+        }
+        final gap = store.nextGap(sender.owner, host.now());
+        if (gap == null) return;
+        final phone = host.phone();
+        final generation = phone?.sessionGeneration;
+        CaptureIntervals.active?.transfer(sender.owner, attempts: 1);
+        final (:receipt, :closed) = await transport.send(gap.toJson());
+        // The account left or paused: the same cut is sent again when it may be.
+        if (!current()) return;
+        if (receipt != null) _confirm(store, sender.owner, receipt, phone, generation);
+        if (closed) {
+          store.closed(gap);
+          _undecided = true;
+        } else if (store.isPending(gap)) {
+          store.failed(gap, host.now());
+          return;
+        }
+      }
+    } finally {
+      transport.close();
+      if (identical(_transport, transport)) _transport = null;
+    }
+  }
+
+  /// Sends what an earlier recording of [owner] left behind, without a pendant.
+  Future<void> recover(String owner, bool Function() cloudAllowed) async {
+    if (owner.isEmpty || !cloudAllowed() || !await hasReplayWork(owner) || !cloudAllowed()) return;
+    if (_sender?.owner != owner && !_startSender(owner, cloudAllowed)) return;
+    await drain();
+  }
+
+  Future<bool> hasReplayWork(String owner) async =>
+      owner.isNotEmpty && await _exists() && (await _open()).hasWork(owner);
 
   int? pendingRanges(String owner) => _store?.pendingRanges(owner);
 
-  Future<int> pendingFrames(String owner) async {
-    if (_store == null && !await File(await _path()).exists()) return 0;
-    return (await _open()).pendingFrames(owner);
+  // ---- Proof for the pendant's own copy ---------------------------------------------------------------
+
+  static String evidenceName(String captureRoot, int clockEpoch, int first) =>
+      '$_evidencePrefix$captureRoot:$clockEpoch:$first';
+
+  static bool isEvidence(String name) => name.startsWith(_evidencePrefix);
+
+  Future<({int bytes, String digest})?> evidence(
+      String owner, String captureRoot, int clockEpoch, int first, int count) async {
+    if (owner.isEmpty || !await _exists()) return null;
+    return (await _open()).evidence(owner, captureRoot, clockEpoch, first, count);
   }
 
-  Future<bool> hasReplayWork(String owner) async {
-    if (!enabled || owner.isEmpty || (_store == null && !await File(await _path()).exists())) return false;
-    return (await _open()).hasReplayWork(owner);
+  /// The bytes behind [name], read again from the journal.
+  Future<({int bytes, String digest})?> evidenceNamed(String owner, String name, int count) async {
+    final parts = name.substring(_evidencePrefix.length).split(':');
+    if (parts.length != 3) return null;
+    final epoch = int.tryParse(parts[1]), first = int.tryParse(parts[2]);
+    return epoch == null || first == null ? null : evidence(owner, parts.first, epoch, first, count);
   }
 
-  /// A returning account can flush its closed sources without a paired device.
-  /// Discovery carries no manifest or audio. Old servers answer 404.
-  Future<void> recover(String owner, bool Function() cloudAllowed) async {
-    try {
-      if (!enabled || owner.isEmpty || !cloudAllowed() || !await hasReplayWork(owner)) return;
-      if (_key?.owner == owner && _allowed?.call() == true) {
-        await drain();
-        return;
-      }
-      final auth = AuthService.instance;
-      final session = auth.captureSessionSnapshot(expectedUid: owner);
-      final base = Env.apiBaseUrl;
-      final revision = _revision;
-      if (session == null || base == null || !Env.journalAuthority(base)) return;
-      bool current() =>
-          revision == _revision &&
-          auth.isSessionSnapshotCurrent(session) &&
-          cloudAllowed() &&
-          !SharedPreferencesUtil().useCustomStt &&
-          !OnDeviceTranscriptionController.instance.shouldKeepAudioLocal &&
-          Env.apiBaseUrl == base;
-      if (!current()) return;
-      final endpoint = Uri.parse(base).resolve('v1/pendant-journal');
-      final result = await executeApi<Object?>(
-          request: ApiRequest(url: '$endpoint/capabilities', method: 'GET'), decode: jsonDecode, canSend: current);
-      if (!current() || result is! ApiSuccess<Object?>) return;
-      final cap = result.data;
-      if (cap is! Map ||
-          cap['owner'] != owner ||
-          cap['version'] is! int ||
-          cap['version'] != 1 ||
-          cap['cloud_audio'] != true ||
-          cap['replay'] != true ||
-          cap['generation'] is! int) {
-        return;
-      }
-      final store = await _open();
-      final adapter = JournalTransport(endpoint, auth.getIdToken, current);
-      while (current()) {
-        final end = store.nextEnd(owner, cap['generation']);
-        if (end != null) {
-          final response = await adapter.call(end, false);
-          if (!current()) return;
-          store.endStored(owner, end, response);
-          continue;
-        }
-        if (!await _replay.sendNext(store, owner, cap['generation'],
-            live: false, send: adapter.call, authorized: current, socket: false)) {
-          break;
-        }
-      }
-    } catch (_) {
-      Logger.debug('Pendant journal recovery pending');
-    }
-  }
+  // ---- Account --------------------------------------------------------------------------------------
 
   Future<void> accountRestored(String owner) async {
-    if (_store == null && !await File(await _path()).exists()) return;
-    (await _open()).accountRestored(owner);
+    if (await _exists()) (await _open()).accountRestored(owner);
   }
 
-  Future<void> erase(String owner, {required bool pendingOnly, required bool Function() authorized}) async {
-    if (_store == null && !await File(await _path()).exists()) return;
+  /// Deletes only [owner]'s audio. [accountDeleted] also refuses new audio until the account is restored.
+  Future<void> erase(String owner, {required bool accountDeleted, required bool Function() authorized}) async {
+    if (!await _exists()) return;
     final store = await _open();
     if (!authorized()) throw StateError('Account changed');
-    if (_key?.owner == owner && _controller != null) disconnect(_controller!);
-    _revision++; // Fence any recovery issued without a live capture controller.
-    store.erase(owner, pendingOnly: pendingOnly);
+    if (_source?.key.owner == owner) _closeSource();
+    if (_sender?.owner == owner) _stopSender();
+    store.erase(owner, accountDeleted: accountDeleted);
   }
 }

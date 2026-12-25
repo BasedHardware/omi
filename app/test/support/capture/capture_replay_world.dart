@@ -279,6 +279,9 @@ class CaptureReplayWorld {
   late StreamController<void> networkChangeStream;
   late RecordingTransferCoordinator coordinator;
   ScriptedPureSocket? socket;
+
+  /// The service over [socket]. It vouches for its listen owner, as a socket opened by a signed-in account does.
+  TranscriptSegmentSocketService? socketService;
   int socketCreates = 0;
   bool autoUploadAllowed = true;
 
@@ -685,6 +688,15 @@ class CaptureReplayWorld {
   }
 }
 
+class _OwnedSocketService extends TranscriptSegmentSocketService {
+  _OwnedSocketService(super.sampleRate, super.codec, super.language, super.socket,
+      {super.source, super.clientConversationId, super.customSttMode, super.localPreview})
+      : super.withSocket();
+
+  @override
+  bool hasCurrentListenOwner(String uid) => uid.isNotEmpty && uid == SharedPreferencesUtil().uid;
+}
+
 /// Controller subclass whose only override is the sanctioned test seam
 /// [CaptureController.openConversationSocket]: it returns a REAL
 /// [TranscriptSegmentSocketService] over the scripted transport, mirroring
@@ -741,7 +753,7 @@ class _ReplayCaptureController extends CaptureController {
     world.socket = transport;
     world.socketCreates++;
     world.sockets.add((source: source, transport: transport));
-    final service = TranscriptSegmentSocketService.withSocket(
+    final service = world.socketService = _OwnedSocketService(
       sampleRate,
       codec,
       language,

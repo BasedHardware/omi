@@ -19,6 +19,17 @@ Future<Iterable<CustodyIndexRow>> _recoveryRows() async {
   return WalFileManager.loadIndexedWals();
 }
 
+/// The pendant journal's rows prove a live range as a file does: same account, count and bytes, read again now.
+Future<bool> _validateJournaled(CustodyWalRef ref) async {
+  final owner = ref.ownerUid;
+  if (owner == null || owner.isEmpty || SharedPreferencesUtil().uid != owner) return false;
+  final held = await PendantJournal.instance.evidenceNamed(owner, ref.fileName, ref.frames);
+  return held != null &&
+      held.bytes == ref.bytes &&
+      held.digest == ref.fileSha256 &&
+      SharedPreferencesUtil().uid == owner;
+}
+
 Future<bool> walFileManagerCustodyValidator(CustodyWalRef ref) async {
   try {
     if (_useCustodyLookup) {
@@ -42,6 +53,7 @@ Future<bool> walFileManagerCustodyValidator(CustodyWalRef ref) async {
 Future<bool> _validateIndexedWal(CustodyWalRef ref, CustodyIndexRow? indexed,
     {Future<String> Function(File)? fileDigest}) async {
   try {
+    if (PendantJournal.isEvidence(ref.fileName)) return await _validateJournaled(ref);
     if (indexed == null || indexed.status == WalStatus.corrupted) return false;
     if (ref.ownerUid == null ||
         ref.ownerUid!.isEmpty ||

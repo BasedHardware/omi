@@ -141,9 +141,6 @@ import 'package:omi/backend/schema/message_event.dart'
         SttCapLiveHeldEvent;
 
 import 'package:omi/services/pendant_journal/runtime.dart';
-import 'package:omi/services/wals/wal_ring_position.dart' show ringDeviceKey;
-import 'package:omi/providers/user_provider.dart';
-import 'package:provider/provider.dart' show ReadContext;
 
 part 'capture_socket_event_listener.dart';
 part 'capture_pendant_journal.dart';
@@ -1077,6 +1074,7 @@ class CaptureController extends ChangeNotifier
     try {
       final committed = await pending;
       if (committed.muted) {
+        PendantJournal.instance.disconnect(this);
         if (_offlineSessionStartSeconds != 0) _offlineMuteStartedAt ??= _nowSeconds;
         updateRecordingState(RecordingState.pause);
       } else if (_offlineSessionStartSeconds != 0 && _offlineMuteStartedAt != null) {
@@ -2684,13 +2682,6 @@ class CaptureController extends ChangeNotifier
         if (snapshot.length > BleDeviceSource.headerSize && snapshot[2] == 0) {
           CaptureIntervals.active?.receivedFrame(_preferences.uid);
         }
-        if (blePayload != null &&
-            codec == BleAudioCodec.opusFS320 &&
-            _journalPacket(packetIndex, snapshot[2], blePayload)) {
-          // The journal owns custody, but preview and live words still observe the frame.
-          _captureFrameListeners.emit(blePayload, null);
-          return;
-        }
         final socket = _socket;
         if (_socketHealthRecordingId case final id? when frames.isNotEmpty) {
           _sampleBackgroundSocketHealth(socket, id);
@@ -3342,6 +3333,7 @@ class CaptureController extends ChangeNotifier
 
   Future<bool> clearUserData({bool accountDeleted = false}) async {
     _micIntent++;
+    PendantJournal.instance.disconnect(this);
     _retireConversationClosures(accountChanged: true);
     _sessionStartSeconds = 0;
     _conversationWindowRevision++;
@@ -4189,6 +4181,7 @@ class CaptureController extends ChangeNotifier
         (recordingSessionId != null && recordingSessionId != activeRecordingId)) {
       return;
     }
+    PendantJournal.instance.receipt(event, owner);
     final phone = _wal.getSyncs().phone;
     if (phone is LocalWalSyncImpl) {
       unawaited(phone.recordCustodyReceipt(event, owner: owner, recordingSessionId: recordingSessionId).catchError(

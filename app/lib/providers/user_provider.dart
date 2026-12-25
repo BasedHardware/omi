@@ -113,12 +113,19 @@ class UserProvider with ChangeNotifier {
   int _privateCloudSyncRevision = 0;
 
   Timer? _journalRetry;
+  AppLifecycleListener? _journalResume;
   int _journalDelayMinutes = 1;
+
+  void _cancelJournalRetry() {
+    _journalRetry?.cancel();
+    _journalResume?.dispose();
+    _journalResume = null;
+  }
 
   @override
   void dispose() {
     _sessionGeneration++;
-    _journalRetry?.cancel();
+    _cancelJournalRetry();
     super.dispose();
   }
 
@@ -145,7 +152,7 @@ class UserProvider with ChangeNotifier {
 
   void clearUserData() {
     SyncUploadGate.confirmAccountSync(SharedPreferencesUtil().uid, false);
-    _journalRetry?.cancel();
+    _cancelJournalRetry();
     _journalDelayMinutes = 1;
     _sessionGeneration++;
     _dataProtectionLevel = 'standard';
@@ -303,34 +310,39 @@ class UserProvider with ChangeNotifier {
   }
 
   Future<void> _resumePendantJournal(int generation) async {
-    _journalRetry?.cancel();
+    _cancelJournalRetry();
     if (_privateCloudSyncKnown && !_privateCloudSyncEnabled) return;
     final owner = SharedPreferencesUtil().uid;
     if (owner.isEmpty) return;
     bool current() => generation == _sessionGeneration && SharedPreferencesUtil().uid == owner;
+    // Only an unknown cloud setting is retried here: the journal itself repeats what the server did not take.
     void retry() {
       if (!current()) return;
-      _journalRetry?.cancel();
+      _cancelJournalRetry();
+      void again() {
+        _cancelJournalRetry();
+        if (current()) unawaited(_loadPrivateCloudSyncStatus(generation));
+      }
+
       _journalRetry = Timer(Duration(minutes: _journalDelayMinutes), () {
-        if (!current()) return;
-        if (_privateCloudSyncKnown) {
-          unawaited(_resumePendantJournal(generation));
-        } else {
-          unawaited(_loadPrivateCloudSyncStatus(generation));
-        }
+        final state = WidgetsBinding.instance.lifecycleState;
+        if (state == null || state == AppLifecycleState.resumed || state == AppLifecycleState.inactive) return again();
+        // Behind another app or a locked screen no timer runs on: coming back asks again.
+        _journalResume = AppLifecycleListener(onResume: again);
       });
       _journalDelayMinutes = (_journalDelayMinutes * 2).clamp(1, 15);
     }
 
     try {
       bool allowed() => current() && _privateCloudSyncKnown && _privateCloudSyncEnabled;
-      final journal = _pendantJournal;
-      if (!await journal.hasReplayWork(owner) || !current()) return;
-      if (allowed()) await journal.recover(owner, allowed);
-      if (current() && await journal.hasReplayWork(owner)) retry();
+      if (!await _pendantJournal.hasReplayWork(owner) || !current()) return;
+      if (allowed()) {
+        await _pendantJournal.recover(owner, allowed);
+      } else if (!_privateCloudSyncKnown) {
+        retry();
+      }
     } catch (error) {
-      Logger.debug('Pendant journal retry after ${error.runtimeType}');
-      retry();
+      Logger.debug('Pendant journal recovery pending: ${error.runtimeType}');
     }
   }
 
@@ -534,7 +546,7 @@ class UserProvider with ChangeNotifier {
       if (value) {
         unawaited(_resumePendantJournal(generation));
       } else {
-        _journalRetry?.cancel();
+        _cancelJournalRetry();
       }
       return true;
     } catch (e, stackTrace) {

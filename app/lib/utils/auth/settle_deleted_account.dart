@@ -53,7 +53,7 @@ Future<void> settleDeletedAccount(String uid, AccountStanding standing,
       }
     } else if (listed) {
       await audio().purgeAccountWals(uid);
-      await frames.erase(uid, pendingOnly: false, authorized: () => SharedPreferencesUtil().uid == uid);
+      await frames.erase(uid, accountDeleted: true, authorized: () => SharedPreferencesUtil().uid == uid);
       await endUnfinishedDeletion(uid);
     }
   } catch (error) {
