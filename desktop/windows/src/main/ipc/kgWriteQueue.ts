@@ -16,8 +16,8 @@
  *     the next enqueue can retry with a fresh worker.
  *   - Call `terminate()` on app shutdown to kill the worker thread and reject
  *     any in-flight waiters, preventing Electron from hanging on quit.
- *   - Await `reset()` before clearing the graph tables for an account change: it also
- *     drops the snapshot and waits for the worker, so no write can land afterwards.
+ *   - Clear the graph tables inside `runCleared()`: it drops the snapshot, waits for the
+ *     worker to stop and refuses new writes until the callback is done.
  */
 
 import { Worker } from 'worker_threads'
@@ -30,6 +30,8 @@ export class KgWriteQueue {
   private busy = false
   private pendingGraph: LocalKnowledgeGraph | null = null
   private lastDispatched: LocalKnowledgeGraph | null = null
+  private clearing = 0
+  private stopping: Promise<void> = Promise.resolve()
   private _snapshot: LocalKnowledgeGraph | null = null
 
   // Waiters for the currently in-flight write.
@@ -50,6 +52,7 @@ export class KgWriteQueue {
    * (or a superseding graph) has been durably written by the worker.
    */
   enqueue(graph: LocalKnowledgeGraph): Promise<void> {
+    if (this.clearing > 0) return Promise.reject(new Error('KgWriteQueue is being cleared'))
     return new Promise<void>((resolve, reject) => {
       if (this.busy) {
         // Coalesce: keep only the latest pending graph; all callers in the
@@ -81,14 +84,25 @@ export class KgWriteQueue {
       const err = new Error('KgWriteQueue terminated')
       for (const waiter of allWaiters) waiter.reject(err)
     }
-    return Promise.resolve(w?.terminate()).then(() => undefined)
+    // Kept so an overlapping caller also waits for a worker that is already stopping.
+    this.stopping = Promise.all([this.stopping, w?.terminate()]).then(
+      () => undefined,
+      () => undefined
+    )
+    return this.stopping
   }
 
-  /** `terminate()`, and forget the graph served to empty-query reads. */
-  reset(): Promise<void> {
-    this._snapshot = null
-    this.lastDispatched = null
-    return this.terminate()
+  /** Run `clear` with no graph in memory, no write running and none accepted. */
+  async runCleared<T>(clear: () => Promise<T>): Promise<T> {
+    this.clearing += 1
+    try {
+      this._snapshot = null
+      this.lastDispatched = null
+      await this.terminate()
+      return await clear()
+    } finally {
+      this.clearing -= 1
+    }
   }
 
   private ensureWorker(): Worker {

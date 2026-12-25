@@ -53,9 +53,9 @@ function getQueue(): KgWriteQueue {
   return writeQueue
 }
 
-/** Drop the graph held in memory and stop any write still running. */
-export async function resetKgGraph(): Promise<void> {
-  await writeQueue?.reset()
+/** Run `clear` with no graph in memory and no graph write running. */
+export function withKgGraphCleared<T>(clear: () => Promise<T>): Promise<T> {
+  return getQueue().runCleared(clear)
 }
 
 // ---------------------------------------------------------------------------

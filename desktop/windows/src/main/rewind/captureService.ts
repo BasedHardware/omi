@@ -123,10 +123,11 @@ async function refreshCurrentScreen(
  * Electron's heavyweight `desktopCapturer` full-resolution thumbnail path,
  * which froze the whole system when polled. The main process keeps the cheap
  * parts: foreground-window metadata, idle/lock/dup gating, and storage.
+ * `epoch` is the account epoch when the frame arrived.
  */
-export async function ingestRewindFrame(jpeg: Buffer): Promise<IngestResult> {
+export async function ingestRewindFrame(jpeg: Buffer, epoch: number): Promise<IngestResult> {
   if (getRewindAccount() === null) return { captured: false, reason: 'signed-out' }
-  const epoch = getRewindAccountEpoch()
+  if (epoch !== getRewindAccountEpoch()) return { captured: false, reason: 'account-changed' }
   if (!settings.captureEnabled) return { captured: false, reason: 'disabled' }
   if (!isRewindFrameSizeAllowed(jpeg.length)) return { captured: false, reason: 'frame-too-large' }
 

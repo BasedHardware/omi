@@ -28,7 +28,7 @@ import { pruneRewindOnce } from '../rewind/retentionRunner'
 import { rebuildRewindIndexFromDisk } from '../rewind/rebuildIndex'
 import { rewindRoot } from '../rewind/paths'
 import { readRewindFrame } from '../rewind/frameFile'
-import { setRewindAccount } from '../rewind/rewindAccount'
+import { getRewindAccountEpoch } from '../rewind/rewindAccount'
 import type { RewindSettings } from '../../shared/types'
 
 /** How many semantic neighbours to pull before the similarity floor + the
@@ -139,8 +139,6 @@ export function registerRewindHandlers(): void {
     }
     return current
   })
-  // The signed-in account, sent by the main window once its local data is ready.
-  ipcMain.handle('rewind:setAccount', async (_e, uid: string | null) => setRewindAccount(uid))
   // Current runtime capture directive (pause + effective cadence). The capture
   // host fetches this on mount, then reacts to pushes on 'rewind:capture-directive'.
   ipcMain.handle('rewind:getCaptureDirective', async () => getCaptureDirective())
@@ -163,12 +161,13 @@ export function registerRewindHandlers(): void {
   // Receive a sampled JPEG frame from the renderer capture host and store it
   // (after foreground-window metadata + idle/lock/dup gating).
   ipcMain.handle('rewind:saveFrame', async (_e, data: Uint8Array, sourceId: string) => {
+    const epoch = getRewindAccountEpoch()
     // Foreground focus can move again while getUserMedia opens a new display.
     // Never attach the new window's metadata/privacy decision to stale pixels.
     if (!(await isCurrentRewindCaptureSource(sourceId))) {
       return { captured: false, reason: 'display-changed' }
     }
-    const result = await ingestRewindFrame(Buffer.from(data))
+    const result = await ingestRewindFrame(Buffer.from(data), epoch)
     // A stored frame bumps the all-time frame count. Tell open windows so the
     // Hub's "Screenshots" stat re-reads live instead of freezing at whatever it
     // was when the Hub mounted (it fetches the count once and has no other

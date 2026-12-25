@@ -305,7 +305,7 @@ describe('KgWriteQueue', () => {
     expect(queue.snapshot).toBeNull()
   })
 
-  it('reset() forgets the snapshot and waits for the worker to stop', async () => {
+  it('runCleared() forgets the snapshot, waits for the worker and refuses new writes', async () => {
     const saved = queue.enqueue(makeGraph('saved'))
     worker.emitDone()
     await saved
@@ -314,16 +314,28 @@ describe('KgWriteQueue', () => {
 
     let stopWorker!: (code: number) => void
     worker.terminate = () => new Promise((r) => (stopWorker = r))
-    let done = false
-    const reset = queue.reset().then(() => (done = true))
+    let clearedFirst = false
+    const first = queue.runCleared(async () => {
+      clearedFirst = true
+      await expect(queue.enqueue(makeGraph('late'))).rejects.toThrow('cleared')
+    })
+    let clearedSecond = false
+    const second = queue.runCleared(async () => void (clearedSecond = true))
     await rejected
+    await expect(queue.enqueue(makeGraph('late'))).rejects.toThrow('cleared')
     expect(queue.snapshot).toBeNull()
-    expect(done).toBe(false)
+    expect([clearedFirst, clearedSecond]).toEqual([false, false])
 
     stopWorker(1)
-    await reset
+    await Promise.all([first, second])
+    expect([clearedFirst, clearedSecond]).toEqual([true, true])
     worker.emitDone()
     expect(queue.snapshot).toBeNull()
+
+    const next = queue.enqueue(makeGraph('next'))
+    worker.emitDone()
+    await next
+    expect(queue.snapshot?.nodes).toEqual(makeGraph('next').nodes)
   })
 
   // -------------------------------------------------------------------------

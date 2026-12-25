@@ -193,6 +193,21 @@ describe('Rewind OCR backfill boundary', () => {
     expect(getPending()).toBe(true)
   })
 
+  it('does not start OCR when the account changes while the file is read', async () => {
+    const root = await frameRoot()
+    const frame = join(root, '1.jpg')
+    await writeFile(frame, Buffer.from('jpeg'))
+    boundaryState.frames = [{ id: 1, imagePath: frame, app: 'App', windowTitle: 'w' }]
+    signalRewindOcrPending()
+
+    const sweep = backfill()
+    setRewindAccount(null)
+    await sweep
+
+    expect(boundaryState.ocr).not.toHaveBeenCalled()
+    expect(persistFrameOcr).not.toHaveBeenCalled()
+  })
+
   it('does not OCR a frame that escapes through a reparse link', async () => {
     const root = await frameRoot()
     const outside = join(root, '..', 'outside')

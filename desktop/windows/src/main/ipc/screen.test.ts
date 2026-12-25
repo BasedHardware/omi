@@ -28,6 +28,7 @@ vi.mock('../rewind/frameFile', () => ({
   readRewindFrame: (...args: unknown[]) => state.readRewindFrame(...args)
 }))
 
+import { setRewindAccount } from '../rewind/rewindAccount'
 import { registerScreenHandlers } from './screen'
 
 describe('screen:readNow', () => {
@@ -45,5 +46,13 @@ describe('screen:readNow', () => {
     await expect(handler!()).resolves.toBe('screen text')
     expect(state.readRewindFrame).toHaveBeenCalledWith('/rewind', '/rewind/frame.jpg')
     expect(state.ocr).toHaveBeenCalledWith(Buffer.from('jpeg'))
+  })
+
+  it('returns nothing when the account changes while the screen is read', async () => {
+    state.ocr.mockImplementation(async () => {
+      setRewindAccount('b')
+      return { ok: true, fullText: 'screen text' }
+    })
+    expect(await state.handlers.get('screen:readNow')!()).toBe('')
   })
 })

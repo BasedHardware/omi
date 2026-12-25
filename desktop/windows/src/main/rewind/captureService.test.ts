@@ -43,7 +43,7 @@ vi.mock('./rewindSettings', () => ({
 
 import { ingestRewindFrame } from './captureService'
 import { getCurrentScreen, setCurrentScreen } from './currentScreen'
-import { setRewindAccount } from './rewindAccount'
+import { getRewindAccountEpoch, setRewindAccount } from './rewindAccount'
 
 const frame = Buffer.from('jpeg')
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
@@ -62,14 +62,17 @@ afterEach(() => setRewindAccount(null))
 
 describe('Rewind capture and the signed-in account', () => {
   it('stores nothing while signed out', async () => {
-    expect(await ingestRewindFrame(frame)).toEqual({ captured: false, reason: 'signed-out' })
+    expect(await ingestRewindFrame(frame, getRewindAccountEpoch())).toEqual({
+      captured: false,
+      reason: 'signed-out'
+    })
     expect(h.writeFileSync).not.toHaveBeenCalled()
     expect(h.insertRewindFrame).not.toHaveBeenCalled()
   })
 
   it('stores a frame while signed in', async () => {
     setRewindAccount('a')
-    expect(await ingestRewindFrame(frame)).toEqual({ captured: true })
+    expect(await ingestRewindFrame(frame, getRewindAccountEpoch())).toEqual({ captured: true })
     await flush()
     expect(h.persistFrameOcr).toHaveBeenCalledTimes(1)
   })
@@ -78,7 +81,7 @@ describe('Rewind capture and the signed-in account', () => {
     const info = deferred<{ app: string; title: string; processName: string }>()
     h.windowInfo.mockReturnValueOnce(info.promise)
     setRewindAccount('a')
-    const result = ingestRewindFrame(frame)
+    const result = ingestRewindFrame(frame, getRewindAccountEpoch())
     setRewindAccount(null)
     setRewindAccount('b')
     info.resolve({ app: 'Notes', title: 'Draft', processName: 'notes' })
@@ -86,11 +89,22 @@ describe('Rewind capture and the signed-in account', () => {
     expect(h.writeFileSync).not.toHaveBeenCalled()
   })
 
+  it('drops a frame that arrived under the previous account', async () => {
+    setRewindAccount('a')
+    const epoch = getRewindAccountEpoch()
+    setRewindAccount('b')
+    expect(await ingestRewindFrame(frame, epoch)).toEqual({
+      captured: false,
+      reason: 'account-changed'
+    })
+    expect(h.writeFileSync).not.toHaveBeenCalled()
+  })
+
   it('drops OCR text that arrives after the account changed', async () => {
     const ocr = deferred<{ ok: boolean; fullText: string; lines: never[] }>()
     h.ocr.mockReturnValueOnce(ocr.promise)
     setRewindAccount('a')
-    await ingestRewindFrame(frame)
+    await ingestRewindFrame(frame, getRewindAccountEpoch())
     setRewindAccount('b')
     ocr.resolve({ ok: true, fullText: 'text', lines: [] })
     await flush()

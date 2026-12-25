@@ -92,7 +92,7 @@ describe('teardownUserData', () => {
   it('still clears caches + localStorage even if the SQLite wipe fails', async () => {
     wipeUserData.mockRejectedValueOnce(new Error('ipc down'))
 
-    await teardownUserData()
+    expect(await teardownUserData()).toBe(false)
 
     expect(h.invalidateConversationsCache).toHaveBeenCalledTimes(1)
     expect(localStorage.getItem('omi-chat-infinite-id')).toBeNull()
@@ -101,7 +101,7 @@ describe('teardownUserData', () => {
   it('still clears localStorage when the Claude sign-out fails', async () => {
     codingAgentSignOut.mockRejectedValueOnce(new Error('ipc down'))
 
-    await expect(teardownUserData()).resolves.toBeUndefined()
+    await expect(teardownUserData()).resolves.toBe(true)
 
     expect(localStorage.getItem('omi-chat-infinite-id')).toBeNull()
   })
@@ -157,6 +157,35 @@ describe('reconcileAccountForSignIn — account-switch guard', () => {
     expect(localStorage.getItem(LAST_UID_KEY)).toBe('userB')
     // The uid pointer must survive teardown (it's machine-scoped, not in the
     // user-scoped key list) so the NEXT switch is still detected.
+  })
+
+  it('throws and keeps the stored uid when the wipe fails, so the next try wipes again', async () => {
+    localStorage.setItem(LAST_UID_KEY, 'userA')
+    wipeUserData.mockRejectedValueOnce(new Error('locked'))
+
+    await expect(reconcileAccountForSignIn('userB')).rejects.toThrow()
+    expect(localStorage.getItem(LAST_UID_KEY)).toBe('userA')
+    expect(h.resetOnboarding).not.toHaveBeenCalled()
+
+    await reconcileAccountForSignIn('userB')
+    expect(wipeUserData).toHaveBeenCalledTimes(2)
+    expect(localStorage.getItem(LAST_UID_KEY)).toBe('userB')
+  })
+
+  it('finishes one account before it starts the next', async () => {
+    localStorage.setItem(LAST_UID_KEY, 'userA')
+    let finishFirst!: () => void
+    wipeUserData.mockReturnValueOnce(new Promise<void>((r) => (finishFirst = r)))
+
+    const first = reconcileAccountForSignIn('userB')
+    const second = reconcileAccountForSignIn('userC')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(wipeUserData).toHaveBeenCalledTimes(1)
+
+    finishFirst()
+    await Promise.all([first, second])
+    expect(wipeUserData).toHaveBeenCalledTimes(2)
+    expect(localStorage.getItem(LAST_UID_KEY)).toBe('userC')
   })
 
   it('does NOT wipe when the SAME uid re-authenticates (light-401 recovery)', async () => {

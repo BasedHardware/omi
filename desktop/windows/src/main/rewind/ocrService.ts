@@ -51,6 +51,7 @@ async function backfill(): Promise<void> {
         persistFrameOcr(f.id, '', context) // image gone; mark indexed so we stop retrying
         continue
       }
+      if (epoch !== getRewindAccountEpoch()) break
       const result = await helperProcess.ocr(jpeg)
       if (epoch !== getRewindAccountEpoch()) break
       // Persists the text + per-line boxes AND queues it for semantic indexing —

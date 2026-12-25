@@ -3,8 +3,7 @@
 // has resolved auth. Capture and OCR stop while it is null.
 //
 // The epoch moves on every change. Work that awaits something pins it first and drops
-// its result if it moved: row ids are reused after a wipe, so a late write could
-// otherwise attach to the wrong frame.
+// its result if it moved.
 
 let account: string | null = null
 let epoch = 0
@@ -20,7 +19,13 @@ export function setRewindAccount(uid: string | null): void {
   if (next === account) return
   account = next
   epoch += 1
-  for (const fn of listeners) fn(next)
+  for (const fn of listeners) {
+    try {
+      fn(next)
+    } catch (e) {
+      console.warn('[rewind] account listener failed:', (e as Error).message)
+    }
+  }
 }
 
 export function getRewindAccount(): string | null {

@@ -4,7 +4,8 @@ import { getBenchUser } from '../lib/dev/benchAuth'
 import { getE2EUser } from '../lib/dev/e2eAuth'
 import { reconcileAccountForSignIn } from '../lib/authTeardown'
 import { isSecondaryWindow } from '../lib/windowRole'
-import type { User } from 'firebase/auth'
+import { toast } from '../lib/toast'
+import { signOut, type User } from 'firebase/auth'
 
 export function useAuth(): { user: User | null; loading: boolean } {
   // Injected fake user (null in normal use):
@@ -28,9 +29,23 @@ export function useAuth(): { user: User | null; loading: boolean } {
         // so the authed shell (and its cache hydration: pageCache, KG, outbox
         // sweep) can't mount until a cross-account wipe has finished.
         if (mainWindow) {
-          await reconcileAccountForSignIn(u?.uid ?? null)
-          // Read again: auth may have changed while the wipe ran.
-          await window.omi?.rewindSetAccount?.(auth.currentUser?.uid ?? null).catch(() => {})
+          const uid = u?.uid ?? null
+          // A newer auth change has its own callback, which finishes the job.
+          const superseded = (): boolean => (auth.currentUser?.uid ?? null) !== uid
+          try {
+            await reconcileAccountForSignIn(uid)
+          } catch {
+            if (superseded()) return
+            toast('Omi couldn’t get this computer ready for your account', {
+              body: 'Restart Omi, then sign in again.',
+              tone: 'error'
+            })
+            await signOut(auth)
+            return
+          }
+          if (superseded()) return
+          await window.omi?.rewindSetAccount?.(uid).catch(() => {})
+          if (superseded()) return
         }
         setUser(u)
         setLoading(false)

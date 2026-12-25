@@ -7,7 +7,9 @@ const h = vi.hoisted(() => ({
   auth: { currentUser: null as { uid: string } | null },
   emit: (() => {}) as (u: { uid: string } | null) => void,
   reconcile: vi.fn<(uid: string | null) => Promise<void>>(),
-  secondary: false
+  secondary: false,
+  signOut: vi.fn(async () => {}),
+  toast: vi.fn()
 }))
 vi.mock('../lib/firebase', () => ({
   auth: h.auth,
@@ -16,6 +18,8 @@ vi.mock('../lib/firebase', () => ({
     return () => {}
   }
 }))
+vi.mock('firebase/auth', () => ({ signOut: h.signOut }))
+vi.mock('../lib/toast', () => ({ toast: h.toast }))
 vi.mock('../lib/authTeardown', () => ({ reconcileAccountForSignIn: h.reconcile }))
 vi.mock('../lib/windowRole', () => ({ isSecondaryWindow: () => h.secondary }))
 vi.mock('../lib/dev/benchAuth', () => ({ getBenchUser: () => null }))
@@ -32,6 +36,8 @@ async function signIn(uid: string | null): Promise<void> {
 
 beforeEach(() => {
   rewindSetAccount.mockClear()
+  h.signOut.mockClear()
+  h.toast.mockClear()
   h.reconcile.mockReset().mockResolvedValue(undefined)
   h.secondary = false
   ;(window as unknown as { omi: unknown }).omi = { rewindSetAccount }
@@ -59,11 +65,38 @@ describe('useAuth and the Rewind account', () => {
   it('does not set an account that signed out while its data was being prepared', async () => {
     let ready!: () => void
     h.reconcile.mockReturnValueOnce(new Promise((r) => (ready = r)))
-    renderHook(() => useAuth())
+    const { result } = renderHook(() => useAuth())
     await signIn('b')
     await signIn(null)
     await act(async () => ready())
     expect(rewindSetAccount).not.toHaveBeenCalledWith('b')
+    expect(result.current).toEqual({ user: null, loading: false })
+  })
+
+  it('opens only the newest account when two sign in quickly', async () => {
+    let readyB!: () => void
+    let readyC!: () => void
+    h.reconcile.mockReturnValueOnce(new Promise((r) => (readyB = r)))
+    h.reconcile.mockReturnValueOnce(new Promise((r) => (readyC = r)))
+    const { result } = renderHook(() => useAuth())
+    await signIn('b')
+    await signIn('c')
+    await act(async () => readyB())
+    expect(rewindSetAccount).not.toHaveBeenCalled()
+    expect(result.current.user).toBeNull()
+    await act(async () => readyC())
+    expect(rewindSetAccount).toHaveBeenCalledExactlyOnceWith('c')
+    expect(result.current.user).toEqual({ uid: 'c' })
+  })
+
+  it('signs out again when local data could not be prepared', async () => {
+    h.reconcile.mockRejectedValueOnce(new Error('locked'))
+    const { result } = renderHook(() => useAuth())
+    await signIn('b')
+    expect(rewindSetAccount).not.toHaveBeenCalled()
+    expect(h.signOut).toHaveBeenCalledTimes(1)
+    expect(h.toast).toHaveBeenCalledTimes(1)
+    expect(result.current.user).toBeNull()
   })
 
   it('leaves the account to the main window', async () => {
