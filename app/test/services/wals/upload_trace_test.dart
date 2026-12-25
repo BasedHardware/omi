@@ -210,6 +210,13 @@ void main() {
     expect(trace.take('/a.bin'), isNull, reason: 'taken once');
   });
 
+  test('names how many files had been lost from the list, on every attempt', () {
+    for (final attempt in [1, 2]) {
+      trace.prepare(firstFilePath: '/a.bin', oldestId: 'w1', sealedAtSeconds: 1990, returned: 3);
+      expect(trace.take('/a.bin')?.trace, 'sealed=1990;first=2000;gate=none;attempts=$attempt;returned=3');
+    }
+  });
+
   test('a gate that closed after the seal is named; later attempts keep the first attempt time', () {
     trace.prepare(firstFilePath: '/a.bin', oldestId: 'w1', sealedAtSeconds: 1990);
     trace.take('/a.bin');

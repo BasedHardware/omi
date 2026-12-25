@@ -881,6 +881,9 @@ clamped to 60..1800, `0` withdraws it) is sent to phones as `end_silence_seconds
 `X-Omi-Upload-Trace: sealed=<epoch>;first=<epoch>;gate=<label>;attempts=<n>` on `/v2/sync-local-files` is measurement only:
 `omi_sync_seal_to_accept_seconds{gate}` records how long the batch's oldest file waited on the phone and which gate held it. A malformed
 header is ignored. The trace's `in_flight` label applies to a WAL that became ready during an active transfer pass.
+`returned=<n>` follows when n of the files had been lost from the phone's list and were found again.
+`omi_sync_returned_recordings_total{outcome,platform,build_band}` adds n when the upload is accepted: `new` at its first
+durable admission, `repeat` when its sound was here already.
 
 These optional headers label latency and never control admission, processing priority, or custody:
 

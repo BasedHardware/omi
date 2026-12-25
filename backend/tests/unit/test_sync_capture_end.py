@@ -15,6 +15,7 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils import product_metrics
 from utils.sync import capture_end
 from utils.sync import processing_hold as hold
+from utils.sync.input_limits import MAX_BACKFILL_FILES
 
 
 def marker(**changes):
@@ -150,6 +151,37 @@ def test_upload_trace_counts_one_attempt_in_a_bounded_build_and_age_band(age, he
     monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'false')
     capture_end.observe_trace('sealed=100;gate=none', received_at=100 + age, client_headers=headers)
     assert child._value.get() == before + 1
+
+
+@pytest.mark.parametrize(
+    ('header', 'status_code', 'counted'),
+    [
+        ('sealed=100;first=110;gate=none;attempts=1;returned=3', 202, 3),
+        ('sealed=100;returned=20', 200, 20),
+        ('sealed=100;returned=3', 429, 0),
+        ('sealed=100;returned=21', 202, 0),  # More than one upload can carry.
+        ('sealed=100;returned=-1', 202, 0),
+        ('sealed=100;returned=\u0663', 202, 0),
+        ('sealed=100;returned=', 202, 0),
+        ('sealed=100;gate=none', 202, 0),
+        ('returned=3;' + 'x' * 200, 202, 0),
+        (None, 202, 0),
+    ],
+)
+@pytest.mark.parametrize(('admitted', 'outcome'), [(True, 'new'), (False, 'repeat')])
+def test_returned_recordings_are_counted_once_the_upload_is_accepted(
+    header, status_code, counted, admitted, outcome, monkeypatch
+):
+    assert capture_end.RETURNED_FILES_MAX == MAX_BACKFILL_FILES
+    monkeypatch.setattr(product_metrics, '_release_builds', set())
+    child = capture_end._returned_recordings().labels(outcome, 'ios', '1942')
+    before = child._value.get()
+    client = {'x-app-platform': 'ios', 'x-app-build': '1942'}
+    capture_end.observe_returned(header, admitted=admitted, status_code=status_code, client_headers=client)
+    assert child._value.get() == before + counted
+    monkeypatch.setenv('SYNC_UPLOAD_WATERMARK_ENABLED', 'false')
+    capture_end.observe_returned(header, admitted=admitted, status_code=status_code, client_headers=client)
+    assert child._value.get() == before + counted
 
 
 class _UpdatingTransaction(_FakeTransaction):

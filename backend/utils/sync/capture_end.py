@@ -56,6 +56,7 @@ TRACE_GATES = frozenset(
 UPLOAD_TRACE_BUILD_FLOORS = {'ios': 1620, 'android': 1500}
 UPLOAD_TRACE_MAX_EXACT_BUILDS = 8
 UPLOAD_TRACE_SIX_HOURS = 21600
+RETURNED_FILES_MAX = 20  # ``utils.sync.input_limits.MAX_BACKFILL_FILES``: what one upload can carry.
 
 
 def enabled() -> bool:
@@ -185,6 +186,16 @@ def _upload_trace_age() -> Counter:
         'omi_sync_upload_trace_age_total',
         'Uploads with a valid trace, by age of the oldest sealed phone file, platform and release build band',
         ['age', 'platform', 'build_band'],
+    )
+
+
+@cache
+def _returned_recordings() -> Counter:
+    return _collector(
+        Counter,
+        'omi_sync_returned_recordings_total',
+        'Recordings a phone had lost from its list and found again, by first durable admission or repeat of one',
+        ['outcome', 'platform', 'build_band'],
     )
 
 
@@ -378,17 +389,19 @@ def record_proof(result: str) -> None:
     _proof().labels(result=reason_label(ReasonFamily.CAPTURE_END, result, CaptureEndProofOutcome)).inc()
 
 
+def _trace_fields(header: str | None) -> dict[str, str]:
+    if not isinstance(header, str) or len(header) > 200:
+        return {}
+    return {key.strip(): value.strip() for key, _, value in (part.partition('=') for part in header.split(';'))}
+
+
 def parse_trace(header: str | None, *, received_at: float) -> tuple[str, float] | None:
     """``sealed=<epoch>;first=<epoch>;gate=<label>;attempts=<n>`` to ``(gate, seconds)``.
 
     Measurement only. Anything malformed is dropped, never an upload error.
+    ``returned=<n>`` may follow (``observe_returned``).
     """
-    if not header or len(header) > 200:
-        return None
-    fields: dict[str, str] = {}
-    for part in header.split(';'):
-        key, _, value = part.partition('=')
-        fields[key.strip()] = value.strip()
+    fields = _trace_fields(header)
     try:
         sealed = float(fields['sealed'])
     except (KeyError, ValueError):
@@ -409,12 +422,30 @@ def observe_trace(
         return
     gate, age = parsed
     _seal_to_accept().labels(gate=reason_label(ReasonFamily.CAPTURE_END, gate, UploadTraceGateReason)).observe(age)
+    _upload_trace_age().labels(
+        age='gt_6h' if age > UPLOAD_TRACE_SIX_HOURS else 'le_6h', **_client_labels(client_headers)
+    ).inc()
+
+
+def _client_labels(client_headers: Mapping[str, str | None] | None) -> dict[str, str]:
     platform = ((client_headers or {}).get('x-app-platform') or '').strip().lower()
     platform = platform if platform in ('ios', 'android') else 'unknown'
-    _upload_trace_age().labels(
-        age='gt_6h' if age > UPLOAD_TRACE_SIX_HOURS else 'le_6h',
-        platform=platform,
-        build_band=release_build_band(
-            client_headers, platform, floors=UPLOAD_TRACE_BUILD_FLOORS, max_exact=UPLOAD_TRACE_MAX_EXACT_BUILDS
-        ),
-    ).inc()
+    band = release_build_band(
+        client_headers, platform, floors=UPLOAD_TRACE_BUILD_FLOORS, max_exact=UPLOAD_TRACE_MAX_EXACT_BUILDS
+    )
+    return {'platform': platform, 'build_band': band}
+
+
+def observe_returned(
+    header: str | None, *, admitted: bool, status_code: int, client_headers: Mapping[str, str | None] | None
+) -> None:
+    """Count the recordings of an accepted upload that the phone had lost and found again (``returned=<n>``).
+
+    ``admitted`` is the first durable admission. Any other accepted answer is a repeat of sound that is here already.
+    """
+    returned = _trace_fields(header).get('returned', '')
+    if not enabled() or status_code >= 300 or not returned.isascii() or not returned.isdigit():
+        return
+    if 0 < (files := int(returned)) <= RETURNED_FILES_MAX:
+        outcome = 'new' if admitted else 'repeat'
+        _returned_recordings().labels(outcome=outcome, **_client_labels(client_headers)).inc(files)
