@@ -21,11 +21,6 @@ import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
 
-/// Pending audio at or above this reads as "catching up" on Home instead of a
-/// count of conversations: a long backlog is normal after a day off the phone,
-/// and an hour figure on Home reads as a problem.
-const int largeSyncBacklogSeconds = 30 * 60;
-
 /// The short reason a refused recording shows, shared by On the Way rows and
 /// the Offline Sync pages. A server refusal names which refusal it was; a
 /// refusal with no stored token (records refused before the token existed)
@@ -96,16 +91,10 @@ abstract final class SyncPendingWork {
       .map((w) => w.id)
       .toSet();
 
-  /// Recordings still on the device or the phone, waiting for or in a sync.
-  static List<Wal> syncing(SyncProvider p) =>
-      p.derivedWals.pendingWork.where((w) => w.status == WalStatus.miss).toList(growable: false);
-
   static bool needsAttention(WalSyncDisplayState s) => isAttentionSyncState(s);
 
   /// Recordings the server refused or that ran out of retries; the Offline Sync page owns them.
   static List<Wal> attention(SyncProvider p) => p.attentionWals;
-
-  static bool isLargeBacklog(SyncProvider p) => p.derivedWals.pendingSeconds >= largeSyncBacklogSeconds;
 
   /// Where the pending work is right now, in one short line.
   static String stageLabel(SyncProvider p, AppLocalizations l) => stageLabelFor(

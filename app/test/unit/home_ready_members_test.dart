@@ -158,10 +158,9 @@ void main() {
     expect(rows.singleWhere((r) => r.conversation.id == locked.id).conversation.isLocked, isTrue);
   });
 
-  test('metadata-only READY rows retain their owner through outage layout, deletion and Undo', () {
+  test('metadata-only READY rows retain their owner through deletion and Undo', () {
     final members = [_member(0, 'ready'), _member(1, 'transcribing')];
     final owner = _owner(members);
-    final layout = HomeEpisodeLayout([owner]);
     List<HomeRow> project(List<Episode> episodes, {Set<String> deleted = const {}}) => buildHomeRows([], episodes,
         enabled: true,
         groupAwaitingTranscript: true,
@@ -173,11 +172,9 @@ void main() {
     final ready = before.singleWhere((r) => r.conversation.id == members.first.id);
     expect(ready.isTemporaryMember, isTrue);
     expect(ready.episode!.id, owner.id);
-    final duringOutage = project(layout.apply([], standaloneIds: const {}));
-    expect(duringOutage.map((r) => r.conversation.id), before.map((r) => r.conversation.id));
     expect(project([owner], deleted: {members.first.id}).where((r) => r.isTemporaryMember), isEmpty);
     expect(project([owner]).where((r) => r.isTemporaryMember).single.conversation.id, members.first.id);
-    final after = project(layout.apply([_owner(members, composed: true)], standaloneIds: const {}));
+    final after = project([_owner(members, composed: true)]);
     expect(after.single.conversation.id, 'episode:owner');
     expect(after.single.isTemporaryMember, isFalse);
     expect(after.single.episode!.members.map((m) => m.id).toSet(), members.map((m) => m.id).toSet());

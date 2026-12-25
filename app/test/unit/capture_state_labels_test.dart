@@ -77,17 +77,14 @@ void main() {
     );
   });
 
-  test('the Home card: a short status, the consequence, and an explanation for problems only', () {
+  test('the Home card: a short status and the consequence', () {
     final outage = captureCardCopy(l10n, CaptureDisplayState.transcriptionUnavailable);
     expect(outage.status, 'Not transcribing');
     expect(outage.detail, 'Audio saved, transcribes later');
-    expect(outage.explanation, l10n.transcriptionUnavailableRecordingContinues);
-    expect(outage.hasExplanation, isTrue);
 
     final reconnecting = captureCardCopy(l10n, CaptureDisplayState.reconnecting);
     expect(reconnecting.status, 'Reconnecting…');
     expect(reconnecting.detail, 'Still recording');
-    expect(reconnecting.hasExplanation, isTrue);
 
     expect(captureCardCopy(l10n, CaptureDisplayState.bufferingOffline).status, 'Offline');
 
@@ -101,21 +98,16 @@ void main() {
     expect(warm.status, 'Phone warm, pausing');
     expect(warm.detail, 'Audio saved, transcribes later');
 
-    // A pause the reader chose is not a problem; one the OS forced is explained.
+    // A pause the reader chose is not a problem; one the OS forced says why.
     final userPause = captureCardCopy(l10n, CaptureDisplayState.paused);
     expect(userPause.status, 'Paused');
-    expect(userPause.hasExplanation, isFalse);
     final micTaken = captureCardCopy(l10n, CaptureDisplayState.paused, micTaken: true);
     expect(micTaken.status, 'Paused');
     expect(micTaken.detail, 'Mic in use by another app');
-    expect(micTaken.hasExplanation, isTrue);
-
-    expect(captureCardCopy(l10n, CaptureDisplayState.listening).hasExplanation, isFalse);
 
     // Reconnecting with the socket up is the microphone restarting: no "Still recording" claim.
     final stall = captureCardCopy(l10n, CaptureDisplayState.reconnecting, socketDown: false);
     expect(stall.detail, isNull);
-    expect(stall.hasExplanation, isFalse);
   });
 
   test('interrupted: the OS holding the mic, capture recovering, or a reader pause that wins', () {

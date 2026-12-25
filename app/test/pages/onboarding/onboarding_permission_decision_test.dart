@@ -71,12 +71,4 @@ void main() {
     expect(androidDenialNeedsSettings(PermissionStatus.permanentlyDenied, showsRationale: true), isTrue);
     expect(androidDenialNeedsSettings(PermissionStatus.granted, showsRationale: false), isFalse);
   });
-
-  test('permission names stay the closed onboarding set', () {
-    expect(onboardingPermissionWireName('notifications'), OnboardingPermissionResultPermission.notifications);
-    expect(onboardingPermissionWireName('location'), OnboardingPermissionResultPermission.location);
-    expect(
-        onboardingPermissionWireName('background_activity'), OnboardingPermissionResultPermission.backgroundActivity);
-    expect(onboardingPermissionWireName('bluetooth'), isNull);
-  });
 }

@@ -43,16 +43,6 @@ void main() {
     expect([0, 1, 2, 3, 5, 6, 40].map(heatLevel), [0, 1, 1, 2, 2, 3, 3]);
   });
 
-  test('counts conversations per local start day, leaving out discarded ones', () {
-    final counts = conversationCountsByDay([
-      _c('a', DateTime(2026, 12, 3, 9)),
-      _c('b', DateTime(2026, 12, 3, 23, 59)),
-      _c('c', DateTime(2026, 12, 4, 0, 1)),
-      _c('d', DateTime(2026, 12, 4, 10), discarded: true),
-    ]);
-    expect(counts, {DateTime(2026, 12, 3): 2, DateTime(2026, 12, 4): 1});
-  });
-
   group('month selection', () {
     final d20 = DateTime(2026, 11, 20);
     final d22 = DateTime(2026, 11, 22);

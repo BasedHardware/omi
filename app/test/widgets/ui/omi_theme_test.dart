@@ -74,10 +74,8 @@ void main() {
     );
     expect(reduced.quick, Duration.zero);
     expect(reduced.standard, Duration.zero);
-    expect(reduced.emphasized, Duration.zero);
     expect(full.quick, OmiMotion.quickDuration);
     expect(full.standard, const Duration(milliseconds: 250));
-    expect(full.emphasized, const Duration(milliseconds: 400));
   });
 
   test('syncIntlDefaultLocale follows the app locale and ignores locales without date data', () async {

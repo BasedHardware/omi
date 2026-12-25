@@ -571,30 +571,6 @@ Future<CalendarEventLink?> linkCalendarEvent(String conversationId, String event
   return null;
 }
 
-/// Auto-link a conversation to the best overlapping Google Calendar event.
-/// Returns the linked CalendarEventLink if found, null otherwise.
-Future<CalendarEventLink?> autoLinkCalendarEvent(String conversationId) async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/conversations/$conversationId/calendar-event/auto-link',
-    headers: {},
-    method: 'POST',
-    body: '',
-  );
-  if (response == null) return null;
-  if (response.statusCode == 200) {
-    return CalendarEventLink.fromGenerated(
-      wire.GeneratedCalendarEventLink.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
-    );
-  }
-  // 404 means no overlapping event found - not an error, just no match
-  if (response.statusCode == 404) {
-    debugPrint('autoLinkCalendarEvent: No overlapping calendar event found');
-    return null;
-  }
-  debugPrint('autoLinkCalendarEvent error: ${response.statusCode}');
-  return null;
-}
-
 /// List Google Calendar events within a time range for the event picker.
 /// Returns a list of CalendarEventLink objects, or empty list on error.
 Future<List<CalendarEventLink>> listGoogleCalendarEvents({

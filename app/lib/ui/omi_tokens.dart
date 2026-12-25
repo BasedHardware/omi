@@ -260,7 +260,7 @@ abstract final class OmiSpacing {
 /// AnimatedOpacity(duration: OmiMotion.of(context).standard, curve: OmiMotion.standardCurve, ...)
 /// ```
 class OmiMotion {
-  const OmiMotion._({required this.quick, required this.standard, required this.emphasized});
+  const OmiMotion._({required this.quick, required this.standard});
 
   /// Small state changes: a checkmark, a fade of a label, a pressed state.
   final Duration quick;
@@ -268,20 +268,14 @@ class OmiMotion {
   /// Most transitions: expanding a row, swapping content, showing a banner.
   final Duration standard;
 
-  /// Large movements that need to be followed by the eye: a panel sliding in.
-  final Duration emphasized;
-
   static const Duration quickDuration = Duration(milliseconds: 150);
   static const Duration standardDuration = Duration(milliseconds: 250);
-  static const Duration emphasizedDuration = Duration(milliseconds: 400);
 
   static const Curve standardCurve = Curves.easeInOut;
   static const Curve emphasizedCurve = Curves.easeOutCubic;
 
-  static const OmiMotion _full =
-      OmiMotion._(quick: quickDuration, standard: standardDuration, emphasized: emphasizedDuration);
-  static const OmiMotion _reduced =
-      OmiMotion._(quick: Duration.zero, standard: Duration.zero, emphasized: Duration.zero);
+  static const OmiMotion _full = OmiMotion._(quick: quickDuration, standard: standardDuration);
+  static const OmiMotion _reduced = OmiMotion._(quick: Duration.zero, standard: Duration.zero);
 
   /// The durations for this context: all [Duration.zero] when the user asked the system to remove
   /// animations.

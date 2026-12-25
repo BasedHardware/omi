@@ -36,7 +36,7 @@ class LogPrivacyTest(unittest.TestCase):
         self.check_methods('providers/message_provider.dart', 'uploadFiles', ['e.runtimeType'])
         self.check_methods(
             api + 'conversations.dart',
-            'processInProgressConversationOutcome linkCalendarEvent autoLinkCalendarEvent '
+            'processInProgressConversationOutcome linkCalendarEvent '
             'listGoogleCalendarEvents',
             status,
         )

@@ -21,13 +21,6 @@ String formatAttendeeName(String attendee) {
   return localPart.isEmpty ? value : localPart;
 }
 
-/// "Ann Lee", "Ann Lee, john.doe", or "Ann Lee, john.doe +3".
-String formatAttendeesLabel(List<String> attendees) {
-  if (attendees.isEmpty) return '';
-  final shown = attendees.take(2).map(formatAttendeeName).join(', ');
-  return attendees.length > 2 ? '$shown +${attendees.length - 2}' : shown;
-}
-
 /// Opens the picker that links the open conversation to a calendar event.
 Future<void> showLinkEventSheet(BuildContext context) {
   return showOmiSheet<void>(

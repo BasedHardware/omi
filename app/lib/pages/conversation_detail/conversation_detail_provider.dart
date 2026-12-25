@@ -17,10 +17,8 @@ import 'package:collection/collection.dart';
 import 'package:flutter_provider_utilities/flutter_provider_utilities.dart';
 
 import 'package:omi/backend/http/api/audio.dart';
-import 'package:omi/backend/http/api/conversations.dart'
-    hide unlinkCalendarEvent, autoLinkCalendarEvent, linkCalendarEvent;
-import 'package:omi/backend/http/api/conversations.dart' as conv_api
-    show unlinkCalendarEvent, autoLinkCalendarEvent, linkCalendarEvent;
+import 'package:omi/backend/http/api/conversations.dart' hide unlinkCalendarEvent, linkCalendarEvent;
+import 'package:omi/backend/http/api/conversations.dart' as conv_api show unlinkCalendarEvent, linkCalendarEvent;
 import 'package:omi/backend/http/api/speaker_labels.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
@@ -90,7 +88,6 @@ class ConversationDetailProvider extends ChangeNotifier
     PreferredSummaryAppWrite? writePreferredSummaryApp,
     Future<bool> Function(String)? unlinkCalendar,
     Future<CalendarEventLink?> Function(String, String)? linkCalendar,
-    Future<CalendarEventLink?> Function(String)? autoLinkCalendar,
   })  : _assignSpeaker = assignSpeaker ?? assignBulkConversationTranscriptSegments,
         _assignRecording = assignRecording ?? (assignSpeaker == null ? correctRecordingLabels : null),
         _fetchRecording = fetchRecording ??
@@ -129,11 +126,9 @@ class ConversationDetailProvider extends ChangeNotifier
         suggestedSummaryAppsFetch = fetchSuggestedSummaryApps ?? fetchConversationSuggestedSummaryApps,
         preferredSummaryAppWrite = writePreferredSummaryApp ?? writeServerPreferredSummaryApp,
         _unlinkCalendar = unlinkCalendar ?? conv_api.unlinkCalendarEvent,
-        _linkCalendar = linkCalendar ?? conv_api.linkCalendarEvent,
-        _autoLinkCalendar = autoLinkCalendar ?? conv_api.autoLinkCalendarEvent;
+        _linkCalendar = linkCalendar ?? conv_api.linkCalendarEvent;
   final Future<bool> Function(String) _unlinkCalendar;
   final Future<CalendarEventLink?> Function(String, String) _linkCalendar;
-  final Future<CalendarEventLink?> Function(String) _autoLinkCalendar;
   final SpeakerAssignmentCall _assignSpeaker;
   final RecordingAssignmentCall? _assignRecording;
   final Future<RecordingTranscript?> Function(String) _fetchRecording;
@@ -1485,20 +1480,6 @@ class ConversationDetailProvider extends ChangeNotifier
       conversationProvider?.updateConversation(updatedConversation);
     }
     notifyListeners();
-  }
-
-  /// Auto-links the conversation to the best overlapping calendar event
-  Future<CalendarEventLink?> autoLinkCalendarEvent() async {
-    try {
-      final calendarEvent = await _autoLinkCalendar(conversation.id);
-      if (calendarEvent != null) {
-        _updateLocalConversationWithCalendarEvent(calendarEvent);
-      }
-      return calendarEvent;
-    } catch (e) {
-      debugPrint('Error auto-linking calendar event: $e');
-      return null;
-    }
   }
 
   /// Links the conversation to a specific calendar event by event ID

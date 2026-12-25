@@ -1712,23 +1712,6 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
   }
 }
 
-String getLastTranscript(
-  List<TranscriptSegment> transcriptSegments, {
-  int? maxCount,
-  bool generate = false,
-  bool includeTimestamps = true,
-}) {
-  // Only the last 50 segments are rendered, but speakers are numbered across the whole
-  // conversation so "Speaker 2" here is "Speaker 2" everywhere else.
-  var transcript = TranscriptSegment.segmentsAsString(
-    transcriptSegments.sublist(transcriptSegments.length >= 50 ? transcriptSegments.length - 50 : 0),
-    includeTimestamps: includeTimestamps,
-    numberingSegments: transcriptSegments,
-  );
-  if (maxCount != null) transcript = transcript.substring(max(transcript.length - maxCount, 0));
-  return tryDecodingText(transcript);
-}
-
 // Cache for decoded text
 final Map<String, String> _decodedTextCache = {};
 

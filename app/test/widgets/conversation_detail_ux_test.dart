@@ -58,12 +58,6 @@ void main() {
       expect(formatAttendeeName('john.doe@example.com'), 'john.doe');
       expect(formatAttendeeName('Ann Marie Lee'), 'Ann Marie Lee');
     });
-
-    test('the label shows two names and counts the rest', () {
-      expect(formatAttendeesLabel(['Ann Lee', 'bo@x.com', 'c@x.com', 'd@x.com']), 'Ann Lee, bo +2');
-      expect(formatAttendeesLabel(['Ann Lee']), 'Ann Lee');
-      expect(formatAttendeesLabel(const []), '');
-    });
   });
 
   test('detail duration uses the list rule and the compact format (hub #15)', () {
@@ -76,17 +70,6 @@ void main() {
     // Same seconds as the list row (getDurationInSeconds) and the same style (compact).
     expect(conversationDurationLabel(conversation), OmiDuration.compact(conversation.getDurationInSeconds()));
     expect(conversationDurationLabel(conversation), '12m');
-  });
-
-  test('getLastTranscript numbers speakers across the whole conversation', () {
-    // Speaker 1 appears only before the 50-segment window; the window's speaker is still Speaker 2.
-    final segments = [
-      _segment('first', speaker: 1),
-      for (var i = 0; i < 60; i++) _segment('s$i', speaker: 2, start: i + 1.0),
-    ];
-    final text = getLastTranscript(segments, includeTimestamps: false);
-    expect(text, contains('Speaker 2'));
-    expect(text, isNot(contains('Speaker 1:')));
   });
 
   testWidgets('transcript bubble: no provider name, start offset, labelled 44pt play', (tester) async {

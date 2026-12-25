@@ -166,7 +166,6 @@ void main() {
           return event;
         },
         unlinkCalendar: (_) async => true,
-        autoLinkCalendar: (_) async => event,
       )
         ..selectedDate = conversationLocalDayKey(original.createdAt)
         ..setCachedConversation(original);
@@ -176,8 +175,6 @@ void main() {
       expect(detail.conversation.homeStep, step);
       expect(await detail.unlinkCalendarEvent(), isTrue);
       expect(detail.conversation.calendarEvent, isNull);
-      expect(detail.conversation.homeStep, step);
-      expect(await detail.autoLinkCalendarEvent(), same(event));
       expect(detail.conversation.homeStep, step);
     });
   }

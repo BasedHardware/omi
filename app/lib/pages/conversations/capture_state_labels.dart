@@ -85,17 +85,14 @@ String captureStateLabel(
 }
 
 /// What the Home live card says for a state: a short [status] (line 1, must fit one line at 320pt
-/// and 1.3x text in English), an optional [detail] (line 2, after the timer), and for a problem
-/// the [explanation] a details sheet shows. Home shows only [status] and [detail]. Colour stays neutral: audio is still being kept, so none of these is a warning. Only
+/// and 1.3x text in English) and an optional [detail] (line 2, after the timer). Colour stays
+/// neutral: audio is still being kept, so none of these is a warning. Only
 /// [CaptureDisplayState.noAudio], where audio is being lost, takes the warning colour.
 class CaptureCardCopy {
-  const CaptureCardCopy(this.status, {this.detail, this.explanation});
+  const CaptureCardCopy(this.status, {this.detail});
 
   final String status;
   final String? detail;
-  final String? explanation;
-
-  bool get hasExplanation => explanation != null;
 }
 
 /// Why phone capture reads `RecordingState.interrupted`. The controller sets it for an OS audio
@@ -115,7 +112,7 @@ CaptureInterruption captureInterruption({
 }
 
 /// The Home card's copy for [state]. [micTaken] marks a pause the OS or another app caused (not
-/// the reader), which is a problem with an explanation rather than a plain Paused. For
+/// the reader), which is a problem rather than a plain Paused. For
 /// [CaptureDisplayState.reconnecting], [socketDown] says the transcription connection is what is
 /// being restored while the microphone keeps recording; otherwise the microphone itself is
 /// restarting (a stall), so the card claims neither.
@@ -127,21 +124,17 @@ CaptureCardCopy captureCardCopy(
 }) {
   switch (state) {
     case CaptureDisplayState.paused when micTaken:
-      return CaptureCardCopy(l10n.paused,
-          detail: l10n.captureMicInUseElsewhere, explanation: l10n.captureMicInterruptedDetail);
+      return CaptureCardCopy(l10n.paused, detail: l10n.captureMicInUseElsewhere);
     case CaptureDisplayState.noAudio:
       // The pendant link is there but its audio never arrived and recovery is
-      // exhausted; the explanation says what the reader can do about it.
-      return CaptureCardCopy(l10n.captureNoAudioFromPendant,
-          detail: l10n.captureNoAudioDetail, explanation: l10n.captureIngressNeedsReconnectExplanation);
+      // exhausted.
+      return CaptureCardCopy(l10n.captureNoAudioFromPendant, detail: l10n.captureNoAudioDetail);
     case CaptureDisplayState.reconnecting when !socketDown:
       return CaptureCardCopy(l10n.reconnecting);
     case CaptureDisplayState.reconnecting:
-      return CaptureCardCopy(l10n.reconnecting,
-          detail: l10n.captureStillRecording, explanation: l10n.transcriptionPausedReconnecting);
+      return CaptureCardCopy(l10n.reconnecting, detail: l10n.captureStillRecording);
     case CaptureDisplayState.bufferingOffline:
-      return CaptureCardCopy(l10n.offline,
-          detail: l10n.captureAudioSavedTranscribesLater, explanation: l10n.captureCustomSttUnreachableDetail);
+      return CaptureCardCopy(l10n.offline, detail: l10n.captureAudioSavedTranscribesLater);
     case CaptureDisplayState.checkSttKey:
       return CaptureCardCopy(l10n.captureCheckSttKey, detail: l10n.captureAudioSavedTranscribesLater);
     case CaptureDisplayState.sttAudioRefused:
@@ -149,8 +142,7 @@ CaptureCardCopy captureCardCopy(
     case CaptureDisplayState.phoneWarm:
       return CaptureCardCopy(l10n.capturePhoneWarm, detail: l10n.captureAudioSavedTranscribesLater);
     case CaptureDisplayState.transcriptionUnavailable:
-      return CaptureCardCopy(l10n.captureNotTranscribing,
-          detail: l10n.captureAudioSavedTranscribesLater, explanation: l10n.transcriptionUnavailableRecordingContinues);
+      return CaptureCardCopy(l10n.captureNotTranscribing, detail: l10n.captureAudioSavedTranscribesLater);
     default:
       return CaptureCardCopy(captureStateLabel(l10n, state));
   }

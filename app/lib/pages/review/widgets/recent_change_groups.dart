@@ -76,24 +76,6 @@ class RecentChangeGroup {
 
   bool get allUndone => changes.every((c) => c.undone);
   List<ReviewChange> get active => changes.where((c) => !c.undone).toList(growable: false);
-
-  /// Distinct conversations touched; changes without a conversation count once each.
-  int get conversationCount {
-    final ids = <String>{};
-    var unanchored = 0;
-    for (final change in changes) {
-      final conversation = recentChangeConversation(change);
-      if (conversation == null) {
-        unanchored++;
-      } else {
-        ids.add(conversation.id);
-      }
-    }
-    return ids.length + unanchored;
-  }
-
-  /// Every place the change landed across those conversations.
-  int get placeCount => changes.fold(0, (sum, c) => sum + (c.diff?.occurrenceCount ?? 1));
 }
 
 String _groupKey(ReviewChange change, RecentChangeSection section) {
