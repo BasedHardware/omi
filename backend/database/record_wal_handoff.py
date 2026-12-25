@@ -591,12 +591,29 @@ def accepted_bundle(view, uid, cid, files, generation, revision, source, device)
     return status(bundle)
 
 
+def _bounds(row):
+    bounds = [row.get(field) for field in ('started_at', 'finished_at')]
+    if not all(isinstance(t, datetime) and t.utcoffset() is not None for t in bounds):
+        return None
+    return [t.timestamp() for t in bounds]
+
+
 def original_in_target(first, target, entry):
     """Erasing the first recording does not sweep the later recording's archive."""
-    bounds = [row.get(field) for row in (first, target) for field in ('started_at', 'finished_at')]
-    if not all(isinstance(t, datetime) and t.utcoffset() is not None for t in bounds) or not isinstance(entry, dict):
+    before, own = _bounds(first), _bounds(target)
+    if not before or not own or not original_after(first, entry):
         return False
-    first_start, first_end, start, end = (t.timestamp() for t in bounds)
+    return before[1] <= own[0] <= entry['capture_start'] and (
+        entry['capture_start'] + entry['sample_count'] / 16000 <= own[1]
+    )
+
+
+def original_after(first, entry):
+    """Whether this file holds none of the first recording's audio."""
+    before = _bounds(first)
+    if not before or not isinstance(entry, dict):
+        return False
+    first_start, first_end = before
     capture = entry.get('capture_start')
     samples = entry.get('sample_count')
     # Receipt names repeat the capture time after the unique file ID.
@@ -613,9 +630,8 @@ def original_in_target(first, target, entry):
         type(samples) is int
         and samples > 0
         and entry.get('sample_rate') == 16000
-        and 0 < first_start <= first_end <= start <= capture
+        and 0 < first_start <= first_end
         and first_end + TRAILING_AUDIO_SECONDS < capture
-        and capture < capture + samples / 16000 <= end
     )
 
 

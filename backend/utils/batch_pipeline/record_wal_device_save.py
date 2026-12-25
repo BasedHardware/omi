@@ -65,6 +65,19 @@ def _in_window(row, entry) -> bool:
     return start.timestamp() - WINDOW_SECONDS <= first and last <= end.timestamp() + WINDOW_SECONDS
 
 
+def _in_gap(view, uid, cid, session_id, previous, row, files) -> bool:
+    """Audio after the earlier recording but outside this one's own times, by no more than the window.
+
+    The phone names this recording, yet the server may have started it late or ended it early. Refused if any other
+    recording of the session, kept or deleted, may hold that time.
+    """
+    if not all(receipts.original_after(previous, entry) and _in_window(row, entry) for entry in files):
+        return False
+    return not recording_time_owner.held_by_another(
+        view, uid, cid, session_id, files, since=previous['finished_at'].timestamp()
+    )
+
+
 def _eligible(view, uid, cid, source, device, session_id, files):
     """Everything a saved copy depends on, from one snapshot; ``Refused`` otherwise. Re-read by every write."""
     if not device_save_selected(uid):
@@ -102,8 +115,9 @@ def _eligible(view, uid, cid, source, device, session_id, files):
             read_budget=view.read_budget,
         )
         previous = earlier['conversations'][first]
-        fits = not receipts.original_blocked(previous) and all(
-            receipts.original_in_target(previous, row, entry) for entry in files
+        fits = not receipts.original_blocked(previous) and (
+            all(receipts.original_in_target(previous, row, entry) for entry in files)
+            or _in_gap(view, uid, cid, session_id, previous, row, files)
         )
     if not fits:
         raise Refused('skip_window')
