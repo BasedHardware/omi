@@ -118,6 +118,12 @@ export const TASK_TABLES_SCHEMA = `
     INSERT INTO action_items_fts(rowid, description) VALUES (new.id, new.description);
   END;
 
+  CREATE TABLE IF NOT EXISTS unsent_task_changes (
+    backend_id TEXT NOT NULL,
+    change TEXT NOT NULL,
+    PRIMARY KEY (backend_id, change)
+  );
+
   CREATE TABLE IF NOT EXISTS staged_tasks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     backend_id TEXT UNIQUE,
@@ -644,6 +650,101 @@ export function markSyncedActionItemOn(
   return markSyncedOn(d, 'action_items', localId, backendId, now)
 }
 
+// --- Unsent changes ----------------------------------------------------------
+// Edits, ticks and deletes of a synced task that the backend has not confirmed yet:
+// one row per task and change. Written with the optimistic local change and removed
+// once the backend has it, so whatever is left (offline, no session, app closed) is
+// re-sent by the next sync and never overwritten by an older server copy.
+
+export type UnsentTaskField = 'description' | 'completed' | 'dueAt'
+export type UnsentTaskChange = UnsentTaskField | 'delete'
+
+/** Record changes the backend does not have yet. A delete replaces any edit. */
+export function markUnsentTaskChangesOn(
+  d: TaskStoreDb,
+  backendId: string,
+  changes: UnsentTaskChange[]
+): void {
+  if (changes.includes('delete')) clearUnsentTaskChangesOn(d, backendId)
+  for (const change of changes) {
+    cachedStmt(
+      d,
+      'INSERT OR IGNORE INTO unsent_task_changes (backend_id, change) VALUES (?, ?)'
+    ).run(backendId, change)
+  }
+}
+
+/** Forget unsent changes (all of the task's when `changes` is omitted). */
+export function clearUnsentTaskChangesOn(
+  d: TaskStoreDb,
+  backendId: string,
+  changes?: UnsentTaskChange[]
+): void {
+  if (!changes) {
+    cachedStmt(d, 'DELETE FROM unsent_task_changes WHERE backend_id = ?').run(backendId)
+    return
+  }
+  for (const change of changes) {
+    cachedStmt(d, 'DELETE FROM unsent_task_changes WHERE backend_id = ? AND change = ?').run(
+      backendId,
+      change
+    )
+  }
+}
+
+/** Every task with unsent changes, oldest first. */
+export function getUnsentTaskChangesOn(
+  d: TaskStoreDb
+): { backendId: string; changes: UnsentTaskChange[] }[] {
+  const rows = cachedStmt(
+    d,
+    'SELECT backend_id AS backendId, change FROM unsent_task_changes ORDER BY rowid'
+  ).all() as { backendId: string; change: UnsentTaskChange }[]
+  const byTask = new Map<string, UnsentTaskChange[]>()
+  for (const r of rows) byTask.set(r.backendId, [...(byTask.get(r.backendId) ?? []), r.change])
+  return [...byTask].map(([backendId, changes]) => ({ backendId, changes }))
+}
+
+/** True while the user's delete of this task has not reached the backend. */
+export function isTaskDeleteUnsentOn(d: TaskStoreDb, backendId: string): boolean {
+  return (
+    cachedStmt(
+      d,
+      "SELECT 1 FROM unsent_task_changes WHERE backend_id = ? AND change = 'delete'"
+    ).get(backendId) !== undefined
+  )
+}
+
+/** One local action item by backend id. */
+export function getActionItemByBackendIdOn(
+  d: TaskStoreDb,
+  backendId: string
+): ActionItemRecord | null {
+  const row = cachedStmt(d, `SELECT ${ACTION_COLUMNS} FROM action_items WHERE backend_id = ?`).get(
+    backendId
+  ) as ActionItemRow | undefined
+  return row ? mapAction(row) : null
+}
+
+/** The incoming server copy with this task's unsent fields kept at their local value. */
+function keepUnsentFields(
+  d: TaskStoreDb,
+  existing: ActionItemRow,
+  item: SyncActionItem
+): SyncActionItem {
+  const unsent = cachedStmt(d, 'SELECT change FROM unsent_task_changes WHERE backend_id = ?').all(
+    item.backendId
+  ) as { change: UnsentTaskChange }[]
+  if (unsent.length === 0) return item
+  const kept = { ...item }
+  for (const { change } of unsent) {
+    if (change === 'description') kept.description = existing.description
+    else if (change === 'completed') kept.completed = existing.completed !== 0
+    else if (change === 'dueAt') kept.dueAt = existing.dueAt
+  }
+  return kept
+}
+
 // Compute the post-`updateFrom` column values for an existing action row from an
 // incoming backend item (Mac's ActionItemRecord.updateFrom(TaskActionItem)):
 //  - updated_at = max(local, incoming) (monotonic — never regresses)
@@ -700,7 +801,7 @@ function applyActionUpdateFrom(
  *  (ported from Mac's syncTaskActionItems):
  *   - For an existing backend_id: SKIP when the local change is recent (< 60s) AND
  *     strictly newer than the incoming item AND not a staged-override; else apply
- *     `updateFrom`.
+ *     `updateFrom`, keeping any field whose local edit is still unsent.
  *   - ORPHAN ADOPTION: when the backend_id is new but an unsynced local row
  *     (backend_id NULL/'') has the SAME description, adopt it (link the backend_id)
  *     instead of inserting a duplicate — heals a crash between save and markSynced.
@@ -739,7 +840,7 @@ export function syncTaskActionItemsOn(
           skipped++
           continue
         }
-        applyActionUpdateFrom(d, existing, item)
+        applyActionUpdateFrom(d, existing, keepUnsentFields(d, existing, item))
         updated++
         continue
       }
