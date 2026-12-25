@@ -12,6 +12,7 @@ const h = vi.hoisted(() => ({
 
 vi.mock('firebase/auth', () => ({ onIdTokenChanged: h.onIdTokenChanged }))
 vi.mock('./firebase', () => ({ auth: h.auth }))
+vi.mock('./authTeardown', () => ({ whenAccountReady: async () => {} }))
 
 type FakeUser = { getIdToken: () => Promise<string> }
 type AuthCallback = (user: FakeUser | null) => void

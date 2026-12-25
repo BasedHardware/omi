@@ -22,7 +22,12 @@ vi.mock('./preferences', () => ({
 }))
 vi.mock('./localAgentMemoryCache', () => ({ clearMemoryCache: h.clearMemoryCache }))
 
-import { reconcileAccountForSignIn, teardownUserData } from './authTeardown'
+import {
+  accountReady,
+  reconcileAccountForSignIn,
+  teardownUserData,
+  whenAccountReady
+} from './authTeardown'
 import { cache as memoriesCache } from './memoriesCache'
 import { cache as goalsCache } from './goalsCache'
 
@@ -170,6 +175,26 @@ describe('reconcileAccountForSignIn — account-switch guard', () => {
     await reconcileAccountForSignIn('userB')
     expect(wipeUserData).toHaveBeenCalledTimes(2)
     expect(localStorage.getItem(LAST_UID_KEY)).toBe('userB')
+  })
+
+  it('is ready for the new account only after the wipe finished', async () => {
+    await reconcileAccountForSignIn('userA')
+    expect(accountReady('userA')).toBe(true)
+
+    wipeUserData.mockRejectedValueOnce(new Error('locked'))
+    const ready = vi.fn()
+    void whenAccountReady('userB').then(ready)
+    await expect(reconcileAccountForSignIn('userB')).rejects.toThrow()
+    expect(accountReady('userA')).toBe(false)
+
+    let finish!: () => void
+    wipeUserData.mockReturnValueOnce(new Promise<void>((r) => (finish = r)))
+    const second = reconcileAccountForSignIn('userB')
+    await new Promise((r) => setTimeout(r, 0))
+    expect(ready).not.toHaveBeenCalled()
+    finish()
+    await second
+    await vi.waitFor(() => expect(ready).toHaveBeenCalled())
   })
 
   it('finishes one account before it starts the next', async () => {

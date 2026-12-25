@@ -231,7 +231,15 @@ export class AssistantCoordinator {
   /** The signed-in account changed. The loop and the registry stay. */
   forgetAccount(): void {
     this.resetFrameState()
-    for (const a of this.assistants.values()) a.forgetAccount?.()
+    // The newest stored frame is from before the change. Wait for the next capture.
+    this.lastCaptureSignalAtRead = this.deps.captureSignal?.() ?? NEVER_READ
+    for (const a of this.assistants.values()) {
+      try {
+        a.forgetAccount?.()
+      } catch (e) {
+        console.warn(`[assistants] ${a.identifier} reset failed:`, (e as Error).name)
+      }
+    }
   }
 
   private resetFrameState(): void {

@@ -137,6 +137,21 @@ export async function reconcileAccountForSignIn(uid: string | null): Promise<voi
 
 let reconciling: Promise<void> = Promise.resolve()
 
+// The account this computer's local data is ready for, and who waits to hear about it.
+let readyFor: string | null = null
+const readyWaiters = new Set<() => void>()
+
+/** True once local data belongs to `uid`. Until then no session for `uid` may reach the
+ *  main process: its jobs would work on the previous account's rows. */
+export function accountReady(uid: string): boolean {
+  return readyFor === uid
+}
+
+/** Resolves when `uid` is ready, and never when it does not get there. */
+export async function whenAccountReady(uid: string): Promise<void> {
+  while (!accountReady(uid)) await new Promise<void>((r) => readyWaiters.add(r))
+}
+
 async function reconcileNow(uid: string): Promise<void> {
   let stored: string | null = null
   try {
@@ -145,6 +160,7 @@ async function reconcileNow(uid: string): Promise<void> {
     /* privacy mode */
   }
   if (stored && stored !== uid) {
+    readyFor = null
     if (!(await teardownUserData())) throw new Error('local data was not cleared')
     resetOnboarding()
   }
@@ -153,4 +169,7 @@ async function reconcileNow(uid: string): Promise<void> {
   } catch {
     /* privacy mode / quota */
   }
+  readyFor = uid
+  for (const resolve of readyWaiters) resolve()
+  readyWaiters.clear()
 }

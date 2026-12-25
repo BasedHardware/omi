@@ -16,10 +16,14 @@ vi.mock('../../appSettings', () => ({
 
 import {
   AssistantCoordinator,
+  getAssistantCoordinator,
+  registerAssistant,
   type CoordinatorDeps,
   type ProactiveAssistant,
   type SendEvent
 } from './coordinator'
+import { latestRewindFrame } from '../../ipc/db'
+import { setRewindAccount } from '../../rewind/rewindAccount'
 import type { RewindFrame } from '../../../shared/types'
 
 const T0 = 1_700_000_000_000
@@ -677,7 +681,7 @@ describe('DB-read gate (idle burn)', () => {
 })
 
 describe('account change', () => {
-  it('never hands the next account a frame from the previous one', async () => {
+  it('starts fresh after an account change', async () => {
     const c = make()
     const a = new TestAssistant()
     c.register(a)
@@ -707,6 +711,53 @@ describe('account change', () => {
     latest = frame({ id: 4, ts: now, app: 'Slack', windowTitle: 'general' })
     c.tick()
     expect(a.switches[0].departing?.id).toBe(3)
+  })
+
+  it('waits for a new capture when the same account signs in again', async () => {
+    const c = make()
+    const a = new TestAssistant()
+    c.register(a)
+    latest = frame({ id: 1 })
+    c.tick()
+    await flush()
+    c.forgetAccount()
+    now += 5 * 60 * 60_000
+    c.tick()
+    await flush()
+    expect(a.analyzed).toHaveLength(1)
+  })
+
+  it('resets every assistant even when one of them fails', () => {
+    vi.spyOn(console, 'warn').mockImplementationOnce(() => {})
+    const c = make()
+    const broken = new TestAssistant('broken')
+    broken.forgetAccount = () => {
+      throw new Error('x')
+    }
+    const a = new TestAssistant()
+    c.register(broken)
+    c.register(a)
+    c.forgetAccount()
+    expect(a.forgotten).toBe(1)
+  })
+
+  it('follows the Rewind account once an assistant is registered', () => {
+    const a = new TestAssistant()
+    registerAssistant(a)
+    try {
+      vi.mocked(latestRewindFrame).mockClear()
+      getAssistantCoordinator().tick()
+      expect(latestRewindFrame).not.toHaveBeenCalled()
+      setRewindAccount('a')
+      expect(a.forgotten).toBe(1)
+      getAssistantCoordinator().tick()
+      expect(latestRewindFrame).toHaveBeenCalledTimes(1)
+      setRewindAccount(null)
+      expect(a.forgotten).toBe(2)
+    } finally {
+      setRewindAccount(null)
+      void getAssistantCoordinator().stopAll()
+    }
   })
 })
 
