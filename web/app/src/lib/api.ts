@@ -309,12 +309,21 @@ export interface SearchConversationsParams {
   page?: number;
   perPage?: number;
   includeDiscarded?: boolean;
+  startDate?: Date;
+  endDate?: Date;
 }
 
 export async function searchConversations(
   params: SearchConversationsParams,
 ): Promise<ConversationSearchResponse> {
-  const { query, page = 1, perPage = 10, includeDiscarded = false } = params;
+  const {
+    query,
+    page = 1,
+    perPage = 10,
+    includeDiscarded = false,
+    startDate,
+    endDate,
+  } = params;
 
   return fetchWithAuth<ConversationSearchResponse>('/v1/conversations/search', {
     method: 'POST',
@@ -323,6 +332,8 @@ export async function searchConversations(
       page,
       per_page: perPage,
       include_discarded: includeDiscarded,
+      start_date: startDate?.toISOString(),
+      end_date: endDate?.toISOString(),
     }),
   });
 }
