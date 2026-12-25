@@ -175,8 +175,10 @@ def _delete_account_bucket_prefix(
             if object_name_allowed is None or object_name_allowed(blob.name):
                 yield blob
 
-    def erase(versions: list[Any]) -> int:
+    def erase(versions: list[Any], may_go_on: Callable[[], bool]) -> int:
         for blob in versions:
+            if not may_go_on():
+                break
             if getattr(blob, 'temporary_hold', None) is True or getattr(bucket, 'name', None) == 'syncing-local':
                 release_operational_hold_for_account_deletion(uid, blob)
             try:
@@ -202,43 +204,71 @@ def _delete_account_bucket_prefix(
         if submit is not None:
             deleted += _erase_page_in_pool(page, erase, submit, before_page)
             continue
-        checked = time.monotonic()
-        for versions in page:
-            if time.monotonic() - checked >= ACCOUNT_PURGE_CHECK_SECONDS:
-                before_page()
-                checked = time.monotonic()
-            deleted += erase(versions)
+        may_go_on = _asked_again_every_minute(before_page)
+        deleted += sum(erase(versions, may_go_on) for versions in page)
     if any(True for _ in owned()):
         raise RuntimeError('owner storage purge left objects under the owner prefix')
     return deleted
 
 
+def _asked_again_every_minute(may_continue: Callable[[], None]) -> Callable[[], bool]:
+    """For one file at a time. ``may_continue`` raises when the wipe may not go on."""
+    asked = time.monotonic()
+
+    def may_go_on() -> bool:
+        nonlocal asked
+        if time.monotonic() - asked >= ACCOUNT_PURGE_CHECK_SECONDS:
+            may_continue()
+            asked = time.monotonic()
+        return True
+
+    return may_go_on
+
+
 def _erase_page_in_pool(
-    page: list[list[Any]], erase: Callable[[list[Any]], int], submit: PurgeSubmit, may_continue: Callable[[], None]
+    page: list[list[Any]],
+    erase: Callable[[list[Any], Callable[[], bool]], int],
+    submit: PurgeSubmit,
+    may_continue: Callable[[], None],
 ) -> int:
-    """Run one page on the pool. Any way out of here leaves no delete running or waiting to run."""
-    ended = threading.Event()
+    """Run one page on the pool. Any way out of here leaves no delete running or able to start."""
+    # Counted by the workers themselves: a submit that raises can still have queued its work.
+    state, running, ended = threading.Condition(), 0, False
 
     def erase_unless_ended(versions: list[Any]) -> int:
-        return 0 if ended.is_set() else erase(versions)
+        nonlocal running
+        with state:
+            if ended:
+                return 0
+            running += 1
+        try:
+            return erase(versions, lambda: not ended)
+        finally:
+            with state:
+                running -= 1
+                state.notify_all()
 
     futures: list[Future[int]] = []
     try:
         for versions in page:
             futures.append(submit(erase_unless_ended, versions))
-        deleted, running = 0, set(futures)
-        while running:
-            wait(running, timeout=ACCOUNT_PURGE_CHECK_SECONDS, return_when=FIRST_EXCEPTION)
-            settled = {future for future in running if future.done()}
+        deleted, waiting = 0, set(futures)
+        while waiting:
+            wait(waiting, timeout=ACCOUNT_PURGE_CHECK_SECONDS, return_when=FIRST_EXCEPTION)
+            settled = {future for future in waiting if future.done()}
             deleted += sum(future.result() for future in settled)
-            running -= settled
-            if running:
+            waiting -= settled
+            if waiting:
                 may_continue()
         return deleted
     finally:
-        ended.set()
-        # A delete that outlived this attempt would run beside the next one.
-        wait([future for future in futures if not future.cancel()])
+        with state:
+            ended = True
+        for future in futures:
+            future.cancel()
+        with state:
+            # A delete that outlived this attempt would run beside the next one.
+            state.wait_for(lambda: not running)
 
 
 def _storage_error_reason(error: GoogleAPICallError) -> str:

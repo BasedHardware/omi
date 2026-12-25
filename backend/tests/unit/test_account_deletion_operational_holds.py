@@ -421,6 +421,56 @@ def test_account_purge_checks_again_inside_a_slow_page(purge, monkeypatch, in_po
     assert checks == [0, 0 if in_pool else 1]
 
 
+@pytest.mark.parametrize('in_pool', [False, True])
+def test_account_purge_checks_again_between_the_versions_of_one_name(purge, monkeypatch, in_pool):
+    monkeypatch.setattr(holds, 'ACCOUNT_PURGE_CHECK_SECONDS', 0.0)
+    bucket = AccountBucket(*((f'{UID}/a', version) for version in range(1, 6)))
+    second, asked, refused = bucket.objects[(f'{UID}/a', 2)], threading.Event(), threading.Event()
+    delete = second.delete
+
+    def slow(**kwargs):
+        asked.set()
+        if in_pool:
+            assert refused.wait(5)
+        delete(**kwargs)
+
+    def before_page():
+        if asked.is_set():
+            refused.set()
+            raise RuntimeError('run lock lost')
+
+    second.delete = slow
+    with ThreadPoolExecutor(1) as pool:
+        with pytest.raises(RuntimeError, match='run lock lost'):
+            purge(bucket, before_page=before_page, purge_submit=lambda: pool.submit if in_pool else None)
+        settled = list(bucket.order)
+    assert settled == bucket.order == [(f'{UID}/a', 1), (f'{UID}/a', 2)]
+
+
+def test_account_purge_waits_for_work_that_a_failed_submit_already_started(purge, monkeypatch):
+    bucket = AccountBucket(*names(1))
+    only, started, finish = bucket.objects[names(1)[0]], threading.Event(), threading.Event()
+    delete = only.delete
+
+    def slow(**kwargs):
+        started.set()
+        assert finish.wait(5)
+        delete(**kwargs)
+
+    only.delete = slow
+    with ThreadPoolExecutor(1) as pool:
+
+        def submit(fn, *args):
+            pool.submit(fn, *args)
+            assert started.wait(5)  # An idle worker took it, and then no new thread could start.
+            threading.Timer(0.1, finish.set).start()
+            raise RuntimeError("can't start new thread")
+
+        with pytest.raises(RuntimeError, match="can't start"):
+            purge(bucket, purge_submit=lambda: submit)
+        assert bucket.order == names(1)
+
+
 def test_account_purge_finishes_a_slow_page_that_may_continue(purge, monkeypatch):
     monkeypatch.setattr(holds, 'ACCOUNT_PURGE_PAGE_NAMES', 5)
     monkeypatch.setattr(holds, 'ACCOUNT_PURGE_CHECK_SECONDS', 0.01)
