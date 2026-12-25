@@ -16,18 +16,20 @@ import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/pages/settings/sign_out.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/services/audio_sources/microphone_input.dart';
+import 'package:omi/services/experiments/on_device_runner_gate.dart';
 import 'package:omi/services/on_device/on_device_engine.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
 import 'package:omi/services/on_device/on_device_settings.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
-import 'package:omi/services/wals/local_wal_sync.dart';
+import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/wal.dart';
-import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/enums.dart';
 
 import '../../support/capture/capture_replay_world.dart';
 import '../../support/capture/scripted_device_connection.dart';
+import '../../support/custody_test_helpers.dart';
 import '../../support/on_device_fakes.dart';
 
 class _Microphone implements MicrophoneInput {
@@ -37,14 +39,6 @@ class _Microphone implements MicrophoneInput {
 
   @override
   Future<void> stop() async {}
-}
-
-class _Listener implements IWalSyncListener {
-  @override
-  void onWalUpdated() {}
-
-  @override
-  void onWalSynced(Wal wal, {ServerConversation? conversation}) {}
 }
 
 /// The ways off an account. Account deletion passes the same full reset as Use a Different Account.
@@ -188,18 +182,22 @@ void main() {
     });
     tearDown(() async {
       LiveWalReceipt.syncDirectoryForTesting = null;
+      AnalyticsManager.resetForTesting();
+      OnDeviceRunnerGate.debugReset();
+      SyncJobPoller.instance.resetForTesting();
       await directory.delete(recursive: true);
     });
 
     /// Transcribes one waiting recording with the stored settings, as after a launch.
-    Future<List<String>> textSent(OnDeviceTranscriptionController controller) async {
+    Future<({int transcribed, List<String> sent})> runWaiting(OnDeviceTranscriptionController controller) async {
       final audio = BytesBuilder();
       for (var i = 0; i < 100; i++) {
         audio.add((ByteData(4)..setUint32(0, 320, Endian.little)).buffer.asUint8List());
         audio.add(Uint8List(320));
       }
       File('${directory.path}/waiting.bin').writeAsBytesSync(audio.takeBytes());
-      final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})
+      // With an account set the runner waits until the recording list is loaded.
+      final sync = await custodyLedger(persist: (_) async {})
         ..testWals = [
           Wal(
               timerStart: 1700000000,
@@ -209,18 +207,23 @@ void main() {
               storage: WalStorage.disk,
               filePath: 'waiting.bin',
               device: 'omi',
+              ownerUid: SharedPreferencesUtil().uid,
               originalStorage: WalStorage.sdcard,
               onDeviceOnly: true,
               capturedOnDeviceOnly: true)
         ];
+      var transcribed = 0;
       final sent = <String>[];
       final runner = OnDeviceRunner(
           sync: sync,
           controller: controller,
           publish: (_) {},
           cloudBaseUrl: 'http://127.0.0.1:1/',
-          transcribeChunk: (_, __) async => const OnDeviceBatchResult(
-              engine: 'synthetic', text: 'Private words.', words: [OnDeviceWord('Private words.', 0, 1)]),
+          transcribeChunk: (_, __) async {
+            transcribed++;
+            return const OnDeviceBatchResult(
+                engine: 'synthetic', text: 'Private words.', words: [OnDeviceWord('Private words.', 0, 1)]);
+          },
           send: (request) async {
             if (request.method == 'POST') {
               final body = jsonDecode(request.body) as Map<String, dynamic>;
@@ -233,7 +236,7 @@ void main() {
           });
       addTearDown(runner.dispose);
       await runner.run(transcribeNow: true);
-      return sent;
+      return (transcribed: transcribed, sent: sent);
     }
 
     OnDeviceTranscriptionController launch() {
@@ -259,14 +262,17 @@ void main() {
           SharedPreferencesUtil().uid = uid;
 
           final controller = launch();
+          final waiting = await runWaiting(controller);
           expect({
             'the switch shows': controller.settings.enabled && controller.settings.keepEverythingOnDevice,
             'new audio stays on the phone': controller.shouldKeepAudioLocal,
-            'text sent for a waiting recording': await textSent(controller),
+            'waiting recordings transcribed': waiting.transcribed,
+            'text sent for them': waiting.sent,
           }, {
             'the switch shows': true,
             'new audio stays on the phone': true,
-            'text sent for a waiting recording': isEmpty,
+            'waiting recordings transcribed': 1,
+            'text sent for them': isEmpty,
           });
           expect(controller.settings.schedule, OnDeviceSchedule.whileCharging, reason: 'not part of the choice');
         });
