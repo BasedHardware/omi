@@ -183,13 +183,15 @@ class _Evidence:
         return True
 
 
-def present_in(old_segments, *, recordings=None):
-    """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it."""
+def present_in(old_segments, *, recordings=None, answered=frozenset()):
+    """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it. A line in
+    ``answered`` (``replaced_text``) already stands for other new words, so it is not found by its text again."""
     keys = {(s.get('id'), s.get('start'), s.get('end')) for s in old_segments}
     # A line the batch final pass split is still present: by its id and span, or by its pieces' joined text.
     whole_lines = unsplit_lines(old_segments)
     keys.update((line['id'], line['start'], line['end']) for line in whole_lines)
-    comparable = old_segments + whole_lines
+    comparable = [s for s in old_segments if s.get('id') not in answered]
+    comparable += unsplit_lines(comparable) if answered else whole_lines
     # A device-sync line never changes once transcribed, but sync_repeats may show it whole or trimmed (its
     # stored id with other text and span), and the kill switch can flip between the two. A finished copy keeps
     # the variant it stored (sync_repeats.stored_segments may only shrink it); appending another shows it twice.
@@ -836,11 +838,12 @@ def build(
     shown = [line for line in receipt_copy.shown(lines, recordings) if not line.get(sync_repeats.HIDDEN)]
     if not shown and not retained:
         shown = lines
+    repeated = replaced_text.NOTHING
     if existing is not None and retained:
         # The server's text replaced words this card already shows: only its new words are added.
-        repeated = replaced_text.repeats([existing], recordings).get(cid, {})
-        replaced_text.report(repeated)
-        shown = [line for line in replaced_text.trim(shown, repeated) if not line.get(sync_repeats.HIDDEN)]
+        repeated = replaced_text.repeats([existing], recordings).get(cid, replaced_text.NOTHING)
+        replaced_text.report(repeated.words)
+        shown = [line for line in replaced_text.trim(shown, repeated.words) if not line.get(sync_repeats.HIDDEN)]
     segments = []
     for line in shown:
         segment = deepcopy(line['segment'])
@@ -900,7 +903,7 @@ def build(
                 old['start'] = float(old.get('start') or 0) + shift
                 if old.get('end') is not None:
                     old['end'] = float(old['end']) + shift
-        already_present = present_in(old_segments, recordings=recordings)
+        already_present = present_in(old_segments, recordings=recordings, answered=repeated.answered)
         # A corroborated receipt line was already trimmed to its own words; an uncorroborated one is appended
         # unless it exactly repeats a stored line, so its possible BLE-gap words are never lost to a near match.
         paired = receipt_copy.paired_sources(recordings.values()) if sync_repeats.enabled() else {}
@@ -1526,10 +1529,10 @@ def preserve_finished_windows(
             # line; one an open row owns stays in the planned window that row continues.
             owner = ownership.owner_of(line)
             owners.append(owner if owner is not None and owner['id'] in protected else None)
-        for card_id, words in repeated.items():
+        for card_id, compared in repeated.items():
             # Replaced text can cross the edge of the finished card that shows its words: a line shown there in full
             # stays with that card, and the rest of another starts or joins the next one.
-            for i, line in enumerate(replaced_text.trim(window['lines'], words)):
+            for i, line in enumerate(replaced_text.trim(window['lines'], compared.words)):
                 if owners[i] is None and line is not window['lines'][i]:
                     if line.get(sync_repeats.HIDDEN):
                         owners[i] = existing[card_id]

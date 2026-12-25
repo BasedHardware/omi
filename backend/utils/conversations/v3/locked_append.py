@@ -32,12 +32,12 @@ def split(window, prior, recordings):
     """(the window's lines, those ``prior`` already holds, genuinely new ones) by the row's own append dedupe
     (``planner.present_in``: ids, revised ids and overlapping equivalent text). A line ``prior`` shows in part under
     other line breaks (``replaced_text``) is only its new words, the same object in both lists."""
-    repeated = replaced_text.repeats([prior], recordings).get(prior['id'], {})
-    present = planner.present_in(prior.get('transcript_segments') or [])
+    repeated = replaced_text.repeats([prior], recordings).get(prior['id'], replaced_text.NOTHING)
+    present = planner.present_in(prior.get('transcript_segments') or [], answered=repeated.answered)
     origin = prior['started_at']
     lines, held, late = [], [], []
     for line in window['lines']:
-        (new,) = replaced_text.trim([line], repeated)
+        (new,) = replaced_text.trim([line], repeated.words)
         shown = new is not line and new.get(sync_repeats.HIDDEN)
         if not shown:
             line = new

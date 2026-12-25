@@ -7,14 +7,16 @@ card showed every word twice: in the phone's line and in the server's. A server 
 even became a small card of its own, also when the card was deleted.
 
 ``repeats`` compares the recording's lines with the replaced ones: the card's stored lines that no loaded recording
-holds any more. The words of both are aligned in order, at most ``sync_repeats.WINDOW`` apart in recorded time. Each
-stored word answers for one new word, also across recordings that follow one another, so a sentence said twice stays
-twice; only two recordings of the same moment share an answer. A new line loses:
+holds any more, in the time a recording it could read claims. The words of both are aligned in order, at most
+``sync_repeats.WINDOW`` apart in recorded time. Each stored word answers for one new word, also across recordings that
+follow one another, so a sentence said twice stays twice; only two recordings of the same moment share an answer. For
+the same reason ``planner.present_in`` does not find a stored line that has answered again by its text. A new line
+loses:
 
 - a run of at least ``sync_repeats.MIN_REPEAT_WORDS`` aligned words, or a shorter one that is nearly the whole line
   (one or two other words inside it do not end the run);
 - other words next to such a run that sound like what the card has at that moment (``_alike``): two recognisers heard
-  the same speech differently, and the stored wording stays. A number is never another wording.
+  the same speech differently, and the stored wording stays. A number in digits is never another wording.
 
 Every other word is new speech and is added, even a single one: "call the doctor" on the card and "call the doctor at
 three" in the new text add "at three". So is a sentence that only shares its place with another one.
@@ -23,8 +25,8 @@ Where the two texts time the same speech further apart than the window, the word
 Guessing that difference from repeated phrases (``sync_offset``) hid sentences people really said again.
 
 Stored lines are never changed or removed. A line its owner corrected is compared by the words it was heard with
-(``original_text``) and keeps the correction. The answer depends only on the stored card and its recordings, so the
-next pass decides the same.
+(``original_text``) and keeps the correction. The answer depends only on the stored card and its recordings. The next
+pass finds the lines this one added by their ids; at worst it adds one more short word, it never hides more.
 """
 
 import logging
@@ -57,8 +59,20 @@ _SAME_LETTERS = 0.6
 _LONGEST_WORDING = 40  # words
 
 _Span = tuple[datetime, datetime, str]
+_Claim = tuple[datetime, datetime]
 _Lines = list[tuple[tuple[str, str], _Span]]  # of (recording, line id), in recorded order
 Repeats = dict[tuple[str, str], list[bool]]  # (recording, line id) -> per word of the line, whether it is new
+
+
+class Compared(NamedTuple):
+    """What ``repeats`` found for one card: the new lines that lose a word, and the ids of the stored lines whose words
+    stand for them. Such a line has given its answer: ``planner.present_in`` must not find it again by its text."""
+
+    words: Repeats
+    answered: frozenset[str]
+
+
+NOTHING = Compared({}, frozenset())
 
 
 def enabled() -> bool:
@@ -69,7 +83,7 @@ def enabled() -> bool:
 class _Word(NamedTuple):
     token: str
     at: float  # epoch seconds: the words are spread evenly over their line
-    line: int
+    line: int  # its index
 
 
 class _Run(NamedTuple):
@@ -211,12 +225,20 @@ def _shown(new: list[_Word], old: list[_Word], taken: Mapping[int, float]) -> di
     return shown
 
 
-def _new_words(new: list[_Word], old: list[_Word], shown: Mapping[int, int], taken: Mapping[int, float]) -> list[bool]:
-    """Per new word whether it is added: every word without a stored one, except where the card has another wording
-    of the same speech, in words that answer for nothing else."""
-    kept = [i not in shown for i in range(len(new))]
+def _reworded(
+    new: list[_Word],
+    old: list[_Word],
+    shown: Mapping[int, int],
+    taken: Mapping[int, float],
+    wordings: Mapping[int, float],
+) -> tuple[set[int], dict[int, float]]:
+    """The new words the card has in another wording, beside those it shows; and the stored words of those wordings,
+    each with the time it was said again. Those answer for nothing else, only for another wording (``wordings``) of
+    the same moment."""
+    found: set[int] = set()
+    used: dict[int, float] = {}
     if not shown:
-        return kept
+        return found, used
     answered = {*shown.values(), *taken}
     begin = 0
     for stop in [*sorted(shown), len(new)]:
@@ -227,12 +249,17 @@ def _new_words(new: list[_Word], old: list[_Word], shown: Mapping[int, int], tak
         drift = new[first - 1].at - old[before].at if before is not None else new[stop].at - old[after or 0].at
         left, right = words[0].at - drift - _NEAR, words[-1].at - drift + _NEAR
         own = [
-            old[j]
+            j
             for j in range(0 if before is None else before + 1, len(old) if after is None else after)
-            if j not in answered and left <= old[j].at <= right
+            if j not in answered
+            and left <= old[j].at <= right
+            and abs(wordings.get(j, old[j].at + drift) - old[j].at - drift) <= _NEAR
         ]
-        kept[first:stop] = [not alike for alike in _alike(words, own)]
-    return kept
+        alike = _alike(words, [old[j] for j in own])
+        found.update(first + k for k, same in enumerate(alike) if same)
+        if any(alike):
+            used.update((j, old[j].at + drift) for j in own)
+    return found, used
 
 
 def _segments(row: Mapping[str, Any]) -> list[Mapping[str, Any]]:
@@ -241,7 +268,7 @@ def _segments(row: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [line for line in lines if isinstance(line, dict)] if isinstance(lines, list) else []
 
 
-def _replaced(card: Mapping[str, Any], held: set[Any]) -> list[_Span]:
+def _replaced(card: Mapping[str, Any], held: set[Any]) -> list[tuple[str, _Span]]:
     """The card's stored lines that no loaded recording holds any more (``held``: the ids they hold)."""
     stored = {s['id']: s for s in _segments(card) if s.get('id')}
     if stored.keys() <= held:
@@ -249,7 +276,7 @@ def _replaced(card: Mapping[str, Any], held: set[Any]) -> list[_Span]:
     # The later pieces of a line the final pass split have ids of their own.
     pieces = {piece['id'] for sid in stored if sid in held for piece in expand_split(sid, stored)}
     gone = [line for sid, line in stored.items() if sid not in held and sid not in pieces]
-    return sorted((_span(line, card['started_at']) for line in gone), key=lambda span: span[:2])
+    return sorted(((line['id'], _span(line, card['started_at'])) for line in gone), key=lambda line: line[1][:2])
 
 
 def _span(segment: Mapping[str, Any], origin: datetime) -> _Span:
@@ -259,7 +286,7 @@ def _span(segment: Mapping[str, Any], origin: datetime) -> _Span:
     return origin + timedelta(seconds=start), origin + timedelta(seconds=end), text
 
 
-def repeats(cards: Iterable[Mapping[str, Any]], recordings: Mapping[str, Any]) -> dict[str, Repeats]:
+def repeats(cards: Iterable[Mapping[str, Any]], recordings: Mapping[str, Any]) -> dict[str, Compared]:
     """Card id -> which words of its recordings' new lines the finished card does not show yet. Only cards whose
     text was replaced, and only lines that lose a word."""
     if not enabled():
@@ -268,8 +295,8 @@ def repeats(cards: Iterable[Mapping[str, Any]], recordings: Mapping[str, Any]) -
     found = {}
     for card in cards:
         replaced = _replaced(card, held)
-        if replaced and (words := _compare(card, replaced, recordings)):
-            found[card['id']] = words
+        if replaced and (compared := _compare(card, replaced, recordings)).words:
+            found[card['id']] = compared
     return found
 
 
@@ -280,15 +307,15 @@ def report(words: Repeats) -> None:
         logger.info('event=v3_replaced_text_once hidden=%d trimmed=%d', hidden, len(words) - hidden)
 
 
-def _in_turn(recordings: Iterable[_Lines]) -> list[_Lines]:
+def _in_turn(recordings: Iterable[tuple[_Claim, _Lines]]) -> list[_Lines]:
     """The lines of recordings that follow one another as one text: a sentence said again after a reconnect needs a
     stored line of its own. Recordings that overlap by more than ``_NEAR``, as two devices in one room do, stay apart.
+    Each comes with the time of its whole text, so that a pass which finds some lines on the card groups alike.
     """
     texts: list[tuple[datetime, _Lines]] = []
-    for lines in sorted(recordings, key=lambda lines: lines[0][1][:2]):
-        end = max(span[1] for _, span in lines)
+    for (start, end), lines in sorted(recordings, key=lambda recording: recording[0]):
         for k, (stop, text) in enumerate(texts):
-            if stop - lines[0][1][0] <= timedelta(seconds=_NEAR):
+            if stop - start <= timedelta(seconds=_NEAR):
                 texts[k] = (end, text + lines)
                 break
         else:
@@ -296,50 +323,58 @@ def _in_turn(recordings: Iterable[_Lines]) -> list[_Lines]:
     return [text for _, text in texts]
 
 
-def _compare(card: Mapping[str, Any], replaced: list[_Span], recordings: Mapping[str, Any]) -> Repeats:
+def _compare(card: Mapping[str, Any], replaced: list[tuple[str, _Span]], recordings: Mapping[str, Any]) -> Compared:
     stored = _segments(card)
     on_card = {s.get('id'): _span(s, card['started_at'])[2].strip() for s in [*stored, *unsplit_lines(stored)]}
     slack = sync_repeats.WINDOW
-    heard: list[_Lines] = []
+    heard: list[tuple[_Claim, _Lines]] = []
+    claimed: list[_Claim] = []
     for rid, recording in recordings.items():
         # Only a recording whose audio this card holds can have replaced its text here.
-        claims = [
-            (c['start'] - slack, c['end'] + slack)
-            for c in recording.get('claims') or ()
-            if c['conversation_id'] == card['id']
-        ]
+        claims = [(c['start'], c['end']) for c in recording.get('claims') or () if c['conversation_id'] == card['id']]
         origin = recording.get('started_at') or recording.get('recorded_start')
         if not claims or origin is None:
             continue
         lines = [
             ((rid, s['id']), span)
             for s in _segments(recording)
-            # A line the card holds in full needs no answer and takes none. One it holds in part is compared again.
-            if s.get('id') and on_card.get(s['id']) != (span := _span(s, origin))[2].strip()
-            if any(a <= span[1] and span[0] <= b for a, b in claims)
+            if s.get('id')
+            if any(a - slack <= (span := _span(s, origin))[1] and span[0] <= b + slack for a, b in claims)
         ]
         if lines:
-            heard.append(sorted(lines, key=lambda line: line[1][:2]))
-    result: Repeats = {}
-    old = _words(replaced)
+            claimed += claims
+            time = min(span[0] for _, span in lines), max(span[1] for _, span in lines)
+            # A line the card holds in full needs no answer and takes none. One it holds in part is compared again.
+            lines = [line for line in lines if on_card.get(line[0][1]) != line[1][2].strip()]
+            heard.append((time, sorted(lines, key=lambda line: line[1][:2])))
+    # The words of a recording that is gone or arrived undecoded are not known to be replaced: nothing here can say so.
+    replaced = [
+        (sid, span) for sid, span in replaced if any(a <= span[0] + (span[1] - span[0]) / 2 <= b for a, b in claimed)
+    ]
+    words: Repeats = {}
+    old = _words([span for _, span in replaced])
+    answered: set[str] = set()
     taken: dict[int, float] = {}  # stored word -> when the recording it answers for said it
+    wordings: dict[int, float] = {}  # the same, where the two wrote it differently
     for text in _in_turn(heard):
         new = _words([span for _, span in text])
-        shown = _shown(new, old, taken)
-        kept = _new_words(new, old, shown, taken)
-        taken.update({j: new[i].at for i, j in shown.items() if j not in taken})
+        shown = _shown(new, old, {**wordings, **taken})
+        reworded, used = _reworded(new, old, shown, taken, wordings)
+        answered.update(replaced[old[j].line][0] for j in [*used, *shown.values()])
+        taken = {**{j: new[i].at for i, j in shown.items()}, **taken}
+        wordings = {**used, **wordings}
         begin = 0
         for line, (_, _, said) in text:
-            count = len(_tokens(said))
-            if not all(kept[begin : begin + count]):
-                result[line] = kept[begin : begin + count]
-            begin += count
-    return result
+            kept = [i not in shown and i not in reworded for i in range(begin, begin + len(_tokens(said)))]
+            begin += len(kept)
+            if not all(kept):
+                words[line] = kept
+    return Compared(words, frozenset(answered))
 
 
 def trim(lines: Iterable[dict], words: Mapping[tuple[str, str], list[bool]]) -> list[dict]:
     """``lines`` with only the words the card does not show yet; one it shows in full is marked
-    ``sync_repeats.HIDDEN``. ``words``: the card's entry of ``repeats``."""
+    ``sync_repeats.HIDDEN``. ``words``: those of the card's entry of ``repeats``."""
     result = []
     for line in lines:
         kept = words.get((line['conversation_id'], line['segment'].get('id')))

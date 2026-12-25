@@ -306,6 +306,19 @@ async def test_a_recording_that_arrives_undecoded_stops_nothing(world, how, raw)
     assert [shown.count(word) for word in ' '.join([*heard, 'some new words']).split()] == [1] * 39
 
 
+@pytest.mark.parametrize('how', ['undecoded', 'gone'])
+def test_a_recording_that_cannot_be_read_answers_for_nothing(how):
+    """Its last sentence is on the card. The next recording begins with the same one, and its phone missed that. Nobody
+    can say that the stored line was replaced, so both stay."""
+    said, more = ' '.join(speech(8)), ' '.join(speech(12, seed=2))
+    card = card_of([segment('x0', 0, 3.2, said), segment('y0', 12, 16.8, more)])
+    x = {**recording_of('x', [segment('x0', 0, 3.2, said)]), 'transcript_segments': 'not decoded'}
+    y = recording_of('y', [segment('new0', 8.8, 12, said), segment('new1', 12, 16.8, more)])
+    y['claims'][0]['start'] += timedelta(seconds=8.8)
+    found = replaced_text.repeats([card], {'x': x, 'y': y} if how == 'undecoded' else {'y': y})
+    assert found['card'].words == {('y', 'new1'): [False] * 12} and found['card'].answered == {'y0'}
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize('heard', ['both', 'one'])
 async def test_a_sentence_said_twice_stays_twice(world, heard):
@@ -317,6 +330,40 @@ async def test_a_sentence_said_twice_stays_twice(world, heard):
     world.record(server(said, 7))
     assert await world.go() == 'committed'
     assert sorted(world.words()) == sorted(' '.join([first, second, second, last]).split())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('again', [1, 6, 12])
+@pytest.mark.parametrize('full', [False, True], ids=['room', 'full'])
+async def test_a_sentence_the_phone_heard_once_inside_a_longer_line_stays_twice(world, monkeypatch, again, full):
+    """The server writes one line, "A S S B". Only the second S is new. It has the words and the place of the stored S,
+    which has already answered for the first one, so the card's own append check must not drop it."""
+    before, after = texts(2)
+    said = 'yes' if again == 1 else ' '.join(speech(again, seed=3))
+    heard = phone(before, said, after, step=6.0)
+    if full:
+        monkeypatch.setattr(size_check, 'storable', lambda *args: True)
+        monkeypatch.setattr(locked_append, 'overflows', lambda *args: 'evidence')
+    await world.publish(heard)
+    whole = segment('srv0', 0, heard[-1]['end'], ' '.join([before, said, said, after]), scope='final:batch:unit-1')
+    world.record([whole])
+    assert await world.go() == 'committed'
+    assert sorted(world.words()) == sorted(' '.join([before, said, said, after]).split())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('size', [None, 46, 52])
+async def test_a_long_passage_said_again_stays_twice(world, size):
+    """The phone heard only the first of two copies of a passage; the server heard both, in other lines."""
+    first, last = texts(2)
+    said = ' '.join(speech(40, seed=4))
+    one, two = (segment(f'say{i}', 6 + i * 18, 22 + i * 18, said) for i in range(2))
+    end = two['end'] + 1
+    around = [*phone(first), segment('last', end, end + 4.8, last)]
+    await world.publish([around[0], one, around[1]])
+    world.record(server([around[0], one, two, around[1]], size))
+    assert await world.go() == 'committed'
+    assert sorted(world.words()) == sorted(' '.join([first, said, said, last]).split())
 
 
 @pytest.mark.asyncio
@@ -465,7 +512,7 @@ def lines_of(rid, segments):
 def told(card_lines, *recordings):
     """Per recording line: the text that is added to the card, or None."""
     rows = {f'r{i}': recording_of(f'r{i}', lines) for i, lines in enumerate(recordings)}
-    words = replaced_text.repeats([card_of(card_lines)], rows).get('card', {})
+    words = replaced_text.repeats([card_of(card_lines)], rows).get('card', replaced_text.NOTHING).words
     lines = [line for rid, row in rows.items() for line in lines_of(rid, row['transcript_segments'])]
     return {
         line['segment']['id']: None if line.get(sync_repeats.HIDDEN) else line['text']
@@ -707,6 +754,29 @@ def test_another_wording_needs_a_stored_line_no_other_recording_answers_for():
     two = [segment('b0', 0.2, 5, more), segment('b1', 9, 11.8, 'we ken all sea the olt hause')]
     two.append(segment('b2', 12.2, 17, other))
     assert told(card, one, two)['b1'] == 'we ken all sea the olt hause'
+
+
+@pytest.mark.parametrize('later, shown', [(0.3, None), (6.5, 'okay see you tomorrow then')])
+def test_another_wording_of_one_moment_answers_for_no_later_one(later, shown):
+    """The first device's new text misspells the stored line. The second device hears the same moment, or hears it said
+    back a little later."""
+    more, other = ' '.join(speech(12)), ' '.join(speech(12, seed=2))
+    card = [segment('old0', 0, 4.8, more), segment('old1', 5, 7, 'okay see you tomorrow then')]
+    one = [segment('a0', 0, 4.8, more), segment('a1', 5, 7, 'okey sea yu tomorow than')]
+    two = [segment('b0', 0.3, 5.1, more), segment('b1', 5 + later, 7 + later, 'okay see you tomorrow then')]
+    assert told([*card, segment('old2', 14, 18.8, other)], one, two)['b1'] == shown
+
+
+def test_the_next_pass_decides_the_same():
+    """Two devices, and the second one goes on after the first. The first pass adds a line; the next one finds it on the
+    card and must still compare the devices apart."""
+    said, more, late = (' '.join(speech(8, seed=i)) for i in range(3))
+    card = [segment('old0', 0, 3.2, said), segment('old1', 20, 23.2, late)]
+    one = [segment('a0', 0, 3.2, said), segment('a1', 4, 7.2, more)]
+    two = [segment('b0', 0.4, 3.6, said), segment('b1', 20, 23.2, late)]
+    first = told(card, one, two)
+    assert first == {'a0': None, 'a1': more, 'b0': None, 'b1': None}
+    assert told([*card, segment('a1', 4, 7.2, more)], one, two) == {**first, 'a1': more}
 
 
 def test_a_recording_of_another_card_is_not_compared():
