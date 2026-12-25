@@ -313,7 +313,7 @@ async def update_google_calendar_event(
     end_time: Optional[datetime] = None,
     description: Optional[str] = None,
     location: Optional[str] = None,
-    attendees: Optional[List[str]] = None,
+    attendees: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Update an existing calendar event.
@@ -326,7 +326,8 @@ async def update_google_calendar_event(
         end_time: Optional new end time (datetime with timezone)
         description: Optional new description
         location: Optional new location
-        attendees: Optional new list of attendee email addresses (replaces existing attendees)
+        attendees: Optional new guest entries. Google replaces the whole list, so pass existing guests'
+            entries unchanged to keep their replies.
 
     Returns:
         Updated event data
@@ -370,7 +371,7 @@ async def update_google_calendar_event(
         event_body['location'] = location
 
     if attendees is not None:
-        event_body['attendees'] = [{'email': email} for email in attendees]
+        event_body['attendees'] = attendees
 
     if not event_body:
         raise Exception("No fields provided to update")
@@ -1643,7 +1644,8 @@ async def update_calendar_event_tool(
         update_location = location if location is not None else None
 
         # Handle attendees
-        update_attendees: Optional[List[str]] = None
+        update_attendees: Optional[List[Dict[str, Any]]] = None
+        current_attendees: List[Dict[str, Any]] = current_event.get('attendees') or []
         if set_attendees is not None:
             # Replace all attendees
             attendee_strings = [a.strip() for a in set_attendees.split(',') if a.strip()]
@@ -1660,19 +1662,23 @@ async def update_calendar_event_tool(
             if unresolved_attendees:
                 return f"Error: Could not find email addresses for the following attendees: {', '.join(unresolved_attendees)}. Please provide email addresses directly or ensure these contacts exist in your Google Contacts."
 
-            update_attendees = resolved_emails
+            entries = {a['email'].lower(): a for a in current_attendees if a.get('email')}
+            update_attendees = list(
+                {email.lower(): entries.get(email.lower(), {'email': email}) for email in resolved_emails}.values()
+            )
         elif add_attendees is not None or remove_attendees is not None:
             # Modify existing attendees
-            current_attendees = current_event.get('attendees', [])
-            current_emails: List[str] = [a.get('email') for a in current_attendees if a.get('email')]
+            update_attendees = list(current_attendees)
+            current_emails: List[str] = [a['email'] for a in current_attendees if a.get('email')]
 
             # Add attendees
             if add_attendees:
                 attendee_strings = [a.strip() for a in add_attendees.split(',') if a.strip()]
                 for attendee in attendee_strings:
                     email = await resolve_attendee_to_email(access_token, attendee)
-                    if email and email not in current_emails:
+                    if email and email.lower() not in {current.lower() for current in current_emails}:
                         current_emails.append(email)
+                        update_attendees.append({'email': email})
                     elif not email:
                         return f"Error: Could not find email address for attendee: {attendee}. Please provide email address directly or ensure this contact exists in your Google Contacts."
 
@@ -1691,9 +1697,8 @@ async def update_calendar_event_tool(
                                 emails_to_remove.append(current_email)
                                 break
 
-                current_emails = [e for e in current_emails if e not in emails_to_remove]
-
-            update_attendees = current_emails
+                removed = {email.lower() for email in emails_to_remove}
+                update_attendees = [a for a in update_attendees if (a.get('email') or '').lower() not in removed]
 
         if new_start_dt and not new_end_dt:
             new_end_dt = _shifted_end(current_event, new_start_dt)
@@ -1722,7 +1727,7 @@ async def update_calendar_event_tool(
             if update_location:
                 result += f"   Location: {update_location}\n"
             if update_attendees is not None:
-                result += f"   Attendees: {', '.join(update_attendees)}\n"
+                result += f"   Attendees: {', '.join(str(a.get('email', '')) for a in update_attendees)}\n"
             event_link = updated_event.get('htmlLink', '')
             if event_link:
                 result += f"   View event: {event_link}"
