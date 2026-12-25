@@ -837,6 +837,8 @@ export function syncTaskActionItemsOn(
      *  the user hard-deleted locally whose DELETE is still resolving. Consulted only
      *  on the fresh-insert path (a tombstoned id has no local row to update). */
     isTombstoned?: (backendId: string) => boolean
+    /** Update rows only: an item with no local row was deleted here meanwhile. */
+    onlyExisting?: boolean
   }
 ): { skipped: number; adopted: number; inserted: number; updated: number } {
   const overrideStagedDeletions = opts.overrideStagedDeletions ?? false
@@ -867,7 +869,7 @@ export function syncTaskActionItemsOn(
       // DELETE is still resolving. A stale/racing hydrate list must not resurrect it
       // via a fresh insert (or orphan-adoption) — skip until the engine clears the
       // tombstone (delete confirmed, or the row honestly restored).
-      if (opts.isTombstoned?.(item.backendId)) {
+      if (opts.onlyExisting || opts.isTombstoned?.(item.backendId)) {
         skipped++
         continue
       }

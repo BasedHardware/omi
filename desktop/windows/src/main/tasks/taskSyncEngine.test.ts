@@ -78,7 +78,7 @@ vi.mock('../ipc/db', () => ({
       backendId,
       field,
       value,
-      base: null,
+      base: 'from server', // what backendItem() holds
       inDoubt: null
     }))
   },

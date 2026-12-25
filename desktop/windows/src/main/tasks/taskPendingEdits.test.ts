@@ -263,12 +263,29 @@ describe('an edit made while the server could not be reached', () => {
 })
 
 describe('an edit made now', () => {
-  it('is the newest change, so it wins over a server value this PC had not seen', async () => {
+  it('does not write over a newer server value this PC had not seen', async () => {
     const { engine } = await start()
     change({ description: 'phone, yesterday' })
-    engine.updateTask('b1', { description: B })
+    engine.updateTask('b1', { description: B, dueAt: DUE })
     await flush()
-    expect(remote!.description).toBe(B)
+    expect(writes()).toEqual([{ due_at: new Date(DUE).toISOString() }])
+    expect(remote!.description).toBe('phone, yesterday')
+    expect(local()).toMatchObject({ description: 'phone, yesterday', dueAt: DUE })
+    expect(waiting()).toEqual([])
+    expect(h.send).toHaveBeenCalledWith(
+      'tasks:opFailed',
+      expect.objectContaining({ op: 'update', message: expect.stringContaining('another device') })
+    )
+  })
+
+  it('and changed again while it is on its way arrives as last typed', async () => {
+    const { engine } = await start()
+    engine.updateTask('b1', { description: B })
+    engine.updateTask('b1', { description: C })
+    await flush()
+    engine.updateTask('b1', { description: A })
+    await flush()
+    expect(remote!.description).toBe(A)
     expect(h.send).not.toHaveBeenCalledWith('tasks:opFailed', expect.anything())
   })
 
@@ -367,6 +384,48 @@ describe('an edit of a task that is then deleted', () => {
     await flush()
     expect(writes()).toHaveLength(method === 'PATCH' ? 1 : 0)
     expect(local()).toBeUndefined() // the late answer does not bring the task back
+  })
+
+  it.each([
+    ['a refused edit', 404],
+    ['a refused edit', 422],
+    ['a saved edit', 200],
+    ['a late tick', 200]
+  ])('stays deleted after %s (%i), also once the delete is confirmed', async (what, status) => {
+    const { engine } = await start()
+    const route = h.netFetch.getMockImplementation()!
+    const before = { ...remote }
+    let release = (): void => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    h.netFetch.mockImplementation(async (url: string, init: { method: string }) => {
+      if (init.method !== 'PATCH') return route(url, init)
+      await held
+      return { ok: status < 300, status, json: async () => before }
+    })
+    if (what === 'a late tick') engine.toggleTask('b1', true)
+    else engine.updateTask('b1', { description: B })
+    await flush()
+    engine.deleteTask('b1')
+    await flush()
+    expect(engine.__isTombstonedForTest('b1')).toBe(false) // confirmed: no guard is left
+    release()
+    await flush()
+    expect(local()).toBeUndefined()
+    expect(h.send).not.toHaveBeenCalledWith('tasks:opFailed', expect.anything())
+  })
+
+  it('does not store the old answer when another device deleted it before the write', async () => {
+    const { engine } = await start()
+    const route = h.netFetch.getMockImplementation()!
+    h.netFetch.mockImplementation(async (url: string, init: { method: string }) => {
+      if (init.method === 'PATCH') remote = null
+      return route(url, init)
+    })
+    engine.updateTask('b1', { description: B })
+    await flush()
+    expect(local()!.description).toBe(B) // untouched until the next census removes the row
+    expect(waiting()).toEqual([])
+    expect(h.send).not.toHaveBeenCalledWith('tasks:opFailed', expect.anything())
   })
 
   it('is forgotten when another device deleted the task', async () => {

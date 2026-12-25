@@ -814,6 +814,13 @@ export function toggleTask(backendId: string, completed: boolean): void {
   if (completed) void promoteIfNeeded()
 }
 
+/** Store the server's answer to a change of one task. The task may have been deleted since,
+ *  so this never adds it back. */
+function absorbEcho(item: BackendActionItem): void {
+  const now = Date.now()
+  syncTaskActionItems([mapBackendItem(item, now)], { now, isTombstoned, onlyExisting: true })
+}
+
 async function pushToggle(backendId: string, completed: boolean, epoch: number): Promise<void> {
   const session = getBackendSession()
   if (!session) return
@@ -826,6 +833,7 @@ async function pushToggle(backendId: string, completed: boolean, epoch: number):
       if (!(await sendEdits(backendId, epoch))) throw new Error('unanswered edit')
       if (getSessionEpoch() !== epoch) return
     }
+    if (isTombstoned(backendId)) return // deleted while this waited its turn
     const res = await apiFetch(
       'PATCH',
       `/v1/action-items/${encodeURIComponent(backendId)}`,
@@ -835,7 +843,7 @@ async function pushToggle(backendId: string, completed: boolean, epoch: number):
     if (!res.ok) throw new HttpError(res.status)
     const item = (await res.json()) as BackendActionItem
     if (getSessionEpoch() !== epoch) return
-    syncTaskActionItems([mapBackendItem(item, Date.now())], { now: Date.now(), isTombstoned })
+    absorbEcho(item)
     broadcastTasksChanged()
   } catch (e) {
     console.warn('[tasks] toggle sync failed — reverting:', errName(e))
@@ -849,8 +857,9 @@ async function pushToggle(backendId: string, completed: boolean, epoch: number):
 // --- Task edits ---------------------------------------------------------------
 // The ID census never sees an in-place edit, so an edit the server did not take is kept in
 // task_pending_edits and sent again. A resend must not undo a newer change from another
-// device: it reads the task first and sends a field only when the server still holds what
-// it held before this edit. After a lost answer the value alone cannot show that (the
+// device, and neither must a first send from a list that was out of date: every send reads
+// the task first and writes a field only when the server still holds what it held before
+// this edit; otherwise the server's value stays and the person is told. After a lost answer the value alone cannot show that (the
 // other device may have set it back), so the task's updated_at has to match too.
 // The route takes no expected version: a change made between that read and the write is
 // still overwritten. Closing that needs a precondition on the server.
@@ -897,7 +906,7 @@ export function updateTask(backendId: string, fields: TaskUpdateFields): void {
   broadcastTasksChanged()
   if (fields.completed !== undefined) toggleTask(backendId, fields.completed)
   if (Object.keys(edit).length > 0)
-    void inTaskOrder(backendId, (epoch) => sendEdits(backendId, epoch, edit))
+    void inTaskOrder(backendId, (epoch) => sendEdits(backendId, epoch))
 }
 
 /** Whether the server still holds what it held before this edit, or our own earlier send. */
@@ -907,14 +916,9 @@ function isUnchangedSince(edit: PendingEdit, server: SyncActionItem): boolean {
   return server.updatedAt === edit.inDoubt.serverUpdatedAt || theirs === edit.inDoubt.value
 }
 
-/** Send a task's waiting edits. `typedNow` holds the fields the person has just edited: that
- *  is the newest change there is, so it is sent whatever the server holds. False means the
- *  server could not be reached or is busy, so asking for other tasks is no use either. */
-async function sendEdits(
-  backendId: string,
-  epoch: number,
-  typedNow: TaskEdit = {}
-): Promise<boolean> {
+/** Send a task's waiting edits. False means the server could not be reached or is busy, so
+ *  asking for other tasks is no use either. */
+async function sendEdits(backendId: string, epoch: number): Promise<boolean> {
   const uid = taskOwner()
   if (!uid || !getBackendSession()) return false
   // Deleting a task removes its rows, so look again after every wait.
@@ -939,7 +943,7 @@ async function sendEdits(
     lockedItemSkips.delete(backendId)
     const server = mapBackendItem(item, Date.now())
     const reaching = edits.filter((e) => (server[e.field] ?? null) !== e.value)
-    const sent = reaching.filter((e) => e.field in typedNow || isUnchangedSince(e, server))
+    const sent = reaching.filter((e) => isUnchangedSince(e, server))
     edits.filter((e) => !reaching.includes(e)).forEach(dropPendingEdit)
     const lost = reaching.filter((e) => !sent.includes(e))
     if (sent.length > 0) {
@@ -947,17 +951,23 @@ async function sendEdits(
       const body = updateBody(Object.fromEntries(sent.map((e) => [e.field, e.value])))
       const res = await apiFetch('PATCH', path, body, external)
       if (getSessionEpoch() !== epoch) return false
+      const edits = waiting()
+      if (edits.length === 0) return true // deleted while the request was out
+      if (res.status === 404) {
+        edits.forEach(dropPendingEdit) // deleted on another device since the read
+        return true
+      }
       if (!res.ok) {
         // Only a 4xx proves the write did not happen: a 5xx can come after it.
         if (res.status >= 400 && res.status < 500 && res.status !== 408)
           for (const e of sent) answerEdit(e, false)
-        refused = [400, 404, 409, 422].includes(res.status) // sending it again cannot help
+        refused = [400, 409, 422].includes(res.status) // sending it again cannot help
         if (!refused) throw new HttpError(res.status)
         lost.push(...sent)
       } else {
         item = (await res.json()) as BackendActionItem
         if (getSessionEpoch() !== epoch) return false
-        if (waiting().length === 0) return true // deleted while the request was out
+        if (waiting().length === 0) return true // deleted while the answer was read
         for (const e of sent) answerEdit(e, true)
       }
     }
@@ -975,7 +985,7 @@ async function sendEdits(
           : 'This task was changed on another device. That change was kept.'
       })
     }
-    syncTaskActionItems([mapBackendItem(item, Date.now())], { now: Date.now(), isTombstoned })
+    absorbEcho(item)
     broadcastTasksChanged()
     return true
   } catch (e) {

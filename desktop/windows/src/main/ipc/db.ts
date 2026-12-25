@@ -2165,12 +2165,14 @@ export function syncTaskActionItems(
     overrideStagedDeletions?: boolean
     now?: number
     isTombstoned?: (backendId: string) => boolean
+    onlyExisting?: boolean
   }
 ): { skipped: number; adopted: number; inserted: number; updated: number } {
   return syncTaskActionItemsOn(taskStoreDb(), items, {
     overrideStagedDeletions: opts?.overrideStagedDeletions,
     now: opts?.now ?? Date.now(),
-    isTombstoned: opts?.isTombstoned
+    isTombstoned: opts?.isTombstoned,
+    onlyExisting: opts?.onlyExisting
   })
 }
 
