@@ -229,3 +229,47 @@ def test_optional_screen_capability_outage_preserves_subscription_http(monkeypat
         outcome='degraded',
         log=route.logger,
     )
+
+
+@pytest.mark.parametrize('platform, shown_end', [('ios', 111), ('android', 111), ('macos', 222)])
+def test_a_released_phone_app_reads_the_day_a_cancel_would_end_the_plan(
+    monkeypatch, subscription_http_route, platform, shown_end
+):
+    """Released phone apps promise access until this date. The desktop apps cancel in Stripe's portal and show none."""
+    import asyncio
+    from types import SimpleNamespace
+
+    route = subscription_http_route
+    stored = Subscription(plan='plus', stripe_subscription_id='sub_1', current_period_end=222)
+
+    def refresh(_uid, subscription, *, force_refresh, stripe_snapshot):
+        if stripe_snapshot is not None:
+            stripe_snapshot.update(id='sub_1', status='active')
+        return subscription
+
+    async def shown_period_end(uid, sub, stored_end):
+        assert (uid, sub['id'], stored_end) == ('synthetic', 'sub_1', 222)
+        return 111
+
+    quota = SimpleNamespace(to_client_dict=lambda: {'has_access': True, 'is_paid': True})
+    chat = {'limit': None, 'used': 0, 'allowed': True, 'unit': 'questions', 'reset_at': None}
+    monkeypatch.setattr(route.unpaid_cancellation, 'shown_period_end', shown_period_end)
+    monkeypatch.setattr(route.users_db, 'is_byok_active', lambda _uid: False)
+    monkeypatch.setattr(route, 'is_marketplace_reviewer', lambda _uid: False)
+    for name in ('get_user_subscription', 'get_user_valid_subscription'):
+        monkeypatch.setattr(route, name, lambda _uid: stored.model_copy())
+    monkeypatch.setattr(route, 'reconcile_basic_plan_with_stripe', AsyncMock())
+    monkeypatch.setattr(route.screen_vector_entitlements, 'needs_billed_identity', lambda *a, **k: True)
+    monkeypatch.setattr(route.screen_vector_entitlements, 'refresh_subscription', refresh)
+    monkeypatch.setattr(route, 'free_plan_has_monthly_minutes', lambda *a: False)
+    monkeypatch.setattr(route, '_read_subscription_usage', lambda *a: {})
+    monkeypatch.setattr(route, 'get_paid_plan_definitions', lambda: [])
+    monkeypatch.setattr(route, 'should_hide_subscription_ui', lambda *a: False)
+    monkeypatch.setattr(route.auto_monthly, 'monthly_move', lambda _uid: None)
+    monkeypatch.setattr(route, 'get_phone_call_quota_snapshot', lambda _uid: quota)
+    monkeypatch.setattr(route, 'get_chat_quota_snapshot', lambda *a, **k: chat)
+
+    read = asyncio.run(route._user_subscription_response('synthetic', platform, '1.0.528', {}, None))
+
+    assert read.subscription.current_period_end == shown_end
+    assert read.subscription.plan != 'basic' and read.subscription.cancel_at_period_end is False

@@ -71,6 +71,7 @@ vi.mock('@/lib/api', () => ({
   createCheckoutSession: mocks.checkout,
   upgradeSubscription: mocks.upgrade,
   cancelSubscription: mocks.cancel,
+  getCancelNotice: vi.fn(async () => null),
 }));
 vi.mock('@/lib/planStorefrontGate', () => ({
   PlanStorefrontGate: { sheetEnabled: async () => false },

@@ -29,6 +29,7 @@ vi.mock('@/lib/api', () => ({
   createCheckoutSession: (...args: [string, string?]) => createCheckoutSession(...args),
   upgradeSubscription: (priceId: string) => upgradeSubscription(priceId),
   cancelSubscription: vi.fn(),
+  getCancelNotice: vi.fn(async () => null),
   getCustomerPortal: vi.fn(),
   getUserSubscription: vi.fn(),
 }));

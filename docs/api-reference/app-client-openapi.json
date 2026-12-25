@@ -27927,6 +27927,17 @@
             "title": "Message",
             "type": "string"
           },
+          "notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notice"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -32612,6 +32623,17 @@
       },
       "RetentionOfferResponse": {
         "properties": {
+          "cancel_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel Notice"
+          },
           "currency": {
             "anyOf": [
               {
@@ -75709,6 +75731,22 @@
         "operationId": "get_retention_offer_endpoint_v1_payments_retention_offer_get",
         "parameters": [
           {
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Locale"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -75940,6 +75978,22 @@
       "delete": {
         "operationId": "cancel_subscription_endpoint_v1_payments_subscription_delete",
         "parameters": [
+          {
+            "in": "query",
+            "name": "locale",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Locale"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",

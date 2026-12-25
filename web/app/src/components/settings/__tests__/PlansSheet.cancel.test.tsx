@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const cancelSubscription = vi.fn();
+const getCancelNotice = vi.fn();
 
 vi.mock('posthog-js', () => ({
   default: {
@@ -18,6 +19,7 @@ vi.mock('@/lib/api', () => ({
   createCheckoutSession: vi.fn(),
   upgradeSubscription: vi.fn(),
   cancelSubscription: (...args: unknown[]) => cancelSubscription(...args),
+  getCancelNotice: () => getCancelNotice(),
   getCustomerPortal: vi.fn(),
   getUserSubscription: vi.fn(),
 }));
@@ -60,13 +62,24 @@ function renderSheet() {
 
 async function confirmCancel() {
   fireEvent.click(await screen.findByRole('button', { name: 'Cancel Subscription' }));
-  const dialog = await screen.findByRole('dialog', { name: 'Cancel Subscription?' });
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel Subscription' }));
+  await waitFor(() => expect(confirmButton().disabled).toBe(false));
+  fireEvent.click(confirmButton());
+}
+
+function cancelDialog() {
+  return within(screen.getByRole('dialog', { name: 'Cancel Subscription?' }));
+}
+
+function confirmButton() {
+  return cancelDialog().getByRole<HTMLButtonElement>('button', {
+    name: 'Cancel Subscription',
+  });
 }
 
 describe('PlansSheet cancel', () => {
   beforeEach(() => {
     cancelSubscription.mockReset();
+    getCancelNotice.mockReset().mockResolvedValue(null);
   });
 
   it('treats the server "ok" answer as a recorded cancellation', async () => {
@@ -83,6 +96,54 @@ describe('PlansSheet cancel', () => {
     expect(screen.queryByText('Subscription scheduled for cancellation.')).toBeNull();
     expect(screen.queryByText('Failed to cancel subscription')).toBeNull();
   });
+
+  it.each([
+    [null, /remain active until December (19|20), 2026/],
+    ['A payment for this period has already started.', /already started/],
+  ])('says what the server knows about the period (%s)', async (notice, text) => {
+    getCancelNotice.mockResolvedValue(notice);
+    renderSheet();
+    expect(getCancelNotice).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel Subscription' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Cancel Subscription?' });
+    expect(await within(dialog).findByText(text)).toBeTruthy();
+    expect(within(dialog).queryAllByText(/remain active/)).toHaveLength(notice ? 0 : 1);
+  });
+
+  it('promises no end date and waits until the server has answered', async () => {
+    let answer: (notice: string | null) => void = () => {};
+    getCancelNotice.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    renderSheet();
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel Subscription' }));
+
+    expect(cancelDialog().getByText(/^Checking when/)).toBeTruthy();
+    expect(cancelDialog().queryByText(/remain active/)).toBeNull();
+    expect(confirmButton().disabled).toBe(true);
+
+    answer(null);
+    expect(await cancelDialog().findByText(/remain active/)).toBeTruthy();
+    expect(confirmButton().disabled).toBe(false);
+  });
+
+  it.each(['fails', 'never answers'])(
+    'still lets the owner cancel when the check %s',
+    async (how) => {
+      if (how === 'fails') getCancelNotice.mockRejectedValue(new Error('down'));
+      else getCancelNotice.mockReturnValue(new Promise(() => {}));
+      renderSheet();
+      fireEvent.click(await screen.findByRole('button', { name: 'Cancel Subscription' }));
+
+      const text = /couldn't check when your plan would end/;
+      expect(
+        await cancelDialog().findByText(text, undefined, { timeout: 7000 }),
+      ).toBeTruthy();
+      expect(cancelDialog().queryByText(/remain active/)).toBeNull();
+      expect(confirmButton().disabled).toBe(false);
+    },
+    10000,
+  );
 
   it("shows the server's refusal and keeps the plan", async () => {
     cancelSubscription.mockResolvedValue({

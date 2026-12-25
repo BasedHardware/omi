@@ -1,5 +1,6 @@
 'use client';
 
+import { useCancelNotice } from '@/components/settings/useCancelNotice';
 import { useCheckoutCode } from '@/components/settings/useCheckoutCode';
 import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
 
@@ -248,6 +249,7 @@ function ConfirmDialog({
   onCancel,
   isDestructive = false,
   isLoading = false,
+  confirmDisabled = false,
 }: {
   isOpen: boolean;
   title: string;
@@ -257,6 +259,7 @@ function ConfirmDialog({
   onCancel: () => void;
   isDestructive?: boolean;
   isLoading?: boolean;
+  confirmDisabled?: boolean;
 }) {
   if (!isOpen) return null;
 
@@ -298,7 +301,7 @@ function ConfirmDialog({
           </button>
           <button
             onClick={onConfirm}
-            disabled={isLoading}
+            disabled={isLoading || confirmDisabled}
             className={cn(
               'flex items-center gap-2 rounded-xl px-4 py-2 font-medium',
               isDestructive
@@ -926,6 +929,12 @@ export function UsageSectionContent({
       year: 'numeric',
     });
   };
+  const cancelNotice = useCancelNotice(
+    showCancelConfirm,
+    subscription?.current_period_end
+      ? formatDate(subscription.current_period_end)
+      : undefined,
+  );
 
   // Get usage for selected period
   const usage = allUsage ? allUsage[selectedPeriod] : null;
@@ -1591,18 +1600,13 @@ export function UsageSectionContent({
       <ConfirmDialog
         isOpen={showCancelConfirm}
         title="Cancel Subscription?"
-        message={
-          subscription?.current_period_end
-            ? `Your subscription will remain active until ${formatDate(
-                subscription.current_period_end,
-              )}. After that, you'll be moved to the Free plan.`
-            : "Are you sure you want to cancel your subscription? You'll lose access to unlimited features."
-        }
+        message={cancelNotice.text}
         confirmLabel="Cancel Subscription"
         onConfirm={handleCancelSubscription}
         onCancel={() => setShowCancelConfirm(false)}
         isDestructive={true}
         isLoading={isCanceling}
+        confirmDisabled={cancelNotice.isChecking}
       />
     </div>
   );

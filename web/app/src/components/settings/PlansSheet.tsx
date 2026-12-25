@@ -1,5 +1,6 @@
 'use client';
 
+import { useCancelNotice } from '@/components/settings/useCancelNotice';
 import { useCheckoutCode } from '@/components/settings/useCheckoutCode';
 import { CHECKOUT_POPUP_BLOCKED, openCheckoutWindow } from '@/lib/checkoutWindow';
 
@@ -164,6 +165,12 @@ export function PlansSheet({
       year: 'numeric',
     });
   };
+  const cancelNotice = useCancelNotice(
+    showCancelConfirm,
+    subscription?.current_period_end
+      ? formatDate(subscription.current_period_end)
+      : undefined,
+  );
 
   const handleSubscribe = async () => {
     if (isUnknownPlan || !selectedPriceId) return;
@@ -574,18 +581,13 @@ export function PlansSheet({
         open={showCancelConfirm}
         onOpenChange={setShowCancelConfirm}
         title="Cancel Subscription?"
-        description={
-          subscription?.current_period_end
-            ? `Your subscription will remain active until ${formatDate(
-                subscription.current_period_end,
-              )}. After that, you'll be moved to the Free plan.`
-            : "Are you sure you want to cancel your subscription? You'll lose access to unlimited features."
-        }
+        description={cancelNotice.text}
         confirmLabel="Cancel Subscription"
         cancelLabel="Keep Subscription"
         variant="danger"
         onConfirm={handleCancelSubscription}
         isLoading={isCanceling}
+        confirmDisabled={cancelNotice.isChecking}
       />
     </>
   );

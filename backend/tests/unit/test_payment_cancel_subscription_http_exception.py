@@ -335,3 +335,19 @@ def test_missing_pointer_still_reaches_legacy_customer_subscription(cancellation
     assert cancellation.client.delete('/v1/payments/subscription').status_code == 200
     cancellation.modify.assert_called_once_with('sub_legacy', cancel_at_period_end=True)
     cancellation.update.assert_not_called()
+
+
+@pytest.mark.parametrize('ended_at, stored_end', [(None, None), (100, 100), (300, None)])
+def test_a_plan_that_ended_early_is_stored_as_over(monkeypatch, ended_at, stored_end):
+    users_db = payment.users_db
+    row = {'subscription': {'plan': 'plus', 'stripe_subscription_id': 'sub_1', 'current_period_end': 200}}
+    written = {}
+    document = SimpleNamespace(get=lambda **_: SimpleNamespace(to_dict=lambda: row))
+    store = SimpleNamespace(collection=lambda _: SimpleNamespace(document=lambda _: document))
+    transaction = SimpleNamespace(update=lambda _document, updates: written.update(updates))
+    monkeypatch.setattr(users_db, 'db', store)
+    monkeypatch.setattr(users_db, 'run_transactional', lambda _db, clear, **_: clear.to_wrap(transaction))
+    monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
+    assert users_db.clear_stripe_renewal_state.__wrapped__('user-1', 'sub_1', ended_at=ended_at) is True
+    assert written.get('subscription.current_period_end') == stored_end
+    assert written['subscription.cancel_at_period_end'] is True

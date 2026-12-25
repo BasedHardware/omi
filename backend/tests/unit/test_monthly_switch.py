@@ -593,8 +593,8 @@ def test_a_tap_still_works_once_the_servers_attempt_is_over(monkeypatch, invoice
 
 def test_restore_collection_says_whether_stripe_accepted_it(monkeypatch):
     fake = _Stripe(monkeypatch, collection_errors=[stripe.error.APIConnectionError('down')])
-    assert ms._restore_collection('in_yearly') is False
-    assert ms._restore_collection('in_yearly') is True and fake.auto_advance() is True
+    assert ms._restore_collection('uid', 'sub_1', 'in_yearly') is False
+    assert ms._restore_collection('uid', 'sub_1', 'in_yearly') is True and fake.auto_advance() is True
 
 
 def test_a_failed_pause_never_charges(monkeypatch):

@@ -540,7 +540,10 @@ def move(
 
     def resume_then_finish(outcome: Outcome) -> Outcome:
         resumed = monthly_switch.restore_collection(
-            invoice_id, lambda: client.invoices.update(invoice_id, params={'auto_advance': True})
+            uid,
+            subscription_id,
+            invoice_id,
+            lambda: client.invoices.update(invoice_id, params={'auto_advance': True}),
         )
         # A resume that failed keeps the attempt open: reconciliation resumes the invoice later.
         return finish(outcome) if resumed else leave_open(outcome, restore_pending='1')
@@ -615,7 +618,10 @@ def reconcile(attempt: store.Started, now: Optional[int] = None) -> tuple[str, O
     if _get(invoice, 'status') == 'open' and _get(invoice, 'auto_advance') is False and ours:
         client = monthly_switch.bounded_stripe()
         if not monthly_switch.restore_collection(
-            attempt.invoice_id, lambda: client.invoices.update(attempt.invoice_id, params={'auto_advance': True})
+            attempt.uid,
+            attempt.subscription_id,
+            attempt.invoice_id,
+            lambda: client.invoices.update(attempt.invoice_id, params={'auto_advance': True}),
         ):
             raise RuntimeError('collection not resumed')
     known = record.get('outcome') if record.get('restore_pending') else None

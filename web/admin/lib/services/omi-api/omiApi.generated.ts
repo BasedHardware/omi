@@ -4416,6 +4416,7 @@ export interface PaymentMutationResponse {
 
 export interface PaymentStatusMessageResponse {
   message: string;
+  notice?: string | null;
   status: string;
 }
 
@@ -5208,6 +5209,7 @@ export interface ResumeCheck {
 }
 
 export interface RetentionOfferResponse {
+  cancel_notice?: string | null;
   currency?: string | null;
   discounted_amount?: number | null;
   duration_months: number;
@@ -20891,10 +20893,13 @@ export async function redeem_code_endpoint_v1_payments_redeem_code_post(header: 
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function get_retention_offer_endpoint_v1_payments_retention_offer_get(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<RetentionOfferResponse> {
+export async function get_retention_offer_endpoint_v1_payments_retention_offer_get(query: { locale?: string | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, init?: OmiApiClientInit): Promise<RetentionOfferResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/retention-offer`;
-  const _search = "";
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "GET",
     headers: {
@@ -20950,10 +20955,13 @@ export async function claim_shopify_grant_endpoint_v1_payments_shopify_grant_cla
   return _res.status === 204 ? (undefined as any) : await _res.json();
 }
 
-export async function cancel_subscription_endpoint_v1_payments_subscription_delete(header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: CancelSubscriptionRequest, init?: OmiApiClientInit): Promise<PaymentStatusMessageResponse> {
+export async function cancel_subscription_endpoint_v1_payments_subscription_delete(query: { locale?: string | null }, header: { authorization?: string, X_App_Platform?: string, X_Device_Id_Hash?: string, X_App_Version?: string }, body: CancelSubscriptionRequest, init?: OmiApiClientInit): Promise<PaymentStatusMessageResponse> {
   const _base = init?.baseURL ?? "";
   const _path = `/v1/payments/subscription`;
-  const _search = "";
+  const _params = query ? Object.entries(query)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`).join('&') : '';
+  const _search = _params ? `?${_params}` : "";
   const _res = await fetch(`${_base}${_path}${_search}`, {
     method: "DELETE",
     headers: {

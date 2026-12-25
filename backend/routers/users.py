@@ -81,7 +81,7 @@ from database.users import (
     set_user_transcription_preferences,
 )
 from utils import ai_profile_refresh, billing_recovery, local_currency, screen_vector_entitlements
-from utils import auto_monthly
+from utils import auto_monthly, unpaid_cancellation
 from utils.observability.fallback import record_fallback
 from utils.observability.reasons import RetryReason
 from utils.workers.retry import retry_response
@@ -1793,6 +1793,9 @@ async def _user_subscription_response(
     # clients whose enum predates `plus`/`unlimited_v2` (see wire_plan_for_client).
     desktop_grandfather_until = neo_grandfather_until(subscription)
     subscription = with_served_cancel_flag(subscription)
+    if billed_snapshot and subscription.plan != PlanType.basic:
+        shown_end = await unpaid_cancellation.shown_period_end(uid, billed_snapshot, subscription.current_period_end)
+        subscription = subscription.model_copy(update={'current_period_end': shown_end})
     subscription.plan = wire_plan_for_client(subscription.plan, x_app_platform, x_app_version, plan_identity_version)
 
     return UserSubscriptionResponse(

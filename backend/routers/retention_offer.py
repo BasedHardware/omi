@@ -4,10 +4,10 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 
 import database.users as users_db
-from utils import cancel_flow_offer, omi_flags, retention_offer
+from utils import cancel_flow_offer, omi_flags, retention_offer, unpaid_cancellation
 from utils.log_sanitizer import sanitize
 from utils.other import endpoints as auth
 
@@ -23,6 +23,15 @@ class RetentionOfferResponse(BaseModel):
     regular_amount: Optional[int] = None
     discounted_amount: Optional[int] = None
     currency: Optional[str] = None
+    # Shown word for word instead of "active until <renewal date>" while the running period is unpaid.
+    cancel_notice: Optional[str] = None
+
+    @model_serializer(mode='wrap')
+    def omit_missing_notice(self, handler):
+        data = handler(self)
+        if data.get('cancel_notice') is None:
+            data.pop('cancel_notice', None)
+        return data
 
 
 def _response(offer: retention_offer.RetentionOffer) -> RetentionOfferResponse:
@@ -37,10 +46,16 @@ def _response(offer: retention_offer.RetentionOffer) -> RetentionOfferResponse:
 
 
 @router.get('/v1/payments/retention-offer', response_model=RetentionOfferResponse)
-def get_retention_offer_endpoint(uid: str = Depends(auth.get_current_user_uid)):
+def get_retention_offer_endpoint(
+    uid: str = Depends(auth.get_current_user_uid),
+    locale: Optional[str] = None,  # BCP 47 tag; unknown ones read English
+):
     """The stay offer shown on the last cancel step; ineligible readers get eligible=false."""
     subscription = users_db.get_user_subscription(uid)
-    return _response(retention_offer.get_offer(subscription.stripe_subscription_id if subscription else None))
+    subscription_id = subscription.stripe_subscription_id if subscription else None
+    response = _response(retention_offer.get_offer(subscription_id))
+    response.cancel_notice = unpaid_cancellation.notice(uid, subscription_id, locale)
+    return response
 
 
 @router.post('/v1/payments/retention-offer', response_model=RetentionOfferResponse)

@@ -2184,6 +2184,17 @@ export async function upgradeSubscription(
 }
 
 /**
+ * What cancelling does while the running period is unpaid, or null when the plan runs
+ * to its renewal date. Rejects when the server doesn't answer.
+ */
+export async function getCancelNotice(): Promise<string | null> {
+  const offer = await fetchWithAuth<{ cancel_notice?: string | null }>(
+    '/v1/payments/retention-offer',
+  );
+  return offer.cancel_notice ?? null;
+}
+
+/**
  * Cancel subscription
  */
 const cancelSubscriptionRefusalDetails = new Set([
