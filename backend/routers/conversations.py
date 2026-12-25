@@ -102,6 +102,7 @@ from models.conversation import (
     project_shared_conversation,
 )
 from utils.sync.bridge_pending import hidden_from_default_detail
+from utils.client_device import resolve_client_device_from_request
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.processing_retry import ProcessingNotCompleted
@@ -1466,6 +1467,18 @@ def _pending_audio_served(uid: str, request: Optional[Request]) -> bool:
     )
 
 
+def _reads_truncation(request: Optional[Request]) -> bool:
+    """Whether this client tells an interrupted page from an empty account."""
+    return request is None or resolve_client_device_from_request(request).platform in {'ios', 'android'}
+
+
+def _list_unavailable() -> HTTPException:
+    # Released Windows apps send a 503 up to six times and wait this long between sends.
+    return HTTPException(
+        status_code=503, detail='Conversation list temporarily unavailable', headers={'Retry-After': '10'}
+    )
+
+
 def _within_list_page_deadline(fn, deadline, *, executor):
     if time.monotonic() >= deadline:
         raise ListReadBudgetExhausted('deadline')
@@ -1683,7 +1696,7 @@ def get_conversations(
         scanned = [(row, checkpoint) for row, checkpoint in prepared.copy() if row is not None]
         if isinstance(error, ConversationMarkersUnavailable):
             if not scanned or not error.budget_or_timeout:
-                raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
+                raise _list_unavailable() from error
             budget.mark_partial()
             compact_marker_prefix = (
                 limit == 50
@@ -1693,7 +1706,7 @@ def get_conversations(
                 and list_transcript.owner_certified(uid)
             )
         elif budget.visibility_pending and not scanned:
-            raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
+            raise _list_unavailable() from error
         else:
             budget.mark_exhausted(error.reason)
         record_fallback(
@@ -1792,7 +1805,11 @@ def get_conversations(
         (budget.truncated and (limit > 50 or (budget.used_deadline_queries and not compact_marker_prefix)))
         or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
     ):
-        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
+        raise _list_unavailable()
+    # Only the phone reads the truncation header. To every other client an interrupted read with
+    # no rows is "you have no conversations", so it gets the failure it already knows how to show.
+    if budget is not None and budget.truncated and not conversations and not _reads_truncation(request):
+        raise _list_unavailable()
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is

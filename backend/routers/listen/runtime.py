@@ -117,7 +117,7 @@ from config.policy.listen import current_listen_policy, routing_mode_raw, listen
 from routers.listen.policy import initialize_session_policy
 from config.live_stt_recovery import current_recovery_enabled, recovery_enabled, session_recovery_enabled
 from utils.stt.language_policy import LiveLanguageObservations, LiveLanguageProfile
-from utils.subscription import get_remaining_transcription_seconds
+from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS, get_remaining_transcription_seconds
 from utils.transcribe_decisions import (
     effective_conversation_timeout,
     normalize_codec_frame,
@@ -162,6 +162,15 @@ def should_emit_plus_meter_warning(subscription: Any) -> bool:
     missing subscriptions must not emit it.
     """
     return getattr(subscription, 'plan', None) == PlanType.plus
+
+
+def meter_warning_threshold_seconds(platform: Optional[str]) -> int:
+    """Seconds left at which this client may be sent the meter event.
+
+    Released macOS apps ignore ``remaining_seconds`` and stop recording and screen
+    capture on the event itself, so to them it may only mean "nothing left".
+    """
+    return 0 if platform == 'macos' else FREEMIUM_THRESHOLD_SECONDS
 
 
 def _account_deletion_blocks_owner_persistence(uid: str) -> bool:
@@ -837,10 +846,28 @@ class ListenSessionRuntime:
             held_seconds=admission.held_seconds_between if admission is not None else None,
         )
 
+    def _meter_threshold_seconds(self) -> int:
+        return meter_warning_threshold_seconds(getattr(getattr(self, 'client_device_context', None), 'platform', None))
+
+    async def _wait_for_usage_flush(self) -> bool:
+        """Wait a minute; true when the session ends.
+
+        A client that is only told when nothing is left hears it from the refresh after this
+        wait, so for it the wait ends within 5 seconds of its live minutes running out.
+        """
+        if self._meter_threshold_seconds() > 0:
+            return await self.wait(60)
+        for _ in range(12):
+            if await self.wait(5):
+                return True
+            if getattr(getattr(getattr(self, 'receiver', None), 'cap_admission', None), 'ran_out', False) is True:
+                break
+        return False
+
     async def _record_usage_periodically(self) -> None:
         await self.persistence.call(reset_session_census)
         while self.state.active:
-            if await self.wait(60):
+            if await self._wait_for_usage_flush():
                 break
             await self.persistence.call(flush_session_census)
             transcription_seconds = await self._flush_usage(final=False)
@@ -936,7 +963,14 @@ class ListenSessionRuntime:
         remaining = self.state.remaining_seconds_cache
         if credit_admission is not None:
             remaining = credit_admission.remaining
-        if remaining is not None and remaining <= FREEMIUM_THRESHOLD_SECONDS and not self.state.freemium_threshold_sent:
+        threshold = self._meter_threshold_seconds()
+        # An allowance that could not be read is 0 too, but nobody knows that nothing is left.
+        unread = (
+            threshold == 0
+            and credit_admission is not None
+            and getattr(credit_admission, 'reason', None) in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
+        )
+        if remaining is not None and remaining <= threshold and not unread and not self.state.freemium_threshold_sent:
             if should_emit_plus_meter_warning(subscription):
                 await self.asend_event(
                     FreemiumThresholdReachedEvent(
@@ -949,7 +983,7 @@ class ListenSessionRuntime:
                 except Exception as error:
                     logger.error('Credit-limit notification refresh failed type=%s', type(error).__name__)
         self.user_has_credits = remaining is None or remaining > 0
-        if self.user_has_credits and (remaining is None or remaining > FREEMIUM_THRESHOLD_SECONDS):
+        if self.user_has_credits and (remaining is None or remaining > threshold):
             self.state.freemium_threshold_sent = False
         if not subscription or subscription.plan == PlanType.basic:
             last_words = self.state.last_transcript_time or self.state.first_audio_byte_timestamp
