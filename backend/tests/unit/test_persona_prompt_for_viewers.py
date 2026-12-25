@@ -74,8 +74,6 @@ def routes(monkeypatch, persona):
     monkeypatch.setattr(apps_utils, 'account_deletion_blocks_user_work', lambda uid: uid == 'deleted')
     monkeypatch.setattr(apps_utils, 'is_tester', lambda uid: True)
     monkeypatch.setattr(apps_utils, 'get_app_reviews', lambda app_id: {})
-    monkeypatch.setattr(apps_utils, 'get_app_money_made_amount', lambda app_id: 0)
-    monkeypatch.setattr(apps_utils, 'get_app_usage_count', lambda app_id: 0)
     monkeypatch.setattr(apps_utils, 'get_enabled_apps', lambda uid: set())
     monkeypatch.setattr(apps_utils, 'get_apps_installs_count', lambda ids: {})
     monkeypatch.setattr(apps, 'get_is_user_paid_app', lambda app_id, uid: False)

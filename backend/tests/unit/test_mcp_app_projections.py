@@ -88,8 +88,6 @@ def marketplace(monkeypatch, app_doc):
         monkeypatch.setattr(module, 'get_apps_installs_count', lambda ids: {})
         monkeypatch.setattr(module, 'get_apps_reviews', lambda ids: {})
     monkeypatch.setattr(apps_utils, 'get_app_reviews', lambda app_id: {})
-    monkeypatch.setattr(apps_utils, 'get_app_money_made_amount', lambda app_id: 0)
-    monkeypatch.setattr(apps_utils, 'get_app_usage_count', lambda app_id: 0)
     monkeypatch.setattr(apps_router, 'get_is_user_paid_app', lambda app_id, uid: False)
     api = FastAPI()
     api.include_router(apps_router.router)
@@ -516,8 +514,6 @@ def app_routes(marketplace, app_doc, monkeypatch):
         username='calendar',
         twitter={'username': 'calendar'},
     )
-    monkeypatch.setattr(apps_utils, 'get_app_money_made_amount', lambda app_id: _NOT_FOR_VIEWERS['money_made'])
-    monkeypatch.setattr(apps_utils, 'get_app_usage_count', lambda app_id: _NOT_FOR_VIEWERS['usage_count'])
     monkeypatch.setattr(apps_router, 'get_app_by_id_db', lambda app_id: copy.deepcopy(app_doc))
     monkeypatch.setattr(apps_router, '_resolve_optional_viewer_uid', lambda request: state.viewer)
     for module in (apps_utils, apps_router):

@@ -25,9 +25,6 @@ from database.apps import (
     get_app_by_id_db,
     get_app_usage_history_db,
     set_app_review_in_db,
-    get_app_usage_count_db,
-    get_app_memory_created_integration_usage_count_db,
-    get_app_memory_prompt_usage_count_db,
     add_tester_db,
     add_app_access_for_tester_db,
     remove_app_access_for_tester_db,
@@ -35,7 +32,6 @@ from database.apps import (
     is_tester_db,
     can_tester_access_app_db,
     get_apps_for_tester_db,
-    get_app_chat_message_sent_usage_count_db,
     update_app_in_db,
     get_audio_apps_count,
     get_persona_by_uid_db,
@@ -69,10 +65,6 @@ from database.redis_db import (
     get_app_cache_by_id,
     set_app_cache_by_id,
     set_app_review_cache,
-    get_app_usage_count_cache,
-    set_app_money_made_amount_cache,
-    get_app_money_made_amount_cache,
-    set_app_usage_count_cache,
     set_user_paid_app,
     get_user_paid_app,
     delete_app_cache_by_id,
@@ -584,8 +576,6 @@ def get_available_app_by_id_with_reviews(app_id: str, uid: str | None) -> Dict[s
     if not app or not _app_is_available(app, uid):
         return None
     app = redact_app_credentials(app)
-    app['money_made'] = get_app_money_made_amount(app['id']) if not app['private'] else None
-    app['usage_count'] = get_app_usage_count(app['id']) if not app['private'] else None
     reviews = get_app_reviews(app['id'])
     sorted_reviews = reviews.values()
     rating_avg = (
@@ -774,33 +764,6 @@ def get_apps_reviews(app_ids: List[str]) -> Dict[str, Any]:
 
 def get_specific_user_review(app_id: str, uid: str) -> Dict[str, Any]:
     return get_app_reviews(app_id).get(uid, {})
-
-
-def get_app_usage_count(app_id: str) -> int:
-    cached_count = get_app_usage_count_cache(app_id)
-    if cached_count:
-        return cached_count
-    usage = get_app_usage_count_db(app_id)
-    set_app_usage_count_cache(app_id, usage)
-    return usage
-
-
-def get_app_money_made_amount(app_id: str) -> float:
-    cached_money = get_app_money_made_amount_cache(app_id)
-    if cached_money:
-        return cached_money
-    type1_usage = get_app_memory_created_integration_usage_count_db(app_id)
-    type2_usage = get_app_memory_prompt_usage_count_db(app_id)
-    type3_usage = get_app_chat_message_sent_usage_count_db(app_id)
-
-    # tbd based on current prod stats
-    t1multiplier = 0.02
-    t2multiplier = 0.01
-    t3multiplier = 0.005
-
-    amount = round((type1_usage * t1multiplier) + (type2_usage * t2multiplier) + (type3_usage * t3multiplier), 2)
-    set_app_money_made_amount_cache(app_id, amount)
-    return amount
 
 
 def _safe_usage_history_items(usage: List[Dict[str, Any]], app_id: str) -> List[UsageHistoryItem]:
