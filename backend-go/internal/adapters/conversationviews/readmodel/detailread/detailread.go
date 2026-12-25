@@ -212,6 +212,14 @@ func OwesEnrichment(r readmodel.Row, q readmodel.DetailQuery) bool {
 	return mayEnrich && truthy(r["deferred"]) && !truthy(r["processing_deferred"])
 }
 
+// OpensUnopened reports the branch where Python promotes a deferred first summary on a GUI open
+// (routers/conversations.py get_conversation_by_id, v3_unopened.promote): it writes the row and
+// answers it with tile_state writing. Go never takes it: when this is true the caller must not
+// serve the row. It is called after detail visibility, as Python checks it.
+func OpensUnopened(r readmodel.Row, q readmodel.DetailQuery) bool {
+	return !q.StatusPoll && q.Opens && truthy(r["v3_unopened"])
+}
+
 // LiveSummary is the live-summary block of get_conversation_by_id, routers/conversations.py
 // lines 1916-1924 on origin/main 1dface029431: the live recap preview when liveRecap, else the
 // legacy recap redaction; then the stored live_summary and v3_live_summary are dropped and the

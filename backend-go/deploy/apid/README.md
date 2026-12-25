@@ -1060,7 +1060,7 @@ write_map() {
      that is partial (1-99: Go has no per-uid cohort hash) or differs from apid's. apid without the
      levers reads them as 0 and mints no list cursors while Python does.
    `CONVERSATIONS_V3_LIVE_RECAP_COHORT` is reported on stderr, not refused: mounting it is David's
-   decision, and until then the detail read refuses rows (`live_recap_cohort_unset`). It reaches
+   decision, and until then a detail read of a row the cohort decides goes to Python on the D1 handoff (`live_recap_cohort_unset`; a read that cannot be handed off is refused). It reaches
    `backend` from a secret reference (read 2026-12-15T12:35Z), so the read carries its `valueFrom`
    only and the plan reports it. By hand before the first stage: apid's Redis (`prod-omi-backend-config` `REDIS_DB_HOST`, port 13151) is
    the instance Python writes; read one key Python wrote.
