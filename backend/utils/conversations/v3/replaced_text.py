@@ -35,10 +35,10 @@ this rule added in part keeps, on later passes, the stored words that stand for 
 
 import logging
 from bisect import bisect_left, bisect_right
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
-from itertools import accumulate
+from itertools import accumulate, groupby
 from typing import Any, NamedTuple
 
 from config.refactor_modes import default_on
@@ -68,6 +68,7 @@ _ROUNDING = timedelta(milliseconds=1)
 
 _Span = tuple[datetime, datetime, str]
 _Claim = tuple[datetime, datetime]
+_Pairs = list[tuple[int, int]]  # of the same word: (its place in the new text, its place in the stored one)
 _Lines = list[tuple[tuple[str, str], _Span]]  # of (recording, line id), in recorded order
 Repeats = dict[tuple[str, str], list[bool]]  # (recording, line id) -> per word of the line, whether it is new
 
@@ -98,14 +99,6 @@ class _Word(NamedTuple):
     latest: float
 
 
-class _Run(NamedTuple):
-    """New words ``new`` answered by stored words ``old`` (first, last); ``size`` pairs of the same word."""
-
-    new: tuple[int, int]
-    old: tuple[int, int]
-    size: int
-
-
 def _words(spans: list[_Span]) -> list[_Word]:
     found = []
     for line, (start, end, text) in enumerate(spans):
@@ -121,13 +114,14 @@ def _words(spans: list[_Span]) -> list[_Word]:
     return found
 
 
-def _doubt(word: _Word) -> float:
-    return word.latest - word.earliest
+def _apart(new: _Word, old: _Word) -> float:
+    """Seconds between the two at least."""
+    return max(0.0, new.earliest - old.latest, old.earliest - new.latest)
 
 
-def _apart(new: _Word, old: _Word, drift: float = 0.0) -> float:
-    """Seconds between the two at least, with the new text's clock ``drift`` ahead."""
-    return max(0.0, new.earliest - drift - old.latest, old.earliest - new.latest + drift)
+def _again(new: _Word, old: _Word) -> bool:
+    """Whether the two are one word at two times: somebody can have said it again."""
+    return new.token == old.token and _apart(new, old) > _NEAR
 
 
 def _weight(words: list[_Word]) -> int:
@@ -142,7 +136,7 @@ def _align(
     refused: set[tuple[int, int]],
     taken: Mapping[int, float],
     first: set[int],
-) -> list[tuple[int, int]]:
+) -> _Pairs:
     """Pairs (new word, stored word) of the best alignment in order, without the ``shown`` and ``used`` words and the
     ``refused`` pairs.
 
@@ -190,20 +184,16 @@ def _align(
     return result[::-1]
 
 
-def _alike(words: list[_Word], stored: list[_Word], drift: float) -> list[bool]:
+def _alike(words: list[_Word], stored: list[_Word]) -> list[bool]:
     """Per word whether ``stored`` can be another wording of it: two recognisers often write the same sounds
-    differently. None is when most letters differ; else a word is that has more than half of its letters there. Only
-    letters of the same moment are compared, with the clock of ``words`` ``drift`` ahead: the same sounds at another one
-    are said again. "15" and "150" look alike and say different things, so a word with a digit never is."""
+    differently. None is when most letters differ; else a word is that has more than half of its letters there. "15" and
+    "150" look alike and say different things, so a word with a digit never is."""
     if not stored or max(len(words), len(stored)) > _LONGEST_WORDING:
         return [False] * len(words)
     left, right = ([(letter, word) for word in side for letter in word.token] for side in (words, stored))
     texts = (''.join(letter for letter, _ in side) for side in (left, right))
     same = {
-        a + k
-        for a, b, size in SequenceMatcher(None, *texts, autojunk=False).get_matching_blocks()
-        for k in range(size)
-        if _apart(left[a + k][1], right[b + k][1], drift) <= _NEAR
+        a + k for a, _, size in SequenceMatcher(None, *texts, autojunk=False).get_matching_blocks() for k in range(size)
     }
     if 2 * len(same) < _SAME_LETTERS * (len(left) + len(right)):
         return [False] * len(words)
@@ -216,29 +206,26 @@ def _alike(words: list[_Word], stored: list[_Word], drift: float) -> list[bool]:
     return result
 
 
-def _runs(new: list[_Word], old: list[_Word], pairs: list[tuple[int, int]], sizes: Mapping[int, int]) -> list[_Run]:
+def _runs(new: list[_Word], old: list[_Word], pairs: _Pairs, sizes: Mapping[int, int]) -> list[_Pairs]:
     """Pairs that continue one another in both texts and in time: a phrase, or all of a shorter line. One or two other
-    words between them do not end a run, nor does another wording of the same speech."""
-    runs: list[_Run] = []
+    words between them do not end a run."""
+    runs: list[_Pairs] = []
     for i, j in pairs:
-        follows = bool(runs) and (runs[-1].new[1], runs[-1].old[1]) == (i - 1, j - 1) and _goes_on(new, i - 1, i)
-        if follows and _steady(new, old, (i - 1, j - 1), (i, j)):
-            runs[-1] = _Run((runs[-1].new[0], i), (runs[-1].old[0], j), runs[-1].size + 1)
+        if runs and runs[-1][-1] == (i - 1, j - 1) and _goes_on(new, i - 1, i):
+            runs[-1].append((i, j))
         else:
-            runs.append(_Run((i, i), (j, j), 1))
-    joined: list[_Run] = []
+            runs.append([(i, j)])
+    joined: list[_Pairs] = []
     for run in runs:
-        (first, last), (left, right) = run.new, run.old
-        whole_line = new[first].line == new[last].line and run.size == sizes[new[first].line]
-        if run.size < _PHRASE and not (whole_line and abs(new[first].at - old[left].at) <= _NEAR):
+        (first, left), (last, _) = run[0], run[-1]
+        whole_line = new[first].line == new[last].line and len(run) == sizes[new[first].line]
+        if len(run) < _PHRASE and not (whole_line and abs(new[first].at - old[left].at) <= _NEAR):
             continue
-        if joined and _goes_on(new, joined[-1].new[1], first) and _together(new, old, joined[-1], run):
-            before = joined[-1]
-            words, stored = new[before.new[1] + 1 : first], old[before.old[1] + 1 : left]
-            if max(len(words), len(stored)) <= min(before.size, run.size) and (
-                _weight(words) < _MIN_KEPT_WEIGHT or any(_alike(words, stored, new[first].at - old[left].at))
-            ):
-                joined[-1] = _Run((before.new[0], last), (before.old[0], right), before.size + run.size)
+        if joined and _goes_on(new, joined[-1][-1][0], first):
+            stop, end = joined[-1][-1]
+            words, stored = new[stop + 1 : first], old[end + 1 : left]
+            if _weight(words) < _MIN_KEPT_WEIGHT and max(len(words), len(stored)) <= min(len(joined[-1]), len(run)):
+                joined[-1] += run
                 continue
         joined.append(run)
     return joined
@@ -250,73 +237,75 @@ def _goes_on(words: list[_Word], last: int, first: int) -> bool:
     return words[first].line == words[last].line or words[first].at - words[last].at <= _NEAR
 
 
-def _end(new: list[_Word], old: list[_Word], pair: tuple[int, int], step: int) -> tuple[int, int]:
-    """The last pair of the same words in a row from ``pair`` on (``step`` 1) or back (-1), before a line ends in either
-    text. Those further out did not pair where the two texts time them too far apart; and a line's first and last word
-    have a sure time, also when a silence inside it leaves the words of ``pair`` without one."""
-    (i, j), (stop, end) = pair, (len(new), len(old)) if step > 0 else (-1, -1)
-    while i + step != stop and j + step != end and new[i + step].token == old[j + step].token:
-        if new[i + step].line != new[i].line or old[j + step].line != old[j].line:
+def _ahead(new: list[_Word], old: list[_Word], pair: tuple[int, int]) -> tuple[float, float]:
+    """Seconds the new text's clock is ahead of the stored one's at ``pair``: at least and at most."""
+    i, j = pair
+    return new[i].earliest - old[j].latest, new[i].latest - old[j].earliest
+
+
+def _sure(new: list[_Word], old: list[_Word], pair: tuple[int, int]) -> bool:
+    least, most = _ahead(new, old, pair)
+    return most - least <= _NEAR
+
+
+def _end(new: list[_Word], old: list[_Word], pair: tuple[int, int]) -> tuple[int, int]:
+    """``pair``, or without a sure time there the next two words that have one, up to where a line ends in either text.
+    Those two need not have paired: they can be too far apart."""
+    i, j = pair
+    while not _sure(new, old, (i, j)) and i + 1 < len(new) and j + 1 < len(old):
+        if new[i + 1].line != new[i].line or old[j + 1].line != old[j].line:
             break
-        i, j = i + step, j + step
+        i, j = i + 1, j + 1
     return i, j
 
 
-def _steady(new: list[_Word], old: list[_Word], before: tuple[int, int], pair: tuple[int, int]) -> bool:
-    """Whether the two texts are as far apart in time at ``pair`` as at the one ``before`` it. Where that changes, the
-    two heard different times of one sentence."""
-    (last, right), (i, j) = before, pair
-    doubt = max(_doubt(new[i]) + _doubt(old[j]), _doubt(new[last]) + _doubt(old[right]))
-    return abs(new[i].at - old[j].at - new[last].at + old[right].at) <= _NEAR + doubt
+def _passages(new: list[_Word], old: list[_Word], pairs: _Pairs) -> list[_Pairs]:
+    """The pairs, where the speech goes on and the two texts stay as far apart in time. Two pairs with a sure time that
+    are not equally far apart are of two passages: the two heard different times of one sentence. The words between
+    those two have no sure time and can belong to either, so they are in none."""
+    passages: list[_Pairs] = [[]]
+    known, size = None, 0  # the last pair with a sure time, and how much of the passage ends with it
+    for k, (i, j) in enumerate(pairs):
+        ends = pairs[k + 1 : k + 2] != [(i + 1, j + 1)]
+        for pair in [(i, j), _end(new, old, (i, j))] if ends else [(i, j)]:
+            if passages[-1] and not _goes_on(new, passages[-1][-1][0], pair[0]):
+                passages.append([])
+                known = None
+            if _sure(new, old, pair):
+                if known is not None:
+                    (least, most), (low, high) = _ahead(new, old, known), _ahead(new, old, pair)
+                    if max(least - high, low - most) > _NEAR:
+                        del passages[-1][size:]
+                        passages.append([])
+                known, size = pair, len(passages[-1]) + 1
+            passages[-1].append(pair)
+    return passages
 
 
-def _together(new: list[_Word], old: list[_Word], before: _Run, run: _Run) -> bool:
-    """``_steady`` from the end of one run to the start of the next."""
-    last, first = (before.new[1], before.old[1]), (run.new[0], run.old[0])
-    return _steady(new, old, _end(new, old, last, 1), _end(new, old, first, -1))
-
-
-def _same_speech(new: list[_Word], old: list[_Word], pairs: list[tuple[int, int]], runs: list[_Run]) -> set[_Run]:
-    """The runs that are one speech in both texts. Said again, a passage starts after it ended, so its two times are
-    further apart than it is long. Runs the two time further apart than ``_NEAR`` are one speech only where they, with
-    those right before and after them that are as far apart, last longer than that (``_lasts``). What the new text also
-    has where the stored one has it does not count: of a passage said three times each text can have two, and those last
-    longer."""
-    groups: list[list[_Run]] = []
-    for run in runs:
-        beside = bool(groups) and new[run.new[0]].at - new[groups[-1][-1].new[1]].at <= _NEAR
-        if beside and _together(new, old, groups[-1][-1], run):
-            groups[-1].append(run)
-        else:
-            groups.append([run])
-    answer = dict(pairs)
+def _same_speech(new: list[_Word], old: list[_Word], pairs: _Pairs) -> set[tuple[int, int]]:
+    """The pairs that are one speech in both texts. Said again, a passage starts after it ended, so its two times are
+    further apart than it is long. A passage whose two times are further apart than ``_NEAR`` is one speech only where it
+    lasts longer than that. What the new text also has where the stored one has it does not count: of a passage said three
+    times each text can have two, and those last longer."""
     phrases: dict[tuple[str, ...], list[float]] = {}
-    result: set[_Run] = set()
-    for group in groups:
-        ends = [_end(new, old, pair, step) for run in group for step, pair in zip((-1, 1), zip(run.new, run.old))]
-        apart = max(_apart(new[i], old[j]) for i, j in ends)
-        if apart <= _NEAR:
-            result.update(group)
-            continue
-        if _lasts(new, group) < apart + _NEAR:
-            continue
-        for at, i in sorted((word.at, i) for i, word in enumerate(new)) if not phrases else ():
-            phrases.setdefault(_phrase(new, i), []).append(at)
-        twice = set()
-        for i in (i for run in group for i in range(*run.new) if i in answer):
-            at, said = old[answer[i]].at, phrases.get(_phrase(old, answer[i]), [])
-            if bisect_left(said, at - _NEAR) < bisect_right(said, at + _NEAR):
-                twice.update(range(i, i + _PHRASE + 1))  # up to a misheard word after it
-        if _lasts(new, group, twice) >= apart + _NEAR:
-            result.update(group)
+    result: set[tuple[int, int]] = set()
+    for passage in _passages(new, old, pairs):
+        ends = [pair for pair in passage if _sure(new, old, pair)] or passage
+        apart = max((_apart(new[i], old[j]) for i, j in (ends[:1] + ends[-1:])), default=0.0)
+        if apart > _NEAR:
+            for at, i in sorted((word.at, i) for i, word in enumerate(new)) if not phrases else ():
+                phrases.setdefault(_phrase(new, i), []).append(at)
+            twice: set[int] = set()
+            for i, j in passage:
+                said = phrases.get(_phrase(old, j), [])
+                if bisect_left(said, old[j].at - _NEAR) < bisect_right(said, old[j].at + _NEAR):
+                    twice.add(i)
+            sure = [_sure(new, old, pair) and pair[0] not in twice for pair in passage]
+            steps = zip(passage, passage[1:], sure, sure[1:])
+            if sum(new[b].at - new[a].at for (a, _), (b, _), one, other in steps if one and other) < apart + _NEAR:
+                continue
+        result.update(passage)
     return result
-
-
-def _lasts(new: list[_Word], runs: list[_Run], but: Collection[int] = ()) -> float:
-    """Seconds of speech in the runs, without the words ``but`` and those a silence inside their line leaves without a
-    sure time."""
-    steps = ((new[i], new[i + 1]) for run in runs for i in range(*run.new) if i not in but)
-    return sum(after.at - word.at for word, after in steps if max(_doubt(word), _doubt(after)) <= _NEAR)
 
 
 def _phrase(words: list[_Word], at: int) -> tuple[str, ...]:
@@ -341,22 +330,21 @@ def _shown(
         lines.setdefault(word.line, []).append(word)
     sizes = {line: len(words) for line, words in lines.items()}
     for _ in range(_ROUNDS):
-        before = len(shown), len(refused)
         skip, busy = {*shown, *reworded, *own}, {*shown.values(), *used}
         pairs = _align(new, old, skip, busy, refused, {**wordings, **taken}, first)
         runs = _runs(new, old, pairs, sizes)
-        same = _same_speech(new, old, pairs, runs)
+        same = _same_speech(new, old, [pair for run in runs for pair in run])
         for run in runs:
-            begin, end = run.new
-            if run not in same:
-                refused.update((i, j) for i, j in pairs if begin <= i <= end)
-                continue
-            words, line = new[begin : end + 1], lines[new[begin].line]
-            nearly_whole = new[end].line == new[begin].line and _weight(line) - _weight(words) < _MIN_KEPT_WEIGHT
-            if _weight(words) >= _MIN_REPEAT_WEIGHT or nearly_whole:
-                shown.update((i, j) for i, j in pairs if begin <= i <= end)
-        if (len(shown), len(refused)) == before:
-            break
+            for is_same, part in groupby(run, same.__contains__):
+                found = list(part)
+                if not is_same:
+                    refused.update(found)
+                    continue
+                begin, end = found[0][0], found[-1][0]
+                words, line = new[begin : end + 1], lines[new[begin].line]
+                nearly_whole = new[end].line == new[begin].line and _weight(line) - _weight(words) < _MIN_KEPT_WEIGHT
+                if _weight(words) >= _MIN_REPEAT_WEIGHT or nearly_whole:
+                    shown.update(found)
         _reworded(new, old, shown, refused, taken, wordings, reworded, used)
     return shown, reworded, used
 
@@ -374,7 +362,7 @@ def _reworded(
     """Adds to ``found`` the new words the card has in another wording, right beside one it shows; and to ``used`` the
     stored words of those wordings, each with the time it was said again. Those answer for nothing else, only for
     another wording (``wordings``) of the same moment in another recording. Words ``refused`` as one speech are none,
-    nor is speech with a phrase the stored text has at another moment (``_again``)."""
+    nor is speech with a word the stored text has at another moment (``_again``)."""
     if not shown:
         return
     answered = {*shown.values(), *taken}
@@ -405,19 +393,12 @@ def _reworded(
                 and left <= old[j].at <= right
                 and abs(wordings.get(j, old[j].at + drift) - old[j].at - drift) <= _NEAR
             ]
-            if any((i, j) in refused or _again(new, old, i, j, drift) for i in range(first, last + 1) for j in own):
+            if any((i, j) in refused or _again(new[i], old[j]) for i in range(first, last + 1) for j in own):
                 continue
-            alike = _alike(new[first : last + 1], [old[j] for j in own], drift)
+            alike = _alike(new[first : last + 1], [old[j] for j in own])
             found.update(first + k for k, same in enumerate(alike) if same)
             if any(alike):
                 used.update((j, old[j].at + drift) for j in own)
-
-
-def _again(new: list[_Word], old: list[_Word], i: int, j: int, drift: float) -> bool:
-    """Whether one phrase starts at both words, at two different times: somebody said it again."""
-    if new[i].token != old[j].token or _apart(new[i], old[j], drift) <= _NEAR:
-        return False
-    return len(phrase := _phrase(new, i)) == _PHRASE and phrase == _phrase(old, j)
 
 
 def _spoken(words: list[_Word], part: Iterable[int]) -> list[tuple[int, int]]:

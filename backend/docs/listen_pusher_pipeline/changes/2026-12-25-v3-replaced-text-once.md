@@ -34,9 +34,9 @@ Stored lines are never changed or removed.
 - The stored wording wins where two words are spelled alike, even where the server heard better or the opposite: "can"
   stays although the server heard "can't", "safe" although it heard "unsafe".
 - Where the two texts time the same speech more than 10 s apart, or a short piece of speech between two silences more
-  than 3 s, the words show twice, as before this change. So does speech more than 3 s off in lines with long silences. A
-  guess at that difference from repeated phrases, or from what was said before or after a silence, hid sentences people
-  really said again.
+  than 3 s, the words show twice, as before this change. So does speech more than 3 s off in lines with long silences,
+  and a line that one text ends several seconds late. A guess at that difference from repeated phrases, or from what
+  was said before or after a silence, hid sentences people really said again.
 - A sentence said twice shows once where the card has only one of the two sayings, the new text only the other, and
   nothing tells them apart: they start within about 3 s; or one text's clock is off by about the time between them; or
   they stand in a line with a long silence and neither at its end.

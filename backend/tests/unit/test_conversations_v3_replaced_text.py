@@ -1175,6 +1175,61 @@ def test_a_short_sentence_of_the_first_and_last_words_of_a_long_one_is_another_o
     assert told([segment('old', 0, 4.8, stored)], [segment('new', 0, 3, heard)]) == {'new': heard}
 
 
+def test_another_sentence_with_the_same_first_and_last_words_is_shown_whole():
+    """Three words at each end are no repeat. They would be six together, but what stands between them is other speech."""
+    stored = 'we should go past seven lakes tomorrow morning okay'
+    heard = 'we should go with my sister tomorrow morning okay'
+    assert told([segment('old', 0, 4, stored)], [segment('new', 0, 4, heard)]) == {'new': heard}
+
+
+def test_the_silence_between_two_short_sentences_is_no_speech():
+    """Both were said again eight seconds later, and each text heard other sayings. With the silence between them they
+    would last longer than the two are apart."""
+    keys, forgot = 'the keys are downstairs', 'you forgot them again'
+    thanks = 'thank you so much for doing that for me today'
+    card = [segment('p0', 18, 19.4, keys), segment('p1', 36, 37.2, forgot), segment('p2', 50, 54, thanks)]
+    lines = [segment('s0', 10, 11.4, keys), segment('s1', 28, 29.2, forgot), segment('s2', 50, 54, thanks)]
+    assert told(card, lines) == {'s0': keys, 's1': forgot, 's2': None}
+
+
+def test_words_after_a_silence_do_not_make_a_short_phrase_a_repeat():
+    """The phone heard the call twice, before and long after the server's one. Where in its line is not known. The words
+    after the silence are the same speech, and do not add their length to it."""
+    call, later = 'call the doctor now', 'tomorrow morning'
+    card = [segment('p0', 45.03, 59.11, f'{call} before you rest {call} {later}')]
+    lines = [segment('s0', 49.31, 52.35, f'before you maybe rest {call}'), segment('s1', 58.45, 59.18, later)]
+    assert told(card, lines) == {'s0': f'before you maybe rest {call}', 's1': None}
+
+
+def test_words_refused_as_one_speech_are_no_other_wording():
+    """The sentence was said again, by the time of its line. That it also sounds like the stored one proves nothing."""
+    said = 'Robert was my best friend over there this summer honestly'
+    before = 'then about the kitchen on monday can somebody for once clean that bus was'
+    card = [segment('p0', 39.39, 44.74, before), segment('p1', 44.83, 54.12, f'no {said}')]
+    heard = before.replace(' bus', ' really bus')
+    added = told(card, [segment('s0', 39.77, 45.51, f'{heard} no'), segment('s1', 47.28, 50.58, f'{said} it')])
+    assert added == {'s0': 'really', 's1': f'{said} it'}
+
+
+@pytest.mark.parametrize('late', [2, 4], ids=['in-the-middle', 'the-last'])
+def test_a_line_that_ends_late_repeats_alone(late):
+    """Its end counts six seconds of silence. Its own words can stand anywhere in it, the lines around it cannot."""
+    texts = [' '.join(speech(8, seed)) for seed in range(5)]
+    starts = [3 * i + 6 * (i > late) for i in range(5)]
+    card = [segment(f'p{i}', start, start + 2.8, texts[i]) for i, start in enumerate(starts)]
+    lines = [segment(f's{i}', start, start + 2.8 + 6 * (i == late), texts[i]) for i, start in enumerate(starts)]
+    added = told(card, lines)
+    assert [added[f's{i}'] for i in range(5) if i != late] == [None] * 4
+
+
+def test_two_long_texts_are_not_compared_by_letters():
+    """The time that takes grows with the square of their length."""
+    span = [(T0, T0 + timedelta(seconds=16), ' '.join(speech(41)))]
+    words = replaced_text._words(span)
+    assert replaced_text._alike(words[:40], words[:40]) == [True] * 40
+    assert replaced_text._alike(words, words) == [False] * 41
+
+
 @pytest.mark.parametrize('more', ['', ' quickly'], ids=['same-words', 'a-word-more'])
 def test_a_third_saying_the_first_ones_words_were_never_compared_with_is_no_other_wording(more):
     """The phone's one saying was compared with the server's first and is another moment. The server's next one stands
@@ -1219,6 +1274,38 @@ def test_a_line_with_a_long_silence_does_not_show_that_a_clock_is_off():
     card = [segment('p0', 6.3, 10.4, said), segment('p1', 12.3, 18.4, later), segment('p2', 19.7, 25.2, last)]
     added = told(card, [segment('s0', 2.0, 49.1, f'{said} {later} {last}')])
     assert added['s0'].startswith(said)
+
+
+def test_the_speech_before_a_silence_does_not_tell_the_clock_after_it():
+    """The two texts time the first words 5.8 seconds apart, and the last ones, after a silence, 2.3 seconds."""
+    said = speech(11)
+    card = [segment('old', 0, 11.2, ' '.join(said))]
+    new = [segment('new0', 5.8, 8.6, ' '.join(said[:7])), segment('new1', 11.9, 13.5, ' '.join(said[7:]))]
+    assert told(card, new) == {'new0': ' '.join(said[:7]), 'new1': None}
+
+
+def test_words_after_a_silence_in_a_line_have_the_time_of_its_last_word():
+    """The words before the silence and after it both stand where the server heard them, or 2.7 seconds off."""
+    said = speech(11)
+    card = [segment('old', 0, 9.8, ' '.join(said))]
+    new = [segment('new0', 0, 2, ' '.join(said[:5])), segment('new1', 10.1, 12.5, ' '.join(said[5:]))]
+    assert told(card, new) == {'new0': None, 'new1': None}
+
+
+def test_a_sentence_is_as_far_apart_as_at_its_further_end():
+    """The first words are timed 5 seconds apart, the last ones 2: in doubt it was said again."""
+    said = speech(8)
+    card = [segment('old', 0, 6.7, ' '.join(said))]
+    new = [segment('new0', 5.2, 6.8, ' '.join(said[:4])), segment('new1', 6.9, 8.5, ' '.join(said[4:]))]
+    assert told(card, new) == {'new0': ' '.join(said[:4]), 'new1': ' '.join(said[4:])}
+
+
+def test_a_sentence_without_a_sure_time_is_new_where_no_silence_explains_the_distance():
+    """It stands inside two lines with a silence of 2 to 4 seconds, 8 seconds apart."""
+    said, other = speech(6), speech(5, seed=2)
+    card = [segment('old', 0, 8, ' '.join([other[0], *said, *other[1:3]]))]
+    line = ' '.join([other[3], *said, other[4]])
+    assert told(card, [segment('new', 8, 14, line)]) == {'new': line}
 
 
 def test_a_word_in_a_line_with_a_silence_has_the_time_its_place_allows():
