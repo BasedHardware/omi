@@ -157,11 +157,15 @@ _FIRST_RETRY_SECONDS = 60
 _REFUSED_DOCUMENT_ERRORS = frozenset({"RequestMalformed", "ObjectUnprocessable", "InvalidParameter"})
 
 
-def _record_failed_write(uid: str, conversation_id: str, exc: BaseException, *, firestore_client: Any = None) -> None:
+def _record_failed_write(
+    uid: str, conversation_id: str, exc: BaseException, *, firestore_client: Any = None, record_retry: bool = True
+) -> None:
     """Count one failed index write and leave a durable request to converge it. Never raises."""
     count_index_event("error")
     _record_index_fallback(exc)
     logger.warning("conversation Typesense write failed error=%s", type(exc).__name__)
+    if not record_retry:
+        return
     try:
         # Lazy for the same reason as `_resolve_default_db_client`.
         from database.conversation_search_index_jobs import enqueue
@@ -383,7 +387,9 @@ def _delete_index_entry(uid: str, conversation_id: str) -> None:
     count_index_event("deleted")
 
 
-def delete_conversation_index_doc(uid: str, conversation_id: str, *, firestore_client: Any = None) -> bool:
+def delete_conversation_index_doc(
+    uid: str, conversation_id: str, *, firestore_client: Any = None, record_retry: bool = True
+) -> bool:
     """Remove this owner's index entry for one conversation; no matching entry counts as done.
 
     The filter matches both the conversation id and the owner. Backticks quote
@@ -392,6 +398,9 @@ def delete_conversation_index_doc(uid: str, conversation_id: str, *, firestore_c
 
     Deliberately not gated on the write flag or the user policy: deletes are
     privacy hygiene and must keep flowing when dual-writes are disabled.
+
+    ``record_retry=False`` is for a caller that tracks failures itself: a
+    failure then leaves no retry row.
     """
     if not uid or not conversation_id:
         return False
@@ -403,7 +412,7 @@ def delete_conversation_index_doc(uid: str, conversation_id: str, *, firestore_c
         _delete_index_entry(uid, conversation_id)
         return True
     except Exception as exc:
-        _record_failed_write(uid, conversation_id, exc, firestore_client=firestore_client)
+        _record_failed_write(uid, conversation_id, exc, firestore_client=firestore_client, record_retry=record_retry)
         return False
 
 
@@ -413,6 +422,7 @@ def _sync_conversation_index_after_write(
     *,
     firestore_client: Any = None,
     db_client: Any = None,
+    record_retry: bool = True,
 ) -> bool:
     """Converge one entry. Raises when a read or an upsert fails; the public wrapper records it."""
     if not typesense_configured():
@@ -428,7 +438,9 @@ def _sync_conversation_index_after_write(
         # therefore required even when upserts are disabled: the kill switch
         # stops indexing, not privacy cleanup.
         count_index_event("skipped_e2ee")
-        return delete_conversation_index_doc(uid, conversation_id, firestore_client=firestore_client)
+        return delete_conversation_index_doc(
+            uid, conversation_id, firestore_client=firestore_client, record_retry=record_retry
+        )
     if not conversation_index_writes_enabled():
         count_index_event("skipped_disabled")
         return False
@@ -436,7 +448,9 @@ def _sync_conversation_index_after_write(
     if data is None:
         # Includes a document deleted since the write that queued this sync;
         # converge the index to absence instead of upserting stale content.
-        return delete_conversation_index_doc(uid, conversation_id, firestore_client=firestore_client)
+        return delete_conversation_index_doc(
+            uid, conversation_id, firestore_client=firestore_client, record_retry=record_retry
+        )
     return _upsert_index_entry(uid, data)
 
 
@@ -458,18 +472,24 @@ def sync_conversation_index_after_write(
     *,
     firestore_client: Any = None,
     db_client: Any = None,
+    record_retry: bool = True,
 ) -> bool:
     """Converge the index to the durable state of one conversation after a write.
 
     Fail-open by contract: this function never raises, so a Typesense outage
     degrades search freshness, never the Firestore write that called it.
+    ``record_retry`` is as in ``delete_conversation_index_doc``.
     """
     try:
         return _sync_conversation_index_after_write(
-            uid, conversation_id, firestore_client=firestore_client, db_client=db_client
+            uid,
+            conversation_id,
+            firestore_client=firestore_client,
+            db_client=db_client,
+            record_retry=record_retry,
         )
     except Exception as exc:
-        _record_failed_write(uid, conversation_id, exc, firestore_client=firestore_client)
+        _record_failed_write(uid, conversation_id, exc, firestore_client=firestore_client, record_retry=record_retry)
         return False
 
 

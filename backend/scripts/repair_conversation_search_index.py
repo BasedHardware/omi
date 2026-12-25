@@ -461,7 +461,11 @@ def replay(
                 meter.failed = False
                 reads_at_start = meter.count
                 synced = typesense_index.sync_conversation_index_after_write(
-                    item.uid, item.conversation_id, firestore_client=firestore, db_client=policy
+                    item.uid,
+                    item.conversation_id,
+                    firestore_client=firestore,
+                    db_client=policy,
+                    record_retry=False,  # the checkpoint already keeps failed items for a resume
                 )
                 reads = meter.count - reads_at_start
                 timed_out = index.error is not None and not synced and is_typesense_transient_error(index.error)
