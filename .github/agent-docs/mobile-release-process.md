@@ -549,14 +549,34 @@ native) and every ANR, in Play and in Firebase, at every stage and share:
 | Evidence | Result |
 |---|---|
 | One issue on one phone | Pause: the rollout share does not grow |
-| The same issue id on two or more phones | Halt, even after a decision |
-| Two or more phones with different issues, share above the limits below | Halt |
-| The same with the share inside the limits | Pause |
+| A new issue on two or more phones | Halt, even after a decision |
+| An old issue (below) on two or more phones | Pause on `<id>-repeated` |
+| Two or more phones with different issues, share clearly above the earlier version's | Halt |
+| The same without a clear difference | Pause |
 | Play rates show more phones than the listed issues | Pause on `play-unlisted-<crash or anr>-<phones>` |
 | Missing or failed data, stale Firebase data | Pause, unless the issues already read show a halt |
 
 A share breach needs two affected phones: in one Play row, or in Firebase with fresh
 sessions. On a hop, Play also needs 20 users in one day or hour.
+
+An issue is old when one of the last two released versions had it, and its share of
+phones has not grown since the newest of them. The share is phones per phone-day of use
+in Firebase and per phone-hour in Play, over 28 days. A version counts as released when
+it had at least a tenth of the use of the most used earlier version and is not in
+`HALTED_BUILDS` in `mobile_release_health.py`: add a build there when you halt it for a
+crash. An issue without an id is always new. Crashlytics can give one symptom several ids,
+so a new id can still be an old problem: the stack tells.
+
+"Grown" and "clearly above" leave room for small numbers: chance alone must give such a
+difference less than 1% of the time. The share of different issues must also pass the
+limits: 2.5% for crashes and 1.5% for ANRs, or twice the share of the most used earlier
+version when that is more. With no earlier version to compare with, the limits alone
+decide. A comparison sees 28 days back, so an accepted old issue can halt a build after
+the earlier version's event has left that window.
+
+If Play cannot be read for the earlier versions, the build pauses and the summary names
+the issues that are on several phones. The rollout alarm reports that at once. Read their
+stacks and halt by hand when one of them is new.
 
 A pause has no timer, and new installs do not end it. Issues are read for 28 days, so
 halt a build before it has been paused that long. A `play-unlisted` phone is the
@@ -572,7 +592,8 @@ gh variable set ANDROID_HOLD_DECISION --repo BasedHardware/omi --body '<build>:<
 ```
 
 The value counts only for that build and those issue ids. A new issue pauses the
-build again. GitHub's audit log records who set the value and when. Play and Firebase
+build again, and so does the second phone with an old issue: the decision about one phone
+does not cover it. GitHub's audit log records who set the value and when. Play and Firebase
 give the same crash different ids, so compare their stacks: one phone in each
 source can be two phones with one cause, which is a halt. A reinstalled app
 counts as another phone.

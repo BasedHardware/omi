@@ -34,7 +34,10 @@ class FakePlayVitalsClient:
         hourly_anr_rows: list[dict] | None = None,
         issues: list[health.VitalsErrorIssue] | None = None,
         error: Exception | None = None,
+        older: dict | None = None,
     ):
+        self.older = older or {}  # version code -> its issues, or the error of that search
+        self.queries: list[dict] = []
         self.daily_crash_rows = daily_crash_rows or []
         self.daily_anr_rows = daily_anr_rows or []
         self.hourly_crash_rows = hourly_crash_rows or []
@@ -42,6 +45,7 @@ class FakePlayVitalsClient:
         self.issues = issues or []
         self.error = error
         self.issue_queries: list[str] = []
+        self.issue_days: list[int] = []
 
     def metric_set(self, name: str) -> dict:
         if self.error:
@@ -65,6 +69,7 @@ class FakePlayVitalsClient:
     def query_metric_set(self, name: str, body: dict) -> dict:
         if self.error:
             raise self.error
+        self.queries.append(body)
         period = body["timelineSpec"]["aggregationPeriod"]
         if name == "crashRateMetricSet":
             return {"rows": self.daily_crash_rows if period == "DAILY" else self.hourly_crash_rows}
@@ -72,7 +77,11 @@ class FakePlayVitalsClient:
 
     def search_error_issues(self, version_code: str, start_date: date, end_date: date):
         self.issue_queries.append(version_code)
-        return self.issues
+        self.issue_days.append((end_date - start_date).days)
+        found = self.older.get(version_code, self.issues)
+        if isinstance(found, Exception):
+            raise found
+        return found
 
 
 def _vitals_row(vc: str, metric: str, rate: float, users: int) -> dict:
@@ -598,22 +607,26 @@ class AndroidNativeTests(unittest.TestCase):
 
 
 class AndroidOnePhoneTests(unittest.TestCase):
-    """Rule for builds after 1927: one phone pauses, two phones with one cause halt."""
+    """Rule for builds after 1927: one phone pauses, two phones with one new cause halt."""
 
     BUILD, CALM = "1950", [_vitals_row("1950", "userPerceivedCrashRate", 0, 400)]
 
-    def evaluate(self, *, day=None, life=(), issues=(), client=None, stage="hop", decision="", build=BUILD, installs=400):
+    def evaluate(self, *, day=None, life=(), issues=(), client=None, stage="hop", decision="", build=BUILD, installs=400, days=(400, 9000, 900, 899, 9000)):
         def read(_, sql):
             if "GROUPING SETS" not in sql:
                 return [firebase_row(build, **{"installs": installs, **(day or {})}), firebase_row("1877", installs=9000)]
             if isinstance(life, Exception):
                 raise life
-            rows = [*life, self.seen("none", "session", installs, build), self.seen("none", "session", 9000, "1877")]
+            rows = [*life, self.seen("none", "session", installs, build), self.seen("none", "session", 9000, "1877"),
+                    self.seen("none", "session", 90, "1841"), self.seen("none", "session", 50, "1851"),
+                    self.seen("none", "session", 90, "1835")]
             totals = {}
             for row in rows:
                 key = (row["build"], row["kind"])
                 totals[key] = totals.get(key, 0) + row["phones"]
-            return [*rows, *(self.seen(None, k, n, b) for (b, k), n in totals.items())]
+            used = dict(zip((build, "1877", "1841", "1851", "1835"), days))
+            shown = [self.seen(None, k, n, b, phone_days=used.get(b, n) if k == "session" else n) for (b, k), n in totals.items()]
+            return [*(row for row in rows if row["kind"] != "session"), *shown[::-1]]
 
         client = client or FakePlayVitalsClient(daily_crash_rows=self.CALM, issues=list(issues))
         return health.evaluate_build(
@@ -622,8 +635,9 @@ class AndroidOnePhoneTests(unittest.TestCase):
         )
 
     @staticmethod
-    def seen(issue="aaa", kind="anr", phones=1, build=BUILD):
-        return dict(build=build, kind=kind, one_issue=issue, phones=phones)
+    def seen(issue="aaa", kind="anr", phones=1, build=BUILD, all_phones=None, phone_days=0):
+        return dict(build=build, kind=kind, one_issue=issue, phones=phones, phone_days=phone_days,
+                    all_phones=phones if all_phones is None else all_phones)
 
     @staticmethod
     def play(issue="p1", users=1, kind="CRASH", cause="Java"):
@@ -661,6 +675,147 @@ class AndroidOnePhoneTests(unittest.TestCase):
                     verdict = self.evaluate(installs=50_000, decision=decision, **case)
                     self.assertTrue(verdict.should_halt)
                     self.assertNotIn("ANDROID_HOLD_DECISION", verdict.summary)
+
+    def test_share_grows_only_beyond_chance(self):
+        for phones, use, old_phones, old_use, grew in (
+            (2, 300, 4, 9000, False), (2, 300, 3, 9000, True), (2, 40, 1, 690, True), (2, 45, 1, 690, False),
+            (3, 60, 1, 690, True), (8, 900, 8, 900, False), (18, 900, 6, 900, False), (19, 900, 6, 900, True),
+            (2, 0, 10, 9000, True), (2, 300, 10, 0, True), (2, 5000, 0, 9000, False),
+        ):
+            with self.subTest(phones=phones, use=use, old_phones=old_phones, old_use=old_use):
+                self.assertEqual(health._share_grew(phones, use, old_phones, old_use), grew)
+
+    def test_old_firebase_cause_pauses_until_its_share_grows(self):
+        def case(phones, new=300, issue="aaa", days=(9000, 900, 899, 9000), decision="", **old):
+            # The counts since this build started must not matter, only the whole history.
+            rows = [self.seen(issue, phones=0, build=b[1:], all_phones=n) for b, n in old.items()]
+            return self.evaluate(life=[self.seen(issue, phones=phones), *rows], days=(new, *days), decision=decision)
+        verdict = case(2, b1877=7, b1841=3)
+        self.assert_paused(verdict, "aaa-repeated")
+        self.assertIn("aaa-repeated (2 in 300 phone-days, 3 in 900 on 1841, 7 in 9000 on 1877)", verdict.summary)
+        # Growth is against the newest version, however bad or good the one before it was.
+        self.assertTrue(case(2, b1877=2, b1841=500).should_halt)
+        self.assert_paused(case(3, b1877=100), "aaa-repeated")
+        # The version before it still shows that a rare cause is not new.
+        self.assert_paused(case(2, 1500, b1841=1), "aaa-repeated")
+        self.assertTrue(case(2, 900, b1841=1).should_halt)
+        # The decision about the first phone does not cover the second one.
+        self.assert_paused(case(2, b1877=11, decision="1950:aaa"), "aaa", "aaa-repeated")
+        self.assertEqual(case(2, b1877=11, decision="1950:aaa-repeated").action, "proceed")
+        # Neither a version before the last two nor one with little use makes a cause old.
+        for old in ({"b1835": 90}, {"b1851": 90}, {}, {"b1877": 90, "issue": "unknown"}):
+            with self.subTest(old=old):
+                self.assertTrue(case(2, 5000, decision="1950:aaa,aaa-repeated,unknown", **old).should_halt)
+        # 1851 was halted, so its use does not help either. 1877 with a tenth of the use of 1835 still counts.
+        self.assertTrue(case(2, 5000, days=(9000, 900, 9000, 9000), b1851=90).should_halt)
+        self.assert_paused(case(2, 100, days=(900, 0, 0, 9000), b1877=11), "aaa-repeated")
+        self.assertTrue(case(2, 100, days=(899, 0, 0, 9000), b1877=11).should_halt)
+        # An old cause does not cover a new one, and one phone needs no comparison.
+        rows = [self.seen(phones=2), self.seen(phones=40, build="1877")]
+        self.assertTrue(self.evaluate(life=[*rows, self.seen("bbb", phones=2)]).should_halt)
+        self.assertTrue(self.evaluate(life=[rows[0], self.seen("bbb", phones=40, build="1877")]).should_halt)
+        one = case(1, b1877=40)
+        self.assert_paused(one, "aaa")
+        self.assertNotIn("phone-days", one.summary)
+        # In the first hours the build may have no use yet: an old cause pauses, a new one still halts.
+        self.assert_paused(case(2, 0, b1877=40), "aaa-repeated")
+        self.assertTrue(self.evaluate(life=[*rows, self.seen("bbb", phones=2)], days=(0, 9000, 900, 899, 9000)).should_halt)
+        self.assertTrue(case(2, days=(0, 0, 0, 0), b1877=40).should_halt)
+
+    def test_old_play_cause_pauses_until_its_share_grows(self):
+        def case(users, old, decision="", new=300, more=()):
+            hours = (("1950", new - 100), ("1950", 100), ("1877", 9000), ("1841", 900), ("1927", 9000), ("1835", 9000), ("1951", 99_999))
+            client = FakePlayVitalsClient(
+                hourly_anr_rows=[_vitals_row(vc, "userPerceivedAnrRate", 0, n) for vc, n in hours if new or vc != "1950"],
+                issues=[self.play(users=users), *more],
+                older={"1877": [], "1841": [], "1927": [self.play(users=90)], "1835": [self.play(users=90)], **old})
+            return client, self.evaluate(client=client, decision=decision)
+        def old(users):
+            return {"1877": [self.play(users=users)], "1841": [self.play(users=1)]}
+        client, verdict = case(2, old(7))
+        self.assert_paused(verdict, "p1-repeated")
+        self.assertIn("p1-repeated (2 in 300 phone-hours, 1 in 900 on 1841, 7 in 9000 on 1877)", verdict.summary)
+        self.assertEqual((client.issue_queries, client.issue_days), (["1950", "1841", "1877"], [29] * 3))
+        query = client.queries[-1]
+        self.assertEqual((query["dimensions"], query["metrics"]), (["versionCode"], ["distinctUsers"]))
+        start, end = (query["timelineSpec"][key] for key in ("startTime", "endTime"))
+        self.assertEqual(end, {"year": 2026, "month": 12, "day": 4, "hours": 20, "timeZone": {"id": "UTC"}})
+        self.assertIn((date.today() - date(start["year"], start["month"], start["day"])).days, (27, 28, 29))
+        self.assert_paused(case(2, old(7), "1950:p1")[1], "p1", "p1-repeated")
+        self.assertEqual(case(2, old(7), "1950:p1-repeated")[1].action, "proceed")
+        for users, issues, new in ((2, old(2), 300), (5, old(20), 300), (2, {}, 5000)):
+            with self.subTest(users=users, issues=issues, new=new):
+                self.assertTrue(case(users, issues, "1950:p1,p1-repeated", new=new)[1].should_halt)
+        # Play shows no hours of a build with under five users.
+        self.assert_paused(case(2, old(7), new=0)[1], "p1-repeated")
+        self.assertTrue(case(2, old(7), new=0, more=[self.play("p2", users=9)])[1].should_halt)
+        self.assertEqual(len(case(1, old(40))[0].issue_queries), 1)
+
+    def test_unreadable_earlier_versions_hold(self):
+        def case(error, **kwargs):
+            client = FakePlayVitalsClient(
+                hourly_anr_rows=[_vitals_row(vc, "userPerceivedAnrRate", 0, n) for vc, n in (("1950", 5000), ("1877", 9000))],
+                issues=[self.play(users=2), self.play("p2")], older={"1877": error})
+            return self.evaluate(client=client, **kwargs)
+        for error in (RuntimeError("503"), health.IssueSearchError("503", [self.play(users=10)])):
+            verdict = case(error, decision="1950:p1,p1-repeated,p2")
+            self.assertEqual(verdict.action, "hold")
+            self.assertIn("Android 1950: p1 on several phones, earlier versions unreadable", verdict.summary)
+            self.assert_paused(case(error), "p2")
+        with patch.object(health, "_freshness_end", return_value=None):
+            undated = case([self.play(users=10)], decision="1950:p1,p1-repeated,p2")
+        self.assertEqual(undated.action, "hold")
+        self.assertIn("p1 on several phones, earlier versions unreadable", undated.summary)
+        # Everything else is still judged.
+        self.assertTrue(case(RuntimeError("503"), life=[self.seen(phones=2)]).should_halt)
+
+    def test_share_limit_leaves_room_for_small_numbers(self):
+        life = [self.seen(str(n)) for n in range(2)]
+        usual = [self.seen(str(n), build="1877") for n in range(60)]
+        ids = "1950:0,1"
+        # 2 of 110 against 60 of 9000 can be chance, 2 of 20 can not.
+        self.assertEqual(self.evaluate(life=life + usual, installs=110, decision=ids).action, "proceed")
+        self.assertTrue(self.evaluate(life=life + usual, installs=20, decision=ids).should_halt)
+        self.assertTrue(self.evaluate(life=life, installs=110, decision=ids).should_halt)
+        def play(users, *base):
+            return self.vitals([(round(2 / users, 4), users)], metric="Anr", extra=base,
+                               issues=[self.play(n, kind="APPLICATION_NOT_RESPONDING") for n in "01"])
+        for base, action in (((.0067, 9000), "proceed"), ((.0001, 9000), "halt"), ((), "halt")):
+            with self.subTest(base=base):
+                self.assertEqual(self.evaluate(client=play(90, *base), decision=ids).action, action)
+        # Seven calm-looking days add up, on either side.
+        for new, base in (([(.02, 100)] * 7, [(.009, 9000)]), ([(.0444, 90)], [(.003, 150)] * 7)):
+            client = self.vitals(new, metric="Anr", issues=[self.play(n, kind="APPLICATION_NOT_RESPONDING") for n in "0123"])
+            client.daily_anr_rows += [_vitals_row("1877", "userPerceivedAnrRate", *row) for row in base]
+            self.assertTrue(self.evaluate(client=client, decision="1950:0,1,2,3").should_halt)
+            client.daily_anr_rows = [_vitals_row("1950", "userPerceivedAnrRate", *new[0]), _vitals_row("1877", "userPerceivedAnrRate", *base[0])]
+            self.assertEqual(self.evaluate(client=client, decision="1950:0,1,2,3").action, "proceed")
+
+    def test_share_is_compared_with_the_most_used_version(self):
+        def case(installs, build="1945"):
+            rows = [firebase_row("1950", installs=30), firebase_row("1877", installs=900), firebase_row(build, installs=installs)]
+            return health.check_android_crashlytics("1950", stage="hop", baseline_build=None, env={},
+                                                    bq_query=lambda _, sql: [] if "GROUPING SETS" in sql else rows)
+        self.assertEqual([case(n).details["baseline"] for n in (899, 900)], ["1877", "1945"])
+        self.assertEqual(case(9000, "1927").details["baseline"], "1877")
+        client = self.vitals([(.05, 200)], issues=[self.play(str(n)) for n in range(10)], extra=(.007, 8000))
+        client.daily_crash_rows.append(_vitals_row("1927", "userPerceivedCrashRate", .03, 9000))
+        self.assertTrue(self.evaluate(client=client, decision="1950:" + ",".join("0123456789")).should_halt)
+
+    def test_share_below_twice_the_previous_one_is_no_breach(self):
+        life = [self.seen(str(n)) for n in range(23)]
+        ids = "1950:" + ",".join(str(n) for n in range(23))
+        usual = [self.seen("aaa", phones=270, build="1877")]
+        self.assertTrue(health._share_grew(23, 400, 270, 9000))
+        self.assertEqual(self.evaluate(life=life + usual, decision=ids).action, "proceed")
+        self.assertTrue(self.evaluate(life=life, decision=ids).should_halt)
+        for base, action in ((.03, "hold"), (.02, "halt")):
+            client = self.vitals([(.05, 9000)], issues=[self.play()], extra=(base, 9000))
+            self.assertEqual(self.evaluate(client=client).action, action)
+
+    def test_many_phones_do_not_overflow(self):
+        self.assertFalse(health._share_grew(2000, 9000, 2000, 9000))
+        self.assertTrue(health._share_grew(2300, 9000, 2000, 9000))
 
     def test_crashes_without_an_issue_id_halt_in_any_row_order(self):
         rows = [self.seen("unknown", "anr", 2), self.seen("unknown", "fatal", 1)]
@@ -752,9 +907,11 @@ class AndroidOnePhoneTests(unittest.TestCase):
             _, start, end = search.call_args.args
             self.assertEqual((end - start).days, 29)
 
-    def vitals(self, daily=(), hourly=(), metric="Crash", **kwargs):
+    def vitals(self, daily=(), hourly=(), metric="Crash", extra=(), **kwargs):
         rows = {f"{period}_{metric.lower()}_rows": [_vitals_row("1950", f"userPerceived{metric}Rate", *row) for row in data]
                 for period, data in (("daily", daily), ("hourly", hourly))}
+        if extra:
+            rows[f"daily_{metric.lower()}_rows"].append(_vitals_row("1877", f"userPerceived{metric}Rate", *extra))
         return FakePlayVitalsClient(**rows, **kwargs)
 
     def test_play_rate_of_several_phones_beats_a_late_issue_list(self):
@@ -833,7 +990,7 @@ class AndroidOnePhoneTests(unittest.TestCase):
                 client = health.PlayVitalsClient("unused")
                 with self.subTest(users=users, pages=pages), patch.object(client, "_request", side_effect=pages), patch.object(
                     health, "fetch_play_vitals_stats", return_value=({}, {}, date.today())
-                ):
+                ), patch.object(health, "_old_play_issues", return_value={}):
                     self.assertEqual(self.evaluate(client=client, stage="admit", decision="1950:p1").action, action)
 
     def test_stale_or_absent_sessions_neither_halt_on_share_nor_hide_the_pause(self):
@@ -854,17 +1011,26 @@ class AndroidOnePhoneTests(unittest.TestCase):
         health.check_android_crashlytics("1950", stage="hop", baseline_build="1877", env={},
                                          bq_query=lambda _, sql: queries.append(" ".join(sql.split())) or [])
         for text in ("firebase_sessions.com_friend_ios_ANDROID_REALTIME`", "firebase_crashlytics.com_friend_ios_ANDROID_REALTIME`",
-                     "INTERVAL 28 DAY) AND application.build_version IN ('1950', '1877')", "COUNT(DISTINCT install) AS phones",
+                     "INTERVAL 28 DAY) AND SAFE_CAST(application.build_version AS INT64) <= 1950", "COUNT(DISTINCT IF(seen >= life.start, install, NULL)) AS phones, "
+                     "COUNT(DISTINCT install) AS all_phones, "
+                     "COUNT(DISTINCT CONCAT(install, CAST(DATE(seen) AS STRING))) AS phone_days",
+                     "FROM events WHERE build='1950' ) life",
                      "LEAST(MIN(seen), TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 24 HOUR))",
                      "IF(error_type='ANR', 'anr', 'fatal'), IFNULL(NULLIF(issue_id, ''), 'unknown'), installation_uuid,",
                      "STARTS_WITH(t.signal_name, 'SIG')) ) OR (NOT IFNULL((device.model",
                      "AND (is_fatal OR error_type IN ('FATAL', 'ANR'))))",
-                     "AND application.build_version IN ('1950', '1877') AND NOT IFNULL((device.model",
+                     "AS INT64) <= 1950 AND NOT IFNULL((device.model",
                      # BigQuery groups by an output name before a column, so the output must not be called `issue`.
                      "SELECT build, kind, issue AS one_issue,"):
             self.assertIn(text, queries[1])
 
     def test_released_builds_keep_their_rule(self):
+        verdict = self.evaluate(build="1927", issues=[self.play(cause="")])
+        self.assertEqual(verdict.action, "hold")
+        self.assertIn("Play errorIssues unreadable (IssueSearchError)", verdict.summary)
+        rows = [firebase_row("1927", installs=30), firebase_row("1877", installs=900), firebase_row("1901", installs=60)]
+        check = health.check_android_crashlytics("1927", stage="hop", baseline_build=None, env={}, bq_query=lambda *_: rows)
+        self.assertEqual(check.details["baseline"], "1901")
         self.assertTrue(self.evaluate(build="1927", day={"native_fatals": 1}, decision="1927:aaa").should_halt)
         self.assertTrue(self.evaluate(build="1927", issues=[self.play(cause="SIGABRT")], decision="1927:p1").should_halt)
 
