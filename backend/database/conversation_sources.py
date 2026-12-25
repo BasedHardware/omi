@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import TypeVar
 
 from database.conversation_markers import BATCH_READ_SECONDS, deleted_ids
+from database.firestore_retry import FIRESTORE_NO_RETRY
 
 T = TypeVar('T')
 
@@ -77,7 +78,8 @@ def _public_sources(row):
 
 def _names_a_document(key: str) -> bool:
     """Firestore refuses to look up any other id, so it names no conversation."""
-    return 0 < len(key.encode()) <= 1500 and not re.fullmatch(r'\.\.?|__.*__|.*/.*', key, re.S)
+    refused = re.fullmatch(r'\.\.?|__.*__|.*[/\ud800-\udfff].*', key, re.S)
+    return not refused and 0 < len(key.encode()) <= 1500
 
 
 def _tool_call_ids(row):
@@ -172,7 +174,10 @@ def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -
         seen |= ids
         merged_into = set()
         refs = [conversations.document(key) for key in ids]
-        for doc in client.get_all(refs, field_paths=['deleted', 'sync_merged_into'], timeout=BATCH_READ_SECONDS):
+        rows = client.get_all(
+            refs, field_paths=['deleted', 'sync_merged_into'], timeout=BATCH_READ_SECONDS, retry=FIRESTORE_NO_RETRY
+        )
+        for doc in rows:
             row = (doc.to_dict() if doc.exists else None) or {}
             if row.get('sync_merged_into'):
                 merged_into.add(row['sync_merged_into'])

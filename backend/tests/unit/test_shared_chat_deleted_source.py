@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import InvalidArgument, ServiceUnavailable
 
 from database.conversation_sources import filter_chat_sources
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from routers import chat
 from tests.unit.fixtures.generic_firestore_fake import FakeFirestore, FakeQuery
 from utils.messaging.undo import edit_receipt_block
@@ -58,7 +59,7 @@ TOOL_CALLS = {
     'nested-tool-output': {**TOOL_CALL, 'output': json.dumps({'text': FOUND})},
     'tool-input': {**TOOL_CALL, 'inputSummary': 'A talk', 'inputDetails': '{"conversation_id": "deleted"}'},
 }
-REFUSED_IDS = ('.', '..', '__default__', 'x' * 1501)  # Firestore answers InvalidArgument for each
+REFUSED_IDS = ('.', '..', '__default__', 'x' * 1501, 'half\ud83d')  # Firestore or its client refuses each
 # Windows: useChat.ts stores the parsed evidence of knowledgeLedger.ts.
 WINDOWS_EVIDENCE = {
     'schemaVersion': 1,
@@ -91,7 +92,8 @@ KEPT_FOR_OWNER = {
 class Store(FakeFirestore):
     markers_readable = True
 
-    def get_all(self, references, **_options):
+    def get_all(self, references, *, retry, **_options):
+        assert retry is FIRESTORE_NO_RETRY  # The default one keeps a stranger's request open for minutes.
         if not self.markers_readable:
             raise ServiceUnavailable('synthetic marker outage')
         if any(reference.path.rsplit('/', 1)[1] in REFUSED_IDS for reference in references):
