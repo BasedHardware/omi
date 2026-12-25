@@ -14,14 +14,16 @@ extension _CaptureTranscriptSnapshot on CaptureController {
 
     if (segments.isEmpty && !_isLoadingInProgressConversation) {
       _isLoadingInProgressConversation = true;
+      final account = _account;
       // Phone recording starts explicitly. A pendant transcript can arrive
       // after an automatic reconnect, so only refresh an existing grant.
       unawaited(_conversationLocationCapture.captureAndUpload(promptIfDenied: _capture.readModel.phoneOwnsCapture));
       try {
         await _loadInProgressConversation();
       } finally {
-        _isLoadingInProgressConversation = false;
+        if (account.$1 == _accountEpoch) _isLoadingInProgressConversation = false;
       }
+      if (!_stillSignedIn(account)) return;
     }
 
     retainManualLiveLabels(segments, newSegments, _manualSpeakerDefaults);
