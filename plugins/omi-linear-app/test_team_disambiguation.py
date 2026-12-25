@@ -224,6 +224,20 @@ class CreateIssueTeamResolutionTests(unittest.TestCase):
             self.assertIn(fragment, response.error)
         self.assertNotIn('variables', captured, 'must refuse silent mutation')
 
+    def test_unreachable_linear_is_not_reported_as_no_teams(self):
+        for body in ({}, {'team': 'ENG'}, {'team': 'ENG', 'status': 'Done'}):
+            with self.subTest(body=body):
+                module = load_app()
+                real_teams = module.get_user_teams
+                patch_common(module)
+                if 'status' not in body:
+                    module.get_user_teams = real_teams
+                module.linear_graphql_request = Mock(return_value={'error': 'API error: 401'})
+                response = drive(module, 'tool_create_issue', dict(title='hi', **body))
+                self.assertIn('Could not reach Linear', response.error)
+                self.assertNotIn('Available states', response.error)
+                self.assertEqual(module.linear_graphql_request.call_count, 1, 'no issue may be created')
+
     def test_no_team_and_single_team_is_used(self):
         solo = [TEAMS[0]]
         response, captured, module = self.run_create({'title': 'hi'}, teams=solo)

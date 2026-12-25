@@ -154,6 +154,13 @@ def _hive_error_message(result: Dict[str, Any]) -> Optional[str]:
     return str(errors)
 
 
+class HiveUnavailable(Exception):
+    """Hive refused or did not answer, which is not the same as an empty list."""
+
+
+HIVE_UNAVAILABLE = "Could not reach Hive. Try again, or reconnect it in the app settings."
+
+
 def hive_rest_request(uid: str, method: str, endpoint: str, data: Optional[Dict] = None, params: Optional[Dict] = None) -> Dict[str, Any]:
     """Make authenticated REST request for a user."""
     credentials = get_hive_credentials(uid)
@@ -397,7 +404,7 @@ def get_user_projects(uid: str, workspace_id: Optional[str] = None) -> List[Hive
     result = hive_rest_request(uid, "GET", f"workspaces/{workspace_id}/projects")
 
     if "errors" in result:
-        return []
+        raise HiveUnavailable()
 
     projects_data = result if isinstance(result, list) else result.get("data", [])
     # If it's a dict with 'projects' key (some API versions)
@@ -458,7 +465,7 @@ def get_project_tasks(uid: str, project_id: str, limit: int = 20) -> List[HiveTa
     result = hive_rest_request(uid, "GET", f"workspaces/{workspace_id}/actions", params={"projectId": project_id, "limit": limit})
 
     if "errors" in result:
-        return []
+        raise HiveUnavailable()
 
     # REST API returns a list of actions directly or in a list
     actions_data = result if isinstance(result, list) else result.get("data", [])
@@ -532,6 +539,7 @@ def search_tasks(uid: str, query: str, limit: int = 50) -> List[HiveTask]:
     query_lower = query.strip().lower()
     exact_matches: List[HiveTask] = []
     partial_matches: List[HiveTask] = []
+    answered = not projects
 
     for project in projects[:MAX_SEARCH_PROJECTS]:
         result = hive_rest_request(
@@ -539,6 +547,7 @@ def search_tasks(uid: str, query: str, limit: int = 50) -> List[HiveTask]:
         )
         if "errors" in result:
             continue
+        answered = True
 
         actions_data = result if isinstance(result, list) else result.get("data", [])
         if not isinstance(actions_data, list):
@@ -559,6 +568,9 @@ def search_tasks(uid: str, query: str, limit: int = 50) -> List[HiveTask]:
         # can't change the outcome.
         if len(exact_matches) >= limit:
             break
+
+    if not answered:
+        raise HiveUnavailable()
 
     all_matches = exact_matches + partial_matches
     return all_matches[:limit]
@@ -594,7 +606,10 @@ async def home(request: Request, uid: Optional[str] = None, omi_token: Optional[
             "name": credentials.get("hive_name"),
             "user_id": credentials.get("hive_user_id"),
         }
-        projects = get_user_projects(uid)
+        try:
+            projects = get_user_projects(uid)
+        except HiveUnavailable:
+            print("🐝 Hive projects unavailable")
         default_project = get_default_project(uid)
 
     return start_session(templates.TemplateResponse("setup.html", {
@@ -726,6 +741,8 @@ async def tool_hive_get_projects(request: Request):
 
         return ChatToolResponse(result=f"📋 Your Hive projects:\n\n" + "\n".join(results))
 
+    except HiveUnavailable:
+        return ChatToolResponse(error=HIVE_UNAVAILABLE)
     except Exception as e:
         print(f"🐝 Hive get_projects error: {type(e).__name__}")
         return ChatToolResponse(error="Failed to get projects. Please try again.")
@@ -786,6 +803,8 @@ async def tool_hive_get_tasks(request: Request):
             result=f"📝 Tasks in **{target_project.name}**:\n\n" + "\n".join(results)
         )
 
+    except HiveUnavailable:
+        return ChatToolResponse(error=HIVE_UNAVAILABLE)
     except Exception as e:
         print(f"🐝 Hive get_tasks error: {type(e).__name__}")
         return ChatToolResponse(error="Failed to get tasks. Please try again.")
@@ -897,6 +916,8 @@ async def tool_hive_create_task(request: Request):
 
         return ChatToolResponse(result=success_msg)
 
+    except HiveUnavailable:
+        return ChatToolResponse(error=HIVE_UNAVAILABLE)
     except Exception as e:
         print(f"🐝 Hive create_task error: {type(e).__name__}")
         return ChatToolResponse(error="Failed to create task. Please try again.")
@@ -941,6 +962,8 @@ async def tool_hive_search(request: Request):
             result=f"🔍 Found {len(tasks)} results for '{query}':\n\n" + "\n".join(results)
         )
 
+    except HiveUnavailable:
+        return ChatToolResponse(error=HIVE_UNAVAILABLE)
     except Exception as e:
         print(f"🐝 Hive search error: {type(e).__name__}")
         return ChatToolResponse(error="Search failed. Please try again.")
@@ -1022,6 +1045,8 @@ async def tool_hive_update_task_status(request: Request):
             result=f"✅ Updated task {task_display} status to **{hive_status}**!"
         )
 
+    except HiveUnavailable:
+        return ChatToolResponse(error=HIVE_UNAVAILABLE)
     except Exception as e:
         print(f"🐝 Hive update_task_status error: {type(e).__name__}")
         return ChatToolResponse(error="Failed to update task. Please try again.")

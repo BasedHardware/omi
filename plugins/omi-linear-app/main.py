@@ -142,6 +142,9 @@ def get_valid_access_token(uid: str) -> Optional[str]:
     return tokens["access_token"]
 
 
+LINEAR_UNAVAILABLE = "Could not reach Linear. Try again, or reconnect it in the app settings."
+
+
 def linear_graphql_request(
     uid: str,
     query: str,
@@ -224,7 +227,7 @@ def get_user_teams(uid: str) -> List[LinearTeam]:
     result = linear_graphql_request(uid, query)
     
     if "error" in result:
-        return []
+        raise RuntimeError(LINEAR_UNAVAILABLE)
     
     teams = []
     for team in ((result.get("teams") or {}).get("nodes")) or []:
@@ -257,7 +260,7 @@ def get_team_states(uid: str, team_id: str) -> List[WorkflowState]:
     result = linear_graphql_request(uid, query, {"teamId": team_id})
     
     if "error" in result:
-        return []
+        raise RuntimeError(LINEAR_UNAVAILABLE)
     
     states = []
     for state in ((result.get("team") or {}).get("states") or {}).get("nodes") or []:
@@ -452,7 +455,10 @@ async def home(request: Request, uid: Optional[str] = None, omi_token: Optional[
     
     if authenticated:
         user_profile = get_user_profile(uid)
-        teams = get_user_teams(uid)
+        try:
+            teams = get_user_teams(uid)
+        except RuntimeError as e:
+            print(f"Linear teams unavailable: {e}")
         default_team = get_default_team(uid)
     
     return start_session(templates.TemplateResponse("setup.html", {

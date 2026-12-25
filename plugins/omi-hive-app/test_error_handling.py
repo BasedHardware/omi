@@ -198,6 +198,27 @@ class HiveErrorHandlingTests(unittest.TestCase):
 
         self.assert_no_leak(response)
 
+    def test_unreachable_hive_is_not_reported_as_empty(self):
+        calls = (
+            (main.tool_hive_get_projects, {}),
+            (main.tool_hive_get_tasks, {"project_id": "p1"}),
+            (main.tool_hive_get_tasks, {"project_name": "Website"}),
+            (main.tool_hive_create_task, {"project_name": "Website", "task_name": "t"}),
+            (main.tool_hive_search, {"query": "launch"}),
+            (main.tool_hive_update_task_status, {"task_name": "launch", "status": "done"}),
+        )
+        for tool, body in calls:
+            with self.subTest(tool=tool.__name__, body=body), \
+                 patch.object(main, "hive_rest_request", return_value={"errors": [{"message": "HTTP 401"}]}):
+                response = asyncio.run(tool(FakeRequest({"uid": "u1", **body})))
+                self.assertEqual(response.error, main.HIVE_UNAVAILABLE)
+
+    def test_search_fails_when_no_project_answers(self):
+        answers = [[{"_id": "p1", "name": "Website"}], {"errors": [{"message": "HTTP 503"}]}]
+        with patch.object(main, "hive_rest_request", side_effect=answers):
+            response = asyncio.run(main.tool_hive_search(FakeRequest({"uid": "u1", "query": "launch"})))
+        self.assertEqual(response.error, main.HIVE_UNAVAILABLE)
+
     def test_no_except_block_interpolates_the_exception_into_a_response(self):
         """Pin the class, not the string: `type(e).__name__` logging is fine."""
         import ast
