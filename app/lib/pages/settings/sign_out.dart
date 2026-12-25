@@ -27,6 +27,7 @@ const Set<String> kPreferencesKeptOnSignOut = {
   'btDevice',
   'btDevices',
   SharedPreferencesUtil.pairedDeviceReceiptsKey,
+  SharedPreferencesUtil.pendantMuteRequestsKey,
   'deviceName',
   'deviceIsV2',
   'deviceSupportsMultiFileSync',

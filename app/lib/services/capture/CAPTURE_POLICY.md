@@ -58,6 +58,25 @@ sources into one transcription socket.
 - An Omi call (connecting, ringing, active) pauses a streaming pendant without
   touching the policy or its conversation; the pendant resumes when the call
   ends. A pendant the user paused stays paused.
+- "Paused" is a claim about the pendant, so it needs the pendant's own answer on the
+  link that is up now (`pausePending` is its negation). A failed read, a link that is
+  down and a pause nobody confirmed all read as waiting for the device. The phone
+  drops audio from the moment of the tap either way.
+- Firmware without the mute (3.0.22 and earlier) stores audio only while no phone is
+  connected. There "Paused" means: the link is up and this phone takes no audio from
+  it. It ends with the link. Only a read on this link proves such firmware.
+- On a new link the pendant's state is read before anything is written. Without a
+  request of this person it is followed, so another phone's Pause or Resume stands.
+- A Resume the pendant has not answered leaves the phone paused and waiting
+  (`resumePending`), so nothing looks like recording over a muted pendant. It ends with
+  the pendant's answer or with proof on this link that the firmware has no mute.
+- A Pause the pendant could not hear is sent when it can. A Resume is sent only on a link
+  where the pendant was seen muted before it: found muted on a new link, or after a lost
+  answer, another phone may have paused it since, so it stays paused until the next tap.
+- Requests are saved per account and pendant (as a digest), through restarts and sign-out.
+  One is cleared only by the pendant's answer to that account.
+- A request is tied to the account, pendant, link and request through the write. It is
+  tried again after 2, 5, 15 and 30 seconds, then only on a new link or a tap.
 - A phone pause mutes, releases the microphone and keeps the socket and the
   recording id; resume unmutes and restarts only the microphone, so the
   conversation continues.
