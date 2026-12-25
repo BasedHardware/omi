@@ -63,6 +63,9 @@ def transfer(
         raw_target = target.get(transaction=tx).to_dict()
         if not raw_target or raw_target.get('deleted') or raw_target.get('is_locked'):
             raise store.ReviewConflict('Merged correction destination unavailable')
+        if owner.collection('deleted_conversations').document(destination_id).get(transaction=tx).exists:
+            # Its delete is running: it leaves these sources, and what was taught from them, to come back.
+            raise store.ReviewConflict('Merged conversation deleted')
         segments = decode_transcript_segments_verified(
             uid, raw_target.get('transcript_segments') or [], bool(raw_target.get('transcript_segments_compressed'))
         )

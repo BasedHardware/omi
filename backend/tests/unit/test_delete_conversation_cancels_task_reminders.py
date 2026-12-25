@@ -118,4 +118,7 @@ def test_donor_inventory_is_read_with_and_without_a_canonical_bucket(monkeypatch
         return {'sync_merged_from': ['donor']}
 
     _delete_with_tasks(monkeypatch, [], source_lookup=lookup)
-    assert reads == [(UID, 'conv-1', ['id', 'sync_merged_into']), (UID, 'conv-1', ['sync_merged_from'])]
+    assert reads == [
+        (UID, 'conv-1', ['id', 'sync_merged_into', 'transcript_corrections_moved_to']),
+        (UID, 'conv-1', ['sync_merged_from']),
+    ]

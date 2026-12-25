@@ -6,6 +6,7 @@ import database.conversations as conversations_db
 from database import conversation_tombstones
 from database.legal_holds import LegalHoldActive, assert_account_deletion_permitted
 from utils.llm.gateway_error_contract import retryable_processing_response
+from utils.speech_profile_deletion import delete_voice_samples_taught_from
 
 logger = logging.getLogger(__name__)
 
@@ -19,10 +20,22 @@ def remove_deleted_upload(uid: str, conversation_id: str) -> None:
     """
     try:
         assert_account_deletion_permitted(uid)
+        held = False
     except LegalHoldActive:
-        conversation_tombstones.accept_deletion(uid, conversation_id, legal_hold_deferred=True, arm_erasure=False)
-        return
-    conversations_db.delete_conversation(uid, conversation_id)
+        held = True
+    row = conversations_db.get_conversation_raw_snapshot(uid, conversation_id, field_paths=['external_data']) or {}
+    session_id = (row.get('external_data') or {}).get('from_segments_client_session_id')
+    markers = [marker_id for marker_id in (conversation_id, session_id) if marker_id]
+    voice_samples_too = conversation_tombstones.erases_voice_samples(uid, *markers)
+    if voice_samples_too:
+        # The voices first: without the row, or with its marker, a retry never comes back here.
+        delete_voice_samples_taught_from(uid, [conversation_id], retain=held)
+    if held:
+        conversation_tombstones.accept_deletion(
+            uid, conversation_id, legal_hold_deferred=True, arm_erasure=False, voice_samples_too=voice_samples_too
+        )
+    else:
+        conversations_db.delete_conversation(uid, conversation_id)
 
 
 def remove_deleted_upload_or_retry(uid: str, conversation_id: str) -> None:

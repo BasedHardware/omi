@@ -25,7 +25,7 @@ from database.account_deletion_projection_fence import ACCOUNT_DELETION_COLLECTI
 from routers import conversations
 from routers import users as users_router
 from utils import cloud_tasks
-from utils.conversations import deletion_batch_purge
+from utils.conversations import deletion_batch_purge, merge_conversations
 from utils.memory.memory_system import CanonicalApplyStateUnavailable, ensure_canonical_apply_control_state
 from utils.other import storage
 from utils.support import holds
@@ -128,6 +128,11 @@ def cascade(monkeypatch, plane):
     """The real route, gate, accept writer and eraser; only storage side effects are stubbed."""
     state = type('State', (), {})()
     state.erased, state.inside, state.peak = [], [0], [0]
+    state.voices_hidden = []
+    monkeypatch.setattr(
+        'utils.conversations.merge_conversations.hide_held_voice_samples',
+        lambda uid, conversation_id: state.voices_hidden.append(conversation_id),
+    )
     lock = threading.Lock()
     for name in (
         'delete_owner_prompt_embedding_cache',
@@ -192,7 +197,9 @@ def _drain_erasures(plane, cascade, *, passes=40):
         erasures = [(job, gen) for job, gen, erasure in cascade.sent if erasure]
         per_pass.append(len(erasures))
         for job, gen in erasures:
-            outcomes.append(purge_jobs.run_erasure_job(job, gen, erase=conversations.erase_accepted_conversation))
+            hide = lambda uid, cid: cascade.voices_hidden.append(cid)  # noqa: E731
+            erase = conversations.erase_accepted_conversation
+            outcomes.append(purge_jobs.run_erasure_job(job, gen, erase=erase, hide=hide))
         _advance(plane, deletion_batch_purge.ERASURE_SPREAD_SECONDS + purge_jobs.BUSY_RETRY_SECONDS)
     return outcomes, per_pass
 
@@ -247,6 +254,161 @@ def _accept_behind_peer(cascade, conversation_id='c1'):
         return client.delete(f'/v1/conversations/{conversation_id}?cascade=true')
 
 
+def _delete_from(cascade, platform, query='?cascade=true', intent=None):
+    headers = {'X-App-Platform': platform, 'X-Delete-Intent': intent}
+    headers = {name: value for name, value in headers.items() if value is not None}
+    with TestClient(cascade.app) as client:
+        assert client.delete(f'/v1/conversations/c1{query}', headers=headers).status_code == 204
+
+
+@pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])
+@pytest.mark.parametrize(
+    'platform, query, voices_too',
+    [
+        *((platform, '?cascade=true', True) for platform in ('ios', 'android', 'macos', 'web')),
+        *((platform, '?cascade=true', False) for platform in ('windows', 'linux', '', None)),
+        *((platform, '', False) for platform in ('ios', 'windows', None)),
+    ],
+)
+def test_only_a_delete_that_a_person_tapped_says_the_voice_samples_go(
+    plane, cascade, road, platform, query, voices_too
+):
+    if road == 'accepted':
+        plane.docs[GATE_PATH] = _gate_doc()
+        if not query:
+            pytest.skip('only a cascade delete is accepted behind another delete')
+    if road == 'held':
+        _hold(plane)
+    _delete_from(cascade, platform, query)
+    assert _tombstone(plane, 'c1')['erases_voice_samples'] is voices_too
+
+
+@pytest.mark.parametrize(
+    'query, intent, voices_too',
+    [('?cascade=true', 'person', True), ('?cascade=true', 'cleanup', False), ('?cascade=true', '', False)]
+    + [('', 'person', False)],
+)
+def test_an_app_that_also_deletes_by_itself_says_when_a_person_tapped(plane, cascade, query, intent, voices_too):
+    _delete_from(cascade, 'windows', query, intent)
+    assert _tombstone(plane, 'c1')['erases_voice_samples'] is voices_too
+
+
+@pytest.mark.parametrize('platform, voices_too', [('ios', True), ('windows', False)])
+def test_a_delete_that_meets_a_peer_only_at_the_gate_says_it_too(plane, cascade, monkeypatch, platform, voices_too):
+    monkeypatch.setattr(conversations, '_same_account_delete_running', lambda uid, db_client: False)
+    plane.docs[GATE_PATH] = _gate_doc()
+    _delete_from(cascade, platform)
+    assert cascade.erased == [] and _tombstone(plane, 'c1')['erases_voice_samples'] is voices_too
+
+
+def test_a_later_tap_adds_the_voice_samples_and_nothing_takes_them_back(plane, cascade):
+    plane.docs[GATE_PATH] = _gate_doc()
+    _delete_from(cascade, 'windows')
+    first = dict(_tombstone(plane, 'c1'))
+    assert first['erases_voice_samples'] is False
+    _delete_from(cascade, 'ios')
+    _delete_from(cascade, 'windows')
+    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+
+    plane.docs.pop(GATE_PATH)
+    _drain_erasures(plane, cascade)
+    assert cascade.erased == ['c1'] and _tombstone(plane, 'c1')['erases_voice_samples'] is True
+
+
+def test_a_later_tap_that_erases_at_once_adds_the_voice_samples_too(plane, cascade):
+    plane.docs[GATE_PATH] = _gate_doc()
+    _delete_from(cascade, 'windows')
+    first = dict(_tombstone(plane, 'c1'))
+    plane.docs.pop(GATE_PATH)
+    _delete_from(cascade, 'ios')
+    assert cascade.erased == ['c1'] and _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+
+
+@pytest.fixture
+def stored_rows(cascade, plane, monkeypatch):
+    read = lambda uid, cid, **_kwargs: plane.docs.get(_conversation_path(cid))  # noqa: E731
+    monkeypatch.setattr(conversations.conversations_db, 'get_conversation_raw_snapshot', read)
+
+
+@pytest.mark.parametrize('query', ['', '?cascade=true'])
+@pytest.mark.usefixtures('stored_rows')
+def test_a_tap_takes_the_voice_samples_of_a_conversation_that_an_app_had_removed_by_itself(plane, cascade, query):
+    _delete_from(cascade, 'windows', query)
+    assert _conversation_path('c1') not in plane.docs
+    first, erased = dict(_tombstone(plane, 'c1')), list(cascade.erased)
+    for platform, asked in (('windows', '?cascade=true'), (None, '?cascade=true'), ('ios', '')):
+        _delete_from(cascade, platform, asked)
+    assert cascade.erased == erased and _tombstone(plane, 'c1') == first
+    _delete_from(cascade, 'ios')
+    # The row is gone, so a failed attempt would look finished to the next tap. The runner owes it instead.
+    assert cascade.erased == erased and _erasure(plane, 'c1')
+    assert _tombstone(plane, 'c1') == {**first, 'erases_voice_samples': True}
+    _delete_from(cascade, 'ios')
+    _drain_erasures(plane, cascade)
+    assert cascade.erased == [*erased, 'c1'] and not _erasure(plane, 'c1')
+    _delete_from(cascade, 'ios')
+    assert not _erasure(plane, 'c1'), 'the next tap has nothing left to do'
+
+
+@pytest.mark.usefixtures('stored_rows')
+def test_a_tap_on_a_conversation_that_a_merge_removed_changes_nothing(plane, cascade):
+    row = plane.docs.pop(_conversation_path('c1'))
+    marker = conversation_tombstones._tombstone_payload('c1', row, None)
+    plane.docs[f'users/{UID}/deleted_conversations/c1'] = dict(marker)
+    _delete_from(cascade, 'ios')
+    assert cascade.erased == [] and _tombstone(plane, 'c1') == marker and 'erases_voice_samples' not in marker
+
+
+@pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])
+@pytest.mark.parametrize('taught', [True, False])
+@pytest.mark.usefixtures('stored_rows')
+def test_a_row_that_a_merge_took_over_keeps_its_voices(plane, cascade, monkeypatch, road, taught):
+    """A merge by hand removes its sources and leaves no marker. An old list on a phone still shows them."""
+    plane.docs.pop(_conversation_path('c1'))
+    monkeypatch.setattr(conversations, 'has_voice_samples_taught_from', lambda uid, cid: taught and cid == 'c1')
+    if road == 'accepted':
+        plane.docs[GATE_PATH] = _gate_doc()
+    if road == 'held':
+        _hold(plane)
+    for platform in ('windows', 'ios'):
+        _delete_from(cascade, platform)
+    marker = _tombstone(plane, 'c1')
+    assert 'erases_voice_samples' not in marker if taught else marker['erases_voice_samples'] is True
+
+
+@pytest.mark.usefixtures('stored_rows')
+def test_a_delete_waits_if_it_cannot_tell_whether_a_merge_took_the_row_over(plane, cascade, monkeypatch):
+    plane.docs.pop(_conversation_path('c1'))
+    monkeypatch.setattr(conversations, 'has_voice_samples_taught_from', MagicMock(side_effect=ConnectionError))
+    assert _accept_behind_peer(cascade).status_code == 503
+    assert _tombstone(plane, 'c1') is None and cascade.erased == []
+
+
+@pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])
+@pytest.mark.parametrize('moved', [True, False])
+@pytest.mark.usefixtures('stored_rows')
+def test_a_source_that_a_merge_has_not_removed_yet_keeps_its_voices(plane, cascade, road, moved):
+    if moved:
+        plane.docs[_conversation_path('c1')].update(status='merging', transcript_corrections_moved_to='merged')
+    if road == 'accepted':
+        plane.docs[GATE_PATH] = _gate_doc()
+    if road == 'held':
+        _hold(plane)
+    _delete_from(cascade, 'ios')
+    marker = _tombstone(plane, 'c1')
+    assert 'erases_voice_samples' not in marker if moved else marker['erases_voice_samples'] is True
+
+
+@pytest.mark.usefixtures('stored_rows')
+def test_a_repeated_tap_waits_if_it_cannot_read_what_the_first_delete_left(plane, cascade, monkeypatch):
+    _delete_from(cascade, 'windows')
+    marker = dict(_tombstone(plane, 'c1'))
+    monkeypatch.setattr(conversation_tombstones, 'left_voice_samples', MagicMock(side_effect=ConnectionError))
+    with TestClient(cascade.app) as client:
+        answer = client.delete('/v1/conversations/c1?cascade=true', headers={'X-App-Platform': 'ios'})
+    assert answer.status_code == 503 and _tombstone(plane, 'c1') == marker
+
+
 def test_busy_peer_gate_accepts_without_waiting_and_erases_nothing(plane, cascade):
     plane.docs[GATE_PATH] = _gate_doc()  # another delete of this account holds the gate
     began = time.monotonic()
@@ -268,10 +430,11 @@ def test_hold_placed_after_acceptance_stops_erasure_and_keeps_it_hidden_and_reta
     plane.docs.pop(GATE_PATH)
     _hold(plane)
 
+    assert cascade.voices_hidden == []  # no hold yet when the delete was accepted
     outcomes, _per_pass = _drain_erasures(plane, cascade, passes=1)
 
     assert outcomes == ['held']
-    assert cascade.erased == []
+    assert cascade.erased == [] and cascade.voices_hidden == ['c1']
     assert plane.docs[_conversation_path('c1')]['deleted'] is True  # retained under the hold
     assert _tombstone(plane, 'c1') and _hidden(plane, 'c1')
     owed = _erasure(plane, 'c1')
@@ -284,6 +447,25 @@ def test_hold_placed_after_acceptance_stops_erasure_and_keeps_it_hidden_and_reta
     _advance(plane, purge_jobs.HOLD_RECHECK_SECONDS + 1)
     outcomes, _per_pass = _drain_erasures(plane, cascade, passes=1)
     assert outcomes == ['erased'] and cascade.erased == ['c1']
+
+
+def test_a_runner_that_cannot_hide_a_held_delete_fails_and_tries_again(plane, cascade):
+    def unavailable(*_args):
+        raise RuntimeError('synthetic outage')
+
+    plane.docs[GATE_PATH] = _gate_doc()
+    assert _accept_behind_peer(cascade).status_code == 204
+    plane.docs.pop(GATE_PATH)
+    _hold(plane)
+    deletion_batch_purge.reconcile_conversation_batch_purges()
+    job, gen = next((job, gen) for job, gen, erasure in cascade.sent if erasure)
+    erase = conversations.erase_accepted_conversation
+    with pytest.raises(RuntimeError, match='synthetic outage'):
+        purge_jobs.run_erasure_job(job, gen, erase=erase, hide=unavailable)
+    assert _erasure(plane, 'c1')['last_outcome'] == 'failed' and cascade.erased == []
+    _advance(plane, 3600)
+    outcomes, _per_pass = _drain_erasures(plane, cascade, passes=1)
+    assert outcomes == ['held'] and cascade.voices_hidden == ['c1']
 
 
 def test_hold_racing_the_gate_inside_the_eraser_still_wins(plane, cascade, monkeypatch):
@@ -354,6 +536,7 @@ def test_account_deletion_projection_fence_holds_erasure(plane, cascade, monkeyp
     assert owed['last_outcome'] == 'held' and owed['lease_until'] is None
     assert owed['due_at'] >= before + timedelta(seconds=purge_jobs.HOLD_RECHECK_SECONDS)
     assert _hidden(plane, 'c1') and _tombstone(plane, 'c1') and not cascade.erased
+    assert cascade.voices_hidden == []  # the wipe takes the people, nothing is kept back
 
 
 @pytest.mark.parametrize('failure', ['unreadable', 'malformed'])
@@ -423,6 +606,7 @@ def test_held_cascade_delete_is_hidden_and_retained_until_release_then_erased(pl
     tombstone = _tombstone(plane, 'c1')
     assert tombstone['legal_hold_deferred'] is True and tombstone['erasure_armed'] is True
     assert _hidden(plane, 'c1') and _erasure(plane, 'c1')
+    assert cascade.voices_hidden == ['c1']
 
     outcomes, _ = _drain_erasures(plane, cascade, passes=2)
     assert outcomes and set(outcomes) == {'held'}
@@ -443,10 +627,25 @@ def test_held_non_cascade_delete_is_hidden_retained_and_arms_no_erasure(plane, c
     tombstone = _tombstone(plane, 'c1')
     assert tombstone['legal_hold_deferred'] is True and tombstone['erasure_armed'] is False
     assert _hidden(plane, 'c1')
+    assert cascade.voices_hidden == ['c1']
     assert _erasure(plane, 'c1') is None, 'the runner only cascades; a non-cascade delete must not arm it'
     assert cascade.erased == [] and plane.docs.get(_conversation_path('c1')) is not None
     conversations.delete_privacy_conversation_audio.assert_not_called()
     conversations.delete_conversation_screen_frames.assert_not_called()
+
+
+def test_a_held_delete_that_cannot_hide_the_voices_asks_for_a_retry(plane, cascade, monkeypatch):
+    def unavailable(*_args):
+        raise RuntimeError('synthetic outage')
+
+    _hold(plane)
+    with monkeypatch.context() as outage, TestClient(cascade.app) as client:
+        outage.setattr('utils.conversations.merge_conversations.hide_held_voice_samples', unavailable)
+        assert client.delete('/v1/conversations/c1').status_code == 503
+    with TestClient(cascade.app) as client:
+        response = client.delete('/v1/conversations/c1')
+    assert response.status_code == 204 and response.headers['X-Omi-Delete-Outcome'] == 'held_deferred'
+    assert cascade.voices_hidden == ['c1'] and cascade.erased == []
 
 
 def test_held_non_cascade_delete_with_kill_switch_off_answers_gate_busy(plane, cascade, monkeypatch):
@@ -549,7 +748,7 @@ def test_unreadable_hold_authority_answers_gate_busy_and_writes_nothing(plane, c
 def test_free_gate_keeps_the_synchronous_cascade(plane, cascade):
     response = _accept_behind_peer(cascade)
     assert response.status_code == 204
-    assert cascade.erased == ['c1'] and _erasure(plane, 'c1') is None
+    assert cascade.erased == ['c1'] and _erasure(plane, 'c1') is None and cascade.voices_hidden == []
     assert plane.docs.get(f'{purge_jobs.COLLECTION}/{purge_jobs.job_id(UID, "c1")}')  # batch purge armed
 
 
@@ -857,8 +1056,8 @@ def test_task_handler_routes_erasures_to_the_eraser(monkeypatch):
 
     calls = []
 
-    def run_erasure_job(job, generation, *, erase):
-        calls.append((job, generation, erase))
+    def run_erasure_job(job, generation, *, erase, hide):
+        calls.append((job, generation, erase, hide))
         return 'erased'
 
     monkeypatch.setattr(purge_jobs, 'run_erasure_job', run_erasure_job)
@@ -870,7 +1069,7 @@ def test_task_handler_routes_erasures_to_the_eraser(monkeypatch):
 
     response = asyncio.run(users_router.run_conversation_batch_purge(_Request(), 0))
     assert response.status_code == 200
-    assert calls == [('j1', 3, conversations.erase_accepted_conversation)]
+    assert calls == [('j1', 3, conversations.erase_accepted_conversation, merge_conversations.hide_held_voice_samples)]
 
 
 def test_non_cascade_delete_purges_primary_audio_under_audio_gate_without_cascading(plane, cascade, monkeypatch):

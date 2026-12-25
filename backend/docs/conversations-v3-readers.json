@@ -1218,5 +1218,9 @@
   "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Merge custody: reads only the Go session binding, scoped to the owner, to decide whether a merged source keeps its redirect. Never returned on product reads."
+  },
+  "backend/utils/speech_profile_deletion.py:collection": {
+    "policy": "both",
+    "reason": "Owner-scoped by-id read of only the deletion and merge fields of a merged source. Decides whether a voice sample cut from it is forgotten with the merged conversation. Never returned on product reads."
   }
 }

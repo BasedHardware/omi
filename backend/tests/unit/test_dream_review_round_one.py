@@ -216,6 +216,21 @@ def test_merge_moves_anchors_and_undo_receipt_to_the_new_capture(store, monkeypa
     assert projected['transcript_segments'][0]['text'].startswith('Qorby')
 
 
+def test_a_merge_stops_when_its_new_conversation_is_being_deleted(store, monkeypatch):
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    setup(store, monkeypatch)
+    one = store.rows[('users', UID, 'conversations', 'one')]
+    store.rows[('users', UID, 'conversations', 'merged')] = {**deepcopy(one), 'id': 'merged'}
+    store.rows[('users', UID, 'deleted_conversations', 'merged')] = {'conversation_id': 'merged'}
+    before = deepcopy(store.rows)
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    with pytest.raises(review_store.ReviewConflict, match='Merged conversation deleted'):
+        transfer(UID, ['one'], 'merged', firestore_client=store)
+    assert store.rows == before, 'the source is not taken over, so it comes back'
+
+
 def test_dynamic_kill_short_cache_and_outage_preserve_an_observed_stop(monkeypatch):
     from config import dream_control
 

@@ -1273,6 +1273,7 @@ def test_pre_persist_tombstone_check_suppresses_delete_race_winner(monkeypatch):
 
     monkeypatch.setattr('utils.conversations.deleted_upload.assert_account_deletion_permitted', lambda _uid: None)
     monkeypatch.setattr(developer.conversation_tombstones, 'is_deleted', lookup)
+    monkeypatch.setattr(developer.conversation_tombstones, 'erases_voice_samples', lambda *_ids: False)
     monkeypatch.setattr(conversations_db, 'get_conversation', MagicMock(return_value=None))
     persisted = MagicMock()
     purged = []
