@@ -36,10 +36,10 @@ def test_the_limit_ends_only_on_the_exact_word(monkeypatch, value, since):
 
 
 class Owner:
-    """One person's ``conversations`` and ``deleted_conversations``."""
+    """One person's ``conversations`` and ``deleted_conversations``, and the parts of one upload."""
 
-    def __init__(self, conversations=None, **tombstones):
-        self.rows = {'conversations': conversations or {}, 'deleted_conversations': tombstones}
+    def __init__(self, conversations=None, parts=None, **tombstones):
+        self.rows = {'conversations': conversations or {}, 'deleted_conversations': tombstones, **(parts or {})}
 
     def collection(self, name):
         return self if name == 'users' else SimpleNamespace(document=lambda key: self._document(name, key))
@@ -49,7 +49,7 @@ class Owner:
 
     def _document(self, name, key):
         row = self.rows[name].get(key)
-        snapshot = SimpleNamespace(exists=row is not None, to_dict=lambda: row)
+        snapshot = SimpleNamespace(id=key, exists=row is not None, to_dict=lambda: row)
         return SimpleNamespace(get=lambda field_paths=None, transaction=None: snapshot)
 
     def get_all(self, references, transaction=None):
@@ -108,6 +108,40 @@ def test_a_go_copy_goes_only_when_no_living_conversation_needs_it(monkeypatch, r
     assert held_copy_deletions.go_copy_kept(owner, 'u', receipt) == why
 
 
+@pytest.mark.parametrize(
+    ('parts', 'reasons'),
+    [
+        ([], set()),
+        ([{'conversation_id': 'gone'}], set()),
+        ([{'conversation_id': 'joined'}], {'merged'}),
+        ([{'conversation_id': 'recording'}], {'claimed'}),
+        ([{'conversation_id': 'older'}, {'conversation_id': 'joined'}], {'unknown', 'merged'}),
+        ([{'conversation_id': 'gone', 'conversation_ids': ['live']}], set()),
+        ([{'conversation_ids': ['live']}], {'unknown'}),
+        ([{}], {'unknown'}),
+        ([{'conversation_ids': ['live'], 'source_conversation_id': 'joined'}], {'merged'}),
+        ([{'conversation_ids': ['live'], 'capture_source_conversation_id': 'joined'}], {'merged'}),
+        ([{'conversation_ids': ['live'], 'source_conversation_ids': ['gone', 'joined']}], {'merged'}),
+    ],
+)
+def test_a_finished_upload_says_who_needs_its_dropped_words(parts, reasons):
+    jobs = {f'p{index}': part for index, part in enumerate(parts)}
+    dropped = {'projection': {'state': 'ready', 'privacy_reason': 'conversation_deleted'}}
+    words = {'projection': {'state': 'ready'}}
+    owner = Owner(
+        {'live': {}},
+        {
+            'ns_jobs': {**jobs, 'words': {'conversation_id': 'joined'}},
+            'ns_results': {**dict.fromkeys(jobs, dropped), 'words': words},
+        },
+        gone=deleted(LIMIT),
+        joined=deleted(LIMIT, merged_into='live'),
+        recording=deleted(LIMIT, claimed_by=['live']),
+        older={'deleted_at': LIMIT},
+    )
+    assert held_copy_deletions.dropped_words(owner, 'ns', 'u', {'segment_ids': [*jobs, 'words']}) == reasons
+
+
 def test_a_tombstone_names_who_can_still_need_the_audio():
     claims = [{'conversation_id': name, 'start': 1, 'end': 2} for name in ('card-b', 'card-a', 'card-b')]
     row = {'sync_merged_into': 'joined', 'claims': [*claims, 'odd']}
@@ -159,3 +193,45 @@ def test_waiting_copies_are_marked_minus_cleared():
     assert (waiting('go_outdated'), waiting('no_date')) == (before[0], before[1] + 1)
     held_content.record_copy_kept('no_date', None)
     assert (waiting('go_outdated'), waiting('no_date')) == before
+
+
+@pytest.mark.parametrize(
+    ('reasons', 'kept'),
+    [
+        (set(), False),
+        ({held_copy_deletions.Kept.MERGED}, True),
+        ({held_copy_deletions.Kept.CLAIMED}, True),
+        ({held_copy_deletions.Kept.UNKNOWN}, False),
+        ({held_copy_deletions.Kept.UNKNOWN, held_copy_deletions.Kept.CLAIMED}, True),
+    ],
+)
+def test_the_slow_rotation_keeps_a_finished_copy_only_for_a_living_conversation(monkeypatch, reasons, kept):
+    monkeypatch.setattr(held_copy_deletions, 'dropped_words', lambda *_a: reasons)
+    assert held_copy_deletions.owed_after_projection(Owner({}, {'ns_intakes': {'bp_x': {}}}), 'ns', 'u', 'bp_x') is kept
+
+
+class Copies:
+    """The owner's hold rows behind the two queries of one page."""
+
+    def __init__(self, rows, released=True):
+        self.rows, self.released = rows, released
+
+    def where(self, *, filter):
+        return Copies(self.rows, released=filter.field_path == 'cleanup_pending')
+
+    def order_by(self, _field):
+        return self
+
+    def limit(self, count):
+        chosen = [name for name, row in self.rows.items() if row.get('cleanup_pending') or not self.released]
+        return SimpleNamespace(stream=lambda: [self._row(name) for name in chosen[:count]])
+
+    def _row(self, name):
+        return SimpleNamespace(id=name, to_dict=lambda: self.rows[name])
+
+
+def test_a_released_copy_that_go_still_names_comes_once_in_a_page(monkeypatch):
+    rows = {'both': {'cleanup_pending': True, 'batch_job_id': 'bp_go_a'}, 'handed': {'batch_job_id': 'bp_go_b'}}
+    monkeypatch.setattr(held_copy_deletions, '_holds', lambda *_a: Copies(rows))
+    page, more = held_copy_deletions.copies(None, 'u', after=None, limit=5)
+    assert ([row.id for _, row in page], more) == (['both', 'handed'], False)

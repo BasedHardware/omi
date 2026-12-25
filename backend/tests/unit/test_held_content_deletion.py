@@ -488,6 +488,7 @@ async def test_hold_after_batch_projection_does_not_report_erasure_or_repeat_rec
     owed = Mock()
     monkeypatch.setattr(recovery.cap_hold, 'get_firestore_client', Mock())
     monkeypatch.setattr(recovery.held_copy_deletions, 'release', owed)
+    monkeypatch.setattr(recovery, '_dropped_words_owed', lambda *_: False)
     monkeypatch.setattr(recovery, '_recover_row', Mock(side_effect=AssertionError('STT repeated')))
     legal_holds.place_legal_hold('synthetic', issuer='admin')
     assert not await recovery.finish_handoff('synthetic', snapshot, row)

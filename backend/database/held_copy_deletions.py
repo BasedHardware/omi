@@ -35,6 +35,7 @@ UPLOAD, AFTER = 'held_copy_upload_job', 'held_copy_after'
 # Each pass asks again, and the last one is a day after the request.
 PASSES = (timedelta(hours=1), timedelta(hours=6), timedelta(hours=24))
 RETRY = timedelta(minutes=15)
+DAILY = timedelta(days=1)  # The retry of an erasure that failed for a day. It stays in the metric.
 # What ``cap_hold_erasure.cleanup_due`` accepts: nothing will read this copy again, so any sweep may erase it.
 RELEASED = {'state': 'completed', 'finalized': True, 'settled': True, 'cleanup_pending': True}
 KEPT = 'held_copy_kept'  # Why a copy stays after a deletion.
@@ -42,6 +43,8 @@ UNDATED = (Kept.BEFORE_CUTOFF, Kept.NO_DATE)
 # A deleted part can still give its words to a living conversation, or nothing says that it cannot.
 OWED_WORDS = (Kept.MERGED, Kept.CLAIMED, Kept.UNKNOWN)
 GO_HANDLES = ('bp_go_', 'bp_go`')  # Every handle Go issued: the prefix, and the string right after it.
+Place = list[str]  # Where a pass stopped: the kind of copies it was reading, and the key of the last one.
+RELEASED_COPIES, GO_COPIES = 'released', 'go'
 
 
 def _now() -> datetime:
@@ -92,48 +95,83 @@ def undone(client: Any, uid: str) -> bool:
     return bool(list(released.limit(1).stream()))
 
 
-def copies(client: Any, uid: str, *, after: str | None, limit: int) -> tuple[list[Any], str | None]:
-    """One page of the owner's copies that a delete can have released, and where the next page starts."""
+def copies(client: Any, uid: str, *, after: Place | None, limit: int) -> tuple[list[tuple[Place, Any]], bool]:
+    """One page of the owner's copies that a delete can have released, each with its place, and whether more follow.
+
+    A copy that storage refuses stays released, so released copies need pages too.
+    """
     holds = _holds(client, uid)
-    released = holds.where(filter=firestore.FieldFilter('cleanup_pending', '==', True)).limit(limit)
-    released = [] if after else list(released.stream())
-    first, last = GO_HANDLES
-    query = (
+    kind, last = after or [RELEASED_COPIES, '']
+    page: list[tuple[Place, Any]] = []
+    if kind == RELEASED_COPIES:
+        released = holds.where(filter=firestore.FieldFilter('cleanup_pending', '==', True)).order_by('__name__')
+        if last:
+            released = released.start_after({'__name__': holds.document(last)})
+        page = [([RELEASED_COPIES, row.id], row) for row in released.limit(limit).stream()]
+        last = ''
+    room = limit - len(page)
+    if not room:
+        return page, True
+    first, end = GO_HANDLES
+    handed = (
         holds.where(filter=firestore.FieldFilter('batch_job_id', '>=', first))
-        .where(filter=firestore.FieldFilter('batch_job_id', '<', last))
+        .where(filter=firestore.FieldFilter('batch_job_id', '<', end))
         .order_by('batch_job_id')
     )
-    if after:
-        query = query.start_after({'batch_job_id': after})
-    page = list(query.limit(limit).stream())
-    more = (page[-1].to_dict() or {})['batch_job_id'] if len(page) == limit else None
-    seen = {snapshot.id for snapshot in released}
-    return [*released, *(snapshot for snapshot in page if snapshot.id not in seen)], more
+    if last:
+        handed = handed.start_after({'batch_job_id': last})
+    rows = list(handed.limit(room).stream())
+    seen = {row.id for _, row in page}
+    page += [([GO_COPIES, (row.to_dict() or {})['batch_job_id']], row) for row in rows if row.id not in seen]
+    return page, len(rows) == room
+
+
+def claim(client: Any, snapshot: Any) -> dict[str, Any] | None:
+    """Move a due row back before its work starts, so a sweep that is cut off does not start with it again.
+
+    Until ``settle`` the row counts as pending. Returns the row as it was, with its new time.
+    """
+
+    @firestore.transactional
+    def commit(tx: Any) -> dict[str, Any] | None:
+        row = snapshot.reference.get(transaction=tx).to_dict() or {}
+        if row.get(DUE) != (snapshot.to_dict() or {}).get(DUE):
+            return None
+        later = _now() + RETRY
+        tx.update(snapshot.reference, {DUE: later, PENDING: row.get(PENDING) or row[ASKED]})
+        return {**row, DUE: later}
+
+    return commit(client.transaction())
 
 
 def settle(
-    client: Any, snapshot: Any, *, retry: timedelta | None = None, overdue: bool = False, after: str | None = None
+    client: Any,
+    reference: Any,
+    claimed: dict[str, Any],
+    *,
+    retry: timedelta | None = None,
+    overdue: bool = False,
+    after: Place | None = None,
 ) -> None:
     """Schedule the row's next pass, or retire it after its last one. A row owed again meanwhile keeps its new time."""
 
     @firestore.transactional
     def commit(tx: Any) -> None:
-        row = snapshot.reference.get(transaction=tx).to_dict() or {}
-        if row.get(DUE) != (snapshot.to_dict() or {}).get(DUE):
+        if (reference.get(transaction=tx).to_dict() or {}).get(DUE) != claimed[DUE]:
             return
-        now = _now()
+        now, asked = _now(), claimed[ASKED]
         # A failure on an earlier page of this pass still counts on the later ones.
-        failed = overdue or bool(row.get(AFTER) and row.get(PENDING))
+        failed = overdue or bool(claimed.get(AFTER) and claimed.get(PENDING))
         update = {AFTER: after or firestore.DELETE_FIELD}
-        update[PENDING] = row.get(PENDING) or row[ASKED] if failed else firestore.DELETE_FIELD
+        update[PENDING] = claimed.get(PENDING) or asked if failed else firestore.DELETE_FIELD
         if after:
-            tx.update(snapshot.reference, {**update, DUE: now})
+            tx.update(reference, {**update, DUE: now})
         elif retry or failed:
-            tx.update(snapshot.reference, {**update, DUE: now + (retry or RETRY)})
-        elif later := [row[ASKED] + delay for delay in PASSES if row[ASKED] + delay > now and not row.get(UPLOAD)]:
-            tx.update(snapshot.reference, {**update, DUE: later[0]})
+            tx.update(reference, {**update, DUE: now + (retry or (RETRY if now - asked < DAILY else DAILY))})
+        elif later := [asked + delay for delay in PASSES if asked + delay > now and not claimed.get(UPLOAD)]:
+            tx.update(reference, {**update, DUE: later[0]})
         else:
-            tx.delete(snapshot.reference)
+            tx.delete(reference)
 
     commit(client.transaction())
 
@@ -221,7 +259,10 @@ def _named(job: dict[str, Any]) -> set[str]:
         job.get('conversation_id'),
         (job.get('item') or {}).get('conversation_id'),
         (job.get('projection_binding') or {}).get('target_conversation_id'),
+        job.get('source_conversation_id'),
+        job.get('capture_source_conversation_id'),
         *(job.get('conversation_ids') or []),
+        *(job.get('source_conversation_ids') or []),
     ]
     return {name for name in names if name}
 
@@ -286,29 +327,55 @@ def _owed_words(tx: Any, client: Any, uid: str, parts: list[set[str]], gone: Abs
     return next((why for name in sorted(names & gone) if (why := _fate(tx, client, uid, name)[0])), None)
 
 
+def _rows(tx: Any, client: Any, namespace: str, table: str, parts: Iterable[str]) -> dict[str, dict[str, Any]]:
+    references = [client.collection(f'{namespace}_{table}').document(part) for part in parts]
+    found = client.get_all(references, transaction=tx) if references else []
+    return {row.id: row.to_dict() or {} for row in found}
+
+
 def _parts(tx: Any, client: Any, namespace: str, parts: Iterable[str]) -> list[set[str]]:
     """The conversations that each part of an upload names."""
-    jobs = client.collection(f'{namespace}_jobs')
-    references = [jobs.document(part) for part in parts]
-    return [_named(job.to_dict() or {}) for job in client.get_all(references, transaction=tx)] if references else []
+    return [_named(job) for job in _rows(tx, client, namespace, 'jobs', parts).values()]
 
 
 def _have_words(tx: Any, client: Any, namespace: str, parts: list[str]) -> bool:
     """Every part is published, or silent. Speech without words, and a part under recovery, need the original, and so
-    does a part whose words were dropped because its conversation had a tombstone: the row may have been merged."""
-
-    def rows(table: str) -> dict[str, dict[str, Any]]:
-        references = [client.collection(f'{namespace}_{table}').document(part) for part in parts]
-        return {row.id: row.to_dict() or {} for row in client.get_all(references, transaction=tx)}
-
-    results, jobs = rows('results'), rows('jobs')
+    does a part whose words were dropped."""
+    results, jobs = (_rows(tx, client, namespace, table, parts) for table in ('results', 'jobs'))
     return all(
         (results[part].get('projection') or {}).get('state') == 'ready'
-        and not (results[part].get('projection') or {}).get('privacy_reason')
+        and not _dropped(results[part])
         and (results[part].get('result') or {}).get('outcome') != 'no_recoverable_speech'
         and not jobs[part].get('recovery_state')
         for part in parts
     )
+
+
+def _dropped(result: dict[str, Any]) -> bool:
+    """Projection drops the words of a part whose conversation has a tombstone. A merge writes that record too."""
+    return bool((result.get('projection') or {}).get('privacy_reason'))
+
+
+def dropped_words(client: Any, namespace: str, uid: str, intake: dict[str, Any], tx: Any = None) -> set[Kept]:
+    """Why a finished upload's copy must stay: who can still need the parts whose words were dropped."""
+    results = _rows(tx, client, namespace, 'results', intake.get('segment_ids') or [])
+    reasons: set[Kept] = set()
+    for names in _parts(tx, client, namespace, [part for part, result in results.items() if _dropped(result)]):
+        fates = {_fate(tx, client, uid, name)[0] for name in sorted(names)}
+        # A part also names the conversations that took its other words, and those owe nothing. But some deleted
+        # conversation is behind every drop. If the part does not name it, nothing says that it was not merged.
+        reasons |= {why for why in OWED_WORDS if why in fates} or (set() if None in fates else {Kept.UNKNOWN})
+    return reasons
+
+
+def owed_after_projection(client: Any, namespace: str, uid: str, intake_id: str) -> bool:
+    """Whether the slow rotation must leave a finished upload's copy to a living conversation.
+
+    It asks again on each round, and the copy goes once that conversation is deleted. A tombstone that proves nothing
+    does not keep it here: such copies went before, and the purge marks the ones that it finds.
+    """
+    intake = client.collection(f'{namespace}_intakes').document(intake_id).get().to_dict() or {}
+    return bool(dropped_words(client, namespace, uid, intake) & {Kept.MERGED, Kept.CLAIMED})
 
 
 def _needed(
@@ -321,8 +388,10 @@ def _needed(
     ledger = content_ref.get(transaction=tx).to_dict() or {}
     result: Any = ledger.get('result') if ledger.get('status') == 'completed' else None
     if is_valid_completed_sync_content_result(result) and not result.get('no_recoverable_speech_segments'):
-        # Transcribed: the words no longer depend on the copy.
-        return _too_early(client, uid, _deleted(tx, client, uid, named) or gone, tx)
+        # Transcribed: the words no longer depend on the copy, unless projection dropped some of them.
+        dropped = dropped_words(client, namespace, uid, intake, tx)
+        needed = next((why for why in OWED_WORDS if why in dropped), None)
+        return needed or _too_early(client, uid, _deleted(tx, client, uid, named) or gone, tx)
     if intake.get('coalesce_group') or intake.get('coalesce_target'):
         return Kept.COALESCED
     if not parts:
@@ -411,8 +480,6 @@ def release_transcribed(
 
         def needed() -> Kept | None:
             intake = intake_ref.get(transaction=tx).to_dict() or {}
-            if intake.get('coalesce_group') or intake.get('coalesce_target'):
-                return Kept.COALESCED
             parts = intake.get('segment_ids') or []
             others = [part for part in parts if part not in purged]
             lost = [part for part in parts if part in purged]
@@ -420,6 +487,8 @@ def release_transcribed(
             if not _have_words(tx, client, namespace, lost):
                 if used := _owed_words(tx, client, uid, names, set(gone)):
                     return used
+            if intake.get('coalesce_group') or intake.get('coalesce_target'):
+                return Kept.COALESCED
             if not others or not _have_words(tx, client, namespace, others):
                 return Kept.SHARED
             return _too_early(client, uid, _deleted(tx, client, uid, set().union(*names)) or gone, tx)

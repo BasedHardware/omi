@@ -250,6 +250,7 @@ async def test_projected_handoff_frees_a_slot_in_a_full_ledger(full_reservation_
         assert entries(db) == expected  # release committed before the hold can disappear
 
     monkeypatch.setattr(adapter, 'handoff_projected', lambda uid, job_id: True)
+    monkeypatch.setattr(cap_hold_recovery, '_dropped_words_owed', lambda *a: False)
     with monkeypatch.context() as patch:
         patch.setattr(reservations, 'external_write_fence', unavailable)
         with pytest.raises(RuntimeError, match='reservation store unavailable'):

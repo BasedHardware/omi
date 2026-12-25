@@ -33,6 +33,7 @@ from utils.sync.cap_recovery_audio import prepare as prepare_audio
 from utils.sync.held_coverage import piece_state, covered_receipt
 from utils.sync.held_piece_split import delegate, attempt_floor
 from utils.sync.cap_recovery_receipts import settled_empty as _settled_empty
+from utils.sync.stage import current_stage
 from models.geolocation import Geolocation
 from utils.sync.legacy_segment_core import (
     process_segment,
@@ -553,6 +554,11 @@ def _release_deleted(
     return snapshot.reference.get().to_dict() or {}
 
 
+def _dropped_words_owed(uid: str, job_id: str) -> bool:
+    namespace = f'batch_pipeline_{current_stage()}'
+    return held_copy_deletions.owed_after_projection(cap_hold.get_firestore_client(), namespace, uid, job_id)
+
+
 async def finish_handoff(
     uid: str, snapshot: Any, row: dict[str, Any] | None = None, *, after_delete: bool = False
 ) -> bool:
@@ -615,6 +621,8 @@ async def finish_handoff(
                 return False
             # A deleted part can owe words after the rest is done. Its delete marks the row before the upload loses it.
             current = {**current, **((await run_blocking(db_executor, snapshot.reference.get)).to_dict() or {})}
+            marked = current.get(held_copy_deletions.KEPT) in held_copy_deletions.OWED_WORDS
+            owes_words = marked or await run_blocking(db_executor, _dropped_words_owed, uid, job_id)
     except Exception as error:
         logger.warning('event=cap_hold_handoff outcome=status_deferred exception_type=%s', type(error).__name__)
         if after_delete:
@@ -622,7 +630,7 @@ async def finish_handoff(
         return False
     if not job_id.startswith('bp_go_'):
         await run_blocking(db_executor, cap_hold_reservations.release_projected, uid, snapshot.id, job_id)
-        if current.get(held_copy_deletions.KEPT) in held_copy_deletions.OWED_WORDS:
+        if owes_words:
             return False
     if await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current):
         return True

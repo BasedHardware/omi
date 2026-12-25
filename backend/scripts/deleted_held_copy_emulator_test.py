@@ -44,9 +44,11 @@ from database.batch_pipeline_privacy import privacy_owner_key
 from utils.batch_pipeline import go_session, owner_cancel
 from utils.batch_pipeline.cap_hold_admission import held_content_id
 from utils.observability.held_content import COPY_KEPT
-from utils.sync import cap_hold, cap_hold_redrive, held_copy_deletion, owner_cancel_legacy
+from utils.sync import cap_hold, cap_hold_recovery, cap_hold_redrive, held_copy_deletion, owner_cancel_legacy
 
 NS = 'batch_pipeline_prod'
+# What projection leaves of a part when it finds the tombstone of its conversation.
+DROPPED = {'conversation_id': None, 'disposition': 'superseded', 'privacy_reason': 'conversation_deleted'}
 ISSUER = 'legal_hold_service'
 
 
@@ -200,6 +202,9 @@ class Owner:
         row = self.user.collection('stt_cap_hold_reservations').document('current').get().to_dict() or {}
         return row.get('entries')
 
+    def erased(self, paths):
+        return sum(path not in self.bucket.objects for path in paths)
+
     def assert_erased(self, path):
         assert path not in self.bucket.objects, f'the copy is still stored; hold states {self.states()}'
 
@@ -213,6 +218,10 @@ class Owner:
                 'projection_state': 'completed',
             }
         )
+
+    def known_to_batch(self):
+        """The purge erases a part's result only for an owner that the pipeline knows."""
+        self.client.collection(f'{NS}_owners').document(privacy_owner_key(self.uid)).set({'owner_id': self.uid})
 
     def assert_kept_for(self, why, *, hold=None, **intake):
         """Delete ``gone``, whose upload has one unit, and expect the copy to stay for this reason."""
@@ -554,16 +563,15 @@ def shared_upload_that_lost_a_part_to_a_manual_merge(owner):
 def shared_upload_whose_merged_part_was_settled_as_deleted(owner):
     """Projection may reach a part after its tombstone is written and before its job is purged. The part then looks
     finished, but its words were dropped, and the merged conversation still needs the audio."""
-    dropped = {'conversation_id': None, 'disposition': 'superseded', 'privacy_reason': 'conversation_deleted'}
     owner.conversation('donor', deleted=True, sync_merged_into='joined')
     owner.conversation('joined', sync_merged_from=['donor'])
     owner.tombstone('go-donor', merged_into=None, sync_merged_into='joined')
-    owner.client.collection(f'{NS}_owners').document(privacy_owner_key(owner.uid)).set({'owner_id': owner.uid})
+    owner.known_to_batch()
     owner.conversation('plain')
     for part, why in (('donor', 'merged'), ('go-donor', 'merged'), ('plain', None)):
         owner.conversation(f'gone-{part}')
         owner.python_upload(f'bp_{part}', [part, f'gone-{part}'])
-        owner.transcribed(f'bp_{part}-0', **dropped)
+        owner.transcribed(f'bp_{part}-0', **DROPPED)
         path = owner.held(part, job=f'bp_{part}')
         if part != 'go-donor':  # The Go worker writes the tombstone and leaves the Python rows alone.
             conversation_tombstones.record_deletion(owner.uid, part)
@@ -571,6 +579,110 @@ def shared_upload_whose_merged_part_was_settled_as_deleted(owner):
         owner.delete(f'gone-{part}')
         owner.sweep(slow_pass_arrived=True)
         (owner.assert_kept if why else owner.assert_erased)(path)
+
+
+def finished_upload_whose_words_were_dropped(owner):
+    """Projection reaches the part after the tombstone and before the purge. It drops the words and finishes the
+    upload, so nothing waits any more, and only the merge says that a living conversation still needs the audio."""
+    owner.known_to_batch()
+    owner.conversation('donor', deleted=True, sync_merged_into='joined')
+    owner.conversation('joined', sync_merged_from=['donor', 'go-donor'])
+    owner.tombstone('go-donor', merged_into=None, sync_merged_into='joined')
+    claimed_recording(owner, 'recording')
+    owner.conversation('plain')
+    for part, why in (('donor', 'merged'), ('go-donor', 'merged'), ('recording', 'claimed'), ('plain', None)):
+        owner.python_upload(f'bp_{part}', [part], projected=True)
+        owner.transcribed(f'bp_{part}-0', **DROPPED)
+        path = owner.held(part, job=f'bp_{part}')
+        owner.delete(part)
+        owner.sweep(slow_pass_arrived=True)
+        assert owner.kept_reason(part) == why, (part, owner.kept_reason(part))
+        (owner.assert_kept if why else owner.assert_erased)(path)
+
+
+def finished_shared_upload_whose_words_were_dropped(owner):
+    """The same for an upload of two conversations. Nobody purges the part of a merge that the Go worker made."""
+    owner.known_to_batch()
+    owner.conversation('donor', deleted=True, sync_merged_into='joined')
+    owner.conversation('joined', sync_merged_from=['donor', 'go-donor'])
+    owner.tombstone('go-donor', merged_into=None, sync_merged_into='joined')
+    owner.conversation('plain')
+    for part in ('donor', 'go-donor', 'plain'):
+        gone = f'gone-{part}'
+        owner.conversation(gone)
+        owner.python_upload(f'bp_{part}', [part, gone], projected=True)
+        owner.transcribed(f'bp_{part}-0', **DROPPED)
+        owner.transcribed(f'bp_{part}-1', conversation_id=gone)
+        path = owner.held(part, job=f'bp_{part}')
+        if part != 'go-donor':
+            owner.delete(part)
+        owner.delete(gone)
+        for _ in range(2):
+            owner.sweep(slow_pass_arrived=True)
+        (owner.assert_erased if part == 'plain' else owner.assert_kept)(path)
+
+
+def slow_pass_before_the_purge_of_dropped_words(owner):
+    """The slow rotation can reach a finished upload first. It leaves the copy until the living conversation goes."""
+    owner.conversation('joined', sync_merged_from=['go-donor'])
+    owner.tombstone('go-donor', merged_into=None, sync_merged_into='joined')
+    owner.tombstone('plain')
+    owner.tombstone('older-worker')
+    owner.user.collection('deleted_conversations').document('older-worker').update(
+        {'merged_into': firestore.DELETE_FIELD}
+    )
+    owner.python_upload('bp_both', ['older-worker', 'go-donor'], projected=True)
+    for segment in ('bp_both-0', 'bp_both-1'):
+        owner.transcribed(segment, **DROPPED)
+    paths = {'both': owner.held('both', job='bp_both')}
+    for part in ('go-donor', 'plain', 'older-worker'):
+        # The second part of the unit already gave its words to a living conversation.
+        owner.python_upload(f'bp_{part}', [part], projected=True)
+        owner.client.collection(f'{NS}_jobs').document(f'bp_{part}-0').update({'conversation_ids': ['joined']})
+        owner.transcribed(f'bp_{part}-0', **DROPPED)
+        paths[part] = owner.held(part, job=f'bp_{part}')
+    owner.sweep(slow_pass_arrived=True)
+    for part in ('go-donor', 'both'):
+        owner.assert_kept(paths[part])
+    for part in ('plain', 'older-worker'):
+        owner.assert_erased(paths[part])
+    owner.tombstone('joined')
+    owner.sweep(slow_pass_arrived=True)
+    for path in paths.values():
+        owner.assert_erased(path)
+
+
+def source_of_a_manual_merge_whose_words_were_dropped(owner):
+    """A second phone deletes the source that a manual merge removed, and projection finds that tombstone first."""
+    owner.known_to_batch()
+    owner.conversation('joined', external_data={'merge_metadata': {'source_conversation_ids': ['gone', 'two']}})
+    owner.conversation('gone')
+    owner.python_upload('bp_one', ['gone'])
+    path = owner.held('h', job='bp_one')
+    source = owner.user.collection('conversations').document('gone')
+    go_conversation_purge.delete_document(owner.client, source, owner.uid, 'gone', 'joined')
+    with conversation_tombstones.defer_batch_purges(owner.uid):
+        conversation_tombstones.record_deletion(owner.uid, 'gone')
+    owner.transcribed('bp_one-0', **DROPPED)
+    owner.complete('bp_one', ['gone'])
+    owner.drain_purge()
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'unknown', owner.kept_reason()
+
+
+def joined_upload_that_lost_a_merged_part_first(owner):
+    """An upload joined with others keeps its copy. The merge must outlive that reason once the rest is transcribed."""
+    owner.conversation('donor', deleted=True, sync_merged_into='joined')
+    owner.conversation('joined', sync_merged_from=['donor'])
+    owner.conversation('other')
+    owner.python_upload('bp_two', ['donor', 'other'], coalesce_group='g')
+    path = owner.held('h', job='bp_two')
+    owner.delete('donor')
+    owner.complete('bp_two', ['other'])
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'merged', owner.kept_reason()
 
 
 def shared_upload_whose_deleted_part_lost_its_job(owner):
@@ -600,7 +712,7 @@ def shared_upload_whose_deleted_part_lost_its_job(owner):
 def transcribed_part_that_also_names_an_earlier_deletion(owner):
     """The date limit counts every deleted conversation of the part, not only the one deleted now."""
     owner.conversation('live')
-    owner.client.collection(f'{NS}_owners').document(privacy_owner_key(owner.uid)).set({'owner_id': owner.uid})
+    owner.known_to_batch()
     for name, days, why in (('long-ago', 40, 'before_cutoff'), ('just-now', 0, None)):
         owner.tombstone(name, deleted_at=purge_jobs._now() - timedelta(days=days))
         for whole in (False, True):
@@ -638,7 +750,7 @@ def transcribed_upload_with_an_unrelated_merge(owner):
     owner.conversation('joined', sync_merged_from=['donor'])
     owner.conversation('gone')
     owner.python_upload('bp_two', ['donor', 'gone'], projected=True)
-    owner.client.collection(f'{NS}_owners').document(privacy_owner_key(owner.uid)).set({'owner_id': owner.uid})
+    owner.known_to_batch()
     for part in ('bp_two-0', 'bp_two-1'):
         owner.transcribed(part)
     path = owner.held('h', job='bp_two')
@@ -869,6 +981,77 @@ def failure_on_an_earlier_page_is_retried(owner):
     for path in paths:
         owner.assert_erased(path)
     assert held_copy_deletions.oldest_pending(owner.client) is None
+
+
+def row_that_outlasts_the_sweep(owner):
+    """One owner can hold a hundred slow copies. A sweep stops between two of them and the next one goes on."""
+    owner.conversation('gone', sync_batch_session_id='session')
+    paths = [owner.held(name, job=owner.go_upload(name, **DELETED_AFTER_WORDS)) for name in ('a', 'b', 'c')]
+    owner.delete('gone')
+    with patch.object(held_copy_deletion, 'SWEEP_BUDGET_SECONDS', 0.0):
+        owner.sweep()
+        assert not owner.erased(paths), 'a sweep without time started a row'
+    clock = iter(range(0, 10_000, 40))
+    with patch.object(held_copy_deletion, 'time', SimpleNamespace(monotonic=lambda: next(clock))):
+        for done in (1, 2, 3):
+            owner.sweep()
+            assert owner.erased(paths) == done, (done, owner.erased(paths))
+
+
+def sweep_that_dies_inside_a_row(owner):
+    """The request ends in the middle of a row. The next sweep starts with the others, and the metric still sees it."""
+    projected_copy_of_a_deleted_conversation(owner)
+
+    async def die(*_args, **_kwargs):
+        raise asyncio.CancelledError()
+
+    with patch.object(cap_hold_recovery, 'finish_handoff', die):
+        try:
+            asyncio.run(held_copy_deletion.sweep())
+        except asyncio.CancelledError:
+            pass
+    assert not held_copy_deletions.due(owner.client, 10), 'the same row is first again'
+    assert held_copy_deletions.oldest_pending(owner.client) is not None, 'the metric lost the row'
+    owner.later()
+    owner.sweep()
+    assert owner.states() == [] and held_copy_deletions.oldest_pending(owner.client) is None
+
+
+def released_copies_behind_a_page_that_storage_refuses(owner):
+    """A copy that storage refuses stays released. It must not hide the ones after it."""
+    refused = [owner.held(f'a{i}', state='completed', settled=True, cleanup_pending=True) for i in range(3)]
+    good = owner.held('z', state='completed', settled=True, cleanup_pending=True)
+    held_copy_deletions.owe(owner.client, owner.uid)
+    real = cap_hold_recovery._erase
+
+    def refuse(uid, snapshot, row):
+        if snapshot.id != 'z':
+            raise RuntimeError('synthetic storage hold')
+        return real(uid, snapshot, row)
+
+    with patch.object(held_copy_deletion, 'COPIES_PER_PASS', 2), patch.object(cap_hold_recovery, '_erase', refuse):
+        for _ in range(3):
+            owner.sweep()
+    owner.assert_erased(good)
+    for path in refused:
+        owner.assert_kept(path)
+    assert held_copy_deletions.oldest_pending(owner.client) is not None
+
+
+def erasure_that_never_succeeds(owner):
+    """After a day the row is tried once a day, and it stays visible."""
+    path = projected_copy_of_a_deleted_conversation(owner)
+    for age, retry in ((timedelta(0), timedelta(minutes=15)), (timedelta(hours=25), timedelta(days=1))):
+        for row in owner.owed():
+            asked = purge_jobs._now() - age
+            row.reference.update({'held_copy_asked_at': asked, 'held_copy_due_at': purge_jobs._now()})
+        with patch.object(go_session, 'backfill_receipt', side_effect=RuntimeError('unavailable')):
+            owner.sweep()
+        (row,) = owner.owed()
+        wait = row.to_dict()['held_copy_due_at'] - purge_jobs._now()
+        assert retry - timedelta(minutes=1) < wait <= retry, wait
+        assert held_copy_deletions.oldest_pending(owner.client) is not None
+    owner.assert_kept(path)
 
 
 def released_copies_are_read_in_pages(owner):
@@ -1158,6 +1341,11 @@ CASES = (
     shared_upload_that_lost_its_needed_part_first,
     shared_upload_that_lost_a_part_to_a_manual_merge,
     shared_upload_whose_merged_part_was_settled_as_deleted,
+    finished_upload_whose_words_were_dropped,
+    finished_shared_upload_whose_words_were_dropped,
+    slow_pass_before_the_purge_of_dropped_words,
+    source_of_a_manual_merge_whose_words_were_dropped,
+    joined_upload_that_lost_a_merged_part_first,
     shared_upload_whose_deleted_part_lost_its_job,
     transcribed_part_that_also_names_an_earlier_deletion,
     merged_part_of_an_upload_that_completes_later,
@@ -1181,6 +1369,10 @@ CASES = (
     source_of_a_deleted_conversation,
     unreadable_receipt_stays_owed_after_the_last_pass,
     failure_on_an_earlier_page_is_retried,
+    row_that_outlasts_the_sweep,
+    sweep_that_dies_inside_a_row,
+    released_copies_behind_a_page_that_storage_refuses,
+    erasure_that_never_succeeds,
     released_copies_are_read_in_pages,
     legal_hold_stops_the_erase,
     storage_failure_is_retried_without_the_slow_pass,

@@ -50,11 +50,14 @@ def _unfinished(client: Any, uid: str, upload_job: str | None) -> bool:
     return owed.undone(client, uid)
 
 
-async def _erase_copies(uid: str, after: str | None) -> tuple[str | None, bool]:
-    """One page of the owner's copies: where the next page starts, and whether any copy could not be checked."""
+async def _erase_copies(uid: str, after: owed.Place | None, deadline: float) -> tuple[owed.Place | None, bool]:
+    """One page of the owner's copies: where the next page starts, and whether any copy could not be checked.
+
+    One slow receipt can take half a minute, so the page ends early when the sweep's time is up.
+    """
     client, failed = cap_hold.get_firestore_client(), False
     page, more = await run_blocking(db_executor, owed.copies, client, uid, after=after, limit=COPIES_PER_PASS)
-    for snapshot in page:
+    for place, snapshot in page:
         try:
             if await cap_hold_recovery.finish_handoff(uid, snapshot, after_delete=True):
                 record_copy_deletion('erased')
@@ -62,13 +65,14 @@ async def _erase_copies(uid: str, after: str | None) -> tuple[str | None, bool]:
             failed = True
             record_copy_deletion('failed')
             logger.warning('event=held_copy_deletion outcome=failed exception_type=%s', type(error).__name__)
-    return more, failed
+        if time.monotonic() >= deadline and place != page[-1][0]:
+            return place, failed
+    return page[-1][0] if page and more else None, failed
 
 
-async def _run(snapshot: Any) -> dict[str, Any]:
+async def _run(row: dict[str, Any], deadline: float) -> dict[str, Any]:
     """One pass over one row. Returns when it runs again."""
     client = cap_hold.get_firestore_client()
-    row = snapshot.to_dict() or {}
     uid, upload_job = row[owed.OWNER], row.get(owed.UPLOAD)
     try:
         if await run_blocking(db_executor, account_deletion_blocks_user_work, uid):
@@ -81,7 +85,7 @@ async def _run(snapshot: Any) -> dict[str, Any]:
             done = await run_blocking(storage_executor, _resume_cancel, uid, upload_job)
             record_copy_deletion('erased' if done else 'failed')
             return {'overdue': not done}
-        more, failed = await _erase_copies(uid, row.get(owed.AFTER))
+        more, failed = await _erase_copies(uid, row.get(owed.AFTER), deadline)
         if not failed and not more and await run_blocking(db_executor, owed.undone, client, uid):
             failed = True
             record_copy_deletion('failed')  # Storage refused. The copy keeps its obligation.
@@ -98,9 +102,11 @@ async def _run(snapshot: Any) -> dict[str, Any]:
 async def sweep() -> None:
     """Run the due rows, oldest first."""
     client = cap_hold.get_firestore_client()
-    started = time.monotonic()
+    deadline = time.monotonic() + SWEEP_BUDGET_SECONDS
     for snapshot in await run_blocking(db_executor, owed.due, client, ROWS_PER_SWEEP):
-        if time.monotonic() - started >= SWEEP_BUDGET_SECONDS:
+        if time.monotonic() >= deadline:
             break
-        await run_blocking(db_executor, owed.settle, client, snapshot, **await _run(snapshot))
+        if row := await run_blocking(db_executor, owed.claim, client, snapshot):
+            following = await _run(row, deadline)
+            await run_blocking(db_executor, owed.settle, client, snapshot.reference, row, **following)
     publish_copy_deletion_oldest(await run_blocking(db_executor, owed.oldest_pending, client))
