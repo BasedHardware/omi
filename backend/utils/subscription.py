@@ -1090,7 +1090,7 @@ def _check_stripe_checkout_lag(uid: str, target_price_id: Optional[str]) -> Tupl
 def find_active_paid_subscription_for_user(uid: str) -> Optional[Subscription]:
     """Resolve the user's current active *paid* subscription straight from Stripe.
 
-    Lists the customer's active subscriptions and returns the first one that
+    Lists the customer's active and trialing subscriptions and returns the first that
     maps to a paid plan (matching this uid's metadata when present). Returns
     None if there's no customer, no active paid sub, or Stripe is unreachable.
 
@@ -1138,14 +1138,15 @@ def _listed_live_subscriptions(uid: str, customer_id: str | None, verify_custome
         return []
     try:
         subs = stripe_read(
-            stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status='active', limit=10
+            stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status='all', limit=100
         )
     except Exception as e:
         if request_read_budget.get() is not None:
             raise
         logger.error(f"[find_active_paid_subscription_for_user] Stripe lookup failed for uid={uid}: {e}")
         return []
-    subscriptions = subs.data
+    subscriptions = [sub for sub in subs.data if sub.get('status') in stripe_uid_heal.LIVE_STATUSES]
+    subscriptions.sort(key=lambda sub: sub.get('status') != 'active')  # a paid subscription wins over a trial
     if verify_customer:
         subscriptions = [
             sub

@@ -222,7 +222,7 @@ def test_customer_list_cannot_mask_a_valid_replacement(lane, monkeypatch, candid
     elsewhere = _snapshot('sub-valid', 'cus-other')
 
     def listing(*, customer, status, limit):
-        assert customer == 'cus-current' and status == 'active'
+        assert customer == 'cus-current' and status == 'all'
         return SimpleNamespace(data=[stripe.Subscription.construct_from(local, 'fixture')])
 
     monkeypatch.setattr(

@@ -426,6 +426,47 @@ def test_repair_after_half_a_webhook_keeps_the_first_week(world):
     assert world.user['paid_since'] == START
 
 
+def test_a_new_trial_is_found_on_the_linked_customer_after_the_daily_search_is_spent(world):
+    """Listing the customer's active subscriptions alone misses a trial, and nothing else looks again that day."""
+    world.trial = True
+    world.checkout()
+    world.pay()
+    late = world.events
+    world.events = []
+    world.user['stripe_customer_id'] = 'cus_buyer'
+    assert stripe_uid_heal.claim(UID)
+    assert world.open() == PlanType.unlimited_v2.value
+    assert world.reads == ['list', 'subscription:sub_1']
+    # The trial is not the first paid day.
+    assert world.user.get('paid_since') is None
+    assert world.user['first_week_trialing'] is True
+    by_repair = _facts(world)
+    world.events = late
+    world.webhook()
+    assert _facts(world) == by_repair
+
+
+def _subscribe_again(world):
+    return payment.create_checkout_session_endpoint(
+        payment.CreateCheckoutRequest(price_id=PRICE), uid=UID, x_app_platform=None, x_storefront_region=None
+    )
+
+
+@pytest.mark.parametrize('canceled', [True, False])
+def test_a_trial_blocks_a_second_checkout_and_its_renewal_stays_as_chosen(world, monkeypatch, canceled):
+    monkeypatch.setenv('STRIPE_UNLIMITED_V2_MONTHLY_PRICE_ID', PRICE)
+    world.trial = True
+    world.checkout()
+    world.pay()
+    world.user['stripe_customer_id'] = 'cus_buyer'
+    world.sub['cancel_at_period_end'] = canceled
+    with pytest.raises(payment.HTTPException) as refused:
+        _subscribe_again(world)
+    assert refused.value.detail == 'User already has an active subscription (pending sync)'
+    assert len(world.sessions) == 1
+    assert world.sub['cancel_at_period_end'] is canceled
+
+
 @pytest.mark.parametrize('paid', ['cs_1', 'cs_2', 'cs_3'])
 def test_a_payment_through_any_open_link_is_found(world, paid):
     for _ in range(3):
