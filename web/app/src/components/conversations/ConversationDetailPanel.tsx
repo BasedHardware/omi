@@ -52,6 +52,7 @@ import {
   updateSegmentText,
   reprocessConversation,
 } from '@/lib/api';
+import { cacheSession } from '@/lib/cache';
 import type { PlaybackFile } from '@/lib/conversationPlayback';
 import { PostHogManager } from '@/lib/analytics/posthog';
 import type {
@@ -709,10 +710,11 @@ export function ConversationDetailPanel({
     if (processingRef.current) return;
     processingRef.current = true;
     const convId = convIdRef.current;
+    const isCurrentSession = cacheSession();
     try {
       while (saveQueueRef.current.length > 0) {
-        // Abandon the batch if the user navigated to another conversation.
-        if (convIdRef.current !== convId) {
+        // Abandon the batch if the user navigated to another conversation or signed out.
+        if (convIdRef.current !== convId || !isCurrentSession()) {
           saveQueueRef.current = [];
           break;
         }

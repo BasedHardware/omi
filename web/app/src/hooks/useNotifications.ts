@@ -14,42 +14,16 @@ import {
   getNotificationPermission,
 } from '@/lib/firebase';
 import { registerFCMToken, unregisterFCMToken } from '@/lib/api';
+import { cacheSession } from '@/lib/cache';
+import {
+  loadNotifications,
+  saveNotifications as storeNotifications,
+} from '@/lib/notificationStorage';
 import type { MessagePayload } from 'firebase/messaging';
 
 // Constants
-const STORAGE_KEY = 'omi-notifications';
 const MAX_NOTIFICATIONS = 100;
 const FCM_TOKEN_KEY = 'omi-fcm-token';
-
-/**
- * Load notifications from localStorage
- */
-function loadNotifications(): OmiNotification[] {
-  if (typeof window === 'undefined') return [];
-
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (!stored) return [];
-    return JSON.parse(stored);
-  } catch {
-    return [];
-  }
-}
-
-/**
- * Save notifications to localStorage
- */
-function saveNotifications(notifications: OmiNotification[]): void {
-  if (typeof window === 'undefined') return;
-
-  try {
-    // Limit to max notifications
-    const trimmed = notifications.slice(0, MAX_NOTIFICATIONS);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(trimmed));
-  } catch (error) {
-    console.error('Failed to save notifications:', error);
-  }
-}
 
 /**
  * Get stored FCM token
@@ -174,6 +148,14 @@ export function useNotifications(): UseNotificationsReturn {
   const [isLoading, setIsLoading] = useState(true);
   const [fcmToken, setFcmToken] = useState<string | null>(null);
   const unsubscribeRef = useRef<(() => void) | null>(null);
+  // Saves belong to the sign-in that mounted this hook
+  const [isCurrentSession] = useState(cacheSession);
+  const saveNotifications = useCallback(
+    (items: OmiNotification[]) => {
+      if (isCurrentSession()) storeNotifications(items);
+    },
+    [isCurrentSession],
+  );
 
   // Calculate unread count
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -205,7 +187,7 @@ export function useNotifications(): UseNotificationsReturn {
         };
       }
     },
-    [router],
+    [router, saveNotifications],
   );
 
   // Initialize on mount
@@ -311,15 +293,18 @@ export function useNotifications(): UseNotificationsReturn {
   }, [isSupported, handleForegroundMessage]);
 
   // Mark notification as read
-  const markAsRead = useCallback((notificationId: string) => {
-    setNotifications((prev) => {
-      const updated = prev.map((n) =>
-        n.id === notificationId ? { ...n, read: true } : n,
-      );
-      saveNotifications(updated);
-      return updated;
-    });
-  }, []);
+  const markAsRead = useCallback(
+    (notificationId: string) => {
+      setNotifications((prev) => {
+        const updated = prev.map((n) =>
+          n.id === notificationId ? { ...n, read: true } : n,
+        );
+        saveNotifications(updated);
+        return updated;
+      });
+    },
+    [saveNotifications],
+  );
 
   // Mark all as read
   const markAllAsRead = useCallback(() => {
@@ -328,22 +313,25 @@ export function useNotifications(): UseNotificationsReturn {
       saveNotifications(updated);
       return updated;
     });
-  }, []);
+  }, [saveNotifications]);
 
   // Clear a notification
-  const clearNotification = useCallback((notificationId: string) => {
-    setNotifications((prev) => {
-      const updated = prev.filter((n) => n.id !== notificationId);
-      saveNotifications(updated);
-      return updated;
-    });
-  }, []);
+  const clearNotification = useCallback(
+    (notificationId: string) => {
+      setNotifications((prev) => {
+        const updated = prev.filter((n) => n.id !== notificationId);
+        saveNotifications(updated);
+        return updated;
+      });
+    },
+    [saveNotifications],
+  );
 
   // Clear all notifications
   const clearAllNotifications = useCallback(() => {
     setNotifications([]);
     saveNotifications([]);
-  }, []);
+  }, [saveNotifications]);
 
   // Navigate to notification
   const navigateToNotification = useCallback(
@@ -400,7 +388,7 @@ export function useNotifications(): UseNotificationsReturn {
         browserNotif.close();
       };
     }
-  }, []);
+  }, [saveNotifications]);
 
   return {
     notifications,

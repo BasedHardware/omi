@@ -18,6 +18,7 @@ const combined = {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
@@ -138,7 +139,7 @@ it('allows a second manual retry after a failed refresh and respects permanent u
   );
   fireEvent.error(container.querySelector('audio')!);
   vi.mocked(getConversationAudioUrlsWithPoll)
-    .mockResolvedValueOnce({ files: [], pollAfterMs: null })
+    .mockResolvedValueOnce({ files: [], pollAfterMs: null, failed: true })
     .mockResolvedValueOnce({
       files: [{ id: 'conversation', status: 'unavailable' }],
       pollAfterMs: null,
@@ -212,4 +213,73 @@ it('follows a pending retry to a new file and preserves the selected speed', asy
   fireEvent.loadedMetadata(audio);
   expect(audio.playbackRate).toBe(1.5);
   expect(getConversationAudioUrlsWithPoll).toHaveBeenCalledTimes(2);
+});
+
+const PROCESSING = 'Audio is still processing — try again shortly';
+const part = { id: 'part', status: 'pending' };
+
+async function loadFor(
+  ms: number,
+  ...answers: Awaited<ReturnType<typeof getConversationAudioUrlsWithPoll>>[]
+) {
+  vi.useFakeTimers();
+  const poll = vi.mocked(getConversationAudioUrlsWithPoll);
+  answers.slice(0, -1).forEach((answer) => poll.mockResolvedValueOnce(answer));
+  poll.mockResolvedValue(answers.at(-1)!);
+  const audioFiles = [part];
+  const view = render(<AudioPlayer conversationId="first" audioFiles={audioFiles} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+  return view;
+}
+
+it.each([
+  ['a pending file', { files: [part], pollAfterMs: 3000 }],
+  ['an empty list with a poll hint', { files: [], pollAfterMs: 5000 }],
+])('says still processing only after the deadline for %s', async (_, answer) => {
+  const { container, getByRole } = await loadFor(80_000, answer);
+  expect(container.textContent).not.toContain(PROCESSING);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15_000);
+  });
+  expect(container.textContent).toContain(PROCESSING);
+  getByRole('button', { name: 'Retry' });
+});
+
+it('stops at once and says the audio is unavailable when the server has none', async () => {
+  const { container, queryByRole } = await loadFor(0, { files: [], pollAfterMs: null });
+  expect(container.textContent).toBe(
+    'Audio is no longer available for this conversation',
+  );
+  expect(queryByRole('button', { name: 'Retry' })).toBeNull();
+  expect(getConversationAudioUrlsWithPoll).toHaveBeenCalledTimes(1);
+});
+
+it('stops at once with Retry for a file with no link that is not pending', async () => {
+  const { container } = await loadFor(0, {
+    files: [{ id: 'part', status: 'cached' }],
+    pollAfterMs: null,
+  });
+  expect(container.textContent).toBe('Failed to load audioRetry');
+  expect(getConversationAudioUrlsWithPoll).toHaveBeenCalledTimes(1);
+});
+
+it('says failed to load, with Retry, when no answer could be read', async () => {
+  const { container } = await loadFor(95_000, {
+    files: [],
+    pollAfterMs: null,
+    failed: true,
+  });
+  expect(container.textContent).toBe('Failed to load audioRetry');
+});
+
+it('plays once pending audio gets a link, also after a failed request', async () => {
+  const { container } = await loadFor(
+    7000,
+    { files: [part], pollAfterMs: 3000 },
+    { files: [], pollAfterMs: null, failed: true },
+    { files: [combined], pollAfterMs: null },
+  );
+  expect(container.querySelector('audio')?.src).toBe(combined.signed_url);
 });

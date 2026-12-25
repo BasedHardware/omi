@@ -13330,10 +13330,13 @@ class AppLocalizationsRo extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Înregistrați-vă apelurile telefonice cu Omi';
+
+  @override
   String get paywallTrialHeadline => 'Iată cum funcționează perioada ta de probă gratuită.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Rezumat nelimitat, salvat permanent';
+  String get paywallTrialSlideSummariesTitle => 'Rezumat nelimitat, mereu deschis cu Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16171,6 +16174,40 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'În siguranță · procesare în pauză';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count note mai vechi',
+      one: '1 notă mai veche',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Peste 30 de zile · nu a fost ștearsă';
+
+  @override
+  String get olderNotesTitle => 'Mai vechi de 30 de zile';
+
+  @override
+  String get olderNotesPlan =>
+      'Planul gratuit arată notele din ultimele 30 de zile. Pro le arată din nou pe cele mai vechi.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Notele mai vechi vor avea nevoie de Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Începând cu $date, planul gratuit arată notele din ultimele $days de zile. Notele mai vechi sunt ascunse, nu șterse. Pro le arată din nou pe toate. Poți exporta totul oricând în Setări, la $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Nimic nu a fost șters. Poți exporta totul în Setări, la $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Durează mai mult decât de obicei';

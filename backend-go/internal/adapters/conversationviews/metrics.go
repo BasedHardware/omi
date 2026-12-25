@@ -47,7 +47,7 @@ func routeReasons() map[string][]string {
 		routeDetail: append([]string{
 			reasonPendingAudioCard, reasonPendingAudioRead, reasonEnrichmentOwed, reasonPaidLockHeal, reasonLiveRecapUnset,
 			reasonAdmissionUnread, reasonIDUnaddressable, reasonSubscription, reasonSubscriptionUnread,
-			reasonTranscript, reasonRowprepRaises,
+			reasonTranscript, reasonRowprepRaises, reasonDeletionUnread, reasonPairingUnknown,
 		}, classifiedReasons()...),
 	}
 }
