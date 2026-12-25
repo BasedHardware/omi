@@ -1061,13 +1061,18 @@ def test_kill_switch_off_restores_batch_sync_and_unspaced_repeats_across_planner
     'text,start,end,present',
     [
         ('We leave at noon.', 40, 44, True),  # the batch pass split the line; its wording is the same
+        ('So we packed the car and we leave at noon. Bring the blue tent!', 10, 50, True),  # it joined two lines
+        ('We leave at noon. Bring the tent!', 40, 50, False),  # joined, and heard differently
         ('We leave at noon.', 60, 64, False),  # said again after the stored line ended
         ('We leave at one.', 40, 44, False),  # other words
         ('At noon.', 42, 44, False),  # too short to tell from a second person's reply
     ],
 )
-def test_a_piece_of_a_stored_line_is_not_shown_twice(text, start, end, present):
-    stored = {'id': 'live', 'text': 'so we packed the car and we leave at noon', 'start': 10, 'end': 44}
-    piece = {'id': 'batch', 'text': text, 'start': start, 'end': end}
+def test_a_line_the_batch_pass_split_or_joined_is_not_shown_twice(text, start, end, present):
+    stored = [
+        {'id': 'live-1', 'text': 'so we packed the car and we leave at noon', 'start': 10, 'end': 44},
+        {'id': 'live-2', 'text': 'bring the blue tent', 'start': 47, 'end': 50},
+    ]
+    line = {'id': 'batch', 'text': text, 'start': start, 'end': end}
 
-    assert planner.present_in([stored])(piece) is present
+    assert planner.present_in(stored)(line) is present
