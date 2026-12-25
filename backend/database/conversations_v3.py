@@ -113,6 +113,7 @@ from config.conversations_v3 import (
 from utils.batch_pipeline import empty_transcription
 from utils.sync import capture_end
 from utils.conversations.v3.outline import (
+    CAPTURE_GAP_LIMIT,
     DUPLICATE_OVERLAP_SLACK,
     SETTLE_UNTIL,
     SUCCESSOR_HOLD,
@@ -800,9 +801,16 @@ def _speech_span(row) -> tuple[datetime, datetime] | None:
     return row['started_at'], end
 
 
-def _spans_meet(left, right):
+def _spans_meet(left, right, slack=SET_ASIDE_SLACK):
     """Whether two recordings can hold lines the outline matches to each other (SET_ASIDE_SLACK)."""
-    return left[0] - SET_ASIDE_SLACK <= right[1] and left[1] >= right[0] - SET_ASIDE_SLACK
+    return left[0] - slack <= right[1] and left[1] >= right[0] - slack
+
+
+def _joining_pause():
+    """The longest pause across which the builder can still make one conversation of two recordings: silence, and the
+    missing audio of a reconnect on top of it. A recording this close to a deleted conversation may be a part of it."""
+    silence = timedelta(seconds=boundary_seconds(cohesion=stretch_cohesion_enabled())[0])
+    return silence + (CAPTURE_GAP_LIMIT if capture_continuity_enabled() else timedelta())
 
 
 def _pending_started_between(coll, left, right, limit):
@@ -862,7 +870,8 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
         span = deleted_group.span if deleted_group else _speech_span(source)
         if span is None or span[1] == FOREVER:
             return 'unproven', pended, ()
-        right = span[1] + SET_ASIDE_SLACK + (HEAD_PEERS_REACH if extend else timedelta())
+        slack = _joining_pause() if deleted_group else SET_ASIDE_SLACK
+        right = span[1] + slack + (HEAD_PEERS_REACH if extend else timedelta())
         window = _pending_started_between(coll, span[0] - HEAD_PEERS_REACH, right, HEAD_PEERS_LIMIT + 2)
         peers = list(window.stream())
         overlaps = []
@@ -874,7 +883,7 @@ def _head_check(client, uid, head, *, strict=False, revisions=None, extend=False
             for doc in peers:
                 if doc.id not in members:
                     other = _speech_span(recording_input(uid, doc, skip_terminal=True))
-                    if other is None or _spans_meet(span, other):
+                    if other is None or _spans_meet(span, other, slack):
                         return 'unproven', pended, ()
             return 'overlap', pended, tuple(sorted(members.keys() - {head}))
         cutoff = datetime.now(timezone.utc) - HEAD_SET_ASIDE_SPAN
@@ -949,14 +958,23 @@ def _held_head_spans(client, uid, coll, state, held, page):
 def _heads_met(client, uid, coll, state, held, rows, page):
     """The held set-aside heads whose time one of the loaded recordings ``rows`` meets (_spans_meet), or whose
     time is unknown. The loader loads such a head with them, as it did before the head was set aside: whatever
-    the pass plans, it never plans a recording of the head's time without the head."""
+    the pass plans, it never plans a recording of the head's time without the head. A deleted group also meets
+    what the builder would join to it."""
     spans = [span for span in map(_speech_span, rows) if span is not None] if held else []
     if not spans:
         return set()
+    reasons, pause = state.get(SET_ASIDE_REASON_FIELD) or {}, _joining_pause()
     return {
         rid
         for rid, span in _held_head_spans(client, uid, coll, state, held, page).items()
-        if rid in held and (span is None or any(_spans_meet(span, other) for other in spans))
+        if rid in held
+        and (
+            span is None
+            or any(
+                _spans_meet(span, other, pause if reasons.get(rid) == DELETED_GROUP else SET_ASIDE_SLACK)
+                for other in spans
+            )
+        )
     }
 
 
@@ -2191,15 +2209,16 @@ def _deleted_group(gone, feeders, rows, existing, recordings, now):
         revisions[rid] = revision
         spans.append(_speech_span(source))
     first, end = min(spans)
+    pause = _joining_pause()
     for start, stop in sorted(spans):
-        if start > end + SET_ASIDE_SLACK:
+        if start > end + pause:
             return None
         end = max(end, stop)
     span = (first, end)
     for rid, source in recordings.items():
         if rid not in members:
             other = _speech_span(source)
-            if other is None or _spans_meet(span, other):
+            if other is None or _spans_meet(span, other, pause):
                 return None
     return DeletedGroup(target, revisions, span)
 

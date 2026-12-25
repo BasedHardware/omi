@@ -529,7 +529,11 @@ list also takes a pending recording whose own closure keeps tripping a closure b
   `document_too_large`. Count these decisions under `reason="oversize_dependency"` on the
   set-aside counter. See the [change note](../listen_pusher_pipeline/changes/2026-12-22-v3-oversize-dependency.md).
 - **Never set aside:** `account_deletion`, `target_exists`, and a `target_deleted` park that names no head
-  (a stored row, a patched neighbour, or a window fed by more than one recording).
+  (a stored row, a patched neighbour, or a window fed by more than one recording). For the one owner in
+  `CONVERSATIONS_V3_DELETED_TARGET_OWNER_KEY`, the recordings of a new deleted window are set aside together when no
+  other pending recording is close enough to join it. A load that pulls one back in stops before planning, and
+  after 24 hours the owner parks again until five more attempts renew the hold. See the
+  [change note](../listen_pusher_pipeline/changes/2026-12-23-v3-deleted-target-group.md).
 - **Readback.** `omi_conversations_v3_set_aside_total{reason,outcome}` (`set_aside`, `full`, `overlap`,
   `unproven` or `pulled_back`, one count per park) and
   `omi_fallback_total{component="conversations_v3",to_mode="head_set_aside"}`. `set_aside` without a

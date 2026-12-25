@@ -184,6 +184,26 @@ def test_evidence_gap_blocks_the_entire_group(pair, budget_group, race, monkeypa
         assert rows[LEASE][RUN]['passes'] == 1
 
 
+@pytest.mark.parametrize('gap, joined', [(timedelta(seconds=30), True), (timedelta(minutes=16), False)])
+def test_a_recording_that_the_builder_could_join_keeps_the_group_from_being_held(pair, budget_group, gap, joined):
+    """It may be the rest of the deleted conversation, so it must not get a card while the group is held."""
+    rows = pair.rows
+    error = rejection(pair, budget_group)
+    kwargs = service._quarantine_park(error, 32, UnlockedPage(pending_ids=('a', 'b')))
+    for _ in range(PASSES - 1):
+        assert store.record_blocked('u', 'token', DELETED, **kwargs)
+    ripen(rows[LEASE])
+    ends = max(store._speech_span(rows[C + rid])[1] for rid in 'ab')
+    late_copy(rows, 'd', seconds=10)
+    rows[C + 'd'].update(started_at=ends + gap, finished_at=ends + gap + timedelta(seconds=10))
+    assert store.record_blocked('u', 'token', DELETED, **kwargs)
+    assert bool(rows[LEASE].get(LIST)) is not joined
+
+    sources = {rid: {**rows[C + rid], '_v3_revision': budget_group.get(rid)} for rid in 'abd'}
+    group = store._deleted_group({'x'}, ('a', 'b'), [window('x', 'a', 'b')], {}, sources, datetime.now(timezone.utc))
+    assert (group is None) is joined
+
+
 @pytest.mark.parametrize('gap', ['separate', 'shared', 'other_target', 'partial', 'absent', 'other_overlap'])
 def test_one_new_window_must_own_the_entire_connected_group(pair, budget_group, gap):
     sources = {rid: {**pair.rows[C + rid], '_v3_revision': budget_group[rid]} for rid in 'ab'}
