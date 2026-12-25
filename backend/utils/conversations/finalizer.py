@@ -358,6 +358,10 @@ async def finalize_persisted_conversation(
         )
 
 
+def _extract_memories_until_deleted(uid: str, conversation, conversation_id: str) -> None:
+    extract_memories(uid, conversation, effect_source=UndeletedConversation(conversation_id))
+
+
 async def _finalize_admitted_conversation(
     uid,
     conversation_id,
@@ -848,10 +852,10 @@ async def _finalize_admitted_conversation(
                 try:
                     await run_blocking(
                         lifecycle_executor(uid),
-                        extract_memories,
+                        _extract_memories_until_deleted,
                         uid,
                         conversation,
-                        effect_source=UndeletedConversation(conversation_id),
+                        conversation_id,
                     )
                 except ConversationEffectFenced:
                     return ConversationFinalizationDisposition.fenced  # Deleted: nothing is owed any more.
