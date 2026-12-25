@@ -45,20 +45,22 @@ void main() {
     expect(prefs.getBool('onboardingCompleted'), isNull);
   });
 
-  test('sign out keeps work the server has not seen; deleting the account drops its own memories', () async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList('pendingMemories:user-123', ['{"id":"draft"}']);
-    await prefs.setStringList('pendingMemories:another-user', ['{"id":"other"}']);
-    await prefs.setStringList(SharedPreferencesUtil.walServerCancelTombstonesKey, ['{"job_id":"job-1"}']);
+  for (final (name, wipe) in [
+    ('sign out', clearPreferencesForSignOut),
+    ('a full clear', () => SharedPreferencesUtil().clear()),
+  ]) {
+    test('$name deletes memories not sent yet and keeps the server cancels still owed', () async {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList('pendingMemories:user-123', ['{"id":"draft"}']);
+      await prefs.setStringList('pendingMemories:another-user', ['{"id":"other"}']);
+      await prefs.setStringList(SharedPreferencesUtil.walServerCancelTombstonesKey, ['{"job_id":"job-1"}']);
 
-    await clearPreferencesForSignOut();
-    expect(prefs.getStringList('pendingMemories:user-123'), ['{"id":"draft"}']);
-    expect(prefs.getStringList(SharedPreferencesUtil.walServerCancelTombstonesKey), ['{"job_id":"job-1"}']);
-
-    await SharedPreferencesUtil().clear(deletedUid: 'user-123');
-    expect(prefs.getStringList('pendingMemories:user-123'), isNull);
-    expect(prefs.getStringList('pendingMemories:another-user'), ['{"id":"other"}']);
-  });
+      await wipe();
+      await prefs.reload();
+      expect(prefs.getKeys().where((key) => key.startsWith('pendingMemories')), isEmpty);
+      expect(prefs.getStringList(SharedPreferencesUtil.walServerCancelTombstonesKey), ['{"job_id":"job-1"}']);
+    });
+  }
 
   test('sign out keeps the migrated installation reconnect cap and clears account enrollment', () async {
     final prefs = await SharedPreferences.getInstance();
