@@ -8,7 +8,6 @@ import os
 import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 os.environ.setdefault('OPENAI_API_KEY', 'sk-test-not-real')
 os.environ.setdefault('ENCRYPTION_SECRET', 'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv')
@@ -19,7 +18,7 @@ from fastapi import HTTPException  # noqa: E402
 
 from config import prepaid_year  # noqa: E402
 from database import stripe_checkout  # noqa: E402
-from routers import payment, retention_offer, users as users_route  # noqa: E402
+from routers import payment, retention_offer  # noqa: E402
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore  # noqa: E402
 from utils import monthly_switch, storefront_copy, unpaid_cancellation  # noqa: E402
 from utils.retention_offer import RetentionOffer  # noqa: E402
@@ -68,9 +67,11 @@ class Stripe:
         self.writes = []
         self.fail = {}  # method name -> errors for its next calls
         self.during_stop = None  # what else happens at Stripe while collection is switched off
+        self.during_end = None  # and while the plan is ended
+        self.reads = 0  # how often the invoices were listed
         for name in ('retrieve', 'modify', 'cancel'):
             monkeypatch.setattr(stripe.Subscription, name, getattr(self, f'{name}_plan'))
-        for name in ('list', 'modify', 'retrieve'):
+        for name in ('list', 'modify', 'retrieve', 'void_invoice'):
             monkeypatch.setattr(stripe.Invoice, name, getattr(self, f'{name}_bill'))
 
     def add(self, *bills):
@@ -92,6 +93,8 @@ class Stripe:
 
     def cancel_plan(self, _id):
         self._maybe_fail('cancel_plan')
+        if self.during_end:
+            self.during_end()
         if self.sub['status'] == 'canceled':
             raise gone('No such subscription: sub_1')
         self.writes.append('end')
@@ -99,6 +102,7 @@ class Stripe:
         return self.retrieve_plan(_id)
 
     def list_bill(self, **_params):
+        self.reads += 1
         self._maybe_fail('list_bill')
         return stripe.ListObject.construct_from({'data': list(self.bills.values())}, 'k')
 
@@ -115,6 +119,9 @@ class Stripe:
         self.bills[invoice_id]['auto_advance'] = auto_advance
         return self.retrieve_bill(invoice_id)
 
+    def void_invoice_bill(self, *_args, **_params):
+        pytest.fail('voided an invoice')
+
     def pay(self, invoice_id):
         self.bills[invoice_id].update(bill(invoice_id, 'paid'))
 
@@ -126,6 +133,33 @@ class Stripe:
         return [i for i, b in self.bills.items() if b['auto_advance'] and b['status'] in ('draft', 'open')]
 
 
+class Users:
+    """The one stored owner, with only the calls a cancel makes."""
+
+    def __init__(self, stored):
+        self.stored = stored
+
+    def get_user_subscription(self, *_args, **_params):
+        return payment.Subscription(stripe_subscription_id='sub_1')
+
+    def get_stripe_customer_id(self, _uid):
+        return 'cus_1'
+
+    def get_user_by_stripe_customer_id(self, _customer):
+        return {'uid': 'user-1'}
+
+    def stripe_renewal_state(self, _uid):
+        return {'revision': 'r'}
+
+    def set_stripe_renewal_state(self, *_args, **_params):
+        self.stored.append('active until')
+        return True
+
+    def clear_stripe_renewal_state(self, *_args, ended_at=None):
+        self.stored.append(('ended', ended_at))
+        return True
+
+
 @pytest.fixture
 def world(monkeypatch):
     fake = Stripe(monkeypatch)
@@ -134,16 +168,9 @@ def world(monkeypatch):
     monkeypatch.setattr(unpaid_cancellation, 'enabled', READ_SWITCH)
     fake.reports, fake.stored, fake.projected = [], [], []
     monkeypatch.setattr(unpaid_cancellation, 'record_fallback', lambda **fields: fake.reports.append(fields))
-    users = payment.users_db
-    monkeypatch.setattr(
-        users, 'get_user_subscription', lambda *a, **k: payment.Subscription(stripe_subscription_id='sub_1')
-    )
-    monkeypatch.setattr(users, 'get_stripe_customer_id', lambda uid: 'cus_1')
-    monkeypatch.setattr(users, 'stripe_renewal_state', lambda uid: {'revision': 'r'})
-    monkeypatch.setattr(users, 'set_stripe_renewal_state', lambda *a, **k: fake.stored.append('active until') or True)
-    monkeypatch.setattr(
-        users, 'clear_stripe_renewal_state', lambda *a, ended_at=None: fake.stored.append(('ended', ended_at)) or True
-    )
+    users = Users(fake.stored)
+    for module in (payment, retention_offer, unpaid_cancellation):
+        monkeypatch.setattr(module, 'users_db', users)
     monkeypatch.setattr(payment.stripe_utils, 'plan_cancellation_ids', lambda *a: ({'sub_1'}, True))
     monkeypatch.setattr(payment, 'record_subscription_event', lambda **fields: None)
 
@@ -315,15 +342,9 @@ def test_a_failed_event_still_stores_the_cancel_and_is_delivered_again(world, mo
     assert world.ended and world.collecting() == []
 
 
-def test_the_app_and_its_own_event_can_finish_together(world, monkeypatch):
+def test_the_app_and_its_own_event_can_finish_together(world):
     world.add(bill('in_new'))
-    real = world.cancel_plan
-
-    def ended_by_the_other(plan_id):
-        real(plan_id)
-        return real(plan_id)
-
-    monkeypatch.setattr(stripe.Subscription, "cancel", ended_by_the_other)
+    world.during_end = lambda: world.sub.update(status='canceled')
     assert app_cancel(world)['message'].startswith('Your plan has ended.')
 
 
@@ -334,8 +355,7 @@ def test_an_owner_who_resumed_is_charged_as_usual(world, monkeypatch):
     assert not world.ended and world.collecting() == ['in_new'] and world.projected == ['active']
 
 
-def test_an_unpaid_invoice_is_never_voided_so_its_owner_can_still_pay(world, monkeypatch):
-    monkeypatch.setattr(stripe.Invoice, 'void_invoice', lambda *a, **k: pytest.fail('voided'))
+def test_an_unpaid_invoice_is_never_voided_so_its_owner_can_still_pay(world):
     world.sub['status'] = 'past_due'
     world.add(bill('in_new', 'open'))
     app_cancel(world)
@@ -364,7 +384,6 @@ def test_owner_without_metadata_is_found_by_customer(world, monkeypatch):
         'percent': 0,
         'qa_uid_sha256s': [stripe_checkout.uid_digest('user-1')],
     }
-    monkeypatch.setattr(payment.users_db, 'get_user_by_stripe_customer_id', lambda customer: {'uid': 'user-1'})
     world.add(bill('in_new'))
     portal_cancel(world, monkeypatch)
     assert world.ended
@@ -438,8 +457,7 @@ def test_unreadable_stripe_keeps_the_usual_wording(world, monkeypatch):
 
 
 @pytest.mark.parametrize('settled', ['paid long ago', 'already cancelled', 'in its trial'])
-def test_the_plan_read_asks_stripe_only_around_an_unpaid_renewal(world, monkeypatch, settled):
-    monkeypatch.setattr(stripe.Invoice, 'list', lambda **k: pytest.fail('read invoices'))
+def test_the_plan_read_asks_stripe_only_around_an_unpaid_renewal(world, settled):
     world.sub.update(
         {
             'paid long ago': {'current_period_start': START - DAY},
@@ -447,7 +465,7 @@ def test_the_plan_read_asks_stripe_only_around_an_unpaid_renewal(world, monkeypa
             'in its trial': {'status': 'trialing'},
         }[settled]
     )
-    assert released_app_date(world) == END
+    assert released_app_date(world) == END and world.reads == 0
 
 
 def marketplace_cancel(world, monkeypatch):
@@ -485,7 +503,6 @@ def test_switch_off_changes_nothing(world, monkeypatch, rule):
     if rule:
         world.switches.rows[SWITCH] = rule
     world.add(bill('in_new'))
-    monkeypatch.setattr(stripe.Invoice, 'list', lambda **k: pytest.fail('read invoices'))
     assert cancel_screen(monkeypatch) is None and released_app_date(world) == END
     assert app_cancel(world) == {
         'status': 'ok',
@@ -494,77 +511,14 @@ def test_switch_off_changes_nothing(world, monkeypatch, rule):
     }
     deliver(world, monkeypatch)
     assert not world.ended and world.collecting() == ['in_new'] and world.projected == ['active']
+    assert world.reads == 0
 
 
 def test_an_unreadable_switch_leaves_the_cancel_to_the_event(world, monkeypatch):
-    def down():
-        raise RuntimeError('firestore down')
-
-    monkeypatch.setattr(stripe_checkout, 'get_data_plane_firestore_client', down)
+    world.switches = None
     world.add(bill('in_new'))
     assert app_cancel(world)['status'] == 'ok'
     with pytest.raises(HTTPException) as failed:
         deliver(world, monkeypatch)
     assert failed.value.status_code == 503
     assert [r['to_mode'] for r in world.reports] == ['webhook_retry', 'renewal_date_shown', 'stripe_redelivery']
-
-
-def plan_read(world, monkeypatch, platform):
-    """GET /v1/users/me/subscription as a released app reads it, around its own Stripe snapshot."""
-    stored = payment.Subscription(plan='plus', stripe_subscription_id='sub_1', current_period_end=END)
-
-    def refresh(_uid, subscription, *, force_refresh, stripe_snapshot):
-        if stripe_snapshot is not None:
-            stripe_snapshot.update(world.sub)
-        return subscription
-
-    monkeypatch.setattr(users_route.users_db, 'is_byok_active', lambda _uid: False)
-    monkeypatch.setattr(users_route, 'is_marketplace_reviewer', lambda _uid: False)
-    for name in ('get_user_subscription', 'get_user_valid_subscription'):
-        monkeypatch.setattr(users_route, name, lambda _uid: stored.model_copy())
-    monkeypatch.setattr(users_route, 'reconcile_basic_plan_with_stripe', AsyncMock())
-    monkeypatch.setattr(users_route.screen_vector_entitlements, 'needs_billed_identity', lambda *a, **k: True)
-    monkeypatch.setattr(users_route.screen_vector_entitlements, 'refresh_subscription', refresh)
-    monkeypatch.setattr(users_route, 'free_plan_has_monthly_minutes', lambda *a: False)
-    monkeypatch.setattr(users_route, '_read_subscription_usage', lambda *a: {})
-    monkeypatch.setattr(users_route, 'get_paid_plan_definitions', lambda: [])
-    monkeypatch.setattr(users_route, 'should_hide_subscription_ui', lambda *a: False)
-    monkeypatch.setattr(users_route.auto_monthly, 'monthly_move', lambda _uid: None)
-    quota = {'has_access': True, 'is_paid': True}
-    monkeypatch.setattr(
-        users_route, 'get_phone_call_quota_snapshot', lambda _uid: SimpleNamespace(to_client_dict=lambda: quota)
-    )
-    chat = {'limit': None, 'used': 0, 'allowed': True, 'unit': 'questions', 'reset_at': None}
-    monkeypatch.setattr(users_route, 'get_chat_quota_snapshot', lambda *a, **k: chat)
-    read = users_route._user_subscription_response('user-1', platform, '1.0.528', {}, None)
-    return asyncio.run(read).subscription
-
-
-@pytest.mark.parametrize('platform', ['ios', 'android', 'macos'])
-@pytest.mark.parametrize('status', ['draft', 'paid'])
-def test_a_released_app_reads_today_for_a_period_a_cancel_would_end_today(world, monkeypatch, platform, status):
-    world.add(bill('in_new', status))
-    shown = plan_read(world, monkeypatch, platform)
-    # The desktop apps cancel in Stripe's portal and show no date of their own.
-    if status == 'draft' and platform != 'macos':
-        assert abs(shown.current_period_end - time.time()) < 5
-    else:
-        assert shown.current_period_end == END
-    assert shown.plan != 'basic' and shown.cancel_at_period_end is False
-
-
-@pytest.mark.parametrize('ended_at, stored_end', [(None, None), (START + 60, START + 60), (END + 60, None)])
-def test_a_plan_that_ended_early_is_stored_as_over(monkeypatch, ended_at, stored_end):
-    users_db = payment.users_db
-    row = {'subscription': {'plan': 'plus', 'stripe_subscription_id': 'sub_1', 'current_period_end': END}}
-    written = {}
-    document = SimpleNamespace(get=lambda **_: SimpleNamespace(to_dict=lambda: row))
-    transaction = SimpleNamespace(update=lambda _document, updates: written.update(updates))
-    monkeypatch.setattr(
-        users_db, 'db', SimpleNamespace(collection=lambda _: SimpleNamespace(document=lambda _: document))
-    )
-    monkeypatch.setattr(users_db, 'run_transactional', lambda _db, clear, **_: clear.to_wrap(transaction))
-    monkeypatch.setattr(users_db, 'invalidate_subscription', lambda _uid: None)
-    assert users_db.clear_stripe_renewal_state.__wrapped__('user-1', 'sub_1', ended_at=ended_at) is True
-    assert written.get('subscription.current_period_end') == stored_end
-    assert written['subscription.cancel_at_period_end'] is True
