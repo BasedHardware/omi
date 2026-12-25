@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path, PureWindowsPath
 
+import pytest
+
 from scripts import generate_ts_openapi_types
 
 ROOT_DIR = Path(__file__).resolve().parents[3]
@@ -18,7 +20,9 @@ def test_typescript_schema_types_are_generated_from_app_client_openapi():
     generated = generate_ts_openapi_types.generate(spec, 'docs/api-reference/app-client-openapi.json')
 
     for output in generate_ts_openapi_types.DEFAULT_OUTPUTS:
-        assert output.read_text(encoding='utf-8') == generated
+        assert output.read_text(encoding='utf-8') == generate_ts_openapi_types.generate(
+            spec, 'docs/api-reference/app-client-openapi.json', generate_ts_openapi_types.OUTPUT_SCHEMAS.get(output)
+        )
     assert '// GENERATED CODE - DO NOT EDIT.' in generated
     assert 'export interface Conversation {' in generated
     assert 'export interface GoalResponse {' in generated
@@ -141,6 +145,42 @@ def test_typescript_generator_emits_type_for_object_unions():
     assert 'export type NullableObject =' in generated
     assert 'export interface NullableObject' not in generated
     assert re.search(r'export type CandidateRecord = \{[\s\S]*?\} \| \{', generated)
+
+
+def test_typescript_generator_can_emit_only_named_schemas_and_their_references():
+    spec = {
+        'components': {
+            'schemas': {
+                'Wanted': {
+                    'type': 'object',
+                    'properties': {'items': {'type': 'array', 'items': {'$ref': '#/components/schemas/Nested'}}},
+                },
+                'Nested': {
+                    'type': 'object',
+                    'properties': {
+                        'parent': {'anyOf': [{'$ref': '#/components/schemas/Wanted'}, {'type': 'null'}]},
+                        'kind': {'$ref': '#/components/schemas/Kind'},
+                    },
+                },
+                'Kind': {'type': 'string', 'enum': ['a', 'b']},
+                'Unused': {'type': 'object', 'properties': {'id': {'type': 'string'}}},
+            }
+        },
+        'paths': {'/v1/example': {'get': {'operationId': 'get_example', 'responses': {'204': {'description': 'ok'}}}}},
+    }
+
+    generated = generate_ts_openapi_types.generate(spec, 'test-openapi.json', ('Wanted',))
+
+    assert 'export interface Wanted {' in generated
+    assert 'export interface Nested {' in generated
+    assert 'export type Kind = "a" | "b";' in generated
+    assert 'Unused' not in generated
+    assert 'OmiApiSchemas' not in generated
+    assert 'OmiApiPaths' not in generated
+    assert 'get_example' not in generated
+
+    with pytest.raises(ValueError, match='no schema named Missing'):
+        generate_ts_openapi_types.generate(spec, 'test-openapi.json', ('Missing',))
 
 
 def test_typescript_source_label_is_stable_for_windows_paths():

@@ -181,9 +181,10 @@ def test_checked_in_mobile_desktop_windows_and_web_artifacts_share_the_same_mapp
         spec, 'docs/api-reference/app-client-openapi.json'
     )
 
-    generated_typescript = generate_ts_openapi_types.generate(spec, 'docs/api-reference/app-client-openapi.json')
     for output in generate_ts_openapi_types.DEFAULT_OUTPUTS:
-        assert output.read_text(encoding='utf-8') == generated_typescript
+        assert output.read_text(encoding='utf-8') == generate_ts_openapi_types.generate(
+            spec, 'docs/api-reference/app-client-openapi.json', generate_ts_openapi_types.OUTPUT_SCHEMAS.get(output)
+        )
 
 
 def test_malformed_evidence_is_not_a_valid_v1_wire_row():
