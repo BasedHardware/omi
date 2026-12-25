@@ -31,8 +31,6 @@ logger = logging.getLogger(__name__)
 
 # The refused phone waits for this. A file still in flight at the deadline finishes; the rest wait for its next try.
 DEADLINE_SECONDS = 20
-# The upload route's own limit on audio outside its recording.
-WINDOW_SECONDS = 1800
 
 results = Counter(
     'omi_record_wal_handoff_device_save_total',
@@ -57,13 +55,14 @@ class Refused(Exception):
     """This upload may not be saved. ``args[0]`` is the counted reason."""
 
 
-def _in_window(row, entry) -> bool:
+def _inside(row, entry) -> bool:
+    """Within the recording's own times. Audio beyond them may belong to another recording, even a deleted one."""
     start, end = row.get('started_at'), row.get('finished_at')
     if not all(isinstance(at, datetime) and at.tzinfo is not None for at in (start, end)):
         return False
     first = entry['capture_start']
     last = first + entry['sample_count'] / entry['sample_rate']
-    return start.timestamp() - WINDOW_SECONDS <= first and last <= end.timestamp() + WINDOW_SECONDS
+    return start.timestamp() <= first and last <= end.timestamp()
 
 
 def _eligible(view, uid, cid, source, device, session_id, files):
@@ -87,7 +86,7 @@ def _eligible(view, uid, cid, source, device, session_id, files):
         raise Refused('skip_owner')
     first = session.get('conversation_id')
     if first == cid:
-        fits = all(_in_window(row, entry) for entry in files)
+        fits = all(_inside(row, entry) for entry in files)
     else:
         # The id began in an earlier recording. Erasing that one never reaches this archive, so none of its audio may
         # be here.

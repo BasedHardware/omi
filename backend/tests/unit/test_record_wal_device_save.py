@@ -226,6 +226,34 @@ def test_only_a_recording_go_holds_is_left_to_go(changed, world, held_by_go):  #
         nothing_saved(changed, before)
 
 
+@pytest.mark.parametrize('rolls_over', [False, True])
+@pytest.mark.parametrize(
+    'start, end, fits',
+    [
+        (0, 0.2, True),  # the file is 0.2 s long and starts at 0
+        (0.1, 60, False),  # crosses the start
+        (-60, 0.1, False),  # crosses the end
+        (1, 60, False),  # just before the recording, where a deleted one may have been
+        (-60, -1, False),  # just after it, where a later one may be
+    ],
+)
+def test_only_audio_inside_the_recording_is_saved(changed, start, end, fits, rolls_over):
+    if rolls_over:
+        rolled_over(changed, changed.capture - timedelta(hours=1))
+    changed.rows[ROW_PATH].update(
+        started_at=changed.capture + timedelta(seconds=start), finished_at=changed.capture + timedelta(seconds=end)
+    )
+    before = deepcopy(changed.rows)
+    response, result = outcome(changed.send)
+    if fits:
+        refused(response, MISSED)
+        assert result == ['saved']
+    else:
+        refused(response)
+        assert result == ['skip_window']
+        nothing_saved(changed, before)
+
+
 def rolled_over(case, earlier_end):
     """The recording id began in an earlier recording, whose own audio ends at ``earlier_end``."""
     case.rows[session(ORIGIN)]['conversation_id'] = ORIGIN

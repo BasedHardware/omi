@@ -14,8 +14,9 @@ An upload over 1 hour old whose device id is the only mismatch, when all of thes
 - same account, source and platform, and the conversation's `recording_origin_id` is the id the phone sent, bound
   to this account;
 - cloud sync is on, the recording is closed, Python owns it, and `lifecycle_blocked` is false;
-- the audio is within 30 minutes of the recording. If the id began in an earlier recording, the audio must also
-  clear that recording and end inside this one, because erasing the earlier one would not reach this copy;
+- every file starts and ends inside the recording's own times, because audio beyond them may belong to a neighbor or
+  to a deleted recording. If the id began in an earlier recording, the audio must also clear that one, because
+  erasing it would not reach this copy;
 - every file is complete 16 kHz Opus, and the count did not find the whole upload on the server already.
 
 The writes re-read all of this. Finished transcription and an unexpired receipt are not required.
