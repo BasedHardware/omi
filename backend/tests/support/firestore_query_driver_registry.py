@@ -193,6 +193,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 }
 
 BODY_DIGEST = {
+    'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
     'database.conversation_batch_purge_jobs.owner_batch': 'ea36dd77517de8410868747d1064cf99926e9bff7594125cdce2bc9868b64f38',
     'database.owner_data_registry.erase_owner_records': '236b524eee37c20f0dab0a00f18f2f6e58e0df7440ae94b53e1c40e9c02e8436',
     'database.owner_data_registry.remaining_owner_records': '88c6af0deefda572203ffe1ad5920abab2c1c8df0b7f9ec317835dbbb8eefa36',
@@ -323,7 +324,8 @@ BODY_DIGEST = {
     # Re-reviewed 2026-12-19: invalidates popular-apps cache when deleted apps were popular; queries unchanged.
     'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
     # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs and deletes app reviews/usernames on wipe.
-    'database.user_data_deletion.purge_user_subtree': '34804ce72c73bf93c372f6ef19537a8d654d06a5775f35e314fb0969aa109fab',
+    # Re-reviewed 2026-12-24: reads account_deletions/{uid} point doc for preserve_plugin_app_ids and delegates creator-owned app enumeration to _creator_owned_apps.
+    'database.user_data_deletion.purge_user_subtree': '446ef99b9176b650149aa184fc75191fbb1e32c7be3e1f0b8a3d4dd2dde3007f',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
@@ -823,6 +825,13 @@ _add(
 
 _add(
     DriverEntry(
+        'database.user_data_deletion._creator_owned_apps',
+        base={'uid': UID},
+    )
+)
+
+_add(
+    DriverEntry(
         'database.user_data_deletion.purge_keyed_notes_attempts',
         base={'uid': UID},
     )
@@ -832,12 +841,13 @@ _add(
     CoveredByEntry(
         'database.user_data_deletion.purge_user_subtree',
         covered_by=(
+            'database.user_data_deletion._creator_owned_apps',
             'database.user_data_deletion.purge_selfheal_pilot_rows',
             'database.user_data_deletion.purge_finalization_jobs',
             'database.user_data_deletion._purge_outbox_matches',
             'database.user_data_deletion.purge_keyed_notes_attempts',
         ),
-        reason='delegates pilot rows, finalization jobs, enrichment outbox and keyed notes to account sweep functions',
+        reason='delegates creator apps, pilot rows, finalization jobs, enrichment outbox and keyed notes to account sweep functions',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.user_data_deletion.purge_user_subtree'],
     )
@@ -2054,14 +2064,27 @@ _add(
         },
     )
 )
-_add(DriverEntry('database.daily_summaries.get_daily_summary_by_date', base={'uid': UID, 'date': '2026-01-01'}))
+_add(
+    DriverEntry(
+        'database.daily_summaries.get_daily_summary_by_date',
+        base={'uid': UID, 'date': '2026-01-01'},
+        neutrals={'read_budget': _BUDGET},
+    )
+)
 _add(
     DriverEntry(
         'database.daily_summaries._count_quarantined_day_recordings',
         base={'collection': ref_collection(f'users/{UID}/conversations'), 'start': T0, 'end': T1},
+        neutrals={'read_budget': _BUDGET},
     )
 )
-_add(DriverEntry('database.daily_summaries.get_day_recording_count', base={'uid': UID, 'start': T0, 'end': T1}))
+_add(
+    DriverEntry(
+        'database.daily_summaries.get_day_recording_count',
+        base={'uid': UID, 'start': T0, 'end': T1},
+        neutrals={'read_budget': _BUDGET},
+    )
+)
 _add(
     DriverEntry(
         'database.mcp_memory_queries.read_mcp_memory_candidates',
@@ -2174,7 +2197,7 @@ _add(
         'database.fair_use.get_flagged_users', domains={'stage_filter': [None, 'stage-1']}, neutrals={'limit': _LIMIT}
     )
 )
-_add(DriverEntry('database.fair_use.get_violation_counts', base={'uid': UID}))
+_add(DriverEntry('database.fair_use.get_violation_counts', base={'uid': UID, 'min_score': 0.7}))
 _add(
     DriverEntry(
         'database.feedback.list_negative_events', base={'start_at': T0, 'end_at': T1}, neutrals={'limit': _LIMIT}
@@ -4186,6 +4209,28 @@ _add(
     )
 )
 
+_add(
+    DriverEntry(
+        'database.action_item_refresh.keeps_tasks',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'earlier_notes_made_any': False, 'effects_only': False},
+    )
+)
+_add(
+    DriverEntry(
+        'database.action_item_refresh.has_unmatched',
+        base={'uid': UID, 'conversation_id': 'conv-1', 'items': []},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.action_item_refresh._membership',
+        ('database.action_item_refresh.keeps_tasks', 'database.action_item_refresh.has_unmatched'),
+        'One transactional snapshot of the conversation and its task rows; both callers run it.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.action_item_refresh._membership'],
+    )
+)
+
 # Proactivity v2: real serving builders, empty owner-safe page and mature cohort.
 _add(
     DriverEntry(
@@ -5389,6 +5434,14 @@ for _entry in (
         base={'uid': UID, 'cid': 'conv-1'},
         neutrals={
             'limit': (64, 'inventory cap with one overflow sentinel'),
+            'timeout': (10, 'RPC deadline only, orthogonal to the query shape'),
+        },
+    ),
+    DriverEntry(
+        'database.raw_live_routes.committed_and_pending_routes',
+        base={'uid': UID, 'cid': 'conv-1'},
+        neutrals={
+            'limit': (10001, 'merge inventory cap with one overflow sentinel'),
             'timeout': (10, 'RPC deadline only, orthogonal to the query shape'),
         },
     ),

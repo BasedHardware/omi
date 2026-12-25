@@ -1665,6 +1665,7 @@ def get_conversations(
     def rewind_prepared(count):
         del prepared[-count:]
 
+    compact_marker_prefix = False
     try:
         raw, page_result, show_held = (
             _within_list_page_deadline(read_page, read_deadline, executor=conversation_list_executor)
@@ -1683,6 +1684,13 @@ def get_conversations(
             if not scanned or not error.budget_or_timeout:
                 raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
             budget.mark_partial()
+            compact_marker_prefix = (
+                limit == 50
+                and default_home
+                and accepts_compact
+                and indexed_list_reads_enabled()
+                and list_transcript.owner_certified(uid)
+            )
         elif budget.visibility_pending and not scanned:
             raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
         else:
@@ -1759,6 +1767,7 @@ def get_conversations(
             finish_page()
         conversations = [row for row, _ in finished]
     except ListReadBudgetExhausted as error:
+        compact_marker_prefix = False
         budget.mark_exhausted(error.reason)
         record_fallback(
             component='conversation_finalization',
@@ -1776,10 +1785,10 @@ def get_conversations(
         }
 
     # Some released clients replace their local index on a short page.
-    # A standard Home page at the hidden-row cap still has a valid storage
-    # advance. Only a budget interruption invalidates that checkpoint.
+    # A late marker query cannot invalidate a prepared compact Home prefix
+    # that finished redaction and can resume at its last verified checkpoint.
     if budget is not None and (
-        (budget.truncated and (limit > 50 or budget.used_deadline_queries))
+        (budget.truncated and (limit > 50 or (budget.used_deadline_queries and not compact_marker_prefix)))
         or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
     ):
         raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
@@ -3789,14 +3798,13 @@ _SUGGESTED_APP_HYDRATION_CONCURRENCY = 3
 
 
 def _hydrate_suggested_app(app_id: str, uid: str) -> Optional[App]:
-    """One suggested app with full data (similar to /v1/apps), or None when unavailable."""
+    """One suggested app as GET /v1/apps/{app_id} shows it to this user, or None when unavailable."""
     # Function-scope for the same isolation reason as _validate_reprocess_app_selection.
-    from utils.apps import get_available_app_by_id_with_reviews, get_is_user_paid_app
+    from utils.apps import app_for_viewer, get_available_app_by_id_with_reviews, get_is_user_paid_app
 
-    app_data = get_available_app_by_id_with_reviews(app_id, uid)
-    if not app_data:
+    app = app_for_viewer(get_available_app_by_id_with_reviews(app_id, uid), uid)
+    if not app:
         return None
-    app = App(**app_data)
     # Add user-specific data
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
 
