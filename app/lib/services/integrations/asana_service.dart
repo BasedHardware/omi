@@ -58,24 +58,6 @@ class AsanaService {
     }
   }
 
-  /// Create a task in Asana
-  Future<bool> createTask({required String name, String? notes, DateTime? dueDate}) async {
-    try {
-      final result = await createTaskViaIntegration('asana', title: name, description: notes, dueDate: dueDate);
-
-      if (result != null && result['success'] == true) {
-        Logger.debug('Task created successfully in Asana');
-        return true;
-      }
-
-      Logger.debug('Failed to create task in Asana: ${result?['error']}');
-      return false;
-    } catch (e) {
-      Logger.debug('Error creating task in Asana: $e');
-      return false;
-    }
-  }
-
   /// Disconnect from Asana
   Future<void> disconnect() async {
     try {

@@ -45,15 +45,6 @@ ResolvedDevicePairingKey? resolveDevicePairingKeyInfo(
   return null;
 }
 
-/// Resolves the canonical pairing key for a device, preferring the hardware
-/// serial number when available so reinstalls and cross-phone switches match.
-String? resolveDevicePairingKey(
-  BtDevice? primary, {
-  BtDevice? secondary,
-  String? fallbackId,
-}) =>
-    resolveDevicePairingKeyInfo(primary, secondary: secondary, fallbackId: fallbackId)?.deviceKey;
-
 /// Session-scoped in-memory cache around [checkOrMarkDevicePairingState].
 ///
 /// Only confirmed `previously_paired == true` states (and successful

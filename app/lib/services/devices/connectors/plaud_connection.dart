@@ -150,19 +150,6 @@ class PlaudDeviceConnection extends DeviceConnection {
     }
   }
 
-  Future<Map<String, dynamic>?> getBatteryState() async {
-    try {
-      final response = await _sendCommand(_cmdGetBattery, []);
-      if (response != null && response.length >= 2) {
-        return {'isCharging': response[0] != 0, 'level': response[1]};
-      }
-      return null;
-    } catch (e) {
-      Logger.debug('[PLAUD] Error getting battery state: $e');
-      return null;
-    }
-  }
-
   @override
   Future<StreamSubscription<List<int>>?> performGetBleBatteryLevelListener({
     void Function(int)? onBatteryLevelChange,
@@ -316,9 +303,6 @@ class PlaudDeviceConnection extends DeviceConnection {
     required void Function(OrientedImage orientedImage) onImageReceived,
   }) async =>
       null;
-
-  @override
-  Future<StreamSubscription<List<int>>?> performGetAccelListener({void Function(int)? onAccelChange}) async => null;
 
   @override
   Future<int> performGetFeatures() async => 0;

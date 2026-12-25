@@ -221,16 +221,6 @@ class NativeBleTransport extends DeviceTransport implements CaptureSubscriptionE
     }
   }
 
-  @override
-  Future<bool> requestBond() async {
-    try {
-      return await _hostApi.requestBond(_peripheralUuid);
-    } catch (e) {
-      Logger.debug('[NativeBleTransport] requestBond failed: $e');
-      return false;
-    }
-  }
-
   // MARK: - Characteristic Streams
 
   @override

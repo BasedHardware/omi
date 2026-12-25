@@ -28,9 +28,6 @@ const String timeSyncServiceUuid = '19b10030-e8f2-537e-4f6c-d104768a1214';
 const String timeSyncWriteCharacteristicUuid = '19b10031-e8f2-537e-4f6c-d104768a1214';
 const String timeSyncReadCharacteristicUuid = '19b10032-e8f2-537e-4f6c-d104768a1214';
 
-const String accelDataStreamServiceUuid = '32403790-0000-1000-7450-bf445e5829a2';
-const String accelDataStreamCharacteristicUuid = '32403791-0000-1000-7450-bf445e5829a2';
-
 const String batteryServiceUuid = '0000180f-0000-1000-8000-00805f9b34fb';
 const String batteryLevelCharacteristicUuid = '00002a19-0000-1000-8000-00805f9b34fb';
 
@@ -87,7 +84,6 @@ const String omiGlassOtaDataCharacteristicUuid = "19b10012-e8f2-537e-4f6c-d10476
 const int otaCmdSetWifi = 0x01;
 const int otaCmdStartOta = 0x02;
 const int otaCmdCancelOta = 0x03;
-const int otaCmdGetStatus = 0x04;
 const int otaCmdSetUrl = 0x05;
 
 // OmiGlass OTA Status Codes

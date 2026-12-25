@@ -190,9 +190,6 @@ abstract class CustomDeviceConnection extends DeviceConnection {
       null;
 
   @override
-  Future<StreamSubscription<List<int>>?> performGetAccelListener({void Function(int)? onAccelChange}) async => null;
-
-  @override
   Future<int> performGetFeatures() async => 0;
 
   @override

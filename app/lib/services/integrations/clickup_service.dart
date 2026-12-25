@@ -66,24 +66,6 @@ class ClickUpService {
     }
   }
 
-  /// Create a task in ClickUp
-  Future<bool> createTask({required String name, String? description, DateTime? dueDate}) async {
-    try {
-      final result = await createTaskViaIntegration('clickup', title: name, description: description, dueDate: dueDate);
-
-      if (result != null && result['success'] == true) {
-        Logger.debug('Task created successfully in ClickUp');
-        return true;
-      }
-
-      Logger.debug('Failed to create task in ClickUp: ${result?['error']}');
-      return false;
-    } catch (e) {
-      Logger.debug('Error creating task in ClickUp: $e');
-      return false;
-    }
-  }
-
   /// Disconnect from ClickUp
   Future<void> disconnect() async {
     try {

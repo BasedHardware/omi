@@ -9,8 +9,6 @@ import 'package:omi/services/devices/models.dart';
 /// Packets contain 3 frames (90 bytes LC3 data + 5 bytes footer = 95 bytes total)
 class FriendPendantDeviceConnection extends DeviceConnection {
   static const int packetFooterSize = 5;
-  static const int packetSize = 95;
-  static const int lc3DataSize = 90; // 3 frames of 30 bytes each
   static const int lc3FrameSize = 30; // Single LC3 frame size
 
   FriendPendantDeviceConnection(super.device, super.transport);
@@ -85,9 +83,6 @@ class FriendPendantDeviceConnection extends DeviceConnection {
     required void Function(OrientedImage orientedImage) onImageReceived,
   }) async =>
       null;
-
-  @override
-  Future<StreamSubscription<List<int>>?> performGetAccelListener({void Function(int)? onAccelChange}) async => null;
 
   @override
   Future<int> performGetFeatures() async => 0;

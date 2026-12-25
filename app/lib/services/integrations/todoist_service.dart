@@ -28,29 +28,6 @@ class TodoistService {
     return true;
   }
 
-  /// Create a task in Todoist (via backend API)
-  Future<bool> createTask({required String content, String? description, DateTime? dueDate}) async {
-    try {
-      final result = await createTaskViaIntegration(
-        'todoist',
-        title: content,
-        description: description,
-        dueDate: dueDate,
-      );
-
-      if (result != null && result['success'] == true) {
-        Logger.debug('Task created successfully in Todoist');
-        return true;
-      }
-
-      Logger.debug('Failed to create task in Todoist: ${result?['error']}');
-      return false;
-    } catch (e) {
-      Logger.debug('Error creating task in Todoist: $e');
-      return false;
-    }
-  }
-
   /// Disconnect from Todoist (remove from Firebase)
   Future<void> disconnect() async {
     try {

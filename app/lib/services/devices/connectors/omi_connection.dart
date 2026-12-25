@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
@@ -13,7 +12,6 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
 import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
-import 'package:omi/services/notifications.dart';
 import 'package:omi/services/telemetry/ring_fleet_observations.dart';
 import 'package:omi/services/wals/legacy_pause_filter.dart';
 import 'package:omi/services/wals/pendant_ring_custody.dart';
@@ -1172,16 +1170,6 @@ class OmiDeviceConnection extends DeviceConnection {
     }
   }
 
-  Future performCameraTakePhoto() async {
-    try {
-      // -1 tells the firmware to take a single photo
-      await transport.writeCharacteristic(omiServiceUuid, imageCaptureControlCharacteristicUuid, [-1]);
-      print('cameraTakePhoto');
-    } catch (e) {
-      Logger.debug('OmiDeviceConnection: Error taking photo: $e');
-    }
-  }
-
   @override
   Future<bool> performHasPhotoStreamingCharacteristic() async {
     // Ask the native transport whether the device advertises the image
@@ -1343,62 +1331,6 @@ class OmiDeviceConnection extends DeviceConnection {
       cameraStopPhotoController();
     });
     return bleBytesStream;
-  }
-
-  @override
-  Future<StreamSubscription<List<int>>?> performGetAccelListener({void Function(int)? onAccelChange}) async {
-    try {
-      final stream = transport.getCharacteristicStream(accelDataStreamServiceUuid, accelDataStreamCharacteristicUuid);
-
-      final subscription = stream.listen((value) async {
-        if (value.length > 4) {
-          //for some reason, the very first reading is four bytes
-
-          if (value.isNotEmpty) {
-            List<double> accelerometerData = [];
-            onAccelChange?.call(value[0]);
-
-            for (int i = 0; i < 6; i++) {
-              int baseIndex = i * 8;
-              var result = ((value[baseIndex] |
-                          (value[baseIndex + 1] << 8) |
-                          (value[baseIndex + 2] << 16) |
-                          (value[baseIndex + 3] << 24)) &
-                      0xFFFFFFFF)
-                  .toSigned(32);
-              var temp = ((value[baseIndex + 4] |
-                          (value[baseIndex + 5] << 8) |
-                          (value[baseIndex + 6] << 16) |
-                          (value[baseIndex + 7] << 24)) &
-                      0xFFFFFFFF)
-                  .toSigned(32);
-              double axisValue = result + (temp / 1000000);
-              accelerometerData.add(axisValue);
-            }
-            Logger.debug('Accelerometer x direction: ${accelerometerData[0]}');
-            Logger.debug('Gyroscope x direction: ${accelerometerData[3]}\n');
-
-            Logger.debug('Accelerometer y direction: ${accelerometerData[1]}');
-            Logger.debug('Gyroscope y direction: ${accelerometerData[4]}\n');
-
-            Logger.debug('Accelerometer z direction: ${accelerometerData[2]}');
-            Logger.debug('Gyroscope z direction: ${accelerometerData[5]}\n');
-            //simple threshold fall calcaultor
-            var fall_number = sqrt(
-              pow(accelerometerData[0], 2) + pow(accelerometerData[1], 2) + pow(accelerometerData[2], 2),
-            );
-            if (fall_number > 30.0) {
-              await NotificationUtil.triggerFallNotification();
-            }
-          }
-        }
-      });
-
-      return subscription;
-    } catch (e) {
-      Logger.debug('OmiDeviceConnection: Error setting up accelerometer listener: $e');
-      return null;
-    }
   }
 
   @override

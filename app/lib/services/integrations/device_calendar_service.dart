@@ -19,18 +19,14 @@ class DeviceCalendar {
     required this.id,
     required this.title,
     this.accountName = '',
-    this.sourceType = '',
     this.colorHex = '',
-    this.isPrimary = false,
     this.kind = 'standard',
   });
 
   final String id;
   final String title;
   final String accountName;
-  final String sourceType;
   final String colorHex;
-  final bool isPrimary;
 
   /// `standard`, `holiday` or `birthday`.
   final String kind;
@@ -46,9 +42,7 @@ class DeviceCalendar {
       id: id,
       title: (raw['title'] as Object?)?.toString() ?? '',
       accountName: (raw['accountName'] as Object?)?.toString() ?? '',
-      sourceType: (raw['sourceType'] as Object?)?.toString() ?? '',
       colorHex: (raw['colorHex'] as Object?)?.toString() ?? '',
-      isPrimary: raw['isPrimary'] == true,
       kind: (raw['kind'] as Object?)?.toString() ?? 'standard',
     );
   }
@@ -69,7 +63,6 @@ class DeviceCalendarParticipant {
 class DeviceCalendarEvent {
   const DeviceCalendarEvent({
     required this.calendarEventId,
-    required this.calendarId,
     required this.title,
     required this.startTime,
     required this.endTime,
@@ -83,7 +76,6 @@ class DeviceCalendarEvent {
   static const maxNotesLength = 2000;
 
   final String calendarEventId;
-  final String calendarId;
   final String title;
   final DateTime startTime;
   final DateTime endTime;
@@ -116,7 +108,6 @@ class DeviceCalendarEvent {
     final link = MeetingLink.find([_nonEmpty(raw['meetingLink']), location, notes]);
     return DeviceCalendarEvent(
       calendarEventId: id,
-      calendarId: (raw['calendarId'] as Object?)?.toString() ?? '',
       title: (raw['title'] as Object?)?.toString() ?? '',
       startTime: DateTime.fromMillisecondsSinceEpoch(start.toInt(), isUtc: true),
       endTime: DateTime.fromMillisecondsSinceEpoch(end.toInt(), isUtc: true),
