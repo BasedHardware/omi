@@ -771,8 +771,8 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
 
   /// Over the centred empty state the actions float; with suggestions to review they sit in the
   /// list above them, where they cannot cover one.
-  bool _emptyActionsFloat(ActionItemsProvider provider) =>
-      provider.suggestions?.loadProblem == null && (provider.suggestions?.items.isEmpty ?? true);
+  bool _emptyActionsFloat(ActionItemsProvider p) =>
+      !isLargeText(context) && p.suggestions?.loadProblem == null && (p.suggestions?.items.isEmpty ?? true);
 
   Widget _buildEmptyTasksList(ActionItemsProvider provider) {
     return CustomScrollView(
@@ -953,7 +953,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                       if (category == TaskCategory.noDeadline)
                         Expanded(
                             child: _SectionHeaderTapTarget(
-                          reach: const EdgeInsets.only(right: 24),
+                          reach: const EdgeInsetsDirectional.only(end: 24),
                           onTap: () => setState(() => _noDeadlineExpanded = !_noDeadlineExpanded),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -983,7 +983,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                           // The count and the ✕ are one control: "clear these N".
                           _SectionHeaderTapTarget(
                             semanticLabel: context.l10n.tasksClearCompleted,
-                            reach: const EdgeInsets.only(left: 16),
+                            reach: const EdgeInsetsDirectional.only(start: 16),
                             onTap: () => _confirmClearCompleted(provider, orderedItems),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -999,7 +999,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                       ] else if (provider.showCompletedView && orderedItems.isNotEmpty && _noDeadlineExpanded)
                         _SectionHeaderTapTarget(
                           semanticLabel: context.l10n.tasksClearCompleted,
-                          reach: const EdgeInsets.only(left: 30),
+                          reach: const EdgeInsetsDirectional.only(start: 30),
                           onTap: () => _confirmClearCompleted(provider, orderedItems),
                           child: Icon(Icons.close, size: 14, color: OmiColors.textTertiary),
                         ),
@@ -1036,7 +1036,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
               children: [
                 Expanded(
                     child: _SectionHeaderTapTarget(
-                  reach: const EdgeInsets.only(right: 24),
+                  reach: const EdgeInsetsDirectional.only(end: 24),
                   onTap: () {
                     setState(() {
                       _overdueExpanded = !_overdueExpanded;
@@ -1345,7 +1345,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
             if (isHovered && _hoverAbove && candidateData.isNotEmpty)
               Container(
                 height: 2,
-                margin: EdgeInsets.only(left: barLeft, right: 4),
+                margin: EdgeInsetsDirectional.only(start: barLeft, end: 4),
                 decoration: BoxDecoration(color: OmiColors.accent, borderRadius: OmiRadius.pillAll),
               ),
             _buildDraggableTaskItem(item, provider, indentLevel, indentWidth, categoryItems),
@@ -1353,7 +1353,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
             if (isHovered && !_hoverAbove && candidateData.isNotEmpty)
               Container(
                 height: 2,
-                margin: EdgeInsets.only(left: barLeft, right: 4),
+                margin: EdgeInsetsDirectional.only(start: barLeft, end: 4),
                 decoration: BoxDecoration(color: OmiColors.accent, borderRadius: OmiRadius.pillAll),
               ),
           ],
@@ -1476,8 +1476,8 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
         return true;
       },
       background: Container(
-        alignment: Alignment.centerLeft,
-        padding: const EdgeInsets.only(left: 20.0),
+        alignment: AlignmentDirectional.centerStart,
+        padding: const EdgeInsetsDirectional.only(start: 20.0),
         decoration: BoxDecoration(
           color: item.completed ? OmiColors.surface3 : OmiColors.success,
           borderRadius: OmiRadius.smAll,
@@ -1485,8 +1485,8 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
         child: Icon(item.completed ? Icons.undo : Icons.check, color: OmiColors.textPrimary),
       ),
       secondaryBackground: Container(
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 20.0),
+        alignment: AlignmentDirectional.centerEnd,
+        padding: const EdgeInsetsDirectional.only(end: 20.0),
         decoration: BoxDecoration(color: OmiColors.danger, borderRadius: OmiRadius.smAll),
         child: Icon(Icons.delete_outline, color: OmiColors.textPrimary),
       ),
@@ -1600,14 +1600,14 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
           borderRadius: OmiRadius.smAll,
         ),
         child: Padding(
-          padding: EdgeInsets.only(left: 4 + indentWidth, right: 4, top: 0, bottom: 0),
+          padding: EdgeInsetsDirectional.only(start: 4 + indentWidth, end: 4, top: 0, bottom: 0),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               // Indent line
               if (indentLevel > 0)
                 Padding(
-                  padding: const EdgeInsets.only(right: 10),
+                  padding: const EdgeInsetsDirectional.only(end: 10),
                   child: Container(
                     width: 1.5,
                     height: 20,
@@ -1765,7 +1765,7 @@ class _SectionHeaderTapTarget extends StatelessWidget {
 
   final VoidCallback onTap;
   final Widget child;
-  final EdgeInsets reach;
+  final EdgeInsetsDirectional reach;
   final String? semanticLabel;
 
   @override
@@ -1776,7 +1776,7 @@ class _SectionHeaderTapTarget extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: Padding(padding: _sectionHeaderLinePadding + reach, child: child),
+        child: Padding(padding: reach.add(_sectionHeaderLinePadding), child: child),
       ),
     );
   }

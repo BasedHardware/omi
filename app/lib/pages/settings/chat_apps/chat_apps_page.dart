@@ -358,7 +358,7 @@ class _Hero extends StatelessWidget {
             children: [
               const OmiRingMark(),
               const SizedBox(width: OmiSpacing.xs),
-              ChatAppsOutlineTag(l10n.chatAppsIncludedWithPro),
+              Flexible(child: ChatAppsOutlineTag(l10n.chatAppsIncludedWithPro)),
             ],
           ),
           const SizedBox(height: OmiSpacing.sm),

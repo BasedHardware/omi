@@ -78,7 +78,7 @@ class _FeedbackBottomSheetState extends State<FeedbackBottomSheet> {
             children: [
               for (final reason in FeedbackReason.values)
                 ChoiceChip(
-                  label: Text(reason.label(l10n)),
+                  label: Text(reason.label(l10n), softWrap: true, maxLines: 3),
                   selected: _selectedReason == reason,
                   showCheckmark: false,
                   materialTapTargetSize: MaterialTapTargetSize.padded,

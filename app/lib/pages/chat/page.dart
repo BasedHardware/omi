@@ -356,6 +356,10 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
           // Empty, the sheet is glass over the blurred page underneath (chat_route.dart); once there
           // is a transcript it turns solid so long answers stay readable.
           final isGlass = provider.messages.isEmpty && !provider.isLoadingMessages && !provider.isClearingChat;
+          final historyFailed = provider.historyProblem != null && !provider.isLoadingMessages;
+          final historyError =
+              OmiErrorState(message: context.l10n.somethingWentWrong, onRetry: provider.refreshMessages);
+          final greeting = ChatGreeting(isConnected: connectivityProvider.isConnected, name: prefs.givenName);
           return AnimatedContainer(
             duration: const Duration(milliseconds: 260),
             curve: Curves.easeOut,
@@ -392,8 +396,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                   child: Column(
                     children: [
                       // Hidden while its retry runs: the loading state below is the one indicator.
-                      if (provider.historyProblem != null && !provider.isLoadingMessages)
-                        OmiErrorState(message: context.l10n.somethingWentWrong, onRetry: provider.refreshMessages),
+                      if (historyFailed && provider.messages.isNotEmpty) historyError,
                       if (provider.hasOlderMessages)
                         TextButton(
                           key: const Key('chat_load_older'),
@@ -411,7 +414,10 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                             : provider.isClearingChat
                                 ? OmiLoadingState(label: context.l10n.deletingMessages)
                                 : (provider.messages.isEmpty)
-                                    ? ChatGreeting(isConnected: connectivityProvider.isConnected, name: prefs.givenName)
+                                    ? historyFailed
+                                        // One scroll view: at the largest text the two do not fit together.
+                                        ? SingleChildScrollView(child: Column(children: [historyError, greeting]))
+                                        : greeting
                                     : _buildTranscript(provider),
                       ),
                       const ChatBudgetPause(),
@@ -652,7 +658,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                             isDense: true,
                           ),
                           minLines: 1,
-                          maxLines: 8,
+                          maxLines: isLargeText(context) ? 3 : 8,
                           keyboardType: TextInputType.multiline,
                           textCapitalization: TextCapitalization.sentences,
                           style: OmiType.callout.copyWith(height: 1.3),

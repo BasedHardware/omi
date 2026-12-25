@@ -239,8 +239,14 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
                         )
                       : provider.segments.isEmpty && provider.photos.isEmpty
                           ? Center(
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(OmiSpacing.xxl, 50, OmiSpacing.xxl, 0),
+                              // Scrolls clear of the page's controls when large text makes it tall.
+                              child: SingleChildScrollView(
+                                padding: EdgeInsets.fromLTRB(
+                                  OmiSpacing.xxl,
+                                  50,
+                                  OmiSpacing.xxl,
+                                  isLargeText(context) ? 120 : 0,
+                                ),
                                 child: Text(
                                   textAlign: TextAlign.center,
                                   style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),

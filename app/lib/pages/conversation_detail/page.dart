@@ -1973,8 +1973,11 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
                 // conversation (D2), and the iOS edge swipe always goes back.
                 onTap: _closeSearchIfEmpty,
                 child: Builder(builder: (context) {
-                  final scrolls = ExperimentalDesign.of(context);
-                  final summaryHidden = scrolls && !_endKeepsPage && _hidesSummaryTab(conversation);
+                  // At the accessibility text sizes the header alone can fill a small phone, so it
+                  // scrolls away there too.
+                  final scrolls = ExperimentalDesign.of(context) || isLargeText(context);
+                  final summaryHidden =
+                      ExperimentalDesign.of(context) && !_endKeepsPage && _hidesSummaryTab(conversation);
                   _followSummaryTab(summaryHidden);
                   final header = <Widget>[
                     // Title and facts, shared by both tabs (#17297), then the tab row (v3).

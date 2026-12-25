@@ -288,7 +288,7 @@ class _PeopleListState extends State<PeopleList> {
             if (_filter != PeopleFilter.all && !useful.contains(_filter)) _filter,
           ])
             Padding(
-              padding: const EdgeInsets.only(right: OmiSpacing.xs),
+              padding: const EdgeInsetsDirectional.only(end: OmiSpacing.xs),
               child: OmiFilterChip(
                 key: Key('people_filter_${f.name}'),
                 label: labels[f]!,
@@ -500,7 +500,7 @@ class PersonRow extends StatelessWidget {
                     child: lead == null
                         ? const SizedBox.shrink()
                         : Padding(
-                            padding: const EdgeInsets.only(right: OmiSpacing.sm),
+                            padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
                             child: AnimatedSwitcher(duration: motion.quick, child: lead),
                           ),
                   ),
@@ -514,29 +514,31 @@ class PersonRow extends StatelessWidget {
                           children: [
                             // The name takes whatever the date leaves; it only truncates when it must.
                             Expanded(
-                              child: Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      person.name,
-                                      style: OmiType.body.copyWith(fontWeight: FontWeight.w500),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                              child: OmiActionRow(
+                                action: heard == null || selecting
+                                    ? null
+                                    : Text(
+                                        OmiDateFormat.of(context).dayHeader(heard),
+                                        style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
+                                      ),
+                                child: Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        person.name,
+                                        style: OmiType.body.copyWith(fontWeight: FontWeight.w500),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
-                                  ),
-                                  if (person.pinned && !selecting) ...[
-                                    const SizedBox(width: OmiSpacing.xxs),
-                                    Icon(Icons.push_pin, size: 13, color: OmiColors.textTertiary),
+                                    if (person.pinned && !selecting) ...[
+                                      const SizedBox(width: OmiSpacing.xxs),
+                                      Icon(Icons.push_pin, size: 13, color: OmiColors.textTertiary),
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
                             ),
-                            const SizedBox(width: OmiSpacing.xs),
-                            if (heard != null && !selecting)
-                              Text(
-                                OmiDateFormat.of(context).dayHeader(heard),
-                                style: OmiType.subhead.copyWith(color: OmiColors.textTertiary),
-                              ),
                             if (!selecting) Icon(Icons.chevron_right, size: 20, color: OmiColors.textTertiary),
                           ],
                         ),
@@ -578,8 +580,8 @@ class PersonRow extends StatelessWidget {
       },
       background: Container(
         color: OmiColors.accent,
-        alignment: Alignment.centerLeft,
-        padding: const EdgeInsets.only(left: OmiSpacing.lg),
+        alignment: AlignmentDirectional.centerStart,
+        padding: const EdgeInsetsDirectional.only(start: OmiSpacing.lg),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -593,8 +595,8 @@ class PersonRow extends StatelessWidget {
       ),
       secondaryBackground: Container(
         color: OmiColors.danger,
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: OmiSpacing.lg),
+        alignment: AlignmentDirectional.centerEnd,
+        padding: const EdgeInsetsDirectional.only(end: OmiSpacing.lg),
         child: Icon(Icons.delete_outline, color: OmiPalette.dark.textPrimary),
       ),
       child: row,

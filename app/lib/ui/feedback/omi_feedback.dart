@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'package:omi/ui/omi_tokens.dart';
@@ -198,6 +200,10 @@ abstract final class OmiFeedback {
     bool showClose = false,
     IconData? icon,
   }) {
+    final action = actionLabel != null && onAction != null
+        ? SnackBarAction(label: actionLabel, textColor: OmiColors.accent, onPressed: onAction)
+        : null;
+    final large = isLargeText(context);
     return SnackBar(
       behavior: SnackBarBehavior.floating,
       margin: EdgeInsets.fromLTRB(16, 0, 16, 12 + _extraBottom(context)),
@@ -213,13 +219,11 @@ abstract final class OmiFeedback {
           children: [
             _icon(kind, icon),
             const SizedBox(width: 12),
-            Expanded(child: Text(message)),
+            Expanded(child: large ? _largeMessage(context, message, action) : Text(message)),
           ],
         ),
       ),
-      action: actionLabel != null && onAction != null
-          ? SnackBarAction(label: actionLabel, textColor: OmiColors.accent, onPressed: onAction)
-          : null,
+      action: large ? null : action,
     );
   }
 
@@ -231,6 +235,26 @@ abstract final class OmiFeedback {
     final navigator = Navigator.maybeOf(context, rootNavigator: true);
     if (navigator == null || navigator.canPop()) return 0;
     return clearance(navigator.context);
+  }
+
+  /// At the accessibility text sizes the action beside the message left it a few letters wide, and a
+  /// long message ran off the top of a small phone. The action goes under the message, the words grow
+  /// to twice their size, and the message scrolls when it still needs most of the screen.
+  static Widget _largeMessage(BuildContext context, String message, SnackBarAction? action) {
+    final scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 2);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: math.max(120, MediaQuery.sizeOf(context).height * 0.6 - _extraBottom(context)),
+          ),
+          child: SingleChildScrollView(primary: false, child: Text(message, textScaler: scaler)),
+        ),
+        if (action != null) MediaQuery(data: MediaQuery.of(context).copyWith(textScaler: scaler), child: action),
+      ],
+    );
   }
 
   static Widget _icon(OmiFeedbackKind kind, IconData? icon) {

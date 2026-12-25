@@ -202,7 +202,7 @@ class SummaryTranscriptExcerpt extends StatelessWidget {
         ),
         if (onOpenTranscript != null)
           Padding(
-            padding: const EdgeInsets.only(left: 28 + OmiSpacing.sm - OmiSpacing.md),
+            padding: const EdgeInsetsDirectional.only(start: 28 + OmiSpacing.sm - OmiSpacing.md),
             child: OmiButton.tertiary(
               key: const Key('summary_read_full_transcript'),
               label: l10n.summaryReadFullTranscript,
@@ -227,7 +227,7 @@ class SummaryGeneratingState extends StatelessWidget {
         context.l10n.summarySummarizingWith(summarySourceName(provider, provider.reprocessingAppId, context.l10n));
     Widget bar(double widthFactor, {double height = 14}) => FractionallySizedBox(
           widthFactor: widthFactor,
-          alignment: Alignment.centerLeft,
+          alignment: AlignmentDirectional.centerStart,
           child: Container(
             height: height,
             decoration: BoxDecoration(color: OmiColors.surface2, borderRadius: OmiRadius.smAll),

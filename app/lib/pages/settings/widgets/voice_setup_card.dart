@@ -201,28 +201,27 @@ class _StepRow extends StatelessWidget {
       child: Padding(
         key: Key('voice_setup_step_${step.name}'),
         padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.sm, OmiSpacing.sm, OmiSpacing.sm),
-        child: Row(
-          children: [
-            _StepMark(done: done),
-            const SizedBox(width: OmiSpacing.sm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: OmiType.subhead.copyWith(
-                      fontWeight: FontWeight.w500,
-                      color: done ? OmiColors.textSecondary : OmiColors.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(detail, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
-                ],
+        child: OmiActionRow(
+          gap: OmiSpacing.sm,
+          leading: Padding(
+            padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
+            child: _StepMark(done: done),
+          ),
+          action: action,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: OmiType.subhead.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: done ? OmiColors.textSecondary : OmiColors.textPrimary,
+                ),
               ),
-            ),
-            if (action != null) ...[const SizedBox(width: OmiSpacing.sm), action],
-          ],
+              const SizedBox(height: 2),
+              Text(detail, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+            ],
+          ),
         ),
       ),
     );

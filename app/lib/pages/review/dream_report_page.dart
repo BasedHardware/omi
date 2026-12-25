@@ -179,7 +179,9 @@ class _StatusCard extends StatelessWidget {
             ),
             const SizedBox(height: OmiSpacing.sm),
           ],
-          Row(
+          Flex(
+            direction: isLargeText(context) ? Axis.vertical : Axis.horizontal,
+            mainAxisSize: MainAxisSize.min,
             children: [
               OmiButton.secondary(
                 key: const Key('dream_run_now'),
@@ -188,8 +190,8 @@ class _StatusCard extends StatelessWidget {
                 isLoading: running,
                 onPressed: canRun ? onRunNow : null,
               ),
-              const SizedBox(width: OmiSpacing.sm),
-              Expanded(
+              const SizedBox(width: OmiSpacing.sm, height: OmiSpacing.xs),
+              Flexible(
                 child: Text(
                   report.manualRunsLeft > 0
                       ? l10n.dreamReportRunsLeft(report.manualRunsLeft)
