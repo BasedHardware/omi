@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
+import 'package:omi/backend/http/api_fallback.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
@@ -181,7 +182,9 @@ abstract final class ValueMomentPaywall {
         onShown: () => _proMomentShown(moment),
       );
     } catch (error) {
-      Logger.debug('Pro moment ${moment.source} skipped: $error');
+      // omi-ux-allow: silent-catch -- the reader asked for their action, which goes on; the failure is counted
+      Logger.warning('Pro moment ${moment.source} skipped: $error');
+      recordFallback(const ProMomentFallbackEvent());
     } finally {
       _proMomentInHand = null;
     }
@@ -346,4 +349,18 @@ abstract final class ValueMomentPaywall {
     if (subscription.subscription.plan != PlanType.basic) return false;
     return moment == PaywallMoment.freeCap || subscription.trialEligible;
   }
+}
+
+/// A Pro moment whose paywall failed, so the tapped action went on without it.
+class ProMomentFallbackEvent extends FallbackEvent {
+  const ProMomentFallbackEvent();
+  @override
+  Map<String, String> toFields() => {
+        'component': 'other',
+        'area': 'other',
+        'from': 'pro_moment',
+        'to': 'none',
+        'reason': 'error',
+        'outcome': ApiFallbackOutcome.recovered.name,
+      };
 }

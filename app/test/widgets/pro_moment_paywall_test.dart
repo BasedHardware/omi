@@ -404,6 +404,10 @@ void main() {
     });
 
     testWidgets('prices that cannot be read, or a decision that throws, let the action go on', (tester) async {
+      final analytics = RecordingAnalytics();
+      addTearDown(AnalyticsManager.resetForTesting);
+      AnalyticsManager.configure(analytics.adapter);
+      await tester.runAsync(AnalyticsManager.init);
       await host(tester);
       plans = () async => throw StateError('offline');
       final offline = tap(ProMoment.export);
@@ -415,6 +419,8 @@ void main() {
       await settle(tester);
       expect(broken.went, [true]);
       expect(find.byType(TrialPaywallPage), findsNothing);
+      await tester.runAsync(() => AnalyticsManager.flushPending(force: true));
+      analytics.expectSingle('fallback_triggered', const ProMomentFallbackEvent().toFields());
     });
 
     testWidgets('Superwall has nothing for the placement: the trial paywall opens', (tester) async {
