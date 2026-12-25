@@ -8,10 +8,14 @@
   `matched` and the other packs are not read. The rest of the proof is the same: equal SHA-256, duration and size, one
   place only among the packs read, only audio the record took, unchanged owner and objects.
 - In every other case the rest is read and the old comparison of the whole record decides, within the same limits: a gap in
-  the file, a file across two records, a phone clock further off, the same bytes twice near the file, or one pack without
+  the file, a file across two records, a phone clock further off, the same bytes twice in the packs read, or one pack without
   capture times. If the limit ends first, the answer is as before and the phone keeps its file.
-- One difference in the rule: the same bytes in another part of the record no longer stop a file that is whole at its own
-  time. Before, two places meant no proof.
-- The proofs of older originals (signed, unsigned and retained) look at the whole record and still read all of it.
+- What no longer stops a file that is whole at its own time: the same bytes in another part of the record (before, two
+  places meant no proof), and a damaged pack or overlapping frames there. A missing or doubled manifest anywhere still does.
+- Which packs are near comes from their metadata. If it is wrong, a second copy near the file can be missed; the file still
+  counts only where the frame times of the manifest itself put its bytes within 10 s of its time.
+- The proofs that release older originals (signed, unsigned and retained) look at the whole record and still read all of it.
+  The check that only counts (`record_wal_rollover_shadow`) releases nothing and reads the near packs first too.
+- A record of more than 128 packs is over the limit as before, also when the near packs would be enough.
 - The log line has `near=True` when the near packs were enough.
 - Rollback: revert the change.

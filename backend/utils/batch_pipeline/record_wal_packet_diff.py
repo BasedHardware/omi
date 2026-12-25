@@ -5,7 +5,8 @@ live writer's custody manifest records a SHA-256, duration and size per packet. 
 ``matched`` verdict is identity, not similarity: every uploaded packet's (SHA-256,
 duration, size) equals the live packet at one unique, strictly increasing, time-contiguous
 position, placed either by an anchor of four distinct consecutive digests with a unique
-live placement or by one step along the diagonal of an already placed neighbour. Nothing
+live placement or by one step along the diagonal of an already placed neighbour. The packs
+near the files are read first, and unique means unique in what was read. Nothing
 is matched by timestamp, decode or likeness, so a non-unique anchor, a conflicting
 placement, a manifest that fails its integrity checks or an exhausted budget leaves the
 packet unmatched.
