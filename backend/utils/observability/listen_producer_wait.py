@@ -2,22 +2,8 @@
 
 from prometheus_client import Counter, Histogram
 
-# claimed: the old connection let go. new_recording: the recording had ended. in_use: the old one still gets sound.
-# overlap: another connection stored sound meanwhile, which the packets held back could repeat.
-# no_answer: the server still counts the old connection as open, and its process never answered. still_storing: it
-# answered, but had not finished storing its sound in time.
-OUTCOMES = (
-    'claimed',
-    'new_recording',
-    'in_use',
-    'overlap',
-    'no_answer',
-    'still_storing',
-    'phone_left',
-    'draining',
-    'full',
-    'error',
-)
+from utils.observability.reasons import ListenProducerWaitOutcome, ReasonFamily, reason_label
+
 ANSWERS = ('in_use', 'closing', 'taken_back')
 
 WAIT_TOTAL = Counter(
@@ -29,14 +15,14 @@ WAIT_SECONDS = Histogram(
     buckets=(0.5, 1, 2, 3.5, 5.5, 8, 10, 12.5, 15, 20),
 )
 ANSWER_TOTAL = Counter('omi_listen_producer_answer_total', 'Answers of a recording holder asked to let go', ['answer'])
-for _outcome in OUTCOMES:
-    WAIT_TOTAL.labels(outcome=_outcome)
+for _outcome in ListenProducerWaitOutcome:
+    WAIT_TOTAL.labels(outcome=reason_label(ReasonFamily.LISTEN_PRODUCER_WAIT, _outcome, ListenProducerWaitOutcome))
 for _answer in ANSWERS:
     ANSWER_TOTAL.labels(answer=_answer)
 
 
 def record_wait(outcome: str, seconds: float) -> None:
-    WAIT_TOTAL.labels(outcome=outcome if outcome in OUTCOMES else 'error').inc()
+    WAIT_TOTAL.labels(outcome=reason_label(ReasonFamily.LISTEN_PRODUCER_WAIT, outcome, ListenProducerWaitOutcome)).inc()
     WAIT_SECONDS.observe(max(0.0, seconds))
 
 
