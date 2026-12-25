@@ -88,14 +88,45 @@ def job(packets):
 
 @pytest.fixture
 def source(monkeypatch):
-    monkeypatch.setattr(check, '_config', (0, None))
-    monkeypatch.setattr(check.firestore, 'transactional', lambda fn: fn)
+    """One in-memory server: storage, control document and Redis, with fresh module state."""
     monkeypatch.setenv('BUCKET_PRIVATE_CLOUD_SYNC', 'main')
     monkeypatch.delenv('BUCKET_AUDIO_CANONICAL_REGIONAL', raising=False)
     bucket = Bucket('main')
     db = Mock()
     db.document.return_value.get.return_value.to_dict.return_value = dict(mode='on')
-    return bucket, SimpleNamespace(bucket=lambda name: bucket), db
+    client = SimpleNamespace(bucket=lambda name: bucket)
+    redis = fakeredis.FakeRedis(server=fakeredis.FakeServer(), decode_responses=True)
+    monkeypatch.setattr(check.firestore, 'transactional', lambda fn: fn)
+    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(check.storage, 'Client', lambda: client)
+    monkeypatch.setattr(check, 'request_deadline_redis_client', lambda: redis)
+    monkeypatch.setattr(check, '_config', (0, None))
+    monkeypatch.setattr(check, '_slot', threading.Lock())
+    monkeypatch.setattr(check, '_active', None)
+    return bucket, client, db
+
+
+@pytest.fixture
+def thread_start(source, monkeypatch):
+    start = Mock()
+    monkeypatch.setattr(check.threading.Thread, 'start', start)
+    return start
+
+
+def run(j):
+    """Run one admitted job the way its worker thread does."""
+    check._slot.acquire()
+    check._active = j
+    check._run(j, 400)
+    assert not check._slot.locked() and not j.upload
+
+
+def control(**percent):
+    check._config = (time.monotonic() + 60, dict(percent, cap=400) if percent else None)
+
+
+def stops(db):
+    return [call.args[1]['stopped'] for call in db.transaction.return_value.set.call_args_list]
 
 
 def add(bucket, packets, start=100.0, pause=0, session='s', encrypted=False, folder='a/r'):
@@ -337,16 +368,12 @@ def test_retry_no_answer():
 
 
 @pytest.mark.parametrize('why', ['busy', 'shutdown', 'timeout', 'dropped'])
-def test_drop_accounting(monkeypatch, why):
-    monkeypatch.setattr(check, '_control', lambda: dict(same=100, cap=400))
-    monkeypatch.setattr(check, '_slot', threading.Lock())
-    monkeypatch.setattr(check, '_active', None)
+def test_drop_accounting(thread_start, why):
+    control(same=100)
     if why == 'busy':
         check._slot.acquire()
     elif why == 'dropped':
-        monkeypatch.setattr(check.threading.Thread, 'start', Mock(side_effect=RuntimeError('private')))
-    else:
-        monkeypatch.setattr(check.threading.Thread, 'start', lambda self: None)
+        thread_start.side_effect = RuntimeError('private')
 
     def values():
         return [
@@ -371,32 +398,20 @@ def test_unsafe_answer_latches_even_if_redis_count_fails(monkeypatch, source, ca
 
     bucket, client, db = source
     add(bucket, P[:2])
-    db.document.return_value.get.return_value.to_dict.return_value = dict(mode='on')
-    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
-    monkeypatch.setattr(check.storage, 'Client', lambda: client)
-    monkeypatch.setattr(check, 'request_deadline_redis_client', fakeredis.FakeRedis)
     monkeypatch.setattr(check, '_count', Mock(side_effect=RuntimeError('private')))
-    monkeypatch.setattr(check, '_slot', threading.Lock())
-    check._slot.acquire()
-    j = job(P)
-    monkeypatch.setattr(check, '_active', j)
-    monkeypatch.setattr(check.firestore, 'transactional', lambda fn: fn)
-    check._run(j, 400)
-    assert db.transaction.return_value.set.call_args.args[1]['stopped'] is True
-    assert not check._slot.locked() and not j.upload
+    run(job(P))
+    assert stops(db) == [True]
     assert 'private' not in caplog.text
 
 
-def test_control(monkeypatch):
-    db = Mock()
-    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
-    monkeypatch.setattr(check, '_config', (0, None))
-    control = dict(mode='on', same_percent=20, not_same_percent=5, daily_cap=400)
-    for row in (None, {}, dict(control, stopped=True), dict(control, daily_cap=401), control):
+def test_control(source):
+    _, _, db = source
+    valid = dict(mode='on', same_percent=20, not_same_percent=5, daily_cap=400)
+    for row in (None, {}, dict(valid, stopped=True), dict(valid, daily_cap=401), valid):
         db.document.return_value.get.return_value.to_dict.return_value = row
         check._refreshing.acquire()
         check._refresh()
-        assert bool(check._control()) == (row == control)
+        assert bool(check._control()) == (row == valid)
 
 
 def test_alert():
@@ -423,9 +438,8 @@ def test_stop_is_idempotent_and_bounded():
     assert tx.set.call_count == 1
 
 
-def test_stop_falls_back_to_latch(monkeypatch):
-    db = Mock()
-    monkeypatch.setattr(check, '_config', (0, None))
+def test_stop_falls_back_to_latch(source):
+    _, _, db = source
     db.transaction.side_effect = RuntimeError('private')
     before = check._WRITE_FAILED._value.get()
     check._stop(db)
@@ -463,47 +477,32 @@ def test_unusable(source, field, value):
     assert not bucket.reads
 
 
-def test_watchdog_releases_bytes_during_blocked_read(monkeypatch, source):
-    bucket, client, db = source
+def test_watchdog_releases_bytes_during_blocked_read(source):
+    bucket, _, _ = source
     media, _ = add(bucket, P)
-    db.document.return_value.get.return_value.to_dict.return_value = dict(mode='on')
-    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
-    monkeypatch.setattr(check.storage, 'Client', lambda: client)
-    monkeypatch.setattr(check, '_reserve', lambda *_: (1, None, None))
-    monkeypatch.setattr(check, 'request_deadline_redis_client', lambda: None)
-    monkeypatch.setattr(check, '_slot', threading.Lock())
-    check._slot.acquire()
     j = job(P)
-    monkeypatch.setattr(check, '_active', j)
-    fired = threading.Event()
-    report = check._report
-
-    def observe(*args):
-        report(*args)
-        fired.set()
-
-    monkeypatch.setattr(check, '_report', observe)
+    released = []
 
     def blocked(**kwargs):
-        fired.wait(2)
+        limit = time.monotonic() + 2
+        while j.upload and time.monotonic() < limit:
+            time.sleep(0.01)
+        released.append(not j.upload)
         return media.body
 
     media.download_as_bytes = blocked
     j.deadline = time.monotonic() + 0.1
     sample = check._ATTEMPTS.labels('same', 'no_answer', 'timeout', 'size', 'short')._value
     before = sample.get()
-    check._run(j, 400)
-    assert not j.upload and fired.is_set() and sample.get() == before + 1
-    assert not check._slot.locked()
+    run(j)
+    assert released == [True] and sample.get() == before + 1
 
 
-def test_disabled_and_sampled_out_never_start_thread(monkeypatch):
-    start = Mock()
-    monkeypatch.setattr(check.threading.Thread, 'start', start)
-    for control in (None, dict(not_same=0, same=20, cap=400)):
-        monkeypatch.setattr(check, '_control', lambda: control)
+def test_disabled_and_sampled_out_never_start_thread(thread_start):
+    for percent in ({}, dict(not_same=0, same=20)):
+        control(**percent)
         check.offer_second_comparison(pack(P), 'a', 'r', 100, 'not_same', 'android')
-    start.assert_not_called()
+    thread_start.assert_not_called()
 
 
 @pytest.mark.parametrize('zero', [0, 1, 3, None])
@@ -545,13 +544,6 @@ def test_disagreement_at_deadline_always_stops(monkeypatch, watchdog_won, source
     j = job(P)
     bucket, client, db = source
     add(bucket, P[:2])
-    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
-    monkeypatch.setattr(check.storage, 'Client', lambda: client)
-    monkeypatch.setattr(check, '_reserve', lambda *_: (1, None, None))
-    monkeypatch.setattr(check, 'request_deadline_redis_client', lambda: None)
-    monkeypatch.setattr(check, '_active', j)
-    monkeypatch.setattr(check, '_slot', threading.Lock())
-    check._slot.acquire()
 
     def late(*args):
         j.deadline = 0
@@ -560,31 +552,20 @@ def test_disagreement_at_deadline_always_stops(monkeypatch, watchdog_won, source
         return None
 
     monkeypatch.setattr(check, '_locate', late)
-    stop = Mock()
-    monkeypatch.setattr(check, '_stop', stop)
-    check._run(j, 400)
-    stop.assert_called_once_with(db)
-    assert not j.upload
+    run(j)
+    assert stops(db) == [True]
 
 
 @pytest.mark.parametrize('fail_start', [False, True])
-def test_missing_start_skips_and_finish_follows_stop(monkeypatch, source, fail_start):
-    bucket, client, db = source
-    db.document.return_value.get.return_value.to_dict.return_value = dict(mode='on')
-    redis = fakeredis.FakeRedis(decode_responses=True)
+def test_missing_start_skips_and_finish_follows_stop(source, fail_start):
+    bucket, _, db = source
+    redis = check.request_deadline_redis_client()
     key = check._KEY + 'counts'
     if fail_start:
         redis.set(key, 'unavailable')
-    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
-    monkeypatch.setattr(check.storage, 'Client', lambda: client)
-    monkeypatch.setattr(check, 'request_deadline_redis_client', lambda: redis)
-    monkeypatch.setattr(check, '_slot', threading.Lock())
-    check._slot.acquire()
-    j = job(P)
-    monkeypatch.setattr(check, '_active', j)
     during = []
-    monkeypatch.setattr(check, '_stop', lambda db: during.append(redis.hgetall(key)))
-    check._run(j, 400)
+    db.transaction.return_value.set.side_effect = lambda *_, **__: during.append(redis.hgetall(key))
+    run(job(P))
     if fail_start:
         assert not bucket.listings and not during
     else:
@@ -596,14 +577,7 @@ def test_missing_start_skips_and_finish_follows_stop(monkeypatch, source, fail_s
 def test_diagnostic_failure_cannot_erase_known_mismatch(monkeypatch, source, fault):
     bucket, client, db = source
     add(bucket, P[:2])
-    db.document.return_value.get.return_value.to_dict.return_value = dict(mode='on')
-    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
-    monkeypatch.setattr(check.storage, 'Client', lambda: client)
-    monkeypatch.setattr(check, 'request_deadline_redis_client', fakeredis.FakeRedis)
-    monkeypatch.setattr(check, '_slot', threading.Lock())
-    check._slot.acquire()
     j = job(P)
-    monkeypatch.setattr(check, '_active', j)
 
     def diagnostic(*args):
         if isinstance(fault, check._Incomplete):
@@ -612,11 +586,8 @@ def test_diagnostic_failure_cannot_erase_known_mismatch(monkeypatch, source, fau
         raise fault
 
     monkeypatch.setattr(check, '_difference', diagnostic)
-    stop = Mock()
-    monkeypatch.setattr(check, '_stop', stop)
-    check._run(j, 400)
-    stop.assert_called_once_with(db)
-    assert not j.upload
+    run(j)
+    assert stops(db) == [True]
 
 
 @pytest.mark.parametrize('step', ['_difference', '_report', '_count'])
@@ -624,13 +595,6 @@ def test_diagnostic_failure_cannot_erase_known_mismatch(monkeypatch, source, fau
 def test_stop_precedes_every_post_proof_step(monkeypatch, source, step, failure):
     bucket, client, db = source
     add(bucket, P[:2])
-    monkeypatch.setattr(check, 'get_firestore_client', lambda: db)
-    monkeypatch.setattr(check.storage, 'Client', lambda: client)
-    monkeypatch.setattr(check, 'request_deadline_redis_client', fakeredis.FakeRedis)
-    monkeypatch.setattr(check, '_slot', threading.Lock())
-    check._slot.acquire()
-    j = job(P)
-    monkeypatch.setattr(check, '_active', j)
     saved = []
     observed = []
 
@@ -655,7 +619,6 @@ def test_stop_precedes_every_post_proof_step(monkeypatch, source, step, failure)
         raise RuntimeError('private')
 
     monkeypatch.setattr(check, step, interrupt)
-    check._run(j, 400)
+    run(job(P))
     assert observed == [[True]]
     assert saved == [True]
-    assert not j.upload
