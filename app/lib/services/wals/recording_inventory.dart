@@ -674,12 +674,13 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
       }
     } on RecordingCensusCancelled {
       rethrow;
-    } catch (_) {
+    } catch (error) {
       if (meta.kind == 'live_receipt') {
         receiptReadError = true;
         receiptScanErrors++;
         result = _Decoded([], null);
       } else {
+        if (error is PathNotFoundException) changed++;
         result = _Decoded([], 'unreadable');
       }
     }
@@ -933,7 +934,8 @@ Future<RecordingOrphanCensus> _captureRecordingCensus(
   });
   if (shortPass != null) {
     final oldest = await _oldestOrphans(
-        complete && singleOwner ? unreferenced : const [], shortPass, roots.first, phoneSeconds, frameCache, pace);
+        complete && singleOwner ? unreferenced : const [], shortPass, roots.first, phoneSeconds, frameCache, pace,
+        statForTesting: statForTesting);
     summary['orphan_classification'] = orphanClassificationSummary(oldest.files, phoneSeconds);
     return RecordingOrphanCensus(
         summary, oldest.files, sourceDirectories, metadata, currentOwner, const OrphanAudioFrameCache.empty(),

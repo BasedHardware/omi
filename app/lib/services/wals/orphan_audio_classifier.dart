@@ -63,6 +63,9 @@ class RecordingOrphanCensus {
       _directories.isNotEmpty && path.dirname(file.filePath) == _directories.keys.first;
   bool get complete => summary['orphan_census_complete'] == true;
 
+  /// The app wrote or removed one of its lists, journals or receipts during the search. The next search can be complete.
+  bool get sourcesMoved => summary['metadata_changed_during_read'] != 0 || summary['file_stat_errors'] != 0;
+
   /// Only call immediately after this queue turn unlinked a Documents orphan,
   /// with no await since sourcesUnchanged(). Source-file stamps stay immutable.
   void acknowledgeReclaimUnlink() {
@@ -414,8 +417,9 @@ Future<OrphanShortPassResult> _oldestOrphans(
   String documents,
   int phoneSeconds,
   OrphanAudioFrameCache frameCache,
-  _CensusPacer? pace,
-) async {
+  _CensusPacer? pace, {
+  Future<FileStat> Function(File)? statForTesting,
+}) async {
   final lost = <({int at, String name})>[];
   for (final file in unreferenced) {
     pace?.checkpoint();
@@ -448,7 +452,8 @@ Future<OrphanShortPassResult> _oldestOrphans(
   var unusable = stop();
   try {
     while (next < lost.length && files.length < pass.want && reading.elapsed - (held() - heldBefore) < pass.readFor) {
-      final file = path.join(documents, lost[next].name), stat = await File(file).stat();
+      final file = path.join(documents, lost[next].name);
+      final stat = await (statForTesting?.call(File(file)) ?? File(file).stat());
       final read =
           _Metadata(file, stat.size, stat.modified.microsecondsSinceEpoch, stat.changed.microsecondsSinceEpoch);
       if (stat.type == FileSystemEntityType.file && phoneSeconds - read.modifiedMs ~/ 1000 >= orphanSettledSeconds) {

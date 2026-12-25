@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
@@ -34,6 +35,16 @@ class _IdleTimer implements Timer {
   @override
   void cancel() => isActive = false;
 }
+
+/// Lets the test act each time the worker is about to open a lost recording.
+Future<FileStat> Function(File) _beforeEachLost(SendPort test) => (file) async {
+      if (p.basename(file.path).startsWith('audio_')) {
+        final go = ReceivePort();
+        test.send(go.sendPort);
+        await go.first;
+      }
+      return file.stat();
+    };
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -164,6 +175,53 @@ void main() {
     });
   });
 
+  group('while it reads', () {
+    for (var i = 1; i <= 4; i++) {
+      setUp(() => lost(now - i * day, bytes: i == 4 ? bad : good));
+    }
+    Future<OrphanShortPassResult> stepped(
+        Duration readFor, void Function(int, RecordingCensusCancellation) before) async {
+      final cancellation = RecordingCensusCancellation(), steps = ReceivePort();
+      var step = 0;
+      steps.listen((go) {
+        before(++step, cancellation);
+        (go as SendPort).send(null);
+      });
+      try {
+        return (await captureRecordingCensus(
+          documents: dir.path,
+          memoryBuckets: {'active': []},
+          phoneSeconds: now,
+          currentOwner: 'owner-a',
+          cancellation: cancellation,
+          shortPass: OrphanShortPass(want: 200, readFor: readFor),
+          statForTesting: _beforeEachLost(steps.sendPort),
+        ))
+            .shortPass!;
+      } finally {
+        steps.close();
+        cancellation.dispose();
+      }
+    }
+
+    test('waiting for a scroll to end does not use up its time', () async {
+      const readFor = Duration(seconds: 2);
+      final result = await stepped(readFor, (step, cancellation) {
+        if (step == 1) cancellation.holdUntil(DateTime.now().add(readFor + const Duration(milliseconds: 500)));
+      });
+      expect((result.opened, result.ended), (4, true));
+    });
+
+    test('leaving the app keeps the place behind the damaged file, not behind an unreturned one', () async {
+      final result = await stepped(const Duration(minutes: 1), (step, cancellation) {
+        if (step == 3) cancellation.cancel();
+      });
+      expect(result.opened, inInclusiveRange(2, 3));
+      expect(result.ended, isFalse);
+      expect((result.unusable!.name, result.unusable!.passed), (name(now - 4 * day), 1));
+    });
+  });
+
   group('where the next short pass goes on', () {
     late OrphanStop stop;
     const twin = 'audio_zpendant_opus_fs320_16000_1_fs320_${now - 9 * day}.bin';
@@ -247,6 +305,7 @@ void main() {
       Future<bool> Function()? off,
       bool Function()? foreground,
       Future<RecordingOrphanCensus> Function()? scan,
+      Future<void> Function(List<Wal>)? save,
     }) async {
       final sync = LocalWalSyncImpl(
         _Listener(),
@@ -257,7 +316,7 @@ void main() {
         orphanForeground: foreground ?? () => true,
         periodic: (_, __) => _IdleTimer(),
         orphanTelemetry: events.add,
-        persistWals: WalFileManager.saveWals,
+        persistWals: save ?? WalFileManager.saveWals,
       );
       sync.start();
       await sync.walReady;
@@ -286,7 +345,7 @@ void main() {
         }
         return false;
       });
-      await sync.recoverOrphanAudio(short: true);
+      expect(await sync.recoverOrphanAudio(short: true), isNull, reason: 'it proves nothing for the cleanup');
       expect(reads, 3);
       expect(events.single['result'], 'completed');
       expect(returned(sync), [name(now - 2 * day)]);
@@ -379,6 +438,40 @@ void main() {
       expect(await savedStop(), stop);
     });
 
+    test('a change of account keeps the place of neither', () async {
+      await lost(now - 3 * day, bytes: bad);
+      await lost(now - 2 * day);
+      var reads = 0;
+      final sync = await ledger(off: () async {
+        if (++reads == 3) SharedPreferencesUtil().uid = 'owner-b';
+        return false;
+      });
+      await sync.recoverOrphanAudio(short: true);
+      expect((events.single['result'], returned(sync)), ('generation_changed', isEmpty));
+      expect(await savedStop(), isNull);
+    });
+
+    test('a save of the list that failed spends the share of the whole wake', () async {
+      await lost(now - 2 * day);
+      var saves = 0, full = false;
+      final sync = await ledger(save: (wals) async {
+        if (!full) {
+          await WalFileManager.saveWals(wals);
+          return;
+        }
+        saves++;
+        throw const FileSystemException('no space left');
+      });
+      full = true;
+      sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      for (var i = 0; i < 3000 && events.length < 2; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect([for (final e in events) (e['short_pass'], e['result'])], [(true, 'failed'), (false, 'completed')]);
+      expect((events.last['counts'] as Map)['passCap'], 1);
+      expect((saves, returned(sync)), (1, isEmpty));
+    });
+
     test('a damaged limits file costs one day, not every day', () async {
       await lost(now - 2 * day);
       final budget = await File('${dir.path}/orphan_audio_recovery_budget.json').writeAsString('{');
@@ -435,43 +528,65 @@ void main() {
     group('beside a live recording', () {
       late LocalWalSyncImpl sync;
       late Duration readFor;
-      late bool foreground;
-      var scans = 0;
+      late bool foreground, fullWorks;
+      // Runs before the search with this number within a wake.
+      late Map<int, FutureOr<void> Function()> before;
+      late void Function() atCommit;
+      Future<FileStat> Function(File)? stat;
+      var scans = 0, reads = 0;
       setUp(() async {
         await lost(now - 2 * day);
-        (readFor, foreground, scans) = (Duration.zero, true, 0);
+        (readFor, foreground, fullWorks, scans, reads) = (Duration.zero, true, false, 0, 0);
+        (before, atCommit, stat) = ({}, () {}, null);
         sync = await ledger(
           foreground: () => foreground,
-          scan: () {
-            scans++;
+          off: () async {
+            if (++reads == 3) atCommit();
+            return false;
+          },
+          scan: () async {
+            final search = ++scans;
+            await before[search]?.call();
+            // The full search is the second one of a wake.
+            if (search == 2 && !fullWorks) throw StateError('the full search failed');
             return captureRecordingCensus(
               documents: dir.path,
               memoryBuckets: {'active': []},
               phoneSeconds: seconds,
               currentOwner: 'owner-a',
-              shortPass: OrphanShortPass(want: 200, readFor: readFor),
+              shortPass: search == 2 ? null : OrphanShortPass(want: 200, readFor: readFor),
+              bounded: stat == null,
+              statForTesting: stat,
             );
           },
         );
+        sync.testLastOrphanRecoveryWake = DateTime.fromMillisecondsSinceEpoch((now - day) * 1000);
       });
-      // The searches of one wake: true for a short one.
-      Future<List<Object?>> wake({int after = 0}) async {
-        events.clear();
-        seconds += after;
-        sync.onFrameCaptured(WalFrame(payload: const [0xAA], syncKey: FrameSyncKey([seconds & 0xff])));
-        sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      Future<void> settle(bool Function() done) async {
         await pumpEventQueue(times: 50);
-        for (var i = 0; i < 1000 && scans > events.length; i++) {
+        for (var i = 0; i < 1000 && !done(); i++) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
         }
         await pumpEventQueue(times: 50);
-        scans = 0;
+      }
+
+      void resume({int after = 0}) {
+        seconds += after;
+        sync.onFrameCaptured(WalFrame(payload: const [0xAA], syncKey: FrameSyncKey([seconds & 0xff])));
+        sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+      }
+
+      // The searches of one wake: true for a short one.
+      Future<List<Object?>> wake({int after = 0}) async {
+        events.clear();
+        (scans, reads) = (0, 0);
+        resume(after: after);
+        await settle(() => scans == events.length);
         return [for (final e in events) e['short_pass']];
       }
 
-      test('a pass that ran out of time goes on alone every 15 minutes, a finished one waits for the next search',
+      test('a pass that ran out of time goes on alone every 15 minutes, a finished one waits for the next wake',
           () async {
-        sync.testLastOrphanRecoveryWake = DateTime.fromMillisecondsSinceEpoch((now - day) * 1000);
         expect(await wake(), [true, false]);
         expect(await wake(after: 14 * 60), isEmpty);
         expect(await wake(after: 60), [true]);
@@ -482,8 +597,59 @@ void main() {
         expect(await wake(after: 60 * 60), [true, false]);
       });
 
+      test('a full search that saw every file leaves nothing to go on with', () async {
+        fullWorks = true;
+        expect(await wake(), [true, false]);
+        expect(returned(sync), [name(now - 2 * day)]);
+        expect(await wake(after: 15 * 60), isEmpty);
+      });
+
+      test('a list written during the search is worth another try, a damaged one is not', () async {
+        final old = await File('${dir.path}/older.txt').writeAsString('x');
+        stat = (file) => (p.basename(file.path) == 'wals.json' ? old : file).stat();
+        expect(await wake(), [true, false]);
+        expect(events.first['result'], 'incomplete_census');
+        stat = null;
+        await File('${dir.path}/wals.json.corrupt-1').writeAsString('{');
+        expect(await wake(after: 15 * 60), [true]);
+        expect(events.single['result'], 'incomplete_census');
+        expect(await wake(after: 15 * 60), isEmpty);
+      });
+
+      test('a list that is gone when its turn comes is worth another try', () async {
+        await list([row('other.bin')], 'wals_backup.json');
+        stat = (file) async {
+          final found = await file.stat();
+          if (p.basename(file.path) == 'wals_backup.json') await file.delete();
+          return found;
+        };
+        expect(await wake(), [true, false]);
+        expect(events.first['result'], 'incomplete_census');
+        expect(await wake(after: 15 * 60), [true]);
+      });
+
+      test('a recording of another account at the last moment is worth another try, a failed pass is not', () async {
+        readFor = const Duration(minutes: 1);
+        final foreign = Wal(
+          timerStart: now,
+          codec: BleAudioCodec.opusFS320,
+          seconds: 1,
+          storage: WalStorage.disk,
+          status: WalStatus.miss,
+          ownerUid: 'owner-b',
+          filePath: 'foreign.bin',
+        );
+        atCommit = () => sync.testWals.add(foreign);
+        expect(await wake(), [true, false]);
+        expect(events.first['result'], 'sources_changed');
+        sync.testWals.remove(foreign);
+        atCommit = () => throw StateError('commit failed');
+        expect(await wake(after: 15 * 60), [true]);
+        expect(events.single['result'], 'failed');
+        expect(await wake(after: 15 * 60), isEmpty);
+      });
+
       test('leaving the app gives the wake back', () async {
-        sync.testLastOrphanRecoveryWake = DateTime.fromMillisecondsSinceEpoch((now - day) * 1000);
         expect(await wake(), [true, false]);
         seconds += 15 * 60;
         final left = wake();
@@ -492,6 +658,37 @@ void main() {
         expect(events.single['result'], 'background');
         foreground = true;
         expect(await wake(after: 1), [true]);
+      });
+
+      test('a wake that falls into a pass on its own starts right after it', () async {
+        expect(await wake(), [true, false]);
+        final held = Completer<void>();
+        before[1] = () => held.future;
+        (scans, reads) = (0, 0);
+        events.clear();
+        resume(after: 15 * 60);
+        await settle(() => scans == 1);
+        resume(after: 2 * 3600);
+        await pumpEventQueue(times: 50);
+        expect(scans, 1);
+        held.complete();
+        await settle(() => events.length == 1);
+        before.clear();
+        expect(await wake(after: 1), [true, false]);
+      });
+
+      test('a wake that falls into a pass that the user left is not lost', () async {
+        final held = Completer<void>();
+        before[1] = () => held.future;
+        resume();
+        await settle(() => scans == 1);
+        // Out and back while the pass still waits for the disk.
+        resume(after: 2 * 3600);
+        held.completeError(const RecordingCensusCancelled());
+        await settle(() => events.length == 1);
+        expect((scans, events.single['result']), (1, 'background'));
+        before.clear();
+        expect(await wake(after: 1), [true, false]);
       });
     });
 

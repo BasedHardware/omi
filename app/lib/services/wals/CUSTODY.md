@@ -714,7 +714,7 @@ thousands of files, so a **short pass** goes first (`OrphanShortPass`). It reads
 and owner source like the full census, but takes only names from the Documents listing. Then it
 stats and frame-reads the oldest unreferenced recordings whose name has a complete shape until it has
 as many as may return today, for at most `orphanShortPassReading` (time spent waiting for a scroll to
-end does not count). Without room in the limits it does not touch the disk; a damaged limits file is
+end does not count). Without room in the limits it reads only the limits file; a damaged one is
 replaced and counts as a full day, as in the full pass. An incomplete census or another account's
 trace stops it, as before. Directory and source stamps do not: new audio and index saves arrive all
 the time beside a recording. Each file is checked at commit instead: unchanged, in no in-memory
@@ -727,10 +727,12 @@ next pass goes on behind it, also after a kill, until the round comes to the las
 A day after that it starts from the oldest again. It also does so when the stop belongs to another
 account or is unreadable, and when more lost recordings lie before it than it had passed (the index
 lost older rows). Files that were deleted before the stop can hide such older rows from this count;
-they then wait for the next round. A short pass stopped by its time limit goes on alone after 15
-minutes, also beside a live recording; a finished or failed one waits for the next full wake.
-Leaving the app gives the wake back, so the next foreground continues. A wake that falls into a
-running pass starts nothing of its own.
+they then wait for the next round. A short pass that was stopped by its time limit, or by a source
+that changed or vanished under it, goes on alone after 15 minutes, also beside a live recording. A
+finished or failed one waits for the next wake, and so does one behind an unreadable source. A full
+pass that saw every file and had room for all it found leaves nothing to go on with. Leaving the app
+before the full census is done gives the wake back, so the next foreground continues. A wake that
+falls into a running pass waits until it ends.
 
 The shared read-only
 inventory census runs outside the capture queue and includes active, retired,
@@ -859,7 +861,7 @@ created by rename. An empty, torn or invalid one is replaced the same way and co
 account on the phone, so adoption resumes a day later. An entry dated ahead of the clock blocks adoption and is
 never rewritten; logout cannot clear this budget with account preferences. Each nonempty pass
 makes one index save. Generation, foreground, admission, kill switch, references,
-source metadata, file size and mtime/ctime are rechecked before committing rows.
+source metadata (full pass only), file size and mtime/ctime are rechecked before committing rows.
 An unsuccessful save rolls back unpublished rows by object identity within the
 same session; a later pass can retry them. The daily reservation remains spent,
 and audio remains untouched. Only successful publication advances `heldRevision`.
@@ -870,7 +872,7 @@ No census or audio decoding runs inside the capture queue. The first census
 validates every file's framing; later foreground passes reuse a process-local
 positive frame-count cache only when path, size, mtime and ctime are unchanged.
 Zero/failed reads are never cached, so transient I/O failure can recover on a
-later pass; malformed files are conservatively re-read. Every pass
+later pass; malformed files are conservatively re-read. Every full pass
 still performs the full reference/ownership/stat census and recomputes age and
 classification. Known Limitless random/sequence, collision and estimated-clock
 filename suffixes are parsed without changing the source name; the recovered
@@ -885,7 +887,7 @@ Diagnostics count actual frame-reader calls and cache hits.
 Support exports reuse the opaque ledger framing snapshot when available, while
 still refreshing reference, owner, stat and age evidence. Only aggregate results
 are serialized; the cache never enters diagnostics or telemetry.
-Cold scans after a restart still read the corpus; no device-scale timing or memory claim is made. Commit metadata
+Cold scans after a restart still read the corpus; no device-scale timing or memory claim is made. The full pass's commit metadata
 checks are bounded to 512 other sources plus the 128-entry receipt budget (640
 total) and five directories; larger source sets retain everything for a later
 supported pass. The automatic drain excludes
@@ -923,7 +925,7 @@ or held rows still preserve phone-wide history regardless of preference pruning.
 Unreadable index quarantine is custody evidence, not disposable diagnostics.
 It intentionally prevents adoption until repaired; do not prune it merely to
 make a census complete. More than 640 sources or five directories defers the
-bounded commit.
+bounded commit of a full pass.
 Files classified `owner_unknown` are retained, not assigned to the current account or
 surfaced as its held rows; `owner_unknown` remains an aggregate diagnostic.
 Save All, the phone's one audio export, also saves them as WAV files (David's 2026-12-08

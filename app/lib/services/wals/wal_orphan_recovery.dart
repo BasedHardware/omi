@@ -208,13 +208,8 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         return;
       }
     }
-    final due = orphanRecoveryDueNow;
-    if (_orphanRecoveryInFlight != null) {
-      // The pass under way answers for this wake too. Do not start the next one right behind it.
-      if (due) _recordOrphanRecoveryWake(now);
-      return;
-    }
-    if (!due) {
+    if (_orphanRecoveryInFlight != null) return;
+    if (!orphanRecoveryDueNow) {
       final cutAt = _orphanShortPassCutAt;
       if (cutAt != null && now.difference(cutAt) >= orphanShortPassRepeat) {
         unawaited(() async {
@@ -240,8 +235,11 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
       final census = _lastOrphanRecoveryCancelled
           ? null
           : await recoverOrphanAudio(cap: max(0, orphanRecoveryPassCap - _lastOrphansReturned));
-      if (census == null && _lastOrphanRecoveryCancelled && _lastOrphanRecoveryWake == now) {
+      if (census == null && _lastOrphanRecoveryCancelled) {
         _restoreOrphanRecoveryWake(previousWake);
+      } else if (orphanRecoveryDueNow) {
+        // The search took longer than the pause between two. Do not start the next one right behind it.
+        _recordOrphanRecoveryWake(_now());
       }
       await reclaimOrphanAudio(reuseCensus: census);
     }());
@@ -554,11 +552,16 @@ extension LocalOrphanRecovery on LocalWalSyncImpl {
         final pass = census?.shortPass;
         final cutShort = result == 'background' ||
             result == 'sources_changed' ||
+            (result == 'incomplete_census' && census!.sourcesMoved) ||
             (result == 'completed' && pass != null && !pass.ended && pass.files.length < shortPassWant);
         _orphanShortPassCutAt = cutShort ? startedAt : null;
         if (pass != null && census!.complete && fence() != 'generation_changed') {
-          await _saveOrphanStop(uid, counts['adopted'] == pass.files.length ? pass.reached : pass.unusable);
+          try {
+            await _saveOrphanStop(uid, counts['adopted'] == pass.files.length ? pass.reached : pass.unusable);
+          } catch (_) {/* The next short pass reads the same files again. */}
         }
+      } else if (result == 'completed' && _lastOrphansReturned < cap) {
+        _orphanShortPassCutAt = null; // This search saw every file.
       }
       // A short pass that had no room did nothing worth a report.
       if (!short || census != null || result != 'completed') _emitOrphanRecovery(census, counts, result, short: short);
