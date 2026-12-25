@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -233,26 +234,89 @@ func sourceDeleted(row map[string]any, deleted docstore.DeletedSet) bool {
 // cleanupLead covers the time between a cleanup reading a conversation and writing its change.
 const cleanupLead = 24 * time.Hour
 
+// deletedSince reports whether a conversation was deleted since the change was made, or that this
+// cannot be told. newest reads the latest deletion marker.
+func deletedSince(row map[string]any, newest func() ([]docstore.ScanRow, error)) (bool, error) {
+	markers, err := newest()
+	if err != nil || len(markers) == 0 {
+		return false, err
+	}
+	deleted, known := markers[0].Fields["deleted_at"].(time.Time)
+	created, dated := row["created_at"].(time.Time)
+	return !known || !dated || !deleted.Before(created.Add(-cleanupLead)), nil
+}
+
 // dropUnnamedSpeech leaves the quoted speech, its conversation's title and date, and the reason
 // that explains it out of the answer when the change does not name that conversation and one was
-// deleted since, because it can be the same one. newest reads the latest deletion marker.
+// deleted since, because it can be the same one.
 func dropUnnamedSpeech(row map[string]any, checked docstore.DeletedSet, newest func() ([]docstore.ScanRow, error)) error {
 	change := asObject(row["change"])
 	if change["context"] == nil || checked.Names(changeConversations(row)) {
 		return nil
 	}
-	markers, err := newest()
-	if err != nil || len(markers) == 0 {
+	since, err := deletedSince(row, newest)
+	if err != nil || !since {
 		return err
-	}
-	deleted, known := markers[0].Fields["deleted_at"].(time.Time)
-	created, dated := row["created_at"].(time.Time)
-	if known && dated && deleted.Before(created.Add(-cleanupLead)) {
-		return nil
 	}
 	delete(change, "context")
 	delete(change, "reason")
 	return nil
+}
+
+// changeTasks lists the tasks whose words a change shows.
+func changeTasks(row map[string]any) []string {
+	var ids []string
+	for _, value := range list(asObject(row["change"])["refs"]) {
+		if ref := asObject(value); ref["type"] == "task" {
+			ids = append(ids, text(ref["id"]))
+		}
+	}
+	for _, value := range list(row["edits"]) {
+		if edit := asObject(value); edit["collection"] == "action_items" {
+			ids = append(ids, text(edit["document_id"]))
+		}
+	}
+	return slices.DeleteFunc(ids, func(id string) bool { return !docstore.StorableID(id) })
+}
+
+// taskConversations maps each stored task of these changes to its conversation.
+func taskConversations(tx docstore.TenantReadTx, rows []map[string]any) (map[string]string, error) {
+	var ids []string
+	for _, row := range rows {
+		ids = append(ids, changeTasks(row)...)
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	found := make(map[string]string, len(ids))
+	for chunk := range slices.Chunk(ids, 100) {
+		tasks, err := tx.GetMany("action_items", chunk)
+		if err != nil {
+			return nil, errors.Join(docstore.ErrDeletionsUnread, err)
+		}
+		for i, task := range tasks {
+			if task.Exists {
+				found[chunk[i]] = text(task.Fields["conversation_id"])
+			}
+		}
+	}
+	return found, nil
+}
+
+// taskDeleted hides a change that shows a task of a deleted conversation. Deleting a conversation
+// removes its tasks, so a task that is gone counts when a conversation was deleted since.
+func taskDeleted(row map[string]any, tasks map[string]string, deleted docstore.DeletedSet, newest func() ([]docstore.ScanRow, error)) (bool, error) {
+	missing := false
+	for _, id := range changeTasks(row) {
+		conversation, stored := tasks[id]
+		if deleted[conversation] {
+			return true, nil
+		}
+		missing = missing || !stored
+	}
+	if !missing {
+		return false, nil
+	}
+	return deletedSince(row, newest)
 }
 
 func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) (review.ChangesPage, error) {
@@ -273,13 +337,22 @@ func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 			sources = append(sources, memoryConversations(memory)...)
 		}
 	}
-	deleted, err := tx.DeletedConversations(sources)
+	tasks, err := taskConversations(tx, shown)
+	if err != nil {
+		return review.ChangesPage{}, err
+	}
+	deleted, err := tx.DeletedConversations(slices.AppendSeq(sources, maps.Values(tasks)))
 	if err != nil {
 		return review.ChangesPage{}, err
 	}
 	newest := sync.OnceValues(tx.NewestDeletion)
 	for _, row := range shown {
 		if sourceDeleted(row, deleted) {
+			continue
+		}
+		if hidden, err := taskDeleted(row, tasks, deleted, newest); err != nil {
+			return review.ChangesPage{}, err
+		} else if hidden {
 			continue
 		}
 		if err := dropUnnamedSpeech(row, deleted, newest); err != nil {

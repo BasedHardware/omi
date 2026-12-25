@@ -97,10 +97,16 @@ func (l legacySources) conversations(row stagedtasks.Document) []string {
 	return ids
 }
 
+// onScreen reports whether the owner's screen showed the task too. That capture is a source of its own.
+func onScreen(row stagedtasks.Document) bool {
+	refs, _ := row["evidence_refs"].([]any)
+	return slices.ContainsFunc(refs, func(ref any) bool { return object(ref)["kind"] == "local_screen" })
+}
+
 // gone reports whether a conversation of the Candidate is deleted and none of its sources is left.
 // A historical row whose conversation cannot be checked is still a source.
 func (l legacySources) gone(row stagedtasks.Document, deleted docstore.DeletedSet) bool {
-	return deleted.All(l.conversations(row)) && !slices.ContainsFunc(stagedtasks.LegacyIDs(row), func(id string) bool {
+	return deleted.All(l.conversations(row)) && !onScreen(row) && !slices.ContainsFunc(stagedtasks.LegacyIDs(row), func(id string) bool {
 		conversation, stored := l[id]
 		return stored && !deleted[conversation]
 	})
@@ -122,7 +128,7 @@ func sourcesDeleted(tx docstore.TenantReadTx, rows ...stagedtasks.Document) (gon
 	for chunk := range slices.Chunk(ids, 100) {
 		found, readErr := tx.GetMany("staged_tasks", chunk)
 		if readErr != nil {
-			return nil, readErr
+			return nil, errors.Join(docstore.ErrDeletionsUnread, readErr) // The row names the conversation to check.
 		}
 		for i, row := range found {
 			if row.Exists {

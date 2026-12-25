@@ -368,7 +368,12 @@ func TestCandidatesFailWhenAMarkerCannotBeRead(t *testing.T) {
 		}
 	})
 	handler := b.serve(t, docs)
-	for _, target := range []string{"/v1/candidates", "/v1/candidates/live", "/v1/candidates?surface=suggested", "/v1/staged-tasks"} {
+	// The conversation of this one is named only by its old row, which cannot be read either.
+	b.candidate(t, "old", 2, map[string]any{"source_surface": "legacy_staged", "evidence_refs": []any{
+		map[string]any{"kind": "external", "id": "legacy-staged-unreadable", "scope": "canonical"},
+	}})
+	b.seed(t, "users/"+sourceOwner+"/staged_tasks/unreadable", map[string]any{"description": "Fixture"})
+	for _, target := range []string{"/v1/candidates", "/v1/candidates/live", "/v1/candidates/old", "/v1/candidates?surface=suggested", "/v1/staged-tasks"} {
 		if body := b.get(t, handler, target, http.StatusServiceUnavailable, 0); strings.Contains(body, "Fixture") {
 			t.Errorf("%s answered %s", target, body)
 		}
@@ -400,7 +405,7 @@ func (frame) Unmarshal(data []byte, value any) error {
 	return nil
 }
 
-// forward relays one call to upstream, unless it reads a conversation deletion marker.
+// forward relays one call to upstream, unless it reads a conversation deletion marker or the staged task "unreadable".
 func forward(upstream *grpc.ClientConn) grpc.StreamHandler {
 	return func(_ any, client grpc.ServerStream) error {
 		method, _ := grpc.MethodFromServerStream(client)
@@ -408,7 +413,7 @@ func forward(upstream *grpc.ClientConn) grpc.StreamHandler {
 		if err := client.RecvMsg(&request); err != nil {
 			return err
 		}
-		if bytes.Contains(request, []byte("/deleted_conversations/")) {
+		if bytes.Contains(request, []byte("/deleted_conversations/")) || bytes.Contains(request, []byte("/staged_tasks/unreadable")) {
 			return status.Error(codes.PermissionDenied, "fixture refusal")
 		}
 		call, err := upstream.NewStream(client.Context(), &grpc.StreamDesc{ServerStreams: true}, method)

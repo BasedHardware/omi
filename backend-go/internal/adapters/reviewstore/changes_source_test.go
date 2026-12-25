@@ -234,6 +234,7 @@ func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 	cut := task(`"reason": null, "context": null`, "")
 
 	unnamed := []string{"task", "person", "person-name", "memory", "invalid"}
+	b.seed(t, "users/"+journalOwner+"/action_items/t1", map[string]any{"conversation_id": "live"})
 	marker := "users/" + journalOwner + "/deleted_conversations/other"
 	b.seed(t, "users/uid-test-foreign/deleted_conversations/theirs", map[string]any{"deleted_at": b.now})
 	for _, tc := range []struct {
@@ -252,8 +253,8 @@ func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 		if tc.deleted != nil {
 			b.seed(t, marker, map[string]any{"deleted_at": tc.deleted})
 		}
-		// Seven rows, the account marker, one conversation and the newest deletion. wire also asserts zero writes.
-		_, changes := b.wire(t, 7+1+1+1)
+		// Seven rows, the account marker, one task, one conversation and the newest deletion. wire also asserts zero writes.
+		_, changes := b.wire(t, 7+1+1+1+1)
 		sameJSON(t, changes["named"], named)
 		if slices.Contains(tc.cut, "task") {
 			sameJSON(t, changes["task"], cut)
