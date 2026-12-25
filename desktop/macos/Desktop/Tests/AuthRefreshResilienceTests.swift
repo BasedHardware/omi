@@ -167,6 +167,7 @@ import XCTest
     func testOfflineActivationKeepsAValidatedSessionSignedIn() async throws {
       let auth = makeAuthWithUserDefaultsStorage()
       try auth.saveTokens(idToken: "id", refreshToken: "refresh", expiresIn: 3600, userId: "user-stable")
+      // omi-test-quality: shared-defaults -- integration: token refresh reads the signed-in account from standard defaults
       UserDefaults.standard.set("user-stable", forKey: .authUserId)
       auth.tokenRefreshHooks.dataForRequest = { _ in throw URLError(.notConnectedToInternet) }
       let original = AuthState.shared.sessionPhase
