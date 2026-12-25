@@ -304,27 +304,6 @@ class ChatLabViewModel: ObservableObject {
     }
   }
 
-  private func inferContextType(_ text: String) -> String {
-    let lower = text.lowercased()
-    if lower.contains("task") || lower.contains("focus") || lower.contains("todo") || lower.contains("create a") {
-      return "tasks"
-    }
-    if lower.contains("talk") || lower.contains("conversation") || lower.contains("meeting") || lower.contains("call")
-      || lower.contains("said")
-    {
-      return "conversations"
-    }
-    if lower.contains("screen") || lower.contains("option") || lower.contains("pick") || lower.contains("which")
-      || lower.contains("see")
-    {
-      return "screen"
-    }
-    if lower.contains("compare") || lower.contains("search") || lower.contains("find") || lower.contains("look up") {
-      return "search"
-    }
-    return "memories"
-  }
-
   func loadCurrentPrompt() {
     let floatingPrefix = ChatProvider.floatingBarSystemPromptPrefix
     let mainPrompt = ChatPromptBuilder.buildDesktopChat(

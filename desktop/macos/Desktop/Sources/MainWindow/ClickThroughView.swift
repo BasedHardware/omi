@@ -167,40 +167,6 @@ class ClickThroughHostingView<Content: View>: NSHostingView<Content> {
   }
 }
 
-/// A view wrapper that enables click-through behavior on macOS.
-/// Uses a fixed width to preserve sidebar sizing.
-struct ClickThroughView<Content: View>: NSViewRepresentable {
-  let content: Content
-  let width: CGFloat?
-  let enabled: Bool
-
-  init(width: CGFloat? = nil, enabled: Bool = true, @ViewBuilder content: () -> Content) {
-    self.width = width
-    self.enabled = enabled
-    self.content = content()
-  }
-
-  func makeNSView(context: Context) -> ClickThroughHostingView<Content> {
-    let hostingView = ClickThroughHostingView(rootView: content)
-    hostingView.isClickThroughEnabled = enabled
-    // Don't constrain the hosting view size - let it use intrinsic size
-    hostingView.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-    hostingView.setContentHuggingPriority(.defaultLow, for: .vertical)
-    return hostingView
-  }
-
-  func updateNSView(_ nsView: ClickThroughHostingView<Content>, context: Context) {
-    nsView.rootView = content
-    nsView.isClickThroughEnabled = enabled
-  }
-}
-
 // MARK: - View Extension for convenience
 extension View {
-  /// Wraps this view to enable click-through behavior.
-  /// The view will maintain its intrinsic size.
-  func clickThrough(enabled: Bool = true) -> some View {
-    ClickThroughView(enabled: enabled) { self }
-      .fixedSize(horizontal: true, vertical: false)
-  }
 }

@@ -141,7 +141,6 @@ final class SettingsGlassChromeTests: XCTestCase {
       "MainWindow/Pages/ShortcutsSettingsSection.swift",
       "MainWindow/Pages/PermissionsPage.swift",
       "MainWindow/Pages/AppsPage.swift",
-      "MainWindow/Pages/AppsPageHeaderControls.swift",
       "MainWindow/Pages/AgentConnectPickerSheet.swift",
       "MainWindow/Pages/ManualInstallationDisclosure.swift",
       "ConnectorBrandIcon.swift",

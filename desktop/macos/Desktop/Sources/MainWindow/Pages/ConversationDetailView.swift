@@ -203,11 +203,6 @@ struct ConversationDetailView: View {
     loadedConversation ?? conversation
   }
 
-  /// The date to display (prefer startedAt, fall back to createdAt)
-  private var displayDate: Date {
-    displayConversation.startedAt ?? displayConversation.createdAt
-  }
-
   /// "1 segment", "388 segments" — a badge says what it counts.
   nonisolated static func segmentCountLabel(_ count: Int) -> String {
     count == 1 ? "1 segment" : "\(count) segments"
@@ -656,14 +651,6 @@ struct ConversationDetailView: View {
 
   private var canCopyTranscript: Bool {
     displayConversation.transcriptPresenceState != .lockedOrRedacted
-  }
-
-  /// Sharing publishes the conversation (visibility flips to "shared"), so it
-  /// honors the same lock/redaction gate as copying the transcript: content
-  /// this surface refuses to put on the pasteboard must not be publishable to
-  /// an unauthenticated share URL from the same toolbar.
-  private var canShareConversation: Bool {
-    canCopyTranscript
   }
 
   // MARK: - Actions
@@ -1447,9 +1434,4 @@ struct ConversationDetailView: View {
 
 // Preview helper
 extension ServerConversation {
-  static var preview: ServerConversation {
-    // This would need to be implemented with a proper initializer
-    // For now, previews won't work without mock data
-    fatalError("Preview not implemented")
-  }
 }

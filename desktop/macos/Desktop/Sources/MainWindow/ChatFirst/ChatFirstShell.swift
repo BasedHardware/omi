@@ -387,12 +387,7 @@ enum ChatFirstPageGlassLanePolicy {
 
 }
 
-/// Applies Chat-first's glass decision without translating it through the legacy sidebar policy.
-///
-/// The legacy Conversations index is also the Memory-hub index. Translating `.conversations` to that
-/// index and asking `PageGlassLane` to decide again let a persisted hub destination turn a required
-/// panel into pass-through. This component makes the modern route policy the single authority and
-/// hands its "shared" answer to the unconditional panel.
+/// Applies Chat-first's glass decision: the route policy decides, and `PageGlassLanePanel` draws.
 struct ChatFirstPageGlassLane<Content: View>: View {
   let route: ChatFirstRoute
   @ViewBuilder var content: () -> Content

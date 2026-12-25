@@ -40,8 +40,6 @@ enum MemoryTag: String, CaseIterable, Identifiable {
     }
   }
 
-  var color: Color { Ink.secondary }
-
   /// Backend category this filter maps to.
   var category: MemoryCategory {
     switch self {
@@ -97,9 +95,6 @@ enum MemoryLayerFilter: String, CaseIterable, Identifiable {
 
   var allowedLayers: [MemoryLayer] { layerScope.tiers }
 }
-
-/// Reversible alias during WS-G client rename (Wave 36).
-typealias MemoryTierFilter = MemoryLayerFilter
 
 /// Selects which snapshot is allowed to populate the visible memory page.
 /// A successful server response is authoritative even when it is empty; the
@@ -299,11 +294,6 @@ class MemoriesViewModel: ObservableObject {
   private var rawBackendOffset = 0
   private var backendCursor: String?
   private let pageSize = 100  // Reduced from 500 for better performance
-
-  /// Test-only read of the pagination cursor committed by the latest
-  /// authoritative page. Refresh-consistency tests prove which server
-  /// response `loadMore()` would resume from; the UI never reads this.
-  var backendCursorForTesting: String? { backendCursor }
 
   // Bulk operations state
   @Published var showingDeleteAllConfirmation = false
@@ -2467,17 +2457,6 @@ struct MemoriesPage: View {
 
   // MARK: - Filter Bar
 
-  /// Label for the category filter button
-  private var categoryFilterLabel: String {
-    if viewModel.selectedTags.isEmpty {
-      return "All"
-    } else if viewModel.selectedTags.count == 1 {
-      return viewModel.selectedTags.first!.displayName
-    } else {
-      return "\(viewModel.selectedTags.count) selected"
-    }
-  }
-
   /// Filtered and sorted categories (by count, highest first)
   private var filteredCategories: [MemoryTag] {
     let categories: [MemoryTag]
@@ -2755,16 +2734,6 @@ struct MemoriesPage: View {
     .glassScrollFade()
   }
 
-  private func tagBadge(_ title: String, _ icon: String, _ color: Color) -> some View {
-    HStack(spacing: OmiSpacing.xxs) {
-      Image(systemName: icon)
-        .scaledFont(size: OmiType.micro)
-      Text(title)
-        .scaledFont(size: OmiType.caption, weight: .medium)
-    }
-    .foregroundColor(Ink.secondary)
-  }
-
   private func categoryIcon(_ category: MemoryCategory) -> String {
     category.icon
   }
@@ -2896,9 +2865,6 @@ private struct MemoryLayerBadge: View {
     }
   }
 }
-
-/// Reversible alias during WS-G client rename (Wave 36).
-private typealias MemoryTierBadge = MemoryLayerBadge
 
 private struct MemoryCardView: View {
   let memory: ServerMemory
@@ -3421,7 +3387,7 @@ struct MemoryDetailPanel: View {
 }
 
 // MARK: - Memory Action Row
-/// A row button that prevents click-through when tapped, using the same pattern as SafeDismissButton.
+/// A row button that prevents click-through when tapped.
 /// Sends a synthetic mouse-up event before executing the action.
 private struct MemoryActionRow: View {
   let icon: String

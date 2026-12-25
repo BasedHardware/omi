@@ -782,41 +782,6 @@ class MemoryGraphViewModel: ObservableObject {
 
   // MARK: - Incremental Graph Update
 
-  /// Add new graph data from storage incrementally (used during onboarding)
-  func addGraphFromStorage() async {
-    let generation = sessionGeneration
-    let response = await KnowledgeGraphStorage.shared.loadGraph()
-    guard generation == sessionGeneration else { return }
-    guard !response.nodes.isEmpty else { return }
-    isEmpty = false
-
-    let userName = AuthService.shared.displayName.isEmpty ? nil : AuthService.shared.givenName
-    simulation.addNodesAndEdges(graphResponse: response, userNodeLabel: userName)
-
-    // Suppress the render-driven tick() while this off-main physics burst mutates
-    // the (already-live) scene's node state — same main-vs-detached data race as
-    // loadGraph. Re-enabled for the settle animation below, after the detached run.
-    isAnimating = false
-
-    // Run a burst of physics to integrate new nodes
-    await Task.detached(priority: .userInitiated) { [simulation] in
-      simulation.runSync(ticks: 200)
-    }.value
-    guard generation == sessionGeneration else { return }
-
-    // Create scene nodes for new entries, animate them in
-    addNewSceneNodes()
-    applySearch(query: activeSearchQuery)
-    autoFitCamera(animated: true)
-
-    // Re-enable animation for settling
-    isAnimating = true
-    Task {
-      try? await Task.sleep(nanoseconds: 3_000_000_000)
-      await MainActor.run { isAnimating = false }
-    }
-  }
-
   func resetSessionState() {
     sessionGeneration += 1
     clearGraphScene()
@@ -869,99 +834,6 @@ class MemoryGraphViewModel: ObservableObject {
         !needle.isEmpty
         && (!matchingIDs.contains(edge.sourceId) && !matchingIDs.contains(edge.targetId))
     }
-  }
-
-  /// Create scene nodes only for simulation nodes/edges not yet in the scene
-  private func addNewSceneNodes() {
-    let billboardConstraint = SCNBillboardConstraint()
-    billboardConstraint.freeAxes = [.X, .Y]
-
-    // Add new edges
-    for edge in simulation.edges {
-      guard edgeSceneNodes[edge.id] == nil else { continue }
-      guard let source = simulation.nodeMap[edge.sourceId],
-        let target = simulation.nodeMap[edge.targetId]
-      else { continue }
-
-      let edgeColor = blendColors(source.nodeType.nsColor, target.nodeType.nsColor, alpha: 0.25)
-      let edgeMaterial = SCNMaterial()
-      edgeMaterial.diffuse.contents = edgeColor
-      edgeMaterial.emission.contents = edgeColor.withAlphaComponent(0.15)
-      edgeMaterial.lightingModel = .constant
-
-      let edgeNode = createEdgeNode(
-        from: source.position, to: target.position, material: edgeMaterial)
-      edgeNode.name = edge.id
-      edgeNode.opacity = 0
-      scene.rootNode.addChildNode(edgeNode)
-      edgeSceneNodes[edge.id] = edgeNode
-
-      // Fade in
-      SCNTransaction.begin()
-      SCNTransaction.animationDuration = 0.5
-      edgeNode.opacity = 1
-      SCNTransaction.commit()
-    }
-
-    // Add new node spheres
-    for node in simulation.nodes {
-      guard nodeSceneNodes[node.id] == nil else { continue }
-
-      let radius = nodeRadius(for: node)
-      let containerNode = SCNNode()
-      containerNode.position = SCNVector3(node.position)
-      containerNode.name = node.id
-      containerNode.scale = SCNVector3(0.01, 0.01, 0.01)  // Start tiny for scale-in
-
-      // Core sphere
-      let sphere = SCNSphere(radius: radius)
-      sphere.segmentCount = node.isFixed ? 24 : 16
-      let mat = SCNMaterial()
-      if node.isFixed {
-        mat.diffuse.contents = NSColor.white
-        mat.emission.contents = NSColor.white.withAlphaComponent(0.8)
-      } else {
-        mat.diffuse.contents = node.nodeType.nsColor
-        mat.emission.contents = node.nodeType.nsColor.withAlphaComponent(0.5)
-      }
-      mat.lightingModel = .constant
-      sphere.materials = [mat]
-      let sphereNode = SCNNode(geometry: sphere)
-      containerNode.addChildNode(sphereNode)
-
-      // Glow halo
-      let glowRadius = radius * 2.5
-      let glowSphere = SCNSphere(radius: glowRadius)
-      glowSphere.segmentCount = 48
-      let glowMat = SCNMaterial()
-      let glowColor = node.isFixed ? NSColor.white : node.nodeType.nsColor
-      glowMat.diffuse.contents = glowColor.withAlphaComponent(0.03)
-      glowMat.emission.contents = glowColor.withAlphaComponent(0.025)
-      glowMat.lightingModel = .constant
-      glowMat.isDoubleSided = true
-      glowMat.blendMode = .add
-      glowSphere.materials = [glowMat]
-      let glowNode = SCNNode(geometry: glowSphere)
-      containerNode.addChildNode(glowNode)
-
-      // Text label
-      let labelNode = createLabelNode(text: node.label, nodeRadius: radius, isFixed: node.isFixed)
-      labelNode.constraints = [billboardConstraint]
-      containerNode.addChildNode(labelNode)
-
-      scene.rootNode.addChildNode(containerNode)
-      nodeSceneNodes[node.id] = containerNode
-
-      // Scale in from 0 with animation
-      SCNTransaction.begin()
-      SCNTransaction.animationDuration = 0.5
-      containerNode.scale = SCNVector3(1, 1, 1)
-      SCNTransaction.commit()
-    }
-
-    // Search can be entered before the first scene build completes. Re-apply the query after the
-    // nodes exist so a matching query never leaves an unfiltered graph behind on its first render.
-    applySearch(query: activeSearchQuery)
   }
 
   // MARK: - Scene Nodes
@@ -1250,13 +1122,6 @@ class MemoryGraphViewModel: ObservableObject {
       (fromVec.z + toVec.z) / 2
     )
     node.look(at: toVec, up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 1, 0))
-  }
-
-  // MARK: - Share
-
-  func shareGraph() {
-    // TODO: Implement screenshot and share
-    log("Share graph - not yet implemented")
   }
 }
 

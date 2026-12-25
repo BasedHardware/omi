@@ -214,44 +214,6 @@ enum MemoryAtlasRenderPlanner {
     )
   }
 
-  /// Fixed, non-interactive overview used by the Memories page. It keeps the
-  /// preview cheap even for large graphs and deliberately does no camera work.
-  static func makePreviewPlan(
-    snapshot: MemoryAtlasSnapshot,
-    nodeLimit: Int = 260,
-    edgeLimit: Int = 24
-  ) -> MemoryAtlasRenderPlan {
-    let visibleNodes = priorityOrderedPrefix(
-      snapshot.nodes,
-      limit: nodeLimit,
-      anchorNodeID: snapshot.anchorNodeID,
-      selectedNodeID: nil,
-      relatedNodeIDs: [],
-      matchingNodeIDs: nil,
-      includeBackgroundNodes: true
-    )
-    let visibleNodeIDs = Set(visibleNodes.map(\.id))
-    let visibleEdges = Array(
-      snapshot.overviewEdges.lazy
-        .filter {
-          visibleNodeIDs.contains($0.edge.sourceId) && visibleNodeIDs.contains($0.edge.targetId)
-        }
-        .prefix(edgeLimit)
-    )
-    return MemoryAtlasRenderPlan(
-      visibleNodes: visibleNodes,
-      visibleEdges: visibleEdges,
-      interactiveNodes: [],
-      labelNodeIDs: [],
-      labelAboveNodeIDs: [],
-      canvasLabelNodes: [],
-      usesCanvasLabels: false,
-      isFullyLabelled: false,
-      relatedNodeIDs: [],
-      detailLevel: .overview
-    )
-  }
-
   static func renderedPoint(
     for normalized: CGPoint,
     viewportSize: CGSize,

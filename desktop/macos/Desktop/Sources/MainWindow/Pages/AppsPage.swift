@@ -1549,45 +1549,6 @@ struct ImportsSection: View {
   }
 }
 
-struct ImportConnectorRow: View {
-  let connector: ImportConnector
-  let snapshot: ImportConnectorStatusStore.Snapshot
-  let action: () -> Void
-
-  @State private var isHovering = false
-
-  var body: some View {
-    Button(action: action) {
-      HStack(spacing: OmiSpacing.md) {
-        ConnectorBrandIcon(brand: connector.brand, size: 34, cornerRadius: 9)
-
-        VStack(alignment: .leading, spacing: OmiSpacing.hairline) {
-          Text(connector.title)
-            .scaledFont(size: OmiType.body, weight: .medium)
-            .foregroundColor(Ink.primary)
-            .lineLimit(1)
-
-          Text(connector.description)
-            .scaledFont(size: OmiType.caption)
-            .foregroundColor(Ink.secondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
-        }
-
-        Spacer(minLength: 12)
-
-        ImportConnectorActionButton(title: snapshot.actionTitle, isConnected: snapshot.isConnected)
-      }
-      .padding(.horizontal, OmiSpacing.md)
-      .padding(.vertical, OmiSpacing.md)
-      .background(isHovering ? Ink.wash : Color.clear)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .onHover { isHovering = $0 }
-  }
-}
-
 struct ImportConnectorCard: View {
   let connector: ImportConnector
   let snapshot: ImportConnectorStatusStore.Snapshot
@@ -2355,84 +2316,6 @@ struct AppGridSection: View {
   }
 }
 
-// MARK: - Compact App Card (for horizontal scroll)
-
-struct CompactAppCard: View {
-  let app: OmiApp
-  let appProvider: AppProvider
-  let onSelect: () -> Void
-
-  @State private var isHovering = false
-
-  var body: some View {
-    Button(action: onSelect) {
-      VStack(alignment: .center, spacing: OmiSpacing.sm) {
-        // App icon
-        AsyncImage(url: URL(string: app.image)) { phase in
-          switch phase {
-          case .success(let image):
-            image
-              .resizable()
-              .aspectRatio(contentMode: .fill)
-          default:
-            appIconPlaceholder
-          }
-        }
-        .frame(width: 60, height: 60)
-        .clipShape(RoundedRectangle(cornerRadius: OmiChrome.chipRadius))
-        .shadow(color: .black.opacity(0.1), radius: 4, y: 2)
-
-        VStack(spacing: OmiSpacing.hairline) {
-          Text(app.name)
-            .scaledFont(size: OmiType.caption, weight: .medium)
-            .foregroundColor(Ink.primary)
-            .lineLimit(1)
-
-          // Rating and installs
-          HStack(spacing: OmiSpacing.hairline) {
-            if let rating = app.formattedRating {
-              Image(systemName: "star.fill")
-                .scaledFont(size: 8)
-                .foregroundColor(SettingsInk.notice)
-              Text(rating)
-                .scaledFont(size: OmiType.micro)
-                .foregroundColor(Ink.secondary)
-            }
-            if let installs = app.formattedInstalls {
-              if app.formattedRating != nil {
-                Text("·")
-                  .scaledFont(size: OmiType.micro)
-                  .foregroundColor(Ink.secondary)
-              }
-              Text(installs)
-                .scaledFont(size: OmiType.micro)
-                .foregroundColor(Ink.secondary)
-            }
-          }
-        }
-
-        // Get/Open button
-        AppActionButton(app: app, appProvider: appProvider, onOpen: onSelect)
-      }
-      .frame(width: 90)
-      .padding(.vertical, OmiSpacing.sm)
-      .background(isHovering ? Ink.wash : Color.clear)
-      .cornerRadius(OmiChrome.smallControlRadius)
-    }
-    .buttonStyle(.plain)
-    .onHover { isHovering = $0 }
-  }
-
-  private var appIconPlaceholder: some View {
-    RoundedRectangle(cornerRadius: OmiChrome.chipRadius)
-      .fill(Ink.rowFill)
-      .overlay(
-        Image(systemName: "app.fill")
-          .foregroundColor(Ink.secondary)
-      )
-  }
-}
-
 // MARK: - App Card (Full)
 
 struct AppCard: View {
@@ -2557,31 +2440,6 @@ struct AppActionButton: View {
     }
     .buttonStyle(OmiButtonStyle(.primary, size: .compact))
     .disabled(isLoading)
-  }
-}
-
-// MARK: - Filter Chip
-
-struct FilterChip: View {
-  let label: String
-  let isSelected: Bool
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      Text(label)
-        .scaledFont(size: OmiType.body)
-        .padding(.horizontal, OmiSpacing.md)
-        .padding(.vertical, OmiSpacing.sm)
-        .background(isSelected ? Ink.primary : Ink.wash)
-        .foregroundColor(isSelected ? Ink.surface : Ink.secondary)
-        .cornerRadius(OmiChrome.sectionRadius)
-        .overlay(
-          RoundedRectangle(cornerRadius: OmiChrome.sectionRadius)
-            .stroke(isSelected ? Ink.separator : Color.clear, lineWidth: 1)
-        )
-    }
-    .buttonStyle(.plain)
   }
 }
 

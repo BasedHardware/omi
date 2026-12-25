@@ -460,9 +460,7 @@ extension SBOnboardingModel {
   }
 
   /// Starting at `target`, skip past any permission step whose cached permission
-  /// is already granted. The synchronous compatibility path is intentionally
-  /// limited to the state already available on the main actor; callers that
-  /// need a current TCC answer must use `firstUnaskedStepAwaitingCurrentProbes`.
+  /// is already granted. Reads only the state already available on the main actor.
   func firstUnaskedStep(from target: Step) -> Step {
     var step = target
     while let key = permissionKey(for: step) {
@@ -472,35 +470,6 @@ extension SBOnboardingModel {
       if ["microphone", "system_audio", "screen_recording"].contains(key) {
         refreshPermCheck(key)
       }
-      // A pre-granted FDA permission must still visit Files once so this flow
-      // performs the required scan and aggregate-memory formation.
-      if step == .files, isGranted(key), !localFileProfileState.isTerminal {
-        setPermOn(key)
-        break
-      }
-      guard isGranted(key), let next = Step(rawValue: step.rawValue + 1) else { break }
-      setPermOn(key)
-      step = next
-    }
-    return step
-  }
-
-  /// First-unasked scan for entry points that need a current permission answer.
-  /// Every TCC/AX/Apple Events probe is awaited through the off-main refresh
-  /// seam, so this scan never blocks the main actor while deciding where to land.
-  func firstUnaskedStepAwaitingCurrentProbes(
-    from target: Step,
-    refresh: ((String) async -> Void)? = nil
-  ) async -> Step {
-    var step = target
-    while let key = permissionKey(for: step) {
-      if let refresh {
-        await refresh(key)
-      } else {
-        await refreshPermCheckOffMain(key)
-      }
-      guard !Task.isCancelled else { return step }
-
       // A pre-granted FDA permission must still visit Files once so this flow
       // performs the required scan and aggregate-memory formation.
       if step == .files, isGranted(key), !localFileProfileState.isTerminal {

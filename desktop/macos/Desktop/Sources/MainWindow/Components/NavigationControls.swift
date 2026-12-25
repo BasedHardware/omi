@@ -118,64 +118,6 @@ struct DismissButton: View {
   }
 }
 
-// MARK: - Safe Dismiss
-
-/// A dismiss button for `DismissAction`-driven sheets that prevents click-through to underlying
-/// views on macOS. Uses a tap gesture with an async delay so the click is fully consumed before the
-/// sheet tears down. Looks exactly like `DismissButton`.
-struct SafeDismissButton: View {
-  let dismiss: DismissAction
-  var icon: String = "xmark"
-  var showBackground: Bool = true
-
-  @State private var isPressed = false
-
-  var body: some View {
-    Image(systemName: icon)
-      .scaledFont(size: OmiType.body, weight: .medium)
-      .foregroundColor(Ink.secondary)
-      .frame(width: 28, height: 28)
-      .background(showBackground ? Ink.wash : Color.clear)
-      .clipShape(Circle())
-      .contentShape(Circle())
-      .opacity(isPressed ? 0.7 : 1.0)
-      .help("Close (Esc)")
-      .accessibilityElement()
-      .accessibilityLabel("Close")
-      .accessibilityAddTraits(.isButton)
-      .onTapGesture {
-        guard !isPressed else { return }  // Prevent double-tap
-        isPressed = true
-
-        // Consume the click by resigning first responder
-        NSApp.keyWindow?.makeFirstResponder(nil)
-
-        // Post a mouse-up event to ensure any pending click is consumed
-        if let window = NSApp.keyWindow,
-          let event = NSEvent.mouseEvent(
-            with: .leftMouseUp,
-            location: window.mouseLocationOutsideOfEventStream,
-            modifierFlags: [],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber,
-            context: nil,
-            eventNumber: 0,
-            clickCount: 1,
-            pressure: 0
-          )
-        {
-          window.sendEvent(event)
-        }
-
-        Task { @MainActor in
-          // omi-ux: click-through guard — the mouse-up must finish before the sheet tears down.
-          try? await Task.sleep(nanoseconds: 250_000_000)
-          dismiss()
-        }
-      }
-  }
-}
-
 // MARK: - Clear field
 
 /// The clear control inside a search or text field: a filled circle-x at the field's trailing edge.

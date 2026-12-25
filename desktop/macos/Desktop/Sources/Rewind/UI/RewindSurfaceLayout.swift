@@ -2,7 +2,7 @@
 //  RewindSurfaceLayout.swift — the glass Rewind's timeline stands on, and where its edges are.
 //
 //  The main window has no ground: `OmiApp` wears the glass and installs nothing behind it, so what is
-//  under a surface is the user's wallpaper. `PageGlassLane` gives every other destination one
+//  under a surface is the user's wallpaper. `PageGlassLanePanel` gives every other destination one
 //  lane-width panel and passes Rewind through untouched, on the belief that Rewind already owned its
 //  panels. It owns them in **search** — the results are their own sheet of glass
 //  (`SearchResultsFilmstrip`) — and in **timeline** mode it owned none at all: the title, the query
@@ -50,13 +50,13 @@ enum RewindSurfaceLayout {
   /// The corner is the shared one — never a second opinion about 22.
   static var panelCornerRadius: CGFloat { RewindSearchLayout.panelCornerRadius }
 
-  /// The air above the first panel, and the margin under the last. `PageGlassLane`'s, so Rewind opens
+  /// The air above the first panel, and the margin under the last. `PageGlassLanePanel`'s, so Rewind opens
   /// at the same distance below the top bar as every destination beside it and closes the same
   /// distance above the window's bottom edge.
   static var topGap: CGFloat { PageGlassLaneLayout.topGap }
   static var bottomGap: CGFloat { PageGlassLaneLayout.bottomGap }
 
-  /// The header's lane — **the top bar's own**, reached through the same call `PageGlassLane` and
+  /// The header's lane — **the top bar's own**, reached through the same call `PageGlassLanePanel` and
   /// Home make so the three cannot drift apart.
   static func headerWidth(for availableWidth: CGFloat) -> CGFloat {
     TopNavigationLayoutMetrics.contentLaneWidth(for: availableWidth)

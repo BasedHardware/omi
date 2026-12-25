@@ -239,49 +239,6 @@ final class SBPostOnboardingGuidanceWiringTests: XCTestCase {
     XCTAssertFalse(PostOnboardingPromptSuggestions.shouldArmPopup())
   }
 
-  // MARK: - The orientation cue describes the window the user actually has
-
-  /// The orientation cue must describe the window the user actually has. It described click-away
-  /// dismissal for as long as the shell hid itself on deactivation; the shell now stays open when you
-  /// switch apps, and a cue promising it disappears is worse than no cue.
-  func testTheMenuBarCueDescribesAWindowThatStaysOpenAndNamesTheWayBack() throws {
-    let cues = SBPostOnboardingGuidance.orientationCues(
-      openShortcutTokens: ["⌃", "⌘", "O"], talkShortcutTokens: [], setup: SBSetupSnapshot())
-    let menubar = try XCTUnwrap(cues.first { $0.id == "menubar" })
-    let title = menubar.title.lowercased()
-
-    XCTAssertFalse(
-      title.contains("clos"),
-      "there is no close button on this window, and describing one is how the first cue went stale")
-    XCTAssertFalse(
-      title.contains("put me away") || title.contains("click the desktop"),
-      "the shell no longer dismisses itself when another app takes focus")
-    XCTAssertTrue(
-      title.contains("stay open"),
-      "the cue must say the window survives switching apps — that is the behaviour change users see")
-    XCTAssertTrue(
-      title.contains("menu bar"),
-      "the always-available way back must be named — the chord cue is conditional, this one is not")
-  }
-
-  /// Whatever chord the user actually picked, never a hardcoded one.
-  func testTheOpenCueCarriesTheUsersOwnChord() throws {
-    let cues = SBPostOnboardingGuidance.orientationCues(
-      openShortcutTokens: ["⌘", "J"], talkShortcutTokens: [], setup: SBSetupSnapshot())
-
-    XCTAssertEqual(try XCTUnwrap(cues.first { $0.id == "open" }).keys, ["⌘", "J"])
-  }
-
-  /// A user who set no chord gets no chord cue, so the menu-bar sentence is then the *only* thing
-  /// standing between them and a shell they dismissed with no idea how to get it back.
-  func testWithNoChordTheMenuBarCueIsStillTheWayBack() {
-    let cues = SBPostOnboardingGuidance.orientationCues(
-      openShortcutTokens: [], talkShortcutTokens: [], setup: SBSetupSnapshot())
-
-    XCTAssertNil(cues.first { $0.id == "open" })
-    XCTAssertTrue(cues.contains { $0.id == "menubar" && $0.title.lowercased().contains("menu bar") })
-  }
-
   // MARK: - The screen step discloses what granting it starts
 
   /// `complete()` sets `screenAnalysisEnabled = true` unconditionally and Rewind then captures for

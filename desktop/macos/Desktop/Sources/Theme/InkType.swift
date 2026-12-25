@@ -102,12 +102,6 @@ package enum InkFonts {
     lock.unlock()
   }
 
-  /// True when every bundled face resolved. Useful in a diagnostic line; never gate UI on it.
-  package static var bundledFacesAvailable: Bool {
-    let names = [RundeWeight.regular, .medium, .semiBold, .bold].map(\.fontName)
-    return names.allSatisfy { NSFont(name: $0, size: 12) != nil }
-  }
-
   package static func resolve(
     _ name: String,
     size: CGFloat,
@@ -206,20 +200,6 @@ package struct InkTextStyle: Sendable {
   /// The line box the face draws by default.
   package let naturalLineHeight: CGFloat
 
-  /// The exact line box the scale asks for, or the face's own when the role has no multiple.
-  package var lineHeight: CGFloat {
-    guard let lineHeightMultiple else { return naturalLineHeight }
-    return size * lineHeightMultiple
-  }
-
-  /// `lineHeight - naturalLineHeight`, and negative for the two headline roles.
-  ///
-  /// The escape hatch for exact leading: `.lineSpacing` cannot go below the face's own leading, so a
-  /// caller that lays lines out itself (`VStack(spacing: style.leadingDelta)` over one `Text` per line
-  /// — `VStack` does accept negative spacing) gets the scale's value where the modifier path clamps to
-  /// the face's.
-  package var leadingDelta: CGFloat { lineHeight - naturalLineHeight }
-
   fileprivate init(
     size: CGFloat,
     resolved: InkFonts.Resolved,
@@ -311,12 +291,6 @@ package enum InkType {
   /// under the legible minimum and left the part of the ladder where tracking is defined.
   package static let minimumSize: CGFloat = 12
 
-  /// The roles, in the order they appear in the design doc. Used by previews and by the completeness
-  /// check that every role resolves to a real face.
-  package static let allRoles: [InkTextStyle] = [
-    introHero, stepHeadline, firstTitle, prose, rowCopy, statusLabel, buttonLabel,
-  ]
-
   private static func runde(
     _ size: CGFloat,
     _ weight: RundeWeight,
@@ -336,13 +310,11 @@ package enum InkType {
 /// `.inkStyle(.introHero)` rather than `.inkStyle(InkType.introHero)`. `InkType` stays the place the
 /// values are defined; this is only how they are spelled at the point of use.
 extension InkTextStyle {
-  package static var introHero: InkTextStyle { InkType.introHero }
   package static var stepHeadline: InkTextStyle { InkType.stepHeadline }
   package static var firstTitle: InkTextStyle { InkType.firstTitle }
   package static var prose: InkTextStyle { InkType.prose }
   package static var rowCopy: InkTextStyle { InkType.rowCopy }
   package static var statusLabel: InkTextStyle { InkType.statusLabel }
-  package static var buttonLabel: InkTextStyle { InkType.buttonLabel }
 }
 
 extension View {

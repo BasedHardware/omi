@@ -5,53 +5,6 @@ import XCTest
 
 @testable import Omi_Computer
 
-/// Regressions from the chat-as-home redesign (#10184) and the floating-bar
-/// typing removal (#10181).
-final class HomeStageCollapseCatcherTests: XCTestCase {
-  func testChatWithHistoryIsRestingSoNoCatcherMounts() {
-    // Chat with history is Home itself: no click-outside / Esc catcher.
-    XCTAssertFalse(HomeStageMode.collapseCatcherActive(mode: .chat, resting: .chat))
-  }
-
-  func testHubNeverGetsACatcherEvenWhenChatIsResting() {
-    // Regression: with history present the hub differs from the resting mode,
-    // which used to mount the catchers over the hub — a stray click or Esc
-    // then *opened* the chat instead of leaving the user on the hub.
-    XCTAssertFalse(HomeStageMode.collapseCatcherActive(mode: .hub, resting: .chat))
-    XCTAssertFalse(HomeStageMode.collapseCatcherActive(mode: .hub, resting: .hub))
-  }
-
-  func testNonRestingPanelsStillCollapse() {
-    // Empty-history chat and the connect tray remain escapable overlays.
-    XCTAssertTrue(HomeStageMode.collapseCatcherActive(mode: .chat, resting: .hub))
-    XCTAssertTrue(HomeStageMode.collapseCatcherActive(mode: .connect, resting: .hub))
-    XCTAssertTrue(HomeStageMode.collapseCatcherActive(mode: .connect, resting: .chat))
-  }
-}
-
-final class HomeHistoryPresentationPolicyTests: XCTestCase {
-  func testInitialHistoryLoadKeepsUsefulHubVisible() {
-    XCTAssertEqual(
-      HomeHistoryPresentationPolicy.restingMode(isLoading: true, messageCount: 0),
-      .hub)
-    XCTAssertEqual(
-      HomeHistoryPresentationPolicy.restingMode(isLoading: true, messageCount: 12),
-      .hub)
-  }
-
-  func testCompletedHistoryLoadMakesChatTheRestingSurface() {
-    XCTAssertEqual(
-      HomeHistoryPresentationPolicy.restingMode(isLoading: false, messageCount: 12),
-      .chat)
-  }
-
-  func testCompletedEmptyLoadKeepsNewUserHubVisible() {
-    XCTAssertEqual(
-      HomeHistoryPresentationPolicy.restingMode(isLoading: false, messageCount: 0),
-      .hub)
-  }
-}
-
 @MainActor
 final class MainChatNavigationRequestStoreTests: XCTestCase {
   func testRequestIsConsumedExactlyOnce() {
@@ -923,55 +876,5 @@ final class ChatTranscriptWindowTests: XCTestCase {
 
     XCTAssertTrue(ChatTranscriptWindow.allowsLoadingEarlier(for: belowLimit))
     XCTAssertFalse(ChatTranscriptWindow.allowsLoadingEarlier(for: atLimit))
-  }
-}
-
-/// Home's ask bar is the app's primary composer and shipped missing two of the
-/// three controls the other composers carry: no microphone at all, and a Send
-/// button that only existed once you had already typed. Before the first
-/// keystroke the bar rendered a paperclip and a Connect chip — a chat box with
-/// no visible way to chat.
-final class HomeAskBarControlsTests: XCTestCase {
-  private func primary(
-    isSending: Bool = false,
-    isStopping: Bool = false,
-    hasText: Bool = false,
-    isFocused: Bool = false
-  ) -> HomeAskBarPrimaryAction {
-    HomeAskBarControls.resolve(
-      isSending: isSending, isStopping: isStopping, hasText: hasText, isFocused: isFocused
-    ).primary
-  }
-
-  func testSendIsOnScreenInEveryStateThatIsNotAlreadySending() {
-    // The regression: focused-and-empty used to resolve to a fourth branch that
-    // rendered nothing, so clicking into the bar made the only action vanish.
-    XCTAssertEqual(primary(hasText: false, isFocused: true), .send(isArmed: false))
-    XCTAssertEqual(primary(hasText: false, isFocused: false), .send(isArmed: false))
-    XCTAssertEqual(primary(hasText: true, isFocused: true), .send(isArmed: true))
-    XCTAssertEqual(primary(hasText: true, isFocused: false), .send(isArmed: true))
-  }
-
-  func testAnInFlightTurnReplacesSendWithStopRatherThanNothing() {
-    XCTAssertEqual(primary(isSending: true), .stop(isStopping: false))
-    XCTAssertEqual(primary(isSending: true, isStopping: true), .stop(isStopping: true))
-    // Text typed while a reply streams still shows Stop: one slot, one turn.
-    XCTAssertEqual(primary(isSending: true, hasText: true), .stop(isStopping: false))
-  }
-
-  func testConnectOnlyHoldsTheSlotWhileTheBarIsAtRest() {
-    let resting = HomeAskBarControls.resolve(
-      isSending: false, isStopping: false, hasText: false, isFocused: false)
-    XCTAssertTrue(resting.showsConnect)
-
-    for engaged in [
-      HomeAskBarControls.resolve(isSending: false, isStopping: false, hasText: true, isFocused: false),
-      HomeAskBarControls.resolve(isSending: false, isStopping: false, hasText: false, isFocused: true),
-      HomeAskBarControls.resolve(isSending: true, isStopping: false, hasText: false, isFocused: false),
-    ] {
-      XCTAssertFalse(
-        engaged.showsConnect,
-        "Connect must yield the slot once the bar is engaged so Send is the only capsule.")
-    }
   }
 }

@@ -383,16 +383,6 @@ final class MemoryAtlasPerformanceHarnessTests: XCTestCase {
     XCTAssertEqual(stationary.visibleNodes.map(\.id), panned.visibleNodes.map(\.id))
   }
 
-  func testStaticPreviewUsesBoundedNonInteractiveWork() {
-    let preview = MemoryAtlasRenderPlanner.makePreviewPlan(snapshot: makeProductionScaleSnapshot())
-
-    XCTAssertEqual(preview.detailLevel, .overview)
-    XCTAssertLessThanOrEqual(preview.visibleNodes.count, 260)
-    XCTAssertLessThanOrEqual(preview.visibleEdges.count, 24)
-    XCTAssertTrue(preview.interactiveNodes.isEmpty)
-    XCTAssertTrue(preview.labelNodeIDs.isEmpty)
-  }
-
   /// Run with:
   /// `xcrun swift test --package-path Desktop --filter MemoryAtlasPerformanceHarnessTests/testMeasureProductionScaleLayout`
   ///

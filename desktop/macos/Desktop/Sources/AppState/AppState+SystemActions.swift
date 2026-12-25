@@ -53,16 +53,6 @@ extension AppState {
     return AudioCaptureService.isPermissionDenied()
   }
 
-  /// Check if screen recording permission is denied (onboarding complete, capture
-  /// intent on, permission missing). A skip during onboarding turns the intent off,
-  /// so "onboarded but never asked" no longer pulses as denied.
-  func isScreenRecordingPermissionDenied() -> Bool {
-    SBOnboardingPermissionIntentPolicy.screenRecordingDenied(
-      hasCompletedOnboarding: hasCompletedOnboarding,
-      screenAnalysisIntentEnabled: AssistantSettings.shared.screenAnalysisEnabled,
-      permissionGranted: CGPreflightScreenCaptureAccess())
-  }
-
   /// Restart the app by launching a new instance and terminating the current one
   nonisolated func restartApp() {
     if UpdaterViewModel.isUpdateInProgress {

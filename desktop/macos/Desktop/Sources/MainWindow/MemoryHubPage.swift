@@ -270,25 +270,4 @@ struct MemoryHubPage: View {
       )
     }
   }
-
-  private func adaptiveContent<Content: View>(
-    _ content: Content,
-    conversationID: String?
-  ) -> some View {
-    let usesAvailableWidth = MemoryHubLayoutPolicy.usesAvailableWidth(
-      conversationID: conversationID,
-      presentedConversationID: conversationDetailState.openConversationId,
-      transcriptDrawerOpen: conversationDetailState.transcriptDrawerOpen,
-      memoryDetailOpen: memoriesViewModel.selectedMemory != nil
-    )
-
-    return
-      content
-      .frame(
-        maxWidth: usesAvailableWidth ? .infinity : MemoryHubLayoutPolicy.readableContentWidth,
-        maxHeight: .infinity
-      )
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .animation(.easeInOut(duration: 0.22), value: usesAvailableWidth)
-  }
 }

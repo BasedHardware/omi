@@ -5,9 +5,8 @@ import Foundation
 // Defines the five user-visible failure classes the chat surface needs
 // explicit, recoverable UI for, and maps `BridgeError` onto them.
 //
-// Deliberately out of scope (kept as their own dedicated sheets, since
-// they are product flows rather than generic error recovery):
-//   - `ClaudeAuthSheet`        (Claude paywall flow)
+// Deliberately out of scope (a product flow with its own alert rather than
+// generic error recovery):
 //   - `showOmiThresholdAlert`  (usage-cap upgrade alert)
 
 /// Why the bridge process is unavailable. Used to drive copy and choose

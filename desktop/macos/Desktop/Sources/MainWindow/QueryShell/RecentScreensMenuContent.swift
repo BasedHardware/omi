@@ -46,7 +46,7 @@ struct RecentScreenFrameRow: Identifiable, Equatable {
 /// shared by the composer's picker and the first-real-app card's handoff.
 ///
 /// Frames enter through a temp file and `ChatAttachment.from(url:)` rather
-/// than `ChatAttachment.fromImageData` so the attachment carries a
+/// than raw image data so the attachment carries a
 /// `localFileURL`: if its upload later fails, the send degrades to local-only
 /// pixels instead of aborting, which is what a data-only attachment's failure
 /// state would do to the whole turn.

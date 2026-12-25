@@ -59,37 +59,18 @@ struct SBSetupSnapshot: Equatable, Sendable {
   var connectedAgentNames: [String] = []
 }
 
-// MARK: - One orientation cue
-
-/// A single "here is where I am and how you reach me" line.
-///
-/// Onboarding ends with the user knowing what Omi *is* and nothing about how to
-/// summon it: the window closes and the app becomes invisible. These cues name
-/// the real affordances — the menu bar item, the chord the user picked minutes
-/// ago — and each one is emitted only when the affordance actually exists.
-struct SBOrientationCue: Equatable, Identifiable, Sendable {
-  let id: String
-  /// SF Symbol name.
-  let symbol: String
-  let title: String
-  /// Keycap tokens to render as chips (e.g. `["⌘", "O"]`). Empty when the cue
-  /// is not about a keyboard chord.
-  let keys: [String]
-}
-
 // MARK: - The rules
 
 /// Derives the post-onboarding guidance — "what do I do now" — from what the
 /// user's setup can actually support.
 ///
 /// The dashboard has rendered this guidance since it was written
-/// (`TryAskingPopupView` / `PromptSuggestionBanner`), but nothing ever produced
+/// (`TryAskingPopupView`), but nothing ever produced
 /// it: `PostOnboardingPromptSuggestions.save(_:)` was called from exactly one
 /// place, the retired paged-intro onboarding, so the live Second Brain flow
-/// finished with an empty array and both surfaces stayed permanently gated off.
+/// finished with an empty array and the popup stayed permanently gated off.
 enum SBPostOnboardingGuidance {
-  /// Four fits the popup without scrolling and still leaves room for the
-  /// orientation cues above it.
+  /// Four fits the popup without scrolling.
   static let maxSuggestions = 4
 
   /// The former tail question, "What can you help me with?", is gone: it
@@ -170,80 +151,6 @@ enum SBPostOnboardingGuidance {
     default:
       // "Other" and free text: no honest tailored question exists.
       return nil
-    }
-  }
-
-  /// The orientation lines shown above the suggestions. Every cue is gated on
-  /// the affordance genuinely existing — an unset chord or a denied microphone
-  /// produces no cue rather than an instruction that does nothing.
-  static func orientationCues(
-    openShortcutTokens: [String],
-    talkShortcutTokens: [String],
-    setup: SBSetupSnapshot
-  ) -> [SBOrientationCue] {
-    // Describe how this window actually behaves — it stays where you leave it — then name the
-    // persistent way back. The menu bar icon is named rather than left to the chord cue below because
-    // the chord is conditional and the icon is always there.
-    var cues: [SBOrientationCue] = [
-      SBOrientationCue(
-        id: "menubar",
-        symbol: "menubar.arrow.up.rectangle",
-        title: "I stay open while you work — switch back any time. My menu bar icon brings me back too.",
-        keys: [])
-    ]
-
-    let openKeys = openShortcutTokens.compactMap { $0.trimmed.isEmpty ? nil : $0.trimmed }
-    if !openKeys.isEmpty {
-      cues.append(
-        SBOrientationCue(
-          id: "open",
-          symbol: "keyboard",
-          title: "Or bring me back from any app.",
-          keys: openKeys))
-    }
-
-    // Hold-to-talk is only an instruction if the microphone can hear.
-    let talkKeys = talkShortcutTokens.compactMap { $0.trimmed.isEmpty ? nil : $0.trimmed }
-    if setup.canHear, !talkKeys.isEmpty {
-      cues.append(
-        SBOrientationCue(
-          id: "talk",
-          symbol: "waveform",
-          title: "Hold to talk to me, hands-free.",
-          keys: talkKeys))
-    }
-
-    cues.append(listeningCue(for: setup))
-    return cues
-  }
-
-  static func listeningCue(for setup: SBSetupSnapshot) -> SBOrientationCue {
-    guard setup.canHear, setup.listening != .disabled else {
-      return SBOrientationCue(
-        id: "listening",
-        symbol: "mic.slash",
-        title: "I can't hear yet. Turn on the microphone in Settings whenever you want me to.",
-        keys: [])
-    }
-    switch setup.listening {
-    case .disabled:
-      return SBOrientationCue(
-        id: "listening",
-        symbol: "mic.slash",
-        title: "I can't hear yet. Turn on the microphone in Settings whenever you want me to.",
-        keys: [])
-    case .always:
-      return SBOrientationCue(
-        id: "listening",
-        symbol: "ear",
-        title: "I'm listening now. Your conversations will show up here as you have them.",
-        keys: [])
-    case .meetingsOnly:
-      return SBOrientationCue(
-        id: "listening",
-        symbol: "person.2",
-        title: "I'll start listening when a call starts.",
-        keys: [])
     }
   }
 

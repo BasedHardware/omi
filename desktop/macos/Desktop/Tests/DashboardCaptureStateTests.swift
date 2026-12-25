@@ -86,12 +86,6 @@ final class DashboardCaptureStateTests: XCTestCase {
     XCTAssertTrue(appsPageSource.contains("selectedConnector = connector"))
     XCTAssertTrue(appsPageSource.contains("selectedExportDestination = destination"))
     XCTAssertTrue(appsPageSource.contains("if appProvider.apps.isEmpty && !appProvider.isLoading"))
-    // Responsive layout was extracted into AppsHeaderRow (AppsPageHeaderControls.swift);
-    // AppsPage now delegates to it instead of inlining ViewThatFits.
-    let headerSource = try source(named: "AppsPageHeaderControls.swift")
-    XCTAssertTrue(headerSource.contains("struct AppsHeaderRow"))
-    XCTAssertTrue(headerSource.contains("let search: Search"))
-    XCTAssertTrue(headerSource.contains("let filters: Filters"))
     XCTAssertFalse(appsPageSource.contains("struct AppsCatalogContent: View"))
   }
 

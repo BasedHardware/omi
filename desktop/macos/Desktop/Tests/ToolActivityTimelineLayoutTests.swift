@@ -26,24 +26,6 @@ final class ToolActivityTimelineLayoutTests: XCTestCase {
     XCTAssertEqual(ToolActivityTimelineLayout.symbol(for: "spreadsheet"), "sparkles")
   }
 
-  func testDisclosureSitsBesideTheLabelInsteadOfTheTrailingEdge() {
-    let frames = ToolActivityTimelineLayout.headerFrames(labelWidth: 180, hasDisclosure: true)
-    guard let disclosure = frames.disclosure else {
-      return XCTFail("a disclosing header must place a chevron")
-    }
-    XCTAssertEqual(
-      disclosure.minX,
-      180 + ToolActivityTimelineLayout.labelToDisclosureSpacing,
-      accuracy: 0.001
-    )
-    XCTAssertEqual(frames.width, disclosure.maxX)
-    XCTAssertLessThan(
-      frames.width,
-      520 - 100,
-      "a hugging header must not consume the chat column"
-    )
-  }
-
   func testSparklesAndDocumentIconsShareOneColumnCenter() {
     let recorder = ToolCallLayoutRecorder()
     layOut(

@@ -12,15 +12,6 @@ extension APIClient {
   func xConnectionStatus() async throws -> XConnectionStatus {
     try await get("v1/x/connection-status")
   }
-
-  @discardableResult
-  func xSync() async throws -> XSyncResult {
-    try await post("v1/x/sync")
-  }
-
-  func xDisconnect() async throws {
-    let _: XDisconnectResponse = try await post("v1/x/disconnect")
-  }
 }
 
 struct XOAuthURLResponse: Decodable {
@@ -55,24 +46,4 @@ struct XConnectionStatus: Decodable {
     case lastSyncedAt = "last_synced_at"
     case lastSyncSource = "last_sync_source"
   }
-}
-
-struct XSyncResult: Decodable {
-  let success: Bool
-  let source: String?
-  let newPosts: Int?
-  let memoriesCreated: Int?
-  let error: String?
-
-  enum CodingKeys: String, CodingKey {
-    case success
-    case source
-    case newPosts = "new_posts"
-    case memoriesCreated = "memories_created"
-    case error
-  }
-}
-
-private struct XDisconnectResponse: Decodable {
-  let success: Bool
 }

@@ -149,30 +149,6 @@ private struct OmiBrandMarkFallback: View {
   }
 }
 
-// MARK: - Section label (Geist Mono, letter-spaced, muted)
-
-struct SBSectionLabel: View {
-  let text: String
-  var trailing: String? = nil
-  var onTrailingTap: (() -> Void)? = nil
-
-  var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 8) {
-      Text(text.uppercased())
-        .geistMono(size: 12, weight: .medium, tracking: 12 * 0.08)
-        .foregroundStyle(Ink.secondary)
-      if let trailing {
-        Text(trailing)
-          .geistMono(size: 12, tracking: 0)
-          .foregroundStyle(Ink.secondary)
-          .onTapGesture { onTrailingTap?() }
-          .contentShape(Rectangle())
-      }
-      Spacer(minLength: 0)
-    }
-  }
-}
-
 // MARK: - Buttons
 
 /// The primary action: `Ink.primary` fill, `Ink.surface` label — the label ladder inverted, which is
@@ -211,95 +187,7 @@ private struct SBDefaultActionKeyboardShortcut: ViewModifier {
   }
 }
 
-struct SBOutlineButton: View {
-  let title: String
-  /// See `SBInkButton.size` — the metrics belong to `InkButtonStyle`.
-  var size: CGFloat = 14
-  let action: () -> Void
-
-  var body: some View {
-    Button(action: action) {
-      Text(title)
-    }
-    .buttonStyle(InkButtonStyle(kind: .secondary))
-  }
-}
-
 // MARK: - Glass panel modifier
 
 extension View {
-  /// A card on the panel. Delegates to the shared content chrome so a card here and a card on a
-  /// content page cannot disagree; `stroke` is retained for source compatibility and ignored,
-  /// because a card's outline is `Ink.separator` and nothing else.
-  func sbCard(radius: CGFloat = PageGlass.cardRadius, stroke: SBInk = .w09) -> some View {
-    _ = stroke
-    return glassCard(cornerRadius: radius)
-  }
-}
-
-// MARK: - Toggle (the design's pill knob)
-
-struct SBToggleSwitch: View {
-  @Binding var isOn: Bool
-  var width: CGFloat = 30
-  var height: CGFloat = 17
-
-  var body: some View {
-    Button {
-      InkReduceMotion.perform(SBMotion.toggle) { isOn.toggle() }
-    } label: {
-      ZStack(alignment: isOn ? .trailing : .leading) {
-        Capsule(style: .continuous)
-          .fill(isOn ? Ink.primary : Ink.rowFillHover)
-          .overlay(Capsule(style: .continuous).strokeBorder(isOn ? .clear : Ink.hairline, lineWidth: 1))
-          .frame(width: width, height: height)
-        Circle()
-          .fill(isOn ? Ink.surface : Ink.primary)
-          .frame(width: height - 3, height: height - 3)
-          .padding(.horizontal, 1.5)
-      }
-    }
-    .buttonStyle(.plain)
-    .accessibilityAddTraits(isOn ? [.isSelected, .isButton] : .isButton)
-  }
-}
-
-// MARK: - Hairline row
-
-/// A single tappable row with a 1px hairline separator underneath — the design's
-/// core list primitive (rows, not cards).
-struct SBHairlineRow<Trailing: View>: View {
-  let title: String
-  var subtitle: String? = nil
-  var titleToken: SBInk = .w9
-  var onTap: (() -> Void)? = nil
-  @ViewBuilder var trailing: () -> Trailing
-
-  var body: some View {
-    VStack(spacing: 0) {
-      HStack(spacing: 12) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(title)
-            .inkStyle(InkType.rowCopy, color: titleToken.glassRung)
-          if let subtitle {
-            Text(subtitle)
-              .inkStyle(InkType.statusLabel, color: Ink.secondary)
-          }
-        }
-        Spacer(minLength: 8)
-        trailing()
-      }
-      .padding(.vertical, 12)
-      .contentShape(Rectangle())
-      .onTapGesture { onTap?() }
-
-      Rectangle().fill(Ink.separator).frame(height: 1)
-    }
-  }
-}
-
-extension SBHairlineRow where Trailing == EmptyView {
-  init(title: String, subtitle: String? = nil, titleToken: SBInk = .w9, onTap: (() -> Void)? = nil) {
-    self.init(title: title, subtitle: subtitle, titleToken: titleToken, onTap: onTap) { EmptyView() }
-  }
 }

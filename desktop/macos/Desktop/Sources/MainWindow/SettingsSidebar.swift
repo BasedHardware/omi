@@ -474,7 +474,7 @@ struct SettingsSidebar: View {
     }
     .frame(width: SettingsSidebarMetrics.expandedWidth)
     // A half-step of shading, and deliberately not a second material: the host already wears the
-    // glass (`PageGlassLane` in modern Settings, `LegacySidebarSurface` in old Home), and a
+    // glass (`PageGlassLanePanel` in modern Settings, `LegacySidebarSurface` in old Home), and a
     // `.regularMaterial` here would be a within-window blur stacked on it.
     .background(Ink.rowFill)
   }

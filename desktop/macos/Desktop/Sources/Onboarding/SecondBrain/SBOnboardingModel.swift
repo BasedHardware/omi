@@ -155,11 +155,6 @@ final class SBOnboardingModel: ObservableObject {
   /// equivalents like ⌘O would otherwise swallow the press before we see it).
   var savedMainMenu: NSMenu?
 
-  // Screen + voice demo
-  @Published var screenThings: [String] = []
-  @Published var screenDemoLoading = false
-  @Published var voiceHeard = false
-  @Published var voiceAnswer: String?
   /// True once Omi has actually answered the demo question (the notch shows a
   /// response). The screen-demo Continue button stays hidden until then, so the
   /// user can't skip past before seeing the "fun part" work.
@@ -379,18 +374,6 @@ final class SBOnboardingModel: ObservableObject {
     if !stored.isEmpty { return stored }
     return "friend"
   }
-
-  var selectedResponseLanguageName: String {
-    let code = AssistantSettings.shared.voiceLanguages.first ?? "en"
-    let baseCode = AssistantSettings.baseLanguageCode(code)
-    return AssistantSettings.supportedLanguages.first {
-      AssistantSettings.baseLanguageCode($0.code) == baseCode
-    }?.name ?? code
-  }
-
-  /// The chosen open-Omi chord as individual tokens, rendered as keycap chips in
-  /// `captureWidget` (e.g. ⌘ + O) rather than plain glyphs in the message copy.
-  var summonTokens: [String] { ShortcutSettings.shared.askOmiShortcut.displayTokens }
 
   // MARK: lifecycle
 

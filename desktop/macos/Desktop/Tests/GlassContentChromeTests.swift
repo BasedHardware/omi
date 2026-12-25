@@ -121,7 +121,6 @@ final class GlassContentChromeTests: XCTestCase {
     "MainWindow/ChatFirst/ChatFirstGoalsPage.swift",
     "MainWindow/Components/LiveTranscriptView.swift",
     "MainWindow/Components/SpeakerBubbleView.swift",
-    "MainWindow/Components/TranscriptDetailView.swift",
     "MainWindow/Components/TranscriptFindField.swift",
     "Rewind/UI/RewindPage.swift",
     "Rewind/UI/RewindPlaybackChrome.swift",
