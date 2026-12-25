@@ -3,14 +3,15 @@ no memory text, no names, no uids.
 
     python -m testing.pipeline_lab.quality_eval ci --out receipt.json
         $0, offline, seconds: the speaker bench on the committed public-libri corpus (replayed cassettes, regression
-        floors below), the memory-accuracy dataset and scorer self-check (gold scores perfect), and the STT
+        floors below), the notes-quality set and scorer (right answers score 100, empty ones 0), and the STT
         WER/CER/MER scorer self-check. Exit 0 when every check passes, 1 otherwise.
 
     python -m testing.pipeline_lab.quality_eval ab --suite memory --work DIR --out ab.json \\
         --base-model gpt-6-luna --candidate-provider vertex --candidate-model gemini-3.8-flash \\
-        [--token-file 0600-FILE] [--budget-usd 2.0]
-        Live, budgeted: the production L1 memory extractor on both arms through the Omi LLM gateway
-        (evals/memory_accuracy), half the budget each, then `compare`. Exit 1 on regression, 3 when a budget stopped.
+        [--token-file 0600-FILE] [--budget-usd 15]
+        Live, budgeted: both arms answer the notes-quality set through the Omi LLM gateway, the product saves the
+        answers, and both are scored (evals/notes_quality). Exit 1 on regression, 3 when a budget stopped. `--only en`
+        runs a part of the set. A stopped run goes on when it is started again with the same --work.
 
     python -m testing.pipeline_lab.quality_eval ab --suite wer --work DIR --out ab.json --blocks BLOCKS.json \\
         --base soniox --candidate parakeet [--base-key-file 0600-FILE] [--budget-usd 0.50]
@@ -60,7 +61,6 @@ SPEAKER_METRICS = (
     'named_coverage',
     'mean_abs_speaker_count_error',
 )
-MEMORY_METRICS = ('keep_recall', 'critical_recall', 'precision', 'distinct_precision', 'trap_hit_rate', 'errors')
 # (reference, hypothesis, metric, expected rate): synthetic text, exact answers by hand.
 STT_SELF_CHECK = (
     ('The cat sat on the mat.', 'the cat sat on a mat', 'wer', 1 / 6),
@@ -125,30 +125,25 @@ def speaker_check() -> dict[str, Any]:
     }
 
 
-def memory_check() -> dict[str, Any]:
-    """Dataset integrity and the scorer, offline: gold predictions must score perfect with no trap hit."""
-    from evals.memory_accuracy import run
-    from evals.memory_accuracy.contracts import counts, digest, load_days
+def notes_check() -> dict[str, Any]:
+    """The set loads, right answers score 100 in every language, and empty ones 0. Saving is left to its own tests."""
+    from evals.notes_quality import dataset, run
+    from evals.notes_quality.judge import AnchorJudge
 
     started = time.monotonic()
-    days = load_days()
-    aggregate = run.score(days, {'clean': run.gold_predictions(days)}, ('clean',))['clean']['aggregate']
-    metrics = {name: aggregate.get(name) for name in MEMORY_METRICS}
-    expected = {
-        'keep_recall': 1.0,
-        'critical_recall': 1.0,
-        'distinct_precision': 1.0,
-        'trap_hit_rate': 0.0,
-        'errors': 0,
-    }
-    failures = [f'{name}={metrics[name]} (want {want})' for name, want in expected.items() if metrics[name] != want]
+    data = dataset.load()
+    metrics: dict[str, Any] = {'conversations': len(data.all), 'people': len(data.people)}
+    failures = []
+    for kind, want in (('perfect', 100.0), ('empty', 0.0)):
+        _, meant = run.built(data, kind)
+        languages = run.evaluate(data, run.unsaved(data, meant), AnchorJudge()).numbers['languages']
+        metrics[kind] = {language: row['all'] for language, row in languages.items()}
+        failures += [f'{kind} {name}: {got} (want {want})' for name, got in metrics[kind].items() if got != want]
     return {
         'passed': not failures,
         'seconds': round(time.monotonic() - started, 1),
-        'dataset_sha256': digest(days),
-        'dataset_counts': counts(days),
         'metrics': metrics,
-        'floors': [f'{name}=={want}' for name, want in expected.items()],
+        'floors': ['perfect==100', 'empty==0'],
         'failures': failures,
     }
 
@@ -170,7 +165,7 @@ def stt_check() -> dict[str, Any]:
 
 
 def ci() -> dict[str, Any]:
-    checks = {'speakers_public_libri': speaker_check(), 'memory_accuracy': memory_check(), 'stt_wer': stt_check()}
+    checks = {'speakers_public_libri': speaker_check(), 'notes_quality': notes_check(), 'stt_wer': stt_check()}
     return {
         'schema': SCHEMA,
         'created_at': datetime.now(timezone.utc).isoformat(timespec='seconds'),
@@ -181,182 +176,72 @@ def ci() -> dict[str, Any]:
 
 
 def memory_gauge_receipt(
-    base_result: dict[str, Any],
-    candidate_result: dict[str, Any],
-    *,
-    condition: str = 'pipeline',
-    cost_usd: float,
-    generated: str | None = None,
+    base: dict[str, float], candidate: dict[str, float], *, items: int, cost_usd: float, generated: str | None = None
 ) -> dict[str, Any]:
     """Numbers-only Pillar 3 gauge receipt matching `omi-workspace:infra/quality/gauge/producer.py`."""
-
-    def arm_metrics(result: dict[str, Any]) -> tuple[dict[str, float], int]:
-        conditions = result.get('conditions') or {}
-        selected = conditions.get(condition) or next(iter(conditions.values()), None)
-        if not selected:
-            raise ValueError(f'missing condition {condition!r} in memory eval result')
-        agg = selected['aggregate']
-        metrics: dict[str, float] = {}
-        if agg.get('precision') is not None:
-            metrics['memory_precision'] = float(agg['precision'])
-        if agg.get('keep_recall') is not None:
-            metrics['memory_recall'] = float(agg['keep_recall'])
-        actions = agg.get('action_items') or {}
-        if actions.get('precision') is not None:
-            metrics['action_item_precision'] = float(actions['precision'])
-        if actions.get('recall') is not None:
-            metrics['action_item_recall'] = float(actions['recall'])
-        return metrics, int(agg.get('conversations') or 0)
-
-    luna_metrics, items = arm_metrics(base_result)
-    candidate_metrics, _ = arm_metrics(candidate_result)
     stamp = generated or datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace('+00:00', 'Z')
     return {
         'generated': stamp,
         'cost_usd': round(float(cost_usd), 4),
         'items': items,
-        'luna': luna_metrics,
-        'candidate': candidate_metrics,
+        'luna': base,
+        'candidate': candidate,
     }
-
-
-def _budget_spent(budget: dict[str, Any] | None) -> float:
-    return float((budget or {}).get('spent_usd') or 0.0)
 
 
 def _memory_ab(args: argparse.Namespace, work: Path) -> tuple[dict[str, Any], int]:
-    from evals.memory_accuracy import compare, notes_run, run
+    from evals.notes_quality import dataset, gateway, record, run
+    from evals.notes_quality.judge import AnchorJudge, ModelJudge
 
-    results, codes, spends = {}, {}, {}
+    def rates(model: str) -> tuple[float, float]:
+        found = gateway.card_rates(model)
+        if found is None:
+            raise SystemExit(f'no rate card for {model!r}')
+        return found
+
+    data = dataset.load().only(args.only)
     arms = {'base': (args.base_provider, args.base_model), 'candidate': (args.candidate_provider, args.candidate_model)}
-    run_notes = bool(args.with_notes or args.gauge_receipt)
-    arm_budget = args.budget_usd / 2
-    for arm, (provider, model) in arms.items():
-        mem_out = work / f'memory-{arm}.json'
-        mem_jsonl = work / f'memory-{arm}.jsonl'
-        l1_budget = arm_budget / 2 if run_notes else arm_budget
-        argv = [
-            '--arm',
-            'l1',
-            '--provider',
-            provider,
-            '--model',
-            model,
-            '--label',
-            arm,
-            '--condition',
-            args.condition,
-            '--judge',
-            'none' if run_notes else args.judge,
-            '--judge-model',
-            args.judge_model,
-            '--budget-usd',
-            str(l1_budget),
-            '--out',
-            str(mem_out),
-            '--save-predictions',
-            str(mem_jsonl),
-        ]
-        if args.token_file:
-            argv += ['--token-file', str(args.token_file)]
-        if args.base_url:
-            argv += ['--base-url', args.base_url]
-        codes[arm] = run.main(argv)
-        if codes[arm] != 0:
-            return {'suite': 'memory', 'arms': {k: list(v) for k, v in arms.items()}, 'exit_codes': codes}, codes[arm]
-        l1_result = json.loads(mem_out.read_text(encoding='utf-8'))
-        l1_budget_summary = l1_result['meta'].get('budget')
-        if run_notes:
-            notes_out = work / f'memory-notes-{arm}.json'
-            notes_jsonl = work / f'memory-notes-{arm}.jsonl'
-            notes_budget_cap = round(arm_budget - _budget_spent(l1_budget_summary), 6)
-            if notes_budget_cap <= 0:
-                codes[arm] = 3
-                return {
-                    'suite': 'memory',
-                    'arms': {k: list(v) for k, v in arms.items()},
-                    'exit_codes': codes,
-                }, 3
-            notes_argv = [
-                '--memories',
-                str(mem_jsonl),
-                '--provider',
-                provider,
-                '--model',
-                model,
-                '--label',
-                arm,
-                '--condition',
-                args.condition,
-                '--judge',
-                args.judge,
-                '--judge-model',
-                args.judge_model,
-                '--budget-usd',
-                str(notes_budget_cap),
-                '--save-predictions',
-                str(notes_jsonl),
-                '--out',
-                str(notes_out),
-            ]
-            if args.token_file:
-                notes_argv += ['--token-file', str(args.token_file)]
-            if args.base_url:
-                notes_argv += ['--base-url', args.base_url]
-            codes[arm] = notes_run.main(notes_argv)
-            if codes[arm] != 0:
-                return {
-                    'suite': 'memory',
-                    'arms': {k: list(v) for k, v in arms.items()},
-                    'exit_codes': codes,
-                }, codes[arm]
-            final_result = json.loads(notes_out.read_text(encoding='utf-8'))
-            notes_budget_summary = final_result['meta'].get('budget')
-            results[arm] = final_result
-            spends[arm] = {
-                'l1': l1_budget_summary,
-                'notes_and_judge': notes_budget_summary,
-                'spent_usd': round(_budget_spent(l1_budget_summary) + _budget_spent(notes_budget_summary), 4),
-            }
-        else:
-            results[arm] = l1_result
-            spends[arm] = l1_budget_summary
+    receipt: dict[str, Any] = {'suite': 'memory', 'arms': {name: list(arm) for name, arm in arms.items()}, 'spend': {}}
+    # A third each for the two arms and for judging them.
+    third = args.budget_usd / 3
+    for name, (provider, model) in arms.items():
+        endpoint = gateway.resolve_endpoint(provider, model, base_url=args.base_url, token_file=args.token_file)
+        done = record.record(data, work / f'notes-{name}.jsonl', record.Live(endpoint, model, rates(model), third), 4)
+        receipt['spend'][name] = done['spent_usd']
+        if done['over_budget'] or done['stopped']:
+            receipt['error'] = f'{name}: {len(done["stopped"])} accounts stopped'
+            return receipt, 3 if done['over_budget'] else 2
+    judge: Any = AnchorJudge()
+    budget = gateway.Budget(third, *rates(args.judge_model))
+    if args.judge == 'live':
+        endpoint = gateway.resolve_endpoint(
+            'gateway', args.judge_model, base_url=args.base_url, token_file=args.token_file
+        )
+        chat = gateway.BudgetedChat(endpoint, args.judge_model, budget)
+
+        def ask(system: str, user: str) -> str:
+            return record.ask(chat, [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}])
+
+        judge = ModelJudge(args.judge_model, ask, work / 'verdicts.jsonl')
+    recordings = [run.read_recording(work / f'notes-{name}.jsonl') for name in arms]
     try:
-        result = compare.compare(results['base'], results['candidate'])
-    except ValueError as exc:
-        return {
-            'suite': 'memory',
-            'arms': {k: list(v) for k, v in arms.items()},
-            'spend': spends,
-            'error': str(exc),
-        }, 2
-    total_cost = round(sum(_budget_spent(spends[arm]) for arm in arms), 4)
+        reports = [run.evaluate(data, saved, judge, 8) for saved in run.replay_many(data, recordings)]
+    except gateway.BudgetExceeded as exc:
+        receipt['error'] = str(exc)
+        return receipt, 3
+    receipt['spend']['judge'] = round(budget.spent_usd, 4)
+    receipt['total_cost_usd'] = round(sum(receipt['spend'].values()), 4)
+    base, candidate = reports
+    receipt['base'], receipt['candidate'] = base.numbers, candidate.numbers
+    receipt['change'] = run.worse(base, candidate)
+    receipt['regressed'] = any(row['regressed'] for row in receipt['change'].values())
     if args.gauge_receipt:
-        gauge_condition = 'pipeline' if 'pipeline' in results['base']['conditions'] else args.condition
-        gauge_payload = memory_gauge_receipt(
-            results['base'], results['candidate'], condition=gauge_condition, cost_usd=total_cost
+        gauge = memory_gauge_receipt(
+            base.pooled, candidate.pooled, items=len(base.scores), cost_usd=receipt['total_cost_usd']
         )
         args.gauge_receipt.parent.mkdir(parents=True, exist_ok=True)
-        args.gauge_receipt.write_text(json.dumps(gauge_payload, indent=2, sort_keys=True) + '\n', encoding='utf-8')
-    receipt = {
-        'suite': 'memory',
-        'arms': {k: list(v) for k, v in arms.items()},
-        'spend': spends,
-        'total_cost_usd': total_cost,
-        'regressed': result['regressed'],
-        'conditions': {
-            name: {
-                'metrics': condition['metrics'],
-                'regressions': condition['regressions'],
-                'newly_missed': len(condition['newly_missed']),
-                'new_trap_hits': len(condition['new_trap_hits']),
-                'newly_found': len(condition['newly_found']),
-                'fixed_trap_hits': len(condition['fixed_trap_hits']),
-            }
-            for name, condition in result['conditions'].items()
-        },
-    }
-    return receipt, 1 if result['regressed'] else 0
+        args.gauge_receipt.write_text(json.dumps(gauge, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+    return receipt, 1 if receipt['regressed'] else 0
 
 
 def _wer_ab(args: argparse.Namespace, work: Path) -> tuple[dict[str, Any], int]:
@@ -409,24 +294,19 @@ def main(argv: Optional[list[str]] = None) -> int:
     ab.add_argument('--suite', choices=('memory', 'wer'), required=True)
     ab.add_argument('--out', type=Path, required=True)
     ab.add_argument('--work', type=Path, required=True, help='private directory for predictions and transcripts')
-    ab.add_argument('--budget-usd', type=float, help='total cap (default: memory $2.00, wer $0.50)')
+    ab.add_argument('--budget-usd', type=float, help='total cap (default: memory $15.00, wer $0.50)')
     ab.add_argument('--base-provider', default='gateway')
     ab.add_argument('--base-model', default=os.environ.get('OMI_LUNA_MODEL', 'gpt-6-luna'))
     ab.add_argument('--candidate-provider', default='vertex')
     ab.add_argument('--candidate-model')
-    ab.add_argument('--condition', choices=('clean', 'pipeline', 'both'), default='both')
+    ab.add_argument('--only', nargs='*', default=[], help='memory: ids that start with this, such as en or ru-zarema')
     ab.add_argument(
         '--judge',
-        choices=('live', 'cache', 'none'),
+        choices=('live', 'anchors'),
         default='live',
-        help='memory trap/task judge mode (default: live so uncached live predictions can be compared)',
+        help='memory: a model decides what is right (its answers are kept in --work), or the free, coarse anchors',
     )
     ab.add_argument('--judge-model', default=os.environ.get('OMI_LUNA_MODEL', 'gpt-6-luna'))
-    ab.add_argument(
-        '--with-notes',
-        action='store_true',
-        help='also run the production notes arm to score action items (implied by --gauge-receipt)',
-    )
     ab.add_argument(
         '--gauge-receipt',
         type=Path,
@@ -447,7 +327,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         code = 0 if receipt['passed'] else 1
     else:
         if args.budget_usd is None:
-            args.budget_usd = 2.0 if args.suite == 'memory' else 0.5
+            args.budget_usd = 15.0 if args.suite == 'memory' else 0.5
         if args.suite == 'memory' and not args.candidate_model:
             parser.error('ab --suite memory needs --candidate-model')
         args.work.mkdir(mode=0o700, parents=True, exist_ok=True)

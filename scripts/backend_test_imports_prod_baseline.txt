@@ -212,8 +212,6 @@ test_mcp_oauth_deploy_contract.py
 test_mcp_oauth_refresh_query_driver.py
 test_mcp_oauth_template.py
 test_mcp_refresh_reminder_lifecycle.py
-test_memory_accuracy_eval.py
-test_memory_accuracy_gateway.py
 test_memory_api_egress_contract.py
 test_memory_import_static_guards.py
 test_memory_ledger_fence_probes.py
@@ -418,7 +416,6 @@ test_stripe_webhook_none_guard.py
 test_stt_wer_eval.py
 test_stuck_backfill_operator.py
 test_subscription_import_cycle.py
-test_summary_lab.py
 test_summary_production_policy.py
 test_summary_repair_limits.py
 test_surface_parity_capture.py
