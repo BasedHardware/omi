@@ -579,10 +579,16 @@ def test_expensive_pr_contracts_cancel_only_superseded_pull_request_runs():
     assert (
         "|| (github.event_name == 'push' && github.ref)"
         " || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'"
-        " && format('branch-{0}', github.ref_name)) || format('run-{0}', github.run_id) }}-" in backend_unit_tests
+        " && format('dispatch-{0}', github.ref_name)) || format('run-{0}', github.run_id) }}-" in backend_unit_tests
     )
-    assert "github.base_ref == 'main' && format('branch-{0}', github.head_ref)" in backend_unit_tests
-    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in backend_unit_tests
+    assert (
+        "group: backend-unit-tests-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)"
+        in backend_unit_tests
+    )
+    assert (
+        "cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch'"
+        " && github.ref != 'refs/heads/main' && inputs.nightly_main_sha == '') }}" in backend_unit_tests
+    )
     # openapi-contract keeps per-run manual isolation: its runs are cheap and
     # path-filtered, and its pending-run accounting is not release evidence.
     openapi_contract = (repo / ".github/workflows/openapi-contract.yml").read_text(encoding="utf-8")
