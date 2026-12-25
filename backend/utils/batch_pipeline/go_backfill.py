@@ -21,6 +21,7 @@ class Backfill:
     release: str = ''
     generation: int | None = None
     pinned_hold: bool = False
+    accepted_at: float | None = None
 
     def enabled(self, uid):
         return (
@@ -34,7 +35,11 @@ class Backfill:
     def metadata(self):
         if self.generation is not None:
             return {'journal_generation': self.generation}
-        return {'hold_content': self.content_id, 'hold_period': self.period, 'hold_release': self.release}
+        hold = {'hold_content': self.content_id, 'hold_period': self.period, 'hold_release': self.release}
+        if self.accepted_at:
+            # A workerd without this field refuses the whole upload, so it must be deployed everywhere first.
+            hold['hold_accepted_at'] = datetime.fromtimestamp(self.accepted_at, timezone.utc).isoformat()
+        return hold
 
 
 def supports_target(conversation_id, target):

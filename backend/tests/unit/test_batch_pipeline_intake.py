@@ -1448,7 +1448,7 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
         store.prepare_go = lambda uid, keys: ('test-bucket', 1025)
         kwargs.update(admission_store=store, backfill=go_backfill.Backfill(content, generation=generation))
     else:
-        kwargs.update(backfill=go_backfill.Backfill(content, '2026-10', 'trial'))
+        kwargs.update(backfill=go_backfill.Backfill(content, '2026-10', 'trial', accepted_at=1791000000.5))
     durable = {'content_id': content, 'found': False}
     sends = []
 
@@ -1470,6 +1470,7 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
     assert meta['fresh'] is False and meta['engine_epoch'] == 5
     if generation is None:
         assert meta['hold_period'] == '2026-10' and meta['hold_release'] == 'trial' and meta['hold_content'] == content
+        assert meta['hold_accepted_at'] == '2026-10-03T04:00:00.500000+00:00'
     else:
         assert meta['journal_generation'] == generation and sent['journal_claim'] == store.claim_token
     kwargs.update(routing_pin=EnginePin('go', 5), decode=lambda _: pytest.fail('re-decoded committed work'))

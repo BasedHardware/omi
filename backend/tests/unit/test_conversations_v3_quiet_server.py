@@ -263,6 +263,54 @@ async def test_an_old_talk_the_phone_brings_late_is_an_ordinary_card(strict, mon
     assert not planner_open(card) and not card.get('v3_quiet_repair')
 
 
+REPAIRED_LONG_AGO = left_out_a_part()
+REPAIRED_LONG_AGO['record_audio_partial']['applied_at'] = READY
+
+
+def released(row, accepted, landed=NOW):
+    """What Go Batch leaves when the newest words come from a file the server accepted and held until its release."""
+    row.update(v3_speech_landed_at=NOW, v3_released_words_landed_at=landed, v3_held_audio_accepted_at=accepted)
+    return row
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'row',
+    [
+        synced('late', T0, 1000, NOW),
+        kept('late', T0, NOW, sync_recorded_end_at=END),
+        kept('late', T0, NOW, sync_recorded_end_at=END, **REPAIRED_LONG_AGO),
+        kept('late', T0, NOW, record_lane_owner='batch_sync_v1'),
+    ],
+    ids=['phone file', 'joined the server', 'joined after a repair', 'sync lane'],
+)
+@pytest.mark.parametrize(
+    'accepted, landed, quiet',
+    [
+        (END + timedelta(minutes=5), NOW, True),
+        (NOW - timedelta(hours=30), NOW, True),  # The phone was offline for days. The server then waited over a day.
+        (NOW - timedelta(hours=20), NOW, None),
+        (END + timedelta(minutes=5), NOW - timedelta(minutes=1), None),  # A phone brought words after the release.
+        (None, NOW, None),
+    ],
+    ids=['held for days', 'phone late, server later', 'held for hours', 'phone words after it', 'no time'],
+)
+async def test_words_of_a_released_file(strict, monkeypatch, row, accepted, landed, quiet):  # noqa: F811
+    put(strict, released({**row}, accepted, landed))
+    (card,) = await built(strict, monkeypatch, NOW + timedelta(minutes=30), 'late')
+    assert not planner_open(card) and card['v3_process_pending'] is True
+    assert card.get('v3_quiet_repair') is quiet
+
+
+@pytest.mark.parametrize('ended_ago, quiet', [(24.1, True), (23.9, False)])
+def test_a_released_file_never_counts_from_before_the_end_of_its_sound(ended_ago, quiet):
+    ended = NOW - timedelta(hours=ended_ago)
+    source = released({'finished_at': ended}, ended - timedelta(days=2))
+    row = {'finished_at': END, 'v3_recording_ids': ['a']}
+    quiet_server.mark(row, {'a': source}, NOW)
+    assert row.get('v3_quiet_repair', False) is quiet
+
+
 @pytest.mark.asyncio
 async def test_a_backfill_is_not_marked(strict, monkeypatch):  # noqa: F811
     put(strict, kept('old', T0, NOW))

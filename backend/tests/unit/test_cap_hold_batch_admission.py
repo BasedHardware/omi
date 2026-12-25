@@ -114,8 +114,9 @@ def held(monkeypatch, tmp_path):
 
 @pytest.mark.asyncio
 async def test_admits_under_the_derived_identity_and_is_idempotent(held):
-    first = await adapter.admit_held(UID, held.snapshot, {'state': 'held'})
-    second = await adapter.admit_held(UID, held.snapshot, {'state': 'held'})
+    row = {'state': 'held', 'created_at': 1700000100.0}
+    first = await adapter.admit_held(UID, held.snapshot, row)
+    second = await adapter.admit_held(UID, held.snapshot, row)
     content_id = adapter.held_content_id(UID, 'hold-1')
     assert first == second == adapter.HeldAdmission('admitted', 'bp_' + content_id[:32])
     call = held.calls[0]
@@ -123,6 +124,7 @@ async def test_admits_under_the_derived_identity_and_is_idempotent(held):
     assert call['should_lock'] is False and 'byok_enabled' not in call
     assert call['vendor_table'] is False
     assert (call['conversation_id'], call['source'], call['lane']) == ('conv-1', 'omi', 'backfill')
+    assert call['backfill'].metadata()['hold_accepted_at'] == '2023-11-14T22:15:00+00:00'  # When the server took it.
     assert held.calls[1]['content_id'] == content_id  # a retried sweep re-presents the same content
     assert held.directory.cleaned
 

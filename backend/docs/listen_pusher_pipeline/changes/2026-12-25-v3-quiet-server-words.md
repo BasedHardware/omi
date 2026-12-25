@@ -24,6 +24,13 @@ recording leaves no such time, so a recording with an upload stays ordinary afte
 a run itself. If that run ends before the builder's next pass, the card is quiet although the phone just brought the
 words.
 
+Files the server accepted and held until their release follow the same rule in any recording, also one from a phone.
+Their day starts when the server accepted the file, or when its sound ended if that is later. Python sends the first
+time with the held file (`hold_accepted_at`). Go Batch writes it (`v3_held_audio_accepted_at`) and the time the words
+landed (`v3_released_words_landed_at`) together with the words. If a phone brings words after that, the card is
+ordinary. Every workerd must know `hold_accepted_at` before Python sends it: an older one refuses the whole upload.
+Held files that Python transcribes itself carry no such times and stay ordinary.
+
 With `RECORD_TOKEN_LEASE_MODE` or `RECORD_GAP_FILL` on, a phone can also add sound to a closed recording, and nothing on
 the row says when. Both are off. Before one is turned on, that sound needs a time of its own that this rule reads.
 
