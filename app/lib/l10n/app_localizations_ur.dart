@@ -1890,9 +1890,6 @@ class AppLocalizationsUr extends AppLocalizations {
       'مسائل کا حل:\n\n1. یقینی بنائیں کہ Omi آپ کی گھڑی پر انسٹال ہے\n2. اپنی گھڑی پر Omi ایپ کھولیں\n3. اختیار پاپ اپ تلاش کریں\n4. جب پوچھا جائے \"اجازت دیں\" ٹیپ کریں\n5. آپ کی گھڑی کی ایپ بند ہوگی - اسے دوبارہ کھولیں\n6. اپنے iPhone پر واپس آئیں اور \"جاری رکھیں\" ٹیپ کریں';
 
   @override
-  String get recordingStartedSuccessfully => 'ریکارڈنگ کامیابی سے شروع ہو گئی!';
-
-  @override
   String get permissionNotGrantedYet =>
       'اختیار ابھی نہیں دیا گیا۔ براہ کرم یقینی بنائیں کہ آپ نے مائیکروفون رسائی کی اجازت دی ہے اور اپنی گھڑی پر ایپ دوبارہ کھولی ہے۔';
 
@@ -15940,6 +15937,9 @@ class AppLocalizationsUr extends AppLocalizations {
   String get firstMemoryListeningDevice => 'آپ کے Omi کے ذریعے سن رہا ہے';
 
   @override
+  String get firstMemoryListeningWatch => 'آپ کی Apple Watch کے ذریعے سن رہا ہے';
+
+  @override
   String get firstMemoryListeningPhone => 'آپ کے فون کے ذریعے سن رہا ہے';
 
   @override
@@ -15956,6 +15956,9 @@ class AppLocalizationsUr extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'بس بات کریں۔ آپ کا Omi پہلے ہی سن رہا ہے، کسی بٹن کی ضرورت نہیں۔';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'بس بات کریں۔ آپ کی Apple Watch پہلے ہی سن رہی ہے۔';
 
   @override
   String get firstMemoryFreeTalkPhone => 'بس بات کریں۔ فی الحال Omi آپ کے فون کے ذریعے سن رہا ہے۔';

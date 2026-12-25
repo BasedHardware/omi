@@ -1893,9 +1893,6 @@ class AppLocalizationsFi extends AppLocalizations {
       'Vianmääritys:\n\n1. Varmista, että Omi on asennettu kelloosi\n2. Avaa Omi-sovellus kellossasi\n3. Etsi käyttöoikeuspyyntö\n4. Napauta \"Salli\" kehotettaessa\n5. Kello-sovellus sulkeutuu - avaa se uudelleen\n6. Palaa ja napauta \"Jatka\" iPhonessasi';
 
   @override
-  String get recordingStartedSuccessfully => 'Nauhoitus aloitettu onnistuneesti!';
-
-  @override
   String get permissionNotGrantedYet =>
       'Käyttöoikeutta ei ole vielä myönnetty. Varmista, että salloit mikrofonin käytön ja avasit sovelluksen kellossasi uudelleen.';
 
@@ -15932,6 +15929,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Kuunnellaan Omin kautta';
 
   @override
+  String get firstMemoryListeningWatch => 'Kuunnellaan Apple Watchin kautta';
+
+  @override
   String get firstMemoryListeningPhone => 'Kuunnellaan puhelimesi kautta';
 
   @override
@@ -15948,6 +15948,9 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Puhu vain. Omi kuuntelee jo, eikä painikkeita tarvita.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Puhu vain. Apple Watch kuuntelee jo.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Puhu vain. Omi kuuntelee toistaiseksi puhelimesi kautta.';

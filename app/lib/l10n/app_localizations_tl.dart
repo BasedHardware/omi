@@ -1905,9 +1905,6 @@ class AppLocalizationsTl extends AppLocalizations {
       'Troubleshooting:\n\n1. Masiguro na ang Omi ay naka-install sa iyong watch\n2. Buksan ang Omi app sa iyong watch\n3. Hanapin ang permission popup\n4. Tapin ang \"Allow\" kapag hiniling\n5. Ang app sa iyong watch ay magsasara - buksan ito muli\n6. Bumalik at tapin ang \"Continue\" sa iyong iPhone';
 
   @override
-  String get recordingStartedSuccessfully => 'Ang recording ay nagsimula na!';
-
-  @override
   String get permissionNotGrantedYet =>
       'Ang pahintulot ay hindi pa nabigyan. Mangyaring masiguro na pinahintulutan mo ang microphone access at muling binuksan ang app sa iyong watch.';
 
@@ -16056,6 +16053,9 @@ class AppLocalizationsTl extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Nakikinig gamit ang Omi mo';
 
   @override
+  String get firstMemoryListeningWatch => 'Nakikinig gamit ang Apple Watch mo';
+
+  @override
   String get firstMemoryListeningPhone => 'Nakikinig gamit ang phone mo';
 
   @override
@@ -16073,6 +16073,9 @@ class AppLocalizationsTl extends AppLocalizations {
   @override
   String get firstMemoryFreeTalkDevice =>
       'Magsalita ka lang. Nakikinig na ang Omi mo, hindi na kailangang pindutin ang anumang button.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Magsalita ka lang. Nakikinig na ang Apple Watch mo.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Magsalita ka lang. Sa ngayon, nakikinig ang Omi gamit ang phone mo.';

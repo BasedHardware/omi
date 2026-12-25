@@ -1889,9 +1889,6 @@ class AppLocalizationsNo extends AppLocalizations {
       'Feilsøking:\n\n1. Sørg for at Omi er installert på klokken din\n2. Åpne Omi-appen på klokken din\n3. Se etter tillatelsespopup\n4. Trykk \"Tillat\" når du blir bedt om det\n5. App på klokken vil lukkes - åpne den på nytt\n6. Kom tilbake og trykk \"Fortsett\" på iPhone';
 
   @override
-  String get recordingStartedSuccessfully => 'Opptak startet!';
-
-  @override
   String get permissionNotGrantedYet =>
       'Tillatelse ikke gitt ennå. Pass på at du tillot mikrofontilgang og åpnet appen på nytt på klokken din.';
 
@@ -15927,6 +15924,9 @@ class AppLocalizationsNo extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Lytter gjennom Omi';
 
   @override
+  String get firstMemoryListeningWatch => 'Lytter gjennom Apple Watch';
+
+  @override
   String get firstMemoryListeningPhone => 'Lytter gjennom telefonen';
 
   @override
@@ -15943,6 +15943,9 @@ class AppLocalizationsNo extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Bare snakk. Omi lytter allerede, du trenger ikke trykke på noen knapper.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Bare snakk. Apple Watch lytter allerede.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Bare snakk. Foreløpig lytter Omi gjennom telefonen.';

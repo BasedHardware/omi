@@ -1894,9 +1894,6 @@ class AppLocalizationsId extends AppLocalizations {
       'Pemecahan Masalah:\n\n1. Pastikan Omi terinstal di jam tangan Anda\n2. Buka aplikasi Omi di jam tangan Anda\n3. Cari popup izin\n4. Ketuk \"Izinkan\" saat diminta\n5. Aplikasi di jam tangan Anda akan tertutup - buka kembali\n6. Kembali dan ketuk \"Lanjutkan\" di iPhone Anda';
 
   @override
-  String get recordingStartedSuccessfully => 'Rekaman berhasil dimulai!';
-
-  @override
   String get permissionNotGrantedYet =>
       'Izin belum diberikan. Pastikan Anda telah mengizinkan akses mikrofon dan membuka kembali aplikasi di jam tangan Anda.';
 
@@ -15941,6 +15938,9 @@ class AppLocalizationsId extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Mendengarkan melalui Omi';
 
   @override
+  String get firstMemoryListeningWatch => 'Mendengarkan melalui Apple Watch';
+
+  @override
   String get firstMemoryListeningPhone => 'Mendengarkan melalui ponsel';
 
   @override
@@ -15958,6 +15958,9 @@ class AppLocalizationsId extends AppLocalizations {
   @override
   String get firstMemoryFreeTalkDevice =>
       'Langsung bicara saja. Omi Anda sudah mendengarkan, tanpa perlu menekan tombol.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Langsung bicara saja. Apple Watch Anda sudah mendengarkan.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Langsung bicara saja. Untuk saat ini Omi mendengarkan melalui ponsel Anda.';

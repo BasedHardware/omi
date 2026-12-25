@@ -3699,12 +3699,6 @@ abstract class AppLocalizations {
   /// **'Troubleshooting:\n\n1. Ensure Omi is installed on your watch\n2. Open the Omi app on your watch\n3. Look for the permission popup\n4. Tap \"Allow\" when prompted\n5. App on your watch will close - reopen it\n6. Come back and tap \"Continue\" on your iPhone'**
   String get troubleshootingSteps;
 
-  /// Success message
-  ///
-  /// In en, this message translates to:
-  /// **'Recording started successfully!'**
-  String get recordingStartedSuccessfully;
-
   /// Error message when permission is missing
   ///
   /// In en, this message translates to:
@@ -28065,6 +28059,12 @@ abstract class AppLocalizations {
   /// **'Listening through your Omi'**
   String get firstMemoryListeningDevice;
 
+  /// Status pill on the first-run recording step when audio comes from an Apple Watch.
+  ///
+  /// In en, this message translates to:
+  /// **'Listening through your Apple Watch'**
+  String get firstMemoryListeningWatch;
+
   /// Status pill on the first-run recording step when audio comes from the phone microphone.
   ///
   /// In en, this message translates to:
@@ -28100,6 +28100,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Just talk. Your Omi is already listening, no buttons needed.'**
   String get firstMemoryFreeTalkDevice;
+
+  /// Instruction on the first-run talking step when audio comes from an Apple Watch.
+  ///
+  /// In en, this message translates to:
+  /// **'Just talk. Your Apple Watch is already listening.'**
+  String get firstMemoryFreeTalkWatch;
 
   /// Instruction on the first-run talking step when audio comes from the phone microphone (no wearable).
   ///

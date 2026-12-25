@@ -1786,10 +1786,6 @@
     "@gotIt": {
         "description": "Button to dismiss explanation"
     },
-    "recordingStartedSuccessfully": "Ang recording ay nagsimula na!",
-    "@recordingStartedSuccessfully": {
-        "description": "Success message"
-    },
     "permissionNotGrantedYet": "Ang pahintulot ay hindi pa nabigyan. Mangyaring masiguro na pinahintulutan mo ang microphone access at muling binuksan ang app sa iyong watch.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
@@ -12309,6 +12305,7 @@
     "localAudioKeepRecentConfirmMessage": "Aalisin sa phone na ito ang audio na mas luma sa 7 araw. Mananatili ang mga pag-uusap mo pati ang audio na itinatago ng Omi sa cloud.",
     "speakerClipPlay": "I-play ang clip sa {time}",
     "syncDetailsCouldNotUpload": "Hindi na-upload",
+    "firstMemoryFreeTalkWatch": "Magsalita ka lang. Nakikinig na ang Apple Watch mo.",
     "firstMemoryFreeTalkPhone": "Magsalita ka lang. Sa ngayon, nakikinig ang Omi gamit ang phone mo.",
     "consentPromiseEncrypted": "Naka-encrypt habang ipinapadala at nakaimbak.",
     "deviceUploadingQueue": "Nag-a-upload ng {duration}",
@@ -12322,6 +12319,7 @@
     "firstMemoryMicrophoneNeeded": "Kailangan ng Omi ang mikropono mo para marinig ka.",
     "firstMemoryAllowMicrophone": "Payagan ang mikropono",
     "permissionPrimingLocationSample": "Kape kasama si Sam · Downtown",
+    "firstMemoryListeningWatch": "Nakikinig gamit ang Apple Watch mo",
     "firstMemoryListeningPhone": "Nakikinig gamit ang phone mo",
     "permissionPrimingLocationTitle": "Tandaan kung saan nangyari ang mga bagay",
     "firstMemoryFreeTalkTitle": "Ikuwento sa Omi ang linggo mo",

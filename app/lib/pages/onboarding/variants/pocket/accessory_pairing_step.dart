@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/accessory_device_list.dart';
+import 'package:omi/pages/capture/apple_watch_connect.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
@@ -296,6 +297,7 @@ class _AccessoryPairingStepState extends State<AccessoryPairingStep> with Single
         const SizedBox(height: OmiSpacing.xxs),
       ],
       if (!connected) ...[
+        AppleWatchConnectRow(enabled: !_flow.isBusy, onConnected: () => _leave(widget.onConnected)),
         // Connect-first onboarding has Help in the top corner.
         if (gate == null)
           OmiButton.tertiary(

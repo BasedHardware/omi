@@ -364,7 +364,9 @@ Everyone else keeps the previous order.
 - Order: permissions, language, Connect, the button training, the first recording, then what is not needed
   to record (name, about you, how did you find us, AI tools). Back goes one page back and never out of the
   flow; nothing after the first recording leads back into it.
-- A new account goes past Connect only with an Omi connected. **Don't have your Omi yet?** opens the waiting
+- A new account goes past Connect only with an Omi, or an Apple Watch, connected. **Connect Apple Watch** is
+  there only while a Watch is paired with the iPhone, which alone passes nobody: the Watch counts once the
+  microphone is allowed and it records. **Don't have your Omi yet?** opens the waiting
   room (get one, or wait for the parcel), kept across launches until an Omi connects.
 - **Not Now** there is only for a reader who already connected an Omi on this phone, for an account that
   already uses Omi, and for everyone once the switch is off. A server that did not answer says nothing about

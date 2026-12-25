@@ -1895,9 +1895,6 @@ class AppLocalizationsSv extends AppLocalizations {
       'Felsökning:\n\n1. Se till att Omi är installerat på din klocka\n2. Öppna Omi-appen på din klocka\n3. Leta efter behörighetspopupen\n4. Tryck på \"Tillåt\" när du uppmanas\n5. Appen på din klocka stängs - öppna den igen\n6. Kom tillbaka och tryck på \"Fortsätt\" på din iPhone';
 
   @override
-  String get recordingStartedSuccessfully => 'Inspelning startade!';
-
-  @override
   String get permissionNotGrantedYet =>
       'Behörighet har inte beviljats ännu. Se till att du tillät mikrofonåtkomst och öppnade appen igen på din klocka.';
 
@@ -15938,6 +15935,9 @@ class AppLocalizationsSv extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Lyssnar via din Omi';
 
   @override
+  String get firstMemoryListeningWatch => 'Lyssnar via din Apple Watch';
+
+  @override
   String get firstMemoryListeningPhone => 'Lyssnar via din telefon';
 
   @override
@@ -15954,6 +15954,9 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Bara prata. Din Omi lyssnar redan, du behöver inte trycka på några knappar.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Bara prata. Din Apple Watch lyssnar redan.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Bara prata. Just nu lyssnar Omi via din telefon.';

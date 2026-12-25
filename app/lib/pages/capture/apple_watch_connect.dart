@@ -24,12 +24,17 @@ import 'package:omi/widgets/apple_watch_setup_bottom_sheet.dart';
 
 /// Connects the paired Watch [device]: asks for the Omi app to be installed or opened on it, then for
 /// the microphone, and calls [onConnected] once it is the app's device and records.
+///
+/// The microphone comes before the link: a connected Watch is saved as the account's device and lets the
+/// reader past onboarding's Connect, so one who backs out must leave nothing connected.
 Future<void> connectAppleWatch(
   BuildContext context, {
   required BtDevice device,
   required VoidCallback onConnected,
 }) async {
   final provider = context.read<OnboardingProvider>();
+  if (provider.isClicked) return;
+  final service = ServiceManager.instance().device;
   try {
     if (!await WatchRecorderHostAPI().isWatchReachable()) {
       if (!context.mounted) return;
@@ -45,34 +50,38 @@ Future<void> connectAppleWatch(
       return;
     }
 
-    final service = ServiceManager.instance().device;
+    if (!await WatchRecorderHostAPI().checkMainAppMicrophonePermission()) {
+      if (!context.mounted) return;
+      final allowed = await Navigator.of(context).push<bool>(
+        omiPageRoute(builder: (_) => const AppleWatchPermissionPage()),
+      );
+      if (allowed != true || !context.mounted) return;
+    }
+
+    // Onboarding goes on by itself once a device is connected; not before this one records.
+    provider.holdPairing(device);
+    final previous = SharedPreferencesUtil().btDevice;
     // On iOS 18+ no scan has listed the Watch, and the service connects only devices it knows.
     service.addAuthorizedDevice(device);
     await service.ensureConnection(device.id, force: true);
     final connection = await service.ensureConnection(device.id);
-    if (connection is! AppleWatchDeviceConnection) {
+    if (connection is! AppleWatchDeviceConnection || !await connection.checkPermissionAndStartRecording()) {
       Logger.debug('Apple Watch did not connect');
+      await service.disconnectDevice(device.id, userInitiated: true);
+      // The link alone already saved it as the account's device.
+      if (previous.id != device.id) {
+        await SharedPreferencesUtil().btDeviceForget(device.id);
+        if (previous.id.isNotEmpty) await SharedPreferencesUtil().btDeviceSet(previous);
+      }
+      provider.holdPairing(null);
       if (context.mounted) OmiFeedback.info(context, context.l10n.appleWatchNotReachable);
       return;
     }
-
-    Future<void> finish() async {
-      await _saveConnectedWatch(device, provider);
-      if (context.mounted) onConnected();
-    }
-
-    if (await connection.checkPermissionAndStartRecording()) {
-      await finish();
-      return;
-    }
-    if (!context.mounted) return;
-    await Navigator.of(context).push(
-      omiPageRoute(
-        builder: (_) => AppleWatchPermissionPage(connection: connection, onPermissionGranted: finish),
-      ),
-    );
+    await _saveConnectedWatch(device, provider);
+    if (context.mounted) onConnected();
   } catch (e) {
     Logger.debug('Error connecting Apple Watch: $e');
+    provider.holdPairing(null);
     if (context.mounted) OmiFeedback.error(context, context.l10n.errorConnectingAppleWatch(readableError(e)));
   }
 }
@@ -81,16 +90,15 @@ Future<void> _saveConnectedWatch(BtDevice device, OnboardingProvider provider) a
   provider.deviceId = device.id;
   provider.deviceName = device.name;
   provider.isConnected = true;
-  provider.isClicked = false;
-  provider.connectingToDeviceId = null;
   // Saved first, as a tapped pendant is: scanAndConnectToDevice connects the saved device, which would
   // otherwise still be the Omi used before.
   await SharedPreferencesUtil().btDeviceSet(device);
   await provider.deviceProvider?.scanAndConnectToDevice();
+  provider.holdPairing(null);
 }
 
-/// "Connect Apple Watch" under Apple's accessory picker (iOS 18+), which cannot list a Watch. Draws
-/// nothing unless a Watch is paired with this iPhone.
+/// "Connect Apple Watch" under Apple's accessory picker (iOS 18+; the Connect page and onboarding), which
+/// cannot list a Watch. Draws nothing unless a Watch is paired with this iPhone.
 class AppleWatchConnectRow extends StatefulWidget {
   const AppleWatchConnectRow({super.key, required this.onConnected, this.enabled = true});
 
@@ -142,6 +150,23 @@ class _AppleWatchConnectRowState extends State<AppleWatchConnectRow> with Widget
   Widget build(BuildContext context) {
     final watch = _watch;
     if (watch == null) return const SizedBox.shrink();
+    final picture = Assets.images.appleWatch.image(width: 36, height: 36, excludeFromSemantics: true);
+    final trailing = _connecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null;
+    final onTap = widget.enabled && !_connecting ? () => unawaited(_connect(watch)) : null;
+    if (OmiFreshScope.of(context)) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
+        child: OmiFreshRows(children: [
+          OmiFreshRow(
+            key: const Key('connect_apple_watch'),
+            leading: picture,
+            title: context.l10n.pairingTitleAppleWatch,
+            trailing: trailing,
+            onTap: onTap,
+          ),
+        ]),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.only(top: OmiSpacing.md),
       child: ClipRRect(
@@ -150,10 +175,10 @@ class _AppleWatchConnectRowState extends State<AppleWatchConnectRow> with Widget
           color: OmiColors.surface1,
           child: OmiSettingsRow(
             key: const Key('connect_apple_watch'),
-            leading: Assets.images.appleWatch.image(width: 36, height: 36, excludeFromSemantics: true),
+            leading: picture,
             title: context.l10n.pairingTitleAppleWatch,
-            trailing: _connecting ? const OmiSpinner(size: OmiSpinnerSize.small) : null,
-            onTap: widget.enabled && !_connecting ? () => unawaited(_connect(watch)) : null,
+            trailing: trailing,
+            onTap: onTap,
           ),
         ),
       ),

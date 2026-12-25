@@ -1892,9 +1892,6 @@ class AppLocalizationsSl extends AppLocalizations {
       'Odpravljanje težav:\n\n1. Prepričajte se, da je Omi nameščen na vaši uri\n2. Odprite aplikacijo Omi na vaši uri\n3. Poiščite okno dovoljenke\n4. Tapnite »Dovoli« ko je prikazano\n5. Aplikacija na uri se bo zaprla - ponovno jo odprite\n6. Pridite nazaj in tapnite »Nadaljuj« na iPhonu';
 
   @override
-  String get recordingStartedSuccessfully => 'Snemanje je uspešno začeto!';
-
-  @override
   String get permissionNotGrantedYet =>
       'Dovoljenka še ni odobrena. Prosimo prepričajte se, da ste dovolili dostop do mikrofona in ponovno odprli aplikacijo na uri.';
 
@@ -15950,6 +15947,9 @@ class AppLocalizationsSl extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Poslušanje prek naprave Omi';
 
   @override
+  String get firstMemoryListeningWatch => 'Poslušanje prek ure Apple Watch';
+
+  @override
   String get firstMemoryListeningPhone => 'Poslušanje prek telefona';
 
   @override
@@ -15967,6 +15967,9 @@ class AppLocalizationsSl extends AppLocalizations {
   @override
   String get firstMemoryFreeTalkDevice =>
       'Samo govorite. Vaša naprava Omi že posluša, zato vam ni treba pritisniti nobenega gumba.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Samo govorite. Vaša ura Apple Watch že posluša.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Samo govorite. Za zdaj Omi posluša prek telefona.';

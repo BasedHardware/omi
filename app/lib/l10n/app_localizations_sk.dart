@@ -1899,9 +1899,6 @@ class AppLocalizationsSk extends AppLocalizations {
       'Riešenie problémov:\n\n1. Uistite sa, že Omi je nainštalované na vašich hodinkách\n2. Otvorte aplikáciu Omi na hodinkách\n3. Hľadajte vyskakovacie okno s povolením\n4. Ťuknite na \"Povoliť\", keď sa zobrazí\n5. Aplikácia na hodinkách sa zatvorí - znovu ju otvorte\n6. Vráťte sa a ťuknite na \"Pokračovať\" na vašom iPhone';
 
   @override
-  String get recordingStartedSuccessfully => 'Nahrávanie bolo úspešne spustené!';
-
-  @override
   String get permissionNotGrantedYet =>
       'Povolenie ešte nebolo udelené. Uistite sa, že ste povolili prístup k mikrofónu a znovu otvorili aplikáciu na hodinkách.';
 
@@ -15922,6 +15919,9 @@ class AppLocalizationsSk extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Počúva cez vaše Omi';
 
   @override
+  String get firstMemoryListeningWatch => 'Počúva cez vaše Apple Watch';
+
+  @override
   String get firstMemoryListeningPhone => 'Počúva cez váš telefón';
 
   @override
@@ -15938,6 +15938,9 @@ class AppLocalizationsSk extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Jednoducho hovorte. Vaše Omi už počúva, netreba stláčať žiadne tlačidlá.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Jednoducho hovorte. Vaše Apple Watch už počúvajú.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Jednoducho hovorte. Zatiaľ Omi počúva cez váš telefón.';

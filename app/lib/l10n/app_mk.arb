@@ -1786,10 +1786,6 @@
     "@gotIt": {
         "description": "Button to dismiss explanation"
     },
-    "recordingStartedSuccessfully": "Снимката е успешно започната!",
-    "@recordingStartedSuccessfully": {
-        "description": "Success message"
-    },
     "permissionNotGrantedYet": "Дозволата сеуште не е дозволена. Ве молиме осигурајте се дека сте дозволиле пристап на микрофон и отворивте ја апликацијата на вашиот часовник.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
@@ -12309,6 +12305,7 @@
     "localAudioKeepRecentConfirmMessage": "Аудиото постаро од 7 дена ќе биде отстрането од овој телефон. Разговорите ќе останат, а аудиото што Omi го чува во облакот ќе остане таму.",
     "speakerClipPlay": "Пушти го клипот на {time}",
     "syncDetailsCouldNotUpload": "Не може да се прикачи",
+    "firstMemoryFreeTalkWatch": "Само зборувајте. Вашиот Apple Watch веќе слуша.",
     "firstMemoryFreeTalkPhone": "Само зборувајте. Засега Omi слуша преку вашиот телефон.",
     "consentPromiseEncrypted": "Шифрирани при пренос и складирање.",
     "deviceUploadingQueue": "Се прикачува {duration}",
@@ -12322,6 +12319,7 @@
     "firstMemoryMicrophoneNeeded": "На Omi ѝ треба микрофонот за да ве слуша.",
     "firstMemoryAllowMicrophone": "Дозволи микрофон",
     "permissionPrimingLocationSample": "Кафе со Sam · Центар",
+    "firstMemoryListeningWatch": "Слуша преку вашиот Apple Watch",
     "firstMemoryListeningPhone": "Слуша преку вашиот телефон",
     "permissionPrimingLocationTitle": "Запомнете каде се случиле работите",
     "firstMemoryFreeTalkTitle": "Раскажете му на Omi за вашата недела",

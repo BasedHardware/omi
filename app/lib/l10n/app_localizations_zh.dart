@@ -1854,9 +1854,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get troubleshootingSteps => '故障排除步骤...';
 
   @override
-  String get recordingStartedSuccessfully => '录音已成功开始！';
-
-  @override
   String get permissionNotGrantedYet => '权限尚未授予。';
 
   @override
@@ -15661,6 +15658,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get firstMemoryListeningDevice => '正在通过 Omi 收听';
 
   @override
+  String get firstMemoryListeningWatch => '正在通过 Apple Watch 收听';
+
+  @override
   String get firstMemoryListeningPhone => '正在通过手机收听';
 
   @override
@@ -15677,6 +15677,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => '直接说就好。您的 Omi 已在收听，无需按任何按钮。';
+
+  @override
+  String get firstMemoryFreeTalkWatch => '直接说就好。您的 Apple Watch 已在收听。';
 
   @override
   String get firstMemoryFreeTalkPhone => '直接说就好。目前 Omi 正通过手机收听。';

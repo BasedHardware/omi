@@ -1868,9 +1868,6 @@ class AppLocalizationsHi extends AppLocalizations {
   String get troubleshootingSteps => 'समस्या निवारण चरण...';
 
   @override
-  String get recordingStartedSuccessfully => 'रिकॉर्डिंग सफलतापूर्वक शुरू हुई!';
-
-  @override
   String get permissionNotGrantedYet => 'अनुमति अभी तक नहीं दी गई।';
 
   @override
@@ -15910,6 +15907,9 @@ class AppLocalizationsHi extends AppLocalizations {
   String get firstMemoryListeningDevice => 'आपके Omi से सुन रहा है';
 
   @override
+  String get firstMemoryListeningWatch => 'आपकी Apple Watch से सुन रहा है';
+
+  @override
   String get firstMemoryListeningPhone => 'आपके फ़ोन से सुन रहा है';
 
   @override
@@ -15926,6 +15926,9 @@ class AppLocalizationsHi extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'बस बोलें। आपका Omi पहले से सुन रहा है, बटन दबाने की ज़रूरत नहीं।';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'बस बोलें। आपकी Apple Watch पहले से सुन रही है।';
 
   @override
   String get firstMemoryFreeTalkPhone => 'बस बोलें। फ़िलहाल Omi आपके फ़ोन से सुन रहा है।';

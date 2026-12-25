@@ -1905,9 +1905,6 @@ class AppLocalizationsCa extends AppLocalizations {
       'Resolució de problemes:\n\n1. Assegureu-vos que Omi està instal·lat al vostre rellotge\n2. Obriu l\'aplicació Omi al vostre rellotge\n3. Busqueu la finestra emergent de permisos\n4. Toqueu \"Permetre\" quan se us demani\n5. L\'aplicació al vostre rellotge es tancarà - torneu a obrir-la\n6. Torneu i toqueu \"Continuar\" al vostre iPhone';
 
   @override
-  String get recordingStartedSuccessfully => 'Enregistrament iniciat correctament!';
-
-  @override
   String get permissionNotGrantedYet =>
       'Permís encara no atorgat. Assegureu-vos que heu permès l\'accés al micròfon i heu tornat a obrir l\'aplicació al vostre rellotge.';
 
@@ -16004,6 +16001,9 @@ class AppLocalizationsCa extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Escoltant a través del teu Omi';
 
   @override
+  String get firstMemoryListeningWatch => 'Escoltant a través de l\'Apple Watch';
+
+  @override
   String get firstMemoryListeningPhone => 'Escoltant a través del telèfon';
 
   @override
@@ -16020,6 +16020,9 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Parla i prou. El teu Omi ja t\'està escoltant; no cal prémer cap botó.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Parla i prou. El teu Apple Watch ja t\'està escoltant.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Parla i prou. De moment Omi t\'escolta a través del telèfon.';

@@ -1858,9 +1858,6 @@ class AppLocalizationsJa extends AppLocalizations {
       'トラブルシューティング：\n\n1. WatchにOmiがインストールされているか確認\n2. WatchでOmiアプリを開く\n3. 許可のポップアップを探す\n4. 「許可」をタップ\n5. Watchアプリが閉じたら再度開く\n6. iPhoneに戻り「続ける」をタップ';
 
   @override
-  String get recordingStartedSuccessfully => '録音が正常に開始されました！';
-
-  @override
   String get permissionNotGrantedYet => '許可がまだ付与されていません。マイクアクセスを許可し、Watchでアプリを再度開いたことを確認してください。';
 
   @override
@@ -15680,6 +15677,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Omiで聞き取り中';
 
   @override
+  String get firstMemoryListeningWatch => 'Apple Watchで聞き取り中';
+
+  @override
   String get firstMemoryListeningPhone => 'スマートフォンで聞き取り中';
 
   @override
@@ -15696,6 +15696,9 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'そのまま話してください。Omiはすでに聞いているので、ボタンを押す必要はありません。';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'そのまま話してください。Apple Watchはすでに聞いています。';
 
   @override
   String get firstMemoryFreeTalkPhone => 'そのまま話してください。今はスマートフォンを通してOmiが聞いています。';

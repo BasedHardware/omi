@@ -1861,10 +1861,6 @@
     "@gotIt": {
         "description": "Button to dismiss explanation"
     },
-    "recordingStartedSuccessfully": "Recording started successfully!",
-    "@recordingStartedSuccessfully": {
-        "description": "Success message"
-    },
     "permissionNotGrantedYet": "Permission not granted yet. Please make sure you allowed microphone access and reopened the app on your watch.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
@@ -19590,6 +19586,10 @@
     "@firstMemoryListeningDevice": {
         "description": "Status pill on the first-run recording step when audio comes from the Omi wearable."
     },
+    "firstMemoryListeningWatch": "Listening through your Apple Watch",
+    "@firstMemoryListeningWatch": {
+        "description": "Status pill on the first-run recording step when audio comes from an Apple Watch."
+    },
     "firstMemoryListeningPhone": "Listening through your phone",
     "@firstMemoryListeningPhone": {
         "description": "Status pill on the first-run recording step when audio comes from the phone microphone."
@@ -19613,6 +19613,10 @@
     "firstMemoryFreeTalkDevice": "Just talk. Your Omi is already listening, no buttons needed.",
     "@firstMemoryFreeTalkDevice": {
         "description": "Instruction on the first-run talking step when audio comes from the Omi wearable."
+    },
+    "firstMemoryFreeTalkWatch": "Just talk. Your Apple Watch is already listening.",
+    "@firstMemoryFreeTalkWatch": {
+        "description": "Instruction on the first-run talking step when audio comes from an Apple Watch."
     },
     "firstMemoryFreeTalkPhone": "Just talk. For now Omi listens through your phone.",
     "@firstMemoryFreeTalkPhone": {

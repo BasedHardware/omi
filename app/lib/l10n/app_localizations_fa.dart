@@ -1888,9 +1888,6 @@ class AppLocalizationsFa extends AppLocalizations {
       'حل‌مسئله:\n\n1. مطمئن شوید که Omi روی ساعت شما نصب شده است\n2. برنامه Omi را روی ساعت خود باز کنید\n3. برای بالا رفتن اجازه به دنبال پنجره اجازات باشید\n4. هنگام درخواست، روی \"Allow\" ضربه بزنید\n5. برنامه روی ساعت شما بسته می‌شود - دوباره باز کنید\n6. به iPhone بازگردید و روی \"Continue\" ضربه بزنید';
 
   @override
-  String get recordingStartedSuccessfully => 'ضبط با موفقیت شروع شد!';
-
-  @override
   String get permissionNotGrantedYet =>
       'اجازه هنوز اعطا نشده است. لطفاً مطمئن شوید که دسترسی میکروفن را اجازه داده‌اید و برنامه را روی ساعت خود دوباره باز کرده‌اید.';
 
@@ -15922,6 +15919,9 @@ class AppLocalizationsFa extends AppLocalizations {
   String get firstMemoryListeningDevice => 'در حال گوش‌دادن از طریق Omi';
 
   @override
+  String get firstMemoryListeningWatch => 'در حال گوش‌دادن از طریق Apple Watch';
+
+  @override
   String get firstMemoryListeningPhone => 'در حال گوش‌دادن از طریق گوشی';
 
   @override
@@ -15938,6 +15938,9 @@ class AppLocalizationsFa extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'فقط صحبت کنید. Omi شما از قبل گوش می‌دهد و نیازی به زدن دکمه نیست.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'فقط صحبت کنید. Apple Watch شما از قبل گوش می‌دهد.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'فقط صحبت کنید. فعلاً Omi از طریق گوشی‌تان گوش می‌دهد.';

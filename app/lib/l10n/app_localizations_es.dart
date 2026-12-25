@@ -1880,9 +1880,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get troubleshootingSteps => 'Pasos de solución de problemas...';
 
   @override
-  String get recordingStartedSuccessfully => '¡Grabación iniciada con éxito!';
-
-  @override
   String get permissionNotGrantedYet => 'Permiso aún no concedido.';
 
   @override
@@ -15972,6 +15969,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Escuchando a través de tu Omi';
 
   @override
+  String get firstMemoryListeningWatch => 'Escuchando a través de tu Apple Watch';
+
+  @override
   String get firstMemoryListeningPhone => 'Escuchando a través del teléfono';
 
   @override
@@ -15989,6 +15989,9 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get firstMemoryFreeTalkDevice =>
       'Habla sin más. Tu Omi ya te está escuchando, no hace falta pulsar ningún botón.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Habla sin más. Tu Apple Watch ya te está escuchando.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Habla sin más. Por ahora, Omi te escucha a través del teléfono.';

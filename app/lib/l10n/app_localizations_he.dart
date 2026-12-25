@@ -1873,9 +1873,6 @@ class AppLocalizationsHe extends AppLocalizations {
       'פתרון בעיות:\n\n1. ודא שOmi מותקן בשעון שלך\n2. פתח את אפליקציית Omi בשעון שלך\n3. חפש את חלון ההרשאה\n4. טפוק \"אפשר\" כשתתבקש\n5. אפליקציה בשעון שלך תיסגר - פתח מחדש\n6. חזור וטפוק \"המשך\" באייפון שלך';
 
   @override
-  String get recordingStartedSuccessfully => 'הקלטה התחילה בהצלחה!';
-
-  @override
   String get permissionNotGrantedYet =>
       'הרשאה עדיין לא ניתנה. בבקשה ודא שאפשרת גישת מיקרופון ופתחת את האפליקציה בשעון שלך מחדש.';
 
@@ -15808,6 +15805,9 @@ class AppLocalizationsHe extends AppLocalizations {
   String get firstMemoryListeningDevice => 'מקשיב דרך Omi';
 
   @override
+  String get firstMemoryListeningWatch => 'מקשיב דרך Apple Watch';
+
+  @override
   String get firstMemoryListeningPhone => 'מקשיב דרך הטלפון';
 
   @override
@@ -15824,6 +15824,9 @@ class AppLocalizationsHe extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'פשוט דברו. Omi כבר מקשיב, בלי צורך ללחוץ על כפתורים.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'פשוט דברו. Apple Watch כבר מקשיב.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'פשוט דברו. כרגע Omi מקשיב דרך הטלפון.';

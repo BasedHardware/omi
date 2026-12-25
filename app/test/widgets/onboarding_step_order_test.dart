@@ -495,6 +495,7 @@ void main() {
         DeviceType.omi,
       ),
       ('for a device without the button', () {}, 'Plaud', DeviceType.plaud),
+      ('for an Apple Watch', () {}, 'Apple Watch', DeviceType.appleWatch),
       ('while the tuning payload leaves it out', () => skip(['device_tutorial']), 'Omi', DeviceType.omi),
     ]) {
       testWidgets('no training $reason: straight to the first conversation', (tester) async {

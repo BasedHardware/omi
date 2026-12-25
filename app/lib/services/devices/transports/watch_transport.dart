@@ -303,15 +303,6 @@ class WatchTransport extends DeviceTransport {
     }
   }
 
-  Future<void> requestMainAppMicrophonePermission() async {
-    try {
-      await _hostAPI.requestMainAppMicrophonePermission();
-    } catch (e) {
-      Logger.debug('Watch Transport: Error requesting mic permission: $e');
-      rethrow;
-    }
-  }
-
   @override
   Future<void> dispose() async {
     try {

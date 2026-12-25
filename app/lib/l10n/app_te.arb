@@ -1786,10 +1786,6 @@
     "@gotIt": {
         "description": "Button to dismiss explanation"
     },
-    "recordingStartedSuccessfully": "రికార్డింగ్ విజయవంతంగా ప్రారంభమైంది!",
-    "@recordingStartedSuccessfully": {
-        "description": "Success message"
-    },
     "permissionNotGrantedYet": "ఇంకా అనుమతి ఇవ్వలేదు. దయచేసి మీరు మీ గడియారంపై మైక్రోఫోన్ ప్రాప్యతను అనుమతించారని మరియు అనువర్తనాన్ని తిరిగి తెరిచారని నిర్ధారించుకోండి.",
     "@permissionNotGrantedYet": {
         "description": "Error message when permission is missing"
@@ -12309,6 +12305,7 @@
     "localAudioKeepRecentConfirmMessage": "7 రోజుల కంటే పాత ఆడియో ఈ ఫోన్ నుంచి తీసివేయబడుతుంది. మీ సంభాషణలు అలాగే ఉంటాయి; Omi క్లౌడ్‌లో ఉంచిన ఆడియో కూడా అలాగే ఉంటుంది.",
     "speakerClipPlay": "{time} వద్ద క్లిప్‌ను ప్లే చేయండి",
     "syncDetailsCouldNotUpload": "అప్‌లోడ్ కాలేదు",
+    "firstMemoryFreeTalkWatch": "మాట్లాడండి చాలు. మీ Apple Watch ఇప్పటికే వింటోంది.",
     "firstMemoryFreeTalkPhone": "మాట్లాడండి చాలు. ప్రస్తుతానికి Omi మీ ఫోన్ ద్వారా వింటోంది.",
     "consentPromiseEncrypted": "పంపేటప్పుడు, నిల్వ చేసినప్పుడు గుప్తీకరించబడతాయి.",
     "deviceUploadingQueue": "{duration} అప్‌లోడ్ అవుతోంది",
@@ -12322,6 +12319,7 @@
     "firstMemoryMicrophoneNeeded": "మీ మాటలు వినడానికి Omiకి మైక్రోఫోన్ అవసరం.",
     "firstMemoryAllowMicrophone": "మైక్రోఫోన్‌ను అనుమతించండి",
     "permissionPrimingLocationSample": "Samతో కాఫీ · నగర కేంద్రం",
+    "firstMemoryListeningWatch": "మీ Apple Watch ద్వారా వింటోంది",
     "firstMemoryListeningPhone": "మీ ఫోన్ ద్వారా వింటోంది",
     "permissionPrimingLocationTitle": "విషయాలు ఎక్కడ జరిగాయో గుర్తుంచుకోండి",
     "firstMemoryFreeTalkTitle": "ఈ వారం గురించి Omiకి చెప్పండి",

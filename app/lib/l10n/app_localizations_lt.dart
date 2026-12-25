@@ -1889,9 +1889,6 @@ class AppLocalizationsLt extends AppLocalizations {
       'Trikčių šalinimas:\n\n1. Įsitikinkite, kad Omi įdiegtas jūsų laikrodyje\n2. Atidarykite Omi programą savo laikrodyje\n3. Ieškokite leidimo iššokančio lango\n4. Paspauskite „Leisti\", kai bus paprašyta\n5. Programėlė jūsų laikrodyje užsidarys – atidarykite ją iš naujo\n6. Grįžkite ir paspauskite „Tęsti\" savo iPhone';
 
   @override
-  String get recordingStartedSuccessfully => 'Įrašymas pradėtas sėkmingai!';
-
-  @override
   String get permissionNotGrantedYet =>
       'Leidimas dar nesuteiktas. Įsitikinkite, kad leidote prieigą prie mikrofono ir iš naujo atidarėte programą savo laikrodyje.';
 
@@ -15948,6 +15945,9 @@ class AppLocalizationsLt extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Klausomasi per jūsų Omi';
 
   @override
+  String get firstMemoryListeningWatch => 'Klausomasi per jūsų „Apple Watch“';
+
+  @override
   String get firstMemoryListeningPhone => 'Klausomasi per jūsų telefoną';
 
   @override
@@ -15964,6 +15964,9 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Tiesiog kalbėkite. Jūsų Omi jau klausosi, mygtukų spausti nereikia.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Tiesiog kalbėkite. Jūsų „Apple Watch“ jau klausosi.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Tiesiog kalbėkite. Kol kas Omi klausosi per jūsų telefoną.';

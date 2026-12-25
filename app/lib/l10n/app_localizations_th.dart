@@ -1881,9 +1881,6 @@ class AppLocalizationsTh extends AppLocalizations {
       'วิธีแก้ปัญหา:\n\n1. ตรวจสอบว่าได้ติดตั้ง Omi บนนาฬิกาแล้ว\n2. เปิดแอป Omi บนนาฬิกาของคุณ\n3. มองหาป๊อปอัปสิทธิ์\n4. แตะ \"อนุญาต\" เมื่อได้รับแจ้ง\n5. แอปบนนาฬิกาจะปิด - เปิดใหม่\n6. กลับมาและแตะ \"ดำเนินการต่อ\" บน iPhone ของคุณ';
 
   @override
-  String get recordingStartedSuccessfully => 'เริ่มบันทึกสำเร็จ!';
-
-  @override
   String get permissionNotGrantedYet =>
       'ยังไม่ได้อนุญาตสิทธิ์ กรุณาตรวจสอบให้แน่ใจว่าคุณได้อนุญาตการเข้าถึงไมโครโฟนและเปิดแอปบนนาฬิกาใหม่แล้ว';
 
@@ -15852,6 +15849,9 @@ class AppLocalizationsTh extends AppLocalizations {
   String get firstMemoryListeningDevice => 'กำลังฟังผ่าน Omi ของคุณ';
 
   @override
+  String get firstMemoryListeningWatch => 'กำลังฟังผ่าน Apple Watch ของคุณ';
+
+  @override
   String get firstMemoryListeningPhone => 'กำลังฟังผ่านโทรศัพท์ของคุณ';
 
   @override
@@ -15868,6 +15868,9 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'พูดได้เลย Omi ของคุณกำลังฟังอยู่แล้ว ไม่ต้องกดปุ่มใด ๆ';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'พูดได้เลย Apple Watch ของคุณกำลังฟังอยู่แล้ว';
 
   @override
   String get firstMemoryFreeTalkPhone => 'พูดได้เลย ตอนนี้ Omi กำลังฟังผ่านโทรศัพท์ของคุณ';

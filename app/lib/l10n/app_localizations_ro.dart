@@ -1902,9 +1902,6 @@ class AppLocalizationsRo extends AppLocalizations {
       'Depanare:\n\n1. Asigurați-vă că Omi este instalat pe ceas\n2. Deschideți aplicația Omi pe ceas\n3. Căutați fereastra de permisiuni\n4. Apăsați „Permite” când vi se solicită\n5. Aplicația de pe ceas se va închide - redeschideți-o\n6. Reveniți și apăsați „Continuare” pe iPhone';
 
   @override
-  String get recordingStartedSuccessfully => 'Înregistrarea a început cu succes!';
-
-  @override
   String get permissionNotGrantedYet =>
       'Permisiunea nu a fost acordată încă. Te rugăm să te asiguri că ai permis accesul la microfon și ai redeschis aplicația pe ceas.';
 
@@ -15992,6 +15989,9 @@ class AppLocalizationsRo extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Ascultă prin Omi';
 
   @override
+  String get firstMemoryListeningWatch => 'Ascultă prin Apple Watch';
+
+  @override
   String get firstMemoryListeningPhone => 'Ascultă prin telefon';
 
   @override
@@ -16009,6 +16009,9 @@ class AppLocalizationsRo extends AppLocalizations {
   @override
   String get firstMemoryFreeTalkDevice =>
       'Vorbește pur și simplu. Omi te ascultă deja, nu trebuie să apeși niciun buton.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Vorbește pur și simplu. Apple Watch te ascultă deja.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Vorbește pur și simplu. Deocamdată, Omi ascultă prin telefon.';

@@ -1891,9 +1891,6 @@ class AppLocalizationsEt extends AppLocalizations {
       'Tõrkeotsing:\n\n1. Veenduge, et Omi on teie kellale installitud\n2. Avage Omi rakendus oma kellal\n3. Otsige loa hüpikakent\n4. Puudutage \"Luba\", kui küsitakse\n5. Rakendus teie kellal sulgub - avage see uuesti\n6. Tulge tagasi ja puudutage \"Jätka\" oma iPhone\'is';
 
   @override
-  String get recordingStartedSuccessfully => 'Salvestamine algas edukalt!';
-
-  @override
   String get permissionNotGrantedYet =>
       'Luba pole veel antud. Palun veenduge, et lubate mikrofoni juurdepääsu ja avasid rakenduse oma kellal uuesti.';
 
@@ -15921,6 +15918,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Kuulab sinu Omi kaudu';
 
   @override
+  String get firstMemoryListeningWatch => 'Kuulab sinu Apple Watchi kaudu';
+
+  @override
   String get firstMemoryListeningPhone => 'Kuulab sinu telefoni kaudu';
 
   @override
@@ -15937,6 +15937,9 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Lihtsalt räägi. Sinu Omi juba kuulab, nuppe pole vaja vajutada.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Lihtsalt räägi. Sinu Apple Watch juba kuulab.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Lihtsalt räägi. Praegu kuulab Omi sinu telefoni kaudu.';

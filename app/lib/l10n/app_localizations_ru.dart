@@ -1898,9 +1898,6 @@ class AppLocalizationsRu extends AppLocalizations {
       'Устранение неполадок:\n\n1. Убедитесь, что Omi установлен на ваших часах\n2. Откройте приложение Omi на ваших часах\n3. Найдите всплывающее окно с разрешением\n4. Нажмите \"Разрешить\" при запросе\n5. Приложение на часах закроется - откройте его снова\n6. Вернитесь и нажмите \"Продолжить\" на вашем iPhone';
 
   @override
-  String get recordingStartedSuccessfully => 'Запись успешно начата!';
-
-  @override
   String get permissionNotGrantedYet =>
       'Разрешение ещё не предоставлено. Пожалуйста, убедитесь, что вы разрешили доступ к микрофону и открыли приложение на часах заново.';
 
@@ -15975,6 +15972,9 @@ class AppLocalizationsRu extends AppLocalizations {
   String get firstMemoryListeningDevice => 'Слушаем через Omi';
 
   @override
+  String get firstMemoryListeningWatch => 'Слушаем через Apple Watch';
+
+  @override
   String get firstMemoryListeningPhone => 'Слушаем через телефон';
 
   @override
@@ -15991,6 +15991,9 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get firstMemoryFreeTalkDevice => 'Просто говорите. Ваш Omi уже слушает, нажимать кнопки не нужно.';
+
+  @override
+  String get firstMemoryFreeTalkWatch => 'Просто говорите. Ваши Apple Watch уже слушают.';
 
   @override
   String get firstMemoryFreeTalkPhone => 'Просто говорите. Пока Omi слушает через телефон.';

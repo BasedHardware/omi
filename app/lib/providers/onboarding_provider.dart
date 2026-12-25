@@ -118,6 +118,16 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
   /// when the reader leaves the screen.
   final Set<String> _saving = {};
   bool isSaving(BtDevice device) => _saving.contains(device.id.toUpperCase());
+
+  /// A connect that does not run through [handleTap] (an Apple Watch): pairing screens wait for it as they
+  /// do for a tapped device, until null.
+  void holdPairing(BtDevice? device) {
+    if (_isDisposed) return;
+    isClicked = device != null;
+    connectingToDeviceId = device?.id;
+    notifyListeners();
+  }
+
   int _scanEpoch = 0;
   bool _reportNativeScanBlocks = false;
   final OnboardingPermissionDecisionLog _permissionDecisions = OnboardingPermissionDecisionLog();
