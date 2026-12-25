@@ -515,15 +515,18 @@ Future<bool> deletePerson(String personId) async {
   return response.statusCode == 204;
 }
 
+/// Sent once: the server deletes by position, so a repeat after a lost answer would delete the next sample.
+/// False when it was refused or when the answer is unknown.
 Future<bool> deletePersonSpeechSample(String personId, int sampleIndex) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/users/people/$personId/speech-samples/$sampleIndex',
     headers: {},
     method: 'DELETE',
     body: '',
+    retries: 0,
   );
   if (response == null) return false;
-  Logger.debug('deletePersonSpeechSample response: ${response.body}');
+  Logger.debug('deletePersonSpeechSample: ${response.statusCode}');
   return response.statusCode == 200;
 }
 

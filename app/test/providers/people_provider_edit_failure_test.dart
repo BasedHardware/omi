@@ -77,6 +77,41 @@ void main() {
     expect(SharedPreferencesUtil().cachedPeople.map((person) => person.id), [alice.id, bob.id]);
   });
 
+  test('after a lost answer no sample is deleted until the list was read again', () async {
+    final stored = ['a.wav', 'b.wav', 'c.wav'];
+    Person voice() => Person(
+          id: 'voice',
+          name: 'Alice',
+          createdAt: DateTime(2026),
+          updatedAt: DateTime(2026),
+          speechSamples: [...stored],
+        );
+    var reachable = true, loads = 0;
+    final provider = PeopleProvider(
+      // The server deletes what is at that position; the first answer is lost.
+      deleteSample: (_, index) async {
+        stored.removeAt(index);
+        return stored.length < 2;
+      },
+      loadPeople: () async {
+        loads++;
+        return reachable ? PeopleListResponse(people: [voice()]) : null;
+      },
+    );
+    provider.people = [voice()];
+
+    reachable = false;
+    await provider.deletePersonSample('voice', 'a.wav');
+    expect(loads, 1, reason: 'the list is read again');
+    await provider.deletePersonSample('voice', 'b.wav');
+    expect(stored, ['b.wav', 'c.wav'], reason: 'its position is not known, so nothing is sent');
+
+    reachable = true;
+    await provider.deletePersonSample('voice', 'b.wav');
+    expect(stored, ['c.wav']);
+    expect(provider.people.single.speechSamples, ['c.wav']);
+  });
+
   test('deleting one of several samples keeps readiness until refresh', () async {
     final person = Person(
       id: 'voice',
