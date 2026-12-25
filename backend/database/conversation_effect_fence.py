@@ -68,6 +68,17 @@ class GoConversationEffectSource(ConversationEffectSource):
             raise ConversationEffectSourceChanged('Go conversation effect source changed')
 
 
+@dataclass(frozen=True)
+class UndeletedConversation(ConversationEffectSource):
+    """Authority that only a deletion takes away. Later speech, an edit or a merge does not."""
+
+    revision: int | None = None
+    owner_epoch: int | None = None
+
+    def validate(self, transaction, client, uid: str) -> None:
+        require_conversation_not_tombstoned(transaction, client, uid, self.conversation_id)
+
+
 def _revision_matches(row: Mapping[str, Any], expected: int | None) -> bool:
     revision = row.get('sync_content_revision')
     return (revision is None or type(revision) is int) and revision == expected
@@ -87,10 +98,14 @@ class ProfileConversationInput:
             raise ConversationEffectSourceChanged('profile conversation input changed')
 
 
-def require_conversation_not_tombstoned(transaction, client, uid: str, conversation_id: str) -> None:
+def conversation_tombstoned(transaction, client, uid: str, conversation_id: str) -> bool:
+    """A delete writes this marker first and can fail before it flags the row, so the row alone proves nothing."""
     user = client.collection('users').document(uid)
-    tombstone = user.collection(TOMBSTONES).document(conversation_id).get(transaction=transaction)
-    if tombstone.exists:
+    return user.collection(TOMBSTONES).document(conversation_id).get(transaction=transaction).exists
+
+
+def require_conversation_not_tombstoned(transaction, client, uid: str, conversation_id: str) -> None:
+    if conversation_tombstoned(transaction, client, uid, conversation_id):
         raise ConversationEffectSourceChanged('conversation effect source unavailable')
 
 

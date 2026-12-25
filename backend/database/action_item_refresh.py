@@ -16,6 +16,7 @@ from google.cloud.firestore_v1 import FieldFilter
 from database.space_store import FirestoreSpaceStore
 from database.action_item_fence import fenced_action_item_commit
 from database._client import get_firestore_client, run_transactional
+from database.conversation_effect_fence import conversation_tombstoned
 from database.action_items import typed_doc
 from database.action_items import _prepare_action_item_for_write  # pyright: ignore[reportPrivateUsage]
 from database.action_items_cache import bump_action_items_list_version
@@ -63,7 +64,11 @@ def reconcile(
         transaction = space_tx.transaction
         tasks = space_tx.action_items
         conversation = typed_doc(conversation_ref.get(transaction=transaction))
-        if not conversation or conversation.get('deleted'):
+        if (
+            not conversation
+            or conversation.get('deleted')
+            or conversation_tombstoned(transaction, client, uid, conversation_id)
+        ):
             successor = conversation.get('sync_merged_into') if conversation else None
             raise RefreshConversationUnavailable(successor if isinstance(successor, str) and successor else None)
         if donor_id is None and conversation.get('sync_content_revision') != expected_revision:
@@ -145,7 +150,11 @@ def claim_delivery(uid: str, conversation_id: str, task_ids: list[str], *, fires
         refs = [user.collection('action_items').document(task_id) for task_id in dict.fromkeys(task_ids)]
         rows = [(ref, typed_doc(ref.get(transaction=transaction))) for ref in refs]
         result = []
-        if not conversation or conversation.get('deleted'):
+        if (
+            not conversation
+            or conversation.get('deleted')
+            or conversation_tombstoned(transaction, client, uid, conversation_id)
+        ):
             return result
         for ref, row in rows:
             if (

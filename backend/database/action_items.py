@@ -41,6 +41,7 @@ from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database.action_items_cache import bump_action_items_list_version
+from database.conversation_effect_fence import require_conversation_not_tombstoned
 from database.conversations_v3_undo_removals import removal_ref
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from database.action_item_codec import (
@@ -329,6 +330,7 @@ def create_action_items_batch(
     *,
     document_ids: Optional[List[Optional[str]]] = None,
     check_undo_removals: bool = False,
+    source_conversation_id: Optional[str] = None,
 ) -> List[str]:
     """
     Create multiple action items in a batch operation.
@@ -337,12 +339,16 @@ def create_action_items_batch(
         uid: User ID
         action_items_data: List of action item data dictionaries
         document_ids: Optional per-item ids; a None entry gets a fresh Firestore id
+        source_conversation_id: Refuse the whole batch if this conversation was deleted
 
     Returns:
         List of created action item IDs
     """
     return FirestoreActionItems(uid, firestore_client=db).create_documents(
-        action_items_data, document_ids=document_ids, check_undo_removals=check_undo_removals
+        action_items_data,
+        document_ids=document_ids,
+        check_undo_removals=check_undo_removals,
+        source_conversation_id=source_conversation_id,
     )
 
 
@@ -1534,6 +1540,7 @@ class FirestoreActionItems:
         *,
         document_ids: Optional[List[Optional[str]]] = None,
         check_undo_removals: bool = False,
+        source_conversation_id: Optional[str] = None,
     ) -> List[str]:
         uid = self.space_id
         '\n        Create multiple action items in a batch operation.\n\n        Args:\n            uid: User ID\n            action_items_data: List of action item data dictionaries\n            document_ids: Optional per-item ids; a None entry gets a fresh Firestore id\n\n        Returns:\n            List of created action item IDs\n        '
@@ -1585,6 +1592,8 @@ class FirestoreActionItems:
                     )
             if check_undo_removals:
                 _check_undo_removals(user_ref, prepared_items, write_transaction)
+            if source_conversation_id is not None:
+                require_conversation_not_tombstoned(write_transaction, self.client, uid, source_conversation_id)
             for doc_ref, item in zip(document_refs, prepared_items):
                 self._transaction_write(
                     write_transaction, 'set', doc_ref, {**item, 'account_generation': account_generation}
