@@ -30,8 +30,8 @@ export const captureLiveStore = {
   },
   /** Mark the current transcript saved and broadcast the segments so the UI
    *  window can turn them into a pending (optimistically-titled) conversation. */
-  saved(segments: TranscriptLine[]): void {
+  saved(segments: TranscriptLine[], startedAt: number): void {
     liveConversation.markSaved()
-    emit({ op: 'saved', segments })
+    emit({ op: 'saved', segments, startedAt })
   }
 }

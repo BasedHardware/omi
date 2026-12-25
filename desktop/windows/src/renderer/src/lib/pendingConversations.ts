@@ -19,10 +19,10 @@ function segmentsToTranscript(segments: TranscriptLine[]): string {
  * on the slow backend. The placeholder is dropped by reconcilePending once the
  * backend's real cloud conversation for the same window arrives.
  */
-export function createPendingConversation(segments: TranscriptLine[]): void {
+export function createPendingConversation(segments: TranscriptLine[], startedAt: number): void {
   const transcript = segmentsToTranscript(segments)
   if (!transcript) return
-  const id = addPendingConversation(transcript)
+  const id = addPendingConversation(transcript, startedAt)
   void generateConversationTopic(transcript, getPreferences().language).then((t) => {
     if (!t) return
     setPendingTopic(id, t.title, t.emoji) // the Conversations list

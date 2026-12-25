@@ -61,7 +61,7 @@ describe('applyRemoteOp', () => {
   it('snaps to the saved segments, flags saved, then clears on the next append', () => {
     liveConversation.applyRemoteOp({ op: 'append', line: line('a', 'hi') })
     const saved = [line('a', 'hi'), line('b', 'bye')]
-    liveConversation.applyRemoteOp({ op: 'saved', segments: saved })
+    liveConversation.applyRemoteOp({ op: 'saved', segments: saved, startedAt: 0 })
     expect(liveConversation.isSaved()).toBe(true)
     expect(liveConversation.getSegments()).toEqual(saved)
     liveConversation.applyRemoteOp({ op: 'append', line: line('c', 'next') })

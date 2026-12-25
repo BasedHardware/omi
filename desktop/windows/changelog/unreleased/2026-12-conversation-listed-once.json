@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "A conversation that just finished is no longer listed twice for a few minutes."
+  ]
+}

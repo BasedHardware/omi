@@ -340,8 +340,9 @@ export type LiveStoreOp =
   | { op: 'status'; status: 'idle' | 'connecting' | 'live' | 'error'; error?: string }
   | { op: 'append'; line: TranscriptLine }
   // The current conversation was finalized/saved; the UI window turns these
-  // segments into a pending (optimistically-titled) conversation row.
-  | { op: 'saved'; segments: TranscriptLine[] }
+  // segments into a pending (optimistically-titled) conversation row. `startedAt`
+  // (epoch ms) is what the server's own row for it is matched on.
+  | { op: 'saved'; segments: TranscriptLine[]; startedAt: number }
 
 /** An event sent from the capture window to a UI window (routed to the owning
  *  window when it carries an owner, else broadcast to all non-capture windows). */

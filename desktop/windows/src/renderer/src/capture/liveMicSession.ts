@@ -220,7 +220,7 @@ export function startLiveMicSession(canResume: () => boolean = () => false): Liv
   // segments (the UI window titles + lists them) and keep them on the live screen
   // flagged "saved", then start a fresh session so capture continues.
   const saveCurrent = (): void => {
-    captureLiveStore.saved(captureLiveStore.getSegments())
+    captureLiveStore.saved(captureLiveStore.getSegments(), conversationStartedAt)
   }
 
   // Reconnect exhausted: the backend was unreachable, so its own conversation was
