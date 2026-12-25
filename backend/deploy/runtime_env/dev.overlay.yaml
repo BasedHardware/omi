@@ -356,6 +356,9 @@ overlay:
         # Repeat-work switches resolve from code defaults since 2026-11-01; deploy
         # removes live leftovers so the env never restates the default.
         - REPEAT_WORK_REVISION_ENABLED
+        # Development OAuth routes through api.omi.me (prod); dev services verify
+        # Firebase ID tokens directly without minting custom tokens.
+        - FIREBASE_SIGNER_SERVICE_ACCOUNT
         secrets:
           POSTHOG_PROJECT_API_KEY:
             secret: POSTHOG_PROJECT_API_KEY
@@ -414,8 +417,6 @@ overlay:
             value: based-hardware-prod-screen-frames
           OMI_CUSTOMER_DATA_PROJECT:
             value: based-hardware
-          FIREBASE_SIGNER_SERVICE_ACCOUNT:
-            value: dev-auth-token-signer@based-hardware.iam.gserviceaccount.com
           GOOGLE_CLOUD_PROJECT:
             value: based-hardware
           OMI_PARITY_PACK_CAPTURE:
