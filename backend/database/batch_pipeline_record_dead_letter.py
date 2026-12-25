@@ -19,6 +19,7 @@ def requeue_record(store, segment_id, now):
             available_at=now,
             merge_pending=False,
             dead_letter_reason=None,
+            record_refusal_code=None,
             record_dead_letter_at=None,
             record_dead_letter_deadline_at=None,
         )

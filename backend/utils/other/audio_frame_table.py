@@ -76,6 +76,16 @@ def monotonic_frame_start(start: float, previous_end: float | None) -> float:
     return start
 
 
+# Every refusal of validate_frames: the pack's own bytes and manifest are intact, but its frames have no
+# trustworthy place in the recording.
+FRAME_TABLE_REFUSALS = {
+    'invalid capture frame table': 'frame_table_shape',
+    'invalid capture frame': 'frame_field',
+    'capture frames overlap': 'frame_overlap',
+    'capture gap marker differs from frame positions': 'frame_gap_marker',
+}
+
+
 class CaptureFrameOverlap(ValueError):
     """An immutable frame table violates capture order."""
 
@@ -343,14 +353,15 @@ def _manifest(
     manifest = json.loads(raw)
     if manifest['schema'] != 'audio_custody_v1':
         raise ValueError('unknown capture frame schema')
+    # Before the frames: a manifest of other media says nothing about this pack, not even that it is unreadable.
+    if expected_media is not None and manifest['media'] != expected_media:
+        raise ValueError('capture frame media mismatch')
     if require_frame_schema:
         if manifest['capture'].get('frame_schema') != FRAME_SCHEMA:
             raise ValueError('unknown capture frame schema')
         validate_frames(manifest['frames'], int(manifest['capture']['sample_rate']))
     else:
         validate_frames(manifest['frames'], int(manifest['capture']['sample_rate']), allow_empty=True)
-    if expected_media is not None and manifest['media'] != expected_media:
-        raise ValueError('capture frame media mismatch')
     if expected_gap_count is not None:
         # The writer counts both discontinuities and retained zero-sample frames.
         frames = manifest['frames']

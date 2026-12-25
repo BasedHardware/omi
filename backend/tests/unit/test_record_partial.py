@@ -1098,15 +1098,49 @@ async def test_custody_fence_old_partial_pass_then_bytes_land_is_rerun(source, a
         wake_partial(source[0], 'synthetic', 'record', NOW)
     custody.finish('synthetic', 'record', 'custody:interleaving', accepted=accepted, firestore_client=source[1])
     assert source[1].rows[ROW].get('record_upload_revision', 0) == revision + accepted
-    # An incomplete old plan may finish its old page, but the new revision and
-    # changed inventory schedule a subsequent generation containing these bytes.
-    assert pending(source)['partial_run']['next_inventory_at'] == NOW
+    # Nothing of the old plan was admitted, so the new revision and changed
+    # inventory schedule a subsequent generation containing these bytes at once.
+    assert pending(source)['partial_run']['rescan_pending']
     assert not source[1].rows[ROW]['record_upload_sessions']
     await audio.drain()
+    assert pending(source)['partial_run']['next_inventory_at'] == NOW
+    await audio.drain()
     run = pending(source)['partial_run']
-    assert run['generation'] == 2
+    assert run['generation'] == 2 and 'rescan_pending' not in run
     plan = audio.artifacts.load_record_plan(record_partial.seed_for(pending(source)), run['plan_uri'])
     assert any(ref['path'] == audio.chunks[-1]['path'] for _, _, refs in plan['units'] for ref in refs)
+
+
+@pytest.mark.parametrize('stuck', ['quarantine_parked', 'dead'])
+async def test_new_audio_waits_for_a_page_in_work_but_not_for_a_stuck_one(source, audio, stuck):
+    from utils.batch_pipeline.record_lease_append import wake_partial
+
+    for start in (100, 500, 900):  # Three units of one page.
+        audio.add(start)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    await audio.drain()
+    content = record_partial.page_content(pending(source)['partial_run'])
+    assert source[0].run(lambda tx: tx.get('content', f'synthetic/{content}'))['status'] != 'completed'
+
+    def settle(*states):
+        for index, state in enumerate(states):
+            source[1].rows['batch_pipeline_dev_jobs', record_partial.digest([content, index])]['state'] = state
+
+    settle('committed', stuck, 'allowance_held')
+    audio.add(1300)
+    wake_partial(source[0], 'synthetic', 'record', NOW)
+    await audio.drain()
+    settle('committed', stuck, 'committed')
+    await audio.drain(NOW + 3599)  # The units are looked at once an hour.
+    assert record_partial.page_content(pending(source)['partial_run']) == content
+    await audio.drain(NOW + 3600)
+    await audio.drain(NOW + 3600)
+    run = pending(source)['partial_run']
+    assert run['generation'] == 2 and not {'rescan_pending', 'rescan_check_at'} & run.keys()
+    plan = audio.artifacts.load_record_plan(record_partial.seed_for(pending(source)), run['plan_uri'])
+    # What was recognized is not recognized again.
+    assert [start for start, _, _ in plan['units']] == [500, 1300]
 
 
 @pytest.mark.parametrize('writer', ['renew', 'begin'])

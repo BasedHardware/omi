@@ -19,6 +19,8 @@ from database import record_token_lease_metrics as lease_metrics
 from config import record_seal_rules as lease
 from utils.batch_pipeline.input_retention import sync_input_age_deleted
 
+# A recording whose audio is deleted, or is being deleted, starts no new work.
+GONE = ('deleted', 'discarded', 'deleted_spans', 'v3_audio_purge_pending', 'v3_audio_erased', 'sync_merged_into')
 PAYER_REFUSALS = Counter('omi_record_audio_partial_byok_refusals_total', 'Partial finishes refused for BYOK')
 
 
@@ -32,6 +34,8 @@ def continuation_refusal(store, pending):
             return 'state_changed'
         if row.get('discarded'):
             return 'discarded_refused'
+        if any(row.get(key) for key in ('deleted', 'v3_audio_purge_pending', 'v3_audio_erased')):
+            return 'state_changed'
         if (job.get('policy') or {}).get('provider_reason') == 'byok':
             return 'byok_refused'
         if job.get('state') != 'record_pending':
@@ -186,6 +190,53 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
         return result
     except BatchPrivacyBlocked:
         return 'privacy_refused'
+
+
+def admit_with_gaps(store, pending, barrier, *, now):
+    """Continue a waiting recording as a partial one. False: it is not the untouched recording that was read."""
+    uid, cid, segment = pending['owner_id'], pending['conversation_id'], pending['segment_id']
+    row_ref = store.client.collection('users').document(uid).collection('conversations').document(cid)
+
+    @firestore.transactional
+    def commit(raw):
+        tx = FirestoreTransaction(store.client, store.namespace, raw)
+        row = tx.get('conversations', f'{uid}/{cid}')
+        job = tx.get('jobs', segment)
+        if (
+            RETAINED_AT in row
+            or not config.enabled()
+            or job.get('state') != 'record_pending'
+            or job.get('partial_coordinator')
+            or job.get('projection_binding')
+            or (job.get('policy') or {}).get('provider_reason') == 'byok'
+            # Nothing of it was ever admitted, so nothing can be recognized or billed a second time.
+            or tx.get('content', f"{uid}/{job.get('record_content_id')}")
+            or tx.get('intakes', f"bp_{job.get('record_content_id')}")
+            or any(row.get(key) for key in GONE)
+            or row.get('uses_custom_stt')
+            or not row.get('private_cloud_sync_enabled')
+            or row.get('data_protection_level') not in {None, 'standard', 'enhanced'}
+        ):
+            return False
+        require_record_audio_barrier(row, expected=barrier)
+        tx.check_privacy(uid, (cid,), expected_generation=pending['privacy_generation'])
+        mark = {
+            'version': 1,
+            'reason': 'tail_lost_or_unproven',
+            'finished_at': row['finished_at'],
+            'upload_revision': row.get('record_upload_revision'),
+            'generation': 0,
+            'applied_generation': 0,
+            'finished_partial_at': datetime.fromtimestamp(now, timezone.utc),
+        }
+        job.update(partial_coordinator=True, partial_reason=mark['reason'], available_at=now)
+        job.pop('record_raw_gap', None)
+        tx.put('jobs', segment, job)
+        tx.flush()
+        raw.update(row_ref, {'record_audio_closed': False, 'record_audio_partial': mark})
+        return True
+
+    return run_transactional(store.client, commit, transient=True)
 
 
 def update_run(store, pending, barrier, expected_run, run, *, now, applied=False, completed_page=None):

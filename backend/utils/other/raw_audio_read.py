@@ -20,6 +20,7 @@ from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.other.raw_audio import WAL_FORMAT, decode_capture, decode_capture_frames
 from utils.other.audio_frame_table import (
     FRAME_SCHEMA,
+    FRAME_TABLE_REFUSALS,
     committed_frames,
     entries,
     gapped_frames,
@@ -233,11 +234,12 @@ def list_packs(
                     )
                 manifest = manifests.get(media_name(blob.name, uid))
                 if manifest is None:
-                    skip('ambiguous_manifest' if media_name(blob.name, uid) in manifests else 'missing_manifest')
+                    code = 'ambiguous_manifest' if media_name(blob.name, uid) in manifests else 'missing_manifest'
+                    skip(code)
                     if strict:
                         raise ValueError(RAW_CAPTURE_NO_MANIFEST)
                     if refusals is not None:
-                        refusals.append(_refusal(start, end, RAW_CAPTURE_NO_MANIFEST))
+                        refusals.append(_refusal(start, end, RAW_CAPTURE_NO_MANIFEST, code))
                     continue
                 frames, rate = unframed_frames(
                     bucket,
@@ -269,12 +271,12 @@ def list_packs(
                     raise TimeoutError('raw capture index budget exhausted')
             else:
                 packs.append(source)
-        except (KeyError, ValueError, TypeError, NotFound):
+        except (KeyError, ValueError, TypeError, NotFound) as error:
             skip('invalid')
             if strict:
                 raise
             if refusals is not None:
-                refusals.append(_refusal(start, end, UNCOVERED_RAW_INVALID))
+                refusals.append(_refusal(start, end, UNCOVERED_RAW_INVALID, FRAME_TABLE_REFUSALS.get(str(error))))
             continue
     result = sorted(packs, key=lambda item: item['timestamp'])
     if source_metadata:
@@ -286,20 +288,28 @@ def list_packs(
     return result
 
 
-def _refusal(start, end, reason):
+def _refusal(start, end, reason, code=None):
+    """``code``: why the pack's frames cannot be placed. None: anything else, broken integrity included."""
     # A pack without valid capture bounds was never a placeable source in any
     # listing mode, so it cannot leave a hole in the units: stay tolerant.
     if start is None or end is None or not span_valid(start, end):
         return None
     span = {'start': start, 'samples': round((end - start) * 16000), 'sample_rate': 16000}
-    return {'timestamp': start, 'raw_end': end, 'span': span, 'reason': reason}
+    return {'timestamp': start, 'raw_end': end, 'span': span, 'reason': reason, 'code': code}
 
 
-def raise_uncovered_refusals(refusals, chunks):
-    """Strict admission: a skipped pack refuses only when encoded chunks leave part of it uncovered."""
+def raise_uncovered_refusals(refusals, chunks, gaps=None):
+    """Strict admission: a skipped pack refuses only when encoded chunks leave part of it uncovered.
+
+    ``gaps``: receives those parts of a pack whose frames cannot be placed, instead of the refusal.
+    """
     for refusal in refusals:
-        if refusal is not None and uncovered_raw_packs([refusal], chunks):
+        uncovered = uncovered_raw_packs([refusal], chunks) if refusal is not None else []
+        if not uncovered:
+            continue
+        if gaps is None or refusal['code'] is None:
             raise ValueError(refusal['reason'])
+        gaps.extend(uncovered)
 
 
 def raw_chunks_for_listing(
@@ -320,6 +330,7 @@ def raw_chunks_for_listing(
     on_archive_error=None,
     strict_raw=False,
     skipped=None,
+    raw_gaps=None,
 ):
     """Playback may fall back; independent replay proof requires a fresh complete inventory."""
     if not enabled:
@@ -360,7 +371,7 @@ def raw_chunks_for_listing(
                 if any(pack['timestamp'] <= stamp < pack['raw_end'] for stamp in stamps)
             )
         if refusals:
-            raise_uncovered_refusals(refusals, chunks)
+            raise_uncovered_refusals(refusals, chunks, raw_gaps)
         if max_count is not None and len(chunks) + len(raw_chunks) > max_count:
             raise TimeoutError('speaker audio listing budget exhausted')
         return raw_chunks

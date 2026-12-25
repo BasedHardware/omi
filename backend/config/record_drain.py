@@ -111,11 +111,14 @@ PYTHON_SERVING_OFF = 'python batch serving off'
 # A custody manifest can still land after the media, so both back off by age.
 RAW_CAPTURE_NO_MANIFEST = 'raw capture has no unique custody manifest'
 UNCOVERED_RAW_INVALID = 'uncovered raw capture is invalid'
+# The recording can do without its unreadable pack once nothing has changed for a while (record_raw_gaps).
+RAW_GAP_NOT_SETTLED = 'unreadable raw capture not settled yet'
 FAILURE_BACKOFF_REASONS = frozenset(
     {
         PYTHON_SERVING_OFF,
         RAW_CAPTURE_NO_MANIFEST,
         UNCOVERED_RAW_INVALID,
+        RAW_GAP_NOT_SETTLED,
         'retained capture not durable yet',
         'retained capture tail not durable yet',
         'retained capture finish missing',
@@ -139,6 +142,7 @@ TRANSIENT_RECORD_ADMISSION_BACKOFF = frozenset(
         PYTHON_SERVING_OFF,
         RAW_CAPTURE_NO_MANIFEST,
         UNCOVERED_RAW_INVALID,
+        RAW_GAP_NOT_SETTLED,
         'retained capture not durable yet',
         'retained capture tail not durable yet',
         'retained capture finish missing',
