@@ -15,7 +15,7 @@ from google.api_core.exceptions import Aborted
 
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from database import action_item_refresh as db
-from database.action_item_refresh_policy import RECEIPT, kept_wordings, key, rewordings
+from database.action_item_refresh_policy import RECEIPT, carry, kept_wordings, key, rewordings
 from database.conversation_markers import ConversationMarkersUnavailable
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
 from utils.conversations import action_item_refresh as flow, export_marker
@@ -255,6 +255,14 @@ A, B, C, D = (key(text) for text in ('Send the draft', 'Water the plants', 'Pay 
         ({'a': 'Pay the rent', 'b': 'Water the plants'}, ['a'], ['Send the draft'], {}, {C: ['a']}),
         # The receipt knows whose the other wording is.
         ({'a': 'Pay the rent', 'b': 'Send the draft'}, ['a'], ['Send the draft'], {A: ['b']}, {C: ['a']}),
+        # The same with a second wording of an untouched task.
+        (
+            {'a': 'Pay the rent', 'b': 'Water the plants'},
+            ['a'],
+            ['Send the draft', 'Water the plants'],
+            {A: ['b'], B: ['b']},
+            {C: ['a']},
+        ),
         # A receipt remembers older wordings, and tasks removed since. The untouched task's own go with it.
         (
             {'a': 'Send the draft', 'b': 'Water the plants'},
@@ -292,6 +300,42 @@ def test_a_merge_knows_a_kept_task_in_longer_or_shorter_words(kept, said, repeat
     assert found == {key(said[index]): ['k0'] for index in repeated}
     assert rewordings(rows, [heard(text, 'other') for text in said], {}) == {}
     assert rewordings({i: {**row, 'deleted': True} for i, row in rows.items()}, [heard(said[0], 'line')], {}) == {}
+
+
+@pytest.mark.parametrize(
+    'source, kept, receipt, own, moving, copies',
+    [
+        # The merged notes put a kept task in other words, or in the words it had once.
+        ({'a': 'Call the plumber'}, ['a'], {}, 'Call the plumber about the leak', ['a'], ['new']),
+        ({'a': 'Ring Bob'}, ['a'], {A: ['a']}, 'Send the draft', ['a'], ['new']),
+        # Nobody touched b. No other task says it, and the merged notes will not: an equal one is done or removed.
+        ({'a!': 'Send Ann Lee the contract', 'b': 'Send Ann Lee the final contract'}, ['a'], {}, '', ['a', 'b'], []),
+        ({'a': 'Call the plumber', 'b': 'Call the plumber about the leak'}, ['a'], {}, '', ['a', 'b'], []),
+        # A hidden copy of a removed task comes back with nothing.
+        ({'a!': 'Send the draft', 'b!': 'Send the draft'}, ['a'], {}, '', ['a'], []),
+        # The merged notes' own copy goes, so it does not stand for b.
+        (
+            {'a!': 'Ring Bob', 'b': 'Send Ann Lee the final contract'},
+            ['a'],
+            {key('Send Ann Lee the contract'): ['a']},
+            'Send Ann Lee the contract',
+            ['a', 'b'],
+            ['new'],
+        ),
+    ],
+)
+def test_which_tasks_of_a_source_go_on(source, kept, receipt, own, moving, copies):
+    said = lambda text, **more: {
+        'description': text,
+        'source': 'conversation',
+        'provenance': [{'transcript_segment_ids': ['line']}],
+        **more,
+    }
+    rows = {i.rstrip('!'): said(text, deleted=i.endswith('!')) for i, text in source.items()}
+    new = {'new': said(own)} if own else {}
+    listed = [row['description'] for row in rows.values()]
+    found = carry(rows, {i: rows[i] for i in kept}, listed, {'keys': receipt}, new, new, {})
+    assert (sorted(found[1]), sorted(found[2])) == (moving, copies)
 
 
 def test_edits_and_hard_deletion_after_enrollment_are_not_recreated(world):

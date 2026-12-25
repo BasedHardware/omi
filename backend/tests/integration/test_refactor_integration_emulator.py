@@ -534,13 +534,20 @@ def test_a_merge_keeps_and_counts_a_task_that_does_not_say_who_wrote_it(world, m
     client, owner, user, target = _merged_world(world, monkeypatch)
     count = lambda outcome: action_item_refresh.CARRIED.labels(outcome)._value.get()
     before = {outcome: count(outcome) for outcome in ('kept', 'kept_unknown', 'copy_hidden')}
-    for number, fields in enumerate(({'description': 'Old one'}, {'description': '', 'source': 'manual'})):
+    now = datetime.now(timezone.utc)
+    for number, fields in enumerate(
+        (
+            {'description': 'Old one'},
+            {'description': 'Another', 'updated_at': now},
+            {'description': '', 'source': 'manual'},
+        )
+    ):
         user.collection('action_items').document(f't{number}').set({'conversation_id': 'a', **fields})
     worker._delete_conversation_tasks(owner, 'a', target.id)
-    assert set(_tasks(user, target.id)) == {'Old one', ''}
+    assert set(_tasks(user, target.id)) == {'Old one', 'Another', ''}
     assert {outcome: count(outcome) - before[outcome] for outcome in before} == {
         'kept': 1,
-        'kept_unknown': 1,
+        'kept_unknown': 2,
         'copy_hidden': 0,
     }
 
@@ -597,6 +604,15 @@ def test_a_merge_keeps_tasks_whose_times_went_lost_in_a_database_copy(world, mon
     assert action_item_refresh.CARRIED.labels('kept_unknown')._value.get() == unknown + 1
     # Its first wording is in the notes only, so the merged notes do not write it again.
     assert _living(user, target.id) == ['Book a room', 'Call Bob the plumber'] + ['Older'] * by_refresh
+
+
+def test_a_merge_keeps_a_task_that_took_over_a_completion(world, monkeypatch):
+    client, owner, user, target = _merged_world(world, monkeypatch)
+    _notes_write(owner, 'a', 'Call the plumber')
+    # As when a copy its owner had done was joined to it: nothing says when.
+    user.collection('action_items').document(_task_id(user, 'Call the plumber')).update({'completed': True})
+    _merge(owner, target, 'Call the plumber')
+    assert _tasks(user, target.id)['Call the plumber']['completed']
 
 
 def test_a_merge_keeps_a_task_that_is_in_a_task_app_already(world, monkeypatch):

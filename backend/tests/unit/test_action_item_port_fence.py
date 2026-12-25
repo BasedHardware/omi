@@ -56,6 +56,16 @@ def test_uow_tickets_are_busy_at_commit_and_effects_follow_commit(redis, monkeyp
     assert versions.version(UID) not in (before, None)
 
 
+def test_a_staged_delete_forgets_what_was_built_from_the_task_after_the_commit(redis, monkeypatch):
+    events = []
+    client = StrictFirestore({('users', UID, 'action_items', 'task'): {'description': 'Synthetic'}})
+    commit = StrictFirestoreTransaction._commit
+    monkeypatch.setattr(StrictFirestoreTransaction, '_commit', lambda tx: (commit(tx), events.append('commit'))[0])
+    monkeypatch.setattr(action_items, '_purge_proactivity_source', lambda uid, task_id: events.append((uid, task_id)))
+    FirestoreSpaceStore(UID, firestore_client=client).run(lambda tx: tx.action_items.stage_write('delete', 'task'))
+    assert events == ['commit', (UID, 'task')] and not client.rows
+
+
 def test_read_only_uow_takes_no_ticket(redis, monkeypatch):
     store = FirestoreSpaceStore(UID, firestore_client=StrictFirestore({}))
     before = versions.version(UID)

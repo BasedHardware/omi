@@ -151,7 +151,7 @@ def carry(
         for identity in {**ledger, **keys}
     }
     moving = dict(kept)
-    known = {**{task_id: row for task_id, row in there.items() if task_id not in copies}, **kept}
+    known = {**there, **{task_id: {**row, 'deleted': True} for task_id, row in copies.items()}, **kept}
     for task_id, row in sorted(rows.items()):
         if task_id in kept or not _lives(row):
             continue
