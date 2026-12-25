@@ -512,7 +512,9 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
     if (!selection.canEdit(widget.conversation)) return;
     if (widget.canStartEditing != null && !widget.canStartEditing!()) return;
     OmiHaptics.medium();
-    final controller = TextEditingController(text: currentContent);
+    // Text whose save failed comes back into the editor instead of being typed again.
+    final unsaved = context.read<ConversationDetailProvider?>()?.unsavedSummaryEdit(selection);
+    final controller = TextEditingController(text: unsaved ?? currentContent);
     final focusNode = FocusNode();
     setState(() {
       _controller = controller;
@@ -540,7 +542,10 @@ class _AppResultDetailWidgetState extends State<AppResultDetailWidget> {
     });
     controller?.dispose();
     focusNode?.dispose();
-    if (cancelled) widget.onEditCancelled?.call(selection);
+    if (cancelled) {
+      context.read<ConversationDetailProvider?>()?.discardUnsavedSummaryEdit();
+      widget.onEditCancelled?.call(selection);
+    }
   }
 
   void _save() {

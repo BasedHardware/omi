@@ -1878,8 +1878,14 @@ class ConversationDetailPageState extends State<ConversationDetailPage>
               },
             );
           case 'SEGMENT_EDIT_FAILED':
-          case 'SUMMARY_EDIT_FAILED':
             OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
+          case 'SUMMARY_EDIT_FAILED':
+            OmiFeedback.error(
+              context,
+              context.l10n.failedToSaveCheckConnection,
+              actionLabel: context.l10n.tryAgain,
+              onAction: detailProvider.retryUnsavedSummaryEdit,
+            );
         }
       },
       showInfo: (info) {

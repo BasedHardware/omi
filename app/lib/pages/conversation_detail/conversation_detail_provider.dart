@@ -919,7 +919,27 @@ class ConversationDetailProvider extends ChangeNotifier
     }
   }
 
+  /// The last summary edit that could not be saved, kept so its text is not lost.
+  ({String conversationId, String? appId, String content})? _unsavedSummaryEdit;
+
+  /// Text to put back in the editor when [selection] is edited again after a failed save.
+  String? unsavedSummaryEdit(ConversationSummarySelection selection) {
+    final edit = _unsavedSummaryEdit;
+    if (edit == null || edit.conversationId != conversationOrNull?.id || edit.appId != selection.appId) return null;
+    return edit.content;
+  }
+
+  void discardUnsavedSummaryEdit() => _unsavedSummaryEdit = null;
+
+  /// Saves the text of the last failed summary edit again, if that summary is still open.
+  Future<void> retryUnsavedSummaryEdit() async {
+    final edit = _unsavedSummaryEdit;
+    if (edit == null || edit.conversationId != conversationOrNull?.id) return;
+    await _saveEditingSummary(edit.appId, edit.content);
+  }
+
   Future<void> _saveEditingSummary(String? appId, String newContent) async {
+    _unsavedSummaryEdit = null;
     final trimmed = newContent.trim();
     if (trimmed.isEmpty) return;
 
@@ -951,6 +971,7 @@ class ConversationDetailProvider extends ChangeNotifier
             editedStructured.sections.isEmpty) {
           editedStructured.overview = oldOverview;
           editedStructured.sections = oldSections;
+          _unsavedSummaryEdit = (conversationId: editedConversation.id, appId: null, content: trimmed);
           notifyError('SUMMARY_EDIT_FAILED');
           notifyListeners();
         }
@@ -976,6 +997,7 @@ class ConversationDetailProvider extends ChangeNotifier
           identical(editedConversation.appResults[index], editedResult) &&
           editedResult.content == trimmed) {
         editedResult.content = oldContent;
+        _unsavedSummaryEdit = (conversationId: editedConversation.id, appId: appId, content: trimmed);
         notifyError('SUMMARY_EDIT_FAILED');
         notifyListeners();
       }
