@@ -7,6 +7,8 @@ class TranscriptionRetryService: @unchecked Sendable {
 
   private var retryTimer: Timer?
   private var isProcessing = false
+  private var passStartedAt: Date?
+  private var waitingUploads: Int?
   private let retryInterval: TimeInterval = 60  // Check every 60 seconds
   private var consecutiveDBFailures = 0
   private let maxConsecutiveDBFailures = 3
@@ -154,6 +156,53 @@ class TranscriptionRetryService: @unchecked Sendable {
     }
   }
 
+  // MARK: - Queue State
+
+  /// Why recordings on this Mac are, or are not, on their way to the account.
+  enum UploadQueueState: String {
+    case running
+    case signedOut = "signed_out"
+    case accountGateClosed = "account_gate_closed"
+    case offline
+    case databaseFailing = "database_failing"
+    case timerStopped = "timer_stopped"
+    case passStuck = "pass_stuck"
+  }
+
+  static let stuckPassSeconds: TimeInterval = 30 * 60
+
+  static func uploadQueueState(
+    signedIn: Bool, gateOpen: Bool, online: Bool, timerRunning: Bool, databaseFailures: Int,
+    passStartedAt: Date?, now: Date
+  ) -> UploadQueueState {
+    if !signedIn { return .signedOut }
+    if let passStartedAt, now.timeIntervalSince(passStartedAt) >= stuckPassSeconds { return .passStuck }
+    if databaseFailures > 0 { return .databaseFailing }
+    if !timerRunning { return .timerStopped }
+    if !gateOpen { return .accountGateClosed }
+    return online ? .running : .offline
+  }
+
+  /// Closed ranges only, so the count says how stuck a Mac is without describing the person.
+  static func waitingUploadsBucket(_ count: Int?) -> String {
+    switch count {
+    case nil: "unknown"
+    case .some(0): "0"
+    case .some(1...9): "1_9"
+    case .some(10...99): "10_99"
+    default: "100_plus"
+    }
+  }
+
+  @MainActor
+  func uploadQueueProperties() -> [String: String] {
+    let state = Self.uploadQueueState(
+      signedIn: AuthState.shared.isSignedIn, gateOpen: AccountCutoverOfflineUploadAdmission.allowsUpload(),
+      online: NetworkReachability.shared.isOnline, timerRunning: retryTimer != nil,
+      databaseFailures: consecutiveDBFailures, passStartedAt: passStartedAt, now: Date())
+    return ["upload_queue": state.rawValue, "uploads_waiting": Self.waitingUploadsBucket(waitingUploads)]
+  }
+
   // MARK: - Retry Queue Processing
 
   /// Process the retry queue (called periodically by timer)
@@ -170,7 +219,11 @@ class TranscriptionRetryService: @unchecked Sendable {
     }
 
     isProcessing = true
-    defer { isProcessing = false }
+    passStartedAt = Date()
+    defer {
+      isProcessing = false
+      passStartedAt = nil
+    }
 
     do {
       _ = try await TranscriptionStorage.shared.getStats()
@@ -184,8 +237,11 @@ class TranscriptionRetryService: @unchecked Sendable {
       }
       try await recoverAbandonedRecordingSessions()
       await ConversationFinalizationService.shared.recoverPendingFinalizations()
+      let left = try await TranscriptionStorage.shared.getStats()
+      waitingUploads = left.pendingCount + left.failedCount
 
     } catch {
+      waitingUploads = nil
       consecutiveDBFailures += 1
       await RewindDatabase.shared.reportQueryError(error)
       if consecutiveDBFailures >= maxConsecutiveDBFailures {
