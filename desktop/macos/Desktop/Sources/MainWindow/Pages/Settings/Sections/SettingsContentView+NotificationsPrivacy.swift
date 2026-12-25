@@ -350,6 +350,7 @@ extension SettingsContentView {
           ) { newValue in
             updateRecordingPermission(newValue)
           }
+          .task { await loadRecordingPermission() }
 
           GlassSeparator()
 

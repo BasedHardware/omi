@@ -101,7 +101,25 @@ extension SettingsContentView {
       revision: syncRevision)
   }
 
+  /// Reads the switch on its own: another setting that fails to load must not leave it showing Off.
+  func loadRecordingPermission() async {
+    let revisionAtLoadStart = recordingPermissionRevision
+    do {
+      let recording = try await APIClient.shared.getRecordingPermission()
+      // A tap made during the load is newer than this answer.
+      guard recordingPermissionRevision == revisionAtLoadStart else { return }
+      savedRecordingPermissionEnabled = recording.enabled
+      recordingPermissionEnabled = recording.enabled
+      recordingPermissionError = nil
+    } catch {
+      logError("Settings: failed to load recording permission", error: error)
+      guard recordingPermissionRevision == revisionAtLoadStart, savedRecordingPermissionEnabled == nil else { return }
+      recordingPermissionError = "Couldn't load this setting. Reopen Settings to try again."
+    }
+  }
+
   func updateRecordingPermission(_ enabled: Bool) {
+    recordingPermissionRevision += 1
     recordingPermissionError = nil
     Task {
       let outcome = await BooleanSettingSaver.save(
@@ -114,10 +132,8 @@ extension SettingsContentView {
       case .saved(let stored):
         savedRecordingPermissionEnabled = stored
       case .failed(let restore):
-        if let restore {
-          recordingPermissionEnabled = restore
-          recordingPermissionError = "Couldn't save. Try again."
-        }
+        if let restore { recordingPermissionEnabled = restore }
+        recordingPermissionError = "Couldn't save. Try again."
       }
     }
   }

@@ -303,6 +303,7 @@ struct SettingsContentView: View {
   @State var recordingPermissionEnabled: Bool = false
   @State var savedRecordingPermissionEnabled: Bool?
   @State var recordingPermissionError: String?
+  @State var recordingPermissionRevision = 0
   @State var privateCloudSyncSetting = PrivateCloudSyncSetting()
   @State var privateCloudSyncAuthorization: RuntimeOwnerAuthorizationSnapshot?
   @State var isTrackingExpanded: Bool = false
