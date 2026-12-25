@@ -3,8 +3,8 @@
 The October 3 startup incident ([#20437](https://github.com/BasedHardware/omi/pull/20437))
 passed host tests but reproduced in Android's actual foreground-service command
 queue. Mobile App Checks therefore runs **Android Emulator Acceptance** alongside
-the existing arm64 compile/JVM checks. It runs for full-tier Android/startup/WAL
-PR inputs, applicable main merge-group commits and manual re-mints, and nightly. A selected failure, cancellation
+the existing arm64 compile/JVM checks. It runs on main pushes that touch the app,
+daily, nightly and on manual re-mints, not on pull requests. A selected failure, cancellation
 or unexpected skip blocks **Mobile Release Eligibility**; the existing Codemagic
 source-admission verifier requires both that aggregate and a successful,
 non-skipped **Android Emulator Acceptance** job on the exact source SHA before
