@@ -77,14 +77,17 @@ class AsanaService {
   }
 
   /// Disconnect from Asana
-  Future<void> disconnect() async {
+  /// False when the account is still connected.
+  Future<bool> disconnect() async {
     try {
-      await deleteTaskIntegration('asana');
+      if (!await deleteTaskIntegration('asana')) return false;
       _isAuthenticated = false;
       _userGid = null;
       Logger.debug('Disconnected from Asana');
+      return true;
     } catch (e) {
       Logger.debug('Error disconnecting from Asana: $e');
+      return false;
     }
   }
 }

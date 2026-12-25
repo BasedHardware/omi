@@ -14,7 +14,9 @@ import 'package:omi/utils/platform/platform_service.dart';
 class IntegrationSettingsPage extends StatefulWidget {
   final String appName;
   final String appKey;
-  final Future<void> Function() disconnectService;
+
+  /// Resolves false when the account is still connected.
+  final Future<bool> Function() disconnectService;
   final List<Widget> children;
   final bool showRefresh;
   final VoidCallback? onRefresh;
@@ -54,8 +56,12 @@ class _IntegrationSettingsPageState extends State<IntegrationSettingsPage> {
     final navigator = Navigator.of(context);
     setState(() => _disconnecting = true);
     try {
-      await widget.disconnectService();
+      final disconnected = await widget.disconnectService();
       if (!mounted) return;
+      if (!disconnected) {
+        OmiFeedback.error(context, l10n.failedToDisconnect);
+        return;
+      }
       await provider.deleteConnection(widget.appKey);
       if (provider.selectedApp.key == widget.appKey) {
         final candidates = TaskIntegrationApp.values.where((app) {
