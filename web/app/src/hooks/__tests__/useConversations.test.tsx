@@ -266,6 +266,38 @@ describe('useConversations', () => {
     },
   );
 
+  it('keeps the older pages when polling refreshes the newest one', async () => {
+    vi.useFakeTimers();
+    const all = page(0, 150);
+    let status = 'processing';
+    vi.mocked(getConversations).mockImplementation(async (params) => {
+      const rows = [
+        { ...page(-1, 1)[0], id: 'new', status: 'completed' },
+        { ...all[0], status },
+        ...all.slice(1),
+      ].slice(status === 'processing' ? 1 : 0);
+      const offset = params?.offset ?? 0;
+      return rows.slice(offset, offset + 50) as never;
+    });
+    const { result } = renderHook(() => useConversations({ limit: 50 }));
+    await act(async () => {});
+    await act(async () => result.current.loadMore());
+    expect(result.current.conversations).toHaveLength(100);
+
+    status = 'completed';
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+
+    // The poll brought in the finished row and a new one, and kept the second page.
+    expect(ids(result.current.conversations)).toEqual(['new', ...ids(all.slice(0, 100))]);
+    expect(result.current.conversations[1].status).toBe('completed');
+
+    // The next page continues where the list ends.
+    await act(async () => result.current.loadMore());
+    expect(ids(result.current.conversations)).toEqual(['new', ...ids(all)]);
+  });
+
   it('stops polling when the server projects a processing row as failed', async () => {
     vi.useFakeTimers();
     const active = { ...page(0, 1)[0], status: 'processing' };
