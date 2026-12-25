@@ -2,16 +2,21 @@
 
 An Omi whose clock was never set still records. The app names such a file with an
 estimated start and marks it (``clock_run``). Nobody can connect an Omi before
-creating an account, so sound from before the account existed is not from this
-account's use of it. The estimate is never earlier than the truth. Such an upload is
-stored and acknowledged before any limit is read. It is not transcribed, uses no
-minutes, waits for none and makes no conversation. Any doubt lets the upload through.
+creating an account, so sound from the last day before the account existed is taken
+as not from this account's use of it. Such an upload is stored and acknowledged before
+any limit is read. It is not transcribed, uses no minutes, waits for none and makes no
+conversation. Any doubt lets the upload through.
+
+An estimate can be too early: an Omi that still holds dated sound from an earlier
+account counts on from that old date. ``WINDOW_SECONDS`` lets those through unless the
+old date is less than a day before the account.
 
 The first connection is not used as the limit: the server can hear of it late
 (offline, a failed request), and the owner's first hours would then be hidden.
 
-Known limits: sound from an earlier account of the same person, still unread on the
-Omi after its clock was lost, and a phone clock slow by more than the allowed skew.
+Known limits, where the owner's own sound is stored and not shown: an Omi whose earlier
+account ended less than a day before this one began, and a phone clock slow by more than
+the allowed skew, for as long after the account began as the clock is slow beyond it.
 """
 
 from __future__ import annotations
@@ -29,13 +34,16 @@ from models.conversation_enums import ConversationSource
 from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.capture.batch_coverage import covered_response
 from utils.executors import run_blocking, sync_executor
-from utils.other.storage import archive_capture_bytes, filename_provenance
+from utils.other.storage import BEFORE_ACCOUNT_REASON, archive_capture_bytes, filename_provenance
 from utils.sync.capture_clock import is_early_capture_time
 from utils.sync.clock_run import capture_clock_run_from_path
 from utils.sync.files import detect_source_from_filenames, get_timestamp_from_path
 from utils.sync.recovery_source import recovery_source_conversation
 
 logger = logging.getLogger(__name__)
+
+# 99.8% of such sound was dated less than 12 hours before the account (453 new accounts, December 2026).
+WINDOW_SECONDS = 24 * 3600
 
 
 def estimated_starts(names: Sequence[str]) -> list[float]:
@@ -55,11 +63,11 @@ def estimated_starts(names: Sequence[str]) -> list[float]:
 
 def predate_account(uid: str, starts: Sequence[float]) -> bool:
     try:
-        limit = sync_capture_clock.account_created_at(uid) - CLOCK_SKEW_SECONDS
+        created = sync_capture_clock.account_created_at(uid)
     except Exception as error:
         logger.warning('event=pre_connection_gate outcome=unknown_account exception_type=%s', type(error).__name__)
         return False
-    return all(start < limit for start in starts)
+    return all(created - WINDOW_SECONDS <= start < created - CLOCK_SKEW_SECONDS for start in starts)
 
 
 def store_if_before_account(
@@ -76,12 +84,17 @@ def store_if_before_account(
         name = file.filename or ''
         details = {
             **filename_provenance(name),
-            'reason': 'before_account_created',
+            'reason': BEFORE_ACCOUNT_REASON,
             'received_at': str(int(received_at)),
             'consent_state': 'private_cloud_sync_enabled',
             'consent_scope': 'cloud_audio_storage',
-            # Deleting the conversation the phone meant deletes its originals too.
-            **({'conversation_id': conversation_id} if conversation_id and len(conversation_id) <= 128 else {}),
+            # Deleting the conversation the phone meant deletes its originals too. The custody mark makes the
+            # writer check for that deletion again after the write.
+            **(
+                {'conversation_id': conversation_id, 'custody_schema': 'audio_custody_v1'}
+                if conversation_id and len(conversation_id) <= 128
+                else {}
+            ),
         }
         file.file.seek(0)
         archive_capture_bytes(uid, file.file.read(), 'raw-sync', name, details)

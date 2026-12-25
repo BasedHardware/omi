@@ -1,6 +1,8 @@
 """Sound an Omi recorded before its owner had an account is stored, never transcribed."""
 
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -11,6 +13,7 @@ from tests.unit.test_batch_pipeline_audio import pcm
 from tests.unit.test_sync_capture_time_skew import client, _default_skew
 from tests.unit.test_sync_future_recovery_admission import admission, ordinary_intake_for_synthetic_audio
 from tests.unit.test_sync_receipt_clock_anchor import anchors, RECEIVED
+from utils.other import storage
 from utils.sync import pre_connection_gate as gate
 
 CREATED = int(RECEIVED) - 600
@@ -35,8 +38,6 @@ def owner(admission, monkeypatch):
 
     monkeypatch.setattr(gate, 'archive_capture_bytes', archive)
     monkeypatch.setattr(gate, 'recovery_source_conversation', lambda *a: None)
-    # As in production. The rule must not depend on this switch.
-    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'false')
     return http, state
 
 
@@ -50,7 +51,10 @@ def send(http, *paths, **params):
     return http.post('/v2/sync-local-files', files=files, params=params)
 
 
-def test_sound_from_before_the_account_is_stored_and_not_transcribed(owner, tmp_path):
+@pytest.mark.parametrize('clamp', ['true', 'false'])
+def test_sound_from_before_the_account_is_stored_and_not_transcribed(owner, tmp_path, monkeypatch, clamp):
+    """Services run with this switch in both positions."""
+    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', clamp)
     http, state = owner
     paths = [recording(tmp_path, BEFORE), recording(tmp_path, BEFORE + 60)]
     originals = [(f'raw-sync/synthetic-uid/{p.name}', p.read_bytes()) for p in paths]
@@ -78,6 +82,20 @@ def test_deleting_the_conversation_reaches_its_originals(owner, tmp_path):
     assert [details['conversation_id'] for _, _, details in state['stored']] == ['named']
 
 
+def test_an_original_written_while_its_conversation_is_deleted_is_erased(owner, tmp_path, monkeypatch):
+    http, state = owner
+    blob = Mock(generation=7, metadata=None)
+    monkeypatch.setattr(gate, 'archive_capture_bytes', storage.archive_capture_bytes)
+    monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: SimpleNamespace(blob=lambda path: blob))
+    monkeypatch.setattr(storage.users_db, 'get_data_protection_level', lambda uid: 'standard')
+    monkeypatch.setattr(storage, 'owner_storage_write_gate', lambda *a: nullcontext())
+    monkeypatch.setattr(storage, 'invalidate_pack_index', lambda *a: None)
+    monkeypatch.setattr(storage.conversation_tombstones, 'is_deleted', Mock(side_effect=[False, True]))
+    assert send(http, recording(tmp_path, BEFORE), conversation_id='named').status_code == 503
+    blob.upload_from_string.assert_called_once()
+    assert blob.delete.call_args.kwargs['if_generation_match'] == 7
+
+
 def test_nothing_is_stored_for_a_deleted_conversation(owner, tmp_path, monkeypatch):
     http, state = owner
     monkeypatch.setattr(gate, 'recovery_source_conversation', Mock(side_effect=gate.BatchPrivacyBlocked('synthetic')))
@@ -90,6 +108,8 @@ def test_nothing_is_stored_for_a_deleted_conversation(owner, tmp_path, monkeypat
     [
         'after',
         'clocks disagree',
+        'counted on from an older date',
+        'one older file',
         'dated',
         'one dated file',
         'unknown account age',
@@ -104,6 +124,10 @@ def test_anything_that_may_be_the_owners_is_transcribed(owner, tmp_path, case):
         paths = [recording(tmp_path, CREATED + 1)]
     elif case == 'clocks disagree':
         paths = [recording(tmp_path, CREATED - CLOCK_SKEW_SECONDS)]
+    elif case == 'counted on from an older date':
+        paths = [recording(tmp_path, CREATED - gate.WINDOW_SECONDS - 1)]
+    elif case == 'one older file':
+        paths.append(recording(tmp_path, CREATED - gate.WINDOW_SECONDS - 1))
     elif case == 'dated':
         paths = [recording(tmp_path, BEFORE, run='')]
     elif case == 'one dated file':

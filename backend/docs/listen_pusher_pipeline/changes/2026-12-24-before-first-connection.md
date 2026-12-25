@@ -3,15 +3,23 @@
 An Omi on firmware 3.0.23 or newer records before it has met a phone. The app uploads that sound with an estimated
 start (`_clke<run>_` in the file name).
 
-`sync_local_files_v2` now stops an upload when every file is an Omi recording with an estimated start more than
-`CLOCK_SKEW_SECONDS` before the account was created. The originals go to `raw-sync/{uid}/` with
+`sync_local_files_v2` now stops an upload when every file is an Omi recording with an estimated start in the last day
+before the account was created, more than `CLOCK_SKEW_SECONDS` before it. The originals go to `raw-sync/{uid}/` with
 `reason=before_account_created`, and the phone gets the existing empty 200. Nothing is transcribed, charged or shown.
 The check runs before the lane, minutes and day limits, so the upload never waits for them. The original carries the
-conversation id the phone named, so deleting that conversation deletes it.
+conversation id the phone named, so deleting that conversation deletes it, also when both happen at once. One kept
+without a conversation does not hold up the erasure of another cancelled upload.
 A storage failure answers the retryable 503. An unknown account age, a mixed upload and everything else go on as before.
 
 The first connection is not the limit. The server can hear of it late (offline, a failed request), and the owner's
 first recordings would then be stopped. Sound from between the account and the first connection still gets through.
+
+The estimate can be too early. An Omi that still holds dated sound from an earlier account counts on from that old date.
+Sound estimated more than a day before the account therefore gets through: 99.8% of the sound this rule is for was dated
+less than 12 hours before the account (453 new accounts, December 2026).
+
+Two cases remain where the owner's own sound is stored and not shown: an Omi whose earlier account ended less than a day
+before this one began, and a phone clock slow by more than `CLOCK_SKEW_SECONDS` (one hour slow: the first 50 minutes).
 
 No flag: reverting the change turns it off. Stored originals stay and do not come back by themselves.
 
