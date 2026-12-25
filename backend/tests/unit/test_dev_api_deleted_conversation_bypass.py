@@ -129,7 +129,6 @@ class TestDevApiDeletedConversationGuard:
         monkeypatch.setattr('utils.other.storage.delete_privacy_conversation_audio', mock_audio)
         mock_frames = MagicMock()
         monkeypatch.setattr('utils.screen_frames.store.delete_conversation_screen_frames', mock_frames)
-        monkeypatch.setattr('utils.ai_profile_refresh.forget_profile_after_deletion', MagicMock())
         mock_delete_evidence = MagicMock()
         monkeypatch.setattr(
             'services.conversation_frame_evidence.delete_conversation_and_frame_evidence', mock_delete_evidence
@@ -173,7 +172,6 @@ class TestDevApiDeletedConversationGuard:
         )
         mock_frames = MagicMock()
         monkeypatch.setattr('utils.screen_frames.store.delete_conversation_screen_frames', mock_frames)
-        monkeypatch.setattr('utils.ai_profile_refresh.forget_profile_after_deletion', MagicMock())
         mock_delete_evidence = MagicMock()
         monkeypatch.setattr(
             'services.conversation_frame_evidence.delete_conversation_and_frame_evidence', mock_delete_evidence
@@ -232,7 +230,6 @@ class TestDevApiDeletedConversationGuard:
         monkeypatch.setattr('utils.other.storage.delete_owner_prompt_embedding_cache', MagicMock())
         monkeypatch.setattr('utils.other.storage.delete_privacy_conversation_audio', MagicMock())
         monkeypatch.setattr('utils.screen_frames.store.delete_conversation_screen_frames', MagicMock())
-        monkeypatch.setattr('utils.ai_profile_refresh.forget_profile_after_deletion', MagicMock())
         monkeypatch.setattr(
             'services.conversation_frame_evidence.delete_conversation_and_frame_evidence',
             MagicMock(side_effect=DestructiveOperationInProgress('donor retraction gate busy')),
@@ -265,7 +262,6 @@ class TestDevApiDeletedConversationGuard:
         mock_audio = MagicMock()
         monkeypatch.setattr('utils.other.storage.delete_privacy_conversation_audio', mock_audio)
         monkeypatch.setattr('utils.screen_frames.store.delete_conversation_screen_frames', MagicMock())
-        monkeypatch.setattr('utils.ai_profile_refresh.forget_profile_after_deletion', MagicMock())
         mock_evidence = MagicMock(side_effect=[object_lake.LakeFetchError('lake transient'), None])
         monkeypatch.setattr(
             'services.conversation_frame_evidence.delete_conversation_and_frame_evidence', mock_evidence
@@ -310,7 +306,6 @@ class TestDevApiDeletedConversationGuard:
         monkeypatch.setattr('utils.other.storage.delete_owner_prompt_embedding_cache', MagicMock())
         monkeypatch.setattr('utils.other.storage.delete_privacy_conversation_audio', MagicMock())
         monkeypatch.setattr('utils.screen_frames.store.delete_conversation_screen_frames', MagicMock())
-        monkeypatch.setattr('utils.ai_profile_refresh.forget_profile_after_deletion', MagicMock())
         monkeypatch.setattr('services.conversation_frame_evidence.delete_conversation_and_frame_evidence', MagicMock())
         monkeypatch.setattr(dev_routes.vector_db, 'delete_vector', MagicMock())
         monkeypatch.setattr(dev_routes.vector_db, 'delete_transcript_chunk_vectors', MagicMock())

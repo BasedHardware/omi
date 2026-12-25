@@ -419,6 +419,7 @@ def get_messages(
     app_id: Optional[str] = None,
     chat_session_id: Optional[str] = None,
     for_answer: bool = False,
+    caller_checks_sources: bool = False,
 ) -> List[Dict[str, Any]]:
     """Return a visible chat page with offset counted only in visible rows.
 
@@ -432,6 +433,8 @@ def get_messages(
 
     ``for_answer`` is for text a model reads, not for a chat screen: answers that cite
     a deleted conversation are left out, so the page can be shorter than ``limit``.
+    ``caller_checks_sources`` returns the stored rows for an offset pager, which counts them
+    before it passes them through ``reusable_messages`` itself.
     """
     logger.info(f'get_messages {uid} {limit} {offset} {app_id} {include_conversations}')
     user_ref = db.collection('users').document(uid)
@@ -496,6 +499,8 @@ def get_messages(
         if len(documents) < batch_limit:
             break
 
+    if caller_checks_sources:
+        return messages
     if for_answer:
         return reusable_messages(uid, messages, client=db)
     conversations_id = filter_chat_sources(uid, messages, client=db)

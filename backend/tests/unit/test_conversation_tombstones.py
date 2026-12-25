@@ -214,7 +214,6 @@ def test_non_cascade_delete_purges_prompt_evidence_and_primary_audio_after_inten
         'conversation_tombstones': tombstones,
         'delete_owner_prompt_embedding_cache': purge,
         'delete_conversation_screen_frames': MagicMock(),
-        'forget_profile_after_deletion': MagicMock(),
         'delete_conversation_and_frame_evidence': hard_delete,
         'delete_privacy_conversation_audio': purge_audio,
         'delete_vector': MagicMock(),
@@ -244,7 +243,6 @@ def test_delete_that_loses_the_row_to_backfill_undo_returns_conflict(store):
         'HTTPException': HTTPException,
         'delete_owner_prompt_embedding_cache': MagicMock(),
         'delete_conversation_screen_frames': MagicMock(),
-        'forget_profile_after_deletion': MagicMock(),
         'delete_conversation_and_frame_evidence': MagicMock(),
         'delete_privacy_conversation_audio': MagicMock(),
         'delete_vector': MagicMock(),
@@ -273,7 +271,6 @@ def test_delete_aborts_with_conflict_when_concurrent_merge_absorbs_row_before_in
         'HTTPException': HTTPException,
         'delete_owner_prompt_embedding_cache': MagicMock(),
         'delete_conversation_screen_frames': MagicMock(),
-        'forget_profile_after_deletion': MagicMock(),
         'delete_conversation_and_frame_evidence': MagicMock(),
         'delete_privacy_conversation_audio': audio,
         'delete_vector': MagicMock(),
@@ -327,7 +324,6 @@ def test_user_delete_records_intent_before_retraction_and_cleanup(store, failure
         'LegalHoldAuthorityUnavailable': LegalHoldAuthorityUnavailable,
         'HTTPException': HTTPException,
         'delete_conversation_screen_frames': cleanup,
-        'forget_profile_after_deletion': MagicMock(),
         'delete_conversation_and_frame_evidence': hard_delete,
         'action_items_db': MagicMock(get_action_items_by_conversation=MagicMock(return_value=[])),
         'delete_privacy_conversation_audio': MagicMock(),
@@ -592,7 +588,6 @@ def test_developer_delete_purges_prompt_evidence_audio_screen_frames_and_vectors
             'utils.other.storage': storage,
             'utils.screen_frames.store': screen_frames,
             'services.conversation_frame_evidence': frame_evidence,
-            'utils.ai_profile_refresh': AutoMockModule('utils.ai_profile_refresh'),
         }
     ):
         result = delete('c', False, 'u')
@@ -644,7 +639,6 @@ def test_developer_delete_commits_tombstone_before_cleanup_failure(store, monkey
             'utils.other.storage': storage,
             'utils.screen_frames.store': screen_frames,
             'services.conversation_frame_evidence': frame_evidence,
-            'utils.ai_profile_refresh': AutoMockModule('utils.ai_profile_refresh'),
         }
     ):
         with pytest.raises(RuntimeError, match='cleanup failed'):

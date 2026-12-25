@@ -195,6 +195,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 
 BODY_DIGEST = {
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
+    'database.chat_context_prefetch.load': '9f2e9b19f971130975a27bc69d7092e91d28263f23672f868498f5ce9b3204ae',
     'database.conversation_batch_purge_jobs.owner_batch': 'ea36dd77517de8410868747d1064cf99926e9bff7594125cdce2bc9868b64f38',
     'database.owner_data_registry.erase_owner_records': '236b524eee37c20f0dab0a00f18f2f6e58e0df7440ae94b53e1c40e9c02e8436',
     'database.owner_data_registry.remaining_owner_records': '88c6af0deefda572203ffe1ad5920abab2c1c8df0b7f9ec317835dbbb8eefa36',
@@ -1361,7 +1362,7 @@ _add(
     DriverEntry(
         'database.chat.get_app_messages',
         base={'uid': UID, 'app_id': 'app-1'},
-        domains={'include_conversations': [False, True]},
+        domains={'include_conversations': [False, True], 'for_answer': [False, True]},
         neutrals={'limit': _LIMIT},
     )
 )
@@ -1413,8 +1414,13 @@ _add(
             'include_conversations': [False, True],
             'app_id': [None, 'app-1'],
             'chat_session_id': [None, 'sess-1'],
+            'for_answer': [False, True],
         },
-        neutrals={'limit': _LIMIT, 'offset': _OFFSET},
+        neutrals={
+            'limit': _LIMIT,
+            'offset': _OFFSET,
+            'caller_checks_sources': (False, 'returns the rows before the by-id reads that follow the query'),
+        },
     )
 )
 
@@ -4839,6 +4845,55 @@ _add(
         'database.chat_context_reads.get_recent_activity',
         base={'uid': UID},
         domains={'since': ['', T0.isoformat()], 'exclude_session': [None, 'session']},
+    )
+)
+
+_summary_cursor = {'id': 'previous', 'at': T0.isoformat()}
+_add(
+    DriverEntry(
+        'database.chat_context_prefetch.without_deleted_sources',
+        base={
+            'messaging': _messaging_store,
+            'uid': UID,
+            'state': {
+                'summary': 'synthetic',
+                'cursor': _summary_cursor,
+                'sources': {'ids': ['conv-1'], 'read_at': T0.isoformat(), 'cursor': _summary_cursor},
+            },
+        },
+        neutrals={'timeout': (1.0, 'RPC deadline only')},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.chat_context_prefetch.load',
+        covered_by=('database.chat_context_prefetch.without_deleted_sources',),
+        reason='reads documents by id and delegates its only query to without_deleted_sources',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.chat_context_prefetch.load'],
+    )
+)
+
+_profile_check = {
+    'client': (None, 'defaults to the shared Firestore client'),
+    'timeout': (1.0, 'RPC deadline only'),
+}
+_add(
+    DriverEntry(
+        'database.ai_profile_current.deleted_since',
+        base={'uid': UID},
+        domains={'since': [None, T0]},
+        neutrals=_profile_check,
+    )
+)
+_add(
+    DriverEntry(
+        'database.ai_profile_current.usable_profile',
+        base={'uid': UID},
+        domains={
+            'profile': [{'profile_text': 'synthetic'}, {'profile_text': 'synthetic', 'refreshed_at': T0.isoformat()}]
+        },
+        neutrals=_profile_check,
     )
 )
 

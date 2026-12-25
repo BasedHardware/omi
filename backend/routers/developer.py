@@ -2835,7 +2835,6 @@ def delete_conversation_endpoint(
         destructive_operation_gate,
     )
     from services.conversation_frame_evidence import delete_conversation_and_frame_evidence
-    from utils.ai_profile_refresh import forget_profile_after_deletion
     from utils.conversations.deletion_batch_purge import deferred_batch_purges
     from utils.log_sanitizer import sanitize
     from utils.other import object_lake
@@ -2859,7 +2858,6 @@ def delete_conversation_endpoint(
                     peer_kinds=frozenset({'audio_conversation_deletion'}),
                 ):
                     conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True)
-                    forget_profile_after_deletion(uid, conversation_id)
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                     if not retraction_can_be_skipped(
                         uid, conversation_id, memory_service=memory_service, db_client=db_client
@@ -2882,7 +2880,6 @@ def delete_conversation_endpoint(
             ):
                 if not cascade:
                     conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True)
-                    forget_profile_after_deletion(uid, conversation_id)
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                 source_ids = list(conversation.get('sync_merged_from') or [])
                 if os.getenv('BUCKET_CANONICAL_AUDIO'):

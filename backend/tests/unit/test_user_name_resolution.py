@@ -31,6 +31,8 @@ def sources(monkeypatch):
     document = client.collection.return_value.document.return_value.get.return_value
     document.exists = True
     document.to_dict.return_value = {}
+    deleted = client.collection.return_value.document.return_value.collection.return_value
+    deleted.select.return_value.limit.return_value.stream.return_value = []
     cache = Mock()
     monkeypatch.setattr(auth, '_firebase_get_user', firebase)
     monkeypatch.setattr(auth, 'get_firestore_client', Mock(return_value=client))

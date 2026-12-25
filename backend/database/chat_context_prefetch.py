@@ -3,7 +3,7 @@
 import json
 import time
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from functools import lru_cache
 
 from google.cloud.firestore_v1 import FieldFilter
@@ -86,30 +86,27 @@ def _fence(row, account, documents):
     }
 
 
-def sources_read_at():
-    """Lower bound for deletions a summary may have missed; the minute covers clock differences."""
-    return (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
-
-
 def without_deleted_sources(messaging, uid, state, timeout=RPC_SECONDS):
     """Forget a summary once a conversation it draws on is deleted. The next refresh writes it again.
 
-    A failed read raises, so the caller goes without the summary. One written before
-    sources were kept can't be checked and is written again.
+    A failed read raises, so the caller goes without the summary. One that a server without
+    this check wrote or extended can't be checked and is written again: such a server moves
+    ``cursor`` and leaves ``sources`` behind.
     """
     if not state.get('summary'):
         return state
-    if 'sources_at' not in state:
+    sources = state.get('sources')
+    if not sources or sources['cursor'] != state.get('cursor'):
         return {}
     recent = (
         messaging.user(uid)
         .collection('deleted_conversations')
-        .where(filter=FieldFilter('deleted_at', '>=', datetime.fromisoformat(state['sources_at'])))
+        .where(filter=FieldFilter('deleted_at', '>=', datetime.fromisoformat(sources['read_at'])))
         .select([])
         .limit(MAX_NEW_DELETIONS)
     )
     deleted = {doc.id for doc in recent.stream(timeout=timeout, retry=no_retry())}
-    if len(deleted) == MAX_NEW_DELETIONS or not deleted.isdisjoint(state['sources']):
+    if len(deleted) == MAX_NEW_DELETIONS or not deleted.isdisjoint(sources['ids']):
         return {}
     return state
 

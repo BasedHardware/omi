@@ -15,6 +15,7 @@ import database.screen_activity as screen_activity_db
 import database.users as users_db
 from database._client import db
 from database.conversation_markers import ConversationMarkersUnavailable
+from database.conversation_sources import reusable_messages
 from database.person_aliases import normalized_person_alias
 import database.vector_db as vector_db
 import database.x_posts as x_posts_db
@@ -167,8 +168,11 @@ def get_chat_messages(
     offset = resolve_offset_cursor(arguments, kind="get_chat_messages", uid=uid, filters=filters, offset=offset)
     # The backend counts offset in visible (non-reported) rows, so a limit+1
     # lookahead answers has_more exactly.
-    fetched = chat_db.get_messages(uid, limit=limit + 1, offset=offset)
+    fetched = chat_db.get_messages(uid, limit=limit + 1, offset=offset, caller_checks_sources=True)
     page, consumed, has_more = offset_page(fetched, limit)
+    # Same check as chat: an answer that cites a deleted conversation is left out.
+    # ``consumed`` still counts it, so the next page starts at the right row.
+    page = reusable_messages(uid, page, client=db)
     result: Dict[str, Any] = {"messages": [clean_chat_message(m) for m in page]}
     if has_more:
         result["next_cursor"] = encode_cursor(

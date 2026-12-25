@@ -13,7 +13,7 @@ import pytest
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
-from database import ai_profile_deletion, chat as chat_db, chat_context_reads, conversation_markers, users as users_db
+from database import chat as chat_db, chat_context_reads, conversation_markers, users as users_db
 from database.chat_context import ChatContextStore
 from database.conversation_tombstones import deletion_metadata
 from database.messaging import MessagingStore
@@ -34,7 +34,6 @@ def db(monkeypatch):
     client = firestore.Client(project='demo-reuse-' + uuid4().hex[:10], credentials=AnonymousCredentials())
     for module in (chat_db, users_db):
         monkeypatch.setattr(module, 'db', client)
-    monkeypatch.setattr(ai_profile_deletion, 'get_data_plane_firestore_client', lambda: client)
     monkeypatch.setattr(ai_profile_refresh, 'get_firestore_client', lambda: client)
     client.collection('users').document(UID).set({'name': 'x'})
     yield client
@@ -168,46 +167,41 @@ def profile(source='backend', written=NOW - timedelta(hours=1)):
 
 
 @pytest.mark.parametrize(
-    ('stored', 'deleted', 'kept', 'owed'),
+    ('stored', 'deleted', 'used'),
     [
-        pytest.param(profile(), {}, False, True, id='written while the conversation was there'),
-        pytest.param(profile('client'), {}, False, True, id='written by an old app'),
-        pytest.param({'profile_text': SECRET}, {}, False, True, id='unknown age'),
-        pytest.param(profile(), {'created_at': NOW - timedelta(minutes=5)}, True, False, id='conversation began later'),
-        pytest.param(
-            profile(),
-            {'created_at': NOW - timedelta(minutes=5), 'sync_merged_from': ['older']},
-            False,
-            True,
-            id='began later but holds an older one',
-        ),
-        pytest.param(
-            profile(written=NOW + timedelta(minutes=5)), {'at': NOW}, True, False, id='written after the deletion'
-        ),
-        pytest.param(profile('user_edit'), {}, True, False, id="the person's own text"),
+        pytest.param(profile(), {}, False, id='written while the conversation was there'),
+        pytest.param(profile('client'), {}, False, id='written by an old app'),
+        pytest.param({'profile_text': SECRET}, {}, False, id='unknown age'),
+        pytest.param(profile(), {'at': NOW - timedelta(hours=2)}, True, id='written after the deletion'),
+        pytest.param(profile('user_edit'), {}, True, id="the person's own text"),
     ],
 )
-def test_which_profile_a_deletion_removes(db, stored, deleted, kept, owed):
+def test_which_profile_is_used_after_a_deletion(db, stored, deleted, used):
     user(db).update({'ai_user_profile': stored})
+    assert users_db.get_ai_user_profile(UID) == stored
     delete(db, 'gone', **deleted)
-    assert users_db.forget_ai_user_profile(UID, 'gone') is owed
-    row = user(db).get().to_dict()
-    assert row.get('ai_user_profile') == (stored if kept else None)
-    assert row['name'] == 'x'
-    # The two readers of the stored field, one of them behind the short cache.
-    assert users_db.get_ai_user_profile_fresh(UID) == (stored if kept else None)
-    assert users_db.get_ai_user_profile(UID) == (stored if kept else None)
+    assert users_db.get_ai_user_profile(UID) == (stored if used else None)
+    assert user(db).get().to_dict() == {'name': 'x', 'ai_user_profile': stored}  # Reading changes nothing.
 
 
-def test_a_refresh_that_started_before_the_deletion_stores_nothing(db):
-    mark = ai_profile_deletion.deletion_mark(UID)
+def test_records_the_server_writes_on_its_own_keep_the_profile(db):
+    user(db).update({'ai_user_profile': profile()})
+    for key, row in {'merged': {'sync_merged_into': 'kept'}, 'empty': {'empty_recording': True}}.items():
+        user(db).collection('deleted_conversations').document(key).set(
+            {'deleted_at': datetime.now(timezone.utc), **row}
+        )
+    assert users_db.get_ai_user_profile(UID) == profile()
     delete(db, 'gone')
-    users_db.forget_ai_user_profile(UID, 'gone')
-    late = profile()
-    assert not users_db.write_ai_user_profile_if_unchanged(UID, '', late, deletion_mark=mark, firestore_client=db)
-    assert 'ai_user_profile' not in user(db).get().to_dict()
-    mark = ai_profile_deletion.deletion_mark(UID)
-    assert users_db.write_ai_user_profile_if_unchanged(UID, '', late, deletion_mark=mark, firestore_client=db)
+    assert users_db.get_ai_user_profile(UID) is None
+
+
+def test_a_refresh_an_older_server_began_before_the_deletion_is_not_used(db):
+    began = datetime.now(timezone.utc)
+    delete(db, 'gone')
+    # That server stores its result after the deletion and knows nothing about it.
+    assert users_db.write_ai_user_profile_if_unchanged(UID, '', profile(written=began), firestore_client=db)
+    assert users_db.get_ai_user_profile(UID) is None
+    assert ai_profile_refresh.is_stale(users_db.get_ai_user_profile(UID))
 
 
 def test_profile_tasks_follow_the_shared_conversation_check(db, monkeypatch):
@@ -215,33 +209,3 @@ def test_profile_tasks_follow_the_shared_conversation_check(db, monkeypatch):
     rows = [{'description': SECRET, 'conversation_id': 'gone'}, {'description': 'Buy tape', 'conversation_id': 'kept'}]
     monkeypatch.setattr(ai_profile_refresh, 'action_items_db', SimpleNamespace(get_action_items=lambda *a, **k: rows))
     assert ai_profile_refresh._tasks(UID) == ['[todo/medium] Buy tape']
-
-
-def test_deletions_in_a_row_make_one_refresh(db, monkeypatch):
-    user(db).update({'ai_user_profile': profile()})
-    waits, runs, start = [], [], datetime.now(timezone.utc)
-    clock = [start]
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return clock[0]
-
-    monkeypatch.setattr(ai_profile_refresh, 'datetime', Clock)
-    monkeypatch.setattr(ai_profile_deletion, 'datetime', Clock)
-    monkeypatch.setattr(ai_profile_refresh._after_deletion, 'schedule', lambda item, delay: waits.append((item, delay)))
-    monkeypatch.setattr(
-        ai_profile_refresh, '_refresh_under_cooldown', lambda uid, source: runs.append(uid) or 'written'
-    )
-
-    for i in range(4):  # At 0, 40, 80 and 120 s.
-        clock[0] = start + timedelta(seconds=40 * i)
-        delete(db, f'gone{i}')
-        ai_profile_refresh.forget_profile_after_deletion(UID, f'gone{i}')
-    assert waits == [((UID, 1), 60.0)] * 4
-
-    outcomes = []
-    for i in range(4):  # Each wait ends a minute after its own deletion.
-        clock[0] = start + timedelta(seconds=40 * i + 61)
-        outcomes.append(ai_profile_refresh._refresh_after_deletion(UID, 1))
-    assert outcomes == ['later_deletion'] * 3 + ['written'] and runs == [UID]

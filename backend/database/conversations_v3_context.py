@@ -2,6 +2,7 @@
 
 from google.cloud.firestore_v1 import FieldFilter
 from database._client import get_firestore_client
+from database.ai_profile_current import usable_profile
 from database import conversations
 from utils.conversations.v3.word_floor import BELOW_MINIMUM_REASONS
 from utils.other.list_budget import budgeted_stream_list
@@ -74,4 +75,6 @@ def profile(uid, budget, *, firestore_client=None):
     )
     budget.charge(1)
     row = doc.to_dict() or {}
-    return {**(row.get('ai_user_profile') or {}), '_timezone': row.get('time_zone') or 'UTC'}
+    stored = usable_profile(uid, row.get('ai_user_profile'), client=client, timeout=budget.rpc_timeout())
+    budget.charge(1)
+    return {**(stored or {}), '_timezone': row.get('time_zone') or 'UTC'}

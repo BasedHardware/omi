@@ -24,11 +24,19 @@ func (s *Store) point(ctx context.Context, call apix.Call, path ...string) (deve
 
 // Profile returns the released user-profile projection.
 func (s *Store) Profile(ctx context.Context, call apix.Call) (developer.Document, error) {
-	user, err := s.point(ctx, call)
+	var profile developer.Document
+	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+		var user developer.Document
+		if _, readErr := tx.Get(nil, &user); readErr != nil {
+			return readErr
+		}
+		var checkErr error
+		profile, checkErr = tx.CurrentProfile(objectField(user, "ai_user_profile"))
+		return checkErr
+	})
 	if err != nil {
 		return nil, err
 	}
-	profile := objectField(user, "ai_user_profile")
 	if textField(profile, "profile_text") == "" {
 		return developer.Document{"profile": nil, "message": "No profile has been generated for this user yet."}, nil
 	}

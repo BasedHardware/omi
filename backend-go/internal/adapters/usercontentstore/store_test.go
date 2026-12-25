@@ -233,6 +233,26 @@ func TestChatReporting(t *testing.T) {
 	}
 }
 
+func TestProfileEndsWithALaterDeletion(t *testing.T) {
+	t.Parallel()
+	docs := docstoretest.Open(t)
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Class: apix.AuthFirebaseUser, Tenant: "owner"}})
+	store := usercontentstore.New(docs.Store, nil, clock.System{}, nil)
+	write := func(path string, row map[string]any) {
+		if _, err := docs.Raw.Doc(path).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("users/owner", map[string]any{"ai_user_profile": map[string]any{"profile_text": "text", "refreshed_at": "2026-12-10T00:00:00+00:00"}})
+	if got, err := store.Profile(t.Context(), call); err != nil || got["profile_text"] != "text" {
+		t.Fatalf("profile: %v %v", got, err)
+	}
+	write("users/owner/deleted_conversations/c", map[string]any{"deleted_at": time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)})
+	if got, err := store.Profile(t.Context(), call); err != nil || got != nil {
+		t.Fatalf("profile after a deletion: %v %v", got, err)
+	}
+}
+
 func TestPatchProfileInvalidatesAfterCommit(t *testing.T) {
 	t.Parallel()
 	b := openSliceBBench(t)

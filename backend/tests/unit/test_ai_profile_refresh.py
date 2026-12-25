@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import fakeredis
 import pytest
 
+from database import ai_profile_current
 from models.memories import Evidence, MemoryDB
 from utils import ai_profile_refresh as refresh
 from utils.llm.ai_user_profile import ProfileSynthesis
@@ -62,6 +63,14 @@ class FakeLock:
         self.released += 1
 
 
+@pytest.fixture(autouse=True)
+def nothing_deleted(monkeypatch):
+    """Deletions have their own tests in test_ai_profile_current.py."""
+    for module in (ai_profile_current, refresh):  # A second copy of the module imports from the first.
+        monkeypatch.setattr(module, 'deleted_since', lambda uid, since: False)
+        monkeypatch.setattr(module, 'usable_profile', lambda uid, profile: profile)
+
+
 @pytest.fixture
 def wired(monkeypatch):
     store = FakeStore()
@@ -80,7 +89,6 @@ def wired(monkeypatch):
     monkeypatch.setattr(refresh.redis_db, 'release_ai_profile_refresh_lock', lock.release)
     monkeypatch.setattr(refresh.redis_db, 'try_acquire_ai_profile_auto_cooldown', lock.cooldown)
     monkeypatch.setattr(refresh, 'generated_compute_allowed', lambda uid, feature: True)
-    monkeypatch.setattr(refresh, 'deletion_mark', lambda uid: None)
     monkeypatch.setattr(
         refresh,
         'collect_sources',
@@ -673,7 +681,7 @@ def test_independent_refresh_survives_a_cross_instance_cooldown(
         collected.append(sampled)
         return sources, (sampled,)
 
-    def write(uid, expected_text, profile, *, effect_source, conversation_inputs, deletion_mark):
+    def write(uid, expected_text, profile, *, effect_source, conversation_inputs):
         attempts.append(effect_source)
         assert conversation_inputs == (collected[len(attempts) - 1],)
         if effect_source is not None:

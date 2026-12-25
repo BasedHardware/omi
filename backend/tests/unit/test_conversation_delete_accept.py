@@ -132,7 +132,6 @@ def cascade(monkeypatch, plane):
     for name in (
         'delete_owner_prompt_embedding_cache',
         'delete_conversation_screen_frames',
-        'forget_profile_after_deletion',
         'delete_privacy_conversation_audio',
         'delete_vector',
         'delete_transcript_chunk_vectors',

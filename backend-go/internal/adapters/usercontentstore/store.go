@@ -276,9 +276,12 @@ func (s *Store) Profile(ctx context.Context, c apix.Call) (usercontent.Record, e
 		var row struct {
 			Profile record `firestore:"ai_user_profile"`
 		}
-		_, readErr := tx.Get(nil, &row)
-		profile = row.Profile
-		return readErr
+		if _, readErr := tx.Get(nil, &row); readErr != nil {
+			return readErr
+		}
+		var checkErr error
+		profile, checkErr = tx.CurrentProfile(row.Profile)
+		return checkErr
 	})
 	return profile, err
 }

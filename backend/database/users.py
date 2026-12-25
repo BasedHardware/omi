@@ -47,7 +47,7 @@ from database.batch_account_authority import (
     mutate_account_authority,
     write_account_authority,
 )
-from database.ai_profile_deletion import DELETION_MARK, forget_profile
+from database.ai_profile_current import usable_profile
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     ConversationEffectSource,
@@ -3422,11 +3422,14 @@ def get_ai_user_profile(uid: str) -> Optional[dict]:
     # DESIGN DECISION: cache only the low-risk ai_user_profile projection.
     # Avoid full user-doc caching because high-risk entitlement/BYOK/privacy
     # fields live on the same Firestore document.
-    return get_or_fetch(_USER_AI_PROFILE_CACHE, uid, lambda: _get_ai_user_profile_from_firestore(uid))
+    # The check for deleted conversations is live: a cached copy must not outlast a deletion.
+    return usable_profile(
+        uid, get_or_fetch(_USER_AI_PROFILE_CACHE, uid, lambda: _get_ai_user_profile_from_firestore(uid)), client=db
+    )
 
 
 def get_ai_user_profile_fresh(uid: str) -> Optional[dict]:
-    """Uncached read for read-modify-write and refresh cadence decisions."""
+    """Uncached stored value for read-modify-write. To use its text, pass it through ``usable_profile``."""
     return _get_ai_user_profile_from_firestore(uid)
 
 
@@ -3471,7 +3474,6 @@ def _write_ai_user_profile_if_unchanged_txn(
     profile: dict,
     effect_source: ConversationEffectSource | None,
     conversation_inputs: tuple[ProfileConversationInput, ...],
-    deletion_mark: datetime | None,
 ) -> bool:
     require_active_account(transaction, client, uid)
     if effect_source is not None:
@@ -3482,10 +3484,7 @@ def _write_ai_user_profile_if_unchanged_txn(
     snapshot = user_ref.get(transaction=transaction)
     if not snapshot.exists:
         return False
-    row = snapshot.to_dict() or {}
-    if row.get(DELETION_MARK) != deletion_mark:
-        return False
-    current = row.get('ai_user_profile') or {}
+    current = (snapshot.to_dict() or {}).get('ai_user_profile') or {}
     if str(current.get('profile_text') or '').strip() != expected_text:
         return False
     transaction.update(user_ref, {'ai_user_profile': profile})
@@ -3499,28 +3498,15 @@ def write_ai_user_profile_if_unchanged(
     *,
     effect_source: ConversationEffectSource | None = None,
     conversation_inputs: tuple[ProfileConversationInput, ...] = (),
-    deletion_mark: datetime | None = None,
     firestore_client: Any = None,
 ) -> bool:
-    """Replace the generated profile if the account, source inputs and stored text are current.
-
-    ``deletion_mark`` is the account's mark from before the sources were read: a deletion
-    since then may have removed one of them.
-    """
+    """Replace the generated profile if the account, source inputs and stored text are current."""
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     written = _write_ai_user_profile_if_unchanged_txn(
-        client.transaction(), client, uid, expected_text, profile, effect_source, conversation_inputs, deletion_mark
+        client.transaction(), client, uid, expected_text, profile, effect_source, conversation_inputs
     )
     invalidate(_USER_AI_PROFILE_CACHE, uid)
     return written
-
-
-def forget_ai_user_profile(uid: str, conversation_id: str) -> bool:
-    """Drop a generated profile the deleted conversation may be in; True when a new one is owed."""
-    try:
-        return forget_profile(uid, conversation_id)
-    finally:
-        invalidate(_USER_AI_PROFILE_CACHE, uid)
 
 
 def delete_ai_user_profile(uid: str) -> None:

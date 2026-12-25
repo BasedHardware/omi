@@ -507,7 +507,6 @@ class TestDelete:
             "delete_owner_prompt_embedding_cache",
             "delete_privacy_conversation_audio",
             "delete_conversation_screen_frames",
-            "forget_profile_after_deletion",
             "delete_vector",
             "delete_transcript_chunk_vectors",
             "record_product_event",

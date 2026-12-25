@@ -166,6 +166,26 @@ func TestMCPRPCChatAndTaskPages(t *testing.T) {
 	checkMCPView(t, out, []string{"task pending"}, []string{"task done", "next_cursor", "isError"})
 }
 
+func TestMCPRPCChatLeavesOutAnswersFromDeletedConversations(t *testing.T) {
+	f := newRPC(t)
+	root := "users/" + f.uid + "/"
+	now := time.Now().UTC().Truncate(time.Second)
+	for i, m := range []struct{ id, sender, source string }{{"a", "ai", "gone"}, {"b", "human", "gone"}, {"c", "ai", "kept"}, {"d", "ai", ""}} {
+		row := rpcDoc{"id": m.id, "plugin_id": nil, "sender": m.sender, "created_at": now.Add(-time.Duration(i) * time.Minute), "text": "text " + m.id, "memories_id": []string{}}
+		if m.source != "" {
+			row["memories_id"] = []string{m.source}
+		}
+		f.write(root+"messages/"+m.id, row)
+	}
+	f.write(root+"deleted_conversations/gone", rpcDoc{"deleted_at": now})
+	checkMCPView(t, f.call(f.key, "get_chat_messages", "{}"), []string{"text b", "text c", "text d"}, []string{"text a", "null,", "isError"})
+	// The answer left out still counts, so the next page starts right after it.
+	first := f.call(f.key, "get_chat_messages", `{"limit":1}`)
+	checkMCPView(t, first, []string{`"messages":[]`, "next_cursor"}, []string{"text"})
+	next := f.call(f.key, "get_chat_messages", fmt.Sprintf(`{"limit":1,"cursor":%q}`, rpcCursor(t, first)))
+	checkMCPView(t, next, []string{"text b"}, []string{"text a", "text c", "isError"})
+}
+
 func TestMCPRPCAdditionalScopes(t *testing.T) {
 	f := newRPC(t)
 	secret := strings.TrimPrefix(f.key, "omi_mcp_")

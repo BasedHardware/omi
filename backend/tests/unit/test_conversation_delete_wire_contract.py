@@ -69,7 +69,6 @@ def _delete_client(monkeypatch) -> TestClient:
     for name in (
         'delete_owner_prompt_embedding_cache',
         'delete_conversation_screen_frames',
-        'forget_profile_after_deletion',
         'delete_conversation_and_frame_evidence',
         'delete_privacy_conversation_audio',
         'delete_vector',

@@ -20,7 +20,12 @@ from database.chat_context_reads import get_recent_activity
 from utils.executors import db_executor, get_executor_metrics, run_blocking
 from utils.messaging import context
 
-STORED = {'summary': 'Stored continuity', 'sources': ['kept'], 'sources_at': '2026-10-16T00:00:00+00:00'}
+CURSOR = {'id': 'm1', 'at': '2026-10-16T00:00:00+00:00'}
+STORED = {
+    'summary': 'Stored continuity',
+    'cursor': CURSOR,
+    'sources': {'ids': ['kept'], 'read_at': '2026-10-16T00:00:00+00:00', 'cursor': CURSOR},
+}
 
 
 @pytest.fixture
@@ -266,3 +271,15 @@ def test_initial_empty_records_keep_the_existing_access_rejection(sdk, path):
     sdk.rows[path] = {}
     with pytest.raises(PermissionError):
         sdk.store.load_for_turn('u', 's')
+
+
+@pytest.mark.parametrize(
+    'state',
+    [
+        pytest.param({'cursor': {'id': 'm2', 'at': '2026-10-17T00:00:00+00:00'}}, id='extended by an older server'),
+        pytest.param({'sources': None}, id='written by an older server'),
+    ],
+)
+def test_a_summary_whose_sources_are_not_all_known_is_written_again(sdk, state):
+    assert snapshots.without_deleted_sources(sdk.store.messaging, 'u', dict(STORED)) == STORED
+    assert snapshots.without_deleted_sources(sdk.store.messaging, 'u', {**STORED, **state}) == {}
