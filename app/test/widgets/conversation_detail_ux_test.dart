@@ -300,6 +300,30 @@ void main() {
       expect(find.byType(EditSegmentSheet), findsNothing);
       expect(find.text('Keep Editing'), findsNothing);
     });
+
+    testWidgets('a screen reader dismissing by the handle is asked too; Save and Discard still close', (tester) async {
+      Future<void> activate(String label) async {
+        tester.semantics.tap(find.semantics.byLabel(label));
+        await tester.pumpAndSettle();
+      }
+
+      await open(tester);
+      await activate('Dismiss');
+      expect(find.byType(EditSegmentSheet), findsNothing, reason: 'nothing changed, so it just closes');
+
+      for (final leave in ['Discard', 'Save']) {
+        await tester.tap(find.text('edit'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), 'Changed words');
+        await tester.pump();
+        await activate('Dismiss');
+        expect(find.text('Keep Editing'), findsOneWidget);
+        if (leave == 'Save') await activate('Keep Editing');
+        expect(find.text('Changed words'), findsOneWidget);
+        await activate(leave);
+        expect(find.byType(EditSegmentSheet), findsNothing, reason: '$leave closes the sheet');
+      }
+    });
   });
 
   testWidgets('media viewer leaves by a trailing close button, never a back arrow (nav #11)', (tester) async {

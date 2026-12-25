@@ -7,7 +7,7 @@ import 'package:omi/ui/omi_tokens.dart';
 
 /// Shows a modal bottom sheet in the app's one sheet shell and returns its result.
 ///
-/// The shell: [OmiColors.surface1] with 24pt top corners, the framework drag handle (36x4, which
+/// The shell: [OmiColors.surface1] with 24pt top corners, a drag handle (36x4, which
 /// screen readers can activate to dismiss), an optional title row with a trailing
 /// [OmiCloseButton], bottom safe-area padding, and padding for the keyboard so text fields stay
 /// visible. Content that does not fit scrolls if it is (or contains) a scrollable; wrap a long
@@ -56,7 +56,7 @@ Future<T?> showOmiSheet<T>({
   );
 }
 
-/// Shows a modal bottom sheet in the Omi shell (24pt top corners, framework drag handle) whose
+/// Shows a modal bottom sheet in the Omi shell (24pt top corners, drag handle) whose
 /// [surface] follows the active appearance, and returns its result.
 ///
 /// [showOmiSheet] uses this with its title row and close X. Call it directly only for a sheet that
@@ -96,7 +96,7 @@ Future<T?> showOmiSurfaceSheet<T>({
       modalBarrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor,
       enableDrag: enableDrag,
       // Size (36x4) and colour come from the app theme's bottomSheetTheme (buildOmiTheme).
-      showDragHandle: showDragHandle,
+      hasDragHandle: showDragHandle,
       settings: routeSettings,
       useSafeArea: useSafeArea,
     ),
@@ -122,12 +122,30 @@ class OmiSheetRoute<T> extends ModalBottomSheetRoute<T> {
     super.isDismissible,
     super.modalBarrierColor,
     super.enableDrag,
-    super.showDragHandle,
+    this.hasDragHandle = false,
     super.settings,
     super.useSafeArea,
-  });
+  }) : super(showDragHandle: false);
 
   final Color Function() surface;
+
+  /// Whether the sheet draws [_SheetHandle]. The framework's own handle closes the sheet with
+  /// `Navigator.pop` when a screen reader activates it, which skips a [PopScope] and cannot be told
+  /// apart from the sheet closing itself, so it is never used.
+  final bool hasDragHandle;
+
+  @override
+  WidgetBuilder get builder {
+    final content = super.builder;
+    if (!hasDragHandle) return content;
+    return (context) => Stack(
+          alignment: Alignment.topCenter,
+          children: [
+            const _SheetHandle(),
+            Padding(padding: const EdgeInsets.only(top: kMinInteractiveDimension), child: Builder(builder: content)),
+          ],
+        );
+  }
 
   @override
   Color get backgroundColor => surface();
@@ -149,6 +167,35 @@ class OmiSheetRoute<T> extends ModalBottomSheetRoute<T> {
       if (isActive) onPopInvokedWithResult(false, result);
     });
     return false;
+  }
+}
+
+/// The handle at the top of a sheet. Activating it with a screen reader leaves the way the scrim, the
+/// close X and Back do, so a [PopScope] in the sheet can ask or wait.
+class _SheetHandle extends StatelessWidget {
+  const _SheetHandle();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context).bottomSheetTheme;
+    final size = theme.dragHandleSize ?? const Size(36, 4);
+    return Semantics(
+      label: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      container: true,
+      button: true,
+      onTap: () => Navigator.maybePop(context),
+      child: SizedBox.square(
+        dimension: kMinInteractiveDimension,
+        child: Center(
+          child: Container(
+            width: size.width,
+            height: size.height,
+            decoration:
+                BoxDecoration(borderRadius: OmiRadius.pillAll, color: theme.dragHandleColor ?? OmiColors.border),
+          ),
+        ),
+      ),
+    );
   }
 }
 
