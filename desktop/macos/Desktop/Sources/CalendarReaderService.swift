@@ -402,6 +402,7 @@ actor CalendarReaderService {
     }
 
     // Retry the synthesis on transient failure instead of silently dropping the import.
+    let history = await ConnectorImportHistory.load(tag: "calendar")
     let maxAttempts = 2
     for attempt in 1...maxAttempts {
       do {
@@ -413,7 +414,8 @@ actor CalendarReaderService {
         }
         let synthesis = try await APIClient.shared.synthesizeConnectorItems(
           source: "calendar",
-          items: eventLines
+          items: eventLines,
+          existingMemories: history.knownFacts
         )
 
         let memoryStrings = synthesis.memories
@@ -447,7 +449,7 @@ actor CalendarReaderService {
         var tasksSaved = 0
         for taskDict in taskDicts {
           let description = taskDict.description
-          guard !description.isEmpty else { continue }
+          guard !description.isEmpty, !history.hasTask(description) else { continue }
           let priority = taskDict.priority.isEmpty ? "medium" : taskDict.priority
           let dueAt = taskDict.dueAt.isEmpty ? nil : ISO8601DateFormatter().date(from: taskDict.dueAt)
           let task = await TasksStore.shared.createTask(
