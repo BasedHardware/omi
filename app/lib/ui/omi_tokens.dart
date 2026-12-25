@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:omi/gen/fonts.gen.dart';
+
 /// Omi colour tokens resolve to the selected light or dark appearance.
 ///
 /// Surfaces step up from the page: surface0 is the page, surface1 holds cards and sheets,
@@ -287,8 +289,8 @@ abstract final class OmiFresh {
   static List<BoxShadow> get selectedShadow =>
       [BoxShadow(color: blue.withValues(alpha: 0.24), blurRadius: 24, spreadRadius: -10, offset: const Offset(0, 14))];
 
-  static const String text = 'Geist';
-  static const String display = 'Electrolize';
+  static const String text = FontFamily.geist;
+  static const String display = FontFamily.electrolize;
 
   /// Languages every letter of which Electrolize has; the rest set headlines in Geist, so a word is
   /// never half in one face and half in another.
