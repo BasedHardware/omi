@@ -1117,8 +1117,13 @@ STUCK = {
     'dead': {'state': 'dead'},
     # What provider_stt leaves of a unit that the vendor could not recognize. No sweep changes it.
     'failed_held': {'state': 'quarantined', 'recovery_state': 'failed_held'},
-    'cancelled': {'state': 'privacy_blocked'},
+    'superseded': {'state': 'provider_superseded', 'merge_pending': False},
+    'recovery_cancelled': {'state': 'quarantined', 'recovery_state': 'cancelled'},
+    'cancelled': {'state': 'privacy_blocked', 'privacy_blocked_reason': 'owner_cancelled'},
+    'deleted': {'state': 'privacy_blocked', 'privacy_blocked_reason': 'conversation_deleted'},
+    'erased': {'state': 'privacy_blocked', 'audio_erased_at': NOW},
 }
+DELETED_BY_OWNER = ('cancelled', 'deleted', 'erased')
 
 
 @pytest.mark.parametrize('stuck', STUCK)
@@ -1150,8 +1155,36 @@ async def test_new_audio_waits_for_a_page_in_work_but_not_for_a_stuck_one(source
     run = pending(source)['partial_run']
     assert run['generation'] == 2 and not {'rescan_pending', 'rescan_check_at'} & run.keys()
     plan = audio.artifacts.load_record_plan(record_partial.seed_for(pending(source)), run['plan_uri'])
-    # What was recognized is not recognized again, and what the owner cancelled never is.
-    assert [start for start, _, _ in plan['units']] == ([1300] if stuck == 'cancelled' else [500, 1300])
+    # What was recognized is not recognized again, and what the owner deleted never is.
+    assert [start for start, _, _ in plan['units']] == ([1300] if stuck in DELETED_BY_OWNER else [500, 1300])
+
+
+@pytest.mark.parametrize('state', ['provider_pending', 'leased', 'retry'])
+async def test_audio_stopped_while_cloud_sync_was_off_is_planned_again(source, audio, state):
+    """Sync off ends a unit like an owner's deletion does, but its audio was only passed over."""
+    from database.batch_pipeline_recovery import quarantine_fenced
+    from utils.batch_pipeline.record_lease_append import wake_partial
+
+    for start in (100, 500, 900):
+        audio.add(start)
+    assert finish(source) == 'partial_finished'
+    await audio.drain()
+    await audio.drain()
+    rows, content = source[1].rows, record_partial.page_content(pending(source)['partial_run'])
+    units = [('batch_pipeline_dev_jobs', record_partial.digest([content, index])) for index in range(3)]
+    for unit, unit_state in zip(units, ('committed', state, 'committed')):
+        rows[unit]['state'] = unit_state
+    rows['users', 'synthetic']['private_cloud_sync_enabled'] = False
+    assert quarantine_fenced(source[1], 'batch_pipeline_dev', units[1][1], NOW)
+    rows['users', 'synthetic']['private_cloud_sync_enabled'] = True
+    assert rows[units[1]]['state'] == 'privacy_blocked'
+    audio.add(1300)
+    wake_partial(source[0], 'synthetic', 'record', NOW)
+    await audio.drain()
+    await audio.drain()
+    run = pending(source)['partial_run']
+    plan = audio.artifacts.load_record_plan(record_partial.seed_for(pending(source)), run['plan_uri'])
+    assert [start for start, _, _ in plan['units']] == [500, 1300]
 
 
 async def test_a_page_that_is_admitted_while_a_wake_closes_it_is_not_admitted_twice(source, audio, monkeypatch):

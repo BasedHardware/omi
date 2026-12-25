@@ -95,6 +95,7 @@ BROKEN_PACK_REFUSALS = frozenset(
         'frame manifest owner mismatch',
         'frame manifest requires generation',
         'frame receipt owner mismatch',
+        'frame receipt sample mismatch',
         'regional raw-live manifest requires a committed route',
         'unknown capture frame schema',
     }

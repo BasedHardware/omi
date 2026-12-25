@@ -11,6 +11,7 @@ from config.record_audio import require_record_audio_barrier
 from utils.batch_pipeline import live_receipt_overlap, record_raw_gaps
 from utils.batch_pipeline.record_provider import admit_record_units
 from database.batch_pipeline_policy import load_job_policy
+from database.batch_pipeline_privacy import BatchPrivacyReason
 from database.record_partial import update_run, continuation_refusal
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.held_terminal import held_without_recovery
@@ -23,9 +24,11 @@ from utils.other.storage import list_audio_chunks
 from utils.observability.reasons import ReasonFamily, reason_label
 
 logger = logging.getLogger(__name__)
-# In any other state a unit is in work, unless held_without_recovery says that its page waits for nothing.
-# A sweep can still bring a dead or parked unit back later. Its audio may then be recognized twice, as before.
-SETTLED_UNITS = frozenset({'committed', 'privacy_blocked', 'quarantine_parked', 'dead'})
+# Units that no worker will take again on its own, see unit_settled. A sweep can still bring a dead or parked unit back
+# later. Its audio may then be recognized twice, as before.
+SETTLED_UNITS = frozenset({'committed', 'privacy_blocked', 'provider_superseded', 'quarantine_parked', 'dead'})
+# Why the owner's own deletion ended a unit. Any other fence, such as cloud sync switched off for a while, may pass.
+DELETED_BY_OWNER = frozenset({BatchPrivacyReason.OWNER_CANCELLED.value, BatchPrivacyReason.CONVERSATION_DELETED.value})
 RERUNS = Counter(
     'omi_record_audio_partial_reruns_total', 'Observed partial continuation outcomes', ['phase', 'outcome']
 )
@@ -104,12 +107,25 @@ def unit_coverage(units):
     ]
 
 
+def unit_settled(job):
+    """Its page waits for nothing from this unit."""
+    recovery_cancelled = job.get('state') == 'quarantined' and job.get('recovery_state') == 'cancelled'
+    return job.get('state') in SETTLED_UNITS or recovery_cancelled or held_without_recovery(job)
+
+
+def unit_finished(job):
+    """Its audio is never planned again: it is recognized, or the owner deleted it."""
+    if job.get('state') != 'privacy_blocked':
+        return job.get('state') == 'committed'
+    return job.get('audio_erased_at') is not None or job.get('privacy_blocked_reason') in DELETED_BY_OWNER
+
+
 def finished_units(store, content, units):
-    """The units of a page that are never planned again: recognized, or cancelled by the owner. None: it is in work."""
+    """The finished units of a page whose units are all settled. None: the page is in work."""
     jobs = store.run(lambda tx: [tx.get('jobs', digest([content, index])) for index in range(len(units))])
-    if any(job.get('state') not in SETTLED_UNITS and not held_without_recovery(job) for job in jobs):
+    if not all(map(unit_settled, jobs)):
         return None
-    return [unit for unit, job in zip(units, jobs) if job['state'] in ('committed', 'privacy_blocked')]
+    return [unit for unit, job in zip(units, jobs) if unit_finished(job)]
 
 
 def listed_again(run, coverage, now):
