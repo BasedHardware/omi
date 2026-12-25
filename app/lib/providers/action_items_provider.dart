@@ -428,6 +428,23 @@ class ActionItemsProvider extends ChangeNotifier {
     );
   }
 
+  /// Silent messages set and cancel task reminders, and some never arrive. Run on launch and on
+  /// every return to the app, over more tasks than the list has loaded.
+  Future<void> repairReminders() => _reminders.repair(() async {
+        var complete = true;
+        final page = await _fetchActionItemsPage(
+          limit: 500,
+          offset: 0,
+          completed: false,
+          // A day back, so a task due earlier today is not mistaken for one that is gone.
+          dueStartDate: DateTime.now().subtract(const Duration(days: 1)),
+          onTyped: (result) {
+            if (result case ApiSuccess(:final rejectedRows)) complete = rejectedRows == 0;
+          },
+        );
+        return page == null ? null : (page.actionItems, complete && !page.hasMore && !page.truncated);
+      });
+
   Future<bool> fetchActionItems({bool showShimmer = false}) async {
     final generation = _sessionGeneration;
     final writeRevision = _taskWriteRevision;

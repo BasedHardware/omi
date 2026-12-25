@@ -39,7 +39,7 @@ class ActionItemNotificationHandler {
   /// could not be scheduled (notifications not allowed, or an error), so a later sync retries.
   static Future<bool> syncReminder(ActionItemWithMetadata item) async {
     final dueAt = item.dueAt;
-    if (item.completed || dueAt == null || reminderTimeFor(dueAt) == null) {
+    if (item.completed || item.status != 'active' || dueAt == null || reminderTimeFor(dueAt) == null) {
       await cancelNotification(item.id);
       return true;
     }
@@ -222,12 +222,16 @@ class TaskReminders {
   TaskReminders({
     Future<bool> Function(ActionItemWithMetadata item)? sync,
     Future<void> Function(String id)? cancel,
+    Future<Set<String>?> Function()? scheduled,
   })  : _sync = sync ?? (PlatformService.isMobile ? ActionItemNotificationHandler.syncReminder : (_) async => true),
         _cancel =
-            cancel ?? (PlatformService.isMobile ? ActionItemNotificationHandler.cancelNotification : (_) async {});
+            cancel ?? (PlatformService.isMobile ? ActionItemNotificationHandler.cancelNotification : (_) async {}),
+        _scheduled =
+            scheduled ?? (PlatformService.isMobile ? ActionItemNotificationHandler.scheduledTaskIds : () async => null);
 
   final Future<bool> Function(ActionItemWithMetadata item) _sync;
   final Future<void> Function(String id) _cancel;
+  final Future<Set<String>?> Function() _scheduled;
   final Map<String, (bool, DateTime?, String)> _synced = {};
 
   void sync(Iterable<ActionItemWithMetadata> items) {
@@ -246,5 +250,46 @@ class TaskReminders {
     unawaited(_cancel(id));
   }
 
-  void cancelAll() => _synced.keys.toList().forEach(cancel);
+  /// Includes reminders set by a background message for tasks this process never listed.
+  void cancelAll() {
+    _account++;
+    _repairedAt = null;
+    _synced.keys.toList().forEach(cancel);
+    unawaited(_scheduled().then((ids) => ids?.forEach(_cancel)));
+  }
+
+  int _account = 0;
+  DateTime? _repairedAt;
+
+  /// Makes the reminders waiting on the device match the server, whatever messages were lost:
+  /// arms the ones missing and cancels those whose task is finished, deleted or undated.
+  /// [readOpen] returns the open tasks with a coming due time, and whether that is all of them;
+  /// null when they could not be read, which changes nothing.
+  Future<void> repair(Future<(List<ActionItemWithMetadata>, bool)?> Function() readOpen) async {
+    final last = _repairedAt;
+    if (last != null && DateTime.now().difference(last).abs() < const Duration(minutes: 1)) return;
+    final account = _account;
+    _repairedAt = DateTime.now();
+    // Listed before the read: a reminder set while reading is newer than the answer.
+    final scheduled = await _scheduled();
+    if (scheduled == null || account != _account) return;
+    final before = Map.of(_synced);
+    final read = await readOpen();
+    if (account != _account) return;
+    if (read == null) {
+      _repairedAt = null;
+      return;
+    }
+    final (open, complete) = read;
+    bool untouched(String id) => _synced[id] == before[id];
+    for (final item in open.where((item) => untouched(item.id))) {
+      // Nothing to arm; syncing it would only dismiss a reminder already on screen.
+      if (item.dueAt == null || ActionItemNotificationHandler.reminderTimeFor(item.dueAt!) == null) continue;
+      if (!scheduled.contains(item.id)) _synced.remove(item.id);
+      sync([item]);
+    }
+    if (!complete) return;
+    final openIds = {for (final item in open) item.id};
+    scheduled.where((id) => !openIds.contains(id) && untouched(id)).forEach(cancel);
+  }
 }

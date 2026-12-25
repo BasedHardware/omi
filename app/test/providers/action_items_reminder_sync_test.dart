@@ -15,6 +15,11 @@ void main() {
   late List<ActionItemWithMetadata> synced;
   late List<String> cancelled;
   late List<ActionItemWithMetadata> rows;
+  late Set<String> scheduled;
+  late bool hasMore;
+  late bool offline;
+  late int reads;
+  Future<void> Function()? whileReading;
   var allowed = true;
 
   ActionItemsProvider provider() {
@@ -30,8 +35,12 @@ void main() {
         DateTime? endDate,
         DateTime? dueStartDate,
         DateTime? dueEndDate,
-      }) async =>
-          ActionItemsResponse(actionItems: List.of(rows), hasMore: false),
+      }) async {
+        reads++;
+        final answer = rows.where((r) => dueStartDate == null || (r.dueAt?.isAfter(dueStartDate) ?? false)).toList();
+        await whileReading?.call();
+        return offline ? null : ActionItemsResponse(actionItems: answer, hasMore: hasMore);
+      },
       createActionItemRequest: ({
         required String description,
         DateTime? dueAt,
@@ -57,6 +66,7 @@ void main() {
           return allowed;
         },
         cancel: (id) async => cancelled.add(id),
+        scheduled: () async => Set.of(scheduled),
       ),
     );
     addTearDown(p.dispose);
@@ -65,6 +75,11 @@ void main() {
 
   setUp(() {
     rows = [];
+    scheduled = {};
+    hasMore = false;
+    offline = false;
+    reads = 0;
+    whileReading = null;
     allowed = true;
   });
 
@@ -155,5 +170,108 @@ void main() {
     await p.ensureLoaded();
     p.clearUserData();
     expect(cancelled, ['a']);
+  });
+
+  test('signing out also cancels reminders a background message set', () async {
+    scheduled = {'pushed'};
+    final p = provider();
+    p.clearUserData();
+    await pumpEventQueue();
+    expect(cancelled, ['pushed']);
+  });
+
+  group('repairing reminders after lost messages', () {
+    ActionItemWithMetadata open(String id, {DateTime? dueAt}) =>
+        ActionItemWithMetadata(id: id, description: id, completed: false, dueAt: dueAt ?? soon);
+
+    // The provider reads its list once by itself; these tests are about what comes after.
+    Future<ActionItemsProvider> opened() async {
+      final p = provider();
+      await p.ensureLoaded();
+      synced.clear();
+      cancelled.clear();
+      reads = 0;
+      return p;
+    }
+
+    test('sets the reminders whose message never arrived', () async {
+      rows = [open('a'), open('b')];
+      scheduled = {'a'};
+      final p = await opened();
+      await p.repairReminders();
+      expect(synced.map((i) => i.id), ['b']);
+      expect(cancelled, isEmpty);
+    });
+
+    test('cancels the reminder of a task finished or deleted elsewhere', () async {
+      rows = [open('a')];
+      scheduled = {'a', 'gone'};
+      final p = await opened();
+      await p.repairReminders();
+      expect(cancelled, ['gone']);
+    });
+
+    test('picks up a due time changed elsewhere', () async {
+      rows = [open('a')];
+      scheduled = {'a'};
+      final p = await opened();
+      final later = soon.add(const Duration(hours: 3));
+      rows = [open('a', dueAt: later)];
+      await p.repairReminders();
+      expect(synced.last.dueAt, later);
+    });
+
+    test('cancels nothing when the answer is partial, and changes nothing when it failed', () async {
+      rows = [open('a')];
+      scheduled = {'a', 'unknown'};
+      hasMore = true;
+      await (await opened()).repairReminders();
+      expect(cancelled, isEmpty);
+
+      final p = await opened();
+      offline = true;
+      await p.repairReminders();
+      expect([...synced, ...cancelled], isEmpty);
+
+      offline = false;
+      hasMore = false;
+      await p.repairReminders();
+      expect(cancelled, ['unknown'], reason: 'a failed read does not delay the next try');
+    });
+
+    test('leaves a task that was changed here during the read', () async {
+      rows = [open('a'), open('b')];
+      scheduled = {'a', 'b'};
+      final p = await opened();
+      whileReading = () async {
+        whileReading = null;
+        await p.updateActionItemState(rows[0], true);
+      };
+      scheduled = {'b'};
+      await p.repairReminders();
+      expect(synced.map((i) => (i.id, i.completed)), [('a', true)], reason: 'the older answer must not rearm it');
+    });
+
+    test('changes nothing after signing out during the read', () async {
+      final p = await opened();
+      rows = [open('a')];
+      whileReading = () async => p.clearUserData();
+      await p.repairReminders();
+      expect(synced, isEmpty);
+    });
+
+    test('leaves a reminder on screen for a task that just came due', () async {
+      rows = [open('a', dueAt: DateTime.now().subtract(const Duration(minutes: 5)))];
+      scheduled = {'a'};
+      await (await opened()).repairReminders();
+      expect([...synced, ...cancelled], isEmpty);
+    });
+
+    test('coming back several times in a minute reads once', () async {
+      final p = await opened();
+      await p.repairReminders();
+      await p.repairReminders();
+      expect(reads, 1);
+    });
   });
 }

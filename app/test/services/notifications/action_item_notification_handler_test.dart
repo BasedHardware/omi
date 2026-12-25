@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 
+import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/services/notifications/action_item_notification_handler.dart';
 
 void main() {
@@ -138,6 +139,15 @@ void main() {
         receive(reminder('a', sentAt: 10)),
         receive({'type': 'action_item_delete', 'action_item_id': 'a', 'sent_at': '20'}),
       ]);
+      expect(await waiting(), isEmpty);
+    });
+
+    test('a task the server no longer treats as open has no reminder', () async {
+      await receive(reminder('a'));
+      await ActionItemNotificationHandler.syncReminder(
+        ActionItemWithMetadata(
+            id: 'a', description: 'A', completed: false, dueAt: DateTime.parse(due), status: 'cancelled'),
+      );
       expect(await waiting(), isEmpty);
     });
 
