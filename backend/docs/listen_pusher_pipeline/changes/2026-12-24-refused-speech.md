@@ -12,5 +12,23 @@ estimate. Report speech within ten seconds of a covered edge separately.
 
 Redis deduplicates content for 14 days and admits up to 3,000 samples per UTC day. Each sample has a
 20-document budget across lineage, privacy, intakes, jobs and plan reads. Skip incomplete samples.
-Set `RECORD_REFUSED_SPEECH_MEASURE_ENABLED=false` to stop new measurements independently. Remove
-the measurement after a full weekday of data, by 2026-12-31.
+
+## Accounts pinned to Go
+
+Pinned accounts are sampled by account, 5%, then 6% of their files, and counted apart in
+`omi_record_wal_handoff_refused_speech_go_{seconds,files}_total`. `phone_id` is `same`, or `changed` when the device id is
+the only mismatch; that upload is measured against its own recording. A file is skipped as `unclear_go_held` if Go holds
+a neighboring conversation it is compared with. A recording Go holds itself never reaches the measurement:
+`..._go_refusals_total{branch,held_by}` counts every late refusal of the sampled accounts, retries included, so that share
+is known. Do not apply the measured share to those recordings: Go cannot say which of their audio failed.
+
+Metrics and logs hold only totals over many files. At most every ten minutes, and only from ten accounts up, one
+`refused_speech_go_totals` line gives the number of accounts, their audio, the largest one's share, the speech share and
+its standard error by account. Per-account sums stay in Redis under hashed keys. They all end at 2027-01-09 00:00 UTC, as
+does the count of pinned accounts; no update moves that time.
+
+A failed count, log line or measurement is dropped. It never reaches the phone's answer. An early answer that skips the
+full route must let `go_account_selected` accounts through. Limits and the off switch are shared.
+
+Set `RECORD_REFUSED_SPEECH_MEASURE_ENABLED=false` to stop new measurements independently. Remove the measurement and the
+switch by 2027-01-08.

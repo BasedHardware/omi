@@ -15,10 +15,16 @@ from zoneinfo import ZoneInfo
 
 
 @pytest.fixture(autouse=True)
-def _calendar_day_recap_window(monkeypatch):
-    # These cases pin the calendar-day window and its backfill walk (the RECAP_WINDOW_MODE
-    # kill switch); test_recap_window and test_recap_window_cron cover the since-last default.
-    monkeypatch.setenv('RECAP_WINDOW_MODE', 'calendar_day')
+def _stubbed_recap_inputs(monkeypatch):
+    # Input selection is covered by test_recap_window; these cases stub the conversation read.
+    from utils.other import notifications as notif
+    from utils.other import recap_window
+
+    def inputs(uid, date_str, start, now):
+        read = notif.conversations_db.get_conversations
+        return start, read(uid, start_date=start, end_date=now, date_field='started_at')
+
+    monkeypatch.setattr(recap_window, 'uncovered_inputs', inputs)
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -1179,16 +1185,12 @@ class TestScheduledDailySummaryLockFilter:
                 daily_summaries_db.get_daily_summary_by_date = MagicMock(return_value=None)
                 daily_summaries_db.mark_daily_summary_delivery_completed = MagicMock()
                 with patch('utils.other.notifications.send_notification_result', return_value=1):
-                    import utils.other.notifications as notifications_module
                     from utils.other.notifications import _send_summary_notification
 
                     _send_summary_notification(('test-uid', 'token', 'UTC'))
 
         # generate_comprehensive_daily_summary must be called only with unlocked conversations.
-        # The tick now also backfills behind the current day, so the exact expected count is the
-        # current day plus the backfill cap — pinned, not `>= 1`, because a loose bound here would
-        # hide the one regression that matters: backfill spending unbounded LLM calls.
-        assert mock_gen.call_count == 1 + notifications_module._DAILY_SUMMARY_BACKFILL_GENERATE_CAP
+        assert mock_gen.call_count == 1
         for call in mock_gen.call_args_list:
             conversations_passed = call[0][1]
             assert len(conversations_passed) == 1

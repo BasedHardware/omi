@@ -1137,7 +1137,6 @@
   "QUIET_EMPTY_EXIT_ENABLED": "lead2",
   "RATE_LIMIT_SHADOW_MODE": "auditfix",
   "RAW_LIVE_GAPPED_PACKS_ENABLED": "batch-pipeline (dazheng)",
-  "RECAP_WINDOW_MODE": "recaps (dazheng)",
   "RECORDING_SESSION_MODE": "unowned",
   "RECORDING_SPEAKER_RENAME_ENABLED": "speakerrename",
   "RECORD_AUDIO_PARTIAL_ENABLED": "two-lane lead",
