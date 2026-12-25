@@ -347,13 +347,10 @@ def test_hosted_recap_has_both_counts_and_explains_missing_days(monkeypatch):
         'window_start': '2026-12-06T01:00:00+00:00',
         'stats': {'total_conversations': 132, 'watching_minutes': 1440},
     }
-    monkeypatch.setattr(
-        other.daily_summaries_db,
-        'get_daily_summary_by_date',
-        lambda uid, date: recap if date == recap['date'] else None,
-    )
-    monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summary_generation_status', lambda *args: None)
-    monkeypatch.setattr(other.daily_summaries_db, 'get_day_recording_count', lambda *args: 91)
+    by_date = Mock(side_effect=lambda uid, date, *, read_budget: recap if date == recap['date'] else None)
+    monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summary_by_date', by_date)
+    monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summary_generation_status', Mock(return_value=None))
+    monkeypatch.setattr(other.daily_summaries_db, 'get_day_recording_count', Mock(return_value=91))
     ahead = Mock(return_value=[])
     monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summaries', ahead)
 
@@ -366,7 +363,11 @@ def test_hosted_recap_has_both_counts_and_explains_missing_days(monkeypatch):
     assert rows['2026-12-07']['covered_by_date'] == '2026-12-08'
     assert rows['2026-12-09']['status'] == 'pending_next_recap'
     assert rows['2026-12-01']['status'] == 'not_generated'
-    ahead.assert_called_once_with('synthetic-owner', limit=8, start_date='2026-12-10', end_date='2026-12-17')
+    budget = by_date.call_args_list[0].kwargs['read_budget']
+    assert all(call.kwargs['read_budget'] is budget for call in by_date.call_args_list)
+    ahead.assert_called_once_with(
+        'synthetic-owner', limit=8, start_date='2026-12-10', end_date='2026-12-17', read_budget=budget
+    )
 
 
 @pytest.mark.asyncio

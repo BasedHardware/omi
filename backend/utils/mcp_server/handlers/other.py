@@ -3,9 +3,10 @@
 from collections import Counter
 from datetime import datetime, timedelta
 import logging
+import time
 from typing import Any, Dict, List, Optional, TypedDict
 
-from google.api_core.exceptions import FailedPrecondition
+from google.api_core.exceptions import DeadlineExceeded, FailedPrecondition
 
 import database.chat as chat_db
 import database.daily_summaries as daily_summaries_db
@@ -13,6 +14,7 @@ import database.goals as goals_db
 import database.screen_activity as screen_activity_db
 import database.users as users_db
 from database._client import db
+from database.conversation_markers import ConversationMarkersUnavailable
 from database.person_aliases import normalized_person_alias
 import database.vector_db as vector_db
 import database.x_posts as x_posts_db
@@ -24,6 +26,12 @@ from utils.memory.product_authorization import (
 from utils.mcp_data import clean_chat_message, clean_person, clean_screen_activity_row
 from utils.mcp_memories import parse_mcp_bool, parse_mcp_int
 from utils.daily_summary_read_contract import redact_daily_summary_memories_dict, summary_read_payload
+from utils.other.list_budget import (
+    LIST_READ_DEFAULT_BUDGET_SECONDS,
+    LIST_READ_DEFAULT_MAX_DOCUMENTS,
+    ListReadBudget,
+    ListReadBudgetExhausted,
+)
 from utils.other.recap_window import LOOKBACK, parse_utc
 from utils.mcp_dates import local_date_window, localize_timestamps, resolve_timezone, offset_timestamp
 from utils.mcp_server.constants import (
@@ -551,6 +559,23 @@ def get_daily_summaries(
     *,
     max_response_chars: Optional[int] = None,
 ) -> Dict[str, Any]:
+    deadline = time.monotonic() + LIST_READ_DEFAULT_BUDGET_SECONDS
+    try:
+        return _list_daily_summaries(uid, arguments, auth_context, max_response_chars, deadline)
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
+        # A missing recap becomes a status stub. Failed verification must never look like a missing day.
+        raise ToolExecutionError(
+            'Daily summaries temporarily unavailable. Retry shortly.', code=-32009, http_status=503
+        ) from exc
+
+
+def _list_daily_summaries(
+    uid: str,
+    arguments: Dict[str, Any],
+    auth_context: Optional[ProductAuthorizationContext],
+    max_response_chars: Optional[int],
+    deadline: float,
+) -> Dict[str, Any]:
     try:
         limit = parse_mcp_int(arguments.get("limit"), "limit", default=30, minimum=1, maximum=100)
         offset = parse_mcp_int(arguments.get("offset"), "offset", default=0, minimum=0, maximum=100000)
@@ -564,6 +589,9 @@ def get_daily_summaries(
     if fields is not None:
         filters['fields'] = fields
     offset = resolve_offset_cursor(arguments, kind='get_daily_summaries', uid=uid, filters=filters, offset=offset)
+    # Only the ordered scan reads skipped summaries and their source markers.
+    skipped = 0 if start_date and end_date else offset
+    budget = ListReadBudget(deadline_monotonic=deadline, max_documents=LIST_READ_DEFAULT_MAX_DOCUMENTS + 2 * skipped)
     if start_date and end_date:
         # Offsets count calendar days when a bounded window is requested, so a
         # missing record cannot disappear between two generated summaries.
@@ -571,7 +599,9 @@ def get_daily_summaries(
         first = datetime.strptime(start_date, '%Y-%m-%d').date()
         available = max(0, (last - first).days + 1 - offset)
         dates = [(last - timedelta(days=offset + index)).isoformat() for index in range(min(limit, available))]
-        rows_by_date = {date: daily_summaries_db.get_daily_summary_by_date(uid, date) for date in dates}
+        rows_by_date = {
+            date: daily_summaries_db.get_daily_summary_by_date(uid, date, read_budget=budget) for date in dates
+        }
         later_windows = {
             date: window for date, row in rows_by_date.items() if (window := _generated_recap_start(row)) is not None
         }
@@ -580,6 +610,7 @@ def get_daily_summaries(
         page = []
         include_memories: Optional[bool] = None
         for date in dates:
+            budget.check()
             row = rows_by_date[date]
             day_start, day_end, _ = local_date_window(uid, date, date, str(zone))
             assert day_start is not None and day_end is not None
@@ -588,18 +619,18 @@ def get_daily_summaries(
                     include_memories = _mcp_can_read_memories(auth_context)
                 page.append(
                     _mcp_daily_summary_payload(
-                        uid, row, str(zone), day_start, day_end, include_memories=include_memories
+                        uid, row, str(zone), day_start, day_end, include_memories=include_memories, read_budget=budget
                     )
                 )
                 continue
-            stored = daily_summaries_db.get_daily_summary_generation_status(uid, date)
+            stored = daily_summaries_db.get_daily_summary_generation_status(uid, date, read_budget=budget)
             status = stored.get('status') if isinstance(stored, dict) else None
             stub = {'date': date, 'generated_at': None, 'timezone': str(zone)}
             date_key = datetime.strptime(date, '%Y-%m-%d').date()
             if status not in {'pending', 'failed', 'no_recordings'}:
                 if date_key >= today:
                     status = 'pending'
-                elif daily_summaries_db.get_day_recording_count(uid, day_start, day_end) == 0:
+                elif daily_summaries_db.get_day_recording_count(uid, day_start, day_end, read_budget=budget) == 0:
                     status = 'no_recordings'
                 else:
                     horizon = (date_key + _LONGEST_RECAP_SPAN + timedelta(days=1)).isoformat()
@@ -612,6 +643,7 @@ def get_daily_summaries(
                             limit=8,
                             start_date=(newest + timedelta(days=1)).isoformat(),
                             end_date=(newest + _LONGEST_RECAP_SPAN + timedelta(days=1)).isoformat(),
+                            read_budget=budget,
                         )
                         later_windows |= {
                             candidate['date']: start
@@ -637,11 +669,16 @@ def get_daily_summaries(
         consumed = len(dates)
     else:
         fetched = daily_summaries_db.get_daily_summaries(
-            uid, limit=limit + 1, offset=offset, start_date=start_date, end_date=end_date
+            uid, limit=limit + 1, offset=offset, start_date=start_date, end_date=end_date, read_budget=budget
         )
+        budget.check()
         raw_page, consumed, has_more = offset_page(fetched, limit)
         include_memories = _mcp_can_read_memories(auth_context) if raw_page else False
-        page = [_mcp_daily_summary_payload(uid, row, str(zone), include_memories=include_memories) for row in raw_page]
+        page = [
+            _mcp_daily_summary_payload(uid, row, str(zone), include_memories=include_memories, read_budget=budget)
+            for row in raw_page
+        ]
+    budget.check()
     if fields is not None:
         keep = {"date", *(fields or ["id", "status"])}
         page = [{key: value for key, value in row.items() if key in keep} for row in page]
@@ -682,6 +719,7 @@ def _mcp_daily_summary_payload(
     day_start: Optional[datetime] = None,
     day_end: Optional[datetime] = None,
     *,
+    read_budget: ListReadBudget,
     include_memories: bool = False,
 ) -> Dict[str, Any]:
     payload = summary_read_payload(row)
@@ -693,7 +731,7 @@ def _mcp_daily_summary_payload(
     if day_start is None and row.get('date'):
         day_start, day_end, _ = local_date_window(uid, row['date'], row['date'], zone)
     if day_start is not None and day_end is not None:
-        count = daily_summaries_db.get_day_recording_count(uid, day_start, day_end)
+        count = daily_summaries_db.get_day_recording_count(uid, day_start, day_end, read_budget=read_budget)
         if since_last:
             stats['conversations_started_in_local_day'] = count
         else:

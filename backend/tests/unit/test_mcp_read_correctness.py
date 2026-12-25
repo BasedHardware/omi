@@ -359,13 +359,15 @@ def test_missing_days_have_stubs_and_day_based_continuation(monkeypatch):
             return datetime(2026, 10, 25, tzinfo=timezone.utc).astimezone(tz)
 
     monkeypatch.setattr(other, 'datetime', FixedDatetime)
-    monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summary_by_date', lambda *a: None)
+    monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summary_by_date', lambda *a, **kw: None)
     monkeypatch.setattr(
         other.daily_summaries_db,
         'get_daily_summary_generation_status',
-        lambda *a: {'status': 'failed'} if a[-1] == '2026-10-21' else None,
+        lambda *a, **kw: {'status': 'failed'} if a[-1] == '2026-10-21' else None,
     )
-    monkeypatch.setattr(other.daily_summaries_db, 'get_day_recording_count', lambda *a: 0 if a[1].day == 20 else 120)
+    monkeypatch.setattr(
+        other.daily_summaries_db, 'get_day_recording_count', lambda *a, **kw: 0 if a[1].day == 20 else 120
+    )
     monkeypatch.setattr(other.daily_summaries_db, 'get_daily_summaries', lambda *args, **kwargs: [])
     args = {'start_date': '2026-10-20', 'end_date': '2026-10-22', 'limit': 2}
     first = other.get_daily_summaries(OWNER, args)
@@ -381,9 +383,9 @@ def test_daily_existing_count_is_corrected_above_old_hundred_cap(monkeypatch):
     monkeypatch.setattr(
         other.daily_summaries_db,
         'get_daily_summary_by_date',
-        lambda *a: {'date': '2026-10-22', 'stats': {'total_conversations': 100}},
+        lambda *a, **kw: {'date': '2026-10-22', 'stats': {'total_conversations': 100}},
     )
-    monkeypatch.setattr(other.daily_summaries_db, 'get_day_recording_count', lambda *a: 137)
+    monkeypatch.setattr(other.daily_summaries_db, 'get_day_recording_count', lambda *a, **kw: 137)
     result = other.get_daily_summaries(OWNER, {'start_date': '2026-10-22', 'end_date': '2026-10-22'})
     assert result['daily_summaries'][0]['stats']['total_conversations'] == 137
 
