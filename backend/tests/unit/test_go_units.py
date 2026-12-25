@@ -19,6 +19,7 @@ from google.api_core.exceptions import NotFound
 import numpy as np
 import pytest
 
+from config.policy import ProjectionPolicy
 from database import batch_pipeline_reads
 from database.batch_pipeline_privacy import PRIVACY_COLLECTION
 from database.batch_pipeline_store import FirestoreStore
@@ -26,9 +27,10 @@ from models.conversation import Conversation
 from models.structured import Structured
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from utils.batch_pipeline import go_session, go_units
+from utils.batch_pipeline.contracts import Priority, ProjectionBinding
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.batch_pipeline.session_objects import _prefix
-from utils.conversations import final_pass_batch as batch, speaker_resolution as stage
+from utils.conversations import batch_identity_evidence, final_pass_batch as batch, speaker_resolution as stage
 from utils.encryption import derive_key
 
 FIXTURE = json.loads((Path(__file__).parents[1] / 'fixtures' / 'go_unit_evidence.json').read_text())
@@ -242,6 +244,40 @@ def test_a_unit_python_transcribed_never_asks_workerd(world, monkeypatch):
     monkeypatch.setattr(batch, 'load_reference', lambda *_, **__: (_ for _ in ()).throw(RuntimeError('read failed')))
     assert world.resolve() == []
     assert not world.calls
+
+
+def test_a_card_joined_with_one_recorded_with_sync_off_is_not_listened_to(world, monkeypatch):
+    """The joined card itself says "on". The unit recorded with sync off still stops the whole step."""
+    first = world.conversation.transcript_segments[0]
+    unit = 'python-sync-off'
+    world.conversation.transcript_segments.append(
+        first.model_copy(
+            update={
+                'id': 'off-line',
+                'speaker_id_scope': f'final:batch:{unit}',
+                'provider_speaker': {**(first.provider_speaker or {}), 'scope': f'final:batch:{unit}'},
+            }
+        )
+    )
+    item = go_units.GoUnit(
+        segment_id=unit,
+        owner_id=UID,
+        capture_at=0,
+        audio_uri='gs://staging/off#1',
+        duration_seconds=1,
+        priority=Priority.FRESH,
+    )
+    binding = ProjectionBinding(owner_id=UID, job_id='job', content_id=unit, segment_ids=(unit,))
+    off = (item, 'result', binding, ProjectionPolicy())
+    read = batch.load_reference
+    monkeypatch.setattr(
+        batch, 'load_reference', lambda _s, _u, name, *a, **kw: off if name == unit else read(_s, _u, name, *a, **kw)
+    )
+    stops = []
+    monkeypatch.setattr(batch_identity_evidence, 'resolver_counts', lambda **counts: stops.append(counts))
+    assert world.resolve() == []
+    assert world.embedded == 0
+    assert 'private_cloud_disabled' in [counts.get('stop_reason') for counts in stops]
 
 
 def test_lookups_are_counted_by_answer(world):
