@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from fastapi.responses import JSONResponse
+from google.api_core.exceptions import Aborted, InvalidArgument
 import pytest
 
 from config import go_batch
@@ -18,6 +19,7 @@ from config.batch_pipeline import python_intake_refused
 from config.policy import BatchUnitPolicy
 from database import processing_backlog as store
 from database.batch_engine_pin import EnginePin
+from database.firestore_transaction_retry import FirestoreContentionExhausted
 from testing.pipeline_sim.store import CustomerData, SimStore
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestoreDocument
 from tests.unit.test_processing_backlog_reservation import (  # noqa: F401
@@ -424,6 +426,37 @@ async def test_a_failed_visit_does_not_end_a_waiting_release(release, monkeypatc
     await release.sweep()
     assert release.choice['state'] == 'processing'
     release.untouched()
+
+
+@pytest.mark.parametrize(
+    'error, state',
+    (
+        (InvalidArgument('The referenced transaction has expired or is no longer valid.'), 'processing'),
+        (Aborted('synthetic contention'), 'processing'),
+        (FirestoreContentionExhausted('synthetic'), 'processing'),
+        (InvalidArgument('synthetic rejected query'), 'waiting_choice'),
+        (OSError('synthetic read failure'), 'waiting_choice'),
+    ),
+)
+async def test_only_a_transaction_that_wrote_nothing_keeps_the_release(release, monkeypatch, error, state):
+    """The write that reserves the first file fails, so nothing is reserved when the visit ends."""
+    release.pins['engine'] = 'go'
+    real, failed = store.checkpoint, []
+
+    def checkpoint(uid, token, lease, updates):
+        if updates.get('reserved') and not failed:
+            failed.append(updates)
+            raise error
+        return real(uid, token, lease, updates)
+
+    monkeypatch.setattr(store, 'checkpoint', checkpoint)
+    assert await release.sweep() is False
+    assert failed and release.choice['state'] == state and release.choice['lease_until'] == 0
+    release.untouched()
+    await release.sweep(HOUR)
+    # Both files are handed over and paid once, or the release has ended with everything still held.
+    assert release.handed == (['newest', 'live'] if state == 'processing' else [])
+    assert release.choice['remaining'] == (15.0 if state == 'processing' else 20.0)
 
 
 async def test_an_accepted_upgrade_is_taken_while_the_release_waits(release):

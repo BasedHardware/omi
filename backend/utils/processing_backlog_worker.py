@@ -12,6 +12,7 @@ from typing import Any
 from google.cloud import firestore
 from database import processing_backlog as store, conversations as conversations_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.firestore_transaction_retry import is_transaction_retry_failure
 from models.conversation import Conversation
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils import backlog_release, funded_processing
@@ -345,9 +346,12 @@ async def run(
             logger.warning('event=processing_backlog outcome=finish_deferred exception_type=%s', type(exc).__name__)
             return False
 
-    async def finish_after_failure():
-        # A failed visit must not end a release that is still waiting for intake.
-        return False if job.get('intake_wait') else await finish()
+    async def finish_after_failure(error):
+        # A failed visit must not end a release that is still waiting for intake, nor one whose Firestore
+        # transaction expired or lost to another writer: nothing was written, so the next sweep tries again.
+        if job.get('intake_wait') or is_transaction_retry_failure(error):
+            return False
+        return await finish()
 
     async def wait_for_intake(updates) -> bool:
         record_release('intake_waiting')
@@ -574,7 +578,7 @@ async def run(
             exc.live,
             exc.settled,
         )
-        continuation = await finish_after_failure()
+        continuation = await finish_after_failure(exc)
     except Exception as exc:
         # The traceback names the failing call and, for a rejected query, the
         # server's reason; the type alone could not type the InvalidArgument
@@ -585,7 +589,7 @@ async def run(
             type(exc).__name__,
             exc_info=True,
         )
-        continuation = await finish_after_failure()
+        continuation = await finish_after_failure(exc)
     finally:
         heartbeat.cancel()
         await asyncio.gather(heartbeat, return_exceptions=True)
