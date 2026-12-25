@@ -271,10 +271,14 @@ func (s SessionWriter) namedSessionLive(tx *docstore.Tx, row session.Session, id
 
 func outsideNative(doc map[string]any, row session.Session) bool {
 	kind, _ := row.Kind.Normalize()
-	return kind == session.ExternalUpload && truthy(doc["record_audio_closed"]) &&
+	return kind == session.ExternalUpload && closedNative(doc) &&
 		!rules.BatchTargetContains(doc, rules.AssignmentRow{
 			"started_at": partTime(row.CaptureStart), "finished_at": partTime(row.CaptureEnd),
 		})
+}
+
+func closedNative(doc map[string]any) bool {
+	return doc["record_lane_owner"] == "batch_live_v1" && truthy(doc["record_audio_closed"])
 }
 
 func liveOverlap(doc map[string]any, row session.Session) bool {
@@ -352,7 +356,9 @@ func (s SessionWriter) sessionFields(row session.Session, spans []rules.SessionS
 	finish := closeAt
 	if row.Live {
 		clockOrigin = value[time.Time](stored, "started_at")
-		if current := value[time.Time](stored, "finished_at"); current.After(finish) {
+		// A closed native recording's end is the audio its batch admission must prove, so uploads never move it.
+		current := value[time.Time](stored, "finished_at")
+		if current.After(finish) || (closedNative(stored) && !current.IsZero()) {
 			finish = current
 		}
 		// Preserve later recorded evidence on a live target without using its finish as a clock source.
