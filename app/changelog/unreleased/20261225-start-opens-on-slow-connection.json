@@ -1,0 +1,3 @@
+{
+  "change": "On a slow connection the app no longer stays on the launch screen for up to a minute before it opens."
+}

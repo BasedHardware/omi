@@ -428,7 +428,8 @@ Future _init() async {
     if (bootstrapUser != null && !bootstrapUser.isAnonymous) {
       await PhysicalQualification.startupStage(
         'bind_owner',
-        () => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid),
+        // Nothing is on screen yet, so a slow answer must not hold the start.
+        () => AccountCutoverRuntime.instance.bindAuthenticatedOwner(bootstrapUser.uid, waitAtMost: startupAuthTimeout),
       );
     }
   }

@@ -3,7 +3,10 @@
 /// LIFECYCLE: permanent
 library;
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 
 import 'package:omi/services/account_cutover/account_cutover_control.dart';
 import 'package:omi/services/account_cutover/account_cutover_control_client.dart';
@@ -41,6 +44,11 @@ class AccountCutoverRuntime extends ChangeNotifier {
   int _refreshEpoch = 0;
   bool _resolvedForOwner = true;
   AccountCutoverBlockingReason _blockingReason = AccountCutoverBlockingReason.none;
+
+  static const _firstRepeat = Duration(seconds: 30);
+  static const _longestRepeat = Duration(minutes: 5);
+  Timer? _repeat;
+  Duration _repeatAfter = _firstRepeat;
 
   AccountCutoverControl get control => _control;
   bool get hasAuthoritativeControl => _hasAuthoritative;
@@ -85,6 +93,13 @@ class AccountCutoverRuntime extends ChangeNotifier {
   /// SOME authoritative projection had been seen.
   bool get canSkipUnresolvedFence => _lastAuthoritativeAllow != null;
 
+  /// The owner is in the app although the server has not answered for them yet.
+  bool get _admittedWithoutAnswer =>
+      _ownerUid != null &&
+      _resolvedForOwner &&
+      !_hasAuthoritative &&
+      _gate.decide(_control) == AccountCutoverGateDecision.allowProductTraffic;
+
   AccountCutoverGateDecision get decision {
     // Owner transitions fail closed until the matching refresh settles so a
     // prior account's allow decision cannot leak into the new session.
@@ -111,6 +126,8 @@ class AccountCutoverRuntime extends ChangeNotifier {
   }
 
   void resetForTesting() {
+    _repeat?.cancel();
+    _repeatAfter = _firstRepeat;
     _control = AccountCutoverControl.legacyDefault();
     _hasAuthoritative = false;
     _lastAuthoritativeControl = null;
@@ -126,8 +143,14 @@ class AccountCutoverRuntime extends ChangeNotifier {
   /// A null/empty [uid] clears to legacy defaults. Owner changes immediately
   /// clear prior-account state and block product traffic until the in-flight
   /// refresh for that owner completes. Stale in-flight results are discarded.
-  Future<void> bindAuthenticatedOwner(String? uid, {AccountCutoverControlClient? client}) async {
+  ///
+  /// With [waitAtMost], a slower answer counts as an unreachable server for now
+  /// and is applied when it arrives. While the owner is in the app without an
+  /// answer, the question is repeated until there is one.
+  Future<void> bindAuthenticatedOwner(String? uid, {AccountCutoverControlClient? client, Duration? waitAtMost}) async {
     final epoch = ++_refreshEpoch;
+    _repeat?.cancel();
+    _repeatAfter = _firstRepeat;
     final normalized = (uid == null || uid.isEmpty) ? null : uid;
 
     if (normalized == null) {
@@ -165,7 +188,14 @@ class AccountCutoverRuntime extends ChangeNotifier {
     }
 
     final fetchClient = client ?? controlClientOverrideForTesting ?? AccountCutoverControlClient();
-    final result = await fetchClient.fetchControl();
+    final answer = fetchClient.fetchControl();
+    var late = false;
+    final result = waitAtMost == null
+        ? await answer
+        : await answer.timeout(waitAtMost, onTimeout: () {
+            late = true;
+            return const AccountCutoverFetchResult.transportFailure();
+          });
     if (epoch != _refreshEpoch || _ownerUid != normalized) {
       return;
     }
@@ -173,6 +203,34 @@ class AccountCutoverRuntime extends ChangeNotifier {
     applyFetchResult(result);
     _resolvedForOwner = true;
     notifyListeners();
+    if (late) {
+      unawaited(answer.then((result) => _settleQuietly(epoch, result, fetchClient)));
+    } else {
+      _repeatUntilAnswered(fetchClient);
+    }
+  }
+
+  void _repeatUntilAnswered(AccountCutoverControlClient client) {
+    if (!_admittedWithoutAnswer) return;
+    _repeat = Timer(_repeatAfter, () async {
+      // Returning to the app asks again by itself.
+      final lifecycle = SchedulerBinding.instance.lifecycleState;
+      if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
+      final epoch = _refreshEpoch;
+      _settleQuietly(epoch, await client.fetchControl(), client);
+    });
+    final doubled = _repeatAfter * 2;
+    _repeatAfter = doubled < _longestRepeat ? doubled : _longestRepeat;
+  }
+
+  void _settleQuietly(int epoch, AccountCutoverFetchResult result, AccountCutoverControlClient client) {
+    if (epoch != _refreshEpoch) return;
+    applyFetchResult(result);
+    if (_admittedWithoutAnswer) {
+      _repeatUntilAnswered(client);
+    } else {
+      notifyListeners();
+    }
   }
 
   /// Refresh for the current owner without clearing state first.
@@ -193,6 +251,8 @@ class AccountCutoverRuntime extends ChangeNotifier {
         _blockingReason = _reasonForAuthoritativeControl(result.control!);
         break;
       case AccountCutoverFetchKind.unavailable:
+        // A busy server is still no answer, and no reason to close an app that is already in use.
+        if (result.busy && _admittedWithoutAnswer) break;
         // The server explicitly failed closed — respect it and fence. When the
         // last authoritative word was "allow", this fence is the client's own:
         // the blocking screen offers skip and keeps retrying (see
