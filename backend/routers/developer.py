@@ -1615,7 +1615,10 @@ def get_conversations(
         if cached is not None:
             rows = json.loads(bytes(cached.body))
             # A hidden row invalidates the cached body and its pagination headers.
-            if not deleted_ids(uid, [row.get('id') for row in rows], budget=budget):
+            marker_options: dict[str, Any] = {'budget': budget} if budget is not None else {}
+            if budget is not None:
+                marker_options['timeout_limit'] = budget.remaining_seconds
+            if not deleted_ids(uid, [row.get('id') for row in rows], **marker_options):
                 if budget is not None:
                     finish_list_budget(cached, budget)
                 status = 200
@@ -1643,6 +1646,7 @@ def get_conversations(
                         "folder_id",
                         *transcribing_hold.READ_FIELDS,
                     ],
+                    marker_timeout_limit=budget.remaining_seconds if budget is not None else None,
                     **budget_kwargs,
                 )
             except ToolExecutionError as exc:
@@ -1680,17 +1684,20 @@ def get_conversations(
             if isinstance(storage_rows, int) and not isinstance(storage_rows, bool):
                 offset_advance = storage_rows - (1 if over else 0)
             conversations = conversations[:limit]
-        if budget is not None:
-            finish_list_budget(response, budget)
-            has_more = has_more or budget.truncated
+        if (
+            budget is not None
+            and budget.truncated
+            and not conversations
+            and offset == 0
+            and not include_transcript
+            and folder_id is None
+            and starred is None
+        ):
+            # An incomplete first window has no verified position to resume from.
+            # In particular, never expose the REST offset cursor fallback from the
+            # shared card reader on this Developer API route.
+            raise ListReadBudgetExhausted(budget.exhaustion_reason or 'deadline')
         advance = len(conversations) if offset_advance is None else offset_advance
-        pagination_headers(
-            response,
-            limit=limit,
-            has_more=has_more,
-            next_offset=offset + advance if next_cursor is None and advance > 0 else None,
-            next_cursor=next_cursor,
-        )
 
         # Filter out locked conversations completely
         unlocked_conversations = [conv for conv in conversations if not conv.get('is_locked', False)]
@@ -1705,9 +1712,10 @@ def get_conversations(
             for conv in unlocked_conversations:
                 conv.pop('transcript_segments', None)
         else:
-            populate_speaker_names(uid, unlocked_conversations, preserve_api_values=True)
+            enrichment_budget = {'budget': budget} if budget is not None else {}
+            populate_speaker_names(uid, unlocked_conversations, preserve_api_values=True, **enrichment_budget)
 
-        populate_folder_names(uid, unlocked_conversations)
+        populate_folder_names(uid, unlocked_conversations, **({'budget': budget} if budget is not None else {}))
 
         # Validate each record individually so a single malformed/legacy doc doesn't fail the whole page
         # with a 500. Mirrors the hardening already applied to GET /v1/dev/user/memories.
@@ -1725,6 +1733,16 @@ def get_conversations(
                     f"missing/invalid fields {invalid_fields}"
                 )
                 continue
+        if budget is not None:
+            finish_list_budget(response, budget)
+            has_more = has_more or budget.truncated
+        pagination_headers(
+            response,
+            limit=limit,
+            has_more=has_more,
+            next_offset=offset + advance if next_cursor is None and advance > 0 else None,
+            next_cursor=next_cursor,
+        )
         status = 200
         returned_count = len(valid_conversations)
         return valid_conversations

@@ -10,13 +10,14 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Set, cast
 
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import DeadlineExceeded, NotFound
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_firestore_client, run_transactional
 from database.document_ids import system_folder_doc_id
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.ports.base import MutationConflict, Page, RevisionConflict
 from database.ports.folders import (
     CATEGORY_TO_FOLDER_MAPPING as CATEGORY_TO_FOLDER_MAPPING,
@@ -26,6 +27,7 @@ from database.ports.folders import (
     FolderUpdate,
     resolve_category_folder_id as resolve_category_folder_id,
 )
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 
 logger = logging.getLogger(__name__)
 
@@ -113,8 +115,23 @@ class FirestoreFolders:
     def _read(self, ref: Any) -> Any:
         return ref.get(transaction=self.transaction) if self.transaction is not None else ref.get()
 
-    def _stream(self, query: Any) -> Iterable[Any]:
-        return query.stream(transaction=self.transaction) if self.transaction is not None else query.stream()
+    def _stream(self, query: Any, budget: ListReadBudget | None = None) -> Iterable[Any]:
+        if budget is None:
+            if self.transaction is not None:
+                yield from query.stream(transaction=self.transaction)
+            else:
+                yield from query.stream()
+            return
+        try:
+            options = {'retry': FIRESTORE_NO_RETRY, 'timeout': budget.rpc_timeout()}
+            if self.transaction is not None:
+                options['transaction'] = self.transaction
+            for doc in query.stream(**options):
+                budget.charge()
+                yield doc
+        except DeadlineExceeded as exc:
+            budget.mark_exhausted('deadline')
+            raise ListReadBudgetExhausted('deadline') from exc
 
     def _write(self, operation: str, ref: Any, *args: Any) -> None:
         if self.transaction is None:
@@ -137,12 +154,20 @@ class FirestoreFolders:
         values: dict[str, Any] = {**data, 'id': entity_id}
         return FolderEntity.model_construct(**values)
 
-    def list(self, *, limit: int | None = None, cursor: str | None = None) -> Page[FolderEntity]:
+    def list(
+        self,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+        budget: ListReadBudget | None = None,
+    ) -> Page[FolderEntity]:
         if limit is not None and limit <= 0:
             raise ValueError('limit must be positive')
         # Keep the serving query shape; keyset filtering is over the existing ordered
         # result, so the cursor survives deletion without adding an index requirement.
-        rows = [self._entity(_typed_doc(doc), doc.id) for doc in self._stream(self.ref.order_by('order'))]
+        rows = [
+            self._entity(_typed_doc(doc), doc.id) for doc in self._stream(self.ref.order_by('order'), budget=budget)
+        ]
         rows.sort(key=lambda row: (_order_key(row.order), row.id.encode()))
         if cursor is not None:
             order, entity_id = json.loads(base64.urlsafe_b64decode(cursor))
@@ -495,8 +520,8 @@ def _rehome_folder_conversations(
     run_with_transaction_contention_retry(client.transaction, rehome, operation_name='folder_delete_rehome')
 
 
-def get_folders(uid: str, *, firestore_client: Any = None) -> list[FolderEntity]:
-    return FirestoreFolders(uid, firestore_client=firestore_client).list().items
+def get_folders(uid: str, *, firestore_client: Any = None, budget: ListReadBudget | None = None) -> list[FolderEntity]:
+    return FirestoreFolders(uid, firestore_client=firestore_client).list(budget=budget).items
 
 
 def get_folder(uid: str, folder_id: str, *, firestore_client: Any = None) -> FolderEntity | None:

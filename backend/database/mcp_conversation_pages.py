@@ -52,7 +52,9 @@ _IN_FLIGHT_STATUSES = ('in_progress', 'processing', 'merging')
 logger = logging.getLogger(__name__)
 
 
-def _checked_cards(uid, client, query, budget, window_size, *, offset_reads=0, batch_size=100):
+def _checked_cards(
+    uid, client, query, budget, window_size, *, offset_reads=0, batch_size=100, marker_timeout_limit=None
+):
     """Check in batches while retaining every raw cursor position, even on a truncated read."""
     # The projection materializes its entire query before yielding. Reserve a
     # marker read for every candidate, including rows later hidden by policy.
@@ -76,7 +78,10 @@ def _checked_cards(uid, client, query, budget, window_size, *, offset_reads=0, b
     pending = []
 
     def checked():
-        removed = deleted_ids(uid, [doc.id for doc in pending], client=client, budget=budget)
+        marker_options: Dict[str, Any] = {'budget': budget} if budget is not None else {}
+        if marker_timeout_limit is not None:
+            marker_options['timeout_limit'] = marker_timeout_limit
+        removed = deleted_ids(uid, [doc.id for doc in pending], client=client, **marker_options)
         for doc in pending:
             yield doc, doc.id in removed
 
@@ -156,6 +161,7 @@ def get_mcp_conversation_cards(
     firestore_client: Any = None,
     extra_field_paths: Optional[Sequence[str]] = None,
     budget: Optional[ListReadBudget] = None,
+    marker_timeout_limit: Optional[float] = None,
     hide_home: bool = False,
     kind: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
@@ -203,7 +209,13 @@ def get_mcp_conversation_cards(
             fetched = 0
             last_doc = None
             for doc, removed in _checked_cards(
-                uid, client, window, budget, window_size, offset_reads=offset if scanned == 0 else 0
+                uid,
+                client,
+                window,
+                budget,
+                window_size,
+                offset_reads=offset if scanned == 0 else 0,
+                marker_timeout_limit=marker_timeout_limit,
             ):
                 fetched += 1
                 last_doc = doc
@@ -265,6 +277,7 @@ def get_mcp_conversation_cards_page(
     firestore_client: Any = None,
     extra_field_paths: Optional[Sequence[str]] = None,
     budget: Optional[ListReadBudget] = None,
+    marker_timeout_limit: Optional[float] = None,
     hide_home: bool = False,
     kind: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[Tuple[Any, str]]]:
@@ -323,7 +336,9 @@ def get_mcp_conversation_cards_page(
             query = query.start_after({'created_at': after_ts, '__name__': collection.document(after_id)})
         fetched = 0
         try:
-            for doc, removed in _checked_cards(uid, client, query, budget, window_size):
+            for doc, removed in _checked_cards(
+                uid, client, query, budget, window_size, marker_timeout_limit=marker_timeout_limit
+            ):
                 fetched += 1
                 scanned += 1
                 raw = doc.to_dict() or {}

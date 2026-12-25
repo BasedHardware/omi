@@ -103,6 +103,72 @@ def test_keyset_returns_partial_stream_and_resumes_after_last_scanned(monkeypatc
     assert after is None
 
 
+def test_budgeted_card_marker_retry_uses_more_than_two_seconds(monkeypatch):
+    client = MagicMock()
+    query = _self_returning_query()
+    client.collection.return_value.document.return_value.collection.return_value = query
+    query.stream.return_value = [
+        _FakeDoc('conv-a', {'id': 'conv-a', 'created_at': T1, 'discarded': False, 'status': 'completed'})
+    ]
+    client.get_all.side_effect = [
+        DeadlineExceeded('first marker attempt'),
+        [SimpleNamespace(id='conv-a', exists=False)],
+    ]
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 10)
+    monkeypatch.setattr(mcp_conversation_pages, 'get_firestore_client', lambda: client)
+
+    rows, resume = mcp_conversation_pages.get_mcp_conversation_cards_page(
+        'u1', limit=1, budget=budget, marker_timeout_limit=budget.remaining_seconds
+    )
+
+    timeouts = [call.kwargs['timeout'] for call in client.get_all.call_args_list]
+    assert [row['id'] for row in rows] == ['conv-a']
+    assert resume is None
+    assert len(timeouts) == 2 and all(2 < timeout <= 5 for timeout in timeouts)
+
+
+def test_developer_card_cursor_replays_after_verified_page(monkeypatch):
+    first = {'id': 'c1', 'created_at': T1}
+    second = {'id': 'c2', 'created_at': T0}
+    page_positions = []
+
+    def read_page(uid, limit, *, after=None, **kwargs):
+        page_positions.append(after)
+        if after is None:
+            return [first], (T1, 'c1')
+        return [second], None
+
+    monkeypatch.setattr(conversations.mcp_conversation_pages, 'get_mcp_conversation_cards_page', read_page)
+
+    first_page, cursor = conversations.conversation_cards_page_core(
+        'u1', limit=1, cursor_kind='developer_conversations'
+    )
+    second_page, next_cursor = conversations.conversation_cards_page_core(
+        'u1', limit=1, cursor_token=cursor, cursor_kind='developer_conversations'
+    )
+
+    assert [row['id'] for row in first_page] == ['c1']
+    assert cursor and [row['id'] for row in second_page] == ['c2']
+    assert page_positions == [None, (T1, 'c1')]
+    assert next_cursor is None
+
+
+def test_developer_first_window_exhaustion_does_not_mint_rest_cursor(monkeypatch):
+    def no_progress(uid, limit, *, budget, **kwargs):
+        budget.mark_exhausted('deadline')
+        return [], None
+
+    monkeypatch.setattr(conversations.mcp_conversation_pages, 'get_mcp_conversation_cards_page', no_progress)
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 10)
+
+    rows, cursor = conversations.conversation_cards_page_core(
+        'u1', limit=100, cursor_kind='developer_conversations', budget=budget
+    )
+
+    assert rows == []
+    assert cursor is None
+
+
 def test_marker_batch_stops_after_probe_or_failure_consumes_transcript_deadline(monkeypatch):
     for probe in (True, False):
         clock = [100.0]

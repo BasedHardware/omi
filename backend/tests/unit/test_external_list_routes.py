@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import DeadlineExceeded
 
 from database import _client as database_client
+from database import folders as folders_db
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from dependencies import ApiKeyAuth
 from routers import developer, mcp
@@ -81,7 +83,7 @@ def routes(monkeypatch):
     monkeypatch.setattr(mcp, 'authorize_memory_external_default_memory_read', grant)
     monkeypatch.setattr(developer, 'check_conversation_transcript_read_limit', lambda *a, **k: calls.transcript_rate())
     monkeypatch.setattr(developer, 'populate_speaker_names', lambda *a, **kwargs: None)
-    monkeypatch.setattr(developer, 'populate_folder_names', lambda *a: None)
+    monkeypatch.setattr(developer, 'populate_folder_names', lambda *a, **kwargs: None)
 
     def origin(name):
         def read(*args, **kwargs):
@@ -304,6 +306,70 @@ def test_cached_developer_conversation_body_uses_a_bounded_marker_check(routes, 
     assert marker_check.call_args.kwargs['budget'].route == 'developer-conversations'
 
 
+@pytest.mark.parametrize(
+    'surface,params,row',
+    [
+        (
+            'speaker',
+            {'include_transcript': 'true'},
+            {'id': 'c1', 'transcript_segments': [{'person_id': 'p1', 'speaker_id': 1}]},
+        ),
+        ('folder', {}, {'id': 'c1', 'folder_id': 'folder-1'}),
+    ],
+)
+def test_stalled_developer_enrichment_returns_retryable_503(routes, monkeypatch, surface, params, row):
+    client, state, _, _ = routes
+    monkeypatch.setenv('OMI_EXTERNAL_LIST_CACHE_ENABLED', 'false')
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+    state.rows = [row]
+
+    def stall(uid, conversations, **kwargs):
+        assert isinstance(kwargs.get('budget'), ListReadBudget)
+        raise DeadlineExceeded(f'{surface} enrichment stalled')
+
+    target = 'populate_speaker_names' if surface == 'speaker' else 'populate_folder_names'
+    monkeypatch.setattr(developer, target, stall)
+
+    response = client.get(PATHS[0], params=params)
+
+    assert response.status_code == 503, response.text
+    assert response.headers['Retry-After'] == '60'
+    assert 'X-Omi-Next-Cursor' not in response.headers
+
+
+def test_developer_first_window_without_progress_has_no_rest_retry_cursor(routes, monkeypatch):
+    client, _, _, _ = routes
+    monkeypatch.setenv('OMI_EXTERNAL_LIST_CACHE_ENABLED', 'false')
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+
+    def exhausted(*args, **kwargs):
+        kwargs['budget'].mark_exhausted('deadline')
+        return [], 'rest-offset-retry-cursor'
+
+    monkeypatch.setattr(developer, 'conversation_cards_page_core', exhausted)
+
+    response = client.get(PATHS[0], params={'limit': 100})
+
+    assert response.status_code == 503, response.text
+    assert response.headers['Retry-After'] == '60'
+    assert 'X-Omi-Next-Cursor' not in response.headers
+
+
+def test_folder_name_firestore_read_uses_budget_and_converts_deadline(monkeypatch):
+    client = MagicMock()
+    folder_query = client.collection.return_value.document.return_value.collection.return_value.order_by.return_value
+    folder_query.stream.side_effect = DeadlineExceeded('folder list stalled')
+    budget = ListReadBudget(deadline_monotonic=time.monotonic() + 10)
+
+    with pytest.raises(ListReadBudgetExhausted):
+        folders_db.FirestoreFolders('owner', firestore_client=client).list(budget=budget)
+
+    assert folder_query.stream.call_args.kwargs['timeout'] <= 10
+    assert budget.exhaustion_reason == 'deadline'
+
+
 @pytest.mark.parametrize('surface', ['cards', 'transcript'])
 @pytest.mark.parametrize(
     'failure',
@@ -373,7 +439,7 @@ def test_cached_marker_timeout_retries_within_the_request_budget(routes, monkeyp
 
     assert response.status_code == status, response.text
     assert len(calls_seen) == calls
-    assert all(0 < call['timeout'] <= 2 for call in calls_seen)
+    assert all(2 < call['timeout'] <= 5 for call in calls_seen)
     if status == 503:
         assert response.json() == {'detail': 'Conversation list temporarily unavailable. Retry shortly.'}
         assert response.headers['Retry-After'] == '60'
