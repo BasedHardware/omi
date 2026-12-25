@@ -196,7 +196,7 @@ void main() {
   test('the disk fills up while the pendant deletes a recording', () async {
     await quickly(() async {
       pendant.at = (point) {
-        if (point == 'sent') phone.diskFull = true;
+        if (point == 'packet') phone.diskFull = true;
       };
       await expectLater(sync.syncAll(), throwsA(anything));
       expect(pendant.files, hasLength(2), reason: 'nothing more is read while a recording waits for room');
@@ -213,7 +213,8 @@ void main() {
   test('audio left over at sign-out waits for its owner and goes with a deleted account', () async {
     await quickly(() async {
       pendant.at = (point) {
-        if (point == 'sent') phone.diskFull = true;
+        // Before the last packet: once that is here, the phone saves at once.
+        if (point == 'packet') phone.diskFull = true;
       };
       await expectLater(sync.syncAll(), throwsA(anything));
       pendant.at = null;
