@@ -77,32 +77,36 @@ class Phone:
         ]
         world.chunks = [{'key': p['key']} for p in self.pieces]
         world.states = {p['key']: 'staged_missing' for p in self.pieces}
-        self.pages = {}
+        self.pages, self.others = {}, {}
         listed = [
             {'key': p['key'], 'capture_start': p['start'], 'capture_end': p['end'], 'segments': 1} for p in self.pieces
         ]
         rows = [{'uid': UID, 'session': SESSION, 'keys': [p['key'] for p in self.pieces]}]
         loader.run(rows, lambda uid, session: (CID, listed), resent_audio.in_place, lambda _uid: 0, write=self._write)
         monkeypatch.setattr(audio_resend, 'account_deletion_firestore_client', lambda: world.client)
-        monkeypatch.setattr(audio_resend, 'read', lambda uid, page: self.pages.get(page) if uid == UID else None)
+        monkeypatch.setattr(audio_resend, 'read', lambda uid, page: self.lists().get(uid, {}).get(page))
         monkeypatch.setattr(audio_resend, '_update', self._update)
         monkeypatch.setattr(storage, 'list_audio_chunks', lambda uid, cid, **_options: list(self.stored_chunks))
+
+    def lists(self):
+        return {UID: self.pages, **self.others}
 
     def _write(self, uid, page, windows, *, last, consent):
         assert uid == UID
         self.pages[page] = {'windows': windows, 'last': last, 'consent': consent}
 
-    def _update(self, _uid, page, change):
+    def _update(self, uid, page, change):
+        pages = self.lists()[uid]
         ((path, value),) = change.items()
         if path == 'phone':
-            self.pages[page]['phone'] = value
+            pages[page]['phone'] = value
             return
         _, name, *rest = path.split('.')
         if rest:
-            self.pages[page]['windows'][name]['attempts'] += value.value
+            pages[page]['windows'][name]['attempts'] += value.value
         else:
             assert value is firestore.DELETE_FIELD
-            self.pages[page]['windows'].pop(name)
+            pages[page]['windows'].pop(name)
 
     @property
     def window(self):
@@ -170,7 +174,7 @@ OTHER = 'another-owner'
 
 
 @pytest.fixture
-def next_account(phone, monkeypatch):
+def next_account(phone):
     """The phone's second account after a sign-out: it wants stretches of the very same time."""
     phone.world.client.rows[('users', OTHER)] = {'private_cloud_sync_enabled': True}
     theirs = list(decode_units(_files(phone.folder / 'theirs', ((0, 10, 5), (10, 8, 6), (20, 6, 7))), max_seconds=15))
@@ -179,11 +183,8 @@ def next_account(phone, monkeypatch):
         for piece, unit in zip(phone.pieces, theirs)
     ]
     window = {'start': START, 'end': START + 26, 'attempts': 0, 'pieces': pieces}
-    pages = {OTHER: {'windows': {'wother': window}, 'last': True, 'consent': 0}, UID: phone.pages[0]}
-    monkeypatch.setattr(audio_resend, 'read', lambda uid, page: pages[uid] if page == 0 else None)
-    monkeypatch.setattr(audio_resend, '_update', lambda *_args: None)
-    monkeypatch.setattr(go_session, 'owns_pieces', Mock(side_effect=AssertionError('nothing was proven')))
-    return pages[OTHER]
+    phone.others[OTHER] = {0: {'windows': {'wother': window}, 'last': True, 'consent': 0}}
+    return phone.others[OTHER][0]
 
 
 def test_the_last_accounts_files_prove_nothing_for_the_next_account(phone, next_account):
@@ -285,14 +286,19 @@ def test_an_account_that_is_left_alone_stores_nothing_and_lists_nothing(phone, m
         for path, fields in ALONE[why].items():
             phone.world.client.rows.setdefault(path, {}).update(fields)
 
-    prove = resent_audio.prove
+    prove, decoded = resent_audio.prove, []
+
+    def proving(*args):
+        decoded.append(prove(*args))
+        change()
+        return decoded[0]
+
+    monkeypatch.setattr(resent_audio, 'prove', proving)
     if when == 'before the upload':
         change()
-        monkeypatch.setattr(resent_audio, 'prove', Mock(side_effect=AssertionError('decoded')))
-    else:
-        monkeypatch.setattr(resent_audio, 'prove', lambda *args: (prove(*args), change())[0])
     assert phone.send() == 'later'
     assert phone.world.stored == {} and phone.world.projected == [] and phone.asked == 1
+    assert len(decoded) == (when == 'while it is proven')
     assert resent_audio.wanted(UID, 0) == ([], None)
 
 
@@ -536,21 +542,22 @@ def test_only_the_approved_input_is_written(tmp_path, monkeypatch, capsys):
     names.write_text('stranger\n')
     asked = []
     monkeypatch.setattr(loader, 'run', lambda *_args, write=None, **_options: asked.append(write) or loader.Counter())
-    base = ['x', '--input', str(pieces), '--leave-out', str(names)]
     digest = hashlib.sha256(pieces.read_bytes()).hexdigest()
-    monkeypatch.setattr('sys.argv', base)
-    loader.main()
+
+    def main(*options):
+        monkeypatch.setattr('sys.argv', ['x', '--input', str(pieces), '--leave-out', str(names), *options])
+        return loader.main()
+
+    main()
     assert json.loads(capsys.readouterr().out) == {'mode': 'dry_run', 'input': digest}
-    monkeypatch.setattr('sys.argv', [*base, '--apply', digest])
-    loader.main()
+    main('--apply', digest)
     assert asked == [None, audio_resend.write]
     pieces.write_text(json.dumps(ROWS[0]) + ' ')
     with pytest.raises(SystemExit):
-        loader.main()
+        main('--apply', digest)
     names.write_text('')
-    monkeypatch.setattr('sys.argv', base)
     with pytest.raises(SystemExit):
-        loader.main()
+        main()
     assert len(asked) == 2 and loader.PAGES == audio_resend.PAGES == audio_resend_endpoint.MAX_PAGE + 1
 
 
