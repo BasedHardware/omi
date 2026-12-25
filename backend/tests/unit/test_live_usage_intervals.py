@@ -142,6 +142,10 @@ async def test_words_that_arrive_during_the_write_belong_to_the_next_interval(se
     assert [usage['words_transcribed'] for usage in session.counted.values()] == [3, 4]
 
 
+def _allowance(remaining, reason='available'):
+    return lambda _uid, source: SimpleNamespace(remaining_seconds=remaining, reason=reason)
+
+
 def _balance(session, monkeypatch, *, cached, read):
     state = session.runtime.state
     state.remaining_seconds_cache, state.remaining_seconds_cache_initialized = cached, True
@@ -170,10 +174,28 @@ async def test_an_unknown_balance_is_not_used_up(session, monkeypatch, had_credi
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize('cached,expected', [(3600, True), (None, True), (0, False)])
+async def test_an_allowance_that_quietly_cannot_be_read_is_not_used_up(session, monkeypatch, cached, expected):
+    """The resolver does not raise: it answers 0 and says why. Nobody is told that their minutes ran out."""
+    from utils import subscription
+
+    _balance(session, monkeypatch, cached=cached, read=lambda _uid: SimpleNamespace(plan=PlanType.plus))
+    session.runtime.state.remaining_seconds_cache_ts = 0.0
+    session.runtime.asend_event = AsyncMock()
+    unreadable = Mock(side_effect=ConnectionError('synthetic'))
+    monkeypatch.setattr(subscription, 'users_db', Mock(get_user_valid_subscription=unreadable))
+    subscription.users_db.is_byok_active.return_value = False
+    await session.runtime._refresh_credits()
+    assert unreadable.called
+    assert session.runtime.user_has_credits is expected
+    session.runtime.asend_event.assert_not_awaited()
+
+
+@pytest.mark.anyio
 async def test_the_balance_is_read_again_as_soon_as_the_store_answers(session, monkeypatch):
     plan = SimpleNamespace(plan=PlanType.unlimited)
     _balance(session, monkeypatch, cached=30, read=Mock(side_effect=[ConnectionError('synthetic'), plan]))
-    monkeypatch.setattr(listen_runtime, 'get_remaining_transcription_seconds', lambda _uid, source: 5000)
+    monkeypatch.setattr(listen_runtime, 'resolve_transcription_allowance', _allowance(5000))
     await session.runtime._refresh_credits(transcription_seconds=60)
     assert session.runtime.user_has_credits is False
     await session.runtime._refresh_credits(transcription_seconds=60)
@@ -199,7 +221,7 @@ async def test_the_capped_path_keeps_its_own_count(session, monkeypatch, remaini
 async def test_a_refreshed_balance_leaves_out_minutes_the_store_does_not_have_yet(session, monkeypatch):
     _balance(session, monkeypatch, cached=30, read=lambda _uid: SimpleNamespace(plan=PlanType.unlimited))
     session.runtime.state.remaining_seconds_cache_ts = 0.0
-    monkeypatch.setattr(listen_runtime, 'get_remaining_transcription_seconds', lambda _uid, source: 90)
+    monkeypatch.setattr(listen_runtime, 'resolve_transcription_allowance', _allowance(90))
     session.faults = ['refused']
     await session.runtime._refresh_credits(transcription_seconds=await session.flush())
     assert session.runtime.state.remaining_seconds_cache == 30

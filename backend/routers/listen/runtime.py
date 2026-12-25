@@ -119,7 +119,7 @@ from routers.listen.policy import initialize_session_policy
 from routers.listen.usage_intervals import LiveUsage
 from config.live_stt_recovery import current_recovery_enabled, recovery_enabled, session_recovery_enabled
 from utils.stt.language_policy import LiveLanguageObservations, LiveLanguageProfile
-from utils.subscription import get_remaining_transcription_seconds
+from utils.subscription import TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS, resolve_transcription_allowance
 from utils.transcribe_decisions import (
     effective_conversation_timeout,
     normalize_codec_frame,
@@ -918,7 +918,7 @@ class ListenSessionRuntime:
             # The capped path debits its own balance per packet; the cache was counted down above.
             counted = self._credit_admission(admission)
             remaining = self.state.remaining_seconds_cache if counted is None else counted.remaining
-            unread = counted is not None and counted.reason == 'allowance_unavailable'
+            unread = counted is not None and counted.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS
             if remaining is not None and not unread:  # An unknown or unlimited amount is not used up.
                 self.user_has_credits = remaining > 0
 
@@ -952,9 +952,12 @@ class ListenSessionRuntime:
             self.state.remaining_seconds_cache_ts = now
             self.state.remaining_seconds_cache_initialized = True
         elif needs_refresh:
-            stored = await self.persistence.call(
-                get_remaining_transcription_seconds, self.request.uid, source=self.request.source
+            allowance = await self.persistence.call(
+                resolve_transcription_allowance, self.request.uid, source=self.request.source
             )
+            if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+                raise RuntimeError(allowance.reason)  # its 0 means unread, not used up
+            stored = allowance.remaining_seconds
             self.state.remaining_seconds_cache = (
                 None if stored is None else max(0, stored - self.live_usage.owed_seconds)
             )
@@ -962,6 +965,8 @@ class ListenSessionRuntime:
             self.state.remaining_seconds_cache_initialized = True
         remaining = self.state.remaining_seconds_cache
         if credit_admission is not None:
+            if credit_admission.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
+                raise RuntimeError(credit_admission.reason)
             remaining = credit_admission.remaining
         if remaining is not None and remaining <= FREEMIUM_THRESHOLD_SECONDS and not self.state.freemium_threshold_sent:
             if should_emit_plus_meter_warning(subscription):

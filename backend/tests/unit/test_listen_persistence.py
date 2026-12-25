@@ -77,7 +77,7 @@ async def test_credit_refresh_decrements_cached_credits_and_preserves_source(mon
 
     assert runtime.state.remaining_seconds_cache == 285
     assert runtime.user_has_credits is True
-    assert not any(function is listen_runtime.get_remaining_transcription_seconds for function, _, _ in calls)
+    assert not any(function is listen_runtime.resolve_transcription_allowance for function, _, _ in calls)
 
 
 @pytest.mark.anyio
@@ -96,8 +96,8 @@ async def test_credit_refresh_fetches_with_source_and_skips_threshold_for_basic(
         calls.append((function, args, kwargs))
         if function is listen_runtime.check_credits_invalidation:
             return False
-        if function is listen_runtime.get_remaining_transcription_seconds:
-            return 120
+        if function is listen_runtime.resolve_transcription_allowance:
+            return SimpleNamespace(remaining_seconds=120, reason='available')
         if function is listen_runtime.user_db.get_user_valid_subscription:
             return None
         raise AssertionError(f'unexpected persistence call: {function}')
@@ -113,7 +113,7 @@ async def test_credit_refresh_fetches_with_source_and_skips_threshold_for_basic(
 
     assert runtime.state.freemium_threshold_sent is False
     assert events == []
-    assert (listen_runtime.get_remaining_transcription_seconds, ('user-1',), {'source': 'desktop'}) in calls
+    assert (listen_runtime.resolve_transcription_allowance, ('user-1',), {'source': 'desktop'}) in calls
 
 
 @pytest.mark.anyio
@@ -134,8 +134,8 @@ async def test_credit_refresh_emits_threshold_event_for_plus(monkeypatch):
         calls.append((function, args, kwargs))
         if function is listen_runtime.check_credits_invalidation:
             return False
-        if function is listen_runtime.get_remaining_transcription_seconds:
-            return 120
+        if function is listen_runtime.resolve_transcription_allowance:
+            return SimpleNamespace(remaining_seconds=120, reason='available')
         if function is listen_runtime.user_db.get_user_valid_subscription:
             return SimpleNamespace(plan=PlanType.plus)
         raise AssertionError(f'unexpected persistence call: {function}')
@@ -151,7 +151,7 @@ async def test_credit_refresh_emits_threshold_event_for_plus(monkeypatch):
 
     assert runtime.state.freemium_threshold_sent is True
     assert events[0].remaining_seconds == 120
-    assert (listen_runtime.get_remaining_transcription_seconds, ('user-1',), {'source': 'desktop'}) in calls
+    assert (listen_runtime.resolve_transcription_allowance, ('user-1',), {'source': 'desktop'}) in calls
 
 
 async def _completed():
@@ -177,9 +177,9 @@ async def test_without_funded_admission_keeps_main_long_refresh(monkeypatch):
     async def call(function, *args, **kwargs):
         if function is listen_runtime.check_credits_invalidation:
             return False
-        if function is listen_runtime.get_remaining_transcription_seconds:
+        if function is listen_runtime.resolve_transcription_allowance:
             assert kwargs == {'source': 'desktop'}
-            return reads()
+            return SimpleNamespace(remaining_seconds=reads(), reason='plan_allowance_exhausted')
         if function is listen_runtime.user_db.get_user_valid_subscription:
             return SimpleNamespace(plan=PlanType.operator)
         raise AssertionError(function)
