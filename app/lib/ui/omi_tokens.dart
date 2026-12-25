@@ -270,6 +270,7 @@ class OmiMotion {
 
   static const Duration quickDuration = Duration(milliseconds: 150);
   static const Duration standardDuration = Duration(milliseconds: 250);
+  static const Duration emphasizedDuration = Duration(milliseconds: 400);
 
   static const Curve standardCurve = Curves.easeInOut;
   static const Curve emphasizedCurve = Curves.easeOutCubic;
