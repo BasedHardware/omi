@@ -106,11 +106,31 @@ def health_data(monkeypatch):
     return data
 
 
-def test_health_zeros_nobody_measured_are_not_facts(health_data):
-    assert health.get_apple_health_sleep_tool.func(config=CONFIG).startswith('No sleep data found')
+def test_a_health_zero_is_reported_with_both_meanings(health_data):
+    steps = health.get_apple_health_steps_tool.func(config=CONFIG)
+    sleep = health.get_apple_health_sleep_tool.func(config=CONFIG)
+    summary = health.get_apple_health_summary_tool.func(config=CONFIG)
+
+    for text in (steps, sleep, summary):
+        assert 'can be a real zero' in text and 'no access to that data' in text
+    assert 'Total Steps: 0' in steps and 'does not mean zero' not in steps
+    assert summary.count('can be a real zero') == 3  # steps, active energy, sleep
+
+
+def test_sleep_sessions_prove_that_the_phone_could_read(health_data):
+    health_data['sleep']['sessions_count'] = 2
+
+    text = health.get_apple_health_sleep_tool.func(config=CONFIG)
+
+    assert '2 session(s), none of them marked as asleep' in text and 'no access' not in text
+
+
+def test_health_data_the_phone_never_sent_is_not_a_zero(health_data):
+    health_data.update(steps={}, sleep={}, active_energy={})
+
     assert health.get_apple_health_steps_tool.func(config=CONFIG).startswith('No step data found')
     summary = health.get_apple_health_summary_tool.func(config=CONFIG)
-    assert 'NO DATA: steps, active energy, sleep.' in summary and 'Total Hours' not in summary
+    assert 'NO DATA: steps, active energy, sleep.' in summary and 'real zero' not in summary
 
 
 def test_recorded_health_data_is_still_reported(health_data):
@@ -118,5 +138,6 @@ def test_recorded_health_data_is_still_reported(health_data):
     health_data['steps']['total'] = 700
 
     assert 'Total Sleep: 14.0 hours' in health.get_apple_health_sleep_tool.func(config=CONFIG)
-    assert 'Total Steps: 700' in health.get_apple_health_steps_tool.func(config=CONFIG)
-    assert 'NO DATA: active energy.' in health.get_apple_health_summary_tool.func(config=CONFIG)
+    steps = health.get_apple_health_steps_tool.func(config=CONFIG)
+    assert 'Total Steps: 700' in steps and 'real zero' not in steps
+    assert 'NO DATA' not in health.get_apple_health_summary_tool.func(config=CONFIG)
