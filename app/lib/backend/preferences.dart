@@ -1719,6 +1719,14 @@ class SharedPreferencesUtil {
     saveInt('cachedMessagesSchema', 1);
   }
 
+  /// Transcript messages Omi has not taken yet, per recording. See UnsentTranscripts.
+  List<String> unsentTranscripts(String ownerUid) => getStringList(_userScopedKey('unsentTranscripts', ownerUid));
+
+  Future<bool> saveUnsentTranscripts(String ownerUid, List<String> rows) {
+    final key = _userScopedKey('unsentTranscripts', ownerUid);
+    return rows.isEmpty ? remove(key) : saveStringList(key, rows);
+  }
+
   // Pending memories - memories created offline that need to be synced
   List<Memory> get pendingMemories {
     final ownerUid = uid;
@@ -2135,7 +2143,11 @@ class SharedPreferencesUtil {
     };
     for (final key in prefs.getKeys().difference(kept)) {
       if (isRecordingWaitsKey(key)) continue;
-      if (key.startsWith('pendingMemories:') && key != _userScopedKey('pendingMemories', deletedUid ?? '')) continue;
+      // Rows that still wait to reach their own account.
+      if (['pendingMemories', 'unsentTranscripts']
+          .any((kind) => key.startsWith('$kind:') && key != _userScopedKey(kind, deletedUid ?? ''))) {
+        continue;
+      }
       final removal = prefs.remove(key);
       _noteAccountBtDevice(key);
       await removal;

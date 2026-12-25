@@ -23,6 +23,7 @@ import 'package:omi/services/sockets/on_device_apple_provider.dart';
 import 'package:omi/services/sockets/on_device_whisper_provider.dart';
 import 'package:omi/services/sockets/pure_socket.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
+import 'package:omi/services/sockets/unsent_transcripts.dart';
 import 'package:omi/services/audio_sources/audio_source.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/hard_secret_detector.dart';
@@ -858,14 +859,17 @@ class TranscriptSocketServiceFactory {
       clientConversationId: clientConversationId,
       includeSpeechProfile: includeSpeechProfileForCustomSecondary(sttConfigId),
     );
+    final ownerUid = SharedPreferencesUtil().uid;
+    final omiSocket = secondaryService.socket as PureSocket;
     final compositeSocket = CompositeTranscriptionSocket(
       primarySocket: primarySocket,
-      secondarySocket: secondaryService.socket,
+      secondarySocket: omiSocket,
       sttProvider: sttProvider,
       forwardRawAudioToSecondary: forwardRawAudioToSecondary,
       // Live custom STT keeps running through Omi socket outages; the capture
       // controller keeps WAL frames unsynced while degraded (deliversToOmi).
       keepPrimaryWhenSecondaryFails: true,
+      onUnsentTranscripts: (messages) => UnsentTranscripts.instance.keep(ownerUid, omiSocket.url, messages),
     );
     return TranscriptSegmentSocketService.withSocket(
       sampleRate,
