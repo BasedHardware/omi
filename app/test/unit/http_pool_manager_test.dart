@@ -408,6 +408,34 @@ void main() {
       expect(outcome.unhandled, isEmpty);
     });
 
+    test('GETs of one address under different sign-ins never share a response', () async {
+      final url = Uri.parse('http://pool-http-fake.invalid/same-address');
+      http.Request read(String signIn) => http.Request('GET', url)..headers['Authorization'] = 'Bearer $signIn';
+      final bodies = <String?>[];
+
+      final outcome = await runInGuardedZone(() async {
+        final first = HttpPoolManager.instance.send(() => read('first'), retries: 0);
+        final firstOpen = await waitForOpen(0);
+        // The first read is still running when the next sign-in asks for the same address.
+        final second = HttpPoolManager.instance.send(() => read('second'), retries: 0);
+        final secondAgain = HttpPoolManager.instance.send(() => read('second'), retries: 0);
+        final secondOpen = await waitForOpen(1);
+        // A read without a sign-in is a reader of its own too.
+        final signedOut = HttpPoolManager.instance.send(() => http.Request('GET', url), retries: 0);
+        (await waitForOpen(2)).complete(_FakeRequest(_FakeResponse(200, 'signed-out-body')));
+        secondOpen.complete(_FakeRequest(_FakeResponse(200, 'second-body')));
+        firstOpen.complete(_FakeRequest(_FakeResponse(200, 'first-body')));
+        for (final response in await Future.wait([first, second, secondAgain, signedOut])) {
+          bodies.add(response.body);
+        }
+      });
+
+      expect(outcome.harnessError, isNull);
+      expect(outcome.unhandled, isEmpty);
+      expect(bodies, ['first-body', 'second-body', 'second-body', 'signed-out-body']);
+      expect(client.openCount, 3);
+    });
+
     test('a failed GET is not retained: a later identical GET issues a new request that can succeed', () async {
       final url = Uri.parse('http://pool-http-fake.invalid/get-fails-then-succeeds');
       http.Response? firstResponse, laterResponse;
