@@ -724,7 +724,8 @@ async def _run_limitless_job(
                         conversations_skipped += 1
                 except Exception as exc:
                     error_msg = f"Error processing {lifelog_path}: {str(exc)}"
-                    logger.info(error_msg)
+                    # The job row keeps the full message.
+                    logger.info('limitless lifelog import failed index=%s error=%s', cursor_index, type(exc).__name__)
                     error_count += 1
                     if first_error is None:
                         first_error = error_msg
@@ -1031,7 +1032,6 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
         with ZipFile(zip_path, 'r') as zf:
             all_files = [name for name in zf.namelist() if not _is_macos_archive_metadata(name)]
             logger.info(f"[Limitless Import] ZIP contains {len(all_files)} entries")
-            logger.info(f"[Limitless Import] First 20 entries: {all_files[:20]}")
 
             lifelog_files = sorted(
                 name
@@ -1043,8 +1043,6 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
             )
 
             logger.info(f"[Limitless Import] Found {len(lifelog_files)} lifelog files")
-            if lifelog_files:
-                logger.info(f"[Limitless Import] First 5 lifelog files: {lifelog_files[:5]}")
 
             total_files = len(lifelog_files)
             if not import_jobs_db.update_import_job_unless_cancelled(job_id, {'total_files': total_files}):
@@ -1053,8 +1051,6 @@ def process_limitless_import(job_id: str, uid: str, zip_path: str, language_code
             if total_files == 0:
                 md_files = [name for name in all_files if name.endswith('.md')]
                 logger.info(f"[Limitless Import] Total .md files found: {len(md_files)}")
-                if md_files:
-                    logger.info(f"[Limitless Import] Sample .md files: {md_files[:10]}")
 
                 import_jobs_db.update_import_job_unless_cancelled(
                     job_id,
