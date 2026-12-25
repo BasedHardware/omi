@@ -369,8 +369,6 @@ env:
     value: "https://backend-dt5lrfkkoa-uc.a.run.app"
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA
     value: "1031333818730-compute@developer.gserviceaccount.com"
-  - name: REFERRAL_PUBLIC_BASE_URL
-    value: "https://api.omiapi.com"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
   - name: DESKTOP_UPDATE_POINTERS_MODE

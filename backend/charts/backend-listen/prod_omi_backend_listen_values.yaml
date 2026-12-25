@@ -476,8 +476,6 @@ env:
     value: "https://api.omi.me"
   - name: PUBLIC_SHARED_CONVERSATION_CHAT_FRONTEND_INVOKER_SA
     value: "208440318997-compute@developer.gserviceaccount.com"
-  - name: REFERRAL_PUBLIC_BASE_URL
-    value: "https://omi.me"
   - name: CLIENT_SUMMARIES_AT_CAP_ENABLED
     value: "true"
   - name: BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS

@@ -448,8 +448,6 @@ environment_shared:
           config_map:
             name: '{env}-omi-backend-config'
             key: MCP_RESOURCE_URL
-        REFERRAL_PUBLIC_BASE_URL:
-          category: service_discovery
         DREAM_AGENT_ELIGIBILITY:
           value: allowlist
           category: rollout

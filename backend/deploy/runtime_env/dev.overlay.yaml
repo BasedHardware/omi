@@ -86,8 +86,6 @@ overlay:
           value: http://diarizer.omiapi.com:80
         PUBLIC_SHARED_CONVERSATION_CHAT_MODE:
           value: gateway
-        REFERRAL_PUBLIC_BASE_URL:
-          value: https://api.omiapi.com
         OMI_SHAPED_AGENT_MODE:
           value: 'on'
           category: rollout
