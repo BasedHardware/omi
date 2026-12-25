@@ -12,10 +12,11 @@ import logging
 import os
 import shutil
 import sys
+import time
 from collections import Counter as Tally
 from datetime import datetime, timezone
 from tempfile import TemporaryDirectory
-from typing import Literal, get_args
+from typing import Any, Callable, Literal, get_args
 
 from fastapi import HTTPException
 from prometheus_client import Counter
@@ -24,6 +25,7 @@ from database import audio_resend
 from database.audio_timeline import chunk_span
 from database.batch_pipeline_privacy import BatchPrivacyBlocked
 from database.conversation_disclosure import disclose
+from database.legal_holds import DestructiveOperationInProgress
 from utils.batch_pipeline import go_session, go_session_audio, piece_audio
 from utils.batch_pipeline.audio import RATE, AudioUnit, audio_unit
 from utils.batch_pipeline.capture_decode import decode_units, validated_frame_count
@@ -210,14 +212,19 @@ class _ResentSave(go_session_audio.Save):
     def fetch(self, item) -> bytes:
         return self.wavs[item.segment_id]
 
-    def store(self, start: float, pcm: bytes) -> str:
+    def store(self, start: float, pcm: bytes, created: Callable[[Any], None]) -> str:
         if self._taken is None:
             self._taken = [_bounds(chunk) for chunk in self._stored_chunks()]
         end = start + len(pcm) / (2 * RATE)
-        # The same start is an earlier try or other sound under this name: ``piece_audio.store`` tells them apart.
-        if any(a < end - SAME_START and b > start + SAME_START and abs(a - start) > SAME_START for a, b in self._taken):
+        # The same start is an earlier try or other sound under this name: ``piece_audio.store`` tells them apart. So
+        # is what follows it without a gap: that is how it adds what a shorter one lacks.
+        at, others = start, sorted(self._taken)
+        while same := next((span for span in others if abs(span[0] - at) <= SAME_START), None):
+            others.remove(same)
+            at = same[1]
+        if any(a < end - SAME_START and b > start + SAME_START for a, b in others):
             return 'conflict'
-        result = super().store(start, pcm)
+        result = super().store(start, pcm, created)
         self._taken.append((start, end))
         return result
 
@@ -251,18 +258,30 @@ def _save_session(uid: str, session: str, origin: str, pieces: list[dict], wavs:
         for piece in pieces
     ]
     try:
-        tried = go_session_audio.attempt(uid, session, origin, listed, make=lambda *args: _ResentSave(*args, wavs=wavs))
+        tried = go_session_audio.attempt(
+            uid,
+            session,
+            origin,
+            listed,
+            time.monotonic() + go_session_audio.SAVE_SECONDS,
+            make=lambda *args: _ResentSave(*args, wavs=wavs),
+        )
     except _Merged:
         return Tally(refused=len(pieces))
+    except DestructiveOperationInProgress:
+        return Tally(later=len(pieces))  # An erasure of this owner's is running.
     if tried.outcome in go_session_audio.REFUSED:
         return Tally(refused=len(pieces))
-    if tried.outcome != 'saved':
+    if tried.outcome not in ('saved', 'unlisted'):  # ``unlisted``: stored, and sending it again changes nothing.
         return Tally(later=len(pieces))
     saved = {key: state for key, state in tried.states.items() if state == 'saved'}
     if saved:
         # Not finished: workerd's own turn for this session, if it has one, is not ours to end.
         go_session.settle_audio(uid, session, saved, finished=False)
-    return Tally({name: count for name, count in tried.counts.items() if count})
+    counts = Tally({name: count for name, count in tried.counts.items() if count})
+    if left := len(pieces) - counts.total():  # Out of time.
+        counts['later'] += left
+    return counts
 
 
 def receive(uid: str, window_id: str, paths: list[str]) -> Result:

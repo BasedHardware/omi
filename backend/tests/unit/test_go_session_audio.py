@@ -5,7 +5,9 @@ import base64
 from datetime import datetime, timedelta, timezone
 import hashlib
 import io
+from itertools import count
 import json
+import random
 import re
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -15,10 +17,10 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from google.api_core.exceptions import NotFound, PreconditionFailed, ServiceUnavailable
 import pytest
 
-from database import _client
+from database import _client, record_projection_rebuild as record_projection_jobs
 from routers import enrichment
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
-from utils.batch_pipeline import go_session, go_session_audio, record_projection_rebuild
+from utils.batch_pipeline import go_session, go_session_audio, piece_audio, record_projection_rebuild
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
 from utils.conversations.speaker_grouping_storage import protect_segments
 from utils.encryption import derive_key
@@ -60,6 +62,7 @@ class Bucket:
 
     def __init__(self):
         self.names, self.metadata, self.before, self.after = set(), {}, None, None
+        self.generations, self.versions = {}, count(1001)
 
     def blob(self, name):
         return _Blob(self, name)
@@ -78,6 +81,7 @@ class Bucket:
 class _Blob:
     def __init__(self, bucket, name):
         self.bucket, self.name, self.metadata = bucket, name, None
+        self.generation = self.metageneration = None
 
     def reload(self, **_options):
         if self.name not in self.bucket.names:
@@ -94,8 +98,16 @@ class _Blob:
             raise PreconditionFailed('exists')
         self.bucket.names.add(self.name)
         self.bucket.metadata[self.name] = dict(self.metadata)
+        self.generation = self.bucket.generations[self.name] = next(self.bucket.versions)
+        self.metageneration = 1
         if self.bucket.after:
             self.bucket.after(cid, start)
+
+    def delete(self, *, if_generation_match, if_metageneration_match, **_options):
+        assert if_metageneration_match == 1
+        if self.bucket.generations.get(self.name) != if_generation_match:
+            raise PreconditionFailed('another generation', response=SimpleNamespace())
+        self.bucket.names.discard(self.name)
 
 
 class _World:
@@ -120,7 +132,7 @@ class _World:
                 },
             }
         )
-        self.staged, self.bucket, self.projected = {}, Bucket(), []
+        self.staged, self.bucket, self.projected, self.relisted = {}, Bucket(), [], []
         self.states, self.finished, self.gone, self.routed = {}, 0, False, True
         self.fetches, self.fetch_error, self.on_fetch, self.on_settle = [], None, None, None
         self.chunks, self.asked, self.old_workerd = [], [], False
@@ -151,8 +163,6 @@ class _World:
         return found
 
     def name(self, key):
-        import hashlib
-
         owner = hashlib.sha256(UID.encode()).hexdigest()
         return f'batch-pipeline/batch_pipeline_dev/session-staging/owners/{owner}/{key}/audio'
 
@@ -217,13 +227,15 @@ def world(monkeypatch):
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     world = _World()
     monkeypatch.setattr(_client, '_firestore_client', world.client)
+    monkeypatch.setattr(_client, '_data_plane_firestore_client', world.client)  # The account gate.
     artifacts = SimpleNamespace(bucket=world, bucket_name='staging', namespace='batch_pipeline_dev')
     monkeypatch.setattr(go_session_audio, 'artifacts_for', lambda _store: artifacts)
     monkeypatch.setattr(go_session, '_call', world.workerd)
     monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: world.bucket)
     monkeypatch.setattr(storage, 'encode_pcm_to_opus', _encode)
-    project = lambda uid, cid, _row, on_listing: (on_listing(), world.projected.append((uid, cid)))
+    project = lambda uid, cid, _row, on_listing, **_: (on_listing(), world.projected.append((uid, cid)))
     monkeypatch.setattr(go_session_audio, 'persist_sync_playback', project)
+    monkeypatch.setattr(record_projection_jobs, 'mark_due', lambda uid, cid: world.relisted.append((uid, cid)))
     return world
 
 
@@ -269,7 +281,7 @@ def _encode(pcm, complexity=9):
     return b'opus%d' % complexity + pcm
 
 
-def _metadata(world, **changes):
+def stored_metadata(world, **changes):
     """What a save of the first piece stores, with some fields changed or, for None, missing."""
     save()
     (name,) = [n for n in world.bucket.names if '1790000000.000' in n]
@@ -283,7 +295,7 @@ def _metadata(world, **changes):
 OTHER_AUDIO = {
     'other content': {'sha256': 'x', 'pcm_sha256': 'y'},
     'other content in an older save': {'sha256': 'x', 'pcm_sha256': None},
-    'a shorter recording': {'v2_samples': '80000'},
+    'other content, shorter': {'v2_samples': '80000'},
     'a longer recording': {'v2_samples': '160001'},
     'another start': {'v2_start': '1789999999.9'},
     'no content hash': {'sha256': None, 'pcm_sha256': None},
@@ -294,7 +306,7 @@ OTHER_AUDIO = {
 
 @pytest.mark.parametrize('case', OTHER_AUDIO)
 def test_other_audio_under_a_pieces_name_is_kept_and_the_piece_stays_owed(world, case):
-    name = _metadata(world, **OTHER_AUDIO[case])
+    name = stored_metadata(world, **OTHER_AUDIO[case])
     before = dict(world.bucket.metadata[name])
     conflicts = go_session_audio.PIECES.labels('conflict')._value.get()
     assert save() == {'conflict': 1, 'stored': 1, 'saved': 1}
@@ -314,7 +326,7 @@ def test_an_object_without_any_metadata_is_a_conflict(world):
 
 def test_live_capture_audio_with_the_same_encoded_bytes_counts_as_saved(world):
     """Live capture keeps only the hash of its own encoding, which a save makes at another effort."""
-    ours = _metadata(world, pcm_sha256=None)
+    ours = stored_metadata(world, pcm_sha256=None)
     samples = int(world.bucket.metadata[ours]['v2_samples'])
     theirs = hashlib.sha256(_encode(b'\x01\x00' * samples)).hexdigest()
     assert world.bucket.metadata[ours].pop('sha256') != theirs
@@ -388,19 +400,20 @@ def _add_piece(world, index):
 
 def test_a_long_save_records_its_progress_and_a_repeat_lists_what_it_did_not(world, monkeypatch):
     monkeypatch.setattr(go_session_audio, 'BATCH', 1)
+    _add_piece(world, 3)
     fetches = world.fetches
 
-    def dies_after_the_first_piece():
-        if len(fetches) == 2:
+    def dies_after_the_second_piece():  # The first is recorded once the second one's look at the settings confirms it.
+        if len(fetches) == 3:
             raise ServiceUnavailable('later')
 
-    world.on_fetch = dies_after_the_first_piece
+    world.on_fetch = dies_after_the_second_piece
     with pytest.raises(ServiceUnavailable):
         save()
     assert world.states == {KEYS[0]: 'saved'} and world.finished == 0 and world.projected == []
     world.on_fetch = None
-    world.chunks[1]['segments'] = 0  # Nothing else is stored, and the first piece still has to be listed.
-    assert save() == {'no_words': 1, 'saved': 1}
+    world.chunks[2]['segments'] = 0  # Nothing else is stored, and the first two pieces still have to be listed.
+    assert save() == {'present': 1, 'no_words': 1, 'saved': 1}
     assert world.projected == [(UID, CID)] and world.finished == 1
 
 
@@ -475,6 +488,7 @@ def test_an_account_being_deleted_gets_no_audio(world):
         patch.setattr(go_session_audio, 'assert_batch_write_allowed', blocked)
         assert save() == {'blocked': 1}
     assert world.stored == {} and world.fetches == [] and world.states == {} and world.finished == 0
+    assert blocked.call_args.kwargs['live'] is True
 
 
 def _later(*_args):
@@ -505,7 +519,7 @@ def test_one_unreadable_chunk_does_not_hold_back_the_others(world):
 
 def test_dry_run_checks_every_piece_and_writes_nothing(world):
     world.row['audio_files'] = [{'id': 'f'}]
-    name = _metadata(world)
+    name = stored_metadata(world)
     before, finished = json.dumps(sorted(map(str, world.client.rows.items()))), world.finished
     assert save(dry_run=True) == {'present': 1, 'stored': 1, 'saved': 1}
     world.bucket.metadata[name].pop('v2_samples')
@@ -595,11 +609,36 @@ def test_a_v3_card_plays_the_audio_saved_on_its_hidden_recording(world, monkeypa
     assert parts[0]['intervals'] == [(1.0, 12.0)] and parts[0]['source']['chunk_timestamps'] == [START, START + 10]
 
 
-def _post(payload):
+def test_a_list_over_its_limit_is_given_up_at_once(world, monkeypatch):
+    monkeypatch.setattr(go_session_audio, 'persist_sync_playback', lambda *_args, on_listing, **_: 'too_large')
+    assert save() == {'stored': 2, 'unlisted': 1} and world.finished
+
+
+@pytest.mark.parametrize('outcome', ['error', 'deferred', 'held'])
+def test_an_unwritten_list_leaves_the_session_owed(world, monkeypatch, outcome):
+    """Nothing drains the list repair queue in production, so only another save can make the recording play."""
+    monkeypatch.setattr(go_session_audio, 'persist_sync_playback', lambda *_args, on_listing, **_: outcome)
+    with pytest.raises(GoAdmissionUnavailable) as raised:
+        save()
+    assert go_session_audio.transient(raised.value) and len(world.stored) == 2 and not world.finished
+    given_up = go_session_audio.SESSIONS.labels('unlisted')._value.get()
+    assert save(last_try=True) == {'present': 2, 'unlisted': 1} and world.finished
+    assert go_session_audio.SESSIONS.labels('unlisted')._value.get() == given_up + 1
+    world.finished = 0
+    world.states.clear()
+    listed = []
+    monkeypatch.setattr(
+        go_session_audio, 'persist_sync_playback', lambda _uid, cid, *_args, on_listing, **_: listed.append(cid)
+    )
+    assert save() == {'present': 2, 'saved': 1}
+    assert listed == [CID] and world.finished
+
+
+def _post(payload, retry_count=0):
     async def body():
         return payload
 
-    return asyncio.run(enrichment._run_enrichment(SimpleNamespace(json=body), SimpleNamespace(path='')))
+    return asyncio.run(enrichment._run_enrichment(SimpleNamespace(json=body), SimpleNamespace(path=''), retry_count))
 
 
 def test_route_consumes_retries_and_refuses(monkeypatch):
@@ -607,7 +646,9 @@ def test_route_consumes_retries_and_refuses(monkeypatch):
     monkeypatch.setattr(go_session_audio, 'save', calls)
     payload = {'kind': 'go_session_audio', 'uid': UID, 'session': SESSION}
     assert _post(payload).status_code == 200
-    calls.assert_called_once_with(UID, SESSION)
+    calls.assert_called_once_with(UID, SESSION, last_try=False)
+    assert _post(payload, enrichment.LAST_AUDIO_RETRY).status_code == 200
+    assert calls.call_args.kwargs == {'last_try': True}
     calls.side_effect = GoAdmissionUnavailable('later')
     assert _post(payload).status_code == 409
     calls.side_effect = KeyError('bug')
@@ -623,3 +664,107 @@ def test_a_worker_without_the_route_is_retried_not_treated_as_gone(world):
     world.routed = False
     with pytest.raises(GoAdmissionUnavailable):
         go_session.unsaved_audio(UID, SESSION)
+
+
+def of_first(samples):
+    """What a save of only the first ``samples`` of the first piece would have stored."""
+    return {'v2_samples': str(samples), 'pcm_sha256': hashlib.sha256(b'\x01\x00' * samples).hexdigest()}
+
+
+def test_a_piece_adds_exact_samples_across_occupied_starts(world):
+    first = stored_metadata(world, **of_first(80001))
+    before = dict(world.bucket.metadata[first])
+    assert save() == {'stored': 2, 'saved': 1}
+    tail = f'chunks/{UID}/{CID}/{START + 5:.3f}.opus'
+    assert world.bucket.metadata[first] == before
+    assert int(world.bucket.metadata[tail]['v2_samples']) == 79999
+    assert float(world.bucket.metadata[tail]['v2_start']) == START + 80001 / 16000
+    world.states.clear()
+    assert save() == {'present': 2, 'saved': 1}
+    world.bucket.metadata[tail].update(of_first(32000))
+    world.states.clear()
+    assert save() == {'stored': 1, 'present': 1, 'saved': 1}
+    last = world.bucket.metadata[f'chunks/{UID}/{CID}/{START + 7:.3f}.opus']
+    assert int(last['v2_samples']) == 47999
+    assert float(last['v2_start']) == START + 112001 / 16000
+    world.states.clear()
+    assert save() == {'present': 2, 'saved': 1}
+
+
+def test_tail_uses_only_the_suffix_and_sync_off_erases_only_that_generation(world):
+    name = stored_metadata(world, **of_first(80000))
+    world.bucket.after = lambda *_: world.user.update(private_cloud_sync_enabled=False)
+    erased = go_session_audio.PIECES.labels('erased')._value.get()
+    assert save() == {'stored': 0, 'sync_off': 1}
+    assert go_session_audio.PIECES.labels('erased')._value.get() == erased + 1
+    assert world.bucket.names == {name}
+    assert world.states == dict.fromkeys(KEYS, 'sync_off')
+    # Another save may have listed what this one erased: the list is rebuilt once sync is on again.
+    assert world.relisted == [(UID, CID)]
+
+
+def test_an_erased_piece_stays_erased_when_the_list_repair_cannot_be_queued(world, monkeypatch):
+    monkeypatch.setattr(record_projection_jobs, 'mark_due', Mock(side_effect=ServiceUnavailable('busy')))
+    world.bucket.after = lambda *_: world.user.update(private_cloud_sync_enabled=False)
+    assert save() == {'stored': 0, 'sync_off': 1}
+    assert not world.bucket.names
+
+
+@pytest.fixture
+def store(world):
+    created = []
+
+    def run(pcm):
+        return piece_audio.store(UID, CID, START, pcm, 'standard', created.append)
+
+    run.created = created
+    return run
+
+
+def _sound(seed, seconds):
+    return random.Random(seed).randbytes(2 * int(seconds * 16000))
+
+
+def test_a_longer_piece_adds_only_its_exact_rest(store):
+    a, b = _sound('a', 5.0001), _sound('b', 5)
+    assert [store(a), store(a + b), store(a + b)] == ['stored', 'stored', 'present']
+    assert len(store.created) == 2
+    assert store.created[1].metadata['pcm_sha256'] == hashlib.sha256(b).hexdigest()
+
+
+@pytest.mark.parametrize('first, second', [(5, 10), (10, 5), (5, 5)])
+def test_other_audio_at_the_same_start_is_never_counted_as_saved(store, first, second):
+    assert store(_sound('a', first)) == 'stored'
+    assert store(_sound('other', second)) == 'conflict'
+    assert len(store.created) == 1
+
+
+@pytest.mark.parametrize('samples', [8, 9, 16000])
+def test_a_cut_too_short_for_its_own_name_is_a_conflict(store, samples):
+    silence = bytes(2 * samples)
+    assert store(silence[:8]) == 'stored'
+    assert store(silence) == 'conflict'  # Eight samples are the first four twice, under one name.
+    assert len(store.created) == 1
+
+
+def test_a_stored_object_on_another_clock_proves_no_first_part(store):
+    sound = _sound('a', 10)
+    assert store(sound[:160000]) == 'stored'
+    assert piece_audio.store(UID, CID, START + 0.0002, sound, 'standard', store.created.append) == 'conflict'
+    assert len(store.created) == 1
+
+
+def test_a_shorter_piece_is_not_proven_by_a_longer_one(store):
+    sound = _sound('a', 10)
+    assert store(sound) == 'stored'
+    assert store(sound[:160000]) == 'conflict'
+
+
+def test_other_audio_where_the_rest_would_start_stops_the_piece(store):
+    a, b, c = _sound('a', 5), _sound('b', 2), _sound('c', 3)
+    assert [store(a), store(a + b)] == ['stored', 'stored']
+    assert store(a + c) == 'conflict'  # Longer than b, and not a repeat of it.
+    assert store(a + c[:32000]) == 'conflict'  # Shorter than b.
+    assert len(store.created) == 2
+    assert store(a + b + c) == 'stored'
+    assert store.created[2].metadata['pcm_sha256'] == hashlib.sha256(c).hexdigest()

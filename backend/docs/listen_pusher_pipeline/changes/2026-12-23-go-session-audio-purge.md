@@ -51,7 +51,7 @@ It erases audio chunks only. Memories, tasks, the row and original recordings be
 **Saves.** A playable-audio save of a Go Batch session writes the same kind of row for its target before its
 first upload, under an id only that save knows. It removes the row after its last upload if the target is
 still the same live conversation. An account wipe needs it, because no delete of the target owes anything then. A
-save has no time limit of its own.
+save starts no new piece after about 45 seconds once one is settled for good, but a single write has no such limit.
 
 **Merged recordings.** When a v3 recording's last card is deleted, its purge also erases the saved chunks of
 each Go recording merged into it. A session's audio is saved under the conversation that was live at the time, so
