@@ -13261,7 +13261,7 @@ class AppLocalizationsHi extends AppLocalizations {
   String get paywallTrialHeadline => 'आपका मुफ़्त ट्रायल ऐसे काम करता है।';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'असीमित सारांश, हमेशा के लिए सहेजे गए';
+  String get paywallTrialSlideSummariesTitle => 'असीमित सारांश, Pro पर हमेशा खुले';
 
   @override
   String get paywallTrialSlideSummariesBody =>

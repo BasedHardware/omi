@@ -13277,7 +13277,7 @@ class AppLocalizationsNo extends AppLocalizations {
   String get paywallTrialHeadline => 'Slik fungerer din gratis prøveperiode.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Ubegrenset med sammendrag, lagret for alltid';
+  String get paywallTrialSlideSummariesTitle => 'Ubegrenset med sammendrag, alltid åpne med Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>

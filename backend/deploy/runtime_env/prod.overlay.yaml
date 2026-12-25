@@ -91,6 +91,8 @@ overlay:
         # listen is the follow-up config change after that roll. Rollback of this pin: set 'true'.
         UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'false', category: rollout}
         UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+        # Same upload age limit as backend-sync: same image and main:app, so it serves the upload routes too.
+        SYNC_BACKFILL_MAX_AGE_SECONDS: {value: '5184000', category: rollout}
         # Pinned off for the listen roll (SCA-3516): image 44d0a4f has neither the account privacy
         # writer nor packing observation, so off reproduces today's behaviour. A first activation of
         # the privacy writer on listen is a custody decision (David). Rollback: revert the pinning PR.
@@ -919,6 +921,9 @@ overlay:
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+          # Same upload age limit as backend-sync: /v2/capture-receipts/upload is served here, and a refusal is final on the
+          # phone. To roll back, change backend, backend-integration and backend-listen only, never backend-sync.
+          SYNC_BACKFILL_MAX_AGE_SECONDS: {value: '5184000', category: rollout}
           # Silent read skipping on (SCA-1824 canary READBACK -13.5% reads); kill switch: set false.
           BATCH_PIPELINE_SILENCE_READ_SKIP_ENABLED: {value: 'false', category: ops_kill}
           # SCA-3555: main reads an absent claimed-sibling skip as ON; the key stays explicit on every role.
@@ -2584,6 +2589,8 @@ overlay:
           # next UTC day). Rollback: 'false' in one config train (David 2026-11-18, support-packet decision 13).
           UNLIMITED_V2_BACKFILL_HOURS_CAP_ENABLED: {value: 'true', category: rollout}
           UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS: {value: '24', category: rollout}
+          # Same upload age limit as backend-sync: same image and main:app, so it serves the upload routes too.
+          SYNC_BACKFILL_MAX_AGE_SECONDS: {value: '5184000', category: rollout}
           # SCA-4928: preserve the serving Integration 200/20/class16 cadence.
           BATCH_PIPELINE_SERVING_SWEEP_PAGE_ROWS: {value: '200', category: rollout}
           BATCH_PIPELINE_SERVING_TICK_SECONDS: {value: '20', category: rollout}
