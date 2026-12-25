@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -26,6 +27,21 @@ func (s *Store) ReplayUpload(ctx context.Context, a queue.Admitting, content str
 		return "", err
 	}
 	return s.lookupUpload(ctx, a, content, epoch, true)
+}
+
+// SurvivingUpload returns the committed receipt of an upload while any part of
+// it is left. Purging one part cancels the receipt, the others keep their audio.
+func (s *Store) SurvivingUpload(ctx context.Context, a queue.Admitting, content string, epoch int64) (string, error) {
+	handle, err := s.ReplayUpload(ctx, a, content, epoch)
+	if err != nil || handle == "" {
+		return "", err
+	}
+	err = s.CheckVendorDeletion(ctx, a, "", handle)
+	if errors.Is(err, docstore.ErrPath) {
+		// The parts were merged into a card that is gone. Asking again never helps.
+		return "", session.ErrDeleted
+	}
+	return handle, err
 }
 
 func (s *Store) lookupUpload(ctx context.Context, a queue.Admitting, content string, epoch int64, replay bool) (string, error) {

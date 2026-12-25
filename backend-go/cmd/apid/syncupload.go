@@ -45,6 +45,9 @@ func (b *batch) openUploads(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := b.openDeletions(ctx); err != nil {
+		return err
+	}
 	// Privacy holds a shared transaction across storage and SQL admission.
 	// Use a separate pool, as workerd does, to avoid circular pool waits.
 	pool, err := pgxpool.NewWithConfig(ctx, b.audioPool.Config())
@@ -58,6 +61,29 @@ func (b *batch) openUploads(ctx context.Context) error {
 	// openQueue verified the session schema and openStaging checked the
 	// shared worker namespace, object lifecycle and decoder.
 	b.uploadReady = true
+	return nil
+}
+
+// openDeletions reads marks from the database docs is on.
+func (b *batch) openDeletions(ctx context.Context) error {
+	if b.docs == nil {
+		return nil
+	}
+	reader, err := docstore.OpenDeletionReader(ctx, b.primary)
+	if err != nil {
+		return errors.New("cannot open the deletion reader")
+	}
+	b.deletions = reader
+	return nil
+}
+
+func (b *batch) closeUploads() error {
+	if b.uploadPool != nil {
+		b.uploadPool.Close()
+	}
+	if b.deletions != nil {
+		return b.deletions.Close()
+	}
 	return nil
 }
 
@@ -117,6 +143,9 @@ func (b *batch) uploadParts(received clock.Clock) (*syncintake.Store, synchttp.P
 		}
 	}
 	store.Plans = &sessionstore.PlanReader{Docs: b.docs, Clock: clock.System{}}
+	if b.deletions != nil {
+		store.ReadDeletion = b.deletions.Deleted
+	}
 	protected := strings.TrimSpace(os.Getenv("GO_BATCH_SESSION_UID_ALLOWLIST"))
 	if protected == "" || strings.ContainsAny(protected, ",/") || len(protected) > 256 {
 		return nil, synchttp.Ports{}, errors.New("sync upload requires one protected session owner")
