@@ -356,12 +356,7 @@ Future<void> showConversationFolderSheet(
     await folderProvider.loadFolders();
   }
   if (!context.mounted) return;
-  final newFolderId = await showMoveToFolderSheet(
-    context,
-    conversationId: conversation.id,
-    currentFolderId: currentFolderId,
-    move: false,
-  );
+  final newFolderId = await showMoveToFolderSheet(context, currentFolderId: currentFolderId);
   if (newFolderId == null || !context.mounted) return;
   // Update locally at once for instant feedback; a failed move puts the old folder back and says so.
   final detailProvider = context.read<ConversationDetailProvider>();

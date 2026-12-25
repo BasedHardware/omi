@@ -102,7 +102,9 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
       confirmLabel: context.l10n.delete,
       destructive: true,
     );
-    if (confirmed) await provider.deletePersonSample(personIdx, sampleIdx);
+    if (!confirmed) return;
+    final deleted = await provider.deletePersonSample(personIdx, sampleIdx);
+    if (!deleted && mounted) OmiFeedback.error(context, context.l10n.somethingWentWrongTryAgain);
   }
 
   /// A pinned person gets the name-bearing confirm; this is the only way to delete one.

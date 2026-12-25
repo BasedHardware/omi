@@ -5,7 +5,9 @@ import 'package:omi/pages/settings/google_tasks_settings_page.dart';
 import 'package:omi/pages/settings/import_history_page.dart';
 import 'package:omi/pages/settings/integration_selection_card.dart';
 import 'package:omi/pages/settings/integration_settings_page.dart';
+import 'package:omi/providers/task_integration_provider.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:provider/provider.dart';
 
 import '../ui/ui_test_app.dart';
 
@@ -72,7 +74,10 @@ void main() {
         IntegrationSettingsPage(
           appName: 'Todoist',
           appKey: 'todoist',
-          disconnectService: () async => disconnectCalls++,
+          disconnectService: () async {
+            disconnectCalls++;
+            return true;
+          },
         ),
       );
 
@@ -93,6 +98,27 @@ void main() {
       expect(find.byType(OmiSpinner), findsNothing);
       expect(find.widgetWithText(OmiButton, 'Disconnect'), findsOneWidget);
     });
+  });
+
+  testWidgets('a disconnect that failed does not say Disconnected', (tester) async {
+    await pumpUi(
+      tester,
+      ChangeNotifierProvider(
+        create: (_) => TaskIntegrationProvider(),
+        child: IntegrationSettingsPage(
+          appName: 'Todoist',
+          appKey: 'todoist',
+          disconnectService: () async => false,
+        ),
+      ),
+    );
+    await tester.tap(find.widgetWithText(OmiButton, 'Disconnect'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Disconnect').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Failed to disconnect'), findsOneWidget);
+    expect(find.text('Disconnected from Todoist'), findsNothing);
+    expect(find.byType(IntegrationSettingsPage), findsOneWidget);
   });
 
   group('importJobTimestampLabel', () {

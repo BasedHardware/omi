@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/services/integrations/apple_reminders_sync_service.dart';
 
 void main() {
@@ -71,5 +72,46 @@ void main() {
     refreshGate.complete();
     await sync;
     expect(order, ['refresh-start', 'refresh-end', 'backend-delete', 'index-delete']);
+  });
+
+  test('no task is deleted when none of the linked reminders can be found', () {
+    expect(
+      tasksWithDeletedReminder({
+        'a': {'exists': false},
+        'b': {'exists': false},
+      }),
+      isEmpty,
+    );
+  });
+
+  test('a task whose reminder alone is gone is deleted', () {
+    expect(
+      tasksWithDeletedReminder({
+        'a': {'exists': false},
+        'b': {'exists': true},
+      }),
+      ['a'],
+    );
+  });
+
+  test('an export the backend did not record is not counted, and its reminder is asked for by task', () async {
+    const task = ActionItemWithMetadata(id: 'a', description: 'Buy milk', completed: false);
+    final exported = <String>[];
+    var recorded = false;
+    Future<int> run() => exportPendingReminders(
+          items: const [task],
+          export: (item) async {
+            exported.add(item.id);
+            return 'reminder-of-${item.id}';
+          },
+          syncBatch: (receipts) async {
+            expect(receipts.single['apple_reminder_id'], 'reminder-of-a');
+            return recorded;
+          },
+        );
+    expect(await run(), 0);
+    recorded = true;
+    expect(await run(), 1);
+    expect(exported, ['a', 'a']);
   });
 }

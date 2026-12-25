@@ -10,6 +10,7 @@ import 'package:omi/utils/logger.dart';
 class PeopleProvider extends BaseProvider {
   PeopleProvider({
     Future<bool> Function(String, String)? renamePerson,
+    Future<Person?> Function(String)? addPerson,
     Future<PeopleListResponse?> Function()? loadPeople,
     Future<bool> Function(String, int)? deleteSample,
     Future<bool> Function(String)? deletePersonById,
@@ -20,12 +21,14 @@ class PeopleProvider extends BaseProvider {
         _deletePersonById = deletePersonById ?? deletePerson,
         _setPinned = setPinned ?? setPersonPinned,
         _renamePerson = renamePerson ?? updatePersonName,
+        _addPerson = addPerson ?? createPerson,
         _loadPeople = loadPeople ?? (() => getAllPeople(includeStats: true)),
         _fallback = fallback ?? recordFallback,
         _deleteSample = deleteSample ?? deletePersonSpeechSample;
   final Future<PeopleListResponse?> Function() _loadPeople;
   final void Function(ApiFallbackEvent) _fallback;
   final Future<bool> Function(String, String) _renamePerson;
+  final Future<Person?> Function(String) _addPerson;
   final Future<bool> Function(String, int) _deleteSample;
   final Future<bool> Function(String) _deletePersonById;
   final Future<bool> Function(String, bool) _setPinned;
@@ -154,7 +157,7 @@ class PeopleProvider extends BaseProvider {
     notifyListeners();
 
     final generation = _sessionGeneration;
-    Person? newPerson = await createPerson(name);
+    Person? newPerson = await _addPerson(name);
     if (generation != _sessionGeneration) return null;
     if (newPerson == null) {
       loading = false;
@@ -192,14 +195,15 @@ class PeopleProvider extends BaseProvider {
     notifyListeners();
   }
 
-  Future<void> updatePersonProvider(Person person, String name) async {
-    if (loading) return;
+  /// False when the server did not take the new name; the old one stays.
+  Future<bool> updatePersonProvider(Person person, String name) async {
+    if (loading) return false;
     loading = true;
     notifyListeners();
 
     final generation = _sessionGeneration;
     final updated = await _renamePerson(person.id, name);
-    if (generation != _sessionGeneration) return;
+    if (generation != _sessionGeneration) return false;
     final index = people.indexWhere((p) => p.id == person.id);
     if (updated && index != -1) {
       people[index] = person.copyWith(name: name, updatedAt: DateTime.now());
@@ -209,14 +213,16 @@ class PeopleProvider extends BaseProvider {
 
     loading = false;
     notifyListeners();
+    return updated;
   }
 
-  Future<void> deletePersonSample(int personIdx, int sampleIdx) async {
+  /// False when the server did not delete the sample; it is still stored.
+  Future<bool> deletePersonSample(int personIdx, int sampleIdx) async {
     String personId = people[personIdx].id;
 
     final generation = _sessionGeneration;
     bool success = await _deleteSample(personId, sampleIdx);
-    if (generation != _sessionGeneration) return;
+    if (generation != _sessionGeneration) return true;
     if (success) {
       people[personIdx].speechSamples!.removeAt(sampleIdx);
       if (people[personIdx].speechSamples!.isEmpty) {
@@ -231,6 +237,7 @@ class PeopleProvider extends BaseProvider {
     } else {
       Logger.debug('Failed to delete speech sample at index: $sampleIdx');
     }
+    return success;
   }
 
   Future<void> deletePersonProvider(Person person) async {

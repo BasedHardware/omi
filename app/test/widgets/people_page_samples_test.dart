@@ -14,6 +14,7 @@ import 'package:omi/backend/schema/person.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/settings/person_detail_page.dart';
+import 'package:omi/pages/settings/person_name_dialog.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/providers/speaker_tag_prompts_provider.dart';
@@ -42,7 +43,10 @@ class _People extends PeopleProvider {
   Future<void> playPause(int personIndex, int fileIndex, String path) async => played.add((personIndex, fileIndex));
 
   @override
-  Future<void> deletePersonSample(int personIdx, int sampleIdx) async => deletedSamples.add((personIdx, sampleIdx));
+  Future<bool> deletePersonSample(int personIdx, int sampleIdx) async {
+    deletedSamples.add((personIdx, sampleIdx));
+    return true;
+  }
 }
 
 /// Starts "playback" without a real player; the end of a sample comes from [samplePlayerStates].
@@ -171,5 +175,41 @@ void main() {
     expect(people.isPlaying, isFalse);
     expect(find.byTooltip('Pause'), findsNothing, reason: 'the row must not keep a pause icon for a finished sample');
     expect(find.byTooltip('Play'), findsOneWidget);
+  });
+
+  testWidgets('a sample the server did not delete says so', (tester) async {
+    final people = PeopleProvider(
+      loadPeople: () async => PeopleListResponse(people: [_alex()]),
+      deleteSample: (_, __) async => false,
+    );
+    addTearDown(people.dispose);
+    await people.setPeople();
+    await tester.pumpWidget(_page(people));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Delete sample'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Sample 1'), findsOneWidget);
+    expect(find.text('Something went wrong! Please try again later.'), findsOneWidget);
+  });
+
+  testWidgets('a name that was not saved stays in the open dialog', (tester) async {
+    final people = PeopleProvider(
+      loadPeople: () async => PeopleListResponse(people: [_alex()]),
+      renamePerson: (_, __) async => false,
+    );
+    addTearDown(people.dispose);
+    await people.setPeople();
+    await tester.pumpWidget(_page(people));
+    await tester.pumpAndSettle();
+    final context = tester.element(find.byType(PersonDetailPage));
+    unawaited(showPersonNameDialog(context, people, person: people.people.single));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Alexandra');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(find.text('Alexandra'), findsOneWidget);
+    expect(find.text('Failed to save. Please check your connection.'), findsOneWidget);
   });
 }

@@ -85,14 +85,17 @@ class ClickUpService {
   }
 
   /// Disconnect from ClickUp
-  Future<void> disconnect() async {
+  /// False when the account is still connected.
+  Future<bool> disconnect() async {
     try {
-      await deleteTaskIntegration('clickup');
+      if (!await deleteTaskIntegration('clickup')) return false;
       _isAuthenticated = false;
       _userId = null;
       Logger.debug('Disconnected from ClickUp');
+      return true;
     } catch (e) {
       Logger.debug('Error disconnecting from ClickUp: $e');
+      return false;
     }
   }
 }

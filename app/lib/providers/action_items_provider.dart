@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 
+import 'package:omi/app_globals.dart';
 import 'package:omi/backend/http/api/action_items.dart' as api;
 import 'package:omi/backend/http/api/task_suggestions.dart';
 import 'package:omi/backend/http/api/task_projects.dart';
@@ -25,7 +26,9 @@ import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
 import 'package:omi/ui/feedback/omi_feedback.dart';
+import 'package:omi/providers/task_batch_saver.dart';
 import 'package:omi/providers/task_suggestions_controller.dart';
+import 'package:omi/utils/alerts/app_snackbar.dart';
 
 typedef ActionItemsFetcher = Future<ActionItemsResponse?> Function({
   int limit,
@@ -61,6 +64,7 @@ class ActionItemsProvider extends ChangeNotifier {
     BulkDeleteActionItemsRequest? bulkDeleteActionItemsRequest,
     CreateActionItemRequest? createActionItemRequest,
     UpdateDueDateRequest? updateDueDateRequest,
+    Future<bool> Function(List<Map<String, dynamic>> items)? batchUpdateRequest,
     api.ActionItemsApi? actionItemsApi,
     TaskSuggestionsApi? taskSuggestionsApi,
     TaskProjectsApi? projectsApi,
@@ -76,6 +80,7 @@ class ActionItemsProvider extends ChangeNotifier {
         _bulkDeleteActionItemsRequest = bulkDeleteActionItemsRequest ?? api.bulkDeleteActionItems,
         _createActionItemRequest = createActionItemRequest ?? api.createActionItem,
         _updateDueDateRequest = updateDueDateRequest ?? api.updateActionItem,
+        _batchUpdateRequest = batchUpdateRequest ?? api.batchUpdateActionItems,
         _actionItemsApi = actionItemsApi,
         _projectsApi = projectsApi,
         _automaticAppleRemindersExport = automaticAppleRemindersExport ?? AutomaticAppleRemindersExport(),
@@ -99,6 +104,7 @@ class ActionItemsProvider extends ChangeNotifier {
   final BulkDeleteActionItemsRequest _bulkDeleteActionItemsRequest;
   final CreateActionItemRequest _createActionItemRequest;
   final UpdateDueDateRequest _updateDueDateRequest;
+  final Future<bool> Function(List<Map<String, dynamic>> items) _batchUpdateRequest;
   final api.ActionItemsApi? _actionItemsApi;
   final AutomaticAppleRemindersExport _automaticAppleRemindersExport;
   final Future<ExportResult> Function(ActionItemWithMetadata, TaskIntegrationApp) _exportActionItem;
@@ -138,10 +144,8 @@ class ActionItemsProvider extends ChangeNotifier {
   static const Duration _refreshCooldown = Duration(seconds: 30);
 
   // Debounced persistence for sort order and indent level
-  final Map<String, int> _pendingSortUpdates = {};
-  final Map<String, int> _pendingIndentUpdates = {};
-  Timer? _sortDebounce;
-  Timer? _indentDebounce;
+  late final _sortSaver = TaskBatchSaver(field: 'sort_order', send: _batchUpdateRequest, onLost: _reportLostChange);
+  late final _indentSaver = TaskBatchSaver(field: 'indent_level', send: _batchUpdateRequest, onLost: _reportLostChange);
 
   // Multi-selection state
   bool _isSelectionMode = false;
@@ -1237,46 +1241,27 @@ class ActionItemsProvider extends ChangeNotifier {
 
   void updateItemSortOrder(String id, int sortOrder) {
     _updateItemInPlace(id, sortOrder: sortOrder);
-    _pendingSortUpdates[id] = sortOrder;
+    _sortSaver.add({id: sortOrder});
     notifyListeners();
-    _sortDebounce?.cancel();
-    _sortDebounce = Timer(const Duration(milliseconds: 500), _flushSortUpdates);
   }
 
   void updateItemIndentLevel(String id, int indentLevel) {
     _updateItemInPlace(id, indentLevel: indentLevel);
-    _pendingIndentUpdates[id] = indentLevel;
+    _indentSaver.add({id: indentLevel});
     notifyListeners();
-    _indentDebounce?.cancel();
-    _indentDebounce = Timer(const Duration(milliseconds: 500), _flushIndentUpdates);
   }
 
   void batchUpdateSortOrders(Map<String, int> updates) {
     for (final entry in updates.entries) {
       _updateItemInPlace(entry.key, sortOrder: entry.value);
-      _pendingSortUpdates[entry.key] = entry.value;
     }
+    _sortSaver.add(updates);
     notifyListeners();
-    _sortDebounce?.cancel();
-    _sortDebounce = Timer(const Duration(milliseconds: 500), _flushSortUpdates);
   }
 
-  Future<void> _flushSortUpdates() async {
-    if (_pendingSortUpdates.isEmpty) return;
-    final updates = Map<String, int>.from(_pendingSortUpdates);
-    _pendingSortUpdates.clear();
-
-    final items = updates.entries.map((e) => {'id': e.key, 'sort_order': e.value}).toList();
-    await api.batchUpdateActionItems(items);
-  }
-
-  Future<void> _flushIndentUpdates() async {
-    if (_pendingIndentUpdates.isEmpty) return;
-    final updates = Map<String, int>.from(_pendingIndentUpdates);
-    _pendingIndentUpdates.clear();
-
-    final items = updates.entries.map((e) => {'id': e.key, 'indent_level': e.value}).toList();
-    await api.batchUpdateActionItems(items);
+  void _reportLostChange() {
+    final context = globalNavigatorKey.currentContext;
+    if (context != null) AppSnackbar.showSnackbarError(context.l10n.failedToUpdateActionItem);
   }
 
   ActionItemWithMetadata? _findAndUpdateItemState(String itemId, bool newState) {
@@ -1471,8 +1456,8 @@ class ActionItemsProvider extends ChangeNotifier {
     _pendingDeletionIds.clear();
     _deletionAcknowledgedAtRead.clear();
     _activeListReads.clear();
-    _pendingSortUpdates.clear();
-    _pendingIndentUpdates.clear();
+    _sortSaver.clear();
+    _indentSaver.clear();
     suggestions?.reset();
     notifyListeners();
   }
@@ -1737,10 +1722,8 @@ class ActionItemsProvider extends ChangeNotifier {
     suggestions?.removeListener(notifyListeners);
     suggestions?.dispose();
     _refreshDebounceTimer?.cancel();
-    _sortDebounce?.cancel();
-    _indentDebounce?.cancel();
-    _flushSortUpdates();
-    _flushIndentUpdates();
+    _sortSaver.close();
+    _indentSaver.close();
     super.dispose();
   }
 }

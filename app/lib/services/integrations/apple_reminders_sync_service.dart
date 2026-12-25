@@ -25,6 +25,41 @@ Future<void> applyAppleReminderTaskMutations({
   if (confirmedDeletes.isNotEmpty) await removeFromIndex(confirmedDeletes);
 }
 
+/// The tasks to delete because their reminder was deleted in Apple Reminders.
+///
+/// iOS gives every reminder of an account a new identifier when it syncs that account from scratch,
+/// and hides them all when the account or its Reminders switch is turned off. None of the linked
+/// reminders is found then, which says nothing about any one task, so no task is deleted.
+List<String> tasksWithDeletedReminder(Map<String, Map<String, dynamic>> statuses) {
+  final missing = [
+    for (final MapEntry(key: taskId, value: status) in statuses.entries)
+      if (status['exists'] != true) taskId,
+  ];
+  return missing.length == statuses.length ? const [] : missing;
+}
+
+/// Exports [items] and tells the backend. Returns how many it recorded: when the backend did not
+/// take the receipt the tasks stay pending, and [export] finds the same reminders next time.
+Future<int> exportPendingReminders({
+  required List<ActionItemWithMetadata> items,
+  required Future<String?> Function(ActionItemWithMetadata) export,
+  required Future<bool> Function(List<Map<String, dynamic>>) syncBatch,
+}) async {
+  final receipts = <Map<String, dynamic>>[];
+  for (final item in items) {
+    final reminderId = await export(item);
+    if (reminderId == null) continue;
+    receipts.add({
+      'id': item.id,
+      'exported': true,
+      'export_platform': 'apple_reminders',
+      'apple_reminder_id': reminderId,
+    });
+  }
+  if (receipts.isEmpty || !await syncBatch(receipts)) return 0;
+  return receipts.length;
+}
+
 /// Orchestrates bidirectional Apple Reminders sync on foreground resume.
 class AppleRemindersSyncService {
   static final AppleRemindersSyncService _instance = AppleRemindersSyncService._internal();
@@ -48,7 +83,13 @@ class AppleRemindersSyncService {
       final syncData = await getPendingSyncItems();
       if (syncData == null) return;
 
-      final exported = await _performOutboundSync(syncData.pendingExport);
+      final ownerUid = SharedPreferencesUtil().uid;
+      // exportTaskReminder marks the reminder with its task, so a repeat finds it instead of adding a copy.
+      final exported = await exportPendingReminders(
+        items: syncData.pendingExport,
+        export: (item) => _remindersService.exportTaskReminder(item, ownerUid: ownerUid),
+        syncBatch: syncBatchUpdate,
+      );
       final stats = await _performBidirectionalSync(syncData.syncedItems);
       _lastSyncTime = DateTime.now();
 
@@ -66,34 +107,6 @@ class AppleRemindersSyncService {
     } finally {
       _isSyncing = false;
     }
-  }
-
-  Future<int> _performOutboundSync(List<ActionItemWithMetadata> pendingItems) async {
-    if (pendingItems.isEmpty) return 0;
-
-    final batchUpdates = <Map<String, dynamic>>[];
-
-    for (final item in pendingItems) {
-      final calendarItemId = await _remindersService.addReminder(
-        title: item.description,
-        notes: 'From Omi',
-        dueDate: item.dueAt,
-      );
-
-      if (calendarItemId != null) {
-        batchUpdates.add({
-          'id': item.id,
-          'exported': true,
-          'export_platform': 'apple_reminders',
-          'apple_reminder_id': calendarItemId,
-        });
-      }
-    }
-
-    if (batchUpdates.isNotEmpty) {
-      await syncBatchUpdate(batchUpdates);
-    }
-    return batchUpdates.length;
   }
 
   Future<Map<String, int>> _performBidirectionalSync(List<ActionItemWithMetadata> syncedItems) async {
@@ -121,7 +134,8 @@ class AppleRemindersSyncService {
     stats['checked'] = statuses.length;
 
     final backendUpdates = <Map<String, dynamic>>[];
-    final deleteIds = <String>[];
+    final deleteIds = tasksWithDeletedReminder(statuses);
+    stats['unlinked'] = deleteIds.length;
 
     for (final item in syncedItems) {
       if (item.appleReminderId == null) continue;
@@ -130,11 +144,7 @@ class AppleRemindersSyncService {
 
       final exists = status['exists'] as bool? ?? false;
 
-      if (!exists) {
-        deleteIds.add(item.id);
-        stats['unlinked'] = stats['unlinked']! + 1;
-        continue;
-      }
+      if (!exists) continue;
 
       final reminderCompleted = status['completed'] as bool? ?? false;
       final reminderTitle = status['title'] as String? ?? '';
