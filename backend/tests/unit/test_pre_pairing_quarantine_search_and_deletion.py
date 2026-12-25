@@ -219,7 +219,7 @@ def test_surface_5_pinecone_typesense_and_transcript_search_excluded(monkeypatch
     monkeypatch.setattr(typesense_index, '_fetch_index_projection', lambda uid, cid, **kw: q_doc)
     monkeypatch.setattr(typesense_index, 'delete_conversation_index_doc', delete_mock)
     assert typesense_index.sync_conversation_index_after_write('owner-synth', q_doc['id']) is True
-    delete_mock.assert_called_once_with('owner-synth', q_doc['id'])
+    delete_mock.assert_called_once_with('owner-synth', q_doc['id'], firestore_client=None, record_retry=True)
 
     from database import vector_db
 

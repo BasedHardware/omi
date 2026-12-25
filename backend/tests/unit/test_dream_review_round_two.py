@@ -172,7 +172,7 @@ async def test_lexical_page_cursor_is_not_published_when_hydration_stops_early(m
     monkeypatch.setattr(search, 'record_fallback', lambda **kw: fallbacks.append(kw))
     result = await source.search(Search(query='Synthetic', collections=['conversations'], limit=2), byte_budget=500)
     assert result['counts']['failed_paths'] == 0 and fallbacks == []
-    assert result['unavailable_refs'] == ['conversations/unavailable']
+    assert result['counts']['unavailable'] == 1 and 'conversations/unavailable' not in str(result)
     assert result['results'][0]['ref'] == 'conversations/oversized'
     assert result['cursors'] == {'conversations': 'lexical:2'} and result['complete'] is True
 
