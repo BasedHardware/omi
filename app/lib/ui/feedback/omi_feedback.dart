@@ -75,9 +75,12 @@ abstract final class OmiFeedback {
     };
   }
 
-  /// Confirms something the reader just did. 1.5 s.
-  static void confirm(BuildContext context, String message) =>
-      _show(context, message, kind: OmiFeedbackKind.confirm, duration: OmiFeedbackTiming.confirm);
+  /// Confirms something the reader just did. 1.5 s; [toRead], for a message of a sentence or two that they must be
+  /// able to read, stays as long as an error and has a close button.
+  static void confirm(BuildContext context, String message, {bool toRead = false}) => _show(context, message,
+      kind: OmiFeedbackKind.confirm,
+      duration: toRead ? OmiFeedbackTiming.error : OmiFeedbackTiming.confirm,
+      showClose: toRead);
 
   /// Tells the reader something they did not directly cause. 4 s.
   static void info(BuildContext context, String message, {String? actionLabel, VoidCallback? onAction}) {

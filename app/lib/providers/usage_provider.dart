@@ -1145,6 +1145,10 @@ class UsageProvider with ChangeNotifier {
     }
   }
 
+  /// What the last cancel did, in the server's words; null when the plan simply runs to its renewal date.
+  String? get cancelNotice => _cancelNotice;
+  String? _cancelNotice;
+
   Future<bool> cancelUserSubscription({String? reason, String? reasonDetails}) async {
     if (_isPaymentLoading) return false;
 
@@ -1155,8 +1159,9 @@ class UsageProvider with ChangeNotifier {
     notifyListeners();
 
     try {
-      final success = await cancelSubscription(reason: reason, reasonDetails: reasonDetails);
+      final (ok: success, :notice) = await cancelSubscription(reason: reason, reasonDetails: reasonDetails);
       if (generation != _sessionGeneration) return false;
+      _cancelNotice = notice;
       final current = _subscription;
       if (success && current != null && canceledId != null && current.subscription.stripeSubscriptionId == canceledId) {
         _subscriptionMutationGeneration++;

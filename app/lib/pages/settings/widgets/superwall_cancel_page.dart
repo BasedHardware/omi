@@ -148,6 +148,9 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
   wire.GeneratedRetentionOfferResponse? _offer;
   CancelFlowTestOffer? _testOffer;
 
+  /// What cancelling does to an unpaid period, in the server's words; the screen shows it instead of the date.
+  String? _notice;
+
   late final DateTime? _trialEnd;
   Map<String, Object>? _params;
 
@@ -228,7 +231,8 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
         unawaited(routeToPage(context, widget.devicePage?.call() ?? const DeviceSettings()));
         return const {};
       case SuperwallCancelPage.offerCallback:
-        return _loadOffers();
+        final answer = await _loadOffers();
+        return {...answer, if (_notice case final notice?) 'notice': notice};
       case SuperwallCancelPage.acceptCallback:
         return _accept();
       case SuperwallCancelPage.keepCallback:
@@ -259,6 +263,7 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
     if (!mounted || _closed) return const {'offer': 'none'};
 
     final live = answers[0] as wire.GeneratedRetentionOfferResponse?;
+    _notice = live is payment_api.RetentionOffer ? live.notice : null;
     if (live != null && live.eligible && live.discountedAmount != null) {
       _offer = live;
       PlatformManager.instance.analytics
@@ -379,7 +384,8 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
             .subscriptionCancelConfirmed(reason: reason, details: details, trialNotice: true);
       }
       attempt.complete(ProductOutcome.success);
-      OmiFeedback.confirm(context, context.l10n.subscriptionSetToCancel);
+      final notice = provider.cancelNotice;
+      OmiFeedback.confirm(context, notice ?? context.l10n.subscriptionSetToCancel, toRead: notice != null);
       _pop(true);
       return const {};
     } catch (_) {
