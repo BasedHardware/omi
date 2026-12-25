@@ -67,3 +67,10 @@ def test_model_sees_the_shape_and_allowed_values():
     assert '{"type": "object"}' in properties['children']['description']
     assert '["draft", "live"]' in properties['mode']['description']
     assert properties['title']['description'] == 'Title.'
+
+
+@pytest.mark.parametrize('options', [[True, {'type': 'null'}], [None], 'object', {'type': 'object'}])
+def test_a_malformed_choice_of_shapes_is_sent_as_text(options):
+    properties = _tool({'properties': {'cover': {'anyOf': options}}}).args_schema.model_json_schema()['properties']
+
+    assert {'type': 'string'} in properties['cover']['anyOf']

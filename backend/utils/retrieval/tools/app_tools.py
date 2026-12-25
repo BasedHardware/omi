@@ -178,7 +178,11 @@ def _remember_tool_status(tool_name: str, status_message: str) -> None:
 
 def _concrete_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
     """The one real shape behind a nullable input: ``type: [X, "null"]`` or ``anyOf: [X, null]``."""
-    branches = [b for b in schema.get('anyOf') or schema.get('oneOf') or [] if b.get('type') != 'null']
+    options = schema.get('anyOf') or schema.get('oneOf')
+    # Third-party input: an option can be anything, and a bad one must not cost the user the whole tool.
+    branches = (
+        [b for b in options if isinstance(b, dict) and b.get('type') != 'null'] if isinstance(options, list) else []
+    )
     if 'type' not in schema and len(branches) == 1:
         schema = {**schema, **branches[0]}
         schema.pop('anyOf', None)
