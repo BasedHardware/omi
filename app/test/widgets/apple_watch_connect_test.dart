@@ -57,7 +57,6 @@ class _Phone {
 
   bool get records => calls.lastIndexOf('startRecording') > calls.lastIndexOf('stopRecording');
 
-  /// Stays installed after the test: the cleanup of a failed one still has devices to let go.
   void install(WidgetTester tester) {
     final messenger = tester.binding.defaultBinaryMessenger;
     void answer(String api, MessageCodec<Object?> codec, String method, Object? Function(List<Object?> args) reply) {
@@ -68,6 +67,7 @@ class _Phone {
         if (latency > Duration.zero) await Future<void>.delayed(latency);
         return codec.encodeMessage(<Object?>[reply(args)]);
       });
+      addTearDown(() => messenger.setMockMessageHandler(channel, null));
     }
 
     final watch = <String, Object? Function()>{
@@ -178,18 +178,11 @@ final _omi = BtDevice(
 
 DeviceService get _service => ServiceManager.instance().device;
 
-Future<void> disconnectAll() async {
-  for (final id in [_watchId, _omiId]) {
-    await _service.disconnectDevice(id).timeout(const Duration(seconds: 2), onTimeout: () {});
-  }
-}
-
 void main() {
   late _Phone phone;
   late _Capture capture;
   late _Devices devices;
   late OnboardingProvider onboarding;
-  var closed = false;
 
   setUpAll(() async {
     await loadFonts();
@@ -210,15 +203,6 @@ void main() {
     capture = _Capture();
     devices = _Devices()..bindProviders(capture, _Recordings());
     onboarding = OnboardingProvider()..setDeviceProvider(devices);
-    closed = false;
-  });
-  // After a failed test, which never got to its own close: the next one shares the device service.
-  tearDown(() async {
-    if (closed) return;
-    phone.latency = Duration.zero;
-    devices.dispose();
-    onboarding.dispose();
-    await disconnectAll();
   });
 
   List<SingleChildWidget> providers() => [
@@ -309,13 +293,25 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     devices.dispose();
     onboarding.dispose();
-    await tester.runAsync(disconnectAll);
-    closed = true;
+    await tester.runAsync(() async {
+      for (final id in [_watchId, _omiId]) {
+        await _service.disconnectDevice(id).timeout(const Duration(seconds: 2), onTimeout: () {});
+      }
+    });
     await tester.pump(const Duration(seconds: 90));
   }
 
+  /// Closes after a failed [body] too, while its fake clock still runs: the next test shares the device service.
+  void watchTest(String name, Future<void> Function(WidgetTester tester) body) => testWidgets(name, (tester) async {
+        try {
+          await body(tester);
+        } finally {
+          await close(tester);
+        }
+      });
+
   group('Connect page, iOS 18+', () {
-    testWidgets('offers the Watch below Add Device only when one is paired', (tester) async {
+    watchTest('offers the Watch below Add Device only when one is paired', (tester) async {
       phone.paired = false;
       await pumpConnectPage(tester);
       expect(find.byKey(_row), findsNothing);
@@ -328,10 +324,9 @@ void main() {
       expect(tester.getRect(find.byKey(_row)).top, greaterThan(tester.getRect(find.byKey(_add)).bottom));
       expect(find.text(_l10n.pairingTitleAppleWatch), findsOneWidget);
       await captureRenderFrame(tester, '001-mobile-ios-connect-apple-watch');
-      await close(tester);
     });
 
-    testWidgets('a reachable Watch connects and the app streams it', (tester) async {
+    watchTest('a reachable Watch connects and the app streams it', (tester) async {
       final connected = await pumpConnectPage(tester);
       await tapWatch(tester);
       await settleRenderFrames(tester, frames: 25);
@@ -340,12 +335,11 @@ void main() {
       await tester.runAsync(() => _service.disconnectDevice(_watchId, userInitiated: true));
       expect(phone.records, isFalse);
       expect(_service.connectionFor(_watchId), isNull);
-      await close(tester);
     });
 
     for (final near in [true, false]) {
       for (final ms in [0, 1, 3, 10, 40]) {
-        testWidgets(
+        watchTest(
             'an Omi ${near ? 'connected' : 'saved but out of reach'}, native calls of $ms ms: the app moves on '
             'to the Watch and streams it', (tester) async {
           phone.latency = Duration(milliseconds: ms);
@@ -356,13 +350,12 @@ void main() {
           await settleRenderFrames(tester, frames: 60);
           expectWatchStreamed(connected);
           expect(_service.connectionFor(_omiId)?.status, isNot(DeviceConnectionState.connected));
-          await close(tester);
         });
       }
     }
 
     for (final omi in [false, true]) {
-      testWidgets(
+      watchTest(
           'a Watch the app does not get to stream is let go${omi ? ', and the Omi saved before is back' : ''}, and '
           'says so', (tester) async {
         if (omi) await haveOmi(tester, near: false);
@@ -383,11 +376,10 @@ void main() {
         expect(onboarding.isClicked, isFalse);
         expect(connected, isEmpty);
         expect(SharedPreferencesUtil().btDevice.id, omi ? _omiId : isEmpty);
-        await close(tester);
       });
     }
 
-    testWidgets('a slow network: the Watch is kept until its stream starts', (tester) async {
+    watchTest('a slow network: the Watch is kept until its stream starts', (tester) async {
       await haveOmi(tester, near: true);
       capture.delay = const Duration(seconds: 20); // the transcription socket gives up after 15
       final connected = await pumpConnectPage(tester);
@@ -399,10 +391,9 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
       await settleRenderFrames(tester);
       expectWatchStreamed(connected);
-      await close(tester);
     });
 
-    testWidgets('during a phone recording the Watch is not called connected', (tester) async {
+    watchTest('during a phone recording the Watch is not called connected', (tester) async {
       await haveOmi(tester, near: false);
       capture.phoneRecords = true;
       final connected = await pumpConnectPage(tester);
@@ -414,10 +405,9 @@ void main() {
       expect(phone.records, isFalse);
       expect(devices.isConnected, isFalse);
       expect(SharedPreferencesUtil().btDevice.id, _omiId);
-      await close(tester);
     });
 
-    testWidgets('a Watch that drops and links again is connected only once it streams again', (tester) async {
+    watchTest('a Watch that drops and links again is connected only once it streams again', (tester) async {
       await pumpConnectPage(tester);
       await tapWatch(tester);
       await settleRenderFrames(tester, frames: 25);
@@ -434,10 +424,9 @@ void main() {
       expect(connected, isEmpty);
       await waitUntilLetGo(tester);
       expect(connected, isEmpty);
-      await close(tester);
     });
 
-    testWidgets('while an Omi connects, the Watch does not', (tester) async {
+    watchTest('while an Omi connects, the Watch does not', (tester) async {
       await pumpConnectPage(tester);
       onboarding.holdPairing(_omi);
       phone.calls.clear();
@@ -449,10 +438,9 @@ void main() {
       expect(phone.calls, isEmpty);
       expect(onboarding.isClicked, isTrue, reason: 'still held for the Omi');
       onboarding.holdPairing(null);
-      await close(tester);
     });
 
-    testWidgets('one connect at a time: the Omi buttons and the row wait for the Watch', (tester) async {
+    watchTest('one connect at a time: the Omi buttons and the row wait for the Watch', (tester) async {
       phone.latency = const Duration(milliseconds: 100);
       final connected = await pumpConnectPage(tester, listed: true);
       await settleRenderFrames(tester, frames: 25);
@@ -470,10 +458,9 @@ void main() {
       expectWatchStreamed(connected);
       expect(phone.calls.where((call) => call == 'startRecording'), hasLength(1));
       expect(omiWaits(), isFalse);
-      await close(tester);
     });
 
-    testWidgets('a Watch that cannot be reached any more says so', (tester) async {
+    watchTest('a Watch that cannot be reached any more says so', (tester) async {
       final connected = await pumpConnectPage(tester);
       phone.latency = const Duration(milliseconds: 100);
       await tapWatch(tester);
@@ -483,10 +470,9 @@ void main() {
       expect(find.text(_l10n.appleWatchNotReachable), findsOneWidget);
       expect(connected, isEmpty);
       expect(tester.widget<OmiSettingsRow>(find.byKey(_row)).onTap, isNotNull);
-      await close(tester);
     });
 
-    testWidgets('an Omi with a stale Bluetooth pairing is named as what stops the Watch', (tester) async {
+    watchTest('an Omi with a stale Bluetooth pairing is named as what stops the Watch', (tester) async {
       _service.requireStaleBondRecovery();
       addTearDown(_service.clearStaleBondRecoveryRequirement);
       final connected = await pumpConnectPage(tester);
@@ -495,10 +481,9 @@ void main() {
       expect(find.text(_l10n.pairingBondRecovery), findsOneWidget);
       expect(find.text(_l10n.appleWatchNotReachable), findsNothing);
       expect(connected, isEmpty);
-      await close(tester);
     });
 
-    testWidgets('without Omi on the Watch, Open Watch App opens the Watch app', (tester) async {
+    watchTest('without Omi on the Watch, Open Watch App opens the Watch app', (tester) async {
       phone
         ..installed = false
         ..reachable = false;
@@ -524,10 +509,9 @@ void main() {
       expect(find.text(_l10n.installOmiOnAppleWatch), findsNothing);
       expect(connected, isEmpty);
       expect(tester.widget<OmiSettingsRow>(find.byKey(_row)).onTap, isNotNull);
-      await close(tester);
     });
 
-    testWidgets('Omi closed on the Watch: opening it and confirming connects', (tester) async {
+    watchTest('Omi closed on the Watch: opening it and confirming connects', (tester) async {
       phone.reachable = false;
       final connected = await pumpConnectPage(tester);
       await tapWatch(tester);
@@ -538,10 +522,9 @@ void main() {
       await tester.tap(find.text(_l10n.iveInstalledAndOpenedTheApp));
       await settleRenderFrames(tester, frames: 25);
       expectWatchStreamed(connected);
-      await close(tester);
     });
 
-    testWidgets('without microphone access, asks for it before going on', (tester) async {
+    watchTest('without microphone access, asks for it before going on', (tester) async {
       phone.mic = false;
       final connected = await pumpConnectPage(tester);
       await tapWatch(tester);
@@ -557,10 +540,9 @@ void main() {
       await settleRenderFrames(tester, frames: 25);
       expectWatchStreamed(connected);
       expect(find.text(_l10n.microphonePermission), findsNothing);
-      await close(tester);
     });
 
-    testWidgets('backing out of the microphone page leaves a connected Omi streaming', (tester) async {
+    watchTest('backing out of the microphone page leaves a connected Omi streaming', (tester) async {
       await haveOmi(tester, near: true);
       phone.mic = false;
       final connected = await pumpConnectPage(tester);
@@ -579,10 +561,9 @@ void main() {
       expect(_service.connectionFor(_omiId)?.status, DeviceConnectionState.connected);
       expect(SharedPreferencesUtil().btDevice.id, _omiId);
       expect(onboarding.isClicked, isFalse);
-      await close(tester);
     });
 
-    testWidgets('cannot be tapped while the Omi pairing sheet is up', (tester) async {
+    watchTest('cannot be tapped while the Omi pairing sheet is up', (tester) async {
       final sheet = Completer<Object?>();
       await pumpConnectPage(tester, pick: () => sheet.future);
       await tester.tap(find.byKey(_add));
@@ -598,13 +579,12 @@ void main() {
       await tapWatch(tester);
       await settleRenderFrames(tester);
       expect(find.text(_l10n.openOmiOnAppleWatch), findsOneWidget);
-      await close(tester);
     });
   });
 
   for (final near in [null, true, false]) {
     final before = switch (near) { null => 'no Omi', true => 'an Omi connected', false => 'an Omi out of reach' };
-    testWidgets('iOS 17 and older, $before: the Watch connects from the scan list and the app streams it',
+    watchTest('iOS 17 and older, $before: the Watch connects from the scan list and the app streams it',
         (tester) async {
       phone.install(tester);
       if (near != null) await haveOmi(tester, near: near);
@@ -626,7 +606,6 @@ void main() {
       await tester.tap(find.text('Apple Watch'));
       await settleRenderFrames(tester, frames: 60);
       expectWatchStreamed(connected);
-      await close(tester);
     });
   }
 }
