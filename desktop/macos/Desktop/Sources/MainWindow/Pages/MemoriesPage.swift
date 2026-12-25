@@ -1814,6 +1814,9 @@ class MemoriesViewModel: ObservableObject {
       editingMemory = nil
       editText = ""
       await loadMemories()
+      // A search or a category filter renders its own copy of the rows.
+      if !searchText.isEmpty { await performSearch() }
+      if !selectedTags.isEmpty { await loadFilteredMemoriesFromDatabase() }
       await refreshSelectedMemory()
       return true
     } catch {
