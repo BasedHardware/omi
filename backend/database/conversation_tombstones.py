@@ -416,6 +416,8 @@ def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
     speech lands first, the delete starts over. A refused delete wrote nothing, so the
     caller's retry is the whole delete again.
     """
+    from database.legal_holds import LegalHoldActive, LegalHoldAuthorityUnavailable
+
     deadline = time.monotonic() + DELETE_RETRY_SECONDS
     runs = 0
 
@@ -448,6 +450,9 @@ def _commit_bounded(client: Any, body: Any, *, path: str) -> None:
     except FirestoreContentionExhausted:
         outcome = 'refused'
         raise
+    except (LegalHoldActive, LegalHoldAuthorityUnavailable):
+        outcome = 'held'
+        raise
     except InvalidArgument as error:
         if _is_full(error):
             outcome = 'recording_full'
@@ -467,6 +472,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
     from google.cloud import firestore
 
     from database.go_conversation_purge import arm
+    from database.legal_holds import LegalHoldActive
     from database.session_audio_purge_jobs import UNRESOLVED_SOURCES, covered_by_delete, schedule, split_sources
 
     user = db.collection('users').document(uid)
@@ -500,7 +506,10 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
             if not snapshot.exists and not fields.get('post_window'):
                 stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
         # The caller's gate keeps a hold out. A caller without one must not cut a held account.
-        held = _is_card(row) and _held(transaction, db, uid)
+        held = (drop_content or _is_card(row)) and _held(transaction, db, uid)
+        if drop_content and held:
+            # Whoever asked gets what any erase under a hold gets, and nothing here has changed.
+            raise LegalHoldActive('a full conversation cannot be hidden without removing words that a hold keeps')
         recordings = _plan_recordings(db, uid, conversation_id, row, cut=not held) if write_recordings else []
         if not tombstone.exists:
             transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))

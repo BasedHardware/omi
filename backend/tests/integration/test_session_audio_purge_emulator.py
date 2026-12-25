@@ -396,6 +396,41 @@ def test_a_v3_delete_owes_one_row_for_the_card_and_its_recording(plane, route, b
     assert reads == [9, 9]
 
 
+def test_the_later_erasures_cover_a_merged_card_and_only_the_recording_nobody_plays(plane, bucket, sent, monkeypatch):
+    _purge_world(plane, monkeypatch)
+    monkeypatch.setattr(cloud_tasks, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
+    start, claims = jobs._now(), {}
+    for minute, cid in enumerate((CID, OTHER)):
+        begin, end = start + timedelta(minutes=minute), start + timedelta(minutes=minute + 1)
+        claims[cid] = {'conversation_id': cid, 'start': begin, 'end': end}
+        card = {'v3_derived': True, 'v3_recording_ids': ['own', 'shared'], 'started_at': begin, 'finished_at': end}
+        _row(plane, cid).set({'id': cid, 'status': 'completed', **card})
+    _row(plane, CID).update({'sync_merged_from': ['source']})
+    _row(plane, 'source').set({'id': 'source', 'deleted': True, 'sync_merged_into': CID})
+    for rid, held in (('own', [claims[CID]]), ('shared', list(claims.values()))):
+        _row(plane, rid).set({'id': rid, 'status': 'completed', 'recording': True, 'claims': held})
+    shared = _store(plane, bucket, 'shared')
+    for _repeat in range(2):
+        with deletion_batch_purge.deferred_batch_purges(plane.uid):
+            conversation_tombstones.record_deletion(plane.uid, CID, expected_exists=True)
+    for cid in (CID, 'source'):
+        _row(plane, cid).delete()
+    conversation_tombstones.record_deletion(plane.uid, 'source')
+    for rid in ('own', 'shared'):
+        service.purge_audio(plane.uid, rid)
+    collection = plane.client.collection(conversation_batch_purge_jobs.SESSION_AUDIO_COLLECTION)
+    owed = {row.id: row.to_dict()['conversation_ids'] for row in collection.stream()}
+    assert sorted(owed.values()) == [['own'], ['source', CID]]
+    for age in jobs.PASSES:
+        late = [_store(plane, bucket, cid) for cid in ('own', 'source', CID)]
+        for job in owed:
+            _due(plane, job, age=age)
+        outcomes = _pass(sent)
+        assert len(outcomes) == 2 and all('"erased"' in body for _, body in outcomes)
+        assert not any(blob.exists() for blob in late) and shared.exists()
+    assert not list(collection.stream())
+
+
 @pytest.fixture
 def merge(monkeypatch, bucket):
     """The real cleanup of a manual merge. Only memory, vector, search and notification services are stubbed."""
