@@ -35,7 +35,7 @@ from google.api_core.exceptions import NotFound
 
 from database import conversation_batch_purge_jobs as purge_jobs
 from database import conversation_tombstones
-from database.conversation_batch_purge_jobs import SESSION_AUDIO_COLLECTION
+from database.conversation_batch_purge_jobs import PARTIAL_ERASURE_COLLECTION, SESSION_AUDIO_COLLECTION
 from utils.observability.fallback import record_fallback
 from utils.cloud_tasks import (
     conversation_batch_purge_consumer_ready,
@@ -75,7 +75,7 @@ class TaskKind(TypedDict, total=False):
 
 TASK_KIND: dict[str, TaskKind] = {
     purge_jobs.ERASURE_COLLECTION: {'erasure': True},
-    purge_jobs.PARTIAL_ERASURE_COLLECTION: {'partial_erasure': True},
+    PARTIAL_ERASURE_COLLECTION: {'partial_erasure': True},
     SESSION_AUDIO_COLLECTION: {'session_audio': True},
 }
 
@@ -118,7 +118,7 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     # Accepted deletes first, then deletes whose request did not finish.
     erasures = [
         (collection, snapshot)
-        for collection in (purge_jobs.ERASURE_COLLECTION, purge_jobs.PARTIAL_ERASURE_COLLECTION)
+        for collection in (purge_jobs.ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION)
         for snapshot in purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=collection)
     ]
     if not due and not erasures and not audio:
