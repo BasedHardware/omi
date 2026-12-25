@@ -23,25 +23,50 @@ from utils.subscription import RELEASE_PROBE_UID
 
 EMBED_ACTIONS = frozenset({'embedContent', 'batchEmbedContents'})
 DOCUMENT_TASK_TYPE = 'RETRIEVAL_DOCUMENT'
+QUERY_TASK_TYPE = 'RETRIEVAL_QUERY'
 OCR_EMBEDDING_DISABLED = 'cloud_ocr_embedding_disabled'
 GATED_PLATFORMS = frozenset({'macos', 'windows'})
 GATED_CLIENT_KINDS = frozenset({'desktop_macos', 'desktop_windows'})
 
 
-def ocr_document_embedding(action: str, body: bytes) -> bool:
-    """Whether every embedding in the request indexes a document."""
+def _embedding_items(action: str, body: bytes) -> list[dict[str, object]]:
+    """The embedding requests in the body, or none when it is not a well-formed embedding request."""
     if action not in EMBED_ACTIONS:
-        return False
+        return []
     try:
         payload = json.loads(body)
     except (TypeError, ValueError):
-        return False
+        return []
     if not isinstance(payload, dict):
-        return False
+        return []
     items = payload.get('requests') if action == 'batchEmbedContents' else [payload]
-    if not isinstance(items, list) or not items:
-        return False
-    return all(isinstance(item, dict) and item.get('taskType') == DOCUMENT_TASK_TYPE for item in items)
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        return []
+    return items
+
+
+def _task_types(item: dict[str, object]) -> list[object]:
+    """What the item says it is, in both spellings the gateway takes, trimmed and in one case."""
+    types = [item[key] for key in ('taskType', 'task_type') if item.get(key) is not None]
+    return [value.strip().upper() if isinstance(value, str) else value for value in types]
+
+
+def contains_document_embedding(action: str, body: bytes) -> bool:
+    """Whether any embedding in the request may index a document, in every spelling the proxy forwards.
+
+    The gateway splits a mixed batch by type, so one document is enough. A type that is not text (the
+    provider also takes enum numbers) counts as a document.
+    """
+    return any(
+        value == DOCUMENT_TASK_TYPE or not isinstance(value, str)
+        for item in _embedding_items(action, body)
+        for value in _task_types(item)
+    )
+
+
+def only_search_queries(action: str, body: bytes) -> bool:
+    """Whether every embedding in the request says it is a search query. One without a type does not."""
+    return all(set(_task_types(item)) == {QUERY_TASK_TYPE} for item in _embedding_items(action, body))
 
 
 def _from_gated_desktop(headers: Mapping[str, str]) -> bool:
@@ -60,7 +85,7 @@ def refuse_company_paid_ocr_embedding(uid: str, action: str, body: bytes, header
     """
     if desktop_ocr_embed_enabled() or uid == RELEASE_PROBE_UID or not _from_gated_desktop(headers):
         return
-    if not ocr_document_embedding(action, body):
+    if not contains_document_embedding(action, body):
         return
     if get_byok_key('gemini') and has_validated_byok_keys() and get_byok_uid() == uid:
         return

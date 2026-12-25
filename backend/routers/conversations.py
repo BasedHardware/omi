@@ -14,13 +14,13 @@ import json
 import os
 import time
 from concurrent.futures import Future, wait
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from threading import Lock
 
 from cachetools import TTLCache
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, BackgroundTasks, Header
-from typing import Annotated, Any, Dict, List, Literal, Optional, cast
+from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, cast
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 from datetime import datetime, timedelta, timezone
@@ -51,8 +51,7 @@ from database.legal_holds import (
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.review_projection import retry_user_segment_vectors
 from database.firestore_read_metrics import FirestoreReadSite
-from utils.conversations import end_checkpoint
-from utils.conversations import speaker_budget
+from utils.conversations import end_checkpoint, speaker_budget
 from config import historical_tier
 from config.firestore_read_levers import lever_enabled
 from config import reliability_experiments
@@ -199,7 +198,6 @@ from utils.other.list_budget import (
     CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
     ListReadBudget,
     ListReadBudgetExhausted,
-    LIST_READ_SERIALIZATION_HEADROOM_SECONDS,
     OMI_LIST_TRUNCATED_HEADER,
     OMI_LIST_TRUNCATED_VALUE,
     REQUEST_STARTED_MONOTONIC_STATE_KEY,
@@ -226,6 +224,7 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+CONVERSATION_SEARCH_FINISH_SECONDS = 0.1
 CONVERSATION_SEARCH_503_EVENT = 'conversation_search_503'
 CONVERSATION_SEARCH_503_RAISE_SITE = 'conversation_search_typesense_unavailable'
 CONVERSATION_SEARCH_BUDGET_RAISE_SITE = 'conversation_search_request_budget_exhausted'
@@ -249,7 +248,7 @@ from utils.conversations.v3 import service as v3_service
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
 from database import conversations_v3_live, conversations_v3_processing
-from utils.conversations import list_page_headers
+from utils.conversations import list_page_headers, list_telemetry
 
 router = APIRouter()
 
@@ -1525,7 +1524,6 @@ def get_conversations(
 ):
     if start_date is not None and end_date is not None and aware_datetime(start_date) > aware_datetime(end_date):
         raise HTTPException(status_code=400, detail="start_date must be earlier than or equal to end_date")
-    logger.info(f'get_conversations {uid} {limit} {offset} {statuses} {sources} {folder_id} {starred}')
     # force convos statuses to processing, completed on the empty filter
     if len(statuses) == 0:
         statuses = "processing,completed"
@@ -1666,26 +1664,57 @@ def get_conversations(
     def rewind_prepared(count):
         del prepared[-count:]
 
+    trace = list_telemetry.HomeReads(budget) if default_home and not cursor and not offset else None
+
+    def record_unavailable():
+        if trace is not None:
+            list_telemetry.record_slow_home_owner(
+                uid,
+                home=True,
+                paging='first',
+                total_ms=int((time.monotonic() - read_started) * 1000),
+                budget=budget,
+                hidden=page.get('hidden_rows'),
+                trace=trace,
+                status=503,
+            )
+
+    def unavailable():
+        record_unavailable()
+        return HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
+
+    run_read = trace.worker(read_page, 'read') if trace is not None else read_page
+
+    compact_marker_prefix = False
     try:
         raw, page_result, show_held = (
-            _within_list_page_deadline(read_page, read_deadline, executor=conversation_list_executor)
+            _within_list_page_deadline(run_read, read_deadline, executor=conversation_list_executor)
             if wall_budget
-            else read_page()
+            else run_read()
         )
         scanned = prepared.copy()
         # The production reader publishes every accepted row. An empty scan
         # may still advance over hidden rows, represented by page_result.
         rows = [row for row, _ in scanned if row is not None] if scanned else raw
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as error:
+        if trace is not None and isinstance(error, ListReadBudgetExhausted):
+            trace.stop_waiting('read')
         # The worker can still be running. Only on_prepared checkpoints have
         # passed visibility and preparation, including during a lean refill.
         scanned = [(row, checkpoint) for row, checkpoint in prepared.copy() if row is not None]
         if isinstance(error, ConversationMarkersUnavailable):
             if not scanned or not error.budget_or_timeout:
-                raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
+                raise unavailable() from error
             budget.mark_partial()
+            compact_marker_prefix = (
+                limit == 50
+                and default_home
+                and accepts_compact
+                and indexed_list_reads_enabled()
+                and list_transcript.owner_certified(uid)
+            )
         elif budget.visibility_pending and not scanned:
-            raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
+            raise unavailable() from error
         else:
             budget.mark_exhausted(error.reason)
         record_fallback(
@@ -1753,13 +1782,20 @@ def get_conversations(
         if not wall_budget:
             redact_conversations_for_list([row for row, _ in finished])
 
+    run_finish = trace.worker(finish_page, 'finish') if trace is not None else finish_page
     try:
         if wall_budget:
-            _within_list_page_deadline(finish_page, finish_deadline, executor=db_executor)
+            _within_list_page_deadline(run_finish, finish_deadline, executor=db_executor)
         else:
-            finish_page()
+            run_finish()
         conversations = [row for row, _ in finished]
+    except _PaidLockRecoveryUnavailable:
+        record_unavailable()
+        raise
     except ListReadBudgetExhausted as error:
+        if trace is not None:
+            trace.stop_waiting('finish')
+        compact_marker_prefix = False
         budget.mark_exhausted(error.reason)
         record_fallback(
             component='conversation_finalization',
@@ -1777,13 +1813,13 @@ def get_conversations(
         }
 
     # Some released clients replace their local index on a short page.
-    # A standard Home page at the hidden-row cap still has a valid storage
-    # advance. Only a budget interruption invalidates that checkpoint.
+    # A late marker query cannot invalidate a prepared compact Home prefix
+    # that finished redaction and can resume at its last verified checkpoint.
     if budget is not None and (
-        (budget.truncated and (limit > 50 or budget.used_deadline_queries))
+        (budget.truncated and (limit > 50 or (budget.used_deadline_queries and not compact_marker_prefix)))
         or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
     ):
-        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
+        raise unavailable()
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
@@ -1821,13 +1857,15 @@ def get_conversations(
     paging = 'cursor_requested' if cursor is not None else 'offset' if offset else 'first'
     OMI_CONVERSATION_LIST_PAGES_TOTAL.labels(paging, str(include_discarded).lower()).inc()
     # Read meter: what one list page cost. Counts and timings only, never the owner or the query.
+    total_ms = int((time.monotonic() - read_started) * 1000)
+    meter_page = 'cursor' if cursor else ('offset' if offset else 'first')
     logger.info(
         'conversation_list_read home=%s indexed_home=%s home_branch=%s paged=%s limit=%d docs=%s storage_rows=%s '
         'hidden=%s rows=%d truncated=%s read_ms=%d total_ms=%d compact_rows=%d',
         default_home,
         read_mode == 'indexed',
         page_result.get('home_branch') or '-',
-        'cursor' if cursor else ('offset' if offset else 'first'),
+        meter_page,
         limit,
         getattr(budget, 'docs_scanned', None),
         page_result.get('storage_rows'),
@@ -1835,8 +1873,17 @@ def get_conversations(
         len(conversations),
         budget.truncated,
         (read_done - read_started) * 1000,
-        (time.monotonic() - read_started) * 1000,
+        total_ms,
         sum('home_list_transcript_evidence' in row for row in conversations),
+    )
+    list_telemetry.record_slow_home_owner(
+        uid,
+        home=default_home,
+        paging=meter_page,
+        total_ms=total_ms,
+        budget=budget,
+        hidden=page_result.get('hidden_rows'),
+        trace=trace,
     )
     if preserve_unknown:
         # The generated SDK's default list response remains Conversation.
@@ -3436,6 +3483,27 @@ async def generate_conversation_topic_endpoint(
     return ConversationTopicResponse(emoji=topic.emoji or "", title=topic.title or "")
 
 
+class _SearchRead:
+    """Request-local timings. Candidate branches run in parallel, so their times overlap."""
+
+    def __init__(self):
+        self.stage = 'speaker_lookup'
+        self.has_candidates = False
+        self.timings_ms: dict[str, float] = {}
+
+    @contextmanager
+    def time_step(self, name: str):
+        started = time.monotonic()
+        try:
+            yield
+        finally:
+            self.timings_ms[name] = round((time.monotonic() - started) * 1000, 2)
+
+    def fields(self, budget: ListReadBudget):
+        stage = 'marker_verification' if budget.visibility_pending else self.stage
+        return {'stage': stage, 'timings_ms': self.timings_ms}
+
+
 async def _search_exact_conversation_reference(
     exact_conversation_id: str,
     search_request: SearchRequest,
@@ -3445,20 +3513,12 @@ async def _search_exact_conversation_reference(
     *,
     read_budget: ListReadBudget | None = None,
     candidates_only: bool = False,
+    read: _SearchRead | None = None,
 ) -> Dict[str, Any]:
-    read_options = {"read_budget": read_budget} if read_budget is not None else {}
     exact_page, exact_per_page = clamp_conversation_search_pagination(search_request.page, search_request.per_page)
-    conversations = await run_blocking(
-        db_executor,
-        conversations_db.get_conversations_by_id_without_photos,
-        uid,
-        [exact_conversation_id],
-        include_discarded=bool(search_request.include_discarded),
-        **read_options,
+    conversations = await _hydrate_search_hits(
+        uid, [exact_conversation_id], search_request, read_budget, candidates_only, read or _SearchRead()
     )
-    if not candidates_only:
-        await run_blocking(db_executor, _heal_locked_conversations_if_eligible, uid, conversations)
-        conversations = [conversation for conversation in conversations if not conversation.get('is_locked')]
     conversations = [
         conversation
         for conversation in conversations
@@ -3486,6 +3546,8 @@ async def _browse_speaker_conversations(
     request: Request | None,
     response: Response | None,
     budget: ListReadBudget | None = None,
+    *,
+    read: _SearchRead,
 ) -> Dict[str, Any]:
     # Browsing one speaker's conversations: Typesense cannot filter by speaker, so walk Firestore
     # (a post-filter over Typesense's first page only ever found the latest 20 conversations).
@@ -3500,18 +3562,35 @@ async def _browse_speaker_conversations(
     # Admit recoverable matches before the helper drops locked rows, but persist
     # only this response page, not skipped pages or the scan's lookahead.
     recovery = paid_lock_recovery.PaidLockRecovery(uid)
+
+    # End the iterator cleanly so even a partially filled islice keeps its
+    # verified rows. The scan only yields a batch after its marker check.
+    scan_error = None
+
+    def verified_rows():
+        nonlocal scan_error
+        try:
+            yield from conversation_scan_db.speaker_browse_scan(
+                uid,
+                include_discarded=include_discarded,
+                start_date=start_dt,
+                end_date=end_dt,
+                budget=budget,
+                matches=lambda row: conversation_matches_speaker(row, search_request.speaker_id),
+            )
+        except (ConversationMarkersUnavailable, ListReadBudgetExhausted, TimeoutError) as error:
+            if isinstance(error, ConversationMarkersUnavailable):
+                if not error.budget_or_timeout:
+                    raise
+                read.stage = 'marker_verification'
+            scan_error = error
+            budget.mark_partial()
+
     try:
         browse_results = await run_blocking(
             db_executor,
             lambda: browse_conversations_by_speaker(
-                conversation_scan_db.speaker_browse_scan(
-                    uid,
-                    include_discarded=include_discarded,
-                    start_date=start_dt,
-                    end_date=end_dt,
-                    budget=budget,
-                    matches=lambda row: conversation_matches_speaker(row, search_request.speaker_id),
-                ),
+                verified_rows(),
                 search_request.speaker_id,
                 page=browse_page,
                 per_page=browse_per_page,
@@ -3520,16 +3599,18 @@ async def _browse_speaker_conversations(
                 can_recover_locked=recovery.can_recover,
             ),
         )
+        if not browse_results['items'] and scan_error is not None:
+            raise scan_error
         if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
             raise ListReadBudgetExhausted('deadline')
-        await run_blocking(db_executor, recovery.heal, browse_results['items'])
+        read.has_candidates = bool(browse_results['items'])
+        browse_results['items'] = await _recover_search_hits(browse_results['items'], budget, read, recovery.heal)
+        if budget.truncated and not browse_results['items']:
+            browse_results['total_pages'] = browse_page
     except paid_lock_recovery.RecoveryUnavailable as error:
-        raise HTTPException(
-            status_code=503, detail="Saved conversation access could not be restored. Please retry."
-        ) from error
+        raise tag_raise_site(_PaidLockRecoveryUnavailable(), 'conversation_search_recovery_unavailable') from error
     browse_results['items'] = [transcribing_hold.project(row) for row in browse_results['items']]
     redact_conversations_for_list(browse_results['items'])
-    finish_list_budget(response, budget)
     return browse_results
 
 
@@ -3555,31 +3636,60 @@ async def search_conversations_endpoint(
         seconds=CONVERSATION_SEARCH_READ_BUDGET_SECONDS,
         max_documents=max_documents,
     )
-    timeout_seconds = budget.remaining_seconds
-    if speaker_browse:
-        timeout_seconds += LIST_READ_SERIALIZATION_HEADROOM_SECONDS
+    read = _SearchRead()
+    # Allow a completed speaker scan to publish its verified prefix within the 6s contract.
+    timeout_seconds = budget.remaining_seconds + (CONVERSATION_SEARCH_FINISH_SECONDS if speaker_browse else 0)
     try:
         async with asyncio.timeout(timeout_seconds):
-            return await _search_conversation_page(search_request, uid, request, response, request_budget=budget)
-    except ConversationMarkersUnavailable as exc:
-        raise HTTPException(
-            status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}
-        ) from exc
-    except (TimeoutError, ListReadBudgetExhausted) as exc:
-        error = tag_raise_site(
-            HTTPException(status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}),
-            CONVERSATION_SEARCH_BUDGET_RAISE_SITE,
-        )
-        _log_conversation_search_503(error, started)
-        raise error from exc
+            page = await _search_conversation_page(
+                search_request, uid, request, response, request_budget=budget, read=read
+            )
+    except (TimeoutError, ListReadBudgetExhausted, ConversationMarkersUnavailable) as exc:
+        marker_error = isinstance(exc, ConversationMarkersUnavailable)
+        if marker_error:
+            read.stage = 'marker_verification'
+        if read.has_candidates and (not marker_error or exc.budget_or_timeout):
+            # The worker may still be verifying markers. Neither index hits nor
+            # raw snapshots from an interrupted batch are safe to return.
+            current, per_page = clamp_conversation_search_pagination(search_request.page, search_request.per_page)
+            page = {'items': [], 'total_pages': current, 'current_page': current, 'per_page': per_page}
+            budget.mark_partial()
+        else:
+            error = tag_raise_site(
+                HTTPException(status_code=503, detail='Search temporarily unavailable', headers={'Retry-After': '2'}),
+                'conversation_search_markers_unavailable' if marker_error else CONVERSATION_SEARCH_BUDGET_RAISE_SITE,
+            )
+            _log_conversation_search_503(error, started, read.fields(budget))
+            raise error from exc
     except HTTPException as exc:
         if exc.status_code == 503:
-            _log_conversation_search_503(exc, started)
+            _log_conversation_search_503(exc, started, read.fields(budget))
         raise
 
-
-def _log_conversation_search_503(error: HTTPException, started: float) -> None:
+    if budget.truncated:
+        record_fallback(
+            component='other' if read.stage == 'transcript' else 'firestore_read',
+            from_mode='complete_page',
+            to_mode='truncated_prefix',
+            reason='dependency_unavailable',
+            outcome='degraded',
+            log=logger,
+        )
+    finish_list_budget(response, budget)
     fields = {
+        'event': 'conversation_search_read',
+        'elapsed_ms': round((time.monotonic() - started) * 1000, 2),
+        'truncated': budget.truncated,
+        'has_candidates': read.has_candidates,
+        **read.fields(budget),
+    }
+    logger.info('conversation_search_read %s', json.dumps(fields, sort_keys=True), extra=fields)
+    return page
+
+
+def _log_conversation_search_503(error: HTTPException, started: float, read_fields: dict) -> None:
+    fields = {
+        **read_fields,
         'event': CONVERSATION_SEARCH_503_EVENT,
         'route': '/v1/conversations/search',
         'http_status': 503,
@@ -3593,6 +3703,69 @@ def _log_conversation_search_503(error: HTTPException, started: float) -> None:
         json.dumps(fields, sort_keys=True),
         extra=fields,
     )
+
+
+async def _hydrate_search_hits(
+    uid: str,
+    conversation_ids: list[str],
+    search_request: SearchRequest,
+    budget: ListReadBudget | None,
+    candidates_only: bool,
+    read: _SearchRead,
+) -> list[dict[str, Any]]:
+    if not conversation_ids:
+        return []
+    read.has_candidates = True
+    read.stage = 'hydration'
+    read_options = {'read_budget': budget} if budget is not None else {}
+    with read.time_step('hydration'):
+        if budget is not None:
+            budget.check()
+        conversations = await run_blocking(
+            db_executor,
+            lambda: conversations_db.get_conversations_by_id_without_photos(
+                uid, conversation_ids, include_discarded=bool(search_request.include_discarded), **read_options
+            ),
+        )
+    if candidates_only:
+        return conversations
+
+    return await _recover_search_hits(
+        conversations, budget, read, lambda rows: _heal_locked_conversations_if_eligible(uid, rows)
+    )
+
+
+async def _recover_search_hits(
+    conversations: list[dict[str, Any]],
+    budget: ListReadBudget | None,
+    read: _SearchRead,
+    heal: Callable[[list[dict[str, Any]]], None],
+) -> list[dict[str, Any]]:
+    locked = [row for row in conversations if row.get('is_locked')]
+    if not locked:
+        return conversations
+    # A cancelled executor wait cannot stop an in-flight write. Keep the
+    # already verified rows separate from every row the worker can mutate.
+    unlocked = [row for row in conversations if not row.get('is_locked')]
+    read.stage = 'lock_healing'
+    with read.time_step('lock_healing'):
+        try:
+            # Leave time for filtering, snippets and response projection.
+            if budget is not None:
+                budget.check()
+            remaining = budget.remaining_seconds - CONVERSATION_SEARCH_FINISH_SECONDS if budget is not None else None
+            if remaining is not None and remaining <= 0:
+                raise ListReadBudgetExhausted('deadline')
+            async with asyncio.timeout(remaining):
+                await run_blocking(db_executor, heal, locked)
+        except _PaidLockRecoveryUnavailable as error:
+            raise tag_raise_site(error, 'conversation_search_recovery_unavailable')
+        except (TimeoutError, ListReadBudgetExhausted):
+            if budget is None:
+                raise
+            budget.mark_partial()
+            return unlocked
+    return [conversation for conversation in conversations if not conversation.get('is_locked')]
 
 
 async def search_task_conversation_candidates(
@@ -3610,7 +3783,9 @@ async def _search_conversation_page(
     *,
     candidate_budget: ListReadBudget | None = None,
     request_budget: ListReadBudget | None = None,
+    read: _SearchRead | None = None,
 ) -> Dict[str, Any]:
+    read = read or _SearchRead()
     candidates_only = candidate_budget is not None
     read_budget = candidate_budget or request_budget
     if search_request.speaker_id and search_request.speaker_id != 'user':
@@ -3635,11 +3810,13 @@ async def _search_conversation_page(
             end_timestamp,
             read_budget=read_budget,
             candidates_only=candidates_only,
+            read=read,
         )
 
     if not candidates_only and search_request.speaker_id and not (search_request.query or '').strip():
+        read.stage = 'speaker_browse'
         return await _browse_speaker_conversations(
-            search_request, uid, start_timestamp, end_timestamp, request, response, budget=read_budget
+            search_request, uid, start_timestamp, end_timestamp, request, response, budget=read_budget, read=read
         )
 
     effective_page, effective_per_page = clamp_conversation_search_pagination(
@@ -3669,25 +3846,36 @@ async def _search_conversation_page(
     # Page 2 starts at the next Typesense page, so the per_page cut below keeps every hit of this one.
     merge_chunks = effective_page == 1 and bool((search_request.query or '').strip())
     merge_cap = min(effective_per_page * 2, 250) if merge_chunks else effective_per_page
+
+    async def keyword_hits():
+        with read.time_step('typesense'):
+            results = await run_blocking(db_executor, _typesense_page)
+        read.has_candidates = bool(results.get('items'))
+        if search_transcript and 'transcript' not in read.timings_ms:
+            read.stage = 'transcript'
+        return results
+
+    async def transcript_hits():
+        with read.time_step('transcript'):
+            return await search_transcript_conversation_ids(
+                uid,
+                search_request.query,
+                limit=merge_cap,
+                starts_at=start_timestamp,
+                ends_at=end_timestamp,
+                search_transcript_chunks=vector_db.search_transcript_chunks,
+                embed_query=vector_db.embeddings.aembed_query,
+                budget=read_budget,
+            )
+
+    search_transcript = merge_chunks and vector_db.index is not None and pinecone_enabled()
+    read.stage = 'typesense'
     typesense_unavailable = False
     try:
         async with asyncio.TaskGroup() as tg:
-            tasks = [tg.create_task(run_blocking(db_executor, _typesense_page))]
-            if merge_chunks and vector_db.index is not None and pinecone_enabled():
-                tasks.append(
-                    tg.create_task(
-                        search_transcript_conversation_ids(
-                            uid,
-                            search_request.query,
-                            limit=merge_cap,
-                            starts_at=start_timestamp,
-                            ends_at=end_timestamp,
-                            search_transcript_chunks=vector_db.search_transcript_chunks,
-                            embed_query=vector_db.embeddings.aembed_query,
-                            budget=read_budget,
-                        )
-                    )
-                )
+            tasks = [tg.create_task(keyword_hits())]
+            if search_transcript:
+                tasks.append(tg.create_task(transcript_hits()))
     except* ConversationSearchUnavailableError:
         typesense_unavailable = True
     if typesense_unavailable:
@@ -3706,21 +3894,12 @@ async def _search_conversation_page(
         page=effective_page,
         per_page=merge_cap,
     )
-    read_options = {"read_budget": read_budget} if read_budget is not None else {}
-    conversations = await run_blocking(
-        db_executor,
-        lambda: conversations_db.get_conversations_by_id_without_photos(
-            uid, conversation_ids, include_discarded=bool(search_request.include_discarded), **read_options
-        ),
+    conversations = await _hydrate_search_hits(
+        uid, conversation_ids, search_request, read_budget, candidates_only, read
     )
     # Preserve merge order (transcript-first on page 1); Firestore fetch may reshuffle.
     by_id = {c.get('id'): c for c in conversations if c.get('id')}
     conversations = [by_id[cid] for cid in conversation_ids if cid in by_id]
-    # The index can lag Firestore. Restore an eligible owner's historical
-    # access for public search. Task discovery defers writes to its selected page.
-    if not candidates_only:
-        await run_blocking(db_executor, _heal_locked_conversations_if_eligible, uid, conversations)
-        conversations = [conversation for conversation in conversations if not conversation.get('is_locked')]
     # Speaker filtering happens here, not in Typesense: the index has no transcript_segments field, so
     # asking Typesense for one 400'd and 500'd the request. The hydrated Firestore documents do carry
     # transcript_segments, so match against those.
@@ -3790,14 +3969,13 @@ _SUGGESTED_APP_HYDRATION_CONCURRENCY = 3
 
 
 def _hydrate_suggested_app(app_id: str, uid: str) -> Optional[App]:
-    """One suggested app with full data (similar to /v1/apps), or None when unavailable."""
+    """One suggested app as GET /v1/apps/{app_id} shows it to this user, or None when unavailable."""
     # Function-scope for the same isolation reason as _validate_reprocess_app_selection.
-    from utils.apps import get_available_app_by_id_with_reviews, get_is_user_paid_app
+    from utils.apps import app_for_viewer, get_available_app_by_id_with_reviews, get_is_user_paid_app
 
-    app_data = get_available_app_by_id_with_reviews(app_id, uid)
-    if not app_data:
+    app = app_for_viewer(get_available_app_by_id_with_reviews(app_id, uid), uid)
+    if not app:
         return None
-    app = App(**app_data)
     # Add user-specific data
     app.is_user_paid = get_is_user_paid_app(app.id, uid)
 

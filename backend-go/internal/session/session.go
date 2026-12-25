@@ -128,6 +128,8 @@ type Session struct {
 	Flushed             int64
 	DeletedAt           time.Time
 	SummaryAt           time.Time
+	// SummaryReopened means words joined after the session's notes were first requested.
+	SummaryReopened     bool
 	Metadata            Metadata
 	Protection          string
 	FirstFlush          bool
@@ -255,12 +257,19 @@ type Metadata struct {
 	GPUHandover []SpeechSpan `json:"gpu_handover,omitempty"`
 	// VendorJob is the Soniox job already paid for this chunk. Only the store sets it.
 	VendorJob string `json:"vendor_job,omitempty"`
+	// VendorResend is why the chunk got its second vendor send. Only the store sets it.
+	VendorResend string `json:"vendor_resend,omitempty"`
 	// V3 is Python's verdict that the owner's new speech feeds the v3 builder.
 	V3 bool `json:"v3,omitempty"`
 }
 
+// ResendRecovered marks a chunk an old worker failed and the one-time rescue sent again.
+const ResendRecovered = "recovered"
+
 // StoreOnly reports a value that only the store may set, so no request carries it.
-func (m Metadata) StoreOnly() bool { return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" }
+func (m Metadata) StoreOnly() bool {
+	return m.PhoneRetry || m.GPUHandover != nil || m.VendorJob != "" || m.VendorResend != ""
+}
 
 // Geolocation mirrors backend/models/geolocation.py after Python validated and resolved it.
 type Geolocation struct {

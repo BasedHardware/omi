@@ -178,7 +178,8 @@ class TestSendFairUseNotification:
         await fair_use_mod._send_fair_use_notification('user1', 'throttle')
 
         mock_send.assert_called_once()
-        assert 'Transcription Quality Reduced' in mock_send.call_args[0][1]
+        assert mock_send.call_args[0][1] == 'Fair Use Notice'
+        assert 'not limited right now' in mock_send.call_args[0][2]
 
     @pytest.mark.asyncio
     @patch.object(fair_use_mod, '_get_send_notification')
@@ -301,7 +302,7 @@ class TestFairUseStatusRestrictionExpiry:
             result = fair_use_admin_mod.get_my_fair_use_status('user1')
 
         assert result['stage'] == 'throttle'
-        assert 'temporarily reduced' in result['message']
+        assert 'not limited right now' in result['message']
         _fair_use_db.get_fair_use_state.assert_called_once_with('user1')
         _fair_use_db.update_fair_use_state.assert_called_once()
         uid, updates = _fair_use_db.update_fair_use_state.call_args.args
@@ -430,7 +431,7 @@ class TestPublicCaseStatusRestrictionExpiry:
         result = self._get_public_case_status()
 
         assert result['stage'] == 'throttle'
-        assert 'temporarily reduced' in result['message']
+        assert 'not limited right now' in result['message']
         _fair_use_db.get_fair_use_state.assert_called_once_with('user1')
         _fair_use_db.update_fair_use_state.assert_called_once()
         uid, updates = _fair_use_db.update_fair_use_state.call_args.args
