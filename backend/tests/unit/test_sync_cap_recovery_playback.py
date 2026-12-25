@@ -20,6 +20,7 @@ from tests.unit.fixtures.cap_rollout import full_cap_dispatch_rollout  # noqa: F
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_cap_hold_recovery import state  # noqa: F401 -- fixture
 from utils.conversations import lifecycle
+from utils.other import storage
 from utils.other.storage import StoredChunkConflict
 from utils.sync import cap_hold_recovery as recovery, legacy_segment_core as pipeline
 from utils.sync.assignment import assign_in_transaction
@@ -104,6 +105,7 @@ def held(state, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(pipeline, '_download_audio_bytes', download)
     upload = Mock()
     monkeypatch.setattr(pipeline, 'upload_audio_chunk', upload)
+    monkeypatch.setattr(storage, 'upload_audio_chunk', upload)
 
     async def attempt():
         clock[0] += 3600
@@ -164,7 +166,6 @@ async def test_a_lasting_upload_refusal_finishes_the_words_and_keeps_the_held_au
 async def test_a_replay_uploads_only_the_lines_the_first_pass_added(held, monkeypatch):
     """The conversation already held one line with its own audio, so the retry owes only the other."""
     from utils.sync import merge_audio
-    from utils.other import storage
 
     real = lifecycle.conversations_db.assign_sync_conversation
 
