@@ -488,12 +488,15 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
                 ),
                 const SizedBox(width: OmiSpacing.md),
                 Expanded(
-                  child: Text(
-                    app.displayName,
-                    style: OmiType.body.copyWith(color: isAvailable ? OmiColors.textPrimary : OmiColors.textTertiary),
+                  child: OmiActionRow(
+                    gap: 0,
+                    action: trailing,
+                    child: Text(
+                      app.displayName,
+                      style: OmiType.body.copyWith(color: isAvailable ? OmiColors.textPrimary : OmiColors.textTertiary),
+                    ),
                   ),
                 ),
-                trailing,
               ],
             ),
           ),

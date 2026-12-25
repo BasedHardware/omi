@@ -167,21 +167,17 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
           children: [
             _Header(person: person),
             const SizedBox(height: OmiSpacing.lg),
-            Row(
-              children: [
-                _Stat(value: person.conversationCount?.toString() ?? '–', label: l10n.conversations),
-                const SizedBox(width: OmiSpacing.xs),
-                _Stat(
-                  value: person.talkSeconds == null ? '–' : OmiDuration.compact(person.talkSeconds!.round(), l10n),
-                  label: l10n.personTalkTime,
-                ),
-                const SizedBox(width: OmiSpacing.xs),
-                _Stat(
-                  value: person.lastHeardAt == null ? '–' : dates.dayHeader(person.lastHeardAt!),
-                  label: l10n.personLastHeard,
-                ),
-              ],
-            ),
+            _Stats(children: [
+              _Stat(value: person.conversationCount?.toString() ?? '–', label: l10n.conversations),
+              _Stat(
+                value: person.talkSeconds == null ? '–' : OmiDuration.compact(person.talkSeconds!.round(), l10n),
+                label: l10n.personTalkTime,
+              ),
+              _Stat(
+                value: person.lastHeardAt == null ? '–' : dates.dayHeader(person.lastHeardAt!),
+                label: l10n.personLastHeard,
+              ),
+            ]),
             const SizedBox(height: OmiSpacing.xl),
             OmiSettingsGroup(
               children: [
@@ -292,19 +288,30 @@ class _ConfidencePill extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
             decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.pillAll),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+            // Two lines when large text leaves no room for both.
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                PersonConfidenceMeter(person: person, size: OmiLevelMeterSize.medium),
-                const SizedBox(width: OmiSpacing.xs),
-                Text(label, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w500)),
-                Container(
-                  width: 1,
-                  height: 16,
-                  margin: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
-                  color: OmiColors.border,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    PersonConfidenceMeter(person: person, size: OmiLevelMeterSize.medium),
+                    const SizedBox(width: OmiSpacing.xs),
+                    Flexible(child: Text(label, style: OmiType.subhead.copyWith(fontWeight: FontWeight.w500))),
+                  ],
                 ),
-                Text(why, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 1,
+                      height: 16,
+                      margin: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm),
+                      color: OmiColors.border,
+                    ),
+                    Flexible(child: Text(why, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary))),
+                  ],
+                ),
               ],
             ),
           ),
@@ -392,6 +399,20 @@ class _ConversationRow extends StatelessWidget {
   }
 }
 
+/// Three figures side by side; one under the other at the accessibility text sizes, where a third of
+/// the page holds one letter.
+class _Stats extends StatelessWidget {
+  const _Stats({required this.children});
+
+  final List<_Stat> children;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isLargeText(context)) return Column(spacing: OmiSpacing.xs, children: children);
+    return Row(spacing: OmiSpacing.xs, children: [for (final stat in children) Expanded(child: stat)]);
+  }
+}
+
 class _Stat extends StatelessWidget {
   const _Stat({required this.value, required this.label});
 
@@ -400,23 +421,22 @@ class _Stat extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: MergeSemantics(
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xs, vertical: OmiSpacing.sm),
-          decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
-          child: Column(
-            children: [
-              Text(value, style: OmiType.headline, maxLines: 1, overflow: TextOverflow.ellipsis),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ],
-          ),
+    return MergeSemantics(
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xs, vertical: OmiSpacing.sm),
+        decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.mdAll),
+        child: Column(
+          children: [
+            Text(value, style: OmiType.headline, maxLines: 1, overflow: TextOverflow.ellipsis),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
         ),
       ),
     );

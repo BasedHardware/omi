@@ -41,7 +41,7 @@ import 'package:omi/ui/ui.dart';
 import 'package:omi/pages/conversations/widgets/live_conversation_pause_button.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/widgets/footer_glass.dart';
-import 'package:omi/widgets/home_bottom_bar.dart' show kAskOmiGlyph;
+import 'package:omi/widgets/home_bottom_bar.dart' show footerLabelScaler, kAskOmiGlyph;
 
 enum ConversationBottomBarMode {
   recording, // During active recording (no summary icon)
@@ -1402,7 +1402,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                               ? OmiType.headline.copyWith(color: OmiColors.textTertiary)
                               : OmiType.headline,
                         ),
-                    child: Text(label, maxLines: 1),
+                    child: Text(label, maxLines: 1, textScaler: footerLabelScaler(context)),
                   ),
                 ),
               )
@@ -1412,7 +1412,7 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                 child: InkWell(
                   borderRadius: OmiRadius.pillAll,
                   onTap: _askOmi,
-                  child: Center(child: Text(label, style: OmiType.headline)),
+                  child: Center(child: Text(label, style: OmiType.headline, textScaler: footerLabelScaler(context))),
                 ),
               ),
       ),
@@ -1535,8 +1535,10 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
             if (!showBackToCurrent && !showRetry) return const SizedBox.shrink();
             return Padding(
               padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                spacing: OmiSpacing.xs,
+                runSpacing: OmiSpacing.xs,
                 children: [
                   if (showBackToCurrent)
                     // Filled: it floats over transcript text.
@@ -1548,7 +1550,6 @@ class _ConversationBottomBarState extends State<ConversationBottomBar> {
                       label: context.l10n.playbackBackToCurrent,
                       onPressed: controller.backToCurrent,
                     ),
-                  if (showBackToCurrent && showRetry) const SizedBox(width: 8),
                   if (showRetry)
                     OmiButton.secondary(
                       key: const Key('detail_audio_retry'),

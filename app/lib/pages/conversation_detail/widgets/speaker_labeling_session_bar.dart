@@ -41,23 +41,15 @@ class SpeakerLabelingSessionBar extends StatelessWidget {
       child: Container(
         key: const Key('speaker_labeling_session_bar'),
         margin: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
-        padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xxs, OmiSpacing.xs, OmiSpacing.xxs),
+        padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.xxs, OmiSpacing.xs, OmiSpacing.xxs),
         decoration: BoxDecoration(
           color: OmiColors.surface1,
           borderRadius: OmiRadius.lgAll,
           border: Border.all(color: OmiColors.border),
         ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                title,
-                key: const Key('speaker_labeling_session_title'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600),
-              ),
-            ),
+        child: OmiActionRow(
+          gap: 0,
+          action: Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
             if (selected == null) ...[
               OmiIconButton(
                 key: const Key('speaker_labeling_undo'),
@@ -95,7 +87,14 @@ class SpeakerLabelingSessionBar extends StatelessWidget {
                 onPressed: selected == 0 ? null : onAssign,
               ),
             ],
-          ],
+          ]),
+          child: Text(
+            title,
+            key: const Key('speaker_labeling_session_title'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: OmiType.subhead.copyWith(fontWeight: FontWeight.w600),
+          ),
         ),
       ),
     );

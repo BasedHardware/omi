@@ -654,26 +654,25 @@ class MemoryGraphPageState extends State<MemoryGraphPage> with SingleTickerProvi
         padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.xs, OmiSpacing.xs),
         constraints: const BoxConstraints(minHeight: 52),
         decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: OmiRadius.lgAll),
-        child: Row(
-          children: [
-            ExcludeSemantics(child: Icon(Icons.hub_outlined, size: 20, color: OmiColors.textTertiary)),
-            const SizedBox(width: OmiSpacing.sm),
-            Expanded(
-              child: Text(
-                _error!,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
-              ),
-            ),
-            OmiButton(
-              key: const ValueKey('memories_mind_map_retry'),
-              variant: OmiButtonVariant.tertiary,
-              size: OmiButtonSize.compact,
-              label: l10n.tryAgain,
-              onPressed: _loadGraph,
-            ),
-          ],
+        child: OmiActionRow(
+          gap: 0,
+          leading: Padding(
+            padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
+            child: ExcludeSemantics(child: Icon(Icons.hub_outlined, size: 20, color: OmiColors.textTertiary)),
+          ),
+          action: OmiButton(
+            key: const ValueKey('memories_mind_map_retry'),
+            variant: OmiButtonVariant.tertiary,
+            size: OmiButtonSize.compact,
+            label: l10n.tryAgain,
+            onPressed: _loadGraph,
+          ),
+          child: Text(
+            _error!,
+            maxLines: isLargeText(context) ? null : 2,
+            overflow: isLargeText(context) ? null : TextOverflow.ellipsis,
+            style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
+          ),
         ),
       );
     }

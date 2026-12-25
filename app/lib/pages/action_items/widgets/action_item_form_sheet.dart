@@ -656,10 +656,12 @@ class _DateTimePickerSheetState extends State<DateTimePickerSheet> {
                     size: OmiButtonSize.compact,
                     onPressed: () => Navigator.pop(context),
                   ),
-                  Flexible(
+                  Expanded(
                     child: Text(
                       dates.date(_selectedDateTime),
                       style: OmiType.headline,
+                      textAlign: TextAlign.center,
+                      textScaler: MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.6),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -677,32 +679,35 @@ class _DateTimePickerSheetState extends State<DateTimePickerSheet> {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.start,
                   children: [
-                    CalendarDatePicker2(
-                      config: getDefaultCalendarConfig(
-                        firstDate: now,
-                        currentDate: now,
-                        lastDate: (widget.initialDateTime ?? now).add(const Duration(days: 365 * 5)),
-                        yearBuilder: yearBuilder,
-                      ).copyWith(
-                        // Neutral selection (INV-UI-1): white day, black numeral.
-                        selectedDayHighlightColor: OmiColors.accent,
-                        selectedDayTextStyle: OmiType.subhead.copyWith(
-                          color: OmiColors.onAccent,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        todayTextStyle: OmiType.subhead.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      value: [_selectedDateTime],
-                      onValueChanged: (dates) => setState(() {
-                        _selectedDateTime = DateTime(
-                          dates[0].year,
-                          dates[0].month,
-                          dates[0].day,
-                          _selectedDateTime.hour,
-                          _selectedDateTime.minute,
-                        );
-                      }),
-                    ),
+                    // The calendar's cells are a fixed size, so its numbers stop growing before they clip.
+                    MediaQuery.withClampedTextScaling(
+                        maxScaleFactor: 1.6,
+                        child: CalendarDatePicker2(
+                          config: getDefaultCalendarConfig(
+                            firstDate: now,
+                            currentDate: now,
+                            lastDate: (widget.initialDateTime ?? now).add(const Duration(days: 365 * 5)),
+                            yearBuilder: yearBuilder,
+                          ).copyWith(
+                            // Neutral selection (INV-UI-1): white day, black numeral.
+                            selectedDayHighlightColor: OmiColors.accent,
+                            selectedDayTextStyle: OmiType.subhead.copyWith(
+                              color: OmiColors.onAccent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            todayTextStyle: OmiType.subhead.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          value: [_selectedDateTime],
+                          onValueChanged: (dates) => setState(() {
+                            _selectedDateTime = DateTime(
+                              dates[0].year,
+                              dates[0].month,
+                              dates[0].day,
+                              _selectedDateTime.hour,
+                              _selectedDateTime.minute,
+                            );
+                          }),
+                        )),
                     InkWell(
                       onTap: _pickTime,
                       child: ConstrainedBox(

@@ -97,8 +97,10 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
               Expanded(
                 child: isGenerating
                     ? _buildGenerationProgressView(provider)
-                    : Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                    : Center(
+                        child: SingleChildScrollView(
+                            child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
                             context.l10n.trySomethingLike,
@@ -133,7 +135,7 @@ class _AiAppGeneratorPageState extends State<_AiAppGeneratorPageView> {
                             ),
                           ],
                         ],
-                      ),
+                      ))),
               ),
               // The step list is the one progress surface while generating; the input bar would
               // repeat it with a second shimmer and spinner.

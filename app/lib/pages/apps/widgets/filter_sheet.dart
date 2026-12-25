@@ -292,11 +292,13 @@ class _FilterBottomSheetState extends State<FilterBottomSheet> {
                     child: isSelected ? Icon(Icons.check, size: 12, color: OmiColors.onAccent) : null,
                   ),
                   const SizedBox(width: OmiSpacing.sm),
-                  Text(
-                    option['label']!,
-                    style: OmiType.callout.copyWith(
-                      color: isSelected ? OmiColors.textPrimary : OmiColors.textSecondary,
-                      fontWeight: isSelected ? FontWeight.w500 : FontWeight.normal,
+                  Expanded(
+                    child: Text(
+                      option['label']!,
+                      style: OmiType.callout.copyWith(
+                        color: isSelected ? OmiColors.textPrimary : OmiColors.textSecondary,
+                        fontWeight: isSelected ? FontWeight.w500 : FontWeight.normal,
+                      ),
                     ),
                   ),
                 ],

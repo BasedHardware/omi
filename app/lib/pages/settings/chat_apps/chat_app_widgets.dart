@@ -320,9 +320,11 @@ class ChatAppsConnectedChip extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 6),
-          Text(
-            context.l10n.connected,
-            style: OmiType.footnote.copyWith(fontWeight: FontWeight.w500),
+          Flexible(
+            child: Text(
+              context.l10n.connected,
+              style: OmiType.footnote.copyWith(fontWeight: FontWeight.w500),
+            ),
           ),
         ],
       ),

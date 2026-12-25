@@ -275,8 +275,8 @@ class _PeopleAvatars extends StatelessWidget {
     if (glyphs.isEmpty) return const Icon(Icons.people_outline);
     Widget circle(int index) {
       final first = index == 0;
-      return Positioned(
-        left: index * _step,
+      return PositionedDirectional(
+        start: index * _step,
         child: Container(
           width: _diameter,
           height: _diameter,
@@ -290,6 +290,8 @@ class _PeopleAvatars extends StatelessWidget {
           ),
           child: Text(
             glyphs[index],
+            // The circle is a fixed 22pt.
+            textScaler: TextScaler.noScaling,
             style: OmiType.caption.copyWith(
               color: first ? OmiColors.onAccent : OmiColors.textPrimary,
               fontWeight: FontWeight.w700,

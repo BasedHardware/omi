@@ -141,7 +141,7 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
     // field stays underneath (invisible) so a tap still lands in it and starts editing.
     final preview = widget.displayText?.call(text) ?? text;
     final atRest = (text.isNotEmpty || preview.isNotEmpty) && !(widget.focusNode?.hasFocus ?? false);
-    final field = _buildField(context);
+    final field = _buildField(context, atRest: atRest);
     if (!atRest) return field;
     return Stack(
       children: [
@@ -169,12 +169,14 @@ class _ConversationTitleFieldState extends State<ConversationTitleField> {
     );
   }
 
-  Widget _buildField(BuildContext context) {
+  Widget _buildField(BuildContext context, {required bool atRest}) {
     return TextField(
       keyboardType: TextInputType.text,
       textInputAction: TextInputAction.done,
       minLines: 1,
       maxLines: 3,
+      // At rest a drag that starts on the title scrolls the page, not the title inside its box.
+      scrollPhysics: atRest ? const NeverScrollableScrollPhysics() : null,
       focusNode: widget.focusNode,
       controller: widget.controller,
       onSubmitted: (_) => widget.focusNode?.unfocus(),

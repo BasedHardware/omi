@@ -416,8 +416,9 @@ class _IntegrationsPageState extends State<IntegrationsPage> with WidgetsBinding
               children: [
                 ExcludeSemantics(child: SizedBox(width: 40, height: 40, child: leading)),
                 const SizedBox(width: OmiSpacing.md),
-                Expanded(child: Text(title, style: OmiType.body)),
-                trailing,
+                Expanded(
+                  child: OmiActionRow(gap: 0, action: trailing, child: Text(title, style: OmiType.body)),
+                ),
               ],
             ),
           ),

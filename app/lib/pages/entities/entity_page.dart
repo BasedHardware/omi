@@ -127,21 +127,18 @@ class _EntityPageState extends State<EntityPage> {
                 padding: const EdgeInsets.only(right: OmiSpacing.xs),
                 child: Text(page.summary!, style: OmiType.callout.copyWith(height: 1.4)),
               ),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      l10n.entityKeptCurrent,
-                      style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
-                    ),
-                  ),
-                  OmiButton.tertiary(
-                    key: const Key('entity_not_right'),
-                    label: l10n.entityNotRight,
-                    size: OmiButtonSize.compact,
-                    onPressed: () => _correct(page),
-                  ),
-                ],
+              OmiActionRow(
+                gap: 0,
+                action: OmiButton.tertiary(
+                  key: const Key('entity_not_right'),
+                  label: l10n.entityNotRight,
+                  size: OmiButtonSize.compact,
+                  onPressed: () => _correct(page),
+                ),
+                child: Text(
+                  l10n.entityKeptCurrent,
+                  style: OmiType.footnote.copyWith(color: OmiColors.textTertiary),
+                ),
               ),
             ],
           ),

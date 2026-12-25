@@ -108,7 +108,7 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
                 },
               )
             : null;
-        return Column(
+        final body = Column(
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -169,6 +169,7 @@ class _FindDevicesPageState extends State<FindDevicesPage> {
               notNow,
           ],
         );
+        return SingleChildScrollView(primary: false, child: body);
       },
     );
   }
