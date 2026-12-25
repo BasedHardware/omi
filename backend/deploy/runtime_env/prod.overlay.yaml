@@ -1350,6 +1350,12 @@ overlay:
           GOOGLE_TASKS_CLIENT_SECRET: *google_tasks_client_secret
           ASANA_CLIENT_ID: *asana_client_id
           ASANA_CLIENT_SECRET: *asana_client_secret
+          # Erases finished account deletions from PostHog, on the service that runs the wipe and on no other.
+          # Nobody is erased until the account_analytics_erase rule admits them.
+          # backend/docs/runbooks/account-deletion-analytics.md
+          POSTHOG_PERSON_ERASE_API_KEY:
+            secret: POSTHOG_PERSON_ERASE_API_KEY
+            version: '1'
           # #29267. One QA owner for signed retries only. Version 1 selects nobody.
           RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
             secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
