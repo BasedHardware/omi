@@ -17,7 +17,7 @@ import {
 // Cache entry structure
 interface CacheEntry {
   conversations: Conversation[];
-  offset: number;
+  offset: number; // where the next page starts
   hasMore: boolean;
 }
 
@@ -53,6 +53,9 @@ function setToCache(
 ): void {
   setCache<CacheEntry>(key, { conversations, offset, hasMore }, CACHE_TTL.MEDIUM);
 }
+
+// How many pages in a row may hold only hidden rows before the load gives up.
+const MAX_HIDDEN_PAGES = 10;
 
 interface UseConversationsOptions extends GetConversationsParams {
   enabled?: boolean;
@@ -158,20 +161,40 @@ export function useConversations(
         }
         setError(null);
 
-        const data = await getConversations({
-          limit,
-          offset: currentOffset,
-          statuses: params.statuses,
-          includeDiscarded: params.includeDiscarded,
-          startDate: params.startDate,
-          endDate: params.endDate,
-          folderId: params.folderId,
-          starred: params.starred,
-        });
+        let data: Conversation[] = [];
+        let nextOffset = currentOffset;
+        let hasMoreData = true;
+        // A page of hidden rows is empty but not the end: read on to something to show.
+        for (let i = 0; i < MAX_HIDDEN_PAGES && !data.length && hasMoreData; i++) {
+          let serverPage: { storageRows: number; hasMore: boolean } | undefined;
+          data = await getConversations({
+            onPage: (page) => (serverPage = page),
+            limit,
+            offset: nextOffset,
+            statuses: params.statuses,
+            includeDiscarded: params.includeDiscarded,
+            startDate: params.startDate,
+            endDate: params.endDate,
+            folderId: params.folderId,
+            starred: params.starred,
+          });
 
-        // The filters changed while this fetch was in flight
-        if (key !== activeKeyRef.current || generation !== replacementGeneration.current)
-          return;
+          // The filters changed while this fetch was in flight
+          if (
+            key !== activeKeyRef.current ||
+            generation !== replacementGeneration.current
+          )
+            return;
+
+          // A page that moved past nothing cannot be continued, whatever it says.
+          hasMoreData = serverPage
+            ? serverPage.hasMore && serverPage.storageRows > 0
+            : data.length === limit;
+          nextOffset += serverPage?.storageRows ?? limit;
+        }
+        // Still nothing to show and not at the end: the list is not known to be empty.
+        if (!data.length && hasMoreData && !append)
+          throw new Error('Failed to load conversations');
 
         // Sort by date descending
         const sorted = data.sort((a, b) => {
@@ -180,15 +203,14 @@ export function useConversations(
           return dateB.getTime() - dateA.getTime();
         });
 
-        // Use functional update to avoid conversations in dependency array
-        const hasMoreData = data.length === limit;
         setHasMore(hasMoreData);
-        setOffset(currentOffset);
+        setOffset(nextOffset);
 
+        // Use functional update to avoid conversations in dependency array
         setConversations((prev) => {
           const newConversations = append ? [...prev, ...sorted] : sorted;
           // Save to cache
-          setToCache(key, newConversations, currentOffset, hasMoreData);
+          setToCache(key, newConversations, nextOffset, hasMoreData);
           return newConversations;
         });
       } catch (err) {
@@ -326,8 +348,8 @@ export function useConversations(
   const loadMore = useCallback(async () => {
     if (loading || !hasMore) return;
 
-    await fetchConversations(offset + limit, true);
-  }, [loading, hasMore, offset, limit, fetchConversations]);
+    await fetchConversations(offset, true);
+  }, [loading, hasMore, offset, fetchConversations]);
 
   // Refresh conversations (reset and reload)
   const refresh = useCallback(async () => {

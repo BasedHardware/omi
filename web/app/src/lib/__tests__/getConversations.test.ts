@@ -33,4 +33,30 @@ describe('getConversations', () => {
     expect(starredUrl.searchParams.get('starred')).toBe('true');
     expect(allUrl.searchParams.has('starred')).toBe(false);
   });
+
+  it('reports the page headers the proxy forwards', async () => {
+    const upstream = {
+      'content-type': 'application/json',
+      'X-Omi-Conversation-Page-Size': '200',
+      'X-Omi-Has-More': 'true',
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('[]', { headers: upstream })),
+    );
+    const { GET } = await import('@/app/api/proxy/[...path]/route');
+    const forwarded = await GET(
+      new Request('http://localhost/api/proxy/v1/conversations', {
+        headers: { Authorization: 'Bearer test' },
+      }) as never,
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => forwarded),
+    );
+
+    const onPage = vi.fn();
+    await getConversations({ onPage });
+    expect(onPage).toHaveBeenCalledWith({ storageRows: 200, hasMore: true });
+  });
 });
