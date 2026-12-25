@@ -1333,11 +1333,14 @@ overlay:
         # SCA-5315: Listen's private cohort; MEDIA_NOISE_MODE is unset (off) on Cloud Run, so nothing reads it here.
         - MEDIA_NOISE_MODE_SERVE_UID_SHA256S
         secrets:
-          # #29267. One QA owner for signed retries only. Version 1 selects nobody.
+          # #29267. Same QA owner, independently pinned selectors. Version 1 selects nobody.
           RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
             secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
             version: '2'
           RECORD_WAL_ROLLOVER_S1_OWNER_KEY:
+            secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
+            version: '2'
+          RECORD_WAL_UNSIGNED_ROLLOVER_OWNER_KEY:
             secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
             version: '2'
           GO_BATCH_SESSION_EDGE_KEY: *batch_session_edge_key
