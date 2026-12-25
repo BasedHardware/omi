@@ -163,6 +163,23 @@ void main() {
     expect(provider.memories.map((m) => m.id), ['m1']);
   });
 
+  test('a memory waiting to sync stays listed when the refresh fails', () async {
+    final prefs = SharedPreferencesUtil();
+    prefs.cachedMemories = [_row('m1')];
+    prefs.addPendingMemory(_row('draft'));
+    final provider = MemoriesProvider(
+      fetchMemoriesRequest: ({int limit = 100, int offset = 0, bool thisDeviceOnly = false}) async =>
+          const GetMemoriesResult([], true, statusCode: 503, failureReason: MemoriesFetchFailureReason.httpError),
+      fetchLedgerHistoryRequest: _noHistory(),
+    );
+    addTearDown(provider.dispose);
+
+    await provider.loadMemories();
+
+    expect(provider.memories.map((m) => m.id), ['m1', 'draft']);
+    expect(prefs.cachedMemories.map((m) => m.id), ['m1']);
+  });
+
   test('a thrown continuation retains first-page rows and releases the loader', () async {
     final gate = Completer<void>();
     var index = 0;
