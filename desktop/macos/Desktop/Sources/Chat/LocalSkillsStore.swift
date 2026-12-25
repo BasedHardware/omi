@@ -89,6 +89,9 @@ enum LocalSkillsStore {
 
   /// Write a skill, normalizing the frontmatter so `name` is the slug and a
   /// description always exists (Agent Skills spec). Returns the slug.
+  ///
+  /// A rename moves the whole folder, since a catalog skill's `SKILL.md` references
+  /// files next to it. A name another skill already uses is refused.
   @discardableResult
   static func saveSkill(title: String, markdown: String, replacingSlug: String? = nil) throws -> String {
     let slug = slugify(title)
@@ -100,13 +103,18 @@ enum LocalSkillsStore {
     let normalized = normalize(markdown: markdown, slug: slug)
     let fm = FileManager.default
     let dir = skillsDirURL.appendingPathComponent(slug, isDirectory: true)
-    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-    try Data(normalized.utf8).write(to: dir.appendingPathComponent("SKILL.md"), options: .atomic)
-    // A rename leaves the old folder behind; remove it so the catalog has one entry.
+    // The disk ignores case, so a hand-made "Notes" folder is the same folder as "notes".
+    if replacingSlug?.caseInsensitiveCompare(slug) != .orderedSame, fm.fileExists(atPath: dir.path) {
+      throw NSError(
+        domain: "LocalSkillsStore", code: 2,
+        userInfo: [NSLocalizedDescriptionKey: "You already have a skill with this name. Choose another name."])
+    }
     if let replacingSlug, replacingSlug != slug {
-      try? fm.removeItem(at: skillsDirURL.appendingPathComponent(replacingSlug))
+      try fm.moveItem(at: skillsDirURL.appendingPathComponent(replacingSlug), to: dir)
       rekeyDisabledSlug(from: replacingSlug, to: slug)
     }
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    try Data(normalized.utf8).write(to: dir.appendingPathComponent("SKILL.md"), options: .atomic)
     ensurePluginManifest()
     notifyChanged()
     return slug

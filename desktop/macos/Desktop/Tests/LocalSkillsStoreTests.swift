@@ -83,6 +83,44 @@ final class LocalSkillsStoreTests: XCTestCase {
     XCTAssertTrue(LocalSkillsStore.listSkills().isEmpty)
   }
 
+  func testRenameKeepsBundledFiles() throws {
+    let original = try LocalSkillsStore.saveSkillBundle(
+      title: "First Name", markdown: "does things", files: ["scripts/run.py": Data("print(1)".utf8)])
+    let renamed = try LocalSkillsStore.saveSkill(
+      title: "Second Name", markdown: "does things", replacingSlug: original)
+
+    let script = LocalSkillsStore.skillsDirURL.appendingPathComponent("\(renamed)/scripts/run.py")
+    XCTAssertEqual(try String(contentsOf: script, encoding: .utf8), "print(1)")
+    XCTAssertEqual(LocalSkillsStore.listSkills().map(\.slug), [renamed])
+  }
+
+  func testANameInUseIsRefusedAndTheExistingSkillIsKept() throws {
+    let notes = try LocalSkillsStore.saveSkill(title: "Notes", markdown: "the first one")
+    let other = try LocalSkillsStore.saveSkill(title: "Other", markdown: "another one")
+
+    XCTAssertThrowsError(try LocalSkillsStore.saveSkill(title: "notes!", markdown: "replacement"))
+    XCTAssertThrowsError(
+      try LocalSkillsStore.saveSkill(title: "Notes", markdown: "replacement", replacingSlug: other))
+    XCTAssertEqual(LocalSkillsStore.loadMarkdown(slug: notes)?.contains("the first one"), true)
+    XCTAssertEqual(LocalSkillsStore.listSkills().map(\.slug), [notes, other])
+
+    try LocalSkillsStore.saveSkill(title: "Notes", markdown: "edited in place", replacingSlug: notes)
+    XCTAssertEqual(LocalSkillsStore.loadMarkdown(slug: notes)?.contains("edited in place"), true)
+  }
+
+  func testRenamingAHandMadeFolderByCaseOnlyKeepsIt() throws {
+    let folder = LocalSkillsStore.skillsDirURL.appendingPathComponent("Notes", isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    try Data("does things".utf8).write(to: folder.appendingPathComponent("SKILL.md"))
+    try Data("extra".utf8).write(to: folder.appendingPathComponent("extra.txt"))
+
+    try LocalSkillsStore.saveSkill(title: "Notes", markdown: "edited", replacingSlug: "Notes")
+
+    XCTAssertEqual(LocalSkillsStore.listSkills().map(\.slug), ["notes"])
+    let extra = LocalSkillsStore.skillsDirURL.appendingPathComponent("notes/extra.txt")
+    XCTAssertEqual(try String(contentsOf: extra, encoding: .utf8), "extra")
+  }
+
   // MARK: - Disabled-slug upkeep
 
   /// Saves and restores the real defaults key so the suite never leaks toggle
