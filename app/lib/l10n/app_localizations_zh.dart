@@ -12073,7 +12073,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playbackBackToCurrent => '回到当前位置';
 
   @override
-  String get recordingAudioUnavailable => '此录音的音频不可用。你的文字记录是安全的。';
+  String get recordingAudioUnavailable => '此录音的音频不可用。您的文字记录是安全的。';
 
   @override
   String get playbackAudioUnavailable => '音频不可用';

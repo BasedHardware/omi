@@ -3791,7 +3791,7 @@
     "nameSpeakerTitle": "Sprecher benennen",
     "playbackPreparingAudio": "Audio wird vorbereitet…",
     "playbackBackToCurrent": "Zurück zum Aktuellen",
-    "recordingAudioUnavailable": "Das Audio dieser Aufnahme ist nicht verfügbar. Dein Transkript ist sicher.",
+    "recordingAudioUnavailable": "Das Audio dieser Aufnahme ist nicht verfügbar. Ihr Transkript ist sicher.",
     "playbackAudioUnavailable": "Audio nicht verfügbar",
     "playbackAudioLoadFailed": "Audio konnte nicht geladen werden",
     "playbackAudioNetworkFailed": "Verbindung prüfen",
