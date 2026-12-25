@@ -16,7 +16,7 @@ class SyncStepBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final track = OmiColors.active == OmiPalette.light ? OmiColors.surface3 : Colors.grey.shade800;
+    final track = OmiColors.isLight ? OmiColors.surface3 : Colors.grey.shade800;
     final within = (fraction ?? 0).clamp(0.0, 1.0);
     final value = (step.index + within) / SyncStep.values.length;
 

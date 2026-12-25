@@ -30,6 +30,14 @@ Provider grants are unchanged.
 - The direct task-create route leaves Apple export to the phone. Native
   push-driven sync for other task sources and changes to linked reminders
   keep their existing paths.
+- A linked to-do app is the source of truth, so a reminder the person removed
+  removes its task. A linked reminder that this phone can't find is not a removal
+  by itself. The foreground sync deletes a task only when an earlier pass found
+  that exact reminder in the default list here, nothing in the list has its
+  title, another reminder from the previous pass is still there, access and
+  account are unchanged, and it has stayed missing for a day, or for three days
+  while more than five are missing. Otherwise the task and its link stay as they
+  are.
 
 ## Registration ownership
 

@@ -13,7 +13,7 @@ from tests.unit.test_conversation_revision_contract import _Firestore, _PhotoCon
 from tests.unit.test_merge_audio_chunk_copy_failure import _FakeBucket, _install
 
 
-def test_merge_stores_photos_from_the_source_conversations(monkeypatch):
+def test_merge_stores_photos_from_the_source_conversations(monkeypatch, no_regional_merge_routes):
     now = datetime.now(timezone.utc)
     sources = [
         {

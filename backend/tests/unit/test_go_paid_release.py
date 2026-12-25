@@ -255,6 +255,13 @@ def test_a_long_backlog_is_asked_for_again_until_nothing_more_fits(workerd):
     assert workerd.settled == [('again', 'owner', 7200.0), ('finish', 'owner')]
 
 
+def test_a_call_that_only_set_repeats_aside_is_followed_by_the_next(workerd):
+    workerd.rows = [Snapshot('owner')]
+    workerd.reply['owner'] = {'state': 'capped', 'chunks': 0, 'seconds': 0.0, 'over_limit': 40, 'already_recorded': 90}
+    assert go_paid_release.reconcile() == 1
+    assert workerd.settled == [('again', 'owner', 0.0)]
+
+
 def test_a_release_whose_answer_was_lost_is_asked_for_the_rest_and_counted_in_full(workerd):
     workerd.rows = [Snapshot('owner')]
     workerd.reply['owner'] = {'state': 'processing', 'chunks': 0, 'seconds': 0.0}  # the same key, answered again
@@ -300,6 +307,7 @@ def test_the_next_review_comes_sooner_only_while_a_release_left_audio_behind(wor
         ({'state': 'processing', 'chunks': 90, 'seconds': 28800.0, 'over_limit': 40}, 7200),
         ({'state': 'capped', 'chunks': 0, 'seconds': 0.0, 'over_limit': 40}, 21600),  # a spent allowance
         ({'state': 'processing', 'chunks': 40, 'seconds': 1200.0, 'over_limit': 0}, 21600),
+        ({'state': 'capped', 'chunks': 0, 'seconds': 0.0, 'over_limit': 40, 'already_recorded': 90}, 7200),
     ):
         workerd.redis.clear()
         workerd.reply['a'] = reply
