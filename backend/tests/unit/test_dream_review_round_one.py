@@ -283,8 +283,10 @@ def test_merge_refuses_a_correction_whose_line_may_still_be_here(store, monkeypa
             UID, 'one', name, 'Corby plans.', firestore_client=store
         )
         assert edited == 'ok'
-    moved = {**line, 'start': 7.0, 'end': 12.0}
-    keep([{'id': 'earlier', 'start': 1.0, 'end': 2.0, 'text': 'Hello.'}, moved, *([moved] if twins else [])])
+    named = {'id': 'named', 'segment_id': 'named'} if how == 'no-id-by-agent' else {}  # Its line got an id since.
+    moved = {**line, 'start': 7.0, 'end': 12.0, **named}
+    earlier = {'id': 'earlier', 'segment_id': 'earlier', 'start': 1.0, 'end': 2.0, 'text': 'Hello.'}
+    keep([earlier, moved, *([moved] if twins else [])])
     merged = {**deepcopy(source), 'id': 'merged', 'has_transcript_corrections': False}
     merged.pop('transcript_correction_overlay', None)
     store.rows[('users', UID, 'conversations', 'merged')] = merged

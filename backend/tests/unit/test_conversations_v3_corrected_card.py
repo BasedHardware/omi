@@ -137,3 +137,10 @@ def test_the_corrected_words_of_a_split_line_are_found_whole():
         assert present({'id': 'b', 'text': f'We met Doctor {words}.', 'start': 0.0, 'end': 2.0}) is found
     # Said again later, it is new speech.
     assert not present({'id': 'b', 'text': 'We met Doctor Corby.', 'start': 9.0, 'end': 11.0})
+
+
+def test_a_corrected_new_line_is_found_by_the_words_it_was_heard_with():
+    present = planner.present_in([{'id': 'a', 'text': 'We met Qorby.', 'start': 0.0, 'end': 2.0}])
+    line = {'id': 'b', 'text': 'We saw Doctor Corby.', 'original_text': 'We met Qorby.', 'start': 0.0, 'end': 2.0}
+    assert present(line)
+    assert not present({**line, 'original_text': 'He left early.'})
