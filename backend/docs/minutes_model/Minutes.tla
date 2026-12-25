@@ -68,7 +68,7 @@ Total(S, f(_)) == (IF "x" \in S THEN f("x") ELSE 0) + (IF "y" \in S THEN f("y") 
 Init ==
   /\ month = 1 /\ goMonth = 1 /\ limit \in {Small, Large} /\ live = FALSE /\ unsaved = 0 /\ filled = FALSE
   /\ sends = [f \in Files |-> 0] /\ request = [f \in Files |-> No] /\ engine = [f \in Files |-> "none"]
-  /\ chunk = [f \in Files |-> Empty] /\ job = [f \in Files |-> "none"] 
+  /\ chunk = [f \in Files |-> Empty] /\ job = [f \in Files |-> "none"]
   /\ claim = [m \in Months |-> NoClaim] /\ release = {} /\ stuck = FALSE
   /\ reserved = [m \in Months |-> 0] /\ spoken = [m \in Months |-> 0] /\ metered = [m \in Months |-> 0]
   /\ used = [m \in Months |-> 0] /\ added = [m \in Months |-> 0]
