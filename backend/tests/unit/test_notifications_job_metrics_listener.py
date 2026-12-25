@@ -1,20 +1,26 @@
 """Notifications entrypoint keeps local runs unchanged and drains job metrics."""
 
 import importlib.util
+import logging
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 import pytest
 
 from testing.import_isolation import stub_modules
+from utils.logging_config import NOISY_HTTP_CLIENT_LOGGERS
 
 
 @pytest.mark.parametrize('enabled,fail_init', [(False, False), (True, False), (True, True)])
-def test_listener_and_completion_handshake(monkeypatch, tmp_path, enabled, fail_init):
+def test_listener_and_completion_handshake(monkeypatch, tmp_path, caplog, enabled, fail_init):
+    for name in NOISY_HTTP_CLIENT_LOGGERS:
+        caplog.set_level(logging.INFO, logger=name)
     jobs = ModuleType('utils.other.jobs')
     calls = []
 
     async def start_job():
+        logging.getLogger('httpx').info('routine request')
+        logging.getLogger('httpx').warning('client warning')
         calls.append('job')
 
     jobs.start_job = start_job
@@ -56,6 +62,8 @@ def test_listener_and_completion_handshake(monkeypatch, tmp_path, enabled, fail_
             module.main()
     else:
         module.main()
+        assert 'routine request' not in caplog.text
+        assert 'client warning' in caplog.text
     expected = (['listener'] if enabled else []) + ['init'] + ([] if fail_init else ['job'])
     if enabled:
         expected += ['drain', 'shutdown', 'close']

@@ -23,6 +23,7 @@ import firebase_admin
 from database.firestore_read_origin import read_origin
 from services.conversation_selfheal import run_selfheal_tick, selfheal_dry_run, selfheal_mode
 from utils.env_loader import firebase_admin_options
+from utils.logging_config import quiet_http_client_loggers
 
 logging.basicConfig(level=logging.INFO)
 
@@ -42,6 +43,7 @@ def _init_firebase() -> None:
 
 @read_origin('job:conversation_selfheal')
 def main() -> None:
+    quiet_http_client_loggers()
     mode = selfheal_mode()
     logger.info("Starting conversation-selfheal-job mode=%s dry_run=%s", mode, selfheal_dry_run())
     if mode == 'off':

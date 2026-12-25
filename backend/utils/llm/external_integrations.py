@@ -33,6 +33,7 @@ from utils.llm.usage_tracker import track_usage, Features
 from utils.llm.output_language import normalize_language
 from utils.llms.memory import get_prompt_memories
 from utils.log_sanitizer import sanitize, sanitize_validation_error
+from utils.memory.read_resilience import MemoryReadAdmissionDenied
 from utils.observability.fallback import record_fallback
 import logging
 
@@ -348,7 +349,19 @@ def generate_comprehensive_daily_summary(
     except Exception:
         user_tz = pytz.UTC
 
-    user_name, memories_str = get_prompt_memories(uid)
+    try:
+        user_name, memories_str = get_prompt_memories(uid)
+    except Exception as error:
+        # The same read supplies the owner's name. Use the unnamed account placeholder without another lookup.
+        user_name, memories_str = 'The User', ''
+        record_fallback(
+            component='daily_summary',
+            from_mode='background_memories',
+            to_mode='without_background_memories',
+            reason='capacity_full' if isinstance(error, MemoryReadAdmissionDenied) else 'unavailable',
+            outcome='degraded',
+            log=logger,
+        )
 
     # Get user's language preference for generating summary in their language
     language_pin_enabled = episode_output_language_pinned()

@@ -11,6 +11,7 @@ import firebase_admin
 from database.firestore_read_origin import read_origin
 from services.frame_request_retention import run_frame_request_retention_maintenance
 from utils.env_loader import firebase_admin_options
+from utils.logging_config import quiet_http_client_loggers
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -27,6 +28,7 @@ def _init_firebase() -> None:
 
 @read_origin('job:frame_request_retention')
 def main() -> None:
+    quiet_http_client_loggers()
     _init_firebase()
     logger.info("Starting frame-request-retention-job...")
     result = run_frame_request_retention_maintenance()
