@@ -2986,6 +2986,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'phoneAllow',
     'phoneCall',
     'phoneCallButton',
+    'phoneCallNumberInvalid',
     'phoneCallSettingsTitle',
     'phoneCallSubtitle',
     'phoneCalls',
@@ -3080,6 +3081,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'pinnedNotSelectable',
     'places',
     'planAndUsage',
+    'planChangeScheduledMonthlyMessage',
+    'planChangedAfterTrialMessage',
+    'planChangedNowMessage',
     'planChoiceRowSubtitle',
     'planChoiceRowTitle',
     'planSheetChooseYourPlan',
@@ -4090,6 +4094,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'transcript',
     'transcriptCopiedToClipboard',
     'transcriptHoldLineHint',
+    'transcriptLineChanged',
     'transcriptLoadFailed',
     'transcriptPlaceholder',
     'transcriptReceived',
@@ -17710,6 +17715,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get phoneCallButton => RemoteCopy.active?.text('phoneCallButton', localeName) ?? super.phoneCallButton;
 
   @override
+  String get phoneCallNumberInvalid =>
+      RemoteCopy.active?.text('phoneCallNumberInvalid', localeName) ?? super.phoneCallNumberInvalid;
+
+  @override
   String get phoneCallSettingsTitle =>
       RemoteCopy.active?.text('phoneCallSettingsTitle', localeName) ?? super.phoneCallSettingsTitle;
 
@@ -18092,6 +18101,19 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get planAndUsage => RemoteCopy.active?.text('planAndUsage', localeName) ?? super.planAndUsage;
+
+  @override
+  String get planChangeScheduledMonthlyMessage =>
+      RemoteCopy.active?.text('planChangeScheduledMonthlyMessage', localeName) ??
+      super.planChangeScheduledMonthlyMessage;
+
+  @override
+  String get planChangedAfterTrialMessage =>
+      RemoteCopy.active?.text('planChangedAfterTrialMessage', localeName) ?? super.planChangedAfterTrialMessage;
+
+  @override
+  String get planChangedNowMessage =>
+      RemoteCopy.active?.text('planChangedNowMessage', localeName) ?? super.planChangedNowMessage;
 
   @override
   String get planChoiceRowSubtitle =>
@@ -22277,6 +22299,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get transcriptHoldLineHint =>
       RemoteCopy.active?.text('transcriptHoldLineHint', localeName) ?? super.transcriptHoldLineHint;
+
+  @override
+  String get transcriptLineChanged =>
+      RemoteCopy.active?.text('transcriptLineChanged', localeName) ?? super.transcriptLineChanged;
 
   @override
   String get transcriptLoadFailed =>
