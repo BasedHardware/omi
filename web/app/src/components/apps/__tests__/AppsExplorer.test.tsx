@@ -87,13 +87,14 @@ describe('AppsExplorer', () => {
     );
     const payment_link = 'https://pay.test/app';
     api.getApp.mockResolvedValue(
-      app('paid', 'Paid App', { is_paid: true, payment_link }),
+      app('paid', 'Paid App', { is_paid: true, price: 5, payment_link }),
     );
     render(<AppDetail appId="paid" />);
     expect(await screen.findByRole('link', { name: 'Purchase' })).toHaveAttribute(
       'href',
       payment_link,
     );
+    expect(screen.getByText('$5.00')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Install' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(refusal);
   });
