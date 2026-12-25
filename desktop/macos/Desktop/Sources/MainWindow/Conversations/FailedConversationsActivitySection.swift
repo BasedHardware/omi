@@ -9,6 +9,8 @@ struct FailedConversationsActivitySection: View {
   var showHeader = true
   let onOpen: (ServerConversation) -> Void
   let retry: (ServerConversation) async throws -> Void
+  /// Reads the conversation again after the server refused a retry.
+  var refresh: (ServerConversation) async -> Void = { _ in }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -19,7 +21,7 @@ struct FailedConversationsActivitySection: View {
             conversation: conversation, onOpen: { onOpen(conversation) },
             retry: {
               try await retry(conversation)
-            })
+            }, refresh: { await refresh(conversation) })
         }
       }
     }
@@ -31,20 +33,57 @@ struct FailedConversationsActivitySection: View {
 final class FailureActivityRetryController: ObservableObject {
   @Published private(set) var busy = false
   @Published private(set) var failed = false
-  /// The server answered that it is still working on this conversation, so there is nothing to retry.
+  /// The server answered that it is still working on this conversation, so there is nothing to
+  /// retry. True until a newer answer settles it, or for as long as the phone remembers it.
   @Published private(set) var stillWorking = false
+  static let refusalLifetimeSeconds: Double = 600
+
   private let retry: () async throws -> Void
+  private let refresh: () async -> Void
+  private let sleeper: ProcessingConversationWatcher.Sleeper
+  private var refused: ServerConversation?
+  private var expiry: Task<Void, Never>?
 
-  init(retry: @escaping () async throws -> Void) { self.retry = retry }
+  init(
+    retry: @escaping () async throws -> Void,
+    refresh: @escaping () async -> Void = {},
+    sleeper: @escaping ProcessingConversationWatcher.Sleeper = { try await Task.sleep(nanoseconds: $0) }
+  ) {
+    self.retry = retry
+    self.refresh = refresh
+    self.sleeper = sleeper
+  }
 
-  func run() async {
+  deinit { expiry?.cancel() }
+
+  func run(_ conversation: ServerConversation) async {
     guard !busy else { return }
     busy = true
     failed = false
     defer { busy = false }
     do { try await retry() } catch APIError.httpError(statusCode: 409, detail: _) {
+      refused = conversation
       stillWorking = true
+      expiry?.cancel()
+      expiry = Task { [weak self, sleeper] in
+        guard (try? await sleeper(UInt64(Self.refusalLifetimeSeconds * 1_000_000_000))) != nil else { return }
+        await self?.refresh()
+        guard !Task.isCancelled else { return }
+        self?.stillWorking = false
+      }
+      await refresh()
     } catch { failed = true }
+  }
+
+  /// A row the server settled since the refusal can be retried again. The same answer as before
+  /// cannot: that is the one the server refused.
+  func observe(_ answer: ServerConversation) {
+    guard stillWorking, let refused, answer.status == .completed || answer.status == .failed,
+      answer.status != refused.status || answer.updatedAt != refused.updatedAt
+        || answer.transcriptionWait != refused.transcriptionWait
+    else { return }
+    stillWorking = false
+    expiry?.cancel()
   }
 }
 
@@ -72,19 +111,26 @@ private struct FailureActivityRow: View {
   let onOpen: () -> Void
   @StateObject private var retryState: FailureActivityRetryController
 
-  init(conversation: ServerConversation, onOpen: @escaping () -> Void, retry: @escaping () async throws -> Void) {
+  init(
+    conversation: ServerConversation, onOpen: @escaping () -> Void, retry: @escaping () async throws -> Void,
+    refresh: @escaping () async -> Void
+  ) {
     self.conversation = conversation
     self.onOpen = onOpen
-    _retryState = StateObject(wrappedValue: FailureActivityRetryController(retry: retry))
+    _retryState = StateObject(wrappedValue: FailureActivityRetryController(retry: retry, refresh: refresh))
   }
 
   private var presentation: FailureActivityPresentation {
     FailureActivityPresentation(conversation, stillWorking: retryState.stillWorking)
   }
 
+  private var isWaiting: Bool {
+    conversation.transcriptionWait.map { $0 != .failed } ?? false
+  }
+
   var body: some View {
     HStack(spacing: 12) {
-      Image(systemName: conversation.transcriptionWait == nil ? "exclamationmark.triangle" : "waveform")
+      Image(systemName: isWaiting ? "waveform" : "exclamationmark.triangle")
         .foregroundStyle(Ink.secondary)
       Button(action: onOpen) {
         VStack(alignment: .leading, spacing: 4) {
@@ -100,7 +146,7 @@ private struct FailureActivityRow: View {
       switch presentation.action {
       case .tryAgain:
         Button(retryState.busy ? "Retrying…" : "Try Again") {
-          Task { await retryState.run() }
+          Task { await retryState.run(conversation) }
         }
         .buttonStyle(OmiButtonStyle(.secondary, size: .compact))
         .disabled(retryState.busy)
@@ -115,6 +161,7 @@ private struct FailureActivityRow: View {
       }
     }
     .padding(14)
+    .onChange(of: conversation) { _, answer in retryState.observe(answer) }
     .accessibilityIdentifier("activity-failed-\(conversation.id)")
   }
 }

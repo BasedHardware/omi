@@ -88,9 +88,10 @@ final class ServerConversationDecodingTests: XCTestCase {
     XCTAssertEqual(malformed.displayState, .titled("Test conversation"))
   }
 
-  func testUnknownStatusReadsAsStillWorking() throws {
+  func testUnknownStatusReadsAsUnknown() throws {
     let future = try decodeConversation("", status: "polishing")
-    XCTAssertEqual(future.displayState, .processing)
+    XCTAssertEqual(future.status, .unknown)
+    XCTAssertEqual(future.displayState, .unknown)
     XCTAssertFalse(future.needsAttention)
   }
 

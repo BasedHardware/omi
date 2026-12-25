@@ -15,7 +15,9 @@ struct ConversationStatusBadge: View {
     case .processing:
       ProcessingPill(phase: phase)
     case .awaitingTranscription(let wait):
-      Pill(icon: "waveform", text: wait.label, color: Ink.secondary, help: wait.explanation)
+      Pill(
+        icon: wait == .failed ? "exclamationmark.triangle.fill" : "waveform", text: wait.label,
+        color: wait == .failed ? Ink.errorRed : Ink.secondary, help: wait.explanation)
     case .awaitingFirstOpen:
       Pill(
         icon: "sparkles",
@@ -44,7 +46,7 @@ struct ConversationStatusBadge: View {
         color: Ink.accent,
         help: ConversationProcessingProgress.untitledRecoverableBadgeHelp
       )
-    case .titled, .untitledEmpty:
+    case .titled, .untitledEmpty, .unknown:
       // Titled state — no badge needed. Empty-state untitled also stays
       // quiet (probably ambient capture, no value in surfacing a pill).
       EmptyView()

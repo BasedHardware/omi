@@ -11,11 +11,11 @@ final class HomeFailurePlacementTests: XCTestCase {
 
   private func conversation(
     _ id: String, step: String? = nil, status: ConversationStatus = .completed,
-    title: String = "Unfinished planning", wait: String? = nil, admission: String? = nil
+    title: String = "Unfinished planning", wait: String? = nil, admission: String? = nil, updatedAt: Date? = nil
   ) -> ServerConversation {
     let at = Date(timeIntervalSince1970: 1_794_297_600)
     return ServerConversation(
-      id: id, createdAt: at, updatedAt: nil, startedAt: at, finishedAt: at,
+      id: id, createdAt: at, updatedAt: updatedAt, startedAt: at, finishedAt: at,
       structured: Structured(
         title: title, overview: "", emoji: "", category: "", actionItems: [], events: []),
       transcriptSegments: [], transcriptSegmentsIncluded: false, geolocation: nil, photos: [], appsResults: [],
@@ -46,19 +46,52 @@ final class HomeFailurePlacementTests: XCTestCase {
     XCTAssertNil(FailureActivityPresentation(late).action)
     XCTAssertEqual(FailureActivityPresentation(held).status, "Waiting to process")
     XCTAssertEqual(FailureActivityPresentation(held).action, .viewPlan)
+    let untranscribed = conversation("untranscribed", step: "failed", title: "Couldn't transcribe", wait: "failed")
+    XCTAssertEqual(FailureActivityPresentation(untranscribed).status, "Couldn't transcribe")
+    XCTAssertNil(FailureActivityPresentation(untranscribed).action, "the server refuses it")
     let failed = conversation("failed", step: "failed")
     XCTAssertEqual(FailureActivityPresentation(failed).status, "Processing failed")
     XCTAssertEqual(FailureActivityPresentation(failed).action, .tryAgain)
   }
 
   func testRetryAnsweredStillInProgressIsNotAFailedRetry() async {
-    let controller = FailureActivityRetryController { throw APIError.httpError(statusCode: 409) }
-    await controller.run()
+    let controller = FailureActivityRetryController(retry: { throw APIError.httpError(statusCode: 409) })
+    await controller.run(conversation("failed", step: "failed"))
     XCTAssertFalse(controller.failed)
     XCTAssertTrue(controller.stillWorking)
     let row = FailureActivityPresentation(conversation("failed", step: "failed"), stillWorking: true)
     XCTAssertEqual(row.status, "Still processing")
     XCTAssertNil(row.action)
+  }
+
+  func testRefusedRetryReadsTheRowAgainAndEndsWithANewAnswer() async {
+    let tapped = conversation("c", step: "failed", status: .processing)
+    var refreshes = 0
+    let controller = FailureActivityRetryController(
+      retry: { throw APIError.httpError(statusCode: 409) }, refresh: { refreshes += 1 })
+    await controller.run(tapped)
+    XCTAssertEqual(refreshes, 1)
+    controller.observe(tapped)
+    XCTAssertTrue(controller.stillWorking, "the answer the server just refused is not a new one")
+    controller.observe(conversation("c", step: "writing_notes", status: .processing, updatedAt: Date()))
+    XCTAssertTrue(controller.stillWorking)
+    controller.observe(conversation("c", step: "failed", status: .failed))
+    XCTAssertFalse(controller.stillWorking)
+  }
+
+  func testRefusedRetryIsNotRememberedForever() async {
+    let (lapse, lapsed) = AsyncStream<Void>.makeStream()
+    let controller = FailureActivityRetryController(
+      retry: { throw APIError.httpError(statusCode: 409) },
+      sleeper: { nanoseconds in
+        XCTAssertEqual(nanoseconds, 600_000_000_000)
+        for await _ in lapse { break }
+      })
+    await controller.run(conversation("c", step: "failed"))
+    XCTAssertTrue(controller.stillWorking)
+    lapsed.yield(())
+    for _ in 0..<100 where controller.stillWorking { await Task.yield() }
+    XCTAssertFalse(controller.stillWorking)
   }
 
   func testWireRequiresSuccessfulExplicitConfirmation() throws {
@@ -149,7 +182,7 @@ final class HomeFailurePlacementTests: XCTestCase {
     var calls = 0
     var completion: CheckedContinuation<Void, Error>?
     let (started, startedContinuation) = AsyncStream<Void>.makeStream()
-    let controller = FailureActivityRetryController {
+    let controller = FailureActivityRetryController(retry: {
       calls += 1
       if calls == 1 {
         try await withCheckedThrowingContinuation {
@@ -157,17 +190,18 @@ final class HomeFailurePlacementTests: XCTestCase {
           startedContinuation.yield(())
         }
       }
-    }
-    let first = Task { await controller.run() }
+    })
+    let row = conversation("failed", step: "failed")
+    let first = Task { await controller.run(row) }
     for await _ in started { break }
     startedContinuation.finish()
-    await controller.run()
+    await controller.run(row)
     XCTAssertEqual(calls, 1)
     completion?.resume(throwing: RetryError.offline)
     await first.value
     XCTAssertTrue(controller.failed)
     XCTAssertFalse(controller.busy)
-    await controller.run()
+    await controller.run(row)
     XCTAssertEqual(calls, 2)
     XCTAssertFalse(controller.failed)
   }

@@ -128,10 +128,14 @@ final class ConversationDisplayStateTests: XCTestCase {
 
   /// The server projects a late or held transcript as `home_step: failed` under a completed status,
   /// and answers 409 to a reprocess of any of these.
-  func test_recordingWithoutATranscript_isNeverFailedAndNeverOffersReprocess() {
+  func test_recordingWithoutATranscript_saysWhyAndNeverOffersReprocess() {
     let cases: [(wait: String?, admission: String?, step: String?, expected: ConversationTranscriptionWait)] = [
       ("overdue", nil, "failed", .delayed),
-      ("failed", nil, "failed", .delayed),
+      ("failed", nil, "failed", .failed),
+      ("failed", nil, nil, .failed),
+      (nil, nil, nil, .failed),
+      ("failed", "processing", "transcribing", .transcribing),
+      ("failed", "allowance_held", "failed", .held),
       ("overdue", nil, nil, .delayed),
       ("overdue", "allowance_held", "failed", .held),
       (nil, "allowance_held", nil, .held),
@@ -143,6 +147,7 @@ final class ConversationDisplayStateTests: XCTestCase {
         title: "Couldn't transcribe", homeStep: row.step, wait: row.wait, admission: row.admission)
       XCTAssertEqual(conv.displayState, .awaitingTranscription(row.expected), "\(row)")
       XCTAssertFalse(conv.canReprocess, "\(row)")
+      XCTAssertFalse(conv.canSummarizeWithApps, "\(row)")
       XCTAssertFalse(conv.showsSummaryProcessing, "\(row)")
       XCTAssertNotEqual(conv.displayTitle, "Couldn't transcribe", "\(row)")
     }
@@ -160,6 +165,38 @@ final class ConversationDisplayStateTests: XCTestCase {
     XCTAssertEqual(
       makeConversation(status: .processing, homeStep: "writing_notes", tileState: "transcribing").displayState,
       .processing)
+  }
+
+  /// Opening a recording replaces its row with the detail, which carries no Home step.
+  func test_unresolvedRecordingStillNeedsAttentionWithoutItsHomeStep() {
+    XCTAssertTrue(makeConversation(wait: "failed").needsAttention)
+    XCTAssertTrue(makeConversation(wait: "overdue").needsAttention)
+    XCTAssertFalse(makeConversation(homeStep: "ready", wait: "failed").needsAttention)
+    XCTAssertFalse(makeConversation(status: .processing, homeStep: "transcribing").needsAttention)
+  }
+
+  func test_unknownStatusClaimsNothingAndOffersNothing() throws {
+    let conv = makeConversation(status: .unknown, startedAt: try today(9, 5))
+    XCTAssertEqual(conv.displayState, .unknown)
+    XCTAssertEqual(conv.displayTitle, "Recording at 9:05 AM")
+    XCTAssertFalse(conv.canReprocess)
+    XCTAssertFalse(conv.canSummarizeWithApps)
+    XCTAssertFalse(conv.showsSummaryProcessing)
+    XCTAssertFalse(conv.needsAttention)
+    XCTAssertFalse(ConversationProcessingBanner.offersReprocess(conversation: conv, phase: .stalled))
+  }
+
+  /// A list row omits its transcript; only a detail can come back without one.
+  func test_completedWithoutATranscript_isNamedByItsTimeAndOffersNoApps() throws {
+    let row = makeConversation(startedAt: try today(9, 5))
+    XCTAssertEqual(row.displayTitle, "Recording at 9:05 AM")
+    XCTAssertTrue(row.canSummarizeWithApps)
+    var detail = row
+    detail.transcriptSegmentsIncluded = true
+    XCTAssertEqual(detail.displayTitle, "Recording at 9:05 AM")
+    XCTAssertFalse(detail.canSummarizeWithApps)
+    XCTAssertTrue(makeConversation(segments: [segment("hi there")]).canSummarizeWithApps)
+    XCTAssertTrue(makeConversation(title: "Kickoff").canSummarizeWithApps)
   }
 
   func test_unknownTranscriptionValuesFallThroughToTheStatus() {

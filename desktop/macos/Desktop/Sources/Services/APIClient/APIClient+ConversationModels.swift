@@ -9,6 +9,8 @@ enum ConversationStatus: String, Codable {
   case merging = "merging"
   case completed = "completed"
   case failed = "failed"
+  /// A status this version does not know. It says nothing about the work, so nothing is claimed.
+  case unknown = "unknown"
 }
 
 /// What the conversation row/header should communicate about a conversation's
@@ -35,23 +37,28 @@ enum ConversationDisplayState: Equatable {
   case untitledEmpty
   /// Pipeline reported failure. Reprocess affordance offered.
   case failed
+  /// The server's status is newer than this version. No badge and no action.
+  case unknown
 }
 
-/// Why a recording has no transcript yet, in the server's words. None of these is a failure, and
-/// the server refuses to reprocess any of them.
+/// Why a recording has no transcript, in the server's words. The server refuses to reprocess any
+/// of these: there is nothing to summarize.
 enum ConversationTranscriptionWait: Equatable {
   /// Being transcribed now.
   case transcribing
-  /// Late, or tried and queued again.
+  /// Late.
   case delayed
   /// Kept until the plan has transcription time for it.
   case held
+  /// The server gave up on it, and nothing is scheduled.
+  case failed
 
   var label: String {
     switch self {
     case .transcribing: return "Transcribing…"
     case .delayed: return "Not transcribed yet"
     case .held: return "Waiting to process"
+    case .failed: return "Couldn't transcribe"
     }
   }
 
@@ -63,6 +70,8 @@ enum ConversationTranscriptionWait: Equatable {
       return "This is taking longer than usual. The summary will appear once the transcript is ready."
     case .held:
       return "This recording is saved. Check your plan and usage to see when it can be transcribed."
+    case .failed:
+      return "This recording couldn't be transcribed."
     }
   }
 }
@@ -394,8 +403,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     meetingIdentity =
       ConversationMeetingIdentity(calendarContext: wire.externalData?["calendar_meeting_context"]?.value)
       ?? wire.calendarEvent.map(ConversationMeetingIdentity.init)
-    // A status this version does not know is still being worked on, not finished.
-    status = wire.status.map { ConversationStatus(rawValue: $0.rawValue) ?? .processing } ?? .completed
+    status = wire.status.map { ConversationStatus(rawValue: $0.rawValue) ?? .unknown } ?? .completed
     homeStep = try container.decodeIfPresent(String.self, forKey: .homeStep)
     transcriptionWaitState = try? container.decodeIfPresent(String.self, forKey: .transcriptionWaitState)
     transcriptionAdmission = try? container.decodeIfPresent(String.self, forKey: .transcriptionAdmission)
@@ -534,8 +542,8 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   /// Five cases the UI used to collapse into the same "Untitled" string:
   /// 1. processing / in-progress / merging → "Processing…" (no real title yet)
   /// 2. locked (subscription gating) → "Locked"
-  /// 3. no transcript yet → `transcriptionWait`, ahead of `failed`: the server projects a late
-  ///    transcript as a failed step, and nothing has failed for the reader to retry.
+  /// 3. no transcript → `transcriptionWait`, ahead of `failed`: the server projects a late
+  ///    transcript as a failed step, and there is nothing for the reader to retry.
   /// 4. completed but empty title + non-trivial transcript → "Untitled" with
   ///    a reprocess affordance — the LLM didn't produce a title, usually a
   ///    transient processing failure that's recoverable.
@@ -566,6 +574,8 @@ struct ServerConversation: Codable, Identifiable, Equatable {
         seg.text.split(whereSeparator: { $0.isWhitespace }).count >= 5
       }
       return hasRecoverableContent ? .untitledRecoverable : .untitledEmpty
+    case .unknown:
+      return .unknown
     }
   }
 
@@ -577,10 +587,11 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     let title = ConversationSummarySelection.presentableTitle(
       structured.title, segments: transcriptSegments
     ).trimmingCharacters(in: .whitespacesAndNewlines)
-    return title.isEmpty || title == Self.transcribingTitle || title == "Couldn't transcribe" ? nil : title
+    return title.isEmpty || title == Self.transcribingTitle || title == Self.notTranscribedTitle ? nil : title
   }
 
   private static let transcribingTitle = "Transcribing…"
+  private static let notTranscribedTitle = "Couldn't transcribe"
 
   /// Identity for a row that has no LLM title yet: the first substantive
   /// transcript line, or the recording time when the transcript is not loaded.
@@ -604,28 +615,43 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     return f
   }()
 
-  /// What the transcript is waiting for, or nil once it is not. The one reading of the server's
+  /// Why there is no transcript, or nil when that is not the story. The one reading of the server's
   /// transcription fields: rows, detail, badge and Activity all follow it. A value this version
   /// does not know falls through to the conversation's own status.
   var transcriptionWait: ConversationTranscriptionWait? {
     if isLocked || deferred { return nil }
     if transcriptionAdmission == "allowance_held" { return .held }
     if transcriptionAdmission == "processing" { return .transcribing }
-    if transcriptionWaitState == "overdue" || transcriptionWaitState == "failed" { return .delayed }
+    if transcriptionWaitState == "overdue" { return .delayed }
+    // A failure receipt has no retry behind it unless an admission above says so.
+    if transcriptionWaitState == "failed" { return .failed }
     // Detail responses carry no Home step; their tile state and stand-in title say the same.
     switch homeStep {
     case "transcribing": return .transcribing
     case "failed", "ready", "writing_notes", "noise": return nil
     default:
+      if status == .completed && structured.title == Self.notTranscribedTitle && transcriptSegments.isEmpty {
+        return .failed
+      }
       let isTranscribing =
         tileState == "transcribing" || (structured.title == Self.transcribingTitle && transcriptSegments.isEmpty)
       return status == .processing && isTranscribing ? .transcribing : nil
     }
   }
 
-  /// Whether this belongs under "Needs attention": the server gave up on it, or its transcript is late.
+  /// Whether this belongs under "Needs attention": the server gave up on it, or its transcript is
+  /// late. A detail carries no Home step, so there the wait says it.
   var needsAttention: Bool {
-    transcriptionAdmission != "processing" && (homeStep == "failed" || status == .failed)
+    transcriptionAdmission != "processing"
+      && (homeStep == "failed" || status == .failed
+        || (homeStep == nil && (transcriptionWait == .delayed || transcriptionWait == .failed)))
+  }
+
+  /// Whether an app has anything to summarize. A list row omits its transcript, which is not the
+  /// same as a detail that came back without one.
+  var canSummarizeWithApps: Bool {
+    guard transcriptionWait == nil, displayState != .unknown else { return false }
+    return knownTitle != nil || !transcriptSegmentsIncluded || !transcriptSegments.isEmpty || !photos.isEmpty
   }
 
   /// Detail polling also follows transcription/deferred rows, unlike the summary badge.
@@ -643,11 +669,13 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     case .titled(let title): return title
     // The badge names the state. A shared "Failed to process" or "Transcribing…" here would leave
     // two recordings with one name.
-    case .processing, .awaitingFirstOpen, .awaitingTranscription, .failed: return knownTitle ?? provisionalTitle
+    case .processing, .awaitingFirstOpen, .awaitingTranscription, .failed, .unknown:
+      return knownTitle ?? provisionalTitle
     // Matches the badge's waiting copy; rows/header that show the badge skip
     // the title text so the pill is not duplicated beside itself. Plain-string
     // callers (Spine tiles, link lists, accessibility) still get honest copy.
     case .locked: return "Waiting"
+    case .untitledEmpty where transcriptSegments.isEmpty: return provisionalTitle
     case .untitledRecoverable, .untitledEmpty: return "Untitled"
     }
   }

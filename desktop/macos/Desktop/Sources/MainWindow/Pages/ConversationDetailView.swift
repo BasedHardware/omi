@@ -886,7 +886,7 @@ struct ConversationDetailView: View {
 
     // The $0-shadow exclusion that kept this section empty lives (and is tested) in
     // ConversationSummarySelection.suggestedApps.
-    if displayConversation.transcriptionWait == nil {
+    if displayConversation.canSummarizeWithApps {
       ConversationSuggestedAppsSection(
         apps: Array(
           ConversationSummarySelection.suggestedApps(appProvider.apps, results: displayConversation.appsResults)
@@ -1313,7 +1313,7 @@ struct ConversationDetailView: View {
             .glassChip()
         }
         // Without a transcript the server refuses every summary request.
-        if displayConversation.transcriptionWait == nil {
+        if displayConversation.canSummarizeWithApps {
           Button(action: { showAppSelector = true }) {
             DetailQuietButtonLabel(
               title: selection.kind == .app ? "Change app" : "Summarize with an app",
