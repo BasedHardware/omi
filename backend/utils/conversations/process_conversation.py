@@ -2127,12 +2127,15 @@ def _extract_memories_canonical(
             sensitivity_labels,
         ) in parsed_memories
     ]
-    memory_service.replace_conversation_memories(
+    replacement = memory_service.replace_conversation_memories(
         uid,
         conversation.id,
         replacement_payloads,
         **({"effect_source": effect_source} if effect_source is not None else {}),
     )
+    # A memory the user already corrected, rejected or deleted was not written again.
+    skipped_ids = set(replacement.get('skipped_memory_ids') or [])
+    parsed_memories = [row for row in parsed_memories if row[0].id not in skipped_ids]
     # Decision work starts only after durable capture. Failure retains the source
     # and is observable; Dream's paid/allowlist cleanup ramp cannot gate intake.
     if replacement_payloads and not is_locked:

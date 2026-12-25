@@ -1054,7 +1054,7 @@ def read_canonical_scan_page(
     interrupted = False
     snapshots: List[Any] = []
     incomplete_boundaries: List[Optional[Tuple[int, int, str]]] = []
-    for query in ([] if candidate_snapshots is not None else queries):
+    for query in [] if candidate_snapshots is not None else queries:
         query = query.order_by('updated_at', direction=firestore.Query.DESCENDING).order_by('__name__')
         if start_after is not None:
             cursor_time, cursor_memory_id = start_after
@@ -2425,6 +2425,15 @@ def _read_replacement_control(uid: str, *, db_client: Any) -> MemoryControlState
     return ensure_canonical_apply_control_state(uid, db_client=db_client)
 
 
+def _replacement_memory_id(uid: str, conversation_id: str, data: Dict[str, Any]) -> str:
+    return data.get("id") or extraction_memory_id(
+        uid=uid,
+        source_id=conversation_id,
+        content=str(data.get("content") or "").strip(),
+        subject_entity_id=str(data.get("subject_entity_id") or "").strip() or None,
+    )
+
+
 def _conversation_replacement_payload(
     uid: str,
     conversation_id: str,
@@ -2436,12 +2445,7 @@ def _conversation_replacement_payload(
     content = str(payload.get("content") or "").strip()
     if not content:
         raise ValueError("canonical conversation replacement requires non-empty content")
-    memory_id = payload.get("id") or extraction_memory_id(
-        uid=uid,
-        source_id=conversation_id,
-        content=content,
-        subject_entity_id=str(payload.get("subject_entity_id") or "").strip() or None,
-    )
+    memory_id = _replacement_memory_id(uid, conversation_id, payload)
     payload["id"] = memory_id
     payload["conversation_id"] = conversation_id
     source_version = f"source_generation:{source_generation}"
@@ -2552,6 +2556,55 @@ def _backoff_before_replacement_retry(attempt: int, schedule: Sequence[float]) -
         time.sleep(delay)
 
 
+def _content_key(content: Any) -> str:
+    return " ".join(str(content or "").split()).casefold()
+
+
+def _user_kept_source_items(source_items: List[MemoryItem]) -> List[MemoryItem]:
+    """Rows the user wrote, corrected, approved or rejected, with the rows already merged into them."""
+    kept = {
+        item.memory_id: item
+        for item in source_items
+        if item.user_asserted or (item.promotion or {}).get("user_review") is not None
+    }
+    found = bool(kept)
+    while found:
+        merged = {
+            item.memory_id: item
+            for item in source_items
+            if item.memory_id not in kept and (item.canonical_memory_id or item.superseded_by or "").strip() in kept
+        }
+        kept.update(merged)
+        found = bool(merged)
+    return list(kept.values())
+
+
+def _skipped_candidate_ids(
+    uid: str,
+    conversation_id: str,
+    items: List[Dict[str, Any]],
+    *,
+    source_items: List[MemoryItem],
+    kept_items: List[MemoryItem],
+    db_client: Any,
+) -> set[str]:
+    """Extracted ids that repeat a row the user decided on, or a memory the user deleted."""
+    source_ids = {item.memory_id for item in source_items}
+    kept_ids = {item.memory_id for item in kept_items}
+    kept_content = {_content_key(item.content) for item in kept_items if item.content}
+    receipts = MemoryCollections(uid=uid).memory_deletion_receipts
+    skipped: set[str] = set()
+    for item in items:
+        memory_id = _replacement_memory_id(uid, conversation_id, item)
+        if memory_id in kept_ids or _content_key(item.get("content")) in kept_content:
+            skipped.add(memory_id)
+        elif memory_id not in source_ids:
+            receipt = db_client.document(f"{receipts}/{privacy_deletion_receipt_id(uid, memory_id)}").get()
+            if getattr(receipt, "exists", False):
+                skipped.add(memory_id)
+    return skipped
+
+
 def replace_conversation_sourced_memories(
     uid: str,
     conversation_id: str,
@@ -2587,8 +2640,7 @@ def replace_conversation_sourced_memories(
     if empty_set_intent not in {"retraction", "extraction"}:
         raise ValueError(f"unknown empty_set_intent: {empty_set_intent!r}")
     client = db_client if db_client is not None else default_db_client
-    replacement_digest = _conversation_replacement_digest(uid, conversation_id, items)
-    replacement_id = f"replace_{replacement_digest[:32]}"
+    extracted_items = items
     last_conflict: Optional[ConversationSourceReplacementConflict] = None
     for _attempt in range(len(conflict_backoff_seconds) + 1):
         observed_control = _read_replacement_control(uid, db_client=client)
@@ -2601,6 +2653,38 @@ def replace_conversation_sourced_memories(
             )
             if item.status != MemoryItemStatus.tombstoned and _item_sourced_from_conversation(item, conversation_id)
         ]
+        skipped_ids: set[str] = set()
+        if extracted_items:
+            # New extraction never outranks the user. A deliberate retraction (no items) removes every row.
+            kept_items = _user_kept_source_items(expected_source_items)
+            skipped_ids = _skipped_candidate_ids(
+                uid,
+                conversation_id,
+                extracted_items,
+                source_items=expected_source_items,
+                kept_items=kept_items,
+                db_client=client,
+            )
+            kept_ids = {item.memory_id for item in kept_items}
+            expected_source_items = [item for item in expected_source_items if item.memory_id not in kept_ids]
+            items = [
+                item
+                for item in extracted_items
+                if _replacement_memory_id(uid, conversation_id, item) not in skipped_ids
+            ]
+            if not items:
+                # Same outcome as an extraction that found nothing: existing rows stay.
+                return {
+                    "retracted_memory_ids": [],
+                    "committed_memory_ids": [],
+                    "reactivated_memory_ids": [],
+                    "vector_delete_ids": [],
+                    "tombstoned_evidence_ids": [],
+                    "source_generation": observed_control.source_generation,
+                    "skipped_memory_ids": sorted(skipped_ids),
+                }
+        replacement_digest = _conversation_replacement_digest(uid, conversation_id, items)
+        replacement_id = f"replace_{replacement_digest[:32]}"
         terminal_source_ids = [
             item.memory_id
             for item in expected_source_items
@@ -2802,6 +2886,7 @@ def replace_conversation_sourced_memories(
         "vector_delete_ids": result.retracted_memory_ids,
         "tombstoned_evidence_ids": result.tombstoned_evidence_ids,
         "source_generation": result.control_state.source_generation,
+        "skipped_memory_ids": sorted(skipped_ids),
     }
 
 

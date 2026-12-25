@@ -243,6 +243,7 @@ def memory_stack(memory_module, monkeypatch):
         transcript_segments=[TranscriptSegment(text='We will ship Friday.', start=0, end=10, is_user=False)],
     )
     service = Mock()
+    service.replace_conversation_memories.return_value = {'skipped_memory_ids': []}
     monkeypatch.setattr(pc, 'MemoryService', lambda **_: service)
     monkeypatch.setattr(pc.users_db, 'get_user_language_preference', lambda *_: 'en')
     monkeypatch.setattr(pc.notification_db, 'get_user_time_zone', lambda *_: 'UTC')
