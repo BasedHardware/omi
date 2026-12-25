@@ -319,6 +319,7 @@ void main() {
 
     final sessionEvents = analytics.events.where((event) => event.$1 == 'Phone Call Transcript Session').toList();
     expect(sessionEvents.length, 1);
+    expect(analytics.events.where((event) => event.$1 == 'Phone Call Ended'), hasLength(1));
   });
 
   test('reconnect-buffered frames count toward the session stats when flushed', () async {

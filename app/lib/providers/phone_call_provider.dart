@@ -38,6 +38,7 @@ class PhoneCallProvider extends ChangeNotifier {
 
   String? _currentCallId;
   String? get currentCallId => _currentCallId;
+  String? _endedCallId;
 
   String? _remoteNumber;
   String? get remoteNumber => _remoteNumber;
@@ -136,6 +137,11 @@ class PhoneCallProvider extends ChangeNotifier {
   bool _numbersLoaded = false;
   bool get numbersLoaded => _numbersLoaded;
 
+  bool _numbersLoadFailed = false;
+
+  /// The last read got no answer; [verifiedNumbers] is whatever was known before it.
+  bool get numbersLoadFailed => _numbersLoadFailed;
+
   String? _error;
   String? get error => _error;
 
@@ -177,20 +183,20 @@ class PhoneCallProvider extends ChangeNotifier {
   Future<void> loadVerifiedNumbers() async {
     _sessionEnabled = true;
     final generation = _sessionGeneration;
+    List<VerifiedPhoneNumber>? numbers;
     try {
-      final numbers = await api.getVerifiedPhoneNumbers();
-      if (generation != _sessionGeneration) return;
-      _verifiedNumbers = numbers;
+      numbers = await api.getVerifiedPhoneNumbers();
     } catch (e) {
-      if (generation != _sessionGeneration) return;
-      print('PhoneCallProvider: failed to load verified numbers: $e');
-      _verifiedNumbers = [];
-    } finally {
-      if (generation == _sessionGeneration) {
-        _numbersLoaded = true;
-        notifyListeners();
-      }
+      Logger.debug('PhoneCallProvider: failed to load verified numbers: ${e.runtimeType}');
     }
+    if (generation != _sessionGeneration) return;
+    // A failed read says nothing about the numbers: keep the last ones.
+    if (numbers != null) {
+      _verifiedNumbers = numbers;
+      _numbersLoaded = true;
+    }
+    _numbersLoadFailed = numbers == null;
+    notifyListeners();
   }
 
   String? _validationCode;
@@ -266,7 +272,8 @@ class PhoneCallProvider extends ChangeNotifier {
   // ************** CALL MANAGEMENT *****************
   // ************************************************
 
-  Future<bool> startCall(String phoneNumber) async {
+  /// [contactName] is the contact the person picked; without it the number is looked up in contacts.
+  Future<bool> startCall(String phoneNumber, {String? contactName}) async {
     _sessionEnabled = true;
     final generation = _sessionGeneration;
     if (_callState != PhoneCallState.idle) {
@@ -302,7 +309,7 @@ class PhoneCallProvider extends ChangeNotifier {
       }
 
       // Resolve contact name from device contacts
-      _contactName = await _resolveContactName(phoneNumber);
+      _contactName = contactName ?? await _resolveContactName(phoneNumber);
       if (generation != _sessionGeneration) return false;
 
       // Get Twilio token
@@ -514,8 +521,7 @@ class PhoneCallProvider extends ChangeNotifier {
     });
   }
 
-  /// One `Phone Call Transcript Session` per call: `_onCallEnded` can fire twice
-  /// (native ended event plus `endCall()`), and a stalled call already reported.
+  /// One `Phone Call Transcript Session` per call: a stalled call already reported.
   void _reportTranscriptSession({String? reason}) {
     if (_transcriptSessionReported) return;
     _transcriptSessionReported = true;
@@ -534,6 +540,10 @@ class PhoneCallProvider extends ChangeNotifier {
   }
 
   void _onCallEnded() {
+    // The native SDK reports one hang-up more than once, and [endCall] adds its own.
+    final callId = _currentCallId;
+    if (callId != null && callId == _endedCallId) return;
+    _endedCallId = callId;
     _noAudioWatchdog?.cancel();
     _noAudioWatchdog = null;
     _reportTranscriptSession();
@@ -549,7 +559,7 @@ class PhoneCallProvider extends ChangeNotifier {
 
     // Reset state after a short delay so UI can show "Call Ended"
     Future.delayed(const Duration(seconds: 2), () {
-      if (_disposed) return;
+      if (_disposed || _currentCallId != callId) return;
       _setCallState(PhoneCallState.idle);
       _currentCallId = null;
       _remoteNumber = null;
@@ -860,6 +870,7 @@ class PhoneCallProvider extends ChangeNotifier {
     _audioBuffer.clear();
     _verifiedNumbers = [];
     _numbersLoaded = false;
+    _numbersLoadFailed = false;
     _validationCode = null;
     _verificationStatus = null;
     _transcriptionStatus = TranscriptionStatus.idle;

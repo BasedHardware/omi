@@ -172,4 +172,23 @@ void main() {
       expect(parsePhoneNumberInput(raw: '5142537', isoCode: 'ZZ'), PhoneNumberInput.empty);
     });
   });
+
+  group('dialableNumber reads a contact the way its owner dials it', () {
+    const uk = '+447400123456';
+    const us = '+14155550100';
+    for (final (raw, caller, expected) in [
+      ('07400 654321', uk, '+447400654321'),
+      ('+44 (0)20 7183 8750', uk, '+442071838750'),
+      ('00 33 1 42 68 53 00', uk, '+33142685300'),
+      ('1 415 555 0100', us, '+14155550100'),
+      ('(415) 555-0100', us, '+14155550100'),
+      ('+1 415.555.0100', uk, '+14155550100'),
+      ('+33142685300', us, '+33142685300'),
+      ('911', us, null),
+      ('*67', us, null),
+      ('', us, null),
+    ]) {
+      test('$raw from $caller', () => expect(dialableNumber(raw, callerE164: caller), expected));
+    }
+  });
 }

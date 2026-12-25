@@ -68,6 +68,22 @@ PhoneNumberInput parsePhoneNumberInput({required String raw, required String iso
   return PhoneNumberInput(e164: best.international, isValid: false);
 }
 
+/// [raw], as saved in a contact or typed on the keypad, in E.164 as someone calling from
+/// [callerE164] would dial it. Null when it cannot be a phone number there, so nothing is dialled.
+///
+/// A number the metadata does not know but whose length fits still goes through: number ranges are
+/// opened faster than the app ships.
+String? dialableNumber(String raw, {required String callerE164}) {
+  final caller = _tryParse(() => PhoneNumber.parse(callerE164));
+  final parsed =
+      caller == null ? PhoneNumberInput.empty : parsePhoneNumberInput(raw: raw, isoCode: caller.isoCode.name);
+  if (parsed.isValid) return parsed.e164;
+  final number = _tryParse(() => PhoneNumber.parse(parsed.e164));
+  if (number != null && number.isValidLength()) return parsed.e164;
+  final cleaned = raw.replaceAll(RegExp(r'[^0-9+]'), '');
+  return cleaned.startsWith('+') && cleaned.length > 1 ? cleaned : null;
+}
+
 PhoneNumber? _tryParse(PhoneNumber Function() attempt) {
   try {
     return attempt();
