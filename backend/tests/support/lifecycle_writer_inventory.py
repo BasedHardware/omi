@@ -2822,14 +2822,6 @@ FIELD_SITES = {
         ('update_run.commit', 'record_audio_partial', 'mark', ('record_audio_closed', 'record_audio_partial')),
         ('update_run.commit', 'state', "'partial_retired'", ('state',)),
     ],
-    'database/recurrence_inbox.py': [
-        (
-            'complete_recurrence_receipt.apply',
-            'status',
-            'RecurrenceInboxStatus.completed.value',
-            ('attempts', 'last_error_code', 'last_outcome', 'status', 'updated_at'),
-        )
-    ],
     'database/redis_db.py': [('set_migration_status', 'status', 'status', ('status',))],
     'database/review_memory_hygiene.py': [
         (

@@ -3298,13 +3298,6 @@ _add(DriverEntry('database.phone_calls.get_phone_number_by_number', base={'uid':
 _add(DriverEntry('database.phone_calls.get_phone_numbers', base={'uid': UID}))
 _add(DriverEntry('database.phone_calls.get_primary_phone_number', base={'uid': UID}))
 _add(
-    DriverEntry(
-        'database.recurrence_inbox.list_pending_recurrence_receipts',
-        base={'uid': UID, 'account_generation': 1},
-        neutrals={'limit': _LIMIT},
-    )
-)
-_add(
     CoveredByEntry(
         'database.review_queue._purge_correction_history_for_memories',
         covered_by=('database.review_queue.purge_stale_review_conflicts_for_memories',),

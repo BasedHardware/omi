@@ -16,7 +16,6 @@ PRODUCTION_DRAIN_MODULES = (
     ('backend/utils/task_intelligence/candidate_service.py', 'drain_isolated('),
     ('backend/database/candidate_integration_outbox.py', 'decide_attempt('),
     ('backend/utils/other/notifications.py', 'drain_isolated_async('),
-    ('backend/utils/task_intelligence/workstream_association.py', 'drain_isolated('),
     ('backend/database/frame_requests.py', 'drain_isolated('),
     ('backend/utils/pusher_finalization.py', 'decide_attempt('),
     ('desktop/macos/agent/src/runtime/conversation-journal.ts', 'drainIsolated('),

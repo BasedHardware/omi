@@ -70,7 +70,6 @@ cursor), `desktop_dispatches` / `desktop_artifact_deliveries` /
 
 | Queue | File | Notes |
 |---|---|---|
-| `task_recurrence_inbox` | `database/recurrence_inbox.py` | Per-receipt drain; no DL; identity-keyed `receipt_id` |
 | `frame_deletion_outbox` | `database/frame_requests.py` | Per-item cleanup; exponential backoff; unbounded attempts |
 | `sync_jobs` | `database/sync_jobs.py`, Cloud Tasks | Redis job + GCP queue library, not a hand-rolled Firestore batch loop |
 
@@ -141,8 +140,7 @@ Remaining exceptions, called out because they must not change product semantics:
 - `frame_deletion_outbox` still retries storage deletes without a hard stop
   (user objects must keep converging). Drain is `drain_isolated`; failures
   record `last_error_text`.
-- `task_recurrence_inbox` drain uses `drain_isolated`; receipts already adopt
-  by identity. Retry stays pending rather than a new status enum.
+- `task_recurrence_inbox` has no producer or consumer; only stored rows remain.
 - Daily-summary hour groups are ephemeral (no durable row). One hour-group
   failure never aborts later hours; `send_daily_summary_notification` returns
   a typed non-success outcome when any hour rejects, including per-user send
