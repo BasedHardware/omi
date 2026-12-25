@@ -249,6 +249,7 @@ from utils.conversations.v3 import capture_device as v3_capture_device
 from utils.conversations.v3 import pending_audio as v3_pending_audio
 from utils.conversations.v3 import first_open as v3_first_open, unopened as v3_unopened
 from utils.conversations.v3 import service as v3_service
+from utils.conversations.v3 import sync_repeats as v3_sync_repeats
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
 from database import conversations_v3_live, conversations_v3_processing
@@ -1788,7 +1789,7 @@ def get_conversations(
             check_finish_deadline()
             projected = historical_projection.project(
                 transcribing_hold.project(
-                    home_step.project(row, show_held=show_held),
+                    home_step.project(v3_sync_repeats.as_served(row), show_held=show_held),
                     home_list=True,
                     admission=admissions.get(row.get('id')),
                 )
@@ -2143,7 +2144,9 @@ def get_conversation_by_id(
         conversation['live_summary'] = preview
     admission = transcribing_hold.read_admissions(uid, [conversation]).get(conversation.get('id'))
     return present_generated_note_sections(
-        historical_projection.project(transcribing_hold.project(conversation, admission=admission))
+        historical_projection.project(
+            transcribing_hold.project(v3_sync_repeats.as_served(conversation), admission=admission)
+        )
     )
 
 
@@ -2153,7 +2156,10 @@ def get_conversation_by_id(
 def patch_conversation_title(conversation_id: str, title: str, uid: str = Depends(auth.get_current_user_uid)):
     _get_valid_conversation_by_id(uid, conversation_id)
     conversations_db.update_conversation_title(uid, conversation_id, title)
-    return {'status': 'Ok', 'conversation': _get_valid_conversation_by_id(uid, conversation_id)}
+    return {
+        'status': 'Ok',
+        'conversation': v3_sync_repeats.as_served(_get_valid_conversation_by_id(uid, conversation_id)),
+    }
 
 
 @router.delete(
@@ -3421,7 +3427,9 @@ def set_conversation_starred(conversation_id: str, starred: bool, uid: str = Dep
     conversations_db.set_conversation_starred(uid, conversation_id, starred)
     return {
         "status": "Ok",
-        "conversation": transcribing_hold.project(_get_valid_conversation_by_id(uid, conversation_id)),
+        "conversation": transcribing_hold.project(
+            v3_sync_repeats.as_served(_get_valid_conversation_by_id(uid, conversation_id))
+        ),
     }
 
 
@@ -3457,7 +3465,7 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
     visibility = conversation.get('visibility', ConversationVisibility.private)
     if not visibility or visibility == ConversationVisibility.private:
         raise HTTPException(status_code=404, detail="Conversation is private")
-    conversation = deserialize_conversation(transcribing_hold.project(conversation))
+    conversation = deserialize_conversation(transcribing_hold.project(v3_sync_repeats.as_served(conversation)))
 
     # Fetch people data for speaker names
     person_ids = conversation.get_person_ids()
@@ -3563,7 +3571,7 @@ async def _search_exact_conversation_reference(
     if exact_page != 1:
         conversations = []
     if not candidates_only:
-        conversations = [transcribing_hold.project(row) for row in conversations]
+        conversations = [transcribing_hold.project(v3_sync_repeats.as_served(row)) for row in conversations]
         redact_conversations_for_list(conversations)
     return {
         'items': conversations[:exact_per_page],
@@ -3947,6 +3955,8 @@ async def _search_conversation_page(
         and conversation_matches_date_range(conversation, start_timestamp, end_timestamp)
     ]
     conversations = [c for i, c in enumerate(conversations) if i < effective_per_page or c.get('id') in typesense_ids]
+    if not candidates_only:  # task candidates still go to the lock repair, a write
+        conversations = [v3_sync_repeats.as_served(row) for row in conversations]
     # Attach grep-style transcript snippets (start/end for seek-to-moment) before list redaction
     # clears segments on locked rows.
     if (search_request.query or '').strip():

@@ -592,14 +592,16 @@ async def test_bootstrap_sends_first_onboarding_question_before_any_audio(monkey
 
 
 @pytest.mark.anyio
-async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding(monkeypatch):
+@pytest.mark.parametrize('sends_redo_hint', [True, False], ids=['current app', 'app before 1.0.552'])
+async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding(monkeypatch, sends_redo_hint):
     """Re-recording an existing speech profile from Settings must always work,
     even though the account has already completed onboarding — that account
     state is exactly what the strict onboarding-provenance admission check
     (ensure_backend_onboarding_admission) exists to reject. The client's
     speech_profile_redo flag is only a hint: the runtime must confirm the redo
     from persisted state (an actual stored speech profile) before taking the
-    bypass."""
+    bypass. An app released before the flag gets the same answer once the gate
+    refuses it: it waits on a blank question otherwise."""
     import routers.listen.runtime as runtime_module
 
     sent_events = []
@@ -612,7 +614,7 @@ async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding
         uid='redo-user',
         language='en',
         onboarding_mode=True,
-        speech_profile_redo=True,
+        speech_profile_redo=sends_redo_hint,
     )
     runtime = object.__new__(ListenSessionRuntime)
     runtime.request = request
@@ -644,10 +646,9 @@ async def test_bootstrap_admits_speech_profile_redo_despite_completed_onboarding
 
     # The account has already completed onboarding: the strict admission path
     # would refuse it (mirrors ensure_backend_onboarding_admission's real
-    # "completed" check). Fail the test if speech_profile_redo's bypass ever
-    # calls into it instead of skipping it outright.
+    # "completed" check). With the hint the redo must skip it outright.
     def refuse_onboarding_provenance(_uid):
-        raise AssertionError('speech_profile_redo must not go through the onboarding-provenance admission path')
+        assert not sends_redo_hint, 'speech_profile_redo must not go through the onboarding-provenance admission path'
 
     monkeypatch.setattr(runtime_module.user_db, 'ensure_backend_onboarding_admission', refuse_onboarding_provenance)
     monkeypatch.setattr(runtime_module.user_db, 'get_backend_onboarding_admission', refuse_onboarding_provenance)

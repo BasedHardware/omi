@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -120,6 +121,56 @@ func TestDetailFallbackBurst(t *testing.T) {
 	checkDetailMetrics(t, reg)
 }
 
+// A row holding a device-sync copy beside its live lines is Python's where the handoff is on, else served as stored.
+func TestDetailSyncCopyHandsOff(t *testing.T) {
+	fs := docstoretest.Open(t)
+	reg := prometheus.NewRegistry()
+	b := batch{docs: fs.Store, metrics: reg, conversationList: conversationListConfig("")}
+	b.conversationList.LiveRecapSet = true
+	u, err := b.conversations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Add(-time.Hour)
+	for id, scopes := range map[string][2]string{
+		"copy": {"socket:0", "sync:wal"}, "live-only": {"socket:0", "socket:1"}, "sync-only": {"sync:a", "sync:b"},
+		"v3": {"socket:0", "sync:wal"},
+	} {
+		segments := []any{}
+		for i, scope := range scopes {
+			segments = append(segments, map[string]any{"id": fmt.Sprint(i), "text": "synthetic words", "speaker": "SPEAKER_00", "is_user": false, "start": float64(i), "end": float64(i + 1), "speaker_id_scope": scope})
+		}
+		row := map[string]any{"id": id, "source": "omi", "created_at": now, "started_at": now, "finished_at": now.Add(time.Minute), "structured": map[string]any{"title": "fixture"}, "status": "completed", "discarded": false, "transcript_segments": segments, "v3_derived": id == "v3"}
+		if _, err := fs.Raw.Doc("users/"+detailOwner+"/conversations/"+id).Set(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deps := apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}}
+	auth := apitest.Bearer(detailOwner)
+	if got := readDetail(apitest.Open(t, u, deps).Handler(), "copy", auth, nil); got.Code != http.StatusOK {
+		t.Errorf("without fallback: %d %s", got.Code, got.Body)
+	}
+	var sent []string
+	deps.DetailFallback = detailProxyForTest(t, reg, func(r *http.Request) (*http.Response, error) {
+		sent = append(sent, r.URL.RequestURI())
+		return incumbentReply(200, r.URL.Path), nil
+	})
+	h := apitest.Open(t, u, deps).Handler()
+	// The addresses the Mac app sends (APIClient.swift getConversation, getOmiCapture).
+	copies := []string{"copy", "copy?include_discarded=true", "copy?include_discarded=false", "copy?source=omi&include_discarded=false"}
+	for _, id := range append([]string{"live-only", "sync-only", "v3", "live-only?include_discarded=true"}, copies...) {
+		if got := readDetail(h, id, auth, nil); got.Code != http.StatusOK {
+			t.Errorf("%s: %d %s", id, got.Code, got.Body)
+		}
+	}
+	for i := range copies {
+		copies[i] = "/v1/conversations/" + copies[i]
+	}
+	if !slices.Equal(sent, copies) {
+		t.Errorf("handed off %v, want only the row with a copy beside live lines, each with its own query", sent)
+	}
+}
+
 func checkDetailMetrics(t *testing.T, reg *prometheus.Registry) {
 	t.Helper()
 	all, err := reg.Gather()
@@ -168,7 +219,10 @@ func TestDetailFallbackFences(t *testing.T) {
 		{"note-0?status_poll=1", auth, nil, 200},
 		{"note-0?source=omi", auth, nil, 404},
 		{"note-0?include_translations=false", auth, nil, 503},
-		{"note-0?include_discarded=false", auth, nil, 503},
+		{"note-0?include_discarded=false&include_translations=false", auth, nil, 503},
+		{"note-0?include_discarded=false&include_discarded=true", auth, nil, 503},
+		{"note-0?include_discarded=false&other=1", auth, nil, 503},
+		{"note-0?include_discarded=false&%zz", auth, nil, 503},
 		{"note-0", auth, http.Header{"X-Omi-Recording-Detail": {"1"}}, 503},
 		{"note-0", auth, http.Header{conversations.DetailFallbackHeader: {"1"}}, 503},
 		{"note-4", auth, http.Header{conversations.DetailFallbackHeader: {"1"}}, 503},

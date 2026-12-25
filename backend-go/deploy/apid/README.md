@@ -607,8 +607,9 @@ paid-lock repair and the deferred enrichment lease. Require sampled zero refusal
 both `detail paid_lock_heal` and `detail enrichment_owed`. Missing or positive
 counts hold D1.
 
-For a bare GET only, once a gated, read-only snapshot finds enrichment due, apid
-forwards once to the pinned HTTPS API host with the fallback header. Python checks
+For a GET with no query, or only `include_discarded` and `source`, once a gated,
+read-only snapshot finds enrichment due or a device-sync copy beside live lines, apid
+forwards once with the same query to the pinned HTTPS API host with the fallback header. Python checks
 the original credential and deletion state again, reads the current row and owns
 all writes. This costs a second read path on those requests. The header grants
 no authority and never marks an explicit open. A marked request reaching Go

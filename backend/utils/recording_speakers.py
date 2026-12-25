@@ -27,6 +27,7 @@ from utils.manual_speaker_assignments import assignment_segments, manual_assignm
 from utils.speaker_assignment_teaching import commit_manual_assignment
 from utils.observability.fallback import record_fallback
 from utils.conversations.fragment_visibility import is_relevance_discarded
+from utils.conversations.v3 import sync_repeats
 
 
 def _current_conversation(uid, conversation_id):
@@ -145,7 +146,7 @@ def transcript(uid, conversation_id):
                     for s in row.get('transcript_segments') or []
                 ],
             }
-            for row in rows
+            for row in map(sync_repeats.as_served, rows)
         ],
     }
 
