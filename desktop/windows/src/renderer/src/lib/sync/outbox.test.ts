@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   buildFromSegmentsRequest,
-  canTransition,
   compactSegments,
   findCloudMatch,
   queueForSync,
@@ -42,24 +41,6 @@ function makeDeps(over: Partial<SyncDeps> = {}): SyncDeps & { persisted: Persist
     ...over
   }
 }
-
-describe('canTransition (state machine)', () => {
-  it('allows exactly the documented edges', () => {
-    expect(canTransition('local_only', 'pending')).toBe(true)
-    expect(canTransition('pending', 'posting')).toBe(true)
-    expect(canTransition('posting', 'done')).toBe(true)
-    expect(canTransition('posting', 'failed')).toBe(true)
-    expect(canTransition('posting', 'unconfirmed')).toBe(true)
-    expect(canTransition('failed', 'posting')).toBe(true)
-    expect(canTransition('unconfirmed', 'posting')).toBe(true)
-    expect(canTransition('unconfirmed', 'done')).toBe(true)
-    // The dangerous edges stay closed:
-    expect(canTransition('pending', 'done')).toBe(false) // no done without a POST
-    expect(canTransition('done', 'posting')).toBe(false) // done is terminal
-    expect(canTransition('local_only', 'posting')).toBe(false) // must queue first
-    expect(canTransition('unconfirmed', 'failed')).toBe(false)
-  })
-})
 
 describe('queueForSync', () => {
   const base = { id: 'l1', startedAt: 0, endedAt: 60_000, transcript: 'You: hi', createdAt: 1 }

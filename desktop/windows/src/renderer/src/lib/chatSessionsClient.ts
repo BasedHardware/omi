@@ -16,7 +16,7 @@
 //
 // SHARED-THREAD CONTINUITY (do not break): the default shared thread — the one
 // mobile/web read via `/v2/messages` — is the `plugin_id == None` / no-session
-// thread. `getMessages`/`deleteMessages` OMIT `session_id` (and `app_id`) from
+// thread. `getMessages` OMITS `session_id` (and `app_id`) from
 // the request unless the caller explicitly targets a desktop-local session.
 
 import { omiApi } from './apiClient'
@@ -47,11 +47,6 @@ interface ChatSessionWire {
   plugin_id?: string | null
   message_count: number
   starred: boolean
-}
-
-interface DeleteMessagesResponseWire {
-  status: string
-  deleted_count: number
 }
 
 interface MessageWire {
@@ -161,12 +156,6 @@ export async function listSessions(params: ListSessionsParams = {}): Promise<Cha
   return res.data.map(toChatSession)
 }
 
-/** `GET /v2/chat-sessions/{id}`. */
-export async function getSession(id: string): Promise<ChatSession> {
-  const res = await omiApi.get<ChatSessionWire>(`/v2/chat-sessions/${encodeURIComponent(id)}`)
-  return toChatSession(res.data)
-}
-
 /** `PATCH /v2/chat-sessions/{id}` — rename (`title`) or star toggle (`starred`).
  *  Only the fields present in `patch` are sent. */
 export async function updateSession(
@@ -212,14 +201,4 @@ export async function getMessages(query: MessageQuery = {}): Promise<DesktopMess
   if (query.offset !== undefined) params.offset = query.offset
   const res = await omiApi.get<MessageWire[]>('/v2/desktop/messages', { params })
   return res.data.map(toDesktopMessage)
-}
-
-/** `DELETE /v2/desktop/messages` — bulk-delete a thread's messages; returns the
- *  deleted count. */
-export async function deleteMessages(query: MessageQuery = {}): Promise<number> {
-  const params: Record<string, string> = {}
-  if (query.appId !== undefined) params.app_id = query.appId
-  if (query.sessionId !== undefined) params.session_id = query.sessionId
-  const res = await omiApi.delete<DeleteMessagesResponseWire>('/v2/desktop/messages', { params })
-  return res.data.deleted_count
 }

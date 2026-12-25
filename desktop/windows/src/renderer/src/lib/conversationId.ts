@@ -21,10 +21,3 @@ export function isLocalConversationId(id: string): boolean {
 export function isPendingConversationId(id: string): boolean {
   return id.startsWith('pending-')
 }
-
-// True only for ids that map to a real server conversation document, i.e. ids
-// that are safe to fetch via `GET /v1/conversations/{id}`. Empty, local, and
-// pending ids are all excluded.
-export function isServerConversationId(id: string): boolean {
-  return !!id && !isLocalConversationId(id) && !isPendingConversationId(id)
-}

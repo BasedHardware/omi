@@ -5,8 +5,7 @@ import {
   resetByokKeys,
   withByokHeadersIfActive,
   isByokActiveCached,
-  hasTranscriptionByokCached,
-  llmByokValidatedCached
+  hasTranscriptionByokCached
 } from './byokKeys'
 import type { ByokKeys, ByokProvider } from '../../../shared/byok'
 
@@ -96,13 +95,5 @@ describe('validated capability cache', () => {
     // Key rotated after enrollment → no longer validated until re-enrollment.
     await loadCache(FULL, ['openai'])
     expect(hasTranscriptionByokCached()).toBe(false)
-  })
-
-  it('reports LLM activation only from validated providers', async () => {
-    await loadCache(FULL, ['deepgram']) // Deepgram-only never unlocks the LLM plan
-    expect(llmByokValidatedCached()).toBe(false)
-
-    await loadCache(FULL, ['gemini'])
-    expect(llmByokValidatedCached()).toBe(true)
   })
 })

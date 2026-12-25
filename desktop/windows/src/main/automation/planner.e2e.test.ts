@@ -29,7 +29,6 @@ import { encodeRequest, FrameDecoder } from '../ocr/helperProtocol'
 import { OP_SNAPSHOT, OP_STEP } from './protocol'
 import { validatePlan } from './capabilities'
 import { looksLikeAction, planActions } from '../../renderer/src/lib/actionPlanner'
-import { describePlanSteps } from '../../renderer/src/lib/automationPlan'
 import { parseMessagesSse } from '../../renderer/src/lib/messagesSse'
 import type { AutomationPlan, UiSnapshot } from '../../shared/types'
 
@@ -162,7 +161,7 @@ describe.skipIf(!TOKEN)('automation planner e2e', () => {
       if (!result.ok) throw new Error(`planning failed: ${result.reason}`)
       console.log(`summary: ${result.plan.summary}`)
       console.log(`targetWindow: ${result.plan.targetWindow}`)
-      console.log(describePlanSteps(result.plan.steps).join('\n'))
+      console.log(JSON.stringify(result.plan.steps, null, 2))
       expect(result.ok).toBe(true)
 
       // 4. Validate — same capability gate the bridge runs before dispatch.

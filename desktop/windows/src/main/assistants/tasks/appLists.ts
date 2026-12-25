@@ -10,7 +10,7 @@
 // `Microsoft Edge`→`edge`, `Brave Browser`→`brave`, and the hidden LTR-mark
 // WhatsApp variants collapse to `whatsapp`.
 //
-// FOUR SEPARATE lists gate four different things (do not collapse them):
+// THREE SEPARATE lists gate three different things (do not collapse them):
 //  - MESSAGING_APPS        — the ~15s messaging fast-path (reused, not duplicated)
 //  - ALLOWED_APPS          — the positive whitelist (Task gates on this, NOT the
 //                            builtin exclude list the other assistants use)

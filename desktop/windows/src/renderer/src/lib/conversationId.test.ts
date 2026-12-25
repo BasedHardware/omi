@@ -1,9 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import {
-  isLocalConversationId,
-  isPendingConversationId,
-  isServerConversationId
-} from './conversationId'
+import { isLocalConversationId, isPendingConversationId } from './conversationId'
 
 describe('conversation id classification', () => {
   it('classifies local recording and chat ids as local', () => {
@@ -17,18 +13,5 @@ describe('conversation id classification', () => {
     expect(isPendingConversationId('pending-1700000000000-abc')).toBe(true)
     expect(isPendingConversationId('local-abc')).toBe(false)
     expect(isPendingConversationId('srv_realid')).toBe(false)
-  })
-
-  // Regression guard for the "request failed with status 404" bug: a client-minted
-  // pending id must NEVER be treated as server-fetchable.
-  it('never treats a pending id as a server-fetchable id', () => {
-    expect(isServerConversationId('pending-1700000000000-abc')).toBe(false)
-  })
-
-  it('treats real server ids as server-fetchable and excludes local/empty ids', () => {
-    expect(isServerConversationId('srv_realid')).toBe(true)
-    expect(isServerConversationId('local-abc')).toBe(false)
-    expect(isServerConversationId('chat-abc')).toBe(false)
-    expect(isServerConversationId('')).toBe(false)
   })
 })

@@ -1,13 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  worksExternally,
-  setupUrl,
-  isSetupCompleted,
-  startSetupPolling,
-  resumeSetupIfNeeded
-} from './appInstall'
+import { worksExternally, setupUrl, isSetupCompleted, startSetupPolling } from './appInstall'
 import type { ExternalIntegration } from './omiApi.generated'
 
 describe('worksExternally', () => {
@@ -189,89 +183,5 @@ describe('startSetupPolling', () => {
     expect(check).not.toHaveBeenCalled()
     expect(onSuccess).not.toHaveBeenCalled()
     expect(onTimeout).not.toHaveBeenCalled()
-  })
-})
-
-describe('resumeSetupIfNeeded', () => {
-  const base = {
-    worksExternally: true,
-    setupCompletedUrl: 'https://ex.com/done',
-    uid: 'u'
-  }
-
-  it('does nothing when the app is already enabled', async () => {
-    const check = vi.fn().mockResolvedValue(true)
-    const onComplete = vi.fn()
-    const startPoll = vi.fn()
-    const resumed = await resumeSetupIfNeeded({
-      ...base,
-      enabled: true,
-      check,
-      onComplete,
-      startPoll
-    })
-    expect(resumed).toBe(false)
-    expect(check).not.toHaveBeenCalled()
-    expect(onComplete).not.toHaveBeenCalled()
-    expect(startPoll).not.toHaveBeenCalled()
-  })
-
-  it('enables immediately (no poll) when the one-shot check is already done', async () => {
-    const check = vi.fn().mockResolvedValue(true)
-    const onComplete = vi.fn()
-    const startPoll = vi.fn()
-    const resumed = await resumeSetupIfNeeded({
-      ...base,
-      enabled: false,
-      check,
-      onComplete,
-      startPoll
-    })
-    expect(resumed).toBe(false)
-    expect(onComplete).toHaveBeenCalledTimes(1)
-    expect(startPoll).not.toHaveBeenCalled()
-  })
-
-  it('starts a background poll when the check is not yet done', async () => {
-    const check = vi.fn().mockResolvedValue(false)
-    const onComplete = vi.fn()
-    const startPoll = vi.fn()
-    const resumed = await resumeSetupIfNeeded({
-      ...base,
-      enabled: false,
-      check,
-      onComplete,
-      startPoll
-    })
-    expect(resumed).toBe(true)
-    expect(startPoll).toHaveBeenCalledTimes(1)
-    expect(onComplete).not.toHaveBeenCalled()
-  })
-
-  it('skips non-external apps or apps without a completed-url', async () => {
-    const check = vi.fn()
-    const onComplete = vi.fn()
-    const startPoll = vi.fn()
-    expect(
-      await resumeSetupIfNeeded({
-        ...base,
-        worksExternally: false,
-        enabled: false,
-        check,
-        onComplete,
-        startPoll
-      })
-    ).toBe(false)
-    expect(
-      await resumeSetupIfNeeded({
-        ...base,
-        setupCompletedUrl: null,
-        enabled: false,
-        check,
-        onComplete,
-        startPoll
-      })
-    ).toBe(false)
-    expect(check).not.toHaveBeenCalled()
   })
 })

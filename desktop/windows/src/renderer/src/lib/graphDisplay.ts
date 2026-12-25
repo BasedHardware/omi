@@ -89,22 +89,6 @@ export function topRankedIds(
   return ids
 }
 
-// The node ids whose labels should render. Declutter kills the "text soup" by
-// labeling only the `topK` most important nodes plus, always, the center, the
-// hovered node, and the selected node — so every node still names itself the
-// instant you point at or pick it, but the idle scene stays legible.
-export function labeledNodeIds(
-  graph: KnowledgeGraph,
-  topK: number,
-  opts: { centerNodeId?: string; hoveredId?: string | null; selectedId?: string | null } = {}
-): Set<string> {
-  const ids = topRankedIds(graph, topK, opts.centerNodeId)
-  if (opts.centerNodeId) ids.add(opts.centerNodeId)
-  if (opts.hoveredId) ids.add(opts.hoveredId)
-  if (opts.selectedId) ids.add(opts.selectedId)
-  return ids
-}
-
 // Default view parameters, justified by the measured real-account graph
 // (188 nodes / 474 edges; one 226-degree hub, ~40% of nodes are degree-1 leaves).
 // DEFAULT_NODE_CAP keeps the connected core and drops the long tail of

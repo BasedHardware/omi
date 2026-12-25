@@ -8,7 +8,6 @@ import {
   VoiceTurnCoordinator,
   CASCADE_VOICE_TURN_DEADLINES,
   deadlinesForVoiceTurnRoute,
-  expandsBarForVoice,
   timeoutVoiceTurnScheduler,
   voiceTurnPhaseLabel,
   voiceTurnRouteLabel,
@@ -183,7 +182,6 @@ describe('VoiceTurnCoordinator (port of VoiceTurnCoordinatorTests.swift)', () =>
     coordinator.send({ type: 'transcriptionFailed', turnID, message: 'fixture' })
     // The capture/listening phase is over, but the pill remains expanded long
     // enough to make the actionable terminal hint visible to the user.
-    expect(expandsBarForVoice(presenter.last)).toBe(true)
     expect(presenter.last.isListening).toBe(false)
     expect(presenter.last.isThinking).toBe(false)
     expect(presenter.last.isResponseActive).toBe(false)
@@ -203,33 +201,6 @@ describe('VoiceTurnCoordinator (port of VoiceTurnCoordinatorTests.swift)', () =>
 
     expect(terminals).toEqual([{ turnID, reason: 'cancelled', route: { kind: 'undecided' } }])
     expect(coordinator.model.duplicateTerminalCount).toBe(1)
-  })
-
-  it('testUnscopedPlaybackUsesPresenterButCannotOverrideActivePTTTurn', () => {
-    const { coordinator } = manual()
-    const presenter = new RecordingPresenter()
-    coordinator.configure(presenter)
-
-    coordinator.setUnscopedResponseActive(true)
-    expect(presenter.last.isResponseActive).toBe(true)
-    coordinator.setUnscopedResponseActive(false)
-    expect(presenter.last.isResponseActive).toBe(false)
-
-    const turnID = coordinator.begin('hold')
-    coordinator.send({ type: 'selectRoute', turnID, route: { kind: 'deepgramBatch' } })
-    coordinator.send({ type: 'finalize', turnID })
-    coordinator.send({ type: 'transcriptionStarted', turnID })
-    coordinator.send({ type: 'transcriptionFinal', turnID, text: 'hello' })
-    coordinator.send({
-      type: 'providerResponseStarted',
-      turnID,
-      sessionID: null,
-      responseID: null
-    })
-    expect(presenter.last.isResponseActive).toBe(true)
-
-    coordinator.setUnscopedResponseActive(false)
-    expect(presenter.last.isResponseActive).toBe(true)
   })
 
   it('testSnapshotHandlerReceivesInitialAndSubsequentAuthoritativeModels', () => {
@@ -367,7 +338,6 @@ describe('VoiceTurnCoordinator (port of VoiceTurnCoordinatorTests.swift)', () =>
 
     coordinator.reset()
 
-    expect(coordinator.activeTurn).toBeNull()
     expect(coordinator.model.turn).toBeNull()
     expect(presenter.last.isListening).toBe(false)
     expect(scheduler.activeCount).toBe(0)

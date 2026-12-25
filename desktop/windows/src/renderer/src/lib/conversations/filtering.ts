@@ -98,11 +98,6 @@ export function mergeableRows(rows: ConversationRow[]): ConversationRow[] {
   return rows.filter(isCloudBacked)
 }
 
-/** Merge requires ≥2 cloud conversations. */
-export function canMerge(rows: ConversationRow[]): boolean {
-  return mergeableRows(rows).length >= 2
-}
-
 // --- Backend list query ---
 
 /** List-query params for the cloud fetch. Folder/starred/date are applied
