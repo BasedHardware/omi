@@ -335,7 +335,7 @@ def test_an_unfinished_merge_also_keeps_what_its_sources_had_absorbed(taught, bu
         'external_data': {
             'merge_metadata': {
                 'source_conversation_ids': ['a', 'b'],
-                'ancestor_conversation_ids': ['a', SOURCE, 'b'],
+                'earlier_source_ids': [SOURCE],
             }
         },
     }
@@ -364,7 +364,7 @@ def test_deleting_a_merge_of_a_merge_reaches_the_first_conversation(taught, buck
     second = _merged(monkeypatch, [first, _source('c', 1, sync_merged_from=['donor'])])
     metadata = second['external_data']['merge_metadata']
     assert metadata['source_conversation_ids'] == [first['id'], 'c'], 'released clients read this as before'
-    assert metadata['ancestor_conversation_ids'] == [first['id'], SOURCE, 'b', 'c', 'donor']
+    assert metadata['earlier_source_ids'] == sorted([SOURCE, 'b']) and metadata['joined_source_ids'] == ['donor']
 
     del taught.store.rows[taught.conversation_path]
     mark_deleted(taught, second['id'])
@@ -374,12 +374,12 @@ def test_deleting_a_merge_of_a_merge_reaches_the_first_conversation(taught, buck
 
 
 def test_a_third_merge_still_names_the_first_conversation(monkeypatch):
-    first = _merged(monkeypatch, [_source(SOURCE, 5), _source('b', 4)])
+    first = _merged(monkeypatch, [_source(SOURCE, 5, sync_merged_from=['donor']), _source('b', 4)])
     second = _merged(monkeypatch, [first, _source('c', 3)])
     third = _merged(monkeypatch, [second, _source('d', 2)])
-    assert {SOURCE, 'b', first['id'], 'c', second['id'], 'd'} == set(
-        third['external_data']['merge_metadata']['ancestor_conversation_ids']
-    )
+    named = merge_conversations._merged_by_hand(third)
+    assert set(named['merge_sources']) == {second['id'], 'd'}
+    assert set(named['merge_ancestors']) == {SOURCE, 'b', first['id'], 'c', 'donor'}
 
 
 def test_a_source_that_is_gone_loses_its_voices_while_another_can_come_back(taught, bucket):
@@ -397,7 +397,7 @@ def test_the_stored_ancestry_is_bounded(monkeypatch):
     donors = [f'donor-{number}' for number in range(2000)]
     merged = _merged(monkeypatch, [_source('a', 2, sync_merged_from=donors), _source('b', 1)])
     metadata = merged['external_data']['merge_metadata']
-    assert len(metadata['ancestor_conversation_ids']) == 500
+    assert metadata['joined_source_ids'] == donors[:500]
     assert metadata['source_conversation_ids'] == ['a', 'b']
 
 
@@ -405,7 +405,11 @@ def test_a_delete_covers_every_conversation_merged_into_it(taught, monkeypatch, 
     row = {
         'sync_merged_from': [],
         'external_data': {
-            'merge_metadata': {'source_conversation_ids': ['first'], 'ancestor_conversation_ids': ['first', 'older']}
+            'merge_metadata': {
+                'source_conversation_ids': ['first'],
+                'earlier_source_ids': ['older'],
+                'joined_source_ids': ['donor'],
+            }
         },
     }
     asked = []
@@ -415,7 +419,7 @@ def test_a_delete_covers_every_conversation_merged_into_it(taught, monkeypatch, 
         lambda uid, ids, merge_sources, merge_ancestors: asked.append((uid, [*ids, *merge_sources, *merge_ancestors])),
     )
     merge_conversations.delete_conversation_with_sync_sources(UID, 'merged', conversation_row=row)
-    assert [(uid, set(ids)) for uid, ids in asked] == [(UID, {'merged', 'first', 'older'})]
+    assert [(uid, set(ids)) for uid, ids in asked] == [(UID, {'merged', 'first', 'older', 'donor'})]
 
 
 def held_copy(person, *paths):

@@ -4,8 +4,10 @@ When a person deletes a conversation, the voice samples cut from it now go too: 
 voiceprint (`delete_voice_samples_taught_from` in `utils/speech_profile_deletion.py`, called by the shared delete step
 in `utils/conversations/merge_conversations.py`). The files go first, so a failed delete can be retried while the person
 still names them. A sample still being cut is dropped by the deletion marker read in the publishing transaction. A merge
-keeps the samples, and the merged row stores `merge_metadata.ancestor_conversation_ids` (at most 500) so that deleting
-it later also reaches conversations absorbed by earlier merges.
+keeps the samples. Deleting the merged row later also reaches what earlier merges absorbed: the row stores the sources'
+own sources in `merge_metadata.earlier_source_ids` and what automatic merges had joined into them in
+`merge_metadata.joined_source_ids` (at most 500). The second list is separate because only the first one decides what
+apps may read.
 
 The deletion marker must say it, in `erases_voice_samples`:
 
