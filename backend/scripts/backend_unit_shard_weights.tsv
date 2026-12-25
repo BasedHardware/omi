@@ -57,7 +57,6 @@ tests/unit/test_conversations_v3_derived_budget.py	32.0
 tests/unit/test_verify_pusher_release_source.py	31.9
 tests/unit/test_subscription_ingestion_characterization.py	31.9
 tests/unit/test_llm_gateway_deploy_contract.py	31.6
-tests/unit/test_lifecycle_properties_wiring.py	31.3
 tests/unit/test_workflow_contracts.py	31.0
 tests/unit/test_cloud_run_live_caps.py	30.9
 tests/unit/test_batch_census_registry.py	30.7

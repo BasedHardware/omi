@@ -187,8 +187,7 @@ run_proof "age-gate unpark (paging, CAS and durable enqueue debt)" \
 run_proof "late-sweep execution paging (snapshot cursor over execute_at ties, page cap)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_batch_privacy_late_sweep_paging_emulator.py
 run_proof "lifecycle properties (real Firestore, named producer exits)" \
-  "$PYTHON" -m testing.lifecycle_sim.run \
-  --extra-test-module testing/lifecycle_properties/test_properties.py
+  "$PYTHON" -m testing.lifecycle_sim.run --scenarios-only
 
 
 run_proof "sync/live overlap admission race (coarse hint, contention retry, no twin)" \

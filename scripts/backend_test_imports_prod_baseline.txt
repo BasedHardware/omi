@@ -180,7 +180,6 @@ test_internal_gateway_callers.py
 test_internal_gateway_helm.py
 test_lake_firestore_fixture.py
 test_lifecycle_pair_alert_semantics.py
-test_lifecycle_properties_wiring.py
 test_lifecycle_sim_unit.py
 test_listen_edge_chart.py
 test_listen_helm_argv.py

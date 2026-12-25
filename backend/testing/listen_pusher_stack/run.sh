@@ -66,7 +66,7 @@ if [[ -n "$lifecycle_state" ]]; then
   lifecycle_args+=" --state-dir$escaped_state"
 fi
 
-runner_command="PYTHONPATH=backend backend/.venv/bin/python -m testing.listen_pusher_stack.run${runner_args} && PYTHONPATH=backend backend/.venv/bin/python -m pytest backend/tests/unit/test_stale_processing_emulator_concurrency.py -v && PYTHONPATH=backend backend/.venv/bin/python -m testing.lifecycle_sim.run${lifecycle_args} --extra-test-module testing/lifecycle_properties/test_properties.py"
+runner_command="PYTHONPATH=backend backend/.venv/bin/python -m testing.listen_pusher_stack.run${runner_args} && PYTHONPATH=backend backend/.venv/bin/python -m pytest backend/tests/unit/test_stale_processing_emulator_concurrency.py -v && PYTHONPATH=backend backend/.venv/bin/python -m testing.lifecycle_sim.run${lifecycle_args} --scenarios-only"
 lifecycle_command="PYTHONPATH=backend backend/.venv/bin/python -m testing.lifecycle_sim.run${runner_args}"
 
 # Firebase needs a concrete loopback port and can only bind it after this script

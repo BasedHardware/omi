@@ -11,7 +11,6 @@ import time
 
 from testing.lifecycle_sim.journeys import run_journeys
 from testing.lifecycle_sim.preflight import preflight
-from testing.lifecycle_sim.pytest_entry import extra_test_module_path
 from testing.hermetic_network import block_outbound_network
 from testing.listen_pusher_stack.run import Stack
 
@@ -21,7 +20,6 @@ def main():
     parser.add_argument('--keep', action='store_true')
     parser.add_argument('--runxfail', action='store_true', help='local red-reason proof; never used by CI')
     parser.add_argument('--state-dir', type=Path)
-    parser.add_argument('--extra-test-module', action='append', type=extra_test_module_path, default=[])
     parser.add_argument('--scenarios-only', action='store_true', help='the fixed scenarios, without Go or Postgres')
     parser.add_argument('--journeys-only', action='store_true')
     parser.add_argument('--minutes', type=float, default=4, help='how long to send random journeys')
@@ -29,6 +27,8 @@ def main():
     parser.add_argument('--first-seed', type=int, default=1)
     parser.add_argument('--plan', type=json.loads, action='append', help='only this journey, as in \'{"seed": 7}\'')
     args = parser.parse_args()
+    if not args.scenarios_only and not os.environ.get('TEST_DATABASE_URL'):
+        parser.error('the journeys need Postgres: use run.sh, set TEST_DATABASE_URL, or pass --scenarios-only')
     root = (args.state_dir or Path(tempfile.mkdtemp(prefix='omi-lifecycle-sim-'))).resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     started = time.monotonic()
@@ -80,8 +80,6 @@ def run_scenarios(root, args):
     ]
     if args.runxfail:
         command.append('--runxfail')
-    for module in args.extra_test_module:
-        command.extend(['--extra-test-module', module])
     try:
         result = subprocess.run(command, env=env, cwd=Path(__file__).resolve().parents[2], check=False)
         return result.returncode

@@ -1,4 +1,4 @@
-"""WP-B: real lifecycle transitions and their independently derived shadow."""
+"""Real lifecycle transitions and their independently derived shadow, with no fault injected."""
 
 from datetime import datetime, timedelta, timezone
 import math

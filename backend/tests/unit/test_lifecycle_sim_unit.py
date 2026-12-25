@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import runpy
 import shlex
 import subprocess
 import sys
@@ -24,6 +25,7 @@ from testing.lifecycle_sim import run as simulator_runner
 from testing.lifecycle_sim.storage import LifecycleBucket
 from testing.lifecycle_sim.producers import CaptureRefused, begin_capture
 from testing.listen_pusher_stack import run as stack_runner
+from tests.support.lifecycle_state_table import ORDERING_RULES, durable_titling_rearm, ordering_holds
 
 
 @pytest.fixture
@@ -109,7 +111,7 @@ def test_runner_refuses_before_constructing_stack(monkeypatch, tmp_path):
     construct = Mock()
     monkeypatch.setattr(simulator_runner, 'Stack', construct)
     monkeypatch.setenv('GOOGLE_CLOUD_PROJECT', 'real-project')
-    monkeypatch.setattr(sys, 'argv', ['simulator', '--state-dir', str(tmp_path)])
+    monkeypatch.setattr(sys, 'argv', ['simulator', '--scenarios-only', '--state-dir', str(tmp_path)])
     with pytest.raises(HermeticRefusal):
         simulator_runner.main()
     construct.assert_not_called()
@@ -141,7 +143,8 @@ def test_runner_only_cleans_its_fresh_temporary_root(monkeypatch, tmp_path, expl
     monkeypatch.setattr(simulator_runner, 'preflight', Mock())
     monkeypatch.setattr(simulator_runner.tempfile, 'mkdtemp', Mock(return_value=str(root)))
     monkeypatch.setattr(simulator_runner.subprocess, 'run', Mock(return_value=SimpleNamespace(returncode=0)))
-    monkeypatch.setattr(sys, 'argv', ['simulator', '--state-dir', str(root)] if explicit else ['simulator'])
+    arguments = ['--state-dir', str(root)] if explicit else []
+    monkeypatch.setattr(sys, 'argv', ['simulator', '--scenarios-only', *arguments])
     assert simulator_runner.main() == 0
     if explicit:
         assert witness.read_text() == 'preserve'
@@ -156,7 +159,7 @@ def test_runner_cleans_automatic_root_when_setup_refuses(monkeypatch, tmp_path, 
     root = tmp_path / 'owned'
     root.mkdir()
     monkeypatch.setattr(simulator_runner.tempfile, 'mkdtemp', Mock(return_value=str(root)))
-    monkeypatch.setattr(sys, 'argv', ['simulator'])
+    monkeypatch.setattr(sys, 'argv', ['simulator', '--scenarios-only'])
     monkeypatch.setattr(
         simulator_runner, 'preflight', Mock(side_effect=HermeticRefusal('refused') if failure == 'preflight' else None)
     )
@@ -177,7 +180,7 @@ def test_relative_state_root_has_one_absolute_parent_child_identity(monkeypatch,
     monkeypatch.setattr(simulator_runner, 'Stack', construct)
     monkeypatch.setattr(simulator_runner, 'preflight', Mock())
     monkeypatch.setattr(simulator_runner.subprocess, 'run', child)
-    monkeypatch.setattr(sys, 'argv', ['simulator', '--state-dir', 'relative-state'])
+    monkeypatch.setattr(sys, 'argv', ['simulator', '--scenarios-only', '--state-dir', 'relative-state'])
     assert simulator_runner.main() == 0
     root = tmp_path / 'relative-state'
     construct.assert_called_once_with(root)
@@ -413,3 +416,30 @@ async def test_cancelled_old_producer_preserves_a_replacement_reservation():
     with pytest.raises(asyncio.CancelledError):
         await task
     assert barriers['capture'] is replacement
+
+
+@pytest.mark.parametrize('source', ['backend/utils/fair_use.py', 'backend/database/fair_use.py'])
+def test_fair_use_changes_select_generated_ladder_properties(source):
+    backend = Path(__file__).resolve().parents[2]
+    selector = runpy.run_path(str(backend / 'scripts/select_backend_unit_tests.py'))
+    selected, _ = selector['tests_for_changed_paths']([source], selector['discover_all_tests']())
+    assert 'tests/unit/test_lifecycle_ladder_properties.py' in selected
+
+
+def test_late_result_contract_rejects_a_pending_outbox_without_an_increment():
+    before = {'version': 7, 'task_token': 'synthetic-wake', 'due_at': 123.0}
+    row = {'record_lane_owner': 'batch_live_v1', 'finalization_status': 'completed'}
+    assert not ordering_holds(
+        ORDERING_RULES[0],
+        row,
+        completed_before_results=True,
+        batch_result_count=1,
+        rearm_on_result_commit=durable_titling_rearm(before, dict(before)),
+    )
+    assert ordering_holds(
+        ORDERING_RULES[0],
+        row,
+        completed_before_results=True,
+        batch_result_count=1,
+        rearm_on_result_commit=durable_titling_rearm(before, {**before, 'version': 8}),
+    )
