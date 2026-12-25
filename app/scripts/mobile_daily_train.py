@@ -693,10 +693,28 @@ def _pause_phased_release(live_version_id: str) -> None:
     _patch_phased_release(live_version_id, "PAUSED")
 
 
+def ios_submit_during_phase(live_version: str, live_build: str | None, candidate_version: str) -> bool:
+    """Whether IOS_SUBMIT_DURING_PHASE (`live X.Y.Z/build>candidate X.Y.Z`) names exactly this pair."""
+    raw = os.environ.get("IOS_SUBMIT_DURING_PHASE", "").strip()
+    if not raw:
+        return False
+    live, _, candidate = raw.partition(">")
+    if PIN_RE.fullmatch(live) is None or strict_version(candidate) is None:
+        log(f"IOS_SUBMIT_DURING_PHASE must be X.Y.Z/build>X.Y.Z (got {raw!r}); no exception")
+        return False
+    if raw != f"{live_version}/{live_build}>{candidate_version}":
+        log(f"IOS_SUBMIT_DURING_PHASE {raw} is not {live_version}/{live_build}>{candidate_version}; no exception")
+        return False
+    return True
+
+
 def ios_phased_release_action(
-    live_version_id: str, *, now: datetime | None = None
+    live_version_id: str, *, now: datetime | None = None, submit_during_phase: bool = False
 ) -> tuple[str, str]:
-    """Return (action, reason) for the live iOS phased rollout: complete | pause | hold | none.
+    """Return (action, reason) for the live iOS phased rollout: complete | pause | hold | none | leave.
+
+    `leave` exists only for submit_during_phase: nothing but the rollout's age holds, so the caller
+    may submit the next version for review and must not touch the rollout.
 
     Confirmed crashes or capture loss pause immediately. A health HOLD at the jump window
     leaves Apple's native phased rollout active. Resumption is operator-owned.
@@ -724,7 +742,12 @@ def ios_phased_release_action(
         return "hold", str(exc)
     age_hours = (now - started).total_seconds() / 3600
     if age_hours < IOS_PHASED_JUMP_HOURS:
-        return "hold", f"phased rollout is {age_hours:.1f}h old (< {IOS_PHASED_JUMP_HOURS:g}h observation window)"
+        reason = f"phased rollout is {age_hours:.1f}h old (< {IOS_PHASED_JUMP_HOURS:g}h observation window)"
+        if not submit_during_phase:
+            return "hold", reason
+        if verdict.should_hold:
+            return "hold", f"{reason}; {verdict.summary}"
+        return "leave", f"{reason}; IOS_SUBMIT_DURING_PHASE allows this submission"
     if hop_held(verdict, age_hours):
         return "hold", f"phased jump held at {age_hours:.1f}h: {verdict.summary}"
     return "complete", f"phased rollout is {age_hours:.1f}h old; releasing to everyone"
@@ -1573,7 +1596,8 @@ def run_ios(
     immediate = os.environ.get("IOS_SUBMIT_IMMEDIATELY", "true").lower() == "true"
     state = fetch_ios_state(asc, soaked_candidate=not (advance_only or immediate or urgent))
     live_id = _live_version_id(asc, state)
-    live_hold = ios_visibility_hold(state.live_version, ios_version_build_number(live_id), f"{LIVE_STATE} {live_id}")
+    live_build = ios_version_build_number(live_id)
+    live_hold = ios_visibility_hold(state.live_version, live_build, f"{LIVE_STATE} {live_id}")
     if scoped_pin is not None:
         selected = (state.candidate.version, str(state.candidate.build_number)) if state.candidate is not None else None
         _require_candidate_match("TRAIN_PIN_IOS", scoped_pin, selected)
@@ -1583,7 +1607,16 @@ def run_ios(
         return f"ios=hold ({plan.reason})"
     jump_note = "phased release disabled"
     if PHASED_RELEASE and not urgent:
-        phased_action, jump_reason = ios_phased_release_action(live_id)
+        # plan.submit is empty once a version is in review or approved, so this never reaches a release.
+        during_phase = (
+            scoped_pin is not None and plan is not None and plan.submit is not None
+            and ios_submit_during_phase(state.live_version, live_build, plan.submit.version)
+        )
+        # Any other value, or none, submits without the 20 hours in TestFlight.
+        soak_kept = os.environ.get("IOS_SUBMIT_IMMEDIATELY", "").strip().lower() == "false"
+        phased_action, jump_reason = ios_phased_release_action(live_id, submit_during_phase=during_phase and soak_kept)
+        if during_phase and not soak_kept:
+            jump_reason += "; IOS_SUBMIT_DURING_PHASE ignored because IOS_SUBMIT_IMMEDIATELY is not false"
         log(f"live phased rollout check: [{phased_action}] {jump_reason}")
         jump_note = jump_reason
         if phased_action == "pause":
