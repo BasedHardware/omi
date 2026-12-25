@@ -240,6 +240,7 @@ export function GenerateSummaryButton({
     setCreatingTemplate(true);
     setError(null);
 
+    let newAppId: string;
     try {
       // Generate description and emoji using AI (matches mobile app behavior)
       const { description, emoji } = await generateAppDescriptionAndEmoji(
@@ -276,20 +277,30 @@ export function GenerateSummaryButton({
         // Continue anyway - the app was created successfully
       }
 
-      // Close dropdown and notify parent to refresh
-      handleClose();
-
-      // Optionally trigger a summary generation with the new template
-      if (onGenerateComplete) {
-        const updatedConversation = await reprocessConversation(conversationId, app_id);
-        onGenerateComplete(updatedConversation);
-      }
+      newAppId = app_id;
     } catch (err) {
       console.error('Failed to create template:', err);
       setError('Failed to create template. Please try again.');
+      return;
     } finally {
       setCreatingTemplate(false);
     }
+
+    if (!onGenerateComplete) {
+      handleClose();
+      return;
+    }
+
+    // The template exists now, so a failure from here on must not invite the
+    // user to create it a second time.
+    setViewMode('apps');
+    setTemplateName('');
+    setTemplatePrompt('');
+    setIsPublic(false);
+    await handleGenerateSummary(
+      newAppId,
+      'Template created, but the summary failed. Reopen Templates to try it again.',
+    );
   };
 
   const handleSaveAsTemplate = () => {
@@ -298,7 +309,10 @@ export function GenerateSummaryButton({
     setViewMode('save');
   };
 
-  const handleGenerateSummary = async (appId: string) => {
+  const handleGenerateSummary = async (
+    appId: string,
+    failureMessage = 'Failed to generate summary. Please try again.',
+  ) => {
     setGenerating(appId);
     setError(null);
 
@@ -308,7 +322,7 @@ export function GenerateSummaryButton({
       setIsOpen(false);
     } catch (err) {
       console.error('Failed to generate summary:', err);
-      setError('Failed to generate summary. Please try again.');
+      setError(failureMessage);
     } finally {
       setGenerating(null);
     }
