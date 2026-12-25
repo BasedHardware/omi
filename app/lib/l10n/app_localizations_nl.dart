@@ -25,7 +25,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get conversationTab => 'Gesprek';
 
   @override
-  String get transcriptTab => 'Transcriptie';
+  String get transcriptTab => 'Transcript';
 
   @override
   String get actionItemsTab => 'Taken';
@@ -72,10 +72,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get clear => 'Wissen';
 
   @override
-  String get copyTranscript => 'Kopieer transcript';
+  String get copyTranscript => 'Transcript kopiëren';
 
   @override
-  String get copySummary => 'Kopieer samenvatting';
+  String get copySummary => 'Samenvatting kopiëren';
 
   @override
   String get copyConversationId => 'Gesprek-ID kopiëren';
@@ -96,7 +96,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get contentCopied => 'Inhoud gekopieerd naar klembord';
 
   @override
-  String get failedToUpdateStarred => 'Kan favorietenstatus niet bijwerken.';
+  String get failedToUpdateStarred => 'Kan de ster niet bijwerken.';
 
   @override
   String get conversationUrlNotShared => 'Gesprek-URL kon niet worden gedeeld.';
@@ -143,14 +143,14 @@ class AppLocalizationsNl extends AppLocalizations {
   String get editPerson => 'Persoon bewerken';
 
   @override
-  String get createPersonHint => 'Maak een nieuwe persoon aan en train Omi om hun stem te herkennen!';
+  String get createPersonHint => 'Maak een nieuwe persoon aan en leer Omi ook die stem te herkennen!';
 
   @override
   String get speechProfile => 'Stemprofiel';
 
   @override
   String sampleNumber(int number) {
-    return 'Monster $number';
+    return 'Fragment $number';
   }
 
   @override
@@ -181,13 +181,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get couldNotAccessFile => 'Kan het geselecteerde bestand niet openen';
 
   @override
-  String get askOmi => 'Vraag Omi';
+  String get askOmi => 'Vraag het Omi';
 
   @override
   String get done => 'Klaar';
 
   @override
-  String get disconnected => 'Verbroken';
+  String get disconnected => 'Niet verbonden';
 
   @override
   String get searching => 'Zoeken';
@@ -277,11 +277,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get noStarredConversations => 'Geen gesprekken met ster';
 
   @override
-  String get starConversationHint =>
-      'Om een gesprek als favoriet te markeren, open het en tik op het stericoon in de header.';
+  String get starConversationHint => 'Open een gesprek en tik op de ster bovenaan om het een ster te geven.';
 
   @override
-  String get searchConversations => 'Zoek gesprekken';
+  String get searchConversations => 'Gesprekken zoeken';
 
   @override
   String selectedCount(int count) {
@@ -312,7 +311,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get noMessagesYet => 'Nog geen berichten!\nWaarom begin je geen gesprek?';
 
   @override
-  String get deletingMessages => 'Uw berichten verwijderen uit het geheugen van Omi…';
+  String get deletingMessages => 'Je berichten worden uit het geheugen van Omi verwijderd…';
 
   @override
   String get messageCopied => '✨ Bericht gekopieerd naar klembord';
@@ -434,10 +433,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get email => 'E-mail';
 
   @override
-  String get customVocabulary => 'Aangepaste Woordenschat';
+  String get customVocabulary => 'Aangepaste woordenlijst';
 
   @override
-  String get identifyingOthers => 'Identificatie van Anderen';
+  String get identifyingOthers => 'Anderen herkennen';
 
   @override
   String get paymentMethods => 'Betaalmethoden';
@@ -470,7 +469,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get autoSync => 'Automatisch synchroniseren';
 
   @override
-  String get autoSyncDescription => 'Synchroniseer offline-opnamen automatisch wanneer je apparaat verbinding maakt';
+  String get autoSyncDescription => 'Synchroniseer offline opnames automatisch wanneer je apparaat verbinding maakt';
 
   @override
   String get omiButtonActions => 'Omi-knopacties';
@@ -616,10 +615,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pauseResume => 'Pauzeren/Hervatten';
 
   @override
-  String get starConversation => 'Gesprek als favoriet markeren';
+  String get starConversation => 'Gesprek een ster geven';
 
   @override
-  String get doubleTapAction => 'Dubbel tikken actie';
+  String get doubleTapAction => 'Actie bij dubbeltik';
 
   @override
   String get endAndProcess => 'Gesprek beëindigen en verwerken';
@@ -628,7 +627,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pauseResumeRecording => 'Opname pauzeren/hervatten';
 
   @override
-  String get starOngoing => 'Lopend gesprek als favoriet markeren';
+  String get starOngoing => 'Lopend gesprek een ster geven';
 
   @override
   String get off => 'Uit';
@@ -709,7 +708,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get createKeyToStart => 'Maak een sleutel aan om te beginnen';
 
   @override
-  String get createKey => 'Sleutel Maken';
+  String get createKey => 'Sleutel maken';
 
   @override
   String get docs => 'Documentatie';
@@ -784,7 +783,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get shareStatsMessage => 'Ik deel mijn Omi-statistieken! (omi.me - je altijd-aan AI-assistent)';
+  String get shareStatsMessage => 'Ik deel mijn Omi-statistieken! (omi.me - je AI-assistent die altijd aanstaat)';
 
   @override
   String get sharePeriodToday => 'Vandaag heeft Omi:';
@@ -828,7 +827,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get noLogFilesFound => 'Geen logbestanden gevonden.';
 
   @override
-  String get omiDebugLog => 'Omi debug-log';
+  String get omiDebugLog => 'Omi-debuglog';
 
   @override
   String get logShared => 'Log gedeeld';
@@ -840,7 +839,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get shareLogs => 'Logboeken delen';
 
   @override
-  String get debugLogCleared => 'Debug-log gewist';
+  String get debugLogCleared => 'Debuglog gewist';
 
   @override
   String get exportStarted => 'Export gestart. Dit kan enkele seconden duren…';
@@ -887,7 +886,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get urlCopied => 'URL gekopieerd';
 
   @override
-  String get apiKeyAuth => 'API-sleutel authenticatie';
+  String get apiKeyAuth => 'Authenticatie met API-sleutel';
 
   @override
   String get header => 'Koptekst';
@@ -902,7 +901,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get clientId => 'Client-ID';
 
   @override
-  String get clientSecret => 'Client-geheim';
+  String get clientSecret => 'Clientgeheim';
 
   @override
   String get useMcpApiKey => 'Gebruik je MCP API-sleutel';
@@ -980,7 +979,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get showDiscardedConversationsDesc =>
-      'Toon gefilterde gesprekken en gesprekken met achtergrondruis op het startscherm';
+      'Toon ook weggefilterde gesprekken en gesprekken met achtergrondruis op Home';
 
   @override
   String get shortConversationThreshold => 'Drempel voor korte gesprekken';
@@ -1149,7 +1148,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get howShouldOmiCallYou => 'Hoe moet Omi je noemen?';
 
   @override
-  String get enterYourName => 'Voer uw naam in';
+  String get enterYourName => 'Voer je naam in';
 
   @override
   String get nameCannotBeEmpty => 'Naam mag niet leeg zijn';
@@ -1159,7 +1158,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String calendarReadSelectionHelp(String calendar) {
-    return 'Geselecteerde agenda’s lezen. Nieuwe afspraken gebruiken $calendar.';
+    return 'Omi leest de geselecteerde agenda’s. Nieuwe afspraken komen in $calendar.';
   }
 
   @override
@@ -1217,7 +1216,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get defaultWorkspace => 'Standaard werkruimte';
+  String get defaultWorkspace => 'Standaardwerkruimte';
 
   @override
   String get tasksCreatedInWorkspace => 'Taken worden aangemaakt in deze werkruimte';
@@ -1226,14 +1225,14 @@ class AppLocalizationsNl extends AppLocalizations {
   String get defaultProjectOptional => 'Standaardproject (optioneel)';
 
   @override
-  String get leaveUnselectedTasks => 'Laat niet geselecteerd om taken zonder project aan te maken';
+  String get leaveUnselectedTasks => 'Selecteer niets om taken zonder project aan te maken';
 
   @override
   String get noProjectsInWorkspace => 'Geen projecten gevonden in deze werkruimte';
 
   @override
   String get conversationTimeoutDesc =>
-      'Kies hoe lang te wachten in stilte voordat een gesprek automatisch wordt beëindigd:';
+      'Kies hoelang Omi bij stilte wacht voordat een gesprek automatisch wordt beëindigd:';
 
   @override
   String get timeout2Minutes => '2 minuten';
@@ -1270,7 +1269,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String conversationEndAfterMinutes(int minutes) {
-    return 'Gesprekken eindigen nu na $minutes minuut/minuten stilte';
+    return 'Gesprekken eindigen nu na $minutes minuten stilte';
   }
 
   @override
@@ -1527,13 +1526,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get apiUrl => 'API-URL';
 
   @override
-  String get enterSttHttpEndpoint => 'Voer je STT HTTP-endpoint in';
+  String get enterSttHttpEndpoint => 'Voer je STT-HTTP-endpoint in';
 
   @override
   String get websocketUrl => 'WebSocket-URL';
 
   @override
-  String get enterLiveSttWebsocket => 'Voer je live STT WebSocket-endpoint in';
+  String get enterLiveSttWebsocket => 'Voer je WebSocket-endpoint voor live STT in';
 
   @override
   String get apiKey => 'API-sleutel';
@@ -1557,10 +1556,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get configuration => 'Configuratie';
 
   @override
-  String get requestConfiguration => 'Verzoek configuratie';
+  String get requestConfiguration => 'Verzoekconfiguratie';
 
   @override
-  String get responseSchema => 'Response schema';
+  String get responseSchema => 'Responsschema';
 
   @override
   String get modified => 'Aangepast';
@@ -1619,7 +1618,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get designingApp => 'App ontwerpen';
 
   @override
-  String get generatingIconStep => 'Icoon genereren';
+  String get generatingIconStep => 'Pictogram genereren';
 
   @override
   String get finalTouches => 'Laatste aanpassingen';
@@ -1640,7 +1639,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get whatShouldWeMake => 'Wat zullen we maken?';
 
   @override
-  String get appName => 'App Name';
+  String get appName => 'App-naam';
 
   @override
   String get description => 'Beschrijving';
@@ -1661,7 +1660,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get tailoredConversationSummaries => 'Op maat gemaakte gesprekssamenvattingen';
 
   @override
-  String get customChatbotPersonality => 'Aangepaste chatbot-persoonlijkheid';
+  String get customChatbotPersonality => 'Aangepaste chatbotpersoonlijkheid';
 
   @override
   String get makePublic => 'Openbaar maken';
@@ -1705,7 +1704,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get pairingSuccessful => 'KOPPELEN SUCCESVOL';
+  String get pairingSuccessful => 'KOPPELEN GELUKT';
 
   @override
   String errorConnectingAppleWatch(String error) {
@@ -1751,7 +1750,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get notificationsDesc =>
-      'Zodat Omi je gespreksamenvattingen, taakherinneringen en antwoorden van je apps kan sturen.';
+      'Zodat Omi je gesprekssamenvattingen, taakherinneringen en antwoorden van je apps kan sturen.';
 
   @override
   String get locationServiceDisabled => 'Locatieservice uitgeschakeld';
@@ -1803,10 +1802,11 @@ class AppLocalizationsNl extends AppLocalizations {
       'Het lijkt erop dat er meerdere sprekers in de opname zijn. Zorg ervoor dat je op een rustige locatie bent en probeer het opnieuw.';
 
   @override
-  String get discardedOnlyRecording => 'That recording was too short or empty to keep.';
+  String get discardedOnlyRecording => 'Die opname was te kort of leeg en is niet bewaard.';
 
   @override
-  String get tooShortDesc => 'Er is niet genoeg spraak gedetecteerd. Spreek meer en probeer het opnieuw.';
+  String get tooShortDesc =>
+      'Niet genoeg spraak om er een gesprek van te maken. Probeer 30 seconden of langer te praten.';
 
   @override
   String get invalidRecordingDesc => 'Zorg ervoor dat je minimaal 5 seconden en niet meer dan 90 seconden spreekt.';
@@ -1875,7 +1875,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get permissionRequestedExclaim => 'Toestemming gevraagd!';
 
   @override
-  String get microphonePermission => 'Microfoontoestemming';
+  String get microphonePermission => 'Toegang tot microfoon';
 
   @override
   String get permissionGrantedNow =>
@@ -1883,7 +1883,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get needMicrophonePermission =>
-      'We hebben microfoontoestemming nodig.\n\n1. Tik op \"Toestemming verlenen\"\n2. Sta toe op je iPhone\n3. Horloge-app sluit\n4. Heropen en tik op \"Doorgaan\"';
+      'We hebben toegang tot de microfoon nodig.\n\n1. Tik op \"Toestemming verlenen\"\n2. Sta dit toe op je iPhone\n3. De horloge-app wordt gesloten\n4. Open de app opnieuw en tik op \"Doorgaan\"';
 
   @override
   String get grantPermissionButton => 'Toestemming verlenen';
@@ -1893,7 +1893,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get troubleshootingSteps =>
-      'Probleemoplossing:\n\n1. Zorg dat Omi op je horloge is geïnstalleerd\n2. Open de Omi-app op je horloge\n3. Zoek naar de toestemmingspopup\n4. Tik op \"Toestaan\" wanneer gevraagd\n5. App op je horloge sluit - heropen deze\n6. Kom terug en tik op \"Doorgaan\" op je iPhone';
+      'Probleemoplossing:\n\n1. Zorg dat Omi op je horloge is geïnstalleerd\n2. Open de Omi-app op je horloge\n3. Zoek naar het toestemmingsvenster\n4. Tik op \"Toestaan\" wanneer daarom wordt gevraagd\n5. De app op je horloge wordt gesloten - open hem opnieuw\n6. Kom terug en tik op \"Doorgaan\" op je iPhone';
 
   @override
   String get recordingStartedSuccessfully => 'Opname succesvol gestart!';
@@ -2079,7 +2079,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get createActionItemTooltip => 'Nieuwe taak maken';
 
   @override
-  String get memoryManagement => 'Geheugenbeheer';
+  String get memoryManagement => 'Herinneringen beheren';
 
   @override
   String get filterMemories => 'Herinneringen filteren';
@@ -2093,7 +2093,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get publicMemories => 'Openbare herinneringen';
 
   @override
-  String get privateMemories => 'Privé herinneringen';
+  String get privateMemories => 'Privéherinneringen';
 
   @override
   String get makeAllPrivate => 'Alle herinneringen privé maken';
@@ -2224,10 +2224,10 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get translationNoticeMessage =>
-      'Omi vertaalt gesprekken naar uw primaire taal. Update deze op elk moment in Instellingen → Profielen.';
+      'Omi vertaalt gesprekken naar je primaire taal. Je kunt die altijd wijzigen in Instellingen → Profielen.';
 
   @override
-  String get pleaseCheckInternetConnection => 'Controleer uw internetverbinding en probeer het opnieuw';
+  String get pleaseCheckInternetConnection => 'Controleer je internetverbinding en probeer het opnieuw';
 
   @override
   String get pleaseSelectReason => 'Selecteer een reden';
@@ -2284,7 +2284,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get urlCopiedToClipboard => 'URL gekopieerd naar klembord';
 
   @override
-  String get exportTranscript => 'Transcriptie exporteren';
+  String get exportTranscript => 'Transcript exporteren';
 
   @override
   String get exportSummary => 'Samenvatting exporteren';
@@ -2302,10 +2302,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get generateSummary => 'Samenvatting genereren';
 
   @override
-  String get conversationNotFoundOrDeleted => 'Gesprek niet gevonden of is verwijderd';
+  String get conversationNotFoundOrDeleted => 'Gesprek niet gevonden of verwijderd';
 
   @override
-  String get deleteMemory => 'Geheugen verwijderen';
+  String get deleteMemory => 'Herinnering verwijderen';
 
   @override
   String get thisActionCannotBeUndone => 'Dit kan niet ongedaan worden gemaakt.';
@@ -2322,22 +2322,22 @@ class AppLocalizationsNl extends AppLocalizations {
   String get addYourFirstMemory => 'Voeg je eerste herinnering toe';
 
   @override
-  String get firmwareDisconnectUsb => 'USB ontkoppelen';
+  String get firmwareDisconnectUsb => 'USB loskoppelen';
 
   @override
-  String get firmwareUsbWarning => 'USB-verbinding tijdens updates kan uw apparaat beschadigen.';
+  String get firmwareUsbWarning => 'Een USB-verbinding tijdens het bijwerken kan je apparaat beschadigen.';
 
   @override
   String get firmwareBatteryRequirement => 'Batterij boven 30%';
 
   @override
-  String get firmwareEnsureBattery => 'Zorg ervoor dat uw apparaat 30% batterij heeft.';
+  String get firmwareEnsureBattery => 'Zorg ervoor dat de batterij van je apparaat op 30% staat.';
 
   @override
   String get firmwareStableConnection => 'Stabiele verbinding';
 
   @override
-  String get firmwareConnectWifi => 'Verbind met WiFi of mobiel netwerk.';
+  String get firmwareConnectWifi => 'Maak verbinding met wifi of een mobiel netwerk.';
 
   @override
   String failedToStartUpdate(String error) {
@@ -2345,7 +2345,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get beforeUpdateMakeSure => 'Voordat u update, zorg ervoor:';
+  String get beforeUpdateMakeSure => 'Controleer voor het bijwerken:';
 
   @override
   String get confirmed => 'Bevestigd!';
@@ -2416,7 +2416,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get noApiKeysYet => 'Nog geen API-sleutels. Maak er een aan om te integreren met uw app.';
+  String get noApiKeysYet => 'Nog geen API-sleutels';
 
   @override
   String get createKeyToGetStarted => 'Maak een sleutel aan om te beginnen';
@@ -2428,7 +2428,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get importDataFromOtherSources => 'Gegevens importeren uit andere bronnen';
 
   @override
-  String get debugAndDiagnostics => 'Debug & Diagnostiek';
+  String get debugAndDiagnostics => 'Debuggen & diagnostiek';
 
   @override
   String get autoDeletesAfter3Days => 'Wordt automatisch verwijderd na 3 dagen';
@@ -2454,13 +2454,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get connectAiAssistantsToData => 'Verbind AI-assistenten met je gegevens';
 
   @override
-  String get realTimeTranscript => 'Realtime transcriptie';
+  String get realTimeTranscript => 'Realtime transcript';
 
   @override
   String get experimental => 'Experimenteel';
 
   @override
-  String get transcriptionDiagnostics => 'Transcriptie-diagnostics';
+  String get transcriptionDiagnostics => 'Transcriptiediagnostiek';
 
   @override
   String get detailedDiagnosticMessages => 'Gedetailleerde diagnostische berichten';
@@ -2490,7 +2490,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get failedToUpdateDueDate => 'Kan vervaldatum niet bijwerken';
 
   @override
-  String get markIncomplete => 'Markeren als onvolledig';
+  String get markIncomplete => 'Markeren als niet voltooid';
 
   @override
   String get editDueDate => 'Vervaldatum bewerken';
@@ -2623,7 +2623,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get useMobileAppToCapture => 'Gebruik je mobiele app om audio vast te leggen';
 
   @override
-  String get showAll => 'Alles tonen →';
+  String get showAll => 'Alles tonen';
 
   @override
   String get noTasksForToday => 'Geen taken voor vandaag.\nVraag Omi om meer taken of maak ze handmatig aan.';
@@ -2765,7 +2765,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get checkBackLaterForNewApps => 'Kom later terug voor nieuwe apps';
 
   @override
-  String get pleaseCheckInternetConnectionAndTryAgain => 'Controleer je internetverbinding en probeer opnieuw';
+  String get pleaseCheckInternetConnectionAndTryAgain => 'Controleer je internetverbinding en probeer het opnieuw';
 
   @override
   String get createNewApp => 'Nieuwe app maken';
@@ -2795,7 +2795,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get aiPrompts => 'AI-prompts';
 
   @override
-  String get chatPrompt => 'Chat-prompt';
+  String get chatPrompt => 'Chatprompt';
 
   @override
   String get chatPromptPlaceholder =>
@@ -2806,10 +2806,10 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get conversationPromptPlaceholder =>
-      'Je bent een geweldige app, je krijgt een transcriptie en samenvatting van een gesprek…';
+      'Je bent een geweldige app, je krijgt een transcript en samenvatting van een gesprek…';
 
   @override
-  String get notificationScopes => 'Meldingsbereiken';
+  String get notificationScopes => 'Bereik van meldingen';
 
   @override
   String get appPrivacyAndTerms => 'App-privacy en -voorwaarden';
@@ -2835,11 +2835,11 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get submitAppPublicDescription =>
-      'Je app wordt beoordeeld en openbaar gemaakt. Je kunt het onmiddellijk gebruiken, zelfs tijdens de beoordeling!';
+      'Je app wordt beoordeeld en openbaar gemaakt. Je kunt de app meteen gebruiken, ook tijdens de beoordeling!';
 
   @override
   String get submitAppPrivateDescription =>
-      'Je app wordt beoordeeld en privé beschikbaar gemaakt voor jou. Je kunt het onmiddellijk gebruiken, zelfs tijdens de beoordeling!';
+      'Je app wordt beoordeeld en privé voor jou beschikbaar gemaakt. Je kunt de app meteen gebruiken, ook tijdens de beoordeling!';
 
   @override
   String get startEarning => 'Begin met verdienen! 💰';
@@ -2952,7 +2952,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get appPricingLabel => 'App-prijzen';
 
   @override
-  String get noneSelected => 'Geen geselecteerd';
+  String get noneSelected => 'Niets geselecteerd';
 
   @override
   String get appIdCopiedToClipboard => 'App-ID gekopieerd naar klembord';
@@ -3107,7 +3107,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get transcribing => 'Transcriberen…';
 
   @override
-  String get discardedConversation => 'Verwijderd gesprek';
+  String get discardedConversation => 'Weggefilterd gesprek';
 
   @override
   String get at => 'om';
@@ -3131,7 +3131,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get conversationDetails => 'Gespreksdetails';
 
   @override
-  String get transcript => 'Transcriptie';
+  String get transcript => 'Transcript';
 
   @override
   String segmentsCount(int count) {
@@ -3207,7 +3207,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get upgradeToPro => 'Upgraden naar Omi Pro';
 
   @override
-  String get getOmiDevice => 'Omi apparaat aanschaffen';
+  String get getOmiDevice => 'Omi-apparaat aanschaffen';
 
   @override
   String get loadingMemories => 'Herinneringen laden…';
@@ -3407,7 +3407,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get voiceAndPeople => 'Stem & Mensen';
 
   @override
-  String get teachOmiYourVoice => 'Leer Omi uw stem';
+  String get teachOmiYourVoice => 'Leer Omi je stem kennen';
 
   @override
   String get tellOmiWhoSaidIt => 'Vertel Omi wie het zei 🗣️';
@@ -3425,7 +3425,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get helpImproveOmiBySharing => 'Help Omi te verbeteren door geanonimiseerde analysegegevens te delen';
 
   @override
-  String get deleteAccount => 'Account Verwijderen';
+  String get deleteAccount => 'Account verwijderen';
 
   @override
   String get deleteYourAccountAndAllData => 'Verwijder uw account en alle gegevens';
@@ -3635,7 +3635,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get translated => 'vertaald';
 
   @override
-  String get liveTranscript => 'Live transcriptie';
+  String get liveTranscript => 'Live transcript';
 
   @override
   String segmentsSingular(String count) {
@@ -3710,13 +3710,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get settingsHeader => 'INSTELLINGEN';
 
   @override
-  String get plansAndBilling => 'Plannen & Facturering';
+  String get plansAndBilling => 'Abonnementen en facturering';
 
   @override
   String get calendarIntegration => 'Agenda-integratie';
 
   @override
-  String get dailySummary => 'Dagelijkse samenvatting';
+  String get dailySummary => 'Dagsamenvatting';
 
   @override
   String get developer => 'Ontwikkelaar';
@@ -3757,7 +3757,7 @@ class AppLocalizationsNl extends AppLocalizations {
       'Ontvang een gepersonaliseerde samenvatting van je dagelijkse gesprekken als melding.';
 
   @override
-  String get deliveryTime => 'Bezorgtijd';
+  String get deliveryTime => 'Tijdstip';
 
   @override
   String get subscription => 'Abonnement';
@@ -3838,26 +3838,26 @@ class AppLocalizationsNl extends AppLocalizations {
   String get capabilities => 'Mogelijkheden';
 
   @override
-  String get previewScreenshots => 'Voorbeeld schermafbeeldingen';
+  String get previewScreenshots => 'Voorbeeldscreenshots';
 
   @override
-  String get holdOnPreparingForm => 'Even geduld, we bereiden het formulier voor u voor';
+  String get holdOnPreparingForm => 'Even geduld, we zetten het formulier voor je klaar';
 
   @override
   String get bySubmittingYouAgreeToOmi => 'Door in te dienen, gaat u akkoord met Omi ';
 
   @override
-  String get termsAndPrivacyPolicy => 'Voorwaarden en Privacybeleid';
+  String get termsAndPrivacyPolicy => 'Voorwaarden en privacybeleid';
 
   @override
   String get helpsDiagnoseIssuesAutoDeletes =>
       'Helpt bij het diagnosticeren van problemen. Wordt na 3 dagen automatisch verwijderd.';
 
   @override
-  String get manageYourApp => 'Beheer uw app';
+  String get manageYourApp => 'Je app beheren';
 
   @override
-  String get updatingYourApp => 'Uw app bijwerken';
+  String get updatingYourApp => 'Je app bijwerken';
 
   @override
   String get fetchingYourAppDetails => 'App-details ophalen';
@@ -3897,7 +3897,7 @@ class AppLocalizationsNl extends AppLocalizations {
       'Abonnement succesvol geannuleerd. Het blijft actief tot het einde van de huidige factureringsperiode.';
 
   @override
-  String get failedToCancelSubscription => 'Annuleren van abonnement mislukt. Probeer het opnieuw.';
+  String get failedToCancelSubscription => 'Abonnement opzeggen mislukt. Probeer het opnieuw.';
 
   @override
   String get invalidPaymentUrl => 'Ongeldige betalings-URL';
@@ -3906,7 +3906,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get permissionsAndTriggers => 'Machtigingen & triggers';
 
   @override
-  String get chatFeatures => 'Chat-functies';
+  String get chatFeatures => 'Chatfuncties';
 
   @override
   String get uninstall => 'Verwijderen';
@@ -3927,27 +3927,28 @@ class AppLocalizationsNl extends AppLocalizations {
   String get featuredLabel => 'UITGELICHT';
 
   @override
-  String get cancelSubscriptionQuestion => 'Abonnement annuleren?';
+  String get cancelSubscriptionQuestion => 'Abonnement opzeggen?';
 
   @override
   String get cancelSubscriptionConfirmation => 'U behoudt toegang tot het einde van uw huidige factureringsperiode.';
 
   @override
-  String get cancelSubscriptionButton => 'Abonnement annuleren';
+  String get cancelSubscriptionButton => 'Abonnement opzeggen';
 
   @override
   String get cancelling => 'Annuleren…';
 
   @override
   String get betaTesterMessage =>
-      'U bent een bètatester voor deze app. Deze is nog niet openbaar. Deze wordt openbaar na goedkeuring.';
+      'Je bent bètatester voor deze app. De app is nog niet openbaar en wordt dat na goedkeuring.';
 
   @override
   String get appUnderReviewMessage =>
-      'Uw app wordt beoordeeld en is alleen voor u zichtbaar. Deze wordt openbaar na goedkeuring.';
+      'Je app wordt beoordeeld en is alleen voor jou zichtbaar. Na goedkeuring wordt de app openbaar.';
 
   @override
-  String get appRejectedMessage => 'Uw app is afgewezen. Werk de gegevens bij en dien opnieuw in ter beoordeling.';
+  String get appRejectedMessage =>
+      'Je app is afgewezen. Werk de gegevens bij en dien de app opnieuw in ter beoordeling.';
 
   @override
   String get invalidIntegrationUrl => 'Ongeldige integratie-URL';
@@ -3977,22 +3978,22 @@ class AppLocalizationsNl extends AppLocalizations {
   String get failedToSubmitReview => 'Verzenden van recensie mislukt. Probeer het opnieuw.';
 
   @override
-  String get addYourReview => 'Voeg uw beoordeling toe';
+  String get addYourReview => 'Voeg je recensie toe';
 
   @override
-  String get editYourReview => 'Bewerk uw beoordeling';
+  String get editYourReview => 'Bewerk je recensie';
 
   @override
   String get writeAReviewOptional => 'Schrijf een beoordeling (optioneel)';
 
   @override
-  String get submitReview => 'Beoordeling verzenden';
+  String get submitReview => 'Recensie verzenden';
 
   @override
-  String get updateReview => 'Beoordeling bijwerken';
+  String get updateReview => 'Recensie bijwerken';
 
   @override
-  String get yourReview => 'Uw beoordeling';
+  String get yourReview => 'Je recensie';
 
   @override
   String get anonymousUser => 'Anonieme gebruiker';
@@ -4072,7 +4073,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String failedToCreateApiKey(String error) {
-    return 'Kan provider API-sleutel niet maken: $error';
+    return 'Kan API-sleutel van provider niet maken: $error';
   }
 
   @override
@@ -4087,26 +4088,26 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get omiApiKeys => 'Omi API-sleutels';
+  String get omiApiKeys => 'Omi-API-sleutels';
 
   @override
   String get apiKeysDescription =>
-      'API-sleutels worden gebruikt voor authenticatie wanneer uw app communiceert met de Omi-server. Ze stellen uw applicatie in staat om herinneringen te maken en veilig toegang te krijgen tot andere Omi-services.';
+      'API-sleutels worden gebruikt voor authenticatie wanneer je app communiceert met de Omi-server. Hiermee kan je app herinneringen maken en veilig andere Omi-diensten gebruiken.';
 
   @override
-  String get aboutOmiApiKeys => 'Over Omi API-sleutels';
+  String get aboutOmiApiKeys => 'Over Omi-API-sleutels';
 
   @override
-  String get yourNewKey => 'Uw nieuwe sleutel:';
+  String get yourNewKey => 'Je nieuwe sleutel:';
 
   @override
   String get copyToClipboard => 'Kopiëren naar klembord';
 
   @override
-  String get pleaseCopyKeyNow => 'Kopieer het nu en schrijf het ergens veilig op. ';
+  String get pleaseCopyKeyNow => 'Kopieer de sleutel nu en schrijf hem ergens veilig op. ';
 
   @override
-  String get willNotSeeAgain => 'U zult het niet meer kunnen zien.';
+  String get willNotSeeAgain => 'Je kunt de sleutel hierna niet meer bekijken.';
 
   @override
   String get revokeKey => 'Sleutel intrekken';
@@ -4147,12 +4148,12 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String makeItemPublicExplanation(String item) {
-    return 'Als u $item openbaar maakt, kan het door iedereen worden gebruikt';
+    return 'Als je deze $item openbaar maakt, kan iedereen hem gebruiken';
   }
 
   @override
   String makeItemPrivateExplanation(String item) {
-    return 'Als u $item nu privé maakt, werkt het voor niemand meer en is het alleen voor u zichtbaar';
+    return 'Als je deze $item nu privé maakt, werkt hij voor niemand meer en is hij alleen voor jou zichtbaar';
   }
 
   @override
@@ -4170,7 +4171,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String deleteItemConfirmation(String item) {
-    return '$item wordt verwijderd. Dit kan niet ongedaan worden gemaakt.';
+    return 'Deze $item wordt verwijderd. Dit kan niet ongedaan worden gemaakt.';
   }
 
   @override
@@ -4202,7 +4203,8 @@ class AppLocalizationsNl extends AppLocalizations {
   String get keyCreated => 'Sleutel aangemaakt';
 
   @override
-  String get keyCreatedMessage => 'Uw nieuwe sleutel is aangemaakt. Kopieer deze nu. U kunt deze niet meer zien.';
+  String get keyCreatedMessage =>
+      'Je nieuwe sleutel is aangemaakt. Kopieer hem nu. Je kunt hem hierna niet meer bekijken.';
 
   @override
   String get keyWord => 'Sleutel';
@@ -4275,10 +4277,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get apiKeyCreated => 'API-sleutel aangemaakt!';
 
   @override
-  String get saveKeyWarning => 'Sla deze sleutel nu op! U kunt hem niet meer zien.';
+  String get saveKeyWarning => 'Sla deze sleutel nu op! Je kunt hem hierna niet meer bekijken.';
 
   @override
-  String get yourApiKey => 'UW API-SLEUTEL';
+  String get yourApiKey => 'JE API-SLEUTEL';
 
   @override
   String get tapToCopy => 'Tik om te kopiëren';
@@ -4290,13 +4292,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get createApiKey => 'API-sleutel maken';
 
   @override
-  String get accessDataProgrammatically => 'Toegang tot uw gegevens via programmering';
+  String get accessDataProgrammatically => 'Programmatische toegang tot je gegevens';
 
   @override
   String get keyNameLabel => 'SLEUTELNAAM';
 
   @override
-  String get keyNamePlaceholder => 'bijv., Mijn app-integratie';
+  String get keyNamePlaceholder => 'bijv. Mijn app-integratie';
 
   @override
   String get permissionsLabel => 'MACHTIGINGEN';
@@ -4316,7 +4318,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get omiTraining => 'Omi Training';
+  String get omiTraining => 'Omi-training';
 
   @override
   String get trainingDataProgram => 'Trainingsdataprogramma';
@@ -4340,7 +4342,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get thankYouRequestUnderReview =>
-      'Bedankt! Uw verzoek wordt beoordeeld. We laten u weten wanneer het is goedgekeurd.';
+      'Bedankt! Je verzoek wordt beoordeeld. We laten je weten wanneer het is goedgekeurd.';
 
   @override
   String planRemainsActiveUntil(String date) {
@@ -4357,7 +4359,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get subscriptionSetToCancel => 'Uw abonnement wordt aan het einde van de periode geannuleerd.';
 
   @override
-  String get switchedToOnDevice => 'Overgeschakeld naar transcriptie op apparaat';
+  String get switchedToOnDevice => 'Overgeschakeld naar transcriptie op het apparaat';
 
   @override
   String get couldNotSwitchToFreePlan => 'Kon niet overschakelen naar gratis abonnement. Probeer het opnieuw.';
@@ -4391,7 +4393,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get confirmUpgrade => 'Upgrade bevestigen';
 
   @override
-  String get confirmPlanChange => 'Planwijziging bevestigen';
+  String get confirmPlanChange => 'Wijziging van abonnement bevestigen';
 
   @override
   String get confirmAndProceed => 'Bevestigen en doorgaan';
@@ -4400,10 +4402,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get upgradeScheduled => 'Upgrade gepland';
 
   @override
-  String get changePlan => 'Plan wijzigen';
+  String get changePlan => 'Abonnement wijzigen';
 
   @override
-  String get upgradeAlreadyScheduled => 'Uw upgrade naar het jaarabonnement is al gepland';
+  String get upgradeAlreadyScheduled => 'Je upgrade naar het jaarabonnement is al gepland';
 
   @override
   String get youAreOnUnlimitedPlan => 'U bent op het Unlimited-abonnement.';
@@ -4445,19 +4447,19 @@ class AppLocalizationsNl extends AppLocalizations {
   String get unlimitedConversations => 'Onbeperkte gesprekken';
 
   @override
-  String get askOmiAnything => 'Vraag Omi alles over uw leven';
+  String get askOmiAnything => 'Vraag Omi alles over je leven';
 
   @override
   String get unlockOmiInfiniteMemory => 'Onbeperkte herinneringen';
 
   @override
-  String get youreOnAnnualPlan => 'U bent op het jaarabonnement';
+  String get youreOnAnnualPlan => 'Je hebt het jaarabonnement';
 
   @override
   String get alreadyBestValuePlan => 'U heeft al het beste abonnement qua waarde. Geen wijzigingen nodig.';
 
   @override
-  String get unableToLoadPlans => 'Kan plannen niet laden';
+  String get unableToLoadPlans => 'Kan abonnementen niet laden';
 
   @override
   String get checkConnectionTryAgain => 'Controleer je verbinding en probeer het opnieuw.';
@@ -4541,7 +4543,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get summaryNotFound => 'Samenvatting niet gevonden';
 
   @override
-  String get yourDaysJourney => 'Uw dagreis';
+  String get yourDaysJourney => 'Je route van de dag';
 
   @override
   String get highlights => 'Hoogtepunten';
@@ -4569,7 +4571,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String accessesDataTypes(String dataTypes) {
-    return 'Toegang tot $dataTypes';
+    return 'Heeft toegang tot $dataTypes';
   }
 
   @override
@@ -4579,12 +4581,12 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String accessesAndTriggeredBy(String accessDescription, String triggerDescription) {
-    return '$accessDescription en is $triggerDescription.';
+    return '$accessDescription en wordt $triggerDescription.';
   }
 
   @override
   String isTriggeredBy(String triggerDescription) {
-    return 'Wordt $triggerDescription geactiveerd.';
+    return 'Wordt $triggerDescription.';
   }
 
   @override
@@ -4607,7 +4609,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String premiumMinsLeft(int count) {
-    return '$count premium minuten over.';
+    return '$count premiumminuten over.';
   }
 
   @override
@@ -4644,7 +4646,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deleteImportedData => 'Geïmporteerde gegevens verwijderen';
 
   @override
-  String get statusPending => 'In behandeling';
+  String get statusPending => 'In wachtrij';
 
   @override
   String get statusProcessing => 'Verwerken';
@@ -4667,7 +4669,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get nameMustBeBetweenCharacters => 'Naam moet tussen 2 en 40 tekens zijn';
 
   @override
-  String get deleteSampleQuestion => 'Voorbeeld verwijderen?';
+  String get deleteSampleQuestion => 'Fragment verwijderen?';
 
   @override
   String deleteSampleConfirmation(String name) {
@@ -4752,7 +4754,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get firmwareUpdateWarning =>
-      'Sluit de app niet en schakel het apparaat niet uit. Dit kan uw apparaat beschadigen.';
+      'Sluit de app niet en zet het apparaat niet uit. Dit kan je apparaat beschadigen.';
 
   @override
   String get firmwareUpdated => 'Firmware bijgewerkt';
@@ -4763,7 +4765,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get yourDeviceIsUpToDate => 'Uw apparaat is up-to-date';
+  String get yourDeviceIsUpToDate => 'Je apparaat is up-to-date';
 
   @override
   String get currentVersion => 'Huidige versie';
@@ -4787,7 +4789,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get checkingForUpdates => 'Controleren op updates';
 
   @override
-  String get checkingFirmwareVersion => 'Firmware-versie controleren…';
+  String get checkingFirmwareVersion => 'Firmwareversie controleren…';
 
   @override
   String get firmwareUpdate => 'Firmware-update';
@@ -4797,7 +4799,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get connectPaymentMethodInfo =>
-      'Verbind hieronder een betaalmethode om uitbetalingen voor uw apps te ontvangen.';
+      'Verbind hieronder een betaalmethode om uitbetalingen voor je apps te ontvangen.';
 
   @override
   String get selectedPaymentMethod => 'Geselecteerde betaalmethode';
@@ -4818,7 +4820,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get setActive => 'Instellen als actief';
 
   @override
-  String get getPaidThroughStripe => 'Ontvang betalingen voor uw app-verkopen via Stripe';
+  String get getPaidThroughStripe => 'Ontvang betalingen voor je app-verkopen via Stripe';
 
   @override
   String get monthlyPayouts => 'Maandelijkse uitbetalingen';
@@ -4831,13 +4833,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get secureAndReliable => 'Veilig en betrouwbaar';
 
   @override
-  String get stripeSecureDescription => 'Stripe zorgt voor veilige en tijdige overdrachten van uw app-inkomsten';
+  String get stripeSecureDescription => 'Stripe zorgt ervoor dat je app-inkomsten veilig en op tijd worden overgemaakt';
 
   @override
-  String get selectYourCountry => 'Selecteer uw land';
+  String get selectYourCountry => 'Selecteer je land';
 
   @override
-  String get countrySelectionPermanent => 'Uw landselectie is permanent en kan later niet worden gewijzigd.';
+  String get countrySelectionPermanent => 'De keuze van je land is definitief en kan later niet worden gewijzigd.';
 
   @override
   String get byClickingConnectNow => 'Door op \"Nu verbinden\" te klikken gaat u akkoord met';
@@ -4849,14 +4851,14 @@ class AppLocalizationsNl extends AppLocalizations {
   String get errorConnectingToStripe => 'Fout bij verbinden met Stripe! Probeer het later opnieuw.';
 
   @override
-  String get connectingYourStripeAccount => 'Uw Stripe-account verbinden';
+  String get connectingYourStripeAccount => 'Je Stripe-account verbinden';
 
   @override
   String get stripeOnboardingInstructions =>
-      'Voltooi het Stripe-onboardingproces in uw browser. Deze pagina wordt automatisch bijgewerkt zodra het proces is voltooid.';
+      'Voltooi de aanmelding bij Stripe in je browser. Deze pagina wordt automatisch bijgewerkt zodra je klaar bent.';
 
   @override
-  String get failedTryAgain => 'Mislukt? Probeer opnieuw';
+  String get failedTryAgain => 'Mislukt? Probeer het opnieuw';
 
   @override
   String get illDoItLater => 'Ik doe het later';
@@ -4866,7 +4868,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get stripeReadyForPayments =>
-      'Uw Stripe-account is nu klaar om betalingen te ontvangen. U kunt direct beginnen met verdienen aan uw app-verkopen.';
+      'Je Stripe-account is nu klaar om betalingen te ontvangen. Je kunt direct beginnen met verdienen aan je app-verkopen.';
 
   @override
   String get updateStripeDetails => 'Stripe-gegevens bijwerken';
@@ -4968,16 +4970,16 @@ class AppLocalizationsNl extends AppLocalizations {
   String get showLess => 'toon minder ↑';
 
   @override
-  String get loadingYourRecording => 'Uw opname laden…';
+  String get loadingYourRecording => 'Je opname laden…';
 
   @override
-  String get photoDiscardedMessage => 'Deze foto is verwijderd omdat deze niet significant was.';
+  String get photoDiscardedMessage => 'Deze foto is weggefilterd omdat er niets belangrijks op stond.';
 
   @override
   String get analyzing => 'Analyseren…';
 
   @override
-  String get searchCountries => 'Landen zoeken...';
+  String get searchCountries => 'Landen zoeken';
 
   @override
   String get checkingAppleWatch => 'Apple Watch controleren…';
@@ -5015,7 +5017,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String errorCheckingConnection(String error) {
-    return 'Fout bij controleren verbinding: $error';
+    return 'Fout bij controleren van verbinding: $error';
   }
 
   @override
@@ -5042,7 +5044,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get dontAskAgain => 'Niet opnieuw vragen';
 
   @override
-  String get waitingForTranscriptOrPhotos => 'Wachten op transcriptie of foto\'s…';
+  String get waitingForTranscriptOrPhotos => 'Wachten op transcript of foto\'s…';
 
   @override
   String get noSummaryYet => 'Nog geen samenvatting';
@@ -5053,7 +5055,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get testConversationPrompt => 'Test een gespreks-prompt';
+  String get testConversationPrompt => 'Gespreksprompt testen';
 
   @override
   String get prompt => 'Prompt';
@@ -5130,7 +5132,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String wrappedTopPercentUser(String percentile) {
-    return 'Top $percentile% gebruiker';
+    return 'Gebruiker in de top $percentile%';
   }
 
   @override
@@ -5149,14 +5151,14 @@ class AppLocalizationsNl extends AppLocalizations {
   String get wrappedActionItems => 'Taken';
 
   @override
-  String get wrappedTasksCreated => 'aangemaakte taken';
+  String get wrappedTasksCreated => 'taken aangemaakt';
 
   @override
   String get wrappedCompleted => 'voltooid';
 
   @override
   String wrappedCompletionRate(String rate) {
-    return '$rate% voltooiingspercentage';
+    return '$rate% voltooid';
   }
 
   @override
@@ -5169,7 +5171,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get wrappedMyBuddies => 'Mijn vrienden';
 
   @override
-  String get wrappedCouldntStopTalkingAbout => 'Kon niet stoppen met praten over';
+  String get wrappedCouldntStopTalkingAbout => 'Hier raakte je niet over uitgepraat';
 
   @override
   String get wrappedShow => 'SERIE';
@@ -5196,13 +5198,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get wrappedStruggle => 'Uitdaging';
 
   @override
-  String get wrappedButYouPushedThrough => 'Maar je hebt het gehaald 💪';
+  String get wrappedButYouPushedThrough => 'Maar je hebt doorgezet 💪';
 
   @override
   String get wrappedWin => 'Overwinning';
 
   @override
-  String get wrappedYouDidIt => 'Je hebt het gedaan! 🎉';
+  String get wrappedYouDidIt => 'Het is je gelukt! 🎉';
 
   @override
   String get wrappedTopPhrases => 'Top 5 zinnen';
@@ -5229,19 +5231,19 @@ class AppLocalizationsNl extends AppLocalizations {
   String get wrappedWinLabel => 'OVERWINNING';
 
   @override
-  String get wrappedTopPhrasesLabel => 'TOP ZINNEN';
+  String get wrappedTopPhrasesLabel => 'MEEST GEZEGD';
 
   @override
   String get wrappedLetsHitRewind => 'Laten we terugspoelen naar je';
 
   @override
-  String get wrappedGenerateMyWrapped => 'Genereer mijn Wrapped';
+  String get wrappedGenerateMyWrapped => 'Mijn Wrapped maken';
 
   @override
   String get wrappedProcessingDefault => 'Verwerken…';
 
   @override
-  String get wrappedCreatingYourStory => 'Je 2025\nverhaal maken…';
+  String get wrappedCreatingYourStory => 'Je verhaal van\n2025 maken…';
 
   @override
   String get wrappedSomethingWentWrong => 'Er ging iets\nmis';
@@ -5256,7 +5258,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get wrappedNoDataAvailable => 'Geen gegevens beschikbaar';
 
   @override
-  String get wrappedOmiLifeRecap => 'Omi levenssamenvatting';
+  String get wrappedOmiLifeRecap => 'Omi-levensoverzicht';
 
   @override
   String get wrappedSwipeUpToBegin => 'Veeg omhoog om te beginnen';
@@ -5322,7 +5324,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get wrappedAGreatDay => 'Een geweldige dag';
 
   @override
-  String get wrappedGettingItDone => 'Het gedaan krijgen';
+  String get wrappedGettingItDone => 'Lekker veel gedaan';
 
   @override
   String get wrappedAChallenge => 'Een uitdaging';
@@ -5337,7 +5339,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get wrappedYouHadFunnyMoments => 'Je had grappige momenten dit jaar!';
 
   @override
-  String get wrappedWeveAllBeenThere => 'We zijn er allemaal geweest!';
+  String get wrappedWeveAllBeenThere => 'Dat kennen we allemaal!';
 
   @override
   String get wrappedFriend => 'Vriend';
@@ -5385,13 +5387,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get wrappedObsessionsLabelUpper => 'OBSESSIES';
 
   @override
-  String get wrappedStruggleLabelUpper => 'STRIJD';
+  String get wrappedStruggleLabelUpper => 'UITDAGING';
 
   @override
   String get wrappedWinLabelUpper => 'OVERWINNING';
 
   @override
-  String get wrappedTopPhrasesLabelUpper => 'TOP ZINNEN';
+  String get wrappedTopPhrasesLabelUpper => 'MEEST GEZEGD';
 
   @override
   String get wrappedYourHeader => 'Je';
@@ -5415,16 +5417,16 @@ class AppLocalizationsNl extends AppLocalizations {
   String get wrappedBiggestHeader => 'Grootste';
 
   @override
-  String get wrappedStruggleHeader => 'Strijd';
+  String get wrappedStruggleHeader => 'Uitdaging';
 
   @override
   String get wrappedWinHeader => 'Overwinning';
 
   @override
-  String get wrappedButYouPushedThroughEmoji => 'Maar je hebt het gered 💪';
+  String get wrappedButYouPushedThroughEmoji => 'Maar je hebt doorgezet 💪';
 
   @override
-  String get wrappedYouDidItEmoji => 'Je hebt het gedaan! 🎉';
+  String get wrappedYouDidItEmoji => 'Het is je gelukt! 🎉';
 
   @override
   String get wrappedHours => 'uren';
@@ -5659,7 +5661,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String etaLabel(String time) {
-    return 'ETA: $time';
+    return 'Resterend: $time';
   }
 
   @override
@@ -5681,10 +5683,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get processedFilesDeleted => 'Verwerkte bestanden verwijderd';
 
   @override
-  String get deviceNotResponding => 'Apparaat reageerde niet. Probeer opnieuw.';
+  String get deviceNotResponding => 'Apparaat reageerde niet. Probeer het opnieuw.';
 
   @override
-  String get sdCardProcessing => 'SD-kaart verwerking';
+  String get sdCardProcessing => 'SD-kaart verwerken';
 
   @override
   String sdCardProcessingMessage(int count) {
@@ -5748,7 +5750,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String estimatedMinutes(int count) {
-    return '~$count minuut/minuten';
+    return '~$count min';
   }
 
   @override
@@ -5799,10 +5801,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get sendSummary => 'Verstuur samenvatting';
 
   @override
-  String get debugModeDetected => 'Debug-modus gedetecteerd';
+  String get debugModeDetected => 'Debugmodus gedetecteerd';
 
   @override
-  String get performanceReduced => 'Prestaties kunnen verminderd zijn';
+  String get performanceReduced => 'Prestaties 5-10x lager. Gebruik de releasemodus.';
 
   @override
   String autoClosingInSeconds(int seconds) {
@@ -5813,7 +5815,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get modelRequired => 'Model vereist';
 
   @override
-  String get downloadWhisperModel => 'Download een whisper-model om on-device transcriptie te gebruiken';
+  String get downloadWhisperModel => 'Download een Whisper-model voordat je opslaat.';
 
   @override
   String get deviceNotCompatible => 'Je apparaat is niet compatibel met on-device transcriptie';
@@ -5837,7 +5839,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onDeviceSlower => 'On-device transcriptie kan trager zijn op dit apparaat.';
 
   @override
-  String get batteryUsageHigher => 'Batterijverbruik zal hoger zijn dan cloud transcriptie.';
+  String get batteryUsageHigher => 'Het batterijverbruik is hoger dan bij cloudtranscriptie.';
 
   @override
   String get considerOmiCloud => 'Overweeg Omi Cloud te gebruiken voor betere prestaties.';
@@ -5855,10 +5857,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deviceMayWarmUp => 'Apparaat kan warm worden tijdens langdurig gebruik.';
 
   @override
-  String get speedAccuracyLower => 'Snelheid en nauwkeurigheid kunnen lager zijn dan Cloud-modellen.';
+  String get speedAccuracyLower => 'Snelheid en nauwkeurigheid kunnen lager zijn dan bij cloudmodellen.';
 
   @override
-  String get cloudProvider => 'Cloud-provider';
+  String get cloudProvider => 'Cloudprovider';
 
   @override
   String get viewUsage => 'Bekijk gebruik';
@@ -5927,13 +5929,14 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deviceNotCompatibleTitle => 'Apparaat niet compatibel';
 
   @override
-  String get deviceNotMeetRequirements => 'Je apparaat voldoet niet aan de vereisten voor on-device transcriptie.';
+  String get deviceNotMeetRequirements =>
+      'Je apparaat voldoet niet aan de vereisten voor transcriptie op het apparaat.';
 
   @override
-  String get transcriptionSlowerOnDevice => 'On-device transcriptie kan langzamer zijn op dit apparaat.';
+  String get transcriptionSlowerOnDevice => 'Transcriptie op dit apparaat kan langzamer zijn.';
 
   @override
-  String get computationallyIntensive => 'On-device transcriptie is rekenintensief.';
+  String get computationallyIntensive => 'Transcriptie op het apparaat vraagt veel rekenkracht.';
 
   @override
   String get batteryDrainSignificantly => 'Batterijverbruik zal aanzienlijk toenemen.';
@@ -5950,7 +5953,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get modelTooLargeWarning =>
-      'Dit model is groot en kan de app laten crashen of zeer langzaam werken op mobiele apparaten.\n\nsmall of base wordt aanbevolen.';
+      'Dit model is groot en kan de app laten crashen of zeer langzaam werken op mobiele apparaten.\n\n\"small\" of \"base\" wordt aanbevolen.';
 
   @override
   String get nativeEngineNoDownload =>
@@ -6000,13 +6003,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get useTemplateFrom => 'Gebruik sjabloon van';
 
   @override
-  String get selectProviderTemplate => 'Selecteer een provider sjabloon…';
+  String get selectProviderTemplate => 'Selecteer een providersjabloon…';
 
   @override
-  String get quicklyPopulateResponse => 'Snel invullen met bekend provider antwoordformaat';
+  String get quicklyPopulateResponse => 'Snel invullen met het bekende antwoordformaat van een provider';
 
   @override
-  String get quicklyPopulateRequest => 'Snel invullen met bekend provider verzoekformaat';
+  String get quicklyPopulateRequest => 'Snel invullen met het bekende verzoekformaat van een provider';
 
   @override
   String get invalidJsonError => 'Ongeldige JSON';
@@ -6025,7 +6028,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get device => 'Apparaat';
 
   @override
-  String get chatAssistantsTitle => 'Chat-assistenten';
+  String get chatAssistantsTitle => 'Chatassistenten';
 
   @override
   String get permissionReadConversations => 'Gesprekken lezen';
@@ -6212,13 +6215,13 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get knowledgeGraphWillBuildAutomatically =>
-      'Uw kennisgrafiek wordt automatisch opgebouwd wanneer u nieuwe herinneringen maakt.';
+      'Je kennisgrafiek wordt automatisch opgebouwd wanneer je nieuwe herinneringen maakt.';
 
   @override
   String get buildGraphButton => 'Grafiek bouwen';
 
   @override
-  String get checkOutMyMemoryGraph => 'Bekijk mijn geheugengrafiek!';
+  String get checkOutMyMemoryGraph => 'Bekijk mijn herinneringengrafiek!';
 
   @override
   String get getButton => 'Download';
@@ -6238,7 +6241,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get editYourReply => 'Antwoord bewerken';
 
   @override
-  String get replyToReview => 'Reageer op review';
+  String get replyToReview => 'Reageren op recensie';
 
   @override
   String get rateAndReviewThisApp => 'Beoordeel en recenseer deze app';
@@ -6344,7 +6347,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String setDefaultAppContent(String appName) {
-    return '$appName instellen als je standaard samenvattingsapp?\n\nDeze app wordt automatisch gebruikt voor alle toekomstige gesprekssamenvattingen.';
+    return '$appName instellen als je standaardapp voor samenvattingen?\n\nDeze app wordt automatisch gebruikt voor alle toekomstige gesprekssamenvattingen.';
   }
 
   @override
@@ -6352,11 +6355,11 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String setAsDefaultSuccess(String appName) {
-    return '$appName ingesteld als standaard samenvattingsapp';
+    return '$appName ingesteld als standaardapp voor samenvattingen';
   }
 
   @override
-  String get createCustomTemplate => 'Aangepast sjabloon maken';
+  String get createCustomTemplate => 'Aangepaste sjabloon maken';
 
   @override
   String get allTemplates => 'Alle sjablonen';
@@ -6397,10 +6400,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get tagOtherSegments => 'Andere segmenten taggen';
 
   @override
-  String get managePeople => 'Personen beheren';
+  String get managePeople => 'Mensen beheren';
 
   @override
-  String get shareViaSms => 'Delen via SMS';
+  String get shareViaSms => 'Delen via sms';
 
   @override
   String get selectContactsToShareSummary => 'Selecteer contacten om je gesprekssamenvatting te delen';
@@ -6414,7 +6417,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get clearAllSelection => 'Alles wissen';
+  String get clearAllSelection => 'Selectie wissen';
 
   @override
   String get selectContactsToShare => 'Selecteer contacten om te delen';
@@ -6430,19 +6433,19 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get contactsPermissionRequired => 'Contactentoestemming vereist';
+  String get contactsPermissionRequired => 'Toegang tot contacten vereist';
 
   @override
-  String get contactsPermissionRequiredForSms => 'Contactentoestemming is vereist om via SMS te delen';
+  String get contactsPermissionRequiredForSms => 'Om via sms te delen is toegang tot je contacten nodig';
 
   @override
-  String get grantContactsPermissionForSms => 'Geef contactentoestemming om via SMS te delen';
+  String get grantContactsPermissionForSms => 'Geef toegang tot je contacten om via sms te delen';
 
   @override
   String get noContactsWithPhoneNumbers => 'Geen contacten met telefoonnummers gevonden';
 
   @override
-  String get noContactsMatchSearch => 'Geen contacten komen overeen met uw zoekopdracht';
+  String get noContactsMatchSearch => 'Geen contacten gevonden voor je zoekopdracht';
 
   @override
   String get failedToLoadContacts => 'Kan contacten niet laden';
@@ -6451,11 +6454,11 @@ class AppLocalizationsNl extends AppLocalizations {
   String get failedToPrepareConversationForSharing => 'Kan gesprek niet voorbereiden om te delen. Probeer het opnieuw.';
 
   @override
-  String get couldNotOpenSmsApp => 'Kan SMS-app niet openen. Probeer het opnieuw.';
+  String get couldNotOpenSmsApp => 'Kan de sms-app niet openen. Probeer het opnieuw.';
 
   @override
   String heresWhatWeDiscussed(String link) {
-    return 'Hier is waar we net over spraken: $link';
+    return 'Dit hebben we net besproken: $link';
   }
 
   @override
@@ -6531,7 +6534,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get recordingIdLabel => 'Opname-ID';
 
   @override
-  String get dateTimeLabel => 'Datum & Tijd';
+  String get dateTimeLabel => 'Datum en tijd';
 
   @override
   String get durationLabel => 'Duur';
@@ -6591,7 +6594,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get selectOption => 'Selecteren';
 
   @override
-  String get lowBatteryAlertTitle => 'Waarschuwing lage batterij';
+  String get lowBatteryAlertTitle => 'Batterij bijna leeg';
 
   @override
   String lowBatteryAlertBody(int level) {
@@ -6602,7 +6605,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get batteryFullyChargedTitle => 'Omi is volledig opgeladen';
 
   @override
-  String get batteryFullyChargedBody => 'Uw Omi-apparaat is volledig opgeladen. U kunt het loskoppelen!';
+  String get batteryFullyChargedBody => 'Je Omi-apparaat is volledig opgeladen. Je kunt het van de lader halen!';
 
   @override
   String get deviceDisconnectedNotificationTitle => 'Uw Omi-apparaat is losgekoppeld';
@@ -6615,7 +6618,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String firmwareUpdateAvailableDescription(String version) {
-    return 'Er is een nieuwe firmware-update ($version) beschikbaar voor uw Omi-apparaat. Wilt u nu bijwerken?';
+    return 'Er is een nieuwe firmware-update ($version) beschikbaar voor je Omi-apparaat. Wil je nu bijwerken?';
   }
 
   @override
@@ -6633,7 +6636,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get errorActivatingAppIntegration =>
-      'Fout bij het activeren van de app. Als het een integratie-app is, zorg ervoor dat de installatie is voltooid.';
+      'Fout bij het activeren van de app. Als dit een integratie-app is, controleer dan of de installatie is voltooid.';
 
   @override
   String get errorUpdatingAppStatus => 'Er is een fout opgetreden bij het bijwerken van de app-status.';
@@ -6660,7 +6663,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String migratingToProtection(String level) {
-    return 'Migreren naar $level beveiliging…';
+    return 'Migreren naar beveiligingsniveau $level…';
   }
 
   @override
@@ -6675,7 +6678,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get allObjectsMigratedFinalizing => 'Alle objecten gemigreerd. Afronden…';
 
   @override
-  String get migrationErrorOccurred => 'Er is een fout opgetreden tijdens de migratie. Probeer opnieuw.';
+  String get migrationErrorOccurred => 'Er is een fout opgetreden tijdens de migratie. Probeer het opnieuw.';
 
   @override
   String get migrationComplete => 'Migratie voltooid!';
@@ -6713,19 +6716,19 @@ class AppLocalizationsNl extends AppLocalizations {
   String get nameMustBeAtLeast3Characters => 'Naam moet minimaal 3 tekens zijn';
 
   @override
-  String get conversationPromptHint => 'bijv., Haal taken, genomen beslissingen en belangrijke punten uit het gesprek.';
+  String get conversationPromptHint => 'Bijv.: Haal taken, genomen beslissingen en belangrijke punten uit het gesprek.';
 
   @override
-  String get pleaseEnterAppPrompt => 'Voer een prompt in voor uw app';
+  String get pleaseEnterAppPrompt => 'Voer een prompt in voor je app';
 
   @override
   String get promptMustBeAtLeast10Characters => 'Prompt moet minimaal 10 tekens zijn';
 
   @override
-  String get anyoneCanDiscoverTemplate => 'Iedereen kan uw sjabloon ontdekken';
+  String get anyoneCanDiscoverTemplate => 'Iedereen kan je sjabloon ontdekken';
 
   @override
-  String get onlyYouCanUseTemplate => 'Alleen u kunt deze sjabloon gebruiken';
+  String get onlyYouCanUseTemplate => 'Alleen jij kunt deze sjabloon gebruiken';
 
   @override
   String get generatingDescription => 'Beschrijving genereren…';
@@ -6746,31 +6749,31 @@ class AppLocalizationsNl extends AppLocalizations {
   String get failedToCreateApp => 'Kan app niet maken. Probeer het opnieuw.';
 
   @override
-  String get addAppSelectCoreCapability => 'Selecteer nog een kernfunctie voor uw app';
+  String get addAppSelectCoreCapability => 'Selecteer nog een kernmogelijkheid voor je app om door te gaan';
 
   @override
-  String get addAppSelectPaymentPlan => 'Selecteer een betalingsplan en voer een prijs in voor uw app';
+  String get addAppSelectPaymentPlan => 'Selecteer een betaalmodel en voer een prijs in voor je app';
 
   @override
-  String get addAppSelectCapability => 'Selecteer minstens één functie voor uw app';
+  String get addAppSelectCapability => 'Selecteer minstens één mogelijkheid voor je app';
 
   @override
-  String get addAppSelectLogo => 'Selecteer een logo voor uw app';
+  String get addAppSelectLogo => 'Selecteer een logo voor je app';
 
   @override
-  String get addAppEnterChatPrompt => 'Voer een chatprompt in voor uw app';
+  String get addAppEnterChatPrompt => 'Voer een chatprompt in voor je app';
 
   @override
-  String get addAppEnterConversationPrompt => 'Voer een gespreksprompt in voor uw app';
+  String get addAppEnterConversationPrompt => 'Voer een gespreksprompt in voor je app';
 
   @override
-  String get addAppSelectTriggerEvent => 'Selecteer een triggergebeurtenis voor uw app';
+  String get addAppSelectTriggerEvent => 'Selecteer een triggergebeurtenis voor je app';
 
   @override
-  String get addAppEnterWebhookUrl => 'Voer een webhook-URL in voor uw app';
+  String get addAppEnterWebhookUrl => 'Voer een webhook-URL in voor je app';
 
   @override
-  String get addAppSelectCategory => 'Selecteer een categorie voor uw app';
+  String get addAppSelectCategory => 'Selecteer een categorie voor je app';
 
   @override
   String get addAppFillRequiredFields => 'Vul alle verplichte velden correct in';
@@ -6786,42 +6789,45 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String addAppErrorOpeningFilePicker(String message) {
-    return 'Fout bij openen bestandskiezer: $message';
+    return 'Fout bij openen van bestandskiezer: $message';
   }
 
   @override
   String addAppErrorSelectingImage(String error) {
-    return 'Fout bij selecteren afbeelding: $error';
+    return 'Fout bij selecteren van afbeelding: $error';
   }
 
   @override
-  String get addAppPhotosPermissionDenied => 'Fototoegang geweigerd. Geef toegang tot foto\'s';
+  String get addAppPhotosPermissionDenied =>
+      'Geen toegang tot foto\'s. Geef toegang tot je foto\'s om een afbeelding te selecteren';
 
   @override
-  String get addAppErrorSelectingImageRetry => 'Fout bij selecteren afbeelding. Probeer opnieuw.';
+  String get addAppErrorSelectingImageRetry => 'Fout bij selecteren van afbeelding. Probeer het opnieuw.';
 
   @override
   String addAppErrorSelectingThumbnail(String error) {
-    return 'Fout bij selecteren miniatuur: $error';
+    return 'Fout bij selecteren van miniatuur: $error';
   }
 
   @override
-  String get addAppErrorSelectingThumbnailRetry => 'Fout bij selecteren miniatuur. Probeer opnieuw.';
+  String get addAppErrorSelectingThumbnailRetry => 'Fout bij selecteren van miniatuur. Probeer het opnieuw.';
 
   @override
-  String get addAppCapabilityConflictWithPersona => 'Andere functies kunnen niet worden geselecteerd met Persona';
+  String get addAppCapabilityConflictWithPersona =>
+      'Andere mogelijkheden kunnen niet samen met Persona worden geselecteerd';
 
   @override
-  String get addAppPersonaConflictWithCapabilities => 'Persona kan niet worden geselecteerd met andere functies';
+  String get addAppPersonaConflictWithCapabilities =>
+      'Persona kan niet samen met andere mogelijkheden worden geselecteerd';
 
   @override
   String get paymentFailedToFetchCountries => 'Ophalen van ondersteunde landen mislukt. Probeer het later opnieuw.';
 
   @override
-  String get paymentFailedToSetDefault => 'Instellen standaard betaalmethode mislukt. Probeer het later opnieuw.';
+  String get paymentFailedToSetDefault => 'Instellen van standaardbetaalmethode mislukt. Probeer het later opnieuw.';
 
   @override
-  String get paymentFailedToSavePaypal => 'Opslaan PayPal-gegevens mislukt. Probeer het later opnieuw.';
+  String get paymentFailedToSavePaypal => 'Opslaan van PayPal-gegevens mislukt. Probeer het later opnieuw.';
 
   @override
   String get paypalEmailHint => 'nik@example.com';
@@ -6854,10 +6860,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paymentEnterAmountGreaterThanZero => 'Voer een bedrag groter dan 0 in';
 
   @override
-  String get paymentPlan => 'Betalingsplan';
+  String get paymentPlan => 'Betaalmodel';
 
   @override
-  String get paymentNoneSelected => 'Geen geselecteerd';
+  String get paymentNoneSelected => 'Niets geselecteerd';
 
   @override
   String get aiGenPleaseEnterDescription => 'Voer een beschrijving in voor je app';
@@ -6904,7 +6910,7 @@ class AppLocalizationsNl extends AppLocalizations {
       'Upgrade gepland! Je maandelijkse abonnement loopt door tot het einde van je factureringsperiode en schakelt dan automatisch over naar jaarlijks.';
 
   @override
-  String get couldNotSchedulePlanChange => 'Kon planwijziging niet plannen. Probeer opnieuw.';
+  String get couldNotSchedulePlanChange => 'Kon de wijziging van je abonnement niet plannen. Probeer het opnieuw.';
 
   @override
   String get subscriptionReactivatedDefault =>
@@ -6915,10 +6921,10 @@ class AppLocalizationsNl extends AppLocalizations {
       'Abonnement succesvol! Je bent gefactureerd voor de nieuwe factureringsperiode.';
 
   @override
-  String get couldNotProcessSubscription => 'Kon abonnement niet verwerken. Probeer opnieuw.';
+  String get couldNotProcessSubscription => 'Kon abonnement niet verwerken. Probeer het opnieuw.';
 
   @override
-  String get couldNotLaunchUpgradePage => 'Kon upgradepagina niet openen. Probeer opnieuw.';
+  String get couldNotLaunchUpgradePage => 'Kon upgradepagina niet openen. Probeer het opnieuw.';
 
   @override
   String get transcriptionJsonPlaceholder => 'Plak hier je JSON-configuratie…';
@@ -7056,13 +7062,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get failedToRefreshGitHubStatus => 'Kan de GitHub-verbindingsstatus niet vernieuwen.';
 
   @override
-  String get authFailedToSignInWithGoogle => 'Aanmelden met Google mislukt, probeer het opnieuw.';
+  String get authFailedToSignInWithGoogle => 'Inloggen met Google mislukt, probeer het opnieuw.';
 
   @override
   String get authenticationFailed => 'Authenticatie mislukt. Probeer het opnieuw.';
 
   @override
-  String get authFailedToSignInWithApple => 'Aanmelden met Apple mislukt, probeer het opnieuw.';
+  String get authFailedToSignInWithApple => 'Inloggen met Apple mislukt, probeer het opnieuw.';
 
   @override
   String get authAppleSignInFailedUseGoogle =>
@@ -7072,10 +7078,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get authFailedToRetrieveToken => 'Kon Firebase-token niet ophalen, probeer het opnieuw.';
 
   @override
-  String get authUnexpectedErrorFirebase => 'Onverwachte fout bij aanmelden, Firebase-fout, probeer het opnieuw.';
+  String get authUnexpectedErrorFirebase => 'Onverwachte fout bij inloggen, Firebase-fout, probeer het opnieuw.';
 
   @override
-  String get authUnexpectedError => 'Onverwachte fout bij aanmelden, probeer het opnieuw';
+  String get authUnexpectedError => 'Onverwachte fout bij inloggen, probeer het opnieuw';
 
   @override
   String get accountSignInMethods => 'Inlogmethoden';
@@ -7104,7 +7110,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get authFailedToLinkApple => 'Koppelen met Apple mislukt, probeer het opnieuw.';
 
   @override
-  String get onboardingBluetoothRequired => 'Bluetooth-toestemming is vereist om verbinding te maken met uw apparaat.';
+  String get onboardingBluetoothRequired => 'Bluetooth-toestemming is vereist om verbinding te maken met je apparaat.';
 
   @override
   String get onboardingBluetoothDeniedSystemPrefs =>
@@ -7194,7 +7200,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get msgCameraNotAvailable => 'Camera-opname is niet beschikbaar op dit platform';
 
   @override
-  String get msgCameraPermissionDenied => 'Cameratoestemming geweigerd. Geef alstublieft toegang tot de camera';
+  String get msgCameraPermissionDenied => 'Geen toegang tot de camera. Geef toegang tot je camera.';
 
   @override
   String msgCameraAccessError(String error) {
@@ -7202,10 +7208,10 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get msgPhotoError => 'Fout bij het maken van foto. Probeer het opnieuw.';
+  String get msgPhotoError => 'Fout bij het maken van de foto. Probeer het opnieuw.';
 
   @override
-  String get msgMaxImagesLimit => 'U kunt maximaal 4 afbeeldingen selecteren';
+  String get msgMaxImagesLimit => 'Je kunt maximaal 4 afbeeldingen selecteren';
 
   @override
   String msgFilePickerError(String error) {
@@ -7219,13 +7225,13 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get msgPhotosPermissionDenied =>
-      'Fototoestemming geweigerd. Geef alstublieft toegang tot foto\'s om afbeeldingen te selecteren';
+      'Geen toegang tot foto\'s. Geef toegang tot je foto\'s om afbeeldingen te selecteren';
 
   @override
   String get msgSelectImagesGenericError => 'Fout bij selecteren van afbeeldingen. Probeer het opnieuw.';
 
   @override
-  String get msgMaxFilesLimit => 'U kunt maximaal 4 bestanden selecteren';
+  String get msgMaxFilesLimit => 'Je kunt maximaal 4 bestanden selecteren';
 
   @override
   String msgSelectFilesError(String error) {
@@ -7273,10 +7279,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get devModeInvalidAudioBytesWebhookUrl => 'Ongeldige webhook-URL voor audiobytes';
 
   @override
-  String get devModeInvalidRealtimeTranscriptWebhookUrl => 'Ongeldige webhook-URL voor realtime-transcriptie';
+  String get devModeInvalidRealtimeTranscriptWebhookUrl => 'Ongeldige webhook-URL voor realtime transcript';
 
   @override
-  String get devModeInvalidConversationCreatedWebhookUrl => 'Ongeldige webhook-URL voor aangemaakte conversatie';
+  String get devModeInvalidConversationCreatedWebhookUrl => 'Ongeldige webhook-URL voor aangemaakt gesprek';
 
   @override
   String get devModeInvalidDaySummaryWebhookUrl => 'Ongeldige webhook-URL voor dagsamenvatting';
@@ -7426,10 +7432,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get resumeRecording => 'Opname hervatten';
 
   @override
-  String get noDailyRecapsYet => 'Nog geen dagelijkse samenvattingen';
+  String get noDailyRecapsYet => 'Nog geen dagsamenvattingen';
 
   @override
-  String get dailyRecapsDescription => 'Uw dagelijkse samenvattingen verschijnen hier zodra ze zijn gegenereerd';
+  String get dailyRecapsDescription => 'Je dagsamenvattingen verschijnen hier zodra ze zijn gemaakt';
 
   @override
   String largeTimeGapDetected(String gap) {
@@ -7484,13 +7490,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get audioShareFailed => 'Delen mislukt';
 
   @override
-  String get dailyRecaps => 'Dagelijkse Samenvattingen';
+  String get dailyRecaps => 'Dagsamenvattingen';
 
   @override
-  String get removeFilter => 'Filter Verwijderen';
+  String get removeFilter => 'Filter verwijderen';
 
   @override
-  String get categoryConversationAnalysis => 'Gesprekanalyse';
+  String get categoryConversationAnalysis => 'Gespreksanalyse';
 
   @override
   String get categoryHealth => 'Gezondheid';
@@ -7544,13 +7550,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get capabilityExternalIntegration => 'Externe integratie';
 
   @override
-  String get capabilityNotification => 'Melding';
+  String get capabilityNotification => 'Slimme meldingen';
 
   @override
   String get triggerAudioBytes => 'Audiobytes';
 
   @override
-  String get triggerConversationCreation => 'Gesprek aanmaken';
+  String get triggerConversationCreation => 'Gesprek aangemaakt';
 
   @override
   String get triggerTranscriptProcessed => 'Transcript verwerkt';
@@ -7574,7 +7580,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get scopeUserName => 'Gebruikersnaam';
 
   @override
-  String get scopeUserFacts => 'Gebruikersgegevens';
+  String get scopeUserFacts => 'Feiten over de gebruiker';
 
   @override
   String get scopeUserConversations => 'Gebruikersgesprekken';
@@ -7601,10 +7607,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get categorySocialEntertainment => 'Sociaal & entertainment';
 
   @override
-  String get categoryProductivityTools => 'Productiviteitstools';
+  String get categoryProductivityTools => 'Productiviteit & tools';
 
   @override
-  String get categoryPersonalWellness => 'Persoonlijk welzijn';
+  String get categoryPersonalWellness => 'Persoonlijk & levensstijl';
 
   @override
   String get rating => 'Beoordeling';
@@ -7652,7 +7658,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get connectExternalAiTools => 'Externe AI-tools verbinden';
 
   @override
-  String get mcpServerUrl => 'MCP Server URL';
+  String get mcpServerUrl => 'MCP-server-URL';
 
   @override
   String mcpServerConnected(int count) {
@@ -7708,10 +7714,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get appStore => 'App Store';
 
   @override
-  String get googleSearch => 'Google Search';
+  String get googleSearch => 'Google Zoeken';
 
   @override
-  String get audioPlaybackUnavailable => 'Audiobestand is niet beschikbaar voor afspelen';
+  String get audioPlaybackUnavailable => 'Audiobestand kan niet worden afgespeeld';
 
   @override
   String get audioPlaybackFailed => 'Kan audio niet afspelen. Het bestand is mogelijk beschadigd of ontbreekt.';
@@ -7769,14 +7775,14 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get pairingDescLimitless =>
-      'Wanneer een lampje brandt, druk eenmaal en houd dan ingedrukt totdat het apparaat een roze licht toont, laat dan los.';
+      'Als er een lampje brandt, druk je één keer op de knop. Houd de knop daarna ingedrukt tot het apparaat een roze licht toont en laat dan los.';
 
   @override
   String get pairingTitleFriendPendant => 'Zet Friend Pendant in koppelingsmodus';
 
   @override
   String get pairingDescFriendPendant =>
-      'Druk op de knop op de hanger om deze in te schakelen. Het gaat automatisch naar de koppelingsmodus.';
+      'Druk op de knop op de hanger om hem in te schakelen. Hij gaat automatisch naar de koppelingsmodus.';
 
   @override
   String get pairingTitleFieldy => 'Zet Fieldy in koppelingsmodus';
@@ -7860,25 +7866,25 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deleteGoal => 'Doel verwijderen';
 
   @override
-  String get deviceUpToDate => 'Uw apparaat is up-to-date';
+  String get deviceUpToDate => 'Je apparaat is up-to-date';
 
   @override
-  String get wifiConfiguration => 'WiFi-configuratie';
+  String get wifiConfiguration => 'Wifi-instellingen';
 
   @override
-  String get wifiConfigurationSubtitle => 'Voer uw WiFi-gegevens in zodat het apparaat de firmware kan downloaden.';
+  String get wifiConfigurationSubtitle => 'Voer je wifigegevens in zodat het apparaat de firmware kan downloaden.';
 
   @override
   String get networkNameSsid => 'Netwerknaam (SSID)';
 
   @override
-  String get enterWifiNetworkName => 'Voer de WiFi-netwerknaam in';
+  String get enterWifiNetworkName => 'Voer de naam van het wifinetwerk in';
 
   @override
-  String get enterWifiPassword => 'Voer het WiFi-wachtwoord in';
+  String get enterWifiPassword => 'Voer het wifiwachtwoord in';
 
   @override
-  String get appIconLabel => 'App Icon';
+  String get appIconLabel => 'App-pictogram';
 
   @override
   String get onboardingWhatIKnowAboutYouTitle => 'Dit weet ik over jou';
@@ -7925,7 +7931,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onlyYouCanSeeConversation => 'Alleen jij kunt dit gesprek zien';
 
   @override
-  String get anyoneWithLinkCanView => 'Iedereen met de link kan bekijken';
+  String get anyoneWithLinkCanView => 'Iedereen met de link kan het bekijken';
 
   @override
   String get tasksCleanTodayTitle => 'Taken van vandaag opschonen?';
@@ -7943,22 +7949,22 @@ class AppLocalizationsNl extends AppLocalizations {
   String get phoneCallsSubtitle => 'Bel met realtime transcriptie';
 
   @override
-  String get phoneSetupStep1Title => 'Verifieer uw telefoonnummer';
+  String get phoneSetupStep1Title => 'Verifieer je telefoonnummer';
 
   @override
-  String get phoneSetupStep1Subtitle => 'We bellen u ter bevestiging';
+  String get phoneSetupStep1Subtitle => 'We bellen je om te bevestigen dat het van jou is';
 
   @override
   String get phoneSetupStep2Title => 'Voer een verificatiecode in';
 
   @override
-  String get phoneSetupStep2Subtitle => 'Een korte code die u invoert tijdens het gesprek';
+  String get phoneSetupStep2Subtitle => 'Een korte code die je tijdens het gesprek intoetst';
 
   @override
-  String get phoneSetupStep3Title => 'Begin uw contacten te bellen';
+  String get phoneSetupStep3Title => 'Begin met bellen naar je contacten';
 
   @override
-  String get phoneSetupStep3Subtitle => 'Met ingebouwde live transcriptie';
+  String get phoneSetupStep3Subtitle => 'Met ingebouwde livetranscriptie';
 
   @override
   String get phoneGetStarted => 'Aan de slag';
@@ -7967,10 +7973,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get callRecordingConsentDisclaimer => 'Gespreksopname kan toestemming vereisen in uw rechtsgebied';
 
   @override
-  String get enterYourNumber => 'Voer uw nummer in';
+  String get enterYourNumber => 'Voer je nummer in';
 
   @override
-  String get phoneNumberCallerIdHint => 'Na verificatie wordt dit uw beller-ID';
+  String get phoneNumberCallerIdHint => 'Na verificatie wordt dit je beller-ID';
 
   @override
   String get phoneNumberHint => 'Telefoonnummer';
@@ -7982,10 +7988,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get phoneContinue => 'Doorgaan';
 
   @override
-  String get verifyYourNumber => 'Verifieer uw nummer';
+  String get verifyYourNumber => 'Verifieer je nummer';
 
   @override
-  String get answerTheCallFrom => 'Beantwoord het gesprek van';
+  String get answerTheCallFrom => 'Neem de oproep aan van';
 
   @override
   String get onTheCallEnterThisCode => 'Voer tijdens het gesprek deze code in';
@@ -8018,10 +8024,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get phoneContactsTab => 'Contacten';
 
   @override
-  String get phoneKeypadTab => 'Toetsenbord';
+  String get phoneKeypadTab => 'Toetsenblok';
 
   @override
-  String get grantContactsAccess => 'Geef toegang tot uw contacten';
+  String get grantContactsAccess => 'Geef toegang tot je contacten';
 
   @override
   String get phoneAllow => 'Toestaan';
@@ -8045,16 +8051,16 @@ class AppLocalizationsNl extends AppLocalizations {
   String get callStateRinging => 'Gaat over…';
 
   @override
-  String get callStateEnded => 'Gesprek beeindigd';
+  String get callStateEnded => 'Gesprek beëindigd';
 
   @override
   String get callStateFailed => 'Gesprek mislukt';
 
   @override
-  String get transcriptPlaceholder => 'Transcriptie verschijnt hier…';
+  String get transcriptPlaceholder => 'Transcript verschijnt hier…';
 
   @override
-  String get phoneUnmute => 'Demping opheffen';
+  String get phoneUnmute => 'Dempen opheffen';
 
   @override
   String get phoneMute => 'Dempen';
@@ -8063,10 +8069,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get phoneSpeaker => 'Luidspreker';
 
   @override
-  String get phoneEndCall => 'Einde';
+  String get phoneEndCall => 'Ophangen';
 
   @override
-  String get phoneCallSettingsTitle => 'Gespreksinstellingen';
+  String get phoneCallSettingsTitle => 'Belinstellingen';
 
   @override
   String get showPhoneCallButtonTitle => 'Toon belknop';
@@ -8075,10 +8081,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get showPhoneCallButtonDesc => 'Toon de telefoonbelknop op het startscherm';
 
   @override
-  String get yourVerifiedNumbers => 'Uw geverifieerde nummers';
+  String get yourVerifiedNumbers => 'Je geverifieerde nummers';
 
   @override
-  String get verifiedNumbersDescription => 'Wanneer u iemand belt, zien zij dit nummer';
+  String get verifiedNumbersDescription => 'Als je iemand belt, ziet diegene dit nummer op de telefoon';
 
   @override
   String get noVerifiedNumbers => 'Geen geverifieerde nummers';
@@ -8089,7 +8095,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get deletePhoneNumberWarning => 'U moet opnieuw verifieren om te bellen';
+  String get deletePhoneNumberWarning => 'Je moet opnieuw verifiëren om te bellen';
 
   @override
   String get phoneDeleteButton => 'Verwijderen';
@@ -8178,10 +8184,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get manageStorage => 'Opslag beheren';
 
   @override
-  String get phoneKeypad => 'Toetsenbord';
+  String get phoneKeypad => 'Toetsenblok';
 
   @override
-  String get phoneHideKeypad => 'Toetsenbord verbergen';
+  String get phoneHideKeypad => 'Toetsenblok verbergen';
 
   @override
   String get fairUsePolicy => 'Redelijk gebruik';
@@ -8199,10 +8205,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get fairUseStageWarning => 'Waarschuwing';
 
   @override
-  String get fairUseStageThrottle => 'Beperkt';
+  String get fairUseStageThrottle => 'Vertraagd';
 
   @override
-  String get fairUseStageRestrict => 'Geblokkeerd';
+  String get fairUseStageRestrict => 'Beperkt';
 
   @override
   String get fairUseSpeechUsage => 'Spraakgebruik';
@@ -8211,10 +8217,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get fairUseToday => 'Vandaag';
 
   @override
-  String get fairUse3Day => '3-daags voortschrijdend';
+  String get fairUse3Day => 'Afgelopen 3 dagen';
 
   @override
-  String get fairUseWeekly => 'Wekelijks voortschrijdend';
+  String get fairUseWeekly => 'Afgelopen week';
 
   @override
   String get fairUseAboutTitle => 'Over redelijk gebruik';
@@ -8229,7 +8235,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get fairUseDailyTranscription => 'Daily Transcription';
+  String get fairUseDailyTranscription => 'Dagelijkse transcriptie';
 
   @override
   String fairUseBudgetUsed(String used, String limit) {
@@ -8237,11 +8243,11 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get fairUseBudgetExhausted => 'Daily transcription limit reached';
+  String get fairUseBudgetExhausted => 'Dagelijkse transcriptielimiet bereikt';
 
   @override
   String fairUseBudgetResetsAt(String time) {
-    return 'Resets $time';
+    return 'Reset over $time';
   }
 
   @override
@@ -8252,7 +8258,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String fairUseBannerStatus(String status) {
-    return 'Eerlijk gebruik: $status';
+    return 'Redelijk gebruik: $status';
   }
 
   @override
@@ -8260,7 +8266,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get improveConnectionContent =>
-      'We hebben verbeterd hoe Omi verbonden blijft met je apparaat. Om dit te activeren, ga naar de Apparaatinfo-pagina, tik op \"Apparaat loskoppelen\" en koppel je apparaat opnieuw.';
+      'We hebben verbeterd hoe Omi met je apparaat verbonden blijft. Om dit te activeren ga je naar de pagina Apparaatinformatie, tik je op \"Apparaat loskoppelen\" en koppel je je apparaat daarna opnieuw.';
 
   @override
   String get improveConnectionAction => 'Begrepen';
@@ -8364,7 +8370,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get microphone => 'Microfoon';
 
   @override
-  String get whyAreYouCanceling => 'Waarom annuleer je?';
+  String get whyAreYouCanceling => 'Waarom zeg je op?';
 
   @override
   String get cancelReasonSubtitle => 'Kun je ons vertellen waarom je vertrekt?';
@@ -8373,7 +8379,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get cancelReasonTooExpensive => 'Te duur';
 
   @override
-  String get cancelReasonNotUsing => 'Gebruik het niet genoeg';
+  String get cancelReasonNotUsing => 'Ik gebruik het niet genoeg';
 
   @override
   String get cancelReasonMissingFeatures => 'Ontbrekende functies';
@@ -8401,7 +8407,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get cancelConsequencesSubtitle =>
-      'We raden je sterk aan om je andere opties te verkennen in plaats van te annuleren.';
+      'We raden je sterk aan om eerst je andere opties te bekijken in plaats van op te zeggen.';
 
   @override
   String cancelBillingPeriodInfo(String date) {
@@ -8433,7 +8439,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get confirmAndCancel => 'Bevestigen en annuleren';
 
   @override
-  String get cancelConsequencePhoneCalls => 'Geen realtime telefoongesprek transcriptie';
+  String get cancelConsequencePhoneCalls => 'Geen realtime transcriptie van telefoongesprekken';
 
   @override
   String get feedbackTitleTooExpensive => 'Welke prijs zou voor jou werken?';
@@ -8451,19 +8457,20 @@ class AppLocalizationsNl extends AppLocalizations {
   String get feedbackTitleFoundAlternative => 'Waarnaar stap je over?';
 
   @override
-  String get feedbackTitleNotUsing => 'Wat zou je Omi meer laten gebruiken?';
+  String get feedbackTitleNotUsing => 'Waardoor zou je Omi vaker gebruiken?';
 
   @override
   String get feedbackSubtitleTooExpensive => 'Je feedback helpt ons de juiste balans te vinden.';
 
   @override
-  String get feedbackSubtitleMissingFeatures => 'We bouwen altijd — dit helpt ons prioriteiten te stellen.';
+  String get feedbackSubtitleMissingFeatures =>
+      'We zijn altijd aan het bouwen — dit helpt ons prioriteiten te stellen.';
 
   @override
   String get feedbackSubtitleAudioQuality => 'We willen graag begrijpen wat er mis ging.';
 
   @override
-  String get feedbackSubtitleBatteryDrain => 'Dit helpt ons hardwareteam verbeteren.';
+  String get feedbackSubtitleBatteryDrain => 'Zo kan ons hardwareteam het beter maken.';
 
   @override
   String get feedbackSubtitleFoundAlternative => 'We horen graag wat je aandacht trok.';
@@ -8484,10 +8491,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get reconnections => 'Herverbindingen';
 
   @override
-  String get disconnectHistory => 'Ontkoppelingsgeschiedenis';
+  String get disconnectHistory => 'Verbroken verbindingen';
 
   @override
-  String get noDisconnectsRecorded => 'Geen ontkoppelingen geregistreerd';
+  String get noDisconnectsRecorded => 'Geen verbroken verbindingen geregistreerd';
 
   @override
   String get diagnostics => 'Diagnostiek';
@@ -8505,7 +8512,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get collectingData => 'Gegevens verzamelen…';
 
   @override
-  String get cleanDisconnect => 'Schone ontkoppeling';
+  String get cleanDisconnect => 'Verbinding normaal verbroken';
 
   @override
   String get connectionTimeout => 'Verbindingstime-out';
@@ -8526,7 +8533,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get appClosed => 'App gesloten';
 
   @override
-  String get manualDisconnect => 'Handmatige ontkoppeling';
+  String get manualDisconnect => 'Verbinding handmatig verbroken';
 
   @override
   String lastNEvents(int count) {
@@ -8576,7 +8583,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String rollbackConfirmMessage(String version) {
-    return 'Dit vervangt uw huidige firmware door de laatste stabiele versie ($version). Uw apparaat wordt opnieuw opgestart na de update.';
+    return 'Hiermee wordt je huidige firmware vervangen door de nieuwste stabiele versie ($version). Je apparaat wordt na de update opnieuw opgestart.';
   }
 
   @override
@@ -8586,13 +8593,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get fetchingStableFirmware => 'Laatste stabiele firmware ophalen…';
 
   @override
-  String get noStableFirmwareFound => 'Kan geen stabiele firmwareversie vinden voor uw apparaat.';
+  String get noStableFirmwareFound => 'Kan geen stabiele firmwareversie vinden voor je apparaat.';
 
   @override
   String get installStableFirmware => 'Stabiele firmware installeren';
 
   @override
-  String get alreadyOnStableFirmware => 'U gebruikt al de laatste stabiele versie.';
+  String get alreadyOnStableFirmware => 'Je gebruikt al de nieuwste stabiele versie.';
 
   @override
   String audioSavedLocally(String duration) {
@@ -8664,17 +8671,17 @@ class AppLocalizationsNl extends AppLocalizations {
   String get audioOutput => 'Audio-uitvoer';
 
   @override
-  String get firmwareWarningTitle => 'Belangrijk: Lees voor het updaten';
+  String get firmwareWarningTitle => 'Belangrijk: lees dit voor je bijwerkt';
 
   @override
   String get firmwareFormatWarning =>
-      'Deze firmware zal de SD-kaart formatteren. Zorg ervoor dat alle offline gegevens gesynchroniseerd zijn voor de upgrade.\n\nAls u na het installeren van deze versie een knipperend rood lampje ziet, maak u geen zorgen. Verbind het apparaat gewoon met de app en het zou blauw moeten worden. Het rode lampje betekent dat de klok van het apparaat nog niet is gesynchroniseerd.';
+      'Deze firmware formatteert de SD-kaart. Zorg ervoor dat alle offline gegevens zijn gesynchroniseerd voordat je bijwerkt.\n\nZie je na het installeren van deze versie een knipperend rood lampje? Maak je geen zorgen. Verbind het apparaat met de app, dan wordt het lampje blauw. Het rode lampje betekent dat de klok van het apparaat nog niet is gesynchroniseerd.';
 
   @override
   String get continueAnyway => 'Doorgaan';
 
   @override
-  String get tasksClearCompleted => 'Verwijder voltooide';
+  String get tasksClearCompleted => 'Voltooide verwijderen';
 
   @override
   String get tasksSelectAll => 'Alles selecteren';
@@ -8704,10 +8711,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get appleHealthFeatureChatTitle => 'Chat over je gezondheid';
 
   @override
-  String get appleHealthFeatureChatDesc => 'Vraag Omi over je stappen, slaap, hartslag en workouts.';
+  String get appleHealthFeatureChatDesc => 'Vraag Omi naar je stappen, slaap, hartslag en workouts.';
 
   @override
-  String get appleHealthFeatureReadOnlyTitle => 'Alleen-lezen toegang';
+  String get appleHealthFeatureReadOnlyTitle => 'Alleen-lezentoegang';
 
   @override
   String get appleHealthFeatureReadOnlyDesc => 'Omi schrijft nooit naar Apple Health en wijzigt je gegevens niet.';
@@ -8753,7 +8760,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deleteReasonOther => 'Anders';
 
   @override
-  String get deletePauseInsteadTitle => 'Omi pauzeren?';
+  String get deletePauseInsteadTitle => 'Liever Omi pauzeren?';
 
   @override
   String get deletePauseInsteadSubtitle => 'Stop met opnemen en bewaar alles. Kom op elk moment terug.';
@@ -8778,7 +8785,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deleteFlowFeedbackTitle => 'Vertel ons meer';
 
   @override
-  String get deleteFlowFeedbackSubtitle => 'Wat zou Omi voor jou hebben laten werken?';
+  String get deleteFlowFeedbackSubtitle => 'Wat had ervoor gezorgd dat Omi wel voor jou werkte?';
 
   @override
   String get deleteFlowFeedbackHint => 'Optioneel — jouw inzichten helpen ons een beter product te bouwen.';
@@ -8857,7 +8864,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String chatUsedOfLimitMessages(String used, String limit) {
-    return '$used van $limit berichten gebruikt deze maand';
+    return '$used van $limit berichten deze maand gebruikt';
   }
 
   @override
@@ -8890,7 +8897,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get resetsSoon => 'Reset binnenkort';
 
   @override
-  String get upgradePlan => 'Plan upgraden';
+  String get upgradePlan => 'Abonnement upgraden';
 
   @override
   String get billingMonthly => 'Maandelijks';
@@ -9088,7 +9095,7 @@ class AppLocalizationsNl extends AppLocalizations {
       'Automatisch uploaden staat uit omdat ‘Automatisch synchroniseren’ uit staat. ‘Synchroniseren’ stuurt deze opnames naar Omi.';
 
   @override
-  String get syncStatusRetrying => 'Verwerken mislukt — opnieuw proberen';
+  String get syncStatusRetrying => 'Verwerken mislukt — we proberen het opnieuw';
 
   @override
   String get syncStatusFailed => 'Uploaden mislukt';
@@ -9103,7 +9110,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get syncInProgress => 'Synchronisatie bezig';
 
   @override
-  String get syncStatusUploaded => 'Geüpload · wordt verwerkt op Omi';
+  String get syncStatusUploaded => 'Geüpload · wordt verwerkt door Omi';
 
   @override
   String get deleteWhileProcessingTitle => 'Nog bezig met verwerken';
@@ -9127,7 +9134,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get syncCardProcessing => 'Verwerken bij Omi…';
+  String get syncCardProcessing => 'Wordt verwerkt door Omi…';
 
   @override
   String get syncCardWaitingInternet => 'Wachten op internet';
@@ -9198,7 +9205,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get noSyncedRecordingsYet => 'Nog geen gesynchroniseerde opnames';
 
   @override
-  String get morePaymentMethodsComingSoon => 'Meer betaalmethoden binnenkort';
+  String get morePaymentMethodsComingSoon => 'Binnenkort meer betaalmethoden';
 
   @override
   String get syncProcessingBackgroundHint => 'Dit gaat op de achtergrond door — je kunt dit scherm verlaten.';
@@ -9395,7 +9402,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get deviceRecordingOnDemandHint =>
-      'Druk met je telefoon verbonden twee keer op de knop van Omi om de opname te starten of te pauzeren.';
+      'Is je telefoon verbonden? Druk dan twee keer op Omi om te starten of te pauzeren.';
 
   @override
   String get deviceOnboardingDoubleTapTitle => 'Dubbeltik aanpassen';
@@ -9407,13 +9414,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deviceOnboardingEndConversationDesc => 'Slaat dit gesprek op en start een nieuw gesprek';
 
   @override
-  String get deviceOnboardingMuteUnmute => 'Dempen / Dempen opheffen';
+  String get deviceOnboardingMuteUnmute => 'Dempen / dempen opheffen';
 
   @override
   String get deviceOnboardingMuteUnmuteDesc => 'Microfoon aan- of uitzetten';
 
   @override
-  String get deviceOnboardingStarConversation => 'Lopend gesprek markeren';
+  String get deviceOnboardingStarConversation => 'Lopend gesprek een ster geven';
 
   @override
   String get deviceOnboardingStarConversationDesc => 'Gesprek als belangrijk markeren';
@@ -9574,7 +9581,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get whisperModelSizeBase => 'Basis';
 
   @override
-  String get cloudTranscription => 'Cloud transcriptie';
+  String get cloudTranscription => 'Cloudtranscriptie';
 
   @override
   String get sttProviderDeepgram => 'Deepgram';
@@ -9628,7 +9635,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get sttNone => 'Geen';
 
   @override
-  String get onDeviceTranscription => 'On-device transcriptie';
+  String get onDeviceTranscription => 'Transcriptie op het apparaat';
 
   @override
   String get onDeviceTranscriptionDesc => 'Transcriptie wordt lokaal op je apparaat verwerkt';
@@ -9670,7 +9677,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get whisperModelDesc => 'Selecteer het model voor on-device transcriptie';
 
   @override
-  String get downgradeToFreemiumTitle => 'Downgraden naar Freemium?';
+  String get downgradeToFreemiumTitle => 'Overstappen naar de gratis versie?';
 
   @override
   String get downgradeLimitationsHeading => 'Je krijgt te maken met deze beperkingen:';
@@ -9694,7 +9701,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get googleCalendarNotConnected => 'Google Agenda niet verbonden';
 
   @override
-  String get googleCalendarConnectPrompt => 'Verbind je Google Agenda om gesprekken aan agenda-items te koppelen.';
+  String get googleCalendarConnectPrompt => 'Verbind je Google Agenda om gesprekken aan afspraken te koppelen.';
 
   @override
   String linkedToEvent(String title) {
@@ -9702,7 +9709,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get failedToLinkCalendarEvent => 'Koppelen van agenda-item mislukt';
+  String get failedToLinkCalendarEvent => 'Afspraak koppelen mislukt';
 
   @override
   String get thanksForYourFeedback => 'Bedankt voor je feedback!';
@@ -9804,7 +9811,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get accountCutoverMigrationRollbackMessage =>
-      'Je account is in onderhoud na een migratie-rollback. Nieuwere data kan geïsoleerd zijn.';
+      'Je account is in onderhoud nadat een migratie is teruggedraaid. Sommige nieuwere gegevens zijn mogelijk niet bereikbaar.';
 
   @override
   String get accountCutoverOpenStore => 'Store openen';
@@ -10079,7 +10086,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String discardedConversationTitle(String duration) {
-    return 'Verworpen · $duration';
+    return 'Weggefilterd · $duration';
   }
 
   @override
@@ -10144,7 +10151,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get openConversation => 'Gesprek openen';
 
   @override
-  String get memoryGraphTitle => 'Herinneringsgrafiek';
+  String get memoryGraphTitle => 'Herinneringengrafiek';
 
   @override
   String get memoryReviewTitle => 'Wat ik vandaag heb geleerd';
@@ -10181,13 +10188,13 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get sharedTasksAcceptFailed =>
-      'Deze taken konden niet worden geaccepteerd. Misschien heb je deze deling al geaccepteerd.';
+      'Deze taken konden niet worden geaccepteerd. Misschien heb je dat al eerder gedaan.';
 
   @override
   String get pausePlayback => 'Pauzeren';
 
   @override
-  String get deleteSample => 'Sample verwijderen';
+  String get deleteSample => 'Fragment verwijderen';
 
   @override
   String get deletePersonTitle => 'Persoon verwijderen?';
@@ -10196,7 +10203,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deletePersonLabel => 'Persoon verwijderen';
 
   @override
-  String get noPeopleYet => 'Nog geen personen';
+  String get noPeopleYet => 'Nog geen mensen';
 
   @override
   String deleteTasksTitle(int count) {
@@ -10278,7 +10285,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get linkEvent => 'Afspraak koppelen';
 
   @override
-  String get noCalendarEventsNearby => 'Geen agenda-afspraken gevonden rond dit tijdstip.';
+  String get noCalendarEventsNearby => 'Geen afspraken gevonden rond dit tijdstip.';
 
   @override
   String get suggestedEvent => 'Voorgesteld';
@@ -10785,7 +10792,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String daySummaryForDate(String date) {
-    return 'Dagoverzicht · $date';
+    return 'Dagsamenvatting · $date';
   }
 
   @override
@@ -10906,7 +10913,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get manifestRefreshFailed => 'Manifest vernieuwen mislukt';
 
   @override
-  String get captureRecordingsSheetTitle => 'Opnamen van dit gesprek';
+  String get captureRecordingsSheetTitle => 'Opnames van dit gesprek';
 
   @override
   String get captureRecordingSeparate => 'Scheiden…';
@@ -10916,7 +10923,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String captureRecordingSeparateMessage(String recording) {
-    return '$recording wordt als apart gesprek getoond en niet opnieuw met deze gebeurtenis gegroepeerd.';
+    return '$recording wordt als apart gesprek getoond en niet opnieuw met deze afspraak gegroepeerd.';
   }
 
   @override
@@ -10947,7 +10954,7 @@ class AppLocalizationsNl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count opnamen',
+      other: '$count opnames',
       one: '1 opname',
     );
     return '$_temp0';
@@ -10983,7 +10990,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get notificationsAndDisplay => 'Meldingen en weergave';
 
   @override
-  String get helpAndAbout => 'Help en over';
+  String get helpAndAbout => 'Hulp en info';
 
   @override
   String get speakerTagPromptTitle => 'Help Omi stemmen te herkennen';
@@ -11051,7 +11058,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get mcpOAuthSetup =>
-      'Voeg op claude.ai een aangepaste connector toe en plak de server-URL. Als Claude om een geavanceerde OAuth Client ID vraagt, gebruik dan de waarde hieronder en laat het geheim leeg — gebruik je MCP API-sleutel nooit als OAuth-geheim.';
+      'Voeg op claude.ai een aangepaste connector toe en plak de server-URL. Als Claude om een geavanceerde OAuth-client-ID vraagt, gebruik dan de waarde hieronder en laat het geheim leeg — gebruik je MCP-API-sleutel nooit als OAuth-geheim.';
 
   @override
   String get claudeCode => 'Claude Code';
@@ -11061,11 +11068,11 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get claudeDesktopConnectorSetup =>
-      'Voeg op Claude Desktop → Settings → Connectors een aangepaste connector toe en plak de server-URL. Als Claude om een geavanceerde OAuth Client ID vraagt, gebruik dan de waarde hieronder en laat het geheim leeg — gebruik je MCP API-sleutel nooit als OAuth-geheim.';
+      'Voeg in Claude Desktop → Settings → Connectors een aangepaste connector toe en plak de server-URL. Als Claude om een geavanceerde OAuth-client-ID vraagt, gebruik dan de waarde hieronder en laat het geheim leeg — gebruik je MCP-API-sleutel nooit als OAuth-geheim.';
 
   @override
   String get transcriptionUnavailableRecordingContinues =>
-      'Transcripties zijn niet beschikbaar, de opname gaat door op het apparaat en wordt later verwerkt';
+      'Transcriptie is niet beschikbaar. De opname gaat door op het apparaat en wordt later verwerkt.';
 
   @override
   String transcriptionsPendingFraction(int pending, int total) {
@@ -11073,7 +11080,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get captureSourceCall => 'Gesprek';
+  String get captureSourceCall => 'Telefoongesprek';
 
   @override
   String get captureSourcePhoneMic => 'Telefoonmicrofoon';
@@ -11117,7 +11124,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get moreWaysToRecord => 'Meer manieren om op te nemen';
 
   @override
-  String get openCall => 'Gesprek openen';
+  String get openCall => 'Telefoongesprek openen';
 
   @override
   String get captureRecoveryBannerTitle => 'Omi verzendt geen audio';
@@ -11153,7 +11160,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get captureIngressNeedsReconnectExplanation =>
-      'De app kan geen audio meer ontvangen van het Omi-apparaat en kon de verbinding niet automatisch herstellen. Koppel het apparaat los en opnieuw — via de apparaatinstellingen of door het uit en weer aan te zetten. Audio die op het apparaat is opgeslagen, wordt later gesynchroniseerd.';
+      'De app ontvangt geen audio meer van je Omi en kon de verbinding niet automatisch herstellen. Verbreek de verbinding en verbind het apparaat opnieuw — via de apparaatinstellingen of door het uit en weer aan te zetten. Audio die op het apparaat is opgeslagen, wordt later gesynchroniseerd.';
 
   @override
   String get captureStillRecording => 'Neemt nog op';
@@ -11163,7 +11170,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get captureMicInterruptedDetail =>
-      'Een gesprek of andere app gebruikt de microfoon, dus Omi kan nu niet luisteren. Omi gaat vanzelf verder zodra de microfoon vrij is. Alles wat eerder is opgenomen, is veilig.';
+      'Een telefoongesprek of andere app gebruikt de microfoon, dus Omi kan nu niet luisteren. Omi gaat vanzelf verder zodra de microfoon vrij is. Alles wat eerder is opgenomen, is veilig.';
 
   @override
   String get captureCustomSttUnreachableDetail =>
@@ -11203,7 +11210,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get deviceOnboardingVoiceReplySubtitle =>
-      'Wanneer u met de knop vraagt, kan Omi het antwoord hardop voorlezen.';
+      'Als je met de knop een vraag stelt, kan Omi het antwoord hardop voorlezen.';
 
   @override
   String get deviceOnboardingVoiceReplyPreviewIdle => 'Luister naar je laatste antwoord';
@@ -11227,27 +11234,27 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get deviceOnboardingVoiceReplyHeadphonesDescription =>
-      'Privé. Spreekt alleen via AirPods, Bluetooth of bedrade hoofdtelefoons.';
+      'Privé. Spreekt alleen via AirPods, Bluetooth of een bedrade koptelefoon.';
 
   @override
   String get deviceOnboardingVoiceReplyAlwaysDescription =>
-      'Gebruikt de telefoonluidspreker als er geen hoofdtelefoon is aangesloten.';
+      'Gebruikt de telefoonluidspreker als er geen koptelefoon is verbonden.';
 
   @override
   String get deviceOnboardingVoiceReplyStatusOff => 'Omi blijft stil. Antwoorden verschijnen nog steeds in de app.';
 
   @override
   String deviceOnboardingVoiceReplyStatusHeadphonesConnected(String device) {
-    return '$device aangesloten. Omi zal hier spreken.';
+    return '$device verbonden. Hier hoor je Omi.';
   }
 
   @override
   String get deviceOnboardingVoiceReplyStatusHeadphonesDisconnected =>
-      'Geen hoofdtelefoon aangesloten. Omi blijft stil totdat u er een paar aansluit.';
+      'Geen koptelefoon verbonden. Omi blijft stil tot je er een verbindt.';
 
   @override
   String deviceOnboardingVoiceReplyStatusAlwaysHeadphones(String device) {
-    return 'Speelt via $device.';
+    return 'Wordt afgespeeld via $device.';
   }
 
   @override
@@ -11256,43 +11263,43 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String deviceOnboardingVoiceReplySettingsHint(String settings, String voiceResponse) {
-    return 'Je kunt dit op elk moment wijzigen via $settings ›$voiceResponse';
+    return 'Je kunt dit op elk moment wijzigen via $settings › $voiceResponse';
   }
 
   @override
   String deviceOnboardingAllSetReplayHint(String settings, String deviceSettings, String deviceTutorial) {
-    return 'Speel deze tour op elk gewenst moment opnieuw af in $settings › $deviceSettings › $deviceTutorial';
+    return 'Bekijk deze rondleiding altijd opnieuw via $settings › $deviceSettings › $deviceTutorial';
   }
 
   @override
   String get deviceOnboardingVoiceReplyGenericHeadphones => 'Koptelefoon';
 
   @override
-  String get usageListened => 'Listened';
+  String get usageListened => 'Geluisterd';
 
   @override
-  String get usageWordsHeard => 'Words heard';
+  String get usageWordsHeard => 'Woorden gehoord';
 
   @override
-  String get usageTasksNotes => 'Tasks & notes';
+  String get usageTasksNotes => 'Taken en notities';
 
   @override
-  String get usagePeakHour => 'Peak hour';
+  String get usagePeakHour => 'Drukste uur';
 
   @override
-  String get usageBestDay => 'Best day';
+  String get usageBestDay => 'Beste dag';
 
   @override
-  String get usageBestMonth => 'Best month';
+  String get usageBestMonth => 'Beste maand';
 
   @override
-  String get usageBestYear => 'Best year';
+  String get usageBestYear => 'Beste jaar';
 
   @override
-  String get usageMinutes => 'minuten';
+  String get usageMinutes => 'Minuten';
 
   @override
-  String get usageWords => 'Words';
+  String get usageWords => 'Woorden';
 
   @override
   String get usageTasks => 'Taken';
@@ -11307,10 +11314,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get usageAll => 'Altijd';
 
   @override
-  String get usageNow => 'now';
+  String get usageNow => 'nu';
 
   @override
-  String get usageChatThisMonth => 'Chat this month';
+  String get usageChatThisMonth => 'Chat deze maand';
 
   @override
   String get appearance => 'Uiterlijk';
@@ -11331,24 +11338,24 @@ class AppLocalizationsNl extends AppLocalizations {
   String get voiceQuestionNoSpeech => 'Dat heb ik niet verstaan — probeer het opnieuw';
 
   @override
-  String get siriIndexSetting => 'Use Omi with Siri & Apple Intelligence';
+  String get siriIndexSetting => 'Omi gebruiken met Siri en Apple Intelligence';
 
   @override
   String get siriIndexSettingDescription =>
       'Allow Siri to find your conversations, memories, and tasks on this device. Turning this off removes them from Apple search.';
 
   @override
-  String get sendToSupport => 'Send to support';
+  String get sendToSupport => 'Naar support sturen';
 
   @override
   String get deviceDiagnosticsUploadDescription =>
       'Review the diagnostics JSON below. It includes your device identifier, connection history, battery readings, firmware diagnostics, and BLE events. No audio or transcripts are included.';
 
   @override
-  String get deviceDiagnosticsTicket => 'Support ticket code';
+  String get deviceDiagnosticsTicket => 'Supportticketcode';
 
   @override
-  String get deviceDiagnosticsUploadFailed => 'Could not send diagnostics to support. Please try again.';
+  String get deviceDiagnosticsUploadFailed => 'Kon de diagnostiek niet naar support sturen. Probeer het opnieuw.';
 
   @override
   String get feedbackGiveFeedback => 'Feedback geven';
@@ -11393,7 +11400,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get feedbackReasonRecordingOther => 'Iets anders';
 
   @override
-  String get searchPeople => 'Personen zoeken';
+  String get searchPeople => 'Mensen zoeken';
 
   @override
   String addQueryAsNewPerson(String query) {
@@ -11402,7 +11409,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String showAllPeople(int count) {
-    return 'Alle $count personen weergeven';
+    return 'Alle $count mensen weergeven';
   }
 
   @override
@@ -11417,7 +11424,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get places => 'Plaatsen';
 
   @override
-  String get recaps => 'Samenvattingen';
+  String get recaps => 'Dagsamenvattingen';
 
   @override
   String get recent => 'Recent';
@@ -11426,7 +11433,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get searchPartialFailure => 'Sommige resultaten konden niet worden geladen';
 
   @override
-  String get peopleSearchPlaceholder => 'Zoek mensen';
+  String get peopleSearchPlaceholder => 'Mensen zoeken';
 
   @override
   String get peopleNotHeardYet => 'Nog niet gehoord';
@@ -11449,7 +11456,7 @@ class AppLocalizationsNl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count personen verwijderen?',
+      other: '$count mensen verwijderen?',
       one: '1 persoon verwijderen?',
     );
     return '$_temp0';
@@ -11463,17 +11470,17 @@ class AppLocalizationsNl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count personen',
+      other: '$count mensen',
       one: '1 persoon',
     );
     return '$_temp0';
   }
 
   @override
-  String get noMatchingPeople => 'Geen Overeenkomende Personen';
+  String get noMatchingPeople => 'Geen overeenkomende mensen';
 
   @override
-  String get deselectAll => 'Alles Deselecteren';
+  String get deselectAll => 'Alles deselecteren';
 
   @override
   String get voiceRecognitionSettings => 'Stemherkenning';
@@ -11499,7 +11506,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get askSuggestDecide => 'Wat heb ik vandaag besloten?';
 
   @override
-  String get askSuggestOwe => 'Wat ben ik mensen nog verschuldigd?';
+  String get askSuggestOwe => 'Wat moet ik nog voor anderen doen?';
 
   @override
   String get askSuggestNotice => 'Wat viel Omi op?';
@@ -11647,7 +11654,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get confidenceReasonVoiceReady => 'stem opgeslagen';
 
   @override
-  String get confidenceReasonNeedsVoice => 'nog geen stemvoorbeeld';
+  String get confidenceReasonNeedsVoice => 'nog geen stemfragment';
 
   @override
   String get confidenceReasonNotHeard => 'nog niet gehoord';
@@ -11740,10 +11747,10 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get evidenceVoiceReady => 'Stemvoorbeeld klaar';
+  String get evidenceVoiceReady => 'Stemfragment klaar';
 
   @override
-  String get evidenceNoVoice => 'Nog geen stemvoorbeeld';
+  String get evidenceNoVoice => 'Nog geen stemfragment';
 
   @override
   String get evidenceNotHeard => 'Nog niet gehoord in een gesprek';
@@ -11764,7 +11771,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get effectBarelyCounts => 'Helpt nauwelijks';
 
   @override
-  String get effectCountsAgainst => 'Schaadt';
+  String get effectCountsAgainst => 'Werkt tegen';
 
   @override
   String get effectNeeded => 'Nodig voor Bevestigd';
@@ -11857,8 +11864,8 @@ class AppLocalizationsNl extends AppLocalizations {
       count,
       locale: localeName,
       other:
-          'Omi weet het niet zeker bij deze $count mensen. De meeste zijn namen die verkeerd zijn verstaan in transcripties. Vink uit wie je wilt behouden.',
-      one: 'Omi weet het niet zeker bij deze persoon. Vink uit om te behouden.',
+          'Omi weet het niet zeker bij deze $count mensen. De meeste zijn namen die verkeerd zijn verstaan in transcripten. Haal het vinkje weg bij wie je wilt behouden.',
+      one: 'Omi weet het niet zeker bij deze persoon. Haal het vinkje weg om de persoon te behouden.',
     );
     return '$_temp0';
   }
@@ -11929,7 +11936,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get speakerTagPromptThatsMeAction => 'Dat ben ik';
 
   @override
-  String get speakerTagPromptClosestVoices => 'Dichtstbijzijnde stemmen';
+  String get speakerTagPromptClosestVoices => 'Meest gelijkende stemmen';
 
   @override
   String get speakerTagPromptRecentPeople => 'Mensen met wie je recent hebt gepraat';
@@ -12012,15 +12019,15 @@ class AppLocalizationsNl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'Label ze in nog $count gesprekken.',
-      one: 'Label ze in nog 1 gesprek.',
+      other: 'Label deze persoon in nog $count gesprekken.',
+      one: 'Label deze persoon in nog 1 gesprek.',
     );
     return '$_temp0';
   }
 
   @override
   String siriShortcutsSetupHint(String askPhrase, String questionPhrase) {
-    return 'Zet Omi aan in Sneltoetsen → Siri. Zeg “$askPhrase” of “$questionPhrase” en stel daarna je vraag.';
+    return 'Zet Omi aan in Opdrachten → Siri. Zeg “$askPhrase” of “$questionPhrase” en stel daarna je vraag.';
   }
 
   @override
@@ -12029,7 +12036,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get updateOmi => 'Werk Omi bij';
+  String get updateOmi => 'Omi bijwerken';
 
   @override
   String updateVersionReady(String version) {
@@ -12176,7 +12183,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get diagnosticsLast7Days => 'Laatste 7 dagen';
 
   @override
-  String get diagnosticsConnectedFor => 'Verbonden sinds';
+  String get diagnosticsConnectedFor => 'Verbindingsduur';
 
   @override
   String get diagnosticsVerdictReconnects => 'Maakt zelf opnieuw verbinding';
@@ -12306,7 +12313,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get playbackPreparingAudio => 'Audio wordt voorbereid…';
 
   @override
-  String get playbackBackToCurrent => 'Terug naar huidige';
+  String get playbackBackToCurrent => 'Terug naar huidig moment';
 
   @override
   String get playbackAudioUnavailable => 'Audio niet beschikbaar';
@@ -12321,7 +12328,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get dismiss => 'Verbergen';
 
   @override
-  String get showOnLockScreen => 'Toon op vergrendelscherm';
+  String get showOnLockScreen => 'Toon op toegangsscherm';
 
   @override
   String get accountDeletionInProgressSignInAgain =>
@@ -12361,11 +12368,11 @@ class AppLocalizationsNl extends AppLocalizations {
   String get partialRecording => 'Gedeeltelijke opname';
 
   @override
-  String get importTranscriptFiles => 'Transcriptiebestanden';
+  String get importTranscriptFiles => 'Transcriptbestanden';
 
   @override
   String get importTranscriptFilesDescription =>
-      'Selecteer SRT-, VTT- of TXT-transcripties, of een ZIP met deze bestanden';
+      'Selecteer SRT-, VTT- of TXT-transcripten, of een ZIP met deze bestanden';
 
   @override
   String get importTooManyAttempts => 'Te veel imports op dit moment. Probeer het later opnieuw.';
@@ -12377,7 +12384,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get importUnsupportedFileType => 'Dit bestandstype kan niet worden geïmporteerd.';
 
   @override
-  String get reviewTitle => 'Beoordeling';
+  String get reviewTitle => 'Controleren';
 
   @override
   String get reviewEntryTitle => 'Vragen voor jou';
@@ -12424,7 +12431,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String reviewAnswersConversations(int count) {
-    return 'Dit antwoord labelt $count gesprekken';
+    return 'Met dit antwoord label je $count gesprekken';
   }
 
   @override
@@ -12688,8 +12695,8 @@ class AppLocalizationsNl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       fixes,
       locale: localeName,
-      other: '$fixes oplossingen',
-      one: '1 oplossing',
+      other: '$fixes correcties',
+      one: '1 correctie',
     );
     String _temp1 = intl.Intl.pluralLogic(
       asks,
@@ -12720,7 +12727,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String chatAppsReadOnlyBanner(String app) {
-    return 'Alleen-lezen. Antwoord Omi in $app.';
+    return 'Alleen-lezen. Reageer op Omi in $app.';
   }
 
   @override
@@ -12759,7 +12766,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String chatAppsDisconnectTitle(String app) {
-    return '$app ontkoppelen?';
+    return '$app loskoppelen?';
   }
 
   @override
@@ -12935,7 +12942,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get chatAppsNotConnectedMessage => 'Deze chat-app is ontkoppeld.';
+  String get chatAppsNotConnectedMessage => 'Deze chat-app is losgekoppeld.';
 
   @override
   String get chatAppsRepliesOnlyNote => 'Omi antwoordt alleen jou. Omi stuurt nooit als eerste een bericht.';
@@ -12951,7 +12958,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get chatAppsTryAsking => 'Probeer te vragen';
+  String get chatAppsTryAsking => 'Vraag bijvoorbeeld';
 
   @override
   String get chatAppsTelegramStepReturn => 'Kom hier terug. We bevestigen dat het gelukt is.';
@@ -13007,7 +13014,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String chatAppsDisconnectChannel(String app) {
-    return '$app ontkoppelen';
+    return '$app loskoppelen';
   }
 
   @override
@@ -13120,7 +13127,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paywallRecommended => 'Aanbevolen';
 
   @override
-  String get paywallNoPlans => 'Plans aren\'t available right now. Try again in a minute.';
+  String get paywallNoPlans => 'Abonnementen zijn nu niet beschikbaar. Probeer het over een minuut opnieuw.';
 
   @override
   String get paywallOtherPlans => 'Alle abonnementen';
@@ -13135,16 +13142,16 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paywallNotNow => 'Niet nu';
 
   @override
-  String get paywallTryAgain => 'Try again';
+  String get paywallTryAgain => 'Opnieuw proberen';
 
   @override
-  String get paywallManageBilling => 'Manage billing';
+  String get paywallManageBilling => 'Facturering beheren';
 
   @override
-  String get paywallLoadError => 'Couldn\'t load plans. Check your connection and try again.';
+  String get paywallLoadError => 'Kan abonnementen niet laden. Controleer je verbinding en probeer het opnieuw.';
 
   @override
-  String get paywallPlans => 'Plans';
+  String get paywallPlans => 'Abonnementen';
 
   @override
   String get firstCaptureTitle => 'How will you capture?';
@@ -13217,27 +13224,29 @@ class AppLocalizationsNl extends AppLocalizations {
   String get watchCaptureSync => 'Your recording syncs to Omi on this phone.';
 
   @override
-  String get pairingBluetoothOff => 'Turn on Bluetooth on your phone, then try again.';
+  String get pairingBluetoothOff => 'Zet Bluetooth aan op je telefoon en probeer het opnieuw.';
 
   @override
-  String get pairingBluetoothPermission => 'Allow Bluetooth access for Omi in Settings, then try again.';
+  String get pairingBluetoothPermission => 'Geef Omi toegang tot Bluetooth in Instellingen en probeer het opnieuw.';
 
   @override
-  String get pairingNearbyPermission => 'Allow Nearby devices access for Omi in Settings, then try again.';
+  String get pairingNearbyPermission =>
+      'Geef Omi toegang tot Apparaten in de buurt in Instellingen en probeer het opnieuw.';
 
   @override
   String get pairingLocationPermission =>
-      'Allow location access for Omi in Settings so this phone can find your device, then try again.';
+      'Geef Omi toegang tot je locatie in Instellingen, zodat deze telefoon je apparaat kan vinden. Probeer het daarna opnieuw.';
 
   @override
   String get pairingNotFoundOrDropped =>
-      'Couldn\'t reach your Omi. Make sure it\'s charged, close to your phone, and its light is blinking, then try again.';
+      'Je Omi is niet bereikbaar. Controleer of hij is opgeladen, dicht bij je telefoon ligt en het lampje knippert, en probeer het opnieuw.';
 
   @override
-  String get pairingBondRecovery => 'Forget Omi in your phone’s Bluetooth settings, then try pairing again.';
+  String get pairingBondRecovery =>
+      'Vergeet Omi in de Bluetooth-instellingen van je telefoon en koppel daarna opnieuw.';
 
   @override
-  String get pairingHowTo => 'How to pair';
+  String get pairingHowTo => 'Zo koppel je';
 
   @override
   String get firstCaptureWatchInstructions =>
@@ -13319,7 +13328,7 @@ class AppLocalizationsNl extends AppLocalizations {
       'Elk gesprek wordt een duidelijke samenvatting met vervolgstappen, zodat niets je ontgaat.';
 
   @override
-  String get paywallTrialSlideTranscriptionTitle => 'Beste transcriptie in zijn klasse';
+  String get paywallTrialSlideTranscriptionTitle => 'Transcriptie van topkwaliteit';
 
   @override
   String get paywallTrialChipDetails => 'Vangt meer details op';
@@ -13331,19 +13340,19 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paywallTrialChipNoise => 'Werkt in rumoerige ruimtes';
 
   @override
-  String get paywallTrialChipAccents => 'Verwerkt accenten';
+  String get paywallTrialChipAccents => 'Begrijpt accenten';
 
   @override
   String get paywallTrialChipJargon => 'Kent je jargon en namen';
 
   @override
-  String get paywallTrialSlideSpeakersTitle => 'Sprekersnamen, automatisch gedetecteerd';
+  String get paywallTrialSlideSpeakersTitle => 'Namen van sprekers, automatisch herkend';
 
   @override
-  String get paywallTrialSlideAskTitle => 'Unlimited vragen, over elk gesprek';
+  String get paywallTrialSlideAskTitle => 'Onbeperkt vragen stellen, over al je gesprekken';
 
   @override
-  String get paywallTrialBubbleFollowUp => 'Stel een follow-up e-mail op van deze vergadering.';
+  String get paywallTrialBubbleFollowUp => 'Stel een vervolgmail op voor deze vergadering.';
 
   @override
   String get paywallTrialBubbleConflicts => 'Zijn er conflicten met wat John dinsdag zei?';
@@ -13385,7 +13394,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paywallTrialProofLabel => 'Wat mensen zeggen';
 
   @override
-  String get paywallTrialFeatureAsk => 'Unlimited Ask Omi';
+  String get paywallTrialFeatureAsk => 'Onbeperkt vragen stellen aan Omi';
 
   @override
   String get paywallTrialBilledMonthly => 'Maandelijks gefactureerd';
@@ -13424,7 +13433,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get paywallCancelAnytime => 'Opzeggen kan altijd.';
 
   @override
-  String get connectAnAgent => 'Een agent koppelen';
+  String get connectAnAgent => 'Agent verbinden';
 
   @override
   String syncCardSyncingAmount(String amount) {
@@ -13432,7 +13441,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get syncCardSyncingTitle => 'Opnamen synchroniseren';
+  String get syncCardSyncingTitle => 'Je opnames synchroniseren';
 
   @override
   String syncStepDownloadingAmount(String done, String total) {
@@ -13608,7 +13617,7 @@ class AppLocalizationsNl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count opnamen',
+      other: '$count opnames',
       one: '1 opname',
     );
     return '$_temp0';
@@ -13823,7 +13832,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get summaryTemplateFailedBody => 'De sjabloon heeft geen samenvatting voor dit gesprek opgeleverd.';
 
   @override
-  String get summaryWithOmiInstead => 'In plaats daarvan samenvatten met Omi';
+  String get summaryWithOmiInstead => 'Toch samenvatten met Omi';
 
   @override
   String get summaryBusyTitle => 'Wordt nog verwerkt';
@@ -13903,7 +13912,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onDeviceSetupBody =>
-      'Omi downloadt een spraakmodel één keer. Daarna worden je opnamen hier omgezet in tekst, zonder mee te tellen voor je gebruik.';
+      'Omi downloadt eenmalig een spraakmodel. Daarna worden je opnames hier omgezet in tekst, zonder mee te tellen voor je gebruik.';
 
   @override
   String get onDeviceSpeechModel => 'Spraakmodel';
@@ -13915,7 +13924,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String onDeviceDownloadingWifi(int percent) {
-    return 'Downloaden via Wi-Fi · $percent%';
+    return 'Downloaden via wifi · $percent%';
   }
 
   @override
@@ -13929,7 +13938,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get onDeviceWaitingForWifi => 'Wachten op Wi-Fi';
+  String get onDeviceWaitingForWifi => 'Wachten op wifi';
 
   @override
   String get onDeviceDownloadFailed => 'Download niet voltooid';
@@ -13952,7 +13961,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onDeviceSetupAudioStays => 'Audio blijft op je telefoon tot het is getranscribeerd.';
 
   @override
-  String get onDeviceWifiOnly => 'Alleen downloaden via Wi-Fi';
+  String get onDeviceWifiOnly => 'Alleen downloaden via wifi';
 
   @override
   String get onDeviceDownloadModel => 'Spraakmodel downloaden';
@@ -13970,8 +13979,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onDeviceScheduleCharging => 'Tijdens het opladen';
 
   @override
-  String get onDeviceScheduleChargingBody =>
-      'Transcripties verschijnen nadat je de lader aansluit, meestal \'s nachts.';
+  String get onDeviceScheduleChargingBody => 'Transcripten verschijnen nadat je de lader aansluit, meestal \'s nachts.';
 
   @override
   String get onDeviceBatteryAlmostNone => 'Batterij: vrijwel niets';
@@ -13981,7 +13989,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onDeviceScheduleHoursBody =>
-      'Werkt de achterstand in korte rondes op batterij weg, dus transcripties lopen zelden meer dan een paar uur achter.';
+      'Werkt de achterstand in korte rondes op batterij weg, dus transcripten lopen zelden meer dan een paar uur achter.';
 
   @override
   String onDeviceBatteryPerDay(int percent) {
@@ -14083,7 +14091,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onDeviceKeepEverything => 'Alles op deze telefoon houden';
 
   @override
-  String get onDeviceKeepEverythingSubtitle => 'Alleen transcripties, geen samenvattingen';
+  String get onDeviceKeepEverythingSubtitle => 'Alleen transcripten, geen samenvattingen';
 
   @override
   String get onDeviceAfterLiveHours => 'Wanneer je je limiet bereikt';
@@ -14104,7 +14112,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onDeviceSaveLiveHours => 'Altijd transcriberen op deze telefoon';
 
   @override
-  String get onDeviceSaveLiveHoursSubtitle => 'Bespaart je gebruik. Geen sprekerslabels.';
+  String get onDeviceSaveLiveHoursSubtitle => 'Bespaart op je gebruik. Geen sprekerlabels.';
 
   @override
   String get onDeviceOnThisPhone => 'Op deze telefoon';
@@ -14120,17 +14128,17 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onDeviceRemoveModelMessage =>
-      'Opnamen wachten op deze telefoon tot je het opnieuw downloadt of je gebruik wordt gereset.';
+      'Opnames wachten op deze telefoon tot je het opnieuw downloadt of je gebruik wordt gereset.';
 
   @override
   String get onDeviceRemove => 'Verwijderen';
 
   @override
-  String get onDeviceFinishSetupTitle => 'Rond de installatie af om je transcripties te zien';
+  String get onDeviceFinishSetupTitle => 'Rond de installatie af om je transcripten te zien';
 
   @override
   String get onDeviceFinishSetupBody =>
-      'Je hebt de limiet van deze maand bereikt. Omi neemt nog steeds op en bewaart audio op je telefoon. Download het spraakmodel en het haalt de achterstand in.';
+      'Je hebt de limiet van deze maand bereikt. Omi neemt nog steeds op en bewaart audio op je telefoon. Download het spraakmodel, dan haalt Omi de achterstand in.';
 
   @override
   String onDeviceDownloadSize(String size) {
@@ -14226,13 +14234,13 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get processingNewestFirst =>
-      'We verwerken eerst de nieuwste opnamen, tot het beschikbare tegoed op is. De rest blijft wachten.';
+      'We verwerken eerst de nieuwste opnames, tot het beschikbare tegoed op is. De rest blijft wachten.';
 
   @override
-  String get processingAction => 'Wachtende opnamen verwerken';
+  String get processingAction => 'Wachtende opnames verwerken';
 
   @override
-  String get processingProgress => 'Je wachtende opnamen worden verwerkt…';
+  String get processingProgress => 'Je wachtende opnames worden verwerkt…';
 
   @override
   String get waitingForTranscriptionAllowance => 'Wachten op beschikbare transcriptieruimte';
@@ -14285,7 +14293,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get episodeFollowUps => 'Vervolgstappen';
 
   @override
-  String get episodeOpenTranscript => 'Transcriptie openen';
+  String get episodeOpenTranscript => 'Transcript openen';
 
   @override
   String get episodeSoFar => 'Tot nu toe';
@@ -14307,7 +14315,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get episodePrevious => 'Vorige aflevering';
+  String get episodePrevious => 'Vorig gesprek';
 
   @override
   String captureChunksPending(int pending) {
@@ -14357,11 +14365,11 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String deviceLiveEpisode(String duration) {
-    return 'Live-episode · $duration';
+    return 'Live gesprek · $duration';
   }
 
   @override
-  String get deviceCatchingUp => 'Inhalen';
+  String get deviceCatchingUp => 'Achterstand inhalen';
 
   @override
   String deviceCatchingUpProgress(int done, int total) {
@@ -14406,7 +14414,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String trialUpsellClaim(int days) {
-    return 'Mijn proefperiode van $days dagen';
+    return 'Proefperiode van $days dagen starten';
   }
 
   @override
@@ -14448,10 +14456,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get othersSpeakerLabel => 'Anderen';
 
   @override
-  String get livePreviewListening => 'Listening… words appear here as you speak.';
+  String get livePreviewListening => 'Luisteren… woorden verschijnen hier terwijl je praat.';
 
   @override
-  String get livePreviewStarting => 'Starting live preview…';
+  String get livePreviewStarting => 'Livevoorbeeld starten…';
 
   @override
   String get openLoopAnswerDone => 'Klaar';
@@ -14479,7 +14487,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String episodeContinues(Object title) {
-    return 'Vervolgt “$title”';
+    return 'Vervolg op “$title”';
   }
 
   @override
@@ -14488,15 +14496,15 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get episodeNotesStartWithTranscript => 'Notities beginnen wanneer de definitieve transcriptie binnenkomt.';
+  String get episodeNotesStartWithTranscript => 'Notities beginnen zodra het definitieve transcript binnenkomt.';
 
   @override
   String livePreviewBehind(Object duration) {
-    return 'Definitieve transcriptie ongeveer $duration achter';
+    return 'Definitief transcript loopt ongeveer $duration achter';
   }
 
   @override
-  String get livePreviewCatchingUp => 'Definitieve transcriptie loopt bij';
+  String get livePreviewCatchingUp => 'Definitief transcript wordt bijgewerkt';
 
   @override
   String get livePreviewNoEngineBody => 'Je woorden verschijnen hier een à twee minuten nadat je ze hebt gezegd.';
@@ -14528,7 +14536,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onTheWayFootnote =>
-      'Opnames die mislukken, blijven op de achtergrond opnieuw proberen. Alles wat we niet kunnen transcriberen, wordt automatisch aan ons gemeld.';
+      'Mislukte opnames worden op de achtergrond steeds opnieuw geprobeerd. Alles wat we niet kunnen transcriberen, wordt automatisch aan ons gemeld.';
 
   @override
   String deleteLocalRecordingsWarning(int count) {
@@ -14762,7 +14770,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get liveAudioSavedDetail => 'Sprekers en het definitieve transcript verschijnen hier tijdens het uploaden.';
 
   @override
-  String get searchNoiseFilter => 'Korte clips';
+  String get searchNoiseFilter => 'Korte fragmenten';
 
   @override
   String reviewChangeConversationCount(int count) {
@@ -14922,8 +14930,8 @@ class AppLocalizationsNl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count regels alleen in de beschikbare gesprekken hernoemd.',
-      one: '1 regels alleen in de beschikbare gesprekken hernoemd.',
+      other: '$count regels hernoemd, alleen in de beschikbare gesprekken.',
+      one: '1 regel hernoemd, alleen in de beschikbare gesprekken.',
     );
     String _temp1 = intl.Intl.selectLogic(
       state,
@@ -15212,13 +15220,13 @@ class AppLocalizationsNl extends AppLocalizations {
   String get addingToTasks => 'Toevoegen aan Taken…';
 
   @override
-  String get taskAddedToTasks => 'Taak aangemaakt';
+  String get taskAddedToTasks => 'Toegevoegd aan Taken';
 
   @override
   String get completedStatus => 'Voltooid';
 
   @override
-  String get notCompletedStatus => 'In afwachting';
+  String get notCompletedStatus => 'Niet voltooid';
 
   @override
   String get referralAffiliate => 'Partnerprogramma';
@@ -15271,7 +15279,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get referralClaimShort => 'Claimen';
 
   @override
-  String get paymentDeclinedTitle => 'Uw kaart is geweigerd';
+  String get paymentDeclinedTitle => 'Je kaart is geweigerd';
 
   @override
   String paymentDeclinedMonthlyMessage(String plan, String price) {
@@ -15307,7 +15315,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String firmwareUpdateNotInstalledMessage(String version) {
-    return 'The update didn\'t install. Your pendant is still on $version. Please try again.';
+    return 'De update is niet geïnstalleerd. Je hanger draait nog op $version. Probeer het opnieuw.';
   }
 
   @override
@@ -15317,13 +15325,13 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get firmwareUpdateUnconfirmedMessage =>
-      'Couldn\'t confirm the update. Your pendant hasn\'t reconnected yet. Keep it nearby and check its firmware version before trying again.';
+      'De update kon niet worden bevestigd. Je hanger is nog niet opnieuw verbonden. Houd hem in de buurt en controleer de firmwareversie voordat je het opnieuw probeert.';
 
   @override
-  String get firmwareUpdateUnconfirmedTitle => 'Update Not Confirmed';
+  String get firmwareUpdateUnconfirmedTitle => 'Update niet bevestigd';
 
   @override
-  String get firmwareVerifyingInstallation => 'Confirming installation… This may take up to 3 minutes.';
+  String get firmwareVerifyingInstallation => 'Installatie bevestigen… Dit kan tot 3 minuten duren.';
 
   @override
   String get monthlySwitchTitle => 'Overstappen naar maandelijks';
@@ -15358,7 +15366,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get syncTooOldExplanation =>
-      'This recording is older than Omi\'s sync window, so Omi can\'t transcribe it. Download the audio to keep it, then delete it here.';
+      'Deze opname is te oud om nog te synchroniseren, dus Omi kan hem niet transcriberen. Download de audio om die te bewaren en verwijder de opname daarna hier.';
 
   @override
   String freeMinutesUsedTitle(int used, int limit) {
@@ -15418,7 +15426,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get transcribeWith => 'Transcriberen met';
 
   @override
-  String get omiCloud => 'Omi-cloud';
+  String get omiCloud => 'Omi Cloud';
 
   @override
   String get thisPhone => 'Deze telefoon';
@@ -15450,7 +15458,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String onDeviceModelDownloadSize(int size) {
-    return '$size MB downloaden';
+    return 'Download van $size MB';
   }
 
   @override
@@ -15492,10 +15500,10 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get conversationRecentTranscript => 'Recente transcriptie';
+  String get conversationRecentTranscript => 'Recent transcript';
 
   @override
-  String get finishAlreadySaved => 'Al opgeslagen. Deze staat op Start.';
+  String get finishAlreadySaved => 'Al opgeslagen. Het staat op Home.';
 
   @override
   String get finishAudioNotReceived => 'De audio is nog onderweg.';
@@ -15519,7 +15527,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get firmwareCheckFailed => 'Kon niet controleren op updates.';
 
   @override
-  String get conversationStillPublic => 'Deze is nog via een link gedeeld.';
+  String get conversationStillPublic => 'Het gesprek is nog via een link gedeeld.';
 
   @override
   String get goalSaveFailed => 'Kon je doel niet opslaan.';
@@ -15582,7 +15590,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get submitAppMissingFields =>
-      'Voeg een naam, beschrijving, afbeelding, categorie en vaardigheid toe om in te dienen.';
+      'Voeg een naam, beschrijving, afbeelding, categorie en mogelijkheid toe om in te dienen.';
 
   @override
   String get appSetupNotFinished => 'Het instellen is nog niet afgerond.';
@@ -15591,13 +15599,14 @@ class AppLocalizationsNl extends AppLocalizations {
   String get finishNothingKeptTitle => 'Niets om te bewaren';
 
   @override
-  String get submitAppFinishDetails => 'Vul hierboven de vaardigheids- en prijsdetails in om in te dienen.';
+  String get submitAppFinishDetails =>
+      'Vul hierboven de gegevens over de mogelijkheid en de prijs aan om in te dienen.';
 
   @override
   String get finishNothingNew => 'Nog niets nieuws.';
 
   @override
-  String get takingLongerThanUsual => 'Dit duurt langer dan gebruikelijk. Het staat straks op Start.';
+  String get takingLongerThanUsual => 'Dit duurt langer dan gebruikelijk. Het staat straks op Home.';
 
   @override
   String get couldNotCheckOnIt => 'Kon de status niet controleren. Probeer het opnieuw.';
@@ -15786,7 +15795,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get experimentalDesignDescription => 'Probeer het nieuwe ontwerp voordat het wordt uitgebracht.';
 
   @override
-  String get endConversationShort => 'Beëindig';
+  String get endConversationShort => 'Beëindigen';
 
   @override
   String get storageUploadedTitle => 'Al geüpload';
@@ -15856,7 +15865,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String storageClearOmiUnreachable(String duration) {
-    return '$duration staat nog op je Omi. Sluit de Omi aan en probeer het opnieuw.';
+    return '$duration staat nog op je Omi. Verbind je Omi en probeer het opnieuw.';
   }
 
   @override
@@ -16057,7 +16066,7 @@ class AppLocalizationsNl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count opnamen staan veilig op deze telefoon. Omi blijft het automatisch proberen.',
+      other: '$count opnames staan veilig op deze telefoon. Omi blijft het automatisch proberen.',
       one: '1 opname staat veilig op deze telefoon. Omi blijft het automatisch proberen.',
     );
     return '$_temp0';
@@ -16079,7 +16088,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get localAudioKeepAlwaysSubtitle => 'Elke opname blijft op deze telefoon staan.';
 
   @override
-  String get syncCardNoNewRecordings => 'Geen nieuwe opnamen om te synchroniseren';
+  String get syncCardNoNewRecordings => 'Geen nieuwe opnames om te synchroniseren';
 
   @override
   String get deviceAlsoCatchingUp => 'wordt ook vanaf je Omi overgezet';
@@ -16179,7 +16188,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get deviceOnboardingEndConversationSaved => 'Opgeslagen. Nieuw gesprek gestart.';
 
   @override
-  String get deviceOnboardingDoubleTapMute => 'Dempen / Dempen opheffen';
+  String get deviceOnboardingDoubleTapMute => 'Dempen / dempen opheffen';
 
   @override
   String get pairingWakeStepPress => 'Houd de knop ingedrukt tot Omi trilt.';
@@ -16245,10 +16254,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get pairingHelpOtherDevices => 'Gebruik je een ander apparaat? Bekijk alle ondersteunde apparaten';
 
   @override
-  String get connectAgentChatApps => 'Chatapps';
+  String get connectAgentChatApps => 'Chat-apps';
 
   @override
-  String get connectClaudeTitle => 'Claude koppelen';
+  String get connectClaudeTitle => 'Claude verbinden';
 
   @override
   String get connectClaudeStepCopy => 'We kopiëren de serverlink van Omi';
@@ -16263,10 +16272,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get connectClaudeOpen => 'Link kopiëren en Claude openen';
 
   @override
-  String get disconnectClaude => 'Claude ontkoppelen';
+  String get disconnectClaude => 'Claude loskoppelen';
 
   @override
-  String get disconnectClaudeQuestion => 'Claude ontkoppelen?';
+  String get disconnectClaudeQuestion => 'Claude loskoppelen?';
 
   @override
   String get disconnectClaudeMessage => 'Claude kan je Omi-herinneringen, gesprekken en taken dan niet meer lezen.';
@@ -16277,10 +16286,10 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get connectAiPromptGearHint => 'Koppel ChatGPT, Claude of je agents op elk moment via Instellingen.';
+  String get connectAiPromptGearHint => 'Verbind ChatGPT, Claude of je agents op elk moment via Instellingen.';
 
   @override
-  String get recapNotifyTitle => 'Je dagelijkse overzicht is klaar';
+  String get recapNotifyTitle => 'Je dagsamenvatting is klaar';
 
   @override
   String get recapNotifyBody =>
@@ -16398,7 +16407,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get voiceSetupTurnOn => 'Aanzetten';
 
   @override
-  String get voiceSetupTeach => 'Leer Omi';
+  String get voiceSetupTeach => 'Stem aanleren';
 
   @override
   String voiceBlockerRememberDetail(String name) {
@@ -16462,7 +16471,7 @@ class AppLocalizationsNl extends AppLocalizations {
       'Omi neemt nu een gesprek op. Beëindig het; Omi slaat het zoals gewoonlijk op en luistert daarna naar je stem.';
 
   @override
-  String get voiceProfileEndAndTeach => 'Gesprek beëindigen en leren';
+  String get voiceProfileEndAndTeach => 'Gesprek beëindigen en stem aanleren';
 
   @override
   String get voiceProfileOmiPaused => 'Je Omi staat op pauze. Hervat de opname om Omi je stem te leren.';
@@ -16474,7 +16483,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get voiceProfileCouldNotEnd => 'Het gesprek kon niet worden beëindigd. Probeer het opnieuw.';
 
   @override
-  String get voiceSetupReadyEmpty => 'Noem iemand in een gesprek, dan leert Omi de stem van die persoon herkennen';
+  String get voiceSetupReadyEmpty => 'Geef iemand een naam in een gesprek, dan leert Omi die stem herkennen';
 
   @override
   String get storageOnThisPhone => 'Op deze telefoon';
@@ -16739,7 +16748,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String disconnectAgentQuestion(String name) {
-    return '$name verbreken?';
+    return '$name loskoppelen?';
   }
 
   @override
@@ -16749,7 +16758,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get connectMuseStepClientId => 'Voer de client-ID van Omi in';
 
   @override
-  String get connectMuseStepApprove => 'Open de link en meld je aan bij Omi';
+  String get connectMuseStepApprove => 'Open de link en log in bij Omi';
 
   @override
   String get connectMuseCopyClientId => 'Client-ID kopiëren';
@@ -16767,7 +16776,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onboardingAiToolsOther => 'Overig';
 
   @override
-  String get connectAgentAgents => 'Agenten';
+  String get connectAgentAgents => 'Agents';
 
   @override
   String get connectAgentWaitingToConnect => 'Wacht op verbinding';
@@ -16862,7 +16871,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get yourDaysSummarize => 'Vat deze dagen samen';
+  String get yourDaysSummarize => 'Deze dagen samenvatten';
 
   @override
   String get yourDaysAsk => 'Vraag ernaar';
@@ -17055,14 +17064,14 @@ class AppLocalizationsNl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '+$count meer',
-      one: '+1 meer',
+      other: '+$count andere',
+      one: '+1 andere',
     );
     return '$_temp0';
   }
 
   @override
-  String get connectAgentIntroTitle => 'Verbind Omi met je AI-agenten';
+  String get connectAgentIntroTitle => 'Verbind Omi met je AI-agents';
 
   @override
   String get onboardingAiToolsMemoryTitle => 'Geef je AI een geheugen';
@@ -17134,11 +17143,11 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get onboardingAgentExample22 =>
-      'De garage zegt dat de remmen vóór maart vervangen moeten zijn. \$ 640. Herinnering instellen?';
+      'De garage zegt dat de remmen \$ 640 kosten en vóór maart gedaan moeten worden. Herinnering instellen?';
 
   @override
   String get onboardingAgentExample23 =>
-      'Mevrouw Okafor wil het excursieformulier uiterlijk maandag. Je eraan herinneren?';
+      'Mevrouw Okafor wil het excursieformulier uiterlijk maandag. Zal ik je eraan herinneren?';
 
   @override
   String get onboardingAgentExample24 => 'Je huur gaat op 1 februari naar \$ 1.850. Datum van de kennisgeving checken?';
@@ -17213,7 +17222,8 @@ class AppLocalizationsNl extends AppLocalizations {
   String get onboardingAgentExample46 => 'De Thai sluit om tien uur. Het is 21.40 uur. Zal ik alvast bellen?';
 
   @override
-  String get onboardingAgentExample47 => 'Je zei dat de basilicum slap hangt. Zal ik je herinneren water te geven?';
+  String get onboardingAgentExample47 =>
+      'Je zei dat de basilicum slap hangt. Zal ik je eraan herinneren water te geven?';
 
   @override
   String get homeListeningHintMessage =>
@@ -17227,10 +17237,10 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get homeSampleConversationSummary =>
-      'De tandartspraktijk moet je gebitsreiniging van donderdag verzetten. Ze boden vrijdag om 10 uur aan en houden die vrij als je voor woensdag terugbelt.';
+      'De tandartspraktijk moet je gebitsreiniging van donderdag verzetten. Ze boden vrijdag om 10 uur aan en houden die plek vrij als je uiterlijk woensdag terugbelt.';
 
   @override
-  String get homeSampleConversationTask => 'Bel de tandartspraktijk voor woensdag om vrijdag 10 uur te bevestigen';
+  String get homeSampleConversationTask => 'Bel de tandartspraktijk uiterlijk woensdag om vrijdag 10 uur te bevestigen';
 
   @override
   String get homeSampleConversationLine1 =>
@@ -17241,7 +17251,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get homeSampleConversationLine3 =>
-      'Prima. Vrijdag om 10 uur is vrij. Bel ons voor woensdag, dan houden we die voor u vrij.';
+      'Prima. Vrijdag om 10 uur is vrij. Bel ons uiterlijk woensdag, dan houden we die plek voor u vrij.';
 
   @override
   String phoneOnlySavePreparing(int done, int total) {
@@ -17250,7 +17260,7 @@ class AppLocalizationsNl extends AppLocalizations {
     final intl.NumberFormat totalNumberFormat = intl.NumberFormat.decimalPattern(localeName);
     final String totalString = totalNumberFormat.format(total);
 
-    return 'Voorbereiden $doneString van $totalString';
+    return '$doneString van $totalString voorbereiden';
   }
 
   @override
@@ -17278,7 +17288,7 @@ class AppLocalizationsNl extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '$count opnamen kunnen niet aan je account worden gekoppeld',
+      other: '$count opnames kunnen niet aan je account worden gekoppeld',
       one: '1 opname kan niet aan je account worden gekoppeld',
     );
     return '$_temp0';
@@ -17417,7 +17427,7 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get syncReviewRecordings => 'Opnames beoordelen';
+  String get syncReviewRecordings => 'Opnames bekijken';
 
   @override
   String syncPhoneReviewBody(String duration) {
@@ -17683,7 +17693,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get beeAudioKeyPasteBody =>
-      'Plak de audiosleutel van 16 bytes of het volledige Bee-sleuteltoken van 108 bytes, als hex of base64. Een volledig sleutelinstallatieframe werkt ook, de voorloop 18 C0 wordt automatisch verwijderd.';
+      'Plak de audiosleutel van 16 bytes of het volledige Bee-sleuteltoken van 108 bytes, als hex of base64. Een volledig sleutelinstallatieframe werkt ook; 18 C0 aan het begin wordt automatisch verwijderd.';
 
   @override
   String get beeAudioKeyPasteLabel => 'Sleutel of sleuteltoken';
@@ -17781,7 +17791,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get beeEncryptionKeyDoesNotDecrypt =>
-      'Er komt audio binnen, maar die wordt niet ontsleuteld. De opgeslagen sleutel is waarschijnlijk niet van deze armband.';
+      'Deze sleutel is ongeldig voor deze armband, dus er komt geen audio door. Voer de juiste sleutel in, dan begint de audio vanzelf weer.';
 
   @override
   String get beeEncryptionSetupFailed =>
@@ -17801,7 +17811,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get restoreNoPlanHint =>
-      'Geen actief plan gevonden. Bevat je aankoop Pro? Kijk in je bestel-e-mail voor een link of code.';
+      'Geen actief abonnement gevonden. Bevat je aankoop Pro? Kijk in je bestel-e-mail voor een link of code.';
 
   @override
   String get restoreEnterCode => 'Code invoeren';
@@ -17810,7 +17820,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get shopifyClaimUsed => 'Dit aanbod is al ingewisseld.';
 
   @override
-  String get shopifyClaimHasPlan => 'Je hebt al een actief plan.';
+  String get shopifyClaimHasPlan => 'Je hebt al een actief abonnement.';
 
   @override
   String get shopifyClaimRevoked => 'Dit aanbod is niet meer beschikbaar.';
@@ -17838,11 +17848,11 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get cloudHeldAudioBodyFree =>
-      'Elke druk zet één opname om in een transcript, zonder samenvatting, met de minuten van deze maand.';
+      'Met elke tik zet je één opname om in een transcript, zonder samenvatting, met de minuten van deze maand.';
 
   @override
   String get phoneKeptAudioLinkedSubtitle =>
-      'Deze audio hoort bij opgeslagen gesprekken, dus je telefoon kan het niet transcriberen. Upgrade naar Omi Pro voor transcriptie in de cloud.';
+      'Deze audio hoort bij opgeslagen gesprekken, dus je telefoon kan die niet transcriberen. Upgrade naar Omi Pro voor transcriptie in de cloud.';
 
   @override
   String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
@@ -17891,7 +17901,7 @@ class AppLocalizationsNl extends AppLocalizations {
 
   @override
   String get phoneHelpLinkedBody =>
-      'Deze audio is extra spraak bij gesprekken die al in de cloud zijn opgeslagen. Transcriberen op je telefoon zou dubbele gesprekken creëren. Upgrade naar Omi Pro om het automatisch samen te voegen met je opgeslagen gesprekken.';
+      'Deze audio is extra spraak bij gesprekken die al in de cloud zijn opgeslagen. Transcriberen op je telefoon zou dubbele gesprekken opleveren. Upgrade naar Omi Pro om de audio automatisch samen te voegen met je opgeslagen gesprekken.';
 
   @override
   String get phoneHelpHowTitle => 'Hoe transcriptie op je telefoon werkt';
@@ -17932,19 +17942,19 @@ class AppLocalizationsNl extends AppLocalizations {
   }
 
   @override
-  String get leadAgentCopySetupPrompt => 'Prompt voor stemconfiguratie kopiëren';
+  String get leadAgentCopySetupPrompt => 'Prompt voor spraakinstelling kopiëren';
 
   @override
-  String get leadAgentStatusListening => 'Hoofd · Luistert';
+  String get leadAgentStatusListening => 'Hoofdagent · Luistert';
 
   @override
-  String get leadAgentStatusWebhook => 'Hoofd · Webhook';
+  String get leadAgentStatusWebhook => 'Hoofdagent · Webhook';
 
   @override
-  String get leadAgentStatusQueuing => 'Hoofd · In wachtrij offline';
+  String get leadAgentStatusQueuing => 'Hoofdagent · Offline, in wachtrij';
 
   @override
-  String get leadAgentStatusVoiceReady => 'Stem klaar';
+  String get leadAgentStatusVoiceReady => 'Klaar voor spraak';
 
   @override
   String leadAgentSentTo(String name) {
@@ -18008,7 +18018,7 @@ class AppLocalizationsNl extends AppLocalizations {
   String get personaSourcesSavedAllowed => 'Saved. Your persona can use private data.';
 
   @override
-  String get personaSourcesSetting => 'Public Persona';
+  String get personaSourcesSetting => 'Openbare persona';
 
   @override
   String get personaSourcesSettingDetail => 'What people can learn from your persona';
