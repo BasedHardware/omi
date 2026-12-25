@@ -82,3 +82,65 @@ or reactivation. Cluster repair can take those other paths.
   results establish neither continuous interior coverage nor transcription.
 
 Synthetic evidence lives in `tests/unit/test_record_seal_read_failures.py`.
+
+## Distinct recordings in one pending backlog pass
+
+The three-job command and count-one events measure attempts. They cannot
+reconstruct unique recordings. For a separately authorized **existing**
+coordinator pass, attach this optional observer in the trusted process. No
+new pass, query, cursor reset, proof, apply, or deployment is authorized here.
+
+1. Verify the private cohort with its custodian. Supply exactly 118 distinct
+   canonical conversation paths in memory from the approved source. Verify
+   provenance separately since shape and cardinality cannot prove membership.
+   Keep input out of command arguments, environment, logs and the child pipe.
+2. At the existing `record_seal_cluster_repair.run` call site, add only the
+   `recordings` keyword. Preserve all existing arguments, mode, deadlines,
+   progress handling, shard ownership, approval and externally enforced
+   budgets. The following illustrates replacing that call once, with the
+   original keyword arguments in `existing_options`.
+
+   ```python
+   from utils.batch_pipeline.record_seal_pass import RecordingPass
+
+   counts = RecordingPass(verified_private_paths)
+   report = repair.run(**existing_options, recordings=counts)
+   totals = counts.summary()
+   ```
+
+3. Use a fresh observer for each pass. The single-shard case requires one
+   coordinator process. For a partitioned pass, only an existing in-process
+   owner able to share the same observer across every shard exactly once
+   can finalize it. Never add separate pod reports or persist private sets
+   to join runs. If a pass spans processes or restarts, report incomplete.
+4. Release only `totals` after normal return and all shards finish. Keep
+   `report` on its existing internal path. Discard the observer and private
+   input. A missing terminal result also means incomplete.
+
+The denominator is the frozen newest-first pending backlog from its head
+through the last page, with the existing age and eligibility filters. The
+observer records paths **before** lane exclusion and intersects them with
+child outcomes from the same coordinator, including earlier attempts and
+fresh retries. Fresh-only arrivals and conversation-only rows outside this
+backlog are out of scope. This is a traversal of changing data, not an atomic
+snapshot or proof that all 118 reached the decoder.
+
+- `complete` reports inside/outside counts for `scanned`, the union
+  `affected`, and each observed operation/category pair. A recording counts
+  once per pair across jobs and retries, even if it later succeeds. It can
+  appear under two causes, so use the union for distinct affected recordings.
+  For an unattributed refusal the disposition and bounded proof reason
+  replace the operation and class. Never infer a listing cause from that row.
+  A zero applies only to the reported denominator. Zero scanned gives no
+  evidence for that group.
+- `incomplete` covers a resumed or unfinished backlog, missing shards,
+  malformed candidates, interrupted work or missing child outcomes.
+  Saturation of the initial discovery sample says nothing about exhaustion
+  of the refillable backlog. `shard_overlap` covers a duplicate partition,
+  changed partition count, a conflicting owner or lease refusal.
+  `membership_unavailable` covers absent or invalid input. These statuses
+  suppress every total. Do not substitute a time window or a job count.
+
+The synthetic coordinator tests in `tests/unit/test_record_seal_pass.py`
+exercise retries, multiple pages and shards, redaction, incomplete runs
+and a verified zero without service access.
