@@ -217,12 +217,21 @@ final class ChatPauseTests: XCTestCase {
   }
 
   private func render(_ view: some View, size: CGSize, name: String) throws {
-    let renderer = ImageRenderer(
-      content: view.frame(width: size.width, height: size.height)
+    // A hosted view, not ImageRenderer, which draws the glass and the dim as placeholders.
+    let host = NSHostingView(
+      rootView: view.frame(width: size.width, height: size.height)
         .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .light))
-    renderer.scale = 2
-    let image = try XCTUnwrap(renderer.cgImage)
-    let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+    host.appearance = NSAppearance(named: .aqua)
+    host.frame = NSRect(origin: .zero, size: size)
+    host.layoutSubtreeIfNeeded()
+    let bitmap = try XCTUnwrap(
+      NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+        bytesPerRow: 0, bitsPerPixel: 0))
+    bitmap.size = size
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
     if let dir = ProcessInfo.processInfo.environment["OMI_CHAT_PAUSE_RENDER_DIR"] {
       try png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
     }
