@@ -49,6 +49,8 @@ class AssistantSettings {
   private let defaultBatchTranscriptionEnabled = false
   private let defaultAudioRecordingMode: AudioRecordingMode = .onlyMeetings
   private(set) var transcriptionVocabularyRevision: UInt64 = 0
+  private var announcedAudioRecordingMode: AudioRecordingMode?
+  private var audioRecordingModeDefaultsObserver: UserDefaultsKeyObserver?
   private let defaultWakeWordEnabled = false
   private let defaultWakeWordPhrase = "Omi"
   private let defaultWakeWordCooldown: TimeInterval = 30
@@ -73,6 +75,10 @@ class AssistantSettings {
       wakeWordUsesRealtimeKey: false,
       wakeWordPrefersCloudSTTKey: false,
     ])
+    announcedAudioRecordingMode = audioRecordingMode
+    audioRecordingModeDefaultsObserver = UserDefaultsKeyObserver(key: Self.audioRecordingModeDefaultsKey) {
+      Task { @MainActor in AssistantSettings.shared.announcePersistedAudioRecordingModeIfNeeded() }
+    }
   }
 
   /// Collapses the former enable switch + system-audio picker into one policy. A user who had
@@ -173,9 +179,25 @@ class AssistantSettings {
       return AudioRecordingMode(rawValue: raw ?? "") ?? defaultAudioRecordingMode
     }
     set {
+      announcedAudioRecordingMode = newValue
       UserDefaults.standard.set(newValue.rawValue, forKey: Self.audioRecordingModeDefaultsKey)
       NotificationCenter.default.post(name: .audioRecordingModeDidChange, object: nil)
     }
+  }
+
+  /// Announces a mode written around the setter, such as `defaults write` from an automation, so
+  /// capture follows the same value the UI shows. Removing the key is a reset (sign-out), not a
+  /// choice to record, so it is noted without starting capture.
+  private func announcePersistedAudioRecordingModeIfNeeded() {
+    let mode = audioRecordingMode
+    guard mode != announcedAudioRecordingMode else { return }
+    announcedAudioRecordingMode = mode
+    // Reads the app's own domain only; `UserDefaults` would also return the registered default.
+    let persisted = CFPreferencesCopyValue(
+      Self.audioRecordingModeDefaultsKey as CFString, kCFPreferencesCurrentApplication,
+      kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+    guard persisted != nil else { return }
+    NotificationCenter.default.post(name: .audioRecordingModeDidChange, object: nil)
   }
 
   var wakeWordEnabled: Bool {
@@ -605,6 +627,34 @@ extension Notification.Name {
   static let transcriptionSettingsDidChange = Notification.Name("transcriptionSettingsDidChange")
   static let audioRecordingModeDidChange = Notification.Name("audioRecordingModeDidChange")
   static let voiceLanguagesDidChange = Notification.Name("voiceLanguagesDidChange")
+}
+
+// MARK: - Defaults Observation
+
+/// Calls `onChange` when one `UserDefaults.standard` key changes, including writes made by another
+/// process, which `UserDefaults.didChangeNotification` does not report. `onChange` runs on whichever
+/// thread delivered the change.
+private final class UserDefaultsKeyObserver: NSObject {
+  private let key: String
+  private let onChange: @Sendable () -> Void
+
+  init(key: String, onChange: @escaping @Sendable () -> Void) {
+    self.key = key
+    self.onChange = onChange
+    super.init()
+    UserDefaults.standard.addObserver(self, forKeyPath: key, options: [], context: nil)
+  }
+
+  deinit {
+    UserDefaults.standard.removeObserver(self, forKeyPath: key)
+  }
+
+  override func observeValue(
+    forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?,
+    context: UnsafeMutableRawPointer?
+  ) {
+    onChange()
+  }
 }
 
 // MARK: - Backward Compatibility

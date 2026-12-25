@@ -9,6 +9,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
+import 'package:omi/services/on_device/on_device_capability_telemetry.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/time_zone_sync.dart';
@@ -43,6 +44,7 @@ import 'package:omi/pages/apps/widgets/persona_sources_sheet.dart';
 import 'package:omi/pages/conversations/widgets/merge_action_bar.dart';
 import 'package:omi/pages/home/home_content.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
+import 'package:omi/pages/home/widgets/cloud_window_ending_row.dart';
 import 'package:omi/pages/home/widgets/pendant_stop_question.dart';
 import 'package:omi/pages/home/home_widgets_publisher.dart';
 import 'package:omi/pages/home/plan_refresh_on_resume.dart';
@@ -680,10 +682,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   }
 
   Future<void> _maybeOfferHomePrompts() async {
+    _maybeOpenCloudWindowPage();
     await _maybeAskPersonaSources();
     await _maybeAskRecapNotifications();
     // Already queued from an earlier open that Home was covered for: try them again now.
     PromptQueue.instance.pump();
+  }
+
+  /// The first open on the last day of a new Omi's cloud week shows what ends and what continues,
+  /// once per window ([CloudWindowEnding]); Home's row opens it again.
+  void _maybeOpenCloudWindowPage() {
+    if (!mounted) return;
+    CloudWindowEnding.openOnce(
+      context,
+      canShowNow: _homeIsVisible,
+      onShown: () => _homePromptShownThisOpen = true,
+    );
   }
 
   /// The in-context notification ask: the first open after a daily recap exists while
@@ -898,6 +912,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       usage.onPhoneChoiceChanged = () => unawaited(capture.onTranscriptionSettingsChanged());
       _overflowEntitlementListener = () {
         updateEntitlement();
+        unawaited(OnDeviceCapabilityTelemetry.instance.report(usage.subscription));
         if (mounted) _freemiumHandler.checkAndShowPaywall(context, _captureProvider!);
       };
       usage.addListener(_overflowEntitlementListener!);
@@ -905,6 +920,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         if (!mounted) return;
         updateEntitlement();
         unawaited(usage.refreshIfCloudHeldMissed());
+        unawaited(OnDeviceCapabilityTelemetry.instance.report(usage.subscription));
         // Phone-first: audio the server kept on this phone needs the runner even for readers who
         // never chose on-device transcription.
         if (!onDevice.isActive && !onDevice.phoneFirstActive) return;
@@ -1202,6 +1218,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       'device-tutorial',
       'firmware-announcements',
       'recap-notifications',
+      CloudWindowEnding.promptId,
       PersonaSourcesAsk.promptId,
       PendantStopQuestion.promptId,
     ]) {

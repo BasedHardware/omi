@@ -168,6 +168,14 @@ PHOTO_PROFILES = (
         end_date=[FROZEN_LATER],
     ),
     _profile(
+        'daily-recap-inputs',
+        photo=True,
+        date_field=['started_at'],
+        start_date=[FROZEN_NOW],
+        end_date=[FROZEN_LATER],
+        metadata_only=[True],
+    ),
+    _profile(
         'open-loops-daily-pass',
         photo=True,
         date_field=['started_at'],

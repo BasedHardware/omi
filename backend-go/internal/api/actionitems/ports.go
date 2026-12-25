@@ -176,7 +176,7 @@ type Shares interface {
 	AcceptShare(ctx context.Context, call apix.Call, token string) (first bool, err error)
 	UndoAcceptShare(ctx context.Context, call apix.Call, token string) error
 	// ReadGranted reads the sharer's tasks on the authority of the share; a nil entry is a
-	// task that does not exist.
+	// task that does not exist, or whose source conversation was deleted.
 	ReadGranted(ctx context.Context, call apix.Call, token string, share Share) ([]rules.Fields, error)
 }
 

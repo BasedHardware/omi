@@ -17,6 +17,7 @@ from fastapi.websockets import WebSocketDisconnect
 from starlette.websockets import WebSocketState
 
 from config.ladder_v1 import enabled as ladder_enabled
+from config.refactor_modes import default_on
 from database import conversation_tombstones
 from database.privacy_check_metrics import with_session_census, flush_session_census, reset_session_census
 from database.firestore_read_metrics import FirestoreReadSite
@@ -175,6 +176,22 @@ def _normalize_client_conversation_id(value: Optional[str]) -> Optional[str]:
         return str(uuid.UUID(value.strip()))
     except ValueError:
         return None
+
+
+def _desktop_idle_heartbeat_mode(request: ListenRequest, *, batch_only: bool) -> str:
+    """Negotiate only after admission. Both direct and LEP1 relay text in order."""
+    if (
+        request.source != 'desktop'
+        or not request.uid
+        or request.codec != 'pcm16'
+        or request.channels != 1
+        or request.sample_rate != 16000
+        or batch_only
+    ):
+        return 'other'
+    if request.websocket.headers.get('x-listen-idle') != 'v1':
+        return 'legacy'
+    return 'text' if default_on('LISTEN_IDLE_HEARTBEAT_ENABLED') else 'control'
 
 
 class ListenSessionRuntime:
@@ -1146,11 +1163,20 @@ class ListenSessionRuntime:
         if self.use_custom_stt:
             # Custom-STT clients produce their own transcripts; no backend provider serves.
             return MessageServiceStatusEvent(status='ready')
+        idle_heartbeat = None
+        platform = getattr(getattr(self, 'client_device_context', None), 'platform', None)
+        if platform == 'windows':
+            self.state.idle_heartbeat_mode = _desktop_idle_heartbeat_mode(
+                self.request, batch_only=getattr(self, 'server_batch_only', False)
+            )
+            if self.state.idle_heartbeat_mode == 'text':
+                idle_heartbeat = 'v1'
         local_preview = bool(getattr(self, 'local_preview_batch', False))
         if getattr(self.receiver, 'cloud_live_suppressed', False):
             # Deferred stream: nothing serves yet, so name no provider.
             return MessageServiceStatusEvent(
                 status='ready',
+                idle_heartbeat=idle_heartbeat,
                 mobile_standard_batch=local_preview,
                 local_preview=True if local_preview else None,
                 server_batch_only=True if getattr(self, 'server_batch_only', False) else None,
@@ -1160,6 +1186,7 @@ class ListenSessionRuntime:
         fell_back = bool(serving) and bool(selected) and serving != selected
         return MessageServiceStatusEvent(
             status='ready',
+            idle_heartbeat=idle_heartbeat,
             provider=serving,
             mobile_standard_batch=local_preview,
             local_preview=True if local_preview else None,
@@ -1175,6 +1202,7 @@ class ListenSessionRuntime:
         edge_token = current_listen_edge.set(getattr(self.request, 'listen_edge', False))
         demand_token = current_demand.set(None)
         policy_token = current_listen_policy.set(None)
+        self._receive_scheduled = False
         try:
             await self._run()
         finally:
@@ -1185,6 +1213,10 @@ class ListenSessionRuntime:
             current_listen_edge.reset(edge_token)
             current_routing_cohort.reset(cohort_token)
             current_recovery_enabled.reset(token)
+            if not self._receive_scheduled:
+                archive = getattr(getattr(self, 'receiver', None), 'raw_archive', None)
+                if archive is not None and getattr(archive, 'durable', False) is True:
+                    archive.finish_idle_writers()
 
     async def _run(self) -> None:
         if not await self._admit() or not await self._bootstrap():
@@ -1248,6 +1280,7 @@ class ListenSessionRuntime:
                     restore_non_preview_path(self.receiver)
             await self._start_pusher()
             receive_task = self.task_supervisor.create_task(self.receiver.receive_data(), name='receive')
+            self._receive_scheduled = True
             background.extend(
                 [
                     self.task_supervisor.create_lifetime_task(self._heartbeat(), name='heartbeat'),

@@ -59,7 +59,7 @@ from config.conversations_v3 import (
     stretch_cohesion_enabled,
     transcript_size_cap_enabled,
 )
-from utils.conversations.v3.triggers import enqueue, changed
+from utils.conversations.v3.triggers import enqueue, changed, enqueue_memory
 from utils.conversations.v3.renewal import renew_until_done, leased_work
 from database import conversations as conversations_db, conversations_v3 as store, conversations_v3_fence as fence
 from database.account_deletion_marker import get_user_deletion_wipe_status
@@ -2921,6 +2921,11 @@ def _process(uid, row, token, lane=handoff.BACKGROUND):
         **memory_args,
         **end_request,
     )
+    if notes and row.get('v3_quiet_repair'):  # The settle above armed its memories. A lost wake is redriven.
+        try:
+            enqueue_memory(uid)
+        except Exception as error:
+            logger.warning('event=v3_quiet_memory outcome=wake_error exception_type=%s', type(error).__name__)
     # Experiment fast_end_feedback: a client waiting on this row (GET .../summary/wait) is woken again at
     # the end of the pass, for the passes that had no early summary write. Off, nothing is published.
     summary_wake.publish(uid, row['id'])

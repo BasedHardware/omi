@@ -35,8 +35,9 @@ def retry(writer, monkeypatch):  # noqa: F811
     )
     monkeypatch.setattr(pending_work, 'store', store)
 
-    def run(ended, automatic):
+    def run(ended, automatic, quiet=False):
         completed = _explicit_selection_flow_conversation()
+        completed.v3_quiet_repair = quiet
         tasks = conversation().structured.action_items
         completed.source = 'omi'
         completed.structured = SimpleNamespace(title='Lunch', overview='Budget.', action_items=tasks, events=[])
@@ -63,3 +64,115 @@ def retry(writer, monkeypatch):  # noqa: F811
 )
 def test_only_an_automatic_retry_leaves_an_old_conversations_tasks_alone(retry, ended, automatic, effects):
     assert retry(ended, automatic) == effects
+
+
+def test_quiet_retry_makes_no_tasks_and_sends_nothing_then_user_retry_does_both(retry, monkeypatch):
+    create = pc.action_items_db.create_action_items_batch
+    commit = MagicMock()
+    monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', commit)
+    monkeypatch.setattr(pc, 'submit_with_context', lambda _executor, fn, *args: fn(*args))
+    monkeypatch.setattr(pc, 'save_structured_vector', MagicMock())
+    assert retry(RECENT, True, quiet=True) == (0, 0, 0)
+    commit.assert_not_called()
+    pc.save_structured_vector.assert_called_once()
+    pc.trigger_conversation_apps.assert_not_called()
+    pc.sync_action_item_reminder.assert_not_called()
+    monkeypatch.setattr(pc.action_items_db, 'create_action_items_batch', create)
+    assert retry(RECENT, False, quiet=True) == (1, 1, 1)
+    pc.trigger_conversation_apps.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_quiet_repair_never_posts_webhook_or_arms_response_notification(monkeypatch):
+    from utils import webhooks
+    from unittest.mock import AsyncMock
+
+    async def inline(executor, fn, *args):
+        return fn(*args)
+
+    monkeypatch.setattr(webhooks, 'run_blocking', inline)
+    monkeypatch.setattr(webhooks, 'user_webhook_status_db', lambda *a: True)
+    monkeypatch.setattr(webhooks, 'get_user_webhook_db', lambda *a: 'https://example.com')
+    monkeypatch.setattr(webhooks, '_build_conversation_webhook_payload_sync', lambda *a: {})
+    monkeypatch.setattr(webhooks, 'record_dev_webhook_success', MagicMock())
+    monkeypatch.setattr(webhooks, 'get_webhook_circuit_breaker', MagicMock())
+    post = AsyncMock(return_value=SimpleNamespace(status_code=200))
+    monkeypatch.setattr(webhooks, '_post_dev_webhook', post)
+    row = SimpleNamespace(id='c', is_locked=False, v3_quiet_repair=True)
+    await webhooks.conversation_created_webhook('u', row)
+    post.assert_not_awaited()
+    del row.v3_quiet_repair
+    await webhooks.conversation_created_webhook('u', row)
+    post.assert_awaited_once()
+
+
+def test_card_reprocess_runs_normal_task_delivery_and_arms_created(retry, writer, monkeypatch):
+    from contextlib import nullcontext
+    from database import processing_attention, conversations_v3
+    from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+    from utils.conversations.v3 import processing
+
+    key = ('users', 'synthetic', 'conversations', 'c')
+    row = dict(
+        id='c',
+        status='completed',
+        v3_derived=True,
+        v3_process_failed=True,
+        tile_state='failed',
+        v3_process_failure_reason='transcription',
+        transcript_segments=[{'text': 'saved speech'}],
+        sync_content_revision=1,
+        summary_retryable=True,
+    )
+    db = StrictFirestore({key: row})
+    monkeypatch.setattr(conversations_v3, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(processing.leases, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(processing.leases, 'keepalive', lambda *a: nullcontext())
+    monkeypatch.setattr(processing.models, 'notes_mode', lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(processing, 'enqueue', MagicMock())
+    monkeypatch.setattr(conversation_routes, '_get_valid_conversation_by_id', lambda *a: dict(row))
+    monkeypatch.setattr(conversation_routes.historical_projection, 'admit_reprocess', lambda *a: [])
+    monkeypatch.setattr(processing_attention, 'claim', lambda *a, **kw: ({}, True))
+    monkeypatch.setattr(processing_attention, 'owns_live_claim', lambda *a: True)
+    monkeypatch.setattr(processing_attention, 'finish', MagicMock())
+    source = MagicMock(id='c', source='omi', v3_derived=True, is_locked=False, finished_at=OLD)
+    source.model_dump.return_value = dict(row)
+    monkeypatch.setattr(conversation_routes, 'deserialize_conversation', lambda data: source)
+    completed = _explicit_selection_flow_conversation()
+
+    def persist(*args, **kwargs):
+        db.rows[key].update(status='completed', structured={'overview': 'Budget.'})
+        return True
+
+    monkeypatch.setattr(pc.lifecycle_service, 'persist_processed_conversation', persist)
+    completed.id, completed.source, completed.status = 'c', 'omi', 'completed'
+    completed.structured = SimpleNamespace(
+        title='Lunch', overview='Budget.', action_items=conversation().structured.action_items, events=[]
+    )
+    completed.capture_time_trust, completed.recorded_end, completed.finished_at = None, None, OLD
+    monkeypatch.setattr(pc, '_get_conversation_obj', lambda *a, **kw: completed)
+    monkeypatch.setattr(pc, 'conversation_created_webhook', MagicMock())
+    result = conversation_routes.reprocess_conversation(
+        'c', uid='synthetic', background_tasks=BackgroundTasks(), rate_limit_expiry=42
+    )
+    assert result.structured.overview and not db.rows[key]['v3_process_failed']
+    assert db.rows[key]['v3_created_pending'] and db.rows[key]['tile_state'] == 'done'
+    assert writer.created == [1] and not writer
+    pc.send_action_item_data_message.assert_called_once()
+    pc.conversation_created_webhook.assert_not_called()
+
+
+def test_quiet_eager_and_lazy_enrichment_never_trigger_apps_or_memory(monkeypatch):
+    for name in ('trigger_conversation_apps', 'extract_memories', '_save_action_items', 'update_goal_progress'):
+        monkeypatch.setattr(pc, name, MagicMock())
+    monkeypatch.setattr(pc, '_conversation_people', lambda *a: [])
+    monkeypatch.setattr(pc.ai_profile_refresh, 'refresh_for_finalization', MagicMock())
+    card = SimpleNamespace(v3_quiet_repair=True, language='en')
+    pc.apply_settled_enrichment('u', card, include_vector=False)
+    pc.apply_eager_sync_enrichment('u', card, effect_source=None)
+    for fn in (pc.trigger_conversation_apps, pc.extract_memories, pc._save_action_items, pc.update_goal_progress):
+        fn.assert_not_called()
+    del card.v3_quiet_repair
+    pc.apply_eager_sync_enrichment('u', card, effect_source=None)
+    for fn in (pc.trigger_conversation_apps, pc.extract_memories, pc._save_action_items, pc.update_goal_progress):
+        fn.assert_called_once()

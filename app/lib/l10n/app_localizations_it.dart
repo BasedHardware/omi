@@ -16537,7 +16537,7 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get phoneKeptAudioSubtitle =>
-      'Oltre i minuti cloud di questo mese. Il telefono trascrive l’audio gratis mentre è in carica.';
+      'Omi ha conservato questo audio sul tuo telefono. Il tuo telefono lo trascrive gratis mentre si ricarica.';
 
   @override
   String get phoneKeptAudioTranscribing => 'Trascrizione in corso su questo telefono…';
@@ -16550,10 +16550,10 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get phoneKeptAudioUnsupported =>
-      'Questo telefono non può trascriverlo. Usa i minuti di questo mese o passa a un piano superiore.';
+      'Questo telefono non può trascrivere sul dispositivo. Passa a Omi Pro per la trascrizione nel cloud.';
 
   @override
-  String get processOnPhoneNow => 'Trascrivi subito sul telefono';
+  String get processOnPhoneNow => 'Trascrivi su questo telefono';
 
   @override
   String get useThisMonthsMinutes => 'Usa i minuti di questo mese';
@@ -17869,6 +17869,92 @@ class AppLocalizationsIt extends AppLocalizations {
 
   @override
   String get playRestoreUnavailableTitle => 'Il ripristino non è stato completato';
+
+  @override
+  String get freePlanPhoneOnlyDesc =>
+      'Il tuo piano gratuito trascrive sul telefono. Effettua l’upgrade per trascrivere nel cloud.';
+
+  @override
+  String get cloudHeldAudioBodyFree =>
+      'Ogni pressione trasforma una registrazione in una trascrizione, senza riepilogo, utilizzando i minuti di questo mese.';
+
+  @override
+  String get phoneKeptAudioLinkedSubtitle =>
+      'Questo audio appartiene a conversazioni salvate, quindi il telefono non può trascriverlo. Passa a Omi Pro per la trascrizione nel cloud.';
+
+  @override
+  String phoneKeptAudioMixedSubtitle(String freeAmount, String linkedAmount) {
+    return 'Il tuo telefono trascrive gratis $freeAmount mentre si ricarica. I restanti $linkedAmount appartengono a conversazioni salvate e richiedono Omi Pro.';
+  }
+
+  @override
+  String get continueOnThisPhone => 'Continua su questo telefono';
+
+  @override
+  String cloudTranscriptionEndsOn(String date) {
+    return 'La trascrizione nel cloud termina il $date';
+  }
+
+  @override
+  String cloudTranscriptionThrough(String date) {
+    return 'Trascrizione nel cloud fino al $date';
+  }
+
+  @override
+  String get cloudWindowPaywallBody =>
+      'Mantieni le trascrizioni cloud istantanee con Omi Pro. In alternativa Omi passa alla trascrizione illimitata e gratuita sul dispositivo — automaticamente di notte mentre il telefono si ricarica, oppure a richiesta in qualsiasi momento (consuma batteria).';
+
+  @override
+  String cloudWindowPaywallUnsupportedBody(String date) {
+    return 'Questo telefono non può trascrivere sul dispositivo. Passa a Omi Pro per continuare a trascrivere dopo il $date.';
+  }
+
+  @override
+  String get phoneHelpUnsupportedTitle => 'Perché questo telefono non può trascrivere';
+
+  @override
+  String get phoneHelpAndroid17Body =>
+      'La trascrizione offline è temporaneamente sospesa su Android 17 per evitare arresti anomali. Le tue registrazioni restano al sicuro sul telefono — oppure passa a Omi Pro per la trascrizione cloud istantanea.';
+
+  @override
+  String get phoneHelpProcessorBody =>
+      'La trascrizione sul dispositivo richiede un processore del telefono a 64 bit supportato. Le tue registrazioni restano al sicuro sul telefono — oppure passa a Omi Pro per la trascrizione cloud istantanea.';
+
+  @override
+  String get phoneHelpUnavailableBody =>
+      'La trascrizione sul dispositivo non è ancora disponibile per questo telefono o questa lingua. Le tue registrazioni restano al sicuro sul telefono — oppure passa a Omi Pro per la trascrizione cloud istantanea.';
+
+  @override
+  String get phoneHelpLinkedTitle => 'Perché il tuo telefono non può trascrivere questo audio';
+
+  @override
+  String get phoneHelpLinkedBody =>
+      'Questo audio è parlato aggiuntivo per conversazioni già salvate nel cloud. Trascriverlo sul telefono creerebbe conversazioni duplicate. Passa a Omi Pro per unirlo automaticamente alle tue conversazioni salvate.';
+
+  @override
+  String get phoneHelpHowTitle => 'Come funziona la trascrizione sul telefono';
+
+  @override
+  String get phoneHelpChargingTitle => 'Gratis di notte mentre si ricarica';
+
+  @override
+  String get phoneHelpChargingBody =>
+      'Omi trascrive automaticamente le registrazioni conservate mentre il telefono è in ricarica (serve il Wi-Fi una volta per scaricare il modello vocale).';
+
+  @override
+  String get phoneHelpOnDemandTitle => 'A richiesta, in qualsiasi momento';
+
+  @override
+  String phoneHelpOnDemandBody(String button) {
+    return 'Tocca $button per elaborare subito (consuma batteria).';
+  }
+
+  @override
+  String get phoneHelpProTitle => 'Istantaneo con Omi Pro';
+
+  @override
+  String get phoneHelpProBody =>
+      'Effettua l’upgrade per avere trascrizioni cloud in tempo reale e etichette dei parlanti, senza dover aspettare la ricarica.';
 
   @override
   String get leadAgentTitle => 'Agente principale';
