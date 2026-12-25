@@ -126,7 +126,7 @@ PINNED: dict[str, dict[str, str]] = {
         # without changing what any account sends, so notes-18 checkpoints stay reusable.
         'notes-18': '2e671cc19fee39676b3a71f1f34ebe40cfd211a7527f38d2559550bce64c613e',
         # notes-19 asks for a spoken due date and its exact words (config/llm_input_versions.py).
-        'notes-19': 'd9ecae2a5707201b3bf6bcbf0e2b2b491fa84ac58036404584d67e5c495a58d9',
+        'notes-19': '4d63d00c231a908081e60627b9be5beff2628ef71e5c8b8785a222b80ad7775c',
     },
     # SCA-6066 changes model dispatch authorization. Admitted calls use the
     # same prompt inputs and output schema, so existing L1 checkpoints remain reusable.
