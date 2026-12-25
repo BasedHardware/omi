@@ -64,10 +64,11 @@ abstract final class PaywallPacing {
     _presenting = 0;
   }
 
-  static bool shownRecently({DateTime? now}) {
+  /// A paywall is on its way to the screen, or one appeared within [within].
+  static bool shownRecently({DateTime? now, Duration within = window}) {
     if (_presenting > 0) return true;
     final last = SharedPreferencesUtil().getInt(_key);
     if (last <= 0) return false;
-    return (now ?? DateTime.now()).difference(DateTime.fromMillisecondsSinceEpoch(last)) < window;
+    return (now ?? DateTime.now()).difference(DateTime.fromMillisecondsSinceEpoch(last)) < within;
   }
 }

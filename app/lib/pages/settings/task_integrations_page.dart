@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/services/integrations/connection_wait.dart';
 
 import 'package:font_awesome_flutter/font_awesome_flutter.dart';
@@ -268,6 +269,10 @@ class _TaskIntegrationsPageState extends State<TaskIntegrationsPage> with Widget
     if (!app.isAvailable) {
       _showComingSoonDialog(app);
       return;
+    }
+    if (!_isAppConnected(app)) {
+      if (!await ValueMomentPaywall.proMoment(context, ProMoment.taskIntegration)) return;
+      if (!mounted || _selectingPending) return;
     }
     final isCurrent = _ownSelection(claim: true);
     if (_pendingAuthApp != null && _pendingAuthApp != app) {

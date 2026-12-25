@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/pages/paywall/new_owner_offer_sheet.dart';
 import 'package:omi/pages/paywall/outline_paywall_page.dart';
+import 'package:omi/pages/paywall/paywall_checkout.dart';
+import 'package:omi/pages/paywall/paywall_pacing.dart';
 import 'package:omi/pages/paywall/superwall_paywall_page.dart';
 import 'package:omi/pages/paywall/trial_paywall_page.dart';
 import 'package:omi/pages/paywall/web_paywall_page.dart';
@@ -162,6 +164,80 @@ abstract final class PaywallRouter {
     return true;
   }
 
+  /// How long the decision to open a Pro moment, and then Superwall's paywall, may each take.
+  static const proMomentWait = Duration(milliseconds: 1500);
+
+  /// Superwall opened for a Pro moment and showed nothing in time: this session's next ones use the
+  /// app's own page.
+  static bool _proMomentSuperwallMissed = false;
+
+  @visibleForTesting
+  static void resetProMoments() => _proMomentSuperwallMissed = false;
+
+  /// A Pro moment's paywall (`ValueMomentPaywall.proMoment`, which checks who may see it):
+  /// Superwall's for its own placement, else the app's trial page (the placement is off, or its
+  /// paywall did not load in time), whatever the `paywall-variant` arm. No close offer follows,
+  /// because the reader's own action does. Completes when the paywall is gone, or without one when
+  /// prices or the decision are late.
+  /// [stillAllowed] is asked again after the wait. [onShown] runs when a paywall has appeared.
+  /// [hasOmi] and [omiRecording] (at that moment) go to analytics.
+  static Future<void> openProMoment(
+    BuildContext context, {
+    required String source,
+    required bool Function() stillAllowed,
+    required VoidCallback onShown,
+    required bool hasOmi,
+    required bool Function() omiRecording,
+  }) async {
+    final usage = context.read<UsageProvider>();
+    Future<bool> decide() async {
+      final prices = PaywallOffer.forUsage(usage) == null ? usage.loadAvailablePlans() : null;
+      final superwall =
+          !_proMomentSuperwallMissed && await (superwallForTesting ?? _proMomentSuperwallShows)(context, source);
+      await prices;
+      return superwall;
+    }
+
+    final superwall = await decide().timeout(proMomentWait);
+    if (!context.mounted || !stillAllowed() || PaywallOffer.forUsage(usage) == null) return;
+    void count(PaywallVariantShownVariant variant) {
+      const TypedEvents().emit(PaywallVariantShown(variant: variant, source: sourceWire(source)));
+      final plan = usage.subscription?.subscription.plan.wireName ?? 'unknown';
+      PlatformManager.instance.analytics
+          .proMomentPaywallOpened(source, currentPlan: plan, hasOmi: hasOmi, omiRecording: omiRecording());
+    }
+
+    await PaywallPacing.present(onShown: onShown, () async {
+      if (superwall) {
+        SuperwallGate.recordExposure();
+        void onPresented() => count(PaywallVariantShownVariant.superwall);
+        final testPage = superwallPageForTesting;
+        final result = await routeToPage(
+          context,
+          testPage != null
+              ? testPage(source: source, onPresented: onPresented)
+              : SuperwallPaywallPage(
+                  source: source,
+                  placement: SuperwallService.proMomentPlacement,
+                  loadTimeout: proMomentWait,
+                  onPresented: onPresented,
+                ),
+        );
+        if (result != SuperwallPaywallPage.notShown) return;
+        _proMomentSuperwallMissed = true;
+        if (!context.mounted) return;
+      }
+      count(PaywallVariantShownVariant.trial);
+      // Its own messenger: the message of what the reader just did ("Renamed 1 line") stays on their
+      // screen instead of covering the price and the button.
+      await routeToPage(context, ScaffoldMessenger(child: TrialPaywallPage(source: source)));
+    });
+  }
+
+  /// Nobody waits for an SDK that is still starting: the trial page is ready now.
+  static Future<bool> _proMomentSuperwallShows(BuildContext context, String source) async =>
+      SuperwallService.ready && await _superwallShows(context, source, placement: SuperwallService.proMomentPlacement);
+
   /// Test seams: replace the Superwall decision and the Superwall page.
   @visibleForTesting
   static Future<bool> Function(BuildContext context, String source)? superwallForTesting;
@@ -174,7 +250,7 @@ abstract final class PaywallRouter {
   /// SDK is ready is asked whether the placement has a paywall for them (answered on the phone), so
   /// a holdout or an audience that leaves them out opens today's paywall with no page in between.
   /// When the SDK is still starting, the Superwall page waits for it behind its spinner.
-  static Future<bool> _superwallShows(BuildContext context, String source) async {
+  static Future<bool> _superwallShows(BuildContext context, String source, {String? placement}) async {
     final usage = context.read<UsageProvider>();
     final eligible = SuperwallGate.eligible(
       showSubscriptionUI: usage.showSubscriptionUI,
@@ -191,7 +267,9 @@ abstract final class PaywallRouter {
     if (!SuperwallService.ready) return true;
     var reason = SuperwallPaywallFallbackReason.notReady;
     if (await SuperwallSession.readyForPaywall(context)) {
-      if (await SuperwallService.wouldPresent(SuperwallService.placementFor(source), {'source': source})) return true;
+      if (await SuperwallService.wouldPresent(placement ?? SuperwallService.placementFor(source), {'source': source})) {
+        return true;
+      }
       reason = SuperwallPaywallFallbackReason.skipped;
     }
     const TypedEvents().emit(SuperwallPaywallFallback(reason: reason));
