@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"math"
 	"strconv"
 	"strings"
@@ -13,6 +14,9 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
+
+// A conversation whose late words landed this long after its end is old news.
+const lateQuietAfter = 24 * time.Hour
 
 // SessionOutbox reuses the Python sync reprocessing row and wake protocol.
 type SessionOutbox struct {
@@ -43,26 +47,17 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	if a.Tenant() != row.UID {
 		return session.SummaryDeferred, docstore.ErrOwnerMismatch
 	}
-	cid := row.ConversationID
-	conversation, err := docstore.Doc("users", row.UID, "conversations", cid)
+	rowID := digest(row.UID + "\x00" + row.ConversationID)
+	conversation, ref, err := summaryRefs(row, rowID)
 	if err != nil {
 		return session.SummaryDeferred, err
 	}
-	rowID := digest(row.UID + "\x00" + cid)
-	ref, err := docstore.Doc(outboxCollection, rowID)
-	if err != nil {
-		return session.SummaryDeferred, err
-	}
-	identity := row.ID
-	if row.Kind == session.NativeRecord {
-		identity += "\x00" + strconv.FormatInt(row.Revision, 10) + "\x00" + strconv.FormatInt(row.RetentionGeneration, 10)
-	}
-	token := digest("session\x00" + identity + "\x00" + rowID)[:32]
 	var version int64
 	var source, obligation document
 	var task *EnrichmentTask
 	var replay bool
 	var settled session.SummaryDisposition
+	reopened := row.SummaryReopened
 	err = s.Docs.Fenced(ctx, a, row.UID, func(tx *docstore.Tx) error {
 		task = nil
 		settled = session.SummaryDeferred
@@ -70,17 +65,20 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		if readErr != nil {
 			return readErr
 		}
-		if cid == row.ID && current["recording"] == true && current["v3_speech_landed_at"] != nil {
+		if row.ConversationID == row.ID && current["recording"] == true && current["v3_speech_landed_at"] != nil {
 			// The session's own v3 row. Publishing it already woke the builder, which owns the notes.
 			settled = session.SummaryAlreadyAccepted
 			return nil
 		}
 		replay = sameSummary(old, row)
+		if old, readErr = admitLate(current, old, &row, reopened, replay); readErr != nil {
+			return readErr
+		}
 		if disposition, stop := summaryDisposition(row.Kind, current, old, replay); stop {
 			settled = disposition
 			return nil
 		}
-		patch, patchErr := s.sessionSummaryPatch(tx, ref, current, old, row, rowID, token, now)
+		patch, patchErr := s.sessionSummaryPatch(tx, ref, current, old, row, rowID, now)
 		if patchErr != nil {
 			return patchErr
 		}
@@ -98,7 +96,7 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 		}
 		return session.SummaryDeferred, session.ErrDeleted
 	}
-	if errors.As(err, &session.ClosedError{}) {
+	if refused(ctx, err) {
 		return session.SummaryParked, nil
 	}
 	if err != nil {
@@ -110,6 +108,13 @@ func (s SessionOutbox) EnqueueSession(ctx context.Context, a queue.Admitting, ro
 	}
 	s.observeSummary(row, source, obligation, now, task, replay)
 	return s.submitSummary(ctx, a, row, task, version, replay)
+}
+
+func summaryRefs(row session.Session, rowID string) (conversation, outbox docstore.Ref, err error) {
+	if conversation, err = docstore.Doc("users", row.UID, "conversations", row.ConversationID); err == nil {
+		outbox, err = docstore.Doc(outboxCollection, rowID)
+	}
+	return conversation, outbox, err
 }
 
 func (s SessionOutbox) observeSummary(row session.Session, source, obligation document, now time.Time, task *EnrichmentTask, replay bool) {
@@ -137,6 +142,11 @@ func summaryDisposition(kind session.Kind, current, old document, replay bool) (
 	if kind == session.NativeRecord && (session.RetainedCapture(current) || current["record_lane_owner"] != session.RecordLaneOwner) {
 		return session.SummaryDeferred, true // Go still owes this revision after handback.
 	}
+	if waits := field[document](old, "go_late"); !replay && old["dormant"] != true && waits["waiting"] == true && waits["version"] == old["version"] {
+		// Python holds the last late request for the next day (its daily limit). That run
+		// reads the whole conversation, so these words need no request of their own.
+		return session.SummaryParked, true
+	}
 	// Only the same session or the finalization owner keeps dormancy
 	// closed. A new session can reopen an ordinary Python settlement.
 	if outboxParked(old) || (old["dormant"] == true && (replay || old["finalization_owner_parked"] == true)) {
@@ -146,7 +156,8 @@ func summaryDisposition(kind session.Kind, current, old document, replay bool) (
 }
 
 func (s SessionOutbox) nativeRoute(row session.Session, task *EnrichmentTask) bool {
-	return row.Revision > 0 && row.Flushed == row.Revision && task.Dispatch == s.Policy.Default && task.Dispatch.valid() && strings.HasSuffix(task.Dispatch.Handler, "/v2/enrichment/run")
+	// The native writer replaces tasks. Only Python can leave a late rebuild's tasks alone.
+	return !row.SummaryReopened && row.Revision > 0 && row.Flushed == row.Revision && task.Dispatch == s.Policy.Default && task.Dispatch.valid() && strings.HasSuffix(task.Dispatch.Handler, "/v2/enrichment/run")
 }
 
 // Repair can rotate the token before the SQL receipt commits. Confirm the
@@ -220,14 +231,110 @@ func (s SessionOutbox) dispatchSummary(ctx context.Context, a queue.Admitting, t
 // A repair may rotate the task token within one obligation. Compare the
 // staged identity independently so only that obligation can reuse the repair.
 func sameSummary(old document, row session.Session) bool {
-	return old["go_session_summary"] == row.ID && (row.Kind != session.NativeRecord ||
-		(old["go_session_revision"] == row.Revision && old["go_retention_generation"] == row.RetentionGeneration))
+	if old["go_session_summary"] != row.ID {
+		return false
+	}
+	if row.Kind != session.NativeRecord && old["go_session_revision"] == nil {
+		// An older worker stored no revision. Only SQL knows whether words followed its request.
+		return !row.SummaryReopened
+	}
+	return old["go_session_revision"] == row.Revision &&
+		(row.Kind != session.NativeRecord || old["go_retention_generation"] == row.RetentionGeneration)
 }
 
-func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, current, old document, row session.Session, rowID, token string, now time.Time) (document, error) {
+func summaryToken(row session.Session, rowID string) string {
+	identity := row.ID + "\x00" + strconv.FormatInt(row.Revision, 10)
+	if row.Kind == session.NativeRecord {
+		identity += "\x00" + strconv.FormatInt(row.RetentionGeneration, 10)
+	}
+	return digest("session\x00" + identity + "\x00" + rowID)[:32]
+}
+
+// lateRefusalError names why late words may not rebuild a conversation's notes.
+type lateRefusalError string
+
+func (r lateRefusalError) Error() string { return "batchfollow: late words refused: " + string(r) }
+
+func refused(ctx context.Context, err error) bool {
+	refusal, late := errors.AsType[lateRefusalError](err)
+	if late {
+		slog.WarnContext(ctx, "go_batch_summary", "cause", string(refusal))
+	}
+	return late || errors.As(err, &session.ClosedError{})
+}
+
+// admitLate prepares the row for a new request. Late means that notes were requested
+// before: SQL reopened the session, or this session's own request is on the row although
+// its SQL receipt was lost. A hidden conversation stays hidden, because rebuilding it
+// could show it and send its created webhook.
+func admitLate(current, old document, row *session.Session, reopened, replay bool) (document, error) {
+	if replay {
+		return old, nil
+	}
+	row.SummaryReopened = reopened || (row.Kind != session.NativeRecord && old["go_session_summary"] == row.ID)
+	switch {
+	case !row.SummaryReopened:
+	case current["discarded"] == true, current["sync_relevance"] == "review" && current["sync_relevance_user_kept"] != true:
+		return nil, lateRefusalError("discarded")
+	case current["is_locked"] == true:
+		return nil, lateRefusalError("locked")
+	}
+	return reopenParked(old, current, *row), nil
+}
+
+// reopenParked lifts a stop that new words end. The age gate reopens as it does for
+// Python's own sync, from the time of the words, so words that are themselves too old
+// park again. An empty-output stop opens once for each new budget that the
+// conversation's content write granted (rules.RearmSummary), so at most twice.
+func reopenParked(old, current document, row session.Session) document {
+	old = maps.Clone(old)
+	if row.SummaryReopened && (old["age_gate_parked"] == true || old["deferred_reason"] == "age_gate_72h") {
+		old["age_gate_parked"], old["deferred_reason"], old["deferred_since"] = nil, nil, nil
+		old["age_gate_reopened_at"] = epochSeconds(row.LastResultAt)
+	}
+	rearms := number(current["summary_empty_rearms"])
+	if old["summary_blocked_reason"] == "empty_output_exhausted" && current["summary_blocked_reason"] == nil && rearms > number(old["go_empty_rearms"]) {
+		old["summary_blocked_reason"], old["summary_empty_failures"], old["go_empty_rearms"] = nil, 0, rearms
+	}
+	return old
+}
+
+// lateRequest tells Python how a late rebuild differs from its own sync. The answers are
+// read before the rebuild writes and stay on the row, so a retry gets the same ones.
+//
+// tasks: notes are worded anew each time, so remaking tasks would copy the ones the owner
+// has or bring back deleted ones. When the earlier notes made any, "keep" leaves them
+// alone, and a task first spoken in the late words is missed.
+//
+// quiet: the words landed over a day after the conversation ended, too late to announce.
+//
+// extra: the notes were finished once already, so Python's shared daily limit applies.
+//
+// version: set when late words alone made the request. Python's off switch and daily limit
+// apply only to that version, never to an open request that the late words joined.
+func lateRequest(current, old document, row session.Session, version any) document {
+	request := document{"tasks": "new", "version": nil,
+		"quiet": row.LastResultAt.Sub(field[time.Time](current, "finished_at")) > lateQuietAfter}
+	notes := field[document](current, "structured")
+	request["extra"] = current["summary_completed_at"] != nil || current["summary_output_present"] == true ||
+		strings.TrimSpace(field[string](notes, "overview")) != ""
+	made := field[[]any](notes, "action_items")
+	if len(made) > 0 || current["action_item_refresh"] != nil || current["user_action_items_revision"] != nil {
+		request["tasks"] = "keep"
+	}
+	before := field[document](old, "go_late")["version"]
+	if old == nil || old["dormant"] == true || (before != nil && before == old["version"]) {
+		request["version"] = version
+	}
+	return request
+}
+
+func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, current, old document, row session.Session, rowID string, now time.Time) (document, error) {
+	token := summaryToken(row, rowID)
 	if sameSummary(old, row) {
 		// Bind a previously unconfigured row without renewing its version or due time.
-		if old["task_token"] == token && old["dispatch"] == nil && s.Policy.Default.valid() {
+		legacy := old["go_session_revision"] == nil // Its token had no revision.
+		if (legacy || old["task_token"] == token) && old["dispatch"] == nil && s.Policy.Default.valid() {
 			old["dispatch"] = s.Policy.Default.fields()
 			s.count("write")
 			return old, tx.Set(ref, old)
@@ -248,11 +355,13 @@ func (s SessionOutbox) sessionSummaryPatch(tx *docstore.Tx, ref docstore.Ref, cu
 	// The SQL gate has already waited the entire quiet interval.
 	patch["due_at"], patch["task_due_at"] = epochSeconds(now), epochSeconds(now)
 	patch["go_session_summary"], patch["task_token"] = row.ID, token
-	if row.Kind == session.NativeRecord {
-		patch["go_session_revision"], patch["go_retention_generation"] = row.Revision, row.RetentionGeneration
-	} else {
-		delete(patch, "go_session_revision")
+	patch["go_session_revision"], patch["go_retention_generation"] = row.Revision, row.RetentionGeneration
+	if row.Kind != session.NativeRecord {
 		delete(patch, "go_retention_generation")
+	}
+	delete(patch, "go_late")
+	if row.SummaryReopened {
+		patch["go_late"] = lateRequest(current, old, row, patch["version"])
 	}
 	kind, _ := row.Kind.Normalize()
 	if kind == session.ExternalUpload && !row.LastChunkAt.IsZero() {
@@ -294,7 +403,7 @@ func (s SessionOutbox) summaryInputs(tx *docstore.Tx, conversation, ref docstore
 	if _, err = tx.Get(ref, &old); err != nil {
 		return nil, nil, err
 	}
-	if old["go_session_summary"] == row.ID {
+	if sameSummary(old, row) {
 		path = "summary_replay"
 	}
 	return current, old, nil
