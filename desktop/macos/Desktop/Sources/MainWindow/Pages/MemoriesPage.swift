@@ -1772,8 +1772,10 @@ class MemoriesViewModel: ObservableObject {
     }
   }
 
-  func saveEditedMemory(_ memory: ServerMemory) async {
-    guard !editText.isEmpty else { return }
+  /// Returns whether the edit was stored, so the editor stays open with the typed text when it was not.
+  @discardableResult
+  func saveEditedMemory(_ memory: ServerMemory) async -> Bool {
+    guard !editText.isEmpty else { return false }
 
     do {
       try await APIClient.shared.editMemory(id: memory.id, content: editText)
@@ -1784,9 +1786,16 @@ class MemoriesViewModel: ObservableObject {
       editingMemory = nil
       editText = ""
       await loadMemories()
+      // A search or a category filter renders its own copy of the rows.
+      if !searchText.isEmpty { await performSearch() }
+      if !selectedTags.isEmpty { await loadFilteredMemoriesFromDatabase() }
       await refreshSelectedMemory()
+      return true
     } catch {
       logError("Failed to edit memory", error: error)
+      OmiToastCenter.shared.notice(
+        "Couldn't save this memory. Try again.", systemImage: "exclamationmark.triangle")
+      return false
     }
   }
 
@@ -3251,8 +3260,7 @@ struct MemoryDetailPanel: View {
           Button("Save") {
             viewModel.editText = editContentText
             Task {
-              await viewModel.saveEditedMemory(memory)
-              isEditingContent = false
+              if await viewModel.saveEditedMemory(memory) { isEditingContent = false }
             }
           }
           .buttonStyle(OmiButtonStyle(.primary, size: .compact))
