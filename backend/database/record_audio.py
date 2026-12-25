@@ -18,7 +18,7 @@ from database.record_seal_wake import prepare_native_wake
 from database.record_producer_marker import pushd_marker_patch
 
 
-def fence_record_audio_removal(uid: str, conversation_id: str, *, firestore_client=None) -> bool:
+def fence_record_audio_removal(uid: str, conversation_id: str, *, firestore_client=None, merge_claim=None) -> bool:
     """Return whether published merge custody must be retained before cleanup."""
     client = firestore_client if firestore_client is not None else get_data_plane_firestore_client()
     user = client.collection('users').document(uid)
@@ -33,6 +33,8 @@ def fence_record_audio_removal(uid: str, conversation_id: str, *, firestore_clie
                 raise NotFound('merge audio removal has no source or deletion fence')
             return False
         row = current.to_dict() or {}
+        if merge_claim is not None:
+            merge_claim.check(client, tx, uid, conversation_id, row)
         if row.get(SETTLED_FIELD) is True and row.get(MERGE_TARGET_FIELD) and row.get('deleted') is True:
             return True
         if holds_original(row) or row.get(SETTLED_FIELD) or row.get(RETAINED_DONORS_FIELD):
