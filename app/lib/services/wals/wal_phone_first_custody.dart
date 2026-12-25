@@ -90,13 +90,15 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
   ///
   /// Preserves local bytes on disk and saves each WAL's server `jobId` in
   /// [Wal.reclaimedServerJobId] without cancelling the server job yet: server copies stay intact
-  /// until every sibling WAL of that `jobId` commits a confirmed local transcript. Cross-account
-  /// rows (`_foreignWals`, mismatched `ownerUid`) and linked live safety copies (`conversationId`,
-  /// `keptForTranscriptRecovery`, `recordWaitCopy`) are excluded. Idempotent on repeat calls.
+  /// until every sibling WAL of that `jobId` commits a confirmed local transcript. Only rows whose
+  /// recorded owner is the signed-in account are taken: others, unowned ones included, and
+  /// linked live safety copies (`conversationId`, `keptForTranscriptRecovery`, `recordWaitCopy`) are
+  /// left as they are. Idempotent on repeat calls.
   Future<int> reclaimAllowanceHeldForOnDevice({int? generation}) async {
     final gen = generation ?? _sessionGeneration;
     if (!_isCurrent(gen)) return 0;
     final owner = _currentWalOwnerUid();
+    if (owner == 'legacy') return 0; // nobody is signed in
     final eligible = <Wal>[];
     for (final wal in _wals) {
       if (wal.storage != WalStorage.disk) continue;
@@ -104,9 +106,7 @@ extension WalPhoneFirstCustody on LocalWalSyncImpl {
       if (!wal.allowanceHeldByServer || wal.serverHeld || wal.isSyncing) continue;
       if (wal.onDeviceConversation != null) continue;
       if (wal.conversationId != null || wal.keptForTranscriptRecovery || wal.recordWaitCopy) continue;
-      if (owner.isNotEmpty && wal.ownerUid != null && wal.ownerUid != 'legacy' && wal.ownerUid != owner) {
-        continue;
-      }
+      if (wal.ownerUid != owner) continue;
       eligible.add(wal);
     }
     if (eligible.isEmpty) return 0;

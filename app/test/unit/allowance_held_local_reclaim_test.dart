@@ -221,6 +221,47 @@ void main() {
     expect((transcribing.status, transcribing.jobId), (WalStatus.uploaded, 'bp_busy'));
   });
 
+  test('after a reload takes only rows whose recorded owner is the signed-in account', () async {
+    final owners = <String, String?>{'mine': 'owner-a', 'none': null, 'shared': 'legacy', 'foreign': 'owner-b'};
+    final rows = <String, Wal>{};
+    var start = nowSeconds - 7200;
+    for (final MapEntry(key: kind, value: owner) in owners.entries) {
+      writePcmWal('$kind.bin');
+      rows[kind] = heldUploadedWal('$kind.bin', jobId: 'bp_$kind', start: start += 600)
+        ..ownerUid = owner
+        ..allowanceHeldUntil = 0
+        ..allowanceHeld = true;
+    }
+    expect(await WalFileManager.saveWals(rows.values.toList()), isTrue);
+
+    Future<Map<String, Wal>> stored() async =>
+        {for (final wal in await WalFileManager.loadWals()) wal.filePath!.split('/').last.split('.').first: wal};
+    final before = await stored();
+    expect({for (final row in before.entries) row.key: row.value.ownerUid}, owners);
+
+    final sync = LocalWalSyncImpl(_Listener(), now: () => now);
+    await sync.loadForOnDeviceWorker();
+    expect(await sync.reclaimAllowanceHeldForOnDevice(), 1);
+    await sync.stop();
+
+    final after = await stored();
+    expect(after.keys.toSet(), owners.keys.toSet());
+    expect((after['mine']!.status, after['mine']!.reclaimedServerJobId), (WalStatus.miss, 'bp_mine'));
+    for (final kind in ['none', 'shared', 'foreign']) {
+      expect(after[kind]!.toJson(), before[kind]!.toJson(), reason: kind);
+      expect((after[kind]!.status, after[kind]!.jobId), (WalStatus.uploaded, 'bp_$kind'));
+      expect(File('${dir.path}/$kind.bin').existsSync(), isTrue);
+    }
+  });
+
+  test('takes nothing when nobody is signed in', () async {
+    SharedPreferencesUtil().uid = '';
+    final shared = heldUploadedWal('shared.bin', jobId: 'bp_shared', ownerUid: 'legacy');
+    final sync = LocalWalSyncImpl(_Listener(), persistWals: (_) async {})..testWals = [shared];
+    expect(await sync.reclaimAllowanceHeldForOnDevice(), 0);
+    expect((shared.status, shared.jobId), (WalStatus.uploaded, 'bp_shared'));
+  });
+
   test('server job is cancelled ONLY after ALL sibling WALs sharing that bp job commit confirmed transcripts',
       () async {
     writePcmWal('s1.bin');
