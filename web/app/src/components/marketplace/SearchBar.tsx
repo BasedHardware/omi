@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useCallback, useState, useEffect, useMemo } from 'react';
+import { memo, useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import { Search, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import debounce from 'lodash/debounce';
@@ -22,9 +22,12 @@ export const SearchBar = memo(function SearchBar({
   const [isSearching, setIsSearching] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [searchFailed, setSearchFailed] = useState(false);
+  // Only the last search may answer
+  const requestId = useRef(0);
 
   const handleSearch = useCallback(
     async (query: string) => {
+      const id = ++requestId.current;
       setSearchQuery(query);
       const searchContent = query.toLowerCase().trim();
 
@@ -51,6 +54,7 @@ export const SearchBar = memo(function SearchBar({
           throw new Error(`search request failed with ${response.status}`);
         }
         const data = await response.json();
+        if (id !== requestId.current) return;
 
         // Transform results to have capabilities as Set
         const transformedResults = (data.results || []).map((app: any) => ({
@@ -61,11 +65,12 @@ export const SearchBar = memo(function SearchBar({
         setSearchResults(transformedResults);
         setSearchFailed(false);
       } catch (error) {
+        if (id !== requestId.current) return;
         console.error('Search failed:', error);
         setSearchResults([]);
         setSearchFailed(true);
       } finally {
-        setIsLoading(false);
+        if (id === requestId.current) setIsLoading(false);
       }
     },
     [onSearching],
@@ -77,9 +82,9 @@ export const SearchBar = memo(function SearchBar({
   );
 
   const clearSearch = useCallback(() => {
-    setSearchQuery('');
+    debouncedSearch.cancel();
     handleSearch('');
-  }, [handleSearch]);
+  }, [debouncedSearch, handleSearch]);
 
   useEffect(() => {
     return () => {
