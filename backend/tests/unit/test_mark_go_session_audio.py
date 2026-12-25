@@ -105,7 +105,7 @@ class World:
     def __init__(self, monkeypatch, folder):
         self.clock, self.ledger, self.said, self.minutes = Clock(monkeypatch), Ledger(), [], 0
         self.trouble, self.late, self.out, self.at = (None, None), 0, {}, (0, None)
-        self.names, self.named, self.keeps, self.ledger.time = set, None, 14 * 86400, lambda: self.clock.now
+        self.names, self.named, self.keeps, self.ledger.time = set, set(), 14 * 86400, lambda: self.clock.now
         self.stop_file, self.path = folder / 'STOP', folder / 'journal.jsonl'
 
     def left_out(self, found):
@@ -321,6 +321,13 @@ def test_the_people_to_leave_out_are_read_again_for_each_step(start):
     assert start.begin(rows(900, start.clock), owners=['4']) == 'leave_out'
     assert [(line['names'], line['names_unmatched']) for line in start.said][:5:4] == [(1, 1), (1, 0)]
     assert start.named == {'4'} and len(start.ledger.order) == 400
+
+
+def test_a_shorter_list_of_people_to_leave_out_ends_the_run(start):
+    start.names = lambda: {'a', 'b'}
+    start.at = (6, lambda: setattr(start, 'names', lambda: {'a'}))
+    assert start.begin(rows(900, start.clock)) == 'leave_out'
+    assert start.named == {'a', 'b'} and len(start.ledger.order) == 400
 
 
 def test_marks_have_the_time_of_the_database(start):
@@ -1031,8 +1038,14 @@ def test_undo_can_take_back_only_what_must_be_left_out_by_now(tmp_path, command)
     sent = []
     ledger = SimpleNamespace(run=lambda name, rows, **_options: sent.append((name, rows)) or [['b', 's-b']])
     records = SimpleNamespace(left_out=lambda found: ['named' if row['uid'] == 'b' else None for row in found])
-    arguments = 'undo', '--journal', tmp_path / 'journal', '--leave-out', tmp_path / 'names', '--apply'
-    assert command((), ledger, *arguments, records=lambda _names: records) == (0, {'mode': 'undo', 'undone': 1})
+    arguments = 'undo', '--journal', tmp_path / 'journal', '--apply', '--leave-out', tmp_path / 'names'
+    checksum = hashlib.sha256((tmp_path / 'names').read_bytes()).hexdigest()
+    for wrong in ((), ('--leave-out-sha256', 'another')):
+        with pytest.raises(SystemExit):
+            command((), ledger, *arguments, *wrong, records=lambda _names: records)
+    assert not sent
+    code, said = command((), ledger, *arguments, '--leave-out-sha256', checksum, records=lambda _names: records)
+    assert (code, said) == (0, {'mode': 'undo', 'undone': 1, 'names': 1})
     assert [(name, [row['uid'] for row in rows]) for name, rows in sent] == [('undo', ['b'])]
 
 

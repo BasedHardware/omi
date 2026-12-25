@@ -56,7 +56,8 @@ the recordings, whichever list or run they come from. The saver gives a quarter 
 leaves over, to the marks that are earliest. Nobody has to take a mark, so there is no limit on open ones: 500 recordings
 a minute, each step with the same checks, and it only pauses or ends for the ledger's CPU (``saving_on`` is its other
 reason to end). The save knows neither legal holds nor --leave-out, and the marks may wait for days. So take back what
-must be left out by now before the saver starts and after every change of that file: ``undo --leave-out FILE``.
+must be left out by now before the saver starts and after every change of that file: ``undo --leave-out FILE``. It says
+how many ``names`` the file has. Compare that with the last time.
 
 ``mark --apply`` looks once a minute and ends by itself (``ended`` in the last line):
 
@@ -74,7 +75,7 @@ must be left out by now before the saver starts and after every change of that f
     files_missing     a save found fewer files in staging than the list did
     stuck             more than 500 marks are stuck
     stalled           no recording finished in an hour although some are open
-    leave_out         the --leave-out file is empty or older than a day
+    leave_out         the --leave-out file is empty, older than a day or shorter than the last time it was read
     blind             a check could not be read 10 times in a row. Nothing is marked meanwhile
 
 Every end leaves the open marks as they are: workerd finishes them. ``undo`` takes back those it has not taken, the
@@ -90,7 +91,8 @@ credentials that read Firestore and the buckets, and this environment:
     python scripts/mark_go_session_audio.py mark --leave-out P/leave-out.txt --leave-out-sha256 SHA256 \\
         --leave-out-recordings P/recordings.jsonl SHA256 --input P/list.jsonl --journal P/journal.jsonl \\
         --stop-file P/STOP [--limit 10] [--first] [--apply]
-    python scripts/mark_go_session_audio.py undo --journal P/journal.jsonl [--leave-out P/leave-out.txt] [--apply]
+    python scripts/mark_go_session_audio.py undo --journal P/journal.jsonl [--apply] \\
+        [--leave-out P/leave-out.txt --leave-out-sha256 SHA256]
 """
 
 from __future__ import annotations
@@ -775,9 +777,12 @@ class Run:
 
     def read_names(self) -> bool:
         try:
-            self.records.named = self.names()
+            names = self.names()
         except Unreadable:
             return False
+        if len(names) < len(self.records.named):
+            return False  # Cut or built by another rule. Taking somebody off the file needs a new start.
+        self.records.named = names
         self.totals['names'] = len(self.records.named)
         self.totals['names_unmatched'] = unmatched(self.records.named, self.owners)
         return True
@@ -956,13 +961,16 @@ def main(arguments: list[str] | None = None, world=World) -> int:
     listing.add_argument('--copies-bucket', required=True, help='the bucket with other copies of staged audio')
     listing.add_argument('--output', type=Path, required=True)
     marking.add_argument('--input', type=Path, required=True)
-    marking.add_argument('--leave-out-sha256', required=True, help='the checksum of --leave-out at the start')
     single = marking.add_mutually_exclusive_group(required=True)
     single.add_argument('--leave-out-recordings', nargs=2, metavar=('FILE', 'SHA256'), help='never mark these')
     single.add_argument('--no-recordings-left-out', action='store_true')
     marking.add_argument('--stop-file', type=Path, required=True)
     marking.add_argument('--first', action='store_true', help='while saving is off or pull: before all that is owed')
     undoing.add_argument('--leave-out', type=Path, help='take back only what must be left out by now')
+    for command in (marking, undoing):
+        command.add_argument(
+            '--leave-out-sha256', required=command is marking, help='the checksum of --leave-out at the start'
+        )
     marking.add_argument('--limit', type=int, help='mark at most this many recordings')
     marking.add_argument('--others', type=int, default=OTHERS, help='mark only while at most this many others owe')
     marking.add_argument('--files-per-minute', type=int, default=FILES_PER_MINUTE)
@@ -978,9 +986,13 @@ def main(arguments: list[str] | None = None, world=World) -> int:
         parser.error('not set: ' + ', '.join(unset))
 
     if args.command == 'undo':
-        marks = journaled(args.journal)
+        if bool(args.leave_out) != bool(args.leave_out_sha256):
+            parser.error('--leave-out needs --leave-out-sha256')
+        marks, read = journaled(args.journal), {}
         if args.leave_out:
-            why = world.records(named_people(args.leave_out)).left_out(marks)
+            named = named_people(args.leave_out, args.leave_out_sha256)
+            read = {'names': len(named)}
+            why = world.records(named).left_out(marks)
             marks = [row for row, reason in zip(marks, why) if reason]
         if args.apply:
             undone = 0
@@ -988,9 +1000,11 @@ def main(arguments: list[str] | None = None, world=World) -> int:
                 for part in batches(marks[::-1], 1000):  # The newest first: they are the ones still open.
                     undone += len(ledger.run('undo', list(map(as_mark, part)), write=True))
             finally:
-                print(json.dumps({'mode': 'undo', 'undone': undone}), flush=True)
+                print(json.dumps({'mode': 'undo', 'undone': undone, **read}), flush=True)
         else:
-            print(json.dumps({'mode': 'dry_run', **Counter(state for state, _ in poll(ledger, marks).values())}))
+            print(
+                json.dumps({'mode': 'dry_run', **read, **Counter(state for state, _ in poll(ledger, marks).values())})
+            )
         return 0
 
     buckets, gently = world.buckets(), world.gently(ledger)

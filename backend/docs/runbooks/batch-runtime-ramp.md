@@ -298,8 +298,8 @@ is their queue and their daily budget.
 3. `mark --first --apply --limit 10`, then `check`: `waiting` is 10. Then without a limit. A recording that has no
    published text yet is not listed; publishing it makes it owe its save by itself. One whose newest part is not
    published yet is saved up to there, and publishing the rest owes the next save.
-4. Right before `pull`, and after every change of the `--leave-out` file: `undo --leave-out FILE`, first without
-   `--apply`. It takes back the marks of those who must be left out by now. The save itself refuses deleted
+4. Right before `pull`, and after every change of the `--leave-out` file: `undo --leave-out FILE
+   --leave-out-sha256 SHA256`, first without `--apply`. Its `names` must not be fewer than the last time. It takes back the marks of those who must be left out by now. The save itself refuses deleted
    conversations and accounts, storage that is off and files due for erasure, but knows no legal hold and no such file.
 5. To take everything back: `undo --apply`. Marks of `--first` are the only ones in January 2026.
 
@@ -312,6 +312,7 @@ does not limit this: it only decides whether a piece that expired without text m
 **Leaving out more people.** Replace the `--leave-out` file in one move. The next step reads it. A recording that is
 already open is still saved, so stop and `undo` first if that matters. `mark` compares the file with
 `--leave-out-sha256` once, at its start. Note the checksum when you build the file, not when you start `mark`.
+A file with fewer names than before ends the run (`leave_out`): it may be cut or built by another rule.
 
 **Leaving out single recordings.** A save settles a file that is gone from staging as `staged_missing` for good. If
 another way to bring back such files still needs them listed, give `mark` its recordings with `--leave-out-recordings
