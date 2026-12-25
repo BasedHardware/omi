@@ -78,8 +78,10 @@ def _loaded_notifications() -> Iterator[tuple[ModuleType, ModuleType, ModuleType
         ),
         'database.redis_db': _module(
             'database.redis_db',
+            release_credit_limit_notification_sent=MagicMock(),
             set_credit_limit_notification_sent=MagicMock(),
             has_credit_limit_notification_been_sent=MagicMock(),
+            release_silent_user_notification_sent=MagicMock(),
             set_silent_user_notification_sent=MagicMock(),
             has_silent_user_notification_been_sent=MagicMock(),
         ),

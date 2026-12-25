@@ -1012,14 +1012,19 @@ def test_audio_that_reached_the_server_without_a_conversation_is_no_due_moment_i
     assert silent_since == world.rows[uid][-1].last_activity_at and day_ago == NOW - push.SILENT_AFTER and now == NOW
 
 
-def test_a_connected_test_arm_account_keeps_the_24h_push(world: World):
+def test_a_connected_test_arm_account_gets_neither_push(world: World):
     world.paying.add(TEST_UID)
     world.add(TEST_UID, first_days_ago=2)
     world.capture = {TEST_UID: 'upload_unfinished'}
     assert push.handles(TEST_UID, NOW) is False
     old, new = world.tick(NOW)
-    assert old[old_push.SENT] == 1 and old['first_week_rule'] == 0 and new['connected_upload_unfinished'] == 1
-    assert [intent.source for intent in world.sent] == ['silent_device_push']
+    assert (
+        old[old_push.SENT] == 0
+        and old['connected_upload_unfinished'] == 1
+        and old['first_week_rule'] == 0
+        and new['connected_upload_unfinished'] == 1
+    )
+    assert world.sent == []
 
 
 def test_a_test_arm_account_the_daily_pass_serves_gets_only_its_push(world: World):

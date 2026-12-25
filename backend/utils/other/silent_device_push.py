@@ -23,6 +23,8 @@ server form of the same trigger:
 - that newest conversation is an Omi pendant's. An owner whose last recording was the phone's
   own microphone, the desktop app or another device gets nothing, however recent their last
   pendant recording is;
+- no audio reached the server since that conversation ended without becoming one
+  (``notification_db.capture_since``): the push says Omi heard nothing;
 - the phone app itself relayed that capture as a pendant's: the conversation carries the app's
   platform, or, when the server cut it from uploaded audio, the recording it was cut from does.
   The server keeps no pairing record, and a client that names no source is tagged as a pendant
@@ -243,6 +245,16 @@ def _proof_refusal(uid: str, newest: notification_db.NewestConversation) -> Opti
     return None
 
 
+def capture_refusal(
+    uid: str, newest: notification_db.NewestConversation, at: datetime, plan: push_config.SilentDevicePlan
+) -> Optional[str]:
+    """Why the push would be untrue although no conversation is newer: audio reached the server since
+    the newest one ended (``notification_db.capture_since``, which the sibling passes ask too)."""
+    day_ago = at - timedelta(hours=plan.silent_after_hours)
+    capture = notification_db.capture_since(uid, newest.last_activity_at, day_ago, at)
+    return None if capture is None else f'connected_{capture}'
+
+
 def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, clock: _PassClock) -> str:
     """Decide and act for one account that passed ``account_refusal``. Returns the outcome."""
     newest = notification_db.get_newest_conversation(uid)
@@ -292,6 +304,10 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
     # Likewise a test-arm account of the skip-day experiment that rule serves today.
     if skip_day.handles(uid, at):
         return 'skip_day_rule'
+    if member is None and newest is not None:
+        refusal = capture_refusal(uid, newest, at, plan)
+        if refusal is not None:
+            return refusal
     if dry_run:
         logger.info(
             'silent_device_push dry_run would_send uid=%s silent_hours=%d time_zone=%s',
@@ -314,7 +330,7 @@ def _consider(uid: str, user: Mapping[str, Any], now: datetime, dry_run: bool, c
             # Control keeps this push under its usual rules.
             refusal = silence_refusal(newest, at, plan)
             if refusal is None and newest is not None:
-                refusal = _proof_refusal(uid, newest)
+                refusal = _proof_refusal(uid, newest) or capture_refusal(uid, newest, at, plan)
             if refusal or claims.account_claimed(uid):
                 return refusal or 'already_sent'
     if lesson is None and newest is None:

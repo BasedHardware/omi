@@ -1135,14 +1135,14 @@ def test_the_dry_run_counts_connected_accounts_on_its_pass_line(world: World, mo
     assert f'would_send uid={CONTROL_UID}' not in caplog.text
 
 
-def test_a_connected_test_arm_account_keeps_the_24h_push(world: World):
+def test_a_connected_test_arm_account_gets_neither_push(world: World):
     world.add(TEST_UID, paid=True)
     world.capture = {TEST_UID: 'upload_arrived'}
     world.run(NOW - timedelta(minutes=15))  # the previous tick
     assert push.handles(TEST_UID, NOW) is False
     old, new = world.tick(NOW)
-    assert old[old_push.SENT] == 1 and new['connected_upload_arrived'] == 1
-    assert [intent.source for intent in world.sent] == ['silent_device_push']
+    assert old[old_push.SENT] == 0 and old['connected_upload_arrived'] == 1 and new['connected_upload_arrived'] == 1
+    assert world.sent == []
 
 
 def test_a_failed_capture_read_sends_nothing(world: World, monkeypatch: pytest.MonkeyPatch):

@@ -62,8 +62,10 @@ def _loaded_notifications() -> Iterator[ModuleType]:
     redis_db = _module(
         'database.redis_db',
         has_credit_limit_notification_been_sent=lambda _uid: False,
+        release_credit_limit_notification_sent=lambda _uid: None,
         set_credit_limit_notification_sent=lambda _uid: None,
         has_silent_user_notification_been_sent=lambda _uid: False,
+        release_silent_user_notification_sent=lambda _uid: None,
         set_silent_user_notification_sent=lambda _uid: None,
     )
     database_auth = _module('database.auth', get_user_from_uid=lambda _uid: None)
