@@ -9,16 +9,18 @@ import XCTest
 final class HomeFailurePlacementTests: XCTestCase {
   private enum RetryError: Error { case offline }
 
-  private func conversation(_ id: String, step: String? = nil, status: ConversationStatus = .completed)
-    -> ServerConversation
-  {
+  private func conversation(
+    _ id: String, step: String? = nil, status: ConversationStatus = .completed,
+    title: String = "Unfinished planning", wait: String? = nil, admission: String? = nil
+  ) -> ServerConversation {
     let at = Date(timeIntervalSince1970: 1_794_297_600)
     return ServerConversation(
       id: id, createdAt: at, updatedAt: nil, startedAt: at, finishedAt: at,
       structured: Structured(
-        title: "Unfinished planning", overview: "", emoji: "", category: "", actionItems: [], events: []),
+        title: title, overview: "", emoji: "", category: "", actionItems: [], events: []),
       transcriptSegments: [], transcriptSegmentsIncluded: false, geolocation: nil, photos: [], appsResults: [],
-      source: nil, language: nil, status: status, homeStep: step, discarded: false, deleted: false,
+      source: nil, language: nil, status: status, homeStep: step, transcriptionWaitState: wait,
+      transcriptionAdmission: admission, discarded: false, deleted: false,
       isLocked: false, starred: false, folderId: nil, inputDeviceName: nil)
   }
 
@@ -31,6 +33,32 @@ final class HomeFailurePlacementTests: XCTestCase {
     XCTAssertEqual(ConversationFailurePlacement.activity(rows, confirmed: true).map(\.id), ["failed", "status-failed"])
     XCTAssertEqual(ConversationFailurePlacement.home(rows, confirmed: false).count, 3)
     XCTAssertTrue(ConversationFailurePlacement.activity(rows, confirmed: false).isEmpty)
+  }
+
+  func testActivityOffersOnlyWhatTheServerWillAccept() {
+    let late = conversation("late", step: "failed", title: "Couldn't transcribe", wait: "overdue")
+    let held = conversation("held", step: "failed", wait: "overdue", admission: "allowance_held")
+    let admitted = conversation("admitted", step: "failed", admission: "processing")
+    XCTAssertEqual(
+      ConversationFailurePlacement.activity([late, held, admitted], confirmed: true).map(\.id), ["late", "held"])
+
+    XCTAssertEqual(FailureActivityPresentation(late).status, "Not transcribed yet")
+    XCTAssertNil(FailureActivityPresentation(late).action)
+    XCTAssertEqual(FailureActivityPresentation(held).status, "Waiting to process")
+    XCTAssertEqual(FailureActivityPresentation(held).action, .viewPlan)
+    let failed = conversation("failed", step: "failed")
+    XCTAssertEqual(FailureActivityPresentation(failed).status, "Processing failed")
+    XCTAssertEqual(FailureActivityPresentation(failed).action, .tryAgain)
+  }
+
+  func testRetryAnsweredStillInProgressIsNotAFailedRetry() async {
+    let controller = FailureActivityRetryController { throw APIError.httpError(statusCode: 409) }
+    await controller.run()
+    XCTAssertFalse(controller.failed)
+    XCTAssertTrue(controller.stillWorking)
+    let row = FailureActivityPresentation(conversation("failed", step: "failed"), stillWorking: true)
+    XCTAssertEqual(row.status, "Still processing")
+    XCTAssertNil(row.action)
   }
 
   func testWireRequiresSuccessfulExplicitConfirmation() throws {

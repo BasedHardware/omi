@@ -21,6 +21,8 @@ enum ConversationDisplayState: Equatable {
   case titled(String)
   /// Pipeline is still running. Title will arrive soon.
   case processing
+  /// The recording has no transcript yet, so there is nothing to summarize again.
+  case awaitingTranscription(ConversationTranscriptionWait)
   /// Stored with the raw transcript only; the backend enriches it the first
   /// time it is opened (free-tier desktop capture). Nothing is running.
   case awaitingFirstOpen
@@ -34,6 +36,36 @@ enum ConversationDisplayState: Equatable {
   case untitledEmpty
   /// Pipeline reported failure. Reprocess affordance offered.
   case failed
+}
+
+/// Why a recording has no transcript yet, in the server's words. None of these is a failure, and
+/// the server refuses to reprocess any of them.
+enum ConversationTranscriptionWait: Equatable {
+  /// Being transcribed now.
+  case transcribing
+  /// Late, or tried and queued again.
+  case delayed
+  /// Kept until the plan has transcription time for it.
+  case held
+
+  var label: String {
+    switch self {
+    case .transcribing: return "Transcribing…"
+    case .delayed: return "Not transcribed yet"
+    case .held: return "Waiting to process"
+    }
+  }
+
+  var explanation: String {
+    switch self {
+    case .transcribing:
+      return "Your recording is being transcribed. The transcript will appear here when it is ready."
+    case .delayed:
+      return "This is taking longer than usual. The summary will appear once the transcript is ready."
+    case .held:
+      return "This recording is saved. Check your plan and usage to see when it can be transcribed."
+    }
+  }
 }
 
 enum ConversationSource: String, Codable {
@@ -221,6 +253,8 @@ struct ServerConversation: Codable, Identifiable, Equatable {
       && lhs.finishedAt == rhs.finishedAt && lhs.arrivalAt == rhs.arrivalAt && lhs.structured == rhs.structured
       && lhs.isFromCache == rhs.isFromCache
       && lhs.homeStep == rhs.homeStep
+      && lhs.transcriptionWaitState == rhs.transcriptionWaitState
+      && lhs.transcriptionAdmission == rhs.transcriptionAdmission
       && lhs.tileState == rhs.tileState
       && lhs.status == rhs.status && lhs.discarded == rhs.discarded && lhs.deleted == rhs.deleted
       && lhs.isLocked == rhs.isLocked && lhs.visibility == rhs.visibility
@@ -276,6 +310,10 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   /// Optional server Home projection; status remains the pipeline state.
   var tileState: String?
   var homeStep: String?
+  /// `overdue` or `failed` while the server still owes this recording a transcript.
+  let transcriptionWaitState: String?
+  /// `processing`, or `allowance_held` while the plan has no transcription time for it.
+  let transcriptionAdmission: String?
   let discarded: Bool
   let deleted: Bool
   let isLocked: Bool
@@ -306,6 +344,8 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     case status
     case tileState = "tile_state"
     case homeStep = "home_step"
+    case transcriptionWaitState = "transcription_wait"
+    case transcriptionAdmission = "transcription_admission"
     case discarded
     case deleted
     case isLocked = "is_locked"
@@ -360,8 +400,11 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     meetingIdentity =
       ConversationMeetingIdentity(calendarContext: wire.externalData?["calendar_meeting_context"]?.value)
       ?? wire.calendarEvent.map(ConversationMeetingIdentity.init)
-    status = wire.status.map { ConversationStatus(rawValue: $0.rawValue) ?? .completed } ?? .completed
+    // A status this version does not know is still being worked on, not finished.
+    status = wire.status.map { ConversationStatus(rawValue: $0.rawValue) ?? .processing } ?? .completed
     homeStep = try container.decodeIfPresent(String.self, forKey: .homeStep)
+    transcriptionWaitState = try? container.decodeIfPresent(String.self, forKey: .transcriptionWaitState)
+    transcriptionAdmission = try? container.decodeIfPresent(String.self, forKey: .transcriptionAdmission)
     discarded = wire.discarded ?? false
     deleted = false  // backend REST Conversation schema does not expose deleted
     isLocked = wire.isLocked ?? false
@@ -426,6 +469,9 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     meetingIdentity: ConversationMeetingIdentity? = nil,
     status: ConversationStatus,
     homeStep: String? = nil,
+    tileState: String? = nil,
+    transcriptionWaitState: String? = nil,
+    transcriptionAdmission: String? = nil,
     discarded: Bool,
     deleted: Bool,
     isLocked: Bool,
@@ -460,6 +506,9 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     self.meetingIdentity = meetingIdentity
     self.status = status
     self.homeStep = homeStep
+    self.tileState = tileState
+    self.transcriptionWaitState = transcriptionWaitState
+    self.transcriptionAdmission = transcriptionAdmission
     self.discarded = discarded
     self.deleted = deleted
     self.isLocked = isLocked
@@ -484,26 +533,26 @@ struct ServerConversation: Codable, Identifiable, Equatable {
 
   /// What a row/header should actually render for this conversation's state.
   ///
-  /// Four cases the UI used to collapse into the same "Untitled" string:
+  /// Five cases the UI used to collapse into the same "Untitled" string:
   /// 1. processing / in-progress / merging → "Processing…" (no real title yet)
   /// 2. locked (subscription gating) → "Locked"
-  /// 3. completed but empty title + non-trivial transcript → "Untitled" with
+  /// 3. no transcript yet → `transcriptionWait`, ahead of `failed`: the server projects a late
+  ///    transcript as a failed step, and nothing has failed for the reader to retry.
+  /// 4. completed but empty title + non-trivial transcript → "Untitled" with
   ///    a reprocess affordance — the LLM didn't produce a title, usually a
   ///    transient processing failure that's recoverable.
-  /// 4. genuinely empty/short capture → "Untitled", no CTA (probably ambient
+  /// 5. genuinely empty/short capture → "Untitled", no CTA (probably ambient
   ///    noise; pushing reprocess would just burn tokens).
   var displayState: ConversationDisplayState {
     if isLocked {
       return .locked
     }
+    if let transcriptionWait { return .awaitingTranscription(transcriptionWait) }
     if homeStep == "failed" { return .failed }
-    // This is a bounded server transcription wait, not a running summary job.
-    // Keep its explicit title and do not offer the summary stall's Reprocess.
-    if isAwaitingTranscription {
-      return .titled(structured.title)
-    }
     switch status {
     case .inProgress, .processing, .merging:
+      // The server already shows this one as finished under its outline title.
+      if homeStep == "ready", let knownTitle { return .titled(knownTitle) }
       // A deferred row wears `processing` on the wire only so the client
       // re-fetches on open. Nothing is running for it, so it must not look
       // like — or be timed like — a live pipeline.
@@ -511,14 +560,7 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     case .failed:
       return .failed
     case .completed:
-      // Display-only citation repair (`[s01234]`, `Speaker_00` in legacy titles); rename
-      // edits `structured.title`. A title that is only debris reads as untitled.
-      let title = ConversationSummarySelection.presentableTitle(
-        structured.title, segments: transcriptSegments
-      ).trimmingCharacters(in: .whitespacesAndNewlines)
-      if !title.isEmpty {
-        return .titled(title)
-      }
+      if let knownTitle { return .titled(knownTitle) }
       // Heuristic: a "real" conversation has at least one transcript segment
       // long enough to plausibly have content (≥ 5 words). Below that, it's
       // probably ambient/accidental capture and we shouldn't push reprocess.
@@ -528,6 +570,19 @@ struct ServerConversation: Codable, Identifiable, Equatable {
       return hasRecoverableContent ? .untitledRecoverable : .untitledEmpty
     }
   }
+
+  /// The conversation's own name, or nil while it has none. The server writes its stand-ins for a
+  /// recording without a transcript into the title, where every such recording would share one name.
+  private var knownTitle: String? {
+    // Display-only citation repair (`[s01234]`, `Speaker_00` in legacy titles); rename
+    // edits `structured.title`. A title that is only debris reads as untitled.
+    let title = ConversationSummarySelection.presentableTitle(
+      structured.title, segments: transcriptSegments
+    ).trimmingCharacters(in: .whitespacesAndNewlines)
+    return title.isEmpty || title == Self.transcribingTitle || title == "Couldn't transcribe" ? nil : title
+  }
+
+  private static let transcribingTitle = "Transcribing…"
 
   /// Identity for a row that has no LLM title yet: the first substantive
   /// transcript line, or the recording time when the transcript is not loaded.
@@ -542,16 +597,37 @@ struct ServerConversation: Codable, Identifiable, Equatable {
     ConversationProcessingProgress.provisionalTitle(from: transcriptSegments) != nil
   }
 
+  /// True when `displayTitle` is the conversation's own words rather than the clock.
+  var hasIdentifyingTitle: Bool { knownTitle != nil || hasTranscriptProvisionalTitle }
+
   private static let provisionalTimeFormatter: DateFormatter = {
     let f = DateFormatter()
     f.dateFormat = "h:mm a"
     return f
   }()
 
-  /// The server's presentation-only batch wait must not start the summary stall clock.
-  var isAwaitingTranscription: Bool {
-    homeStep != "failed" && !isLocked && !deferred && status == .processing && structured.title == "Transcribing…"
-      && transcriptSegments.isEmpty
+  /// What the transcript is waiting for, or nil once it is not. The one reading of the server's
+  /// transcription fields: rows, detail, badge and Activity all follow it. A value this version
+  /// does not know falls through to the conversation's own status.
+  var transcriptionWait: ConversationTranscriptionWait? {
+    if isLocked || deferred { return nil }
+    if transcriptionAdmission == "allowance_held" { return .held }
+    if transcriptionAdmission == "processing" { return .transcribing }
+    if transcriptionWaitState == "overdue" || transcriptionWaitState == "failed" { return .delayed }
+    // Detail responses carry no Home step; their tile state and stand-in title say the same.
+    switch homeStep {
+    case "transcribing": return .transcribing
+    case "failed", "ready", "writing_notes", "noise": return nil
+    default:
+      let isTranscribing =
+        tileState == "transcribing" || (structured.title == Self.transcribingTitle && transcriptSegments.isEmpty)
+      return status == .processing && isTranscribing ? .transcribing : nil
+    }
+  }
+
+  /// Whether this belongs under "Needs attention": the server gave up on it, or its transcript is late.
+  var needsAttention: Bool {
+    transcriptionAdmission != "processing" && (homeStep == "failed" || status == .failed)
   }
 
   /// Detail polling also follows transcription/deferred rows, unlike the summary badge.
@@ -560,19 +636,20 @@ struct ServerConversation: Codable, Identifiable, Equatable {
   }
 
   var showsSummaryProcessing: Bool {
-    homeStep != "failed" && !isAwaitingTranscription && (deferred || status == .processing)
+    homeStep != "failed" && transcriptionWait == nil && (deferred || status == .processing)
   }
 
   /// The string a row/header should display in the title slot.
   var displayTitle: String {
     switch displayState {
     case .titled(let title): return title
-    case .processing, .awaitingFirstOpen: return provisionalTitle
+    // The badge names the state. A shared "Failed to process" or "Transcribing…" here would leave
+    // two recordings with one name.
+    case .processing, .awaitingFirstOpen, .awaitingTranscription, .failed: return knownTitle ?? provisionalTitle
     // Matches the badge's waiting copy; rows/header that show the badge skip
     // the title text so the pill is not duplicated beside itself. Plain-string
     // callers (Spine tiles, link lists, accessibility) still get honest copy.
     case .locked: return "Waiting"
-    case .failed: return "Failed to process"
     case .untitledRecoverable, .untitledEmpty: return "Untitled"
     }
   }

@@ -893,18 +893,20 @@ struct ConversationDetailView: View {
 
     // The $0-shadow exclusion that kept this section empty lives (and is tested) in
     // ConversationSummarySelection.suggestedApps.
-    ConversationSuggestedAppsSection(
-      apps: Array(
-        ConversationSummarySelection.suggestedApps(appProvider.apps, results: displayConversation.appsResults)
-          .prefix(4)),
-      isLoadingApps: appProvider.isLoading,
-      reprocessingAppID: isReprocessing ? selectedAppForReprocess?.id : nil,
-      onSelect: { app in
-        selectedAppForReprocess = app
-        Task { await reprocessWithApp(app) }
-      }
-    )
-    .padding(.top, OmiSpacing.xxl)
+    if displayConversation.transcriptionWait == nil {
+      ConversationSuggestedAppsSection(
+        apps: Array(
+          ConversationSummarySelection.suggestedApps(appProvider.apps, results: displayConversation.appsResults)
+            .prefix(4)),
+        isLoadingApps: appProvider.isLoading,
+        reprocessingAppID: isReprocessing ? selectedAppForReprocess?.id : nil,
+        onSelect: { app in
+          selectedAppForReprocess = app
+          Task { await reprocessWithApp(app) }
+        }
+      )
+      .padding(.top, OmiSpacing.xxl)
+    }
   }
 
   // MARK: - Capture Playback
@@ -1333,14 +1335,17 @@ struct ConversationDetailView: View {
             .padding(.vertical, OmiSpacing.hairline)
             .glassChip()
         }
-        Button(action: { showAppSelector = true }) {
-          DetailQuietButtonLabel(
-            title: selection.kind == .app ? "Change app" : "Summarize with an app",
-            systemImage: "arrow.triangle.2.circlepath")
+        // Without a transcript the server refuses every summary request.
+        if displayConversation.transcriptionWait == nil {
+          Button(action: { showAppSelector = true }) {
+            DetailQuietButtonLabel(
+              title: selection.kind == .app ? "Change app" : "Summarize with an app",
+              systemImage: "arrow.triangle.2.circlepath")
+          }
+          .buttonStyle(.plain)
+          .disabled(isReprocessing)
+          .help("Choose the app that summarizes this conversation")
         }
-        .buttonStyle(.plain)
-        .disabled(isReprocessing)
-        .help("Choose the app that summarizes this conversation")
       }
 
       // No `colorScheme` override here. This section used to force `.dark` so the markdown would

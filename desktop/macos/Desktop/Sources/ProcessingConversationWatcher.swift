@@ -105,7 +105,12 @@ final class ProcessingConversationWatcher: ObservableObject {
 
   /// Which rows the watcher should be following.
   static func shouldWatch(_ conversation: ServerConversation) -> Bool {
-    conversation.displayState == .processing
+    conversation.displayState == .processing || isTranscribing(conversation)
+  }
+
+  /// Followed to its transcript, but never timed: the stall clock is the summary's.
+  private static func isTranscribing(_ conversation: ServerConversation) -> Bool {
+    conversation.status == .processing && conversation.transcriptionWait == .transcribing
   }
 
   var watchedIDs: Set<String> { Set(tasks.keys) }
@@ -206,6 +211,7 @@ final class ProcessingConversationWatcher: ObservableObject {
   }
 
   private func reportStalledIfNeeded(_ conversation: ServerConversation) {
+    guard !Self.isTranscribing(conversation) else { return }
     let (restartedAt, now) = (restarts[conversation.id], now())
     guard
       ConversationProcessingProgress.phase(for: conversation, restartedAt: restartedAt, now: now) == .stalled,

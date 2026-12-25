@@ -13,7 +13,9 @@ final class ProcessingConversationWatcherTests: XCTestCase {
     status: ConversationStatus,
     deferred: Bool = false,
     isFromCache: Bool = false,
-    title: String = ""
+    title: String = "",
+    homeStep: String? = nil,
+    wait: String? = nil
   ) -> ServerConversation {
     ServerConversation(
       id: id,
@@ -31,6 +33,8 @@ final class ProcessingConversationWatcherTests: XCTestCase {
       source: .desktop,
       language: nil,
       status: status,
+      homeStep: homeStep,
+      transcriptionWaitState: wait,
       discarded: false,
       deleted: false,
       isLocked: false,
@@ -147,6 +151,25 @@ final class ProcessingConversationWatcherTests: XCTestCase {
       failed.homeStep = "failed"
       XCTAssertFalse(ProcessingConversationWatcher.shouldWatch(failed))
     }
+  }
+
+  func test_transcribingRowIsFollowedButNeverReportedStuck() async {
+    let transcribing = Self.conversation(status: .processing, homeStep: "transcribing")
+    XCTAssertTrue(ProcessingConversationWatcher.shouldWatch(transcribing))
+    XCTAssertFalse(
+      ProcessingConversationWatcher.shouldWatch(Self.conversation(status: .completed, wait: "overdue")))
+    let clock = StepClock()
+    let script = FetchScript([.success(transcribing)])
+    var stalled = 0
+    let watcher = ProcessingConversationWatcher(
+      fetch: { _ in try await script.next() }, sleeper: { try await clock.sleep($0) },
+      now: { Self.base.addingTimeInterval(7200) },
+      onResolved: { _ in }, onCompleted: { _, _, _ in }, onStalled: { _, _ in stalled += 1 })
+    watcher.sync(with: [transcribing])
+    await clock.step()
+    await clock.step()
+    watcher.stopAll()
+    XCTAssertEqual(stalled, 0)
   }
 
   func test_shouldWatch_onlyLivePipelineRows() {
