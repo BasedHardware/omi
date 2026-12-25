@@ -8,8 +8,6 @@ timeout no longer than the time left; past the deadline it raises before
 sending. This bounds latency only: a request already sent can still take
 effect remotely after its client-side timeout, which is why remote erasures
 are tracked as in flight on the account gate (``legal_holds``).
-``retry=True`` is for ordinary work that must end: Firestore calls keep the SDK's
-retries, but those end with the scope too.
 Outside the scope a bound client behaves exactly as before.
 """
 
@@ -23,7 +21,6 @@ from typing import Any, Callable, Iterator
 
 _DEADLINE: ContextVar[float | None] = ContextVar('rpc_deadline', default=None)
 _ROLLBACK_GRACE: ContextVar[bool] = ContextVar('rpc_rollback_grace', default=True)
-_RETRY: ContextVar[bool] = ContextVar('rpc_deadline_retry', default=False)
 _MARK = '_omi_rpc_deadline_bound'
 # GAPIC methods of google.cloud.firestore_v1's FirestoreClient used by reads, queries and transactions.
 _FIRESTORE_METHODS = (
@@ -40,7 +37,6 @@ _FIRESTORE_METHODS = (
     'run_query',
     'update_document',
 )
-_FIRESTORE_WRITES = frozenset({'batch_write', 'commit', 'create_document', 'delete_document', 'update_document'})
 # A rollback only releases server-side locks; let it out briefly even past the deadline.
 ROLLBACK_GRACE_SECONDS = 1.0
 
@@ -59,16 +55,14 @@ def remaining() -> float | None:
 
 
 @contextmanager
-def rpc_deadline(at: float, *, allow_rollback_grace: bool = True, retry: bool = False) -> Iterator[None]:
+def rpc_deadline(at: float, *, allow_rollback_grace: bool = True) -> Iterator[None]:
     """Bound every RPC on bound clients in this context by monotonic time ``at`` (nested scopes only tighten)."""
     outer = _DEADLINE.get()
     token = _DEADLINE.set(at if outer is None else min(at, outer))
     grace = _ROLLBACK_GRACE.set(allow_rollback_grace and _ROLLBACK_GRACE.get())
-    retries = _RETRY.set(retry and (outer is None or _RETRY.get()))
     try:
         yield
     finally:
-        _RETRY.reset(retries)
         _ROLLBACK_GRACE.reset(grace)
         _DEADLINE.reset(token)
 
@@ -98,30 +92,14 @@ def _left_or_raise(name: str) -> float | None:
     return left
 
 
-def _keep_retries(name: str, kwargs: dict[str, Any], left: float) -> None:
-    # Imported here: it pulls in google.auth, and the MCP routers import this module at startup.
-    from database.firestore_retry import FIRESTORE_NO_RETRY, within
-
-    asked = kwargs.get('timeout')
-    if isinstance(asked, (int, float)):
-        left = min(left, asked)
-    if 'retry' in kwargs and kwargs['retry'] in (None, FIRESTORE_NO_RETRY):
-        kwargs['timeout'] = left  # The caller asked for one attempt.
-    else:
-        kwargs.update(within(left, write=name in _FIRESTORE_WRITES))
-
-
 def _bounded_gapic(name: str, call: Callable[..., Any]) -> Callable[..., Any]:
     @functools.wraps(call)
     def bounded(*args: Any, **kwargs: Any) -> Any:
         left = _left_or_raise(name)
         if left is None:
             return call(*args, **kwargs)
-        if _RETRY.get():
-            _keep_retries(name, kwargs, left)
-        else:
-            kwargs['retry'] = None
-            kwargs['timeout'] = left
+        kwargs['retry'] = None
+        kwargs['timeout'] = left
         return call(*args, **kwargs)
 
     return bounded

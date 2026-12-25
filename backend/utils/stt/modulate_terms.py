@@ -7,8 +7,6 @@ context as input tokens on every request, so Omi never sends it vocabulary (see 
 import json
 from typing import Any, Final, List, Optional, Sequence
 
-from utils.peer_socket import PROVIDER_CLOSE_SECONDS, close_within
-
 # https://docs.modulate.ai/guides/stt-enrichment-features: at most 1,000 entries, and the term strings
 # serialized as JSON under 8,000 characters. Our vocabulary is <= 100 terms of <= 50 characters, so
 # these bounds only guard a malformed caller.
@@ -45,5 +43,5 @@ async def send_modulate_config(ws: Any, terms: Optional[Sequence[str]]) -> None:
     try:
         await ws.send(config)
     except Exception:
-        await close_within(ws, PROVIDER_CLOSE_SECONDS)
+        await ws.close()
         raise

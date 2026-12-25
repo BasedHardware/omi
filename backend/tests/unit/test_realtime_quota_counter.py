@@ -281,9 +281,6 @@ class _FakeUpstream:
     async def send(self, _message: str | bytes) -> None:
         return None
 
-    async def close(self) -> None:
-        return None
-
     def __aiter__(self):
         return self._replay()
 

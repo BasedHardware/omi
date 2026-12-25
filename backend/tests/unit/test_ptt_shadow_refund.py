@@ -5,8 +5,6 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from utils.stt.live_reason import LOCAL_DELIVERY_REPLAY_SEND_STALLED
-
 
 @pytest.fixture
 def ptt_modules():
@@ -20,7 +18,7 @@ def ptt_modules():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('reserved_ms', [0, 30_000])
-@pytest.mark.parametrize('failure', ['connect', 'drain', 'undelivered_tail'])
+@pytest.mark.parametrize('failure', ['connect', 'drain'])
 async def test_failed_ptt_settles_shadow_zero_after_daily_refund(monkeypatch, ptt_modules, reserved_ms, failure):
     chat, Operation, STTService, live_failure = ptt_modules
 
@@ -29,12 +27,10 @@ async def test_failed_ptt_settles_shadow_zero_after_daily_refund(monkeypatch, pt
     monkeypatch.setattr(chat, 'try_reserve_session_budget', lambda *a: (True, reserved_ms, 0, 0))
     refund = Mock()
     monkeypatch.setattr(chat, 'settle_reserved_duration', refund)
-    provider = Mock(typed_death_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
     monkeypatch.setattr(
-        chat, 'process_audio_modulate', AsyncMock(return_value=None if failure == 'connect' else provider)
+        chat, 'process_audio_modulate', AsyncMock(return_value=None if failure == 'connect' else Mock())
     )
-    drain_error = RuntimeError('synthetic drain failure') if failure == 'drain' else None
-    monkeypatch.setattr(chat, 'drain_stt_socket', AsyncMock(side_effect=drain_error))
+    monkeypatch.setattr(chat, 'drain_stt_socket', AsyncMock(side_effect=RuntimeError('synthetic drain failure')))
     monkeypatch.setattr(live_failure, 'terminate_live_stt_session', AsyncMock())
     billed = Mock()
     monkeypatch.setattr(Operation, 'billed', billed)
@@ -140,11 +136,11 @@ async def test_a_route_cancelled_during_the_final_drain_refunds_and_drops_the_su
 
     async def observed_drain(socket):
         draining.set()
-        if stalled != 'swallowed':
-            return await drain(socket)
         try:
-            await asyncio.Event().wait()
+            return await drain(socket)
         except asyncio.CancelledError:
+            if stalled != 'swallowed':
+                raise
             return None  # A supplier client that reports a cancelled wait as a finished drain.
 
     monkeypatch.setattr(chat, 'drain_stt_socket', observed_drain)
@@ -175,3 +171,58 @@ async def test_a_route_cancelled_during_the_final_drain_refunds_and_drops_the_su
         finally:
             route.cancel()
             await asyncio.gather(route, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('case', ['cancelled_while_recording', 'slow_tail'])
+async def test_words_that_arrive_during_the_final_drain_still_reach_the_person(monkeypatch, ptt_modules, case):
+    """A route cancelled before its drain still drains, and a tail the supplier did not take in time costs no words."""
+    chat, Operation, STTService, _ = ptt_modules
+    from utils.stt.live_reason import LOCAL_DELIVERY_REPLAY_SEND_STALLED
+
+    monkeypatch.setattr(chat, 'get_stt_service_for_language', lambda *a, **kw: (STTService.modulate, 'en', 'test'))
+    monkeypatch.setattr(chat, 'check_rate_limit', lambda *a: (True, 1, 0))
+    monkeypatch.setattr(chat, 'try_reserve_session_budget', lambda *a: (True, 30_000, 0, 0))
+    settle = Mock()
+    monkeypatch.setattr(chat, 'settle_reserved_duration', settle)
+    monkeypatch.setattr(Operation, 'billed', Mock())
+    words, recording = [{'text': 'the last words'}], asyncio.Event()
+    supplier = Mock(is_connection_dead=False, typed_death_reason=None, send=Mock(return_value=True))
+    connect = AsyncMock(return_value=supplier)
+    monkeypatch.setattr(chat, 'process_audio_modulate', connect)
+
+    async def drain(socket):
+        await asyncio.sleep(0.05)
+        connect.await_args.args[0](words)
+        if case == 'slow_tail':
+            socket.typed_death_reason = LOCAL_DELIVERY_REPLAY_SEND_STALLED
+
+    monkeypatch.setattr(chat, 'drain_stt_socket', drain)
+    frames = [{'type': 'websocket.receive', 'bytes': b'\1\0' * 1600}]
+    closed = asyncio.Event()
+
+    async def receive():
+        if frames:
+            return frames.pop(0)
+        recording.set()
+        if case == 'cancelled_while_recording':
+            await asyncio.Event().wait()
+        return {'type': 'websocket.disconnect'}
+
+    async def send_json(payload):
+        assert not closed.is_set()
+
+    client = Mock(
+        accept=AsyncMock(),
+        receive=receive,
+        close=AsyncMock(side_effect=lambda **kwargs: closed.set()),
+        send_json=AsyncMock(side_effect=send_json),
+    )
+    route = asyncio.create_task(chat.transcribe_voice_message_stream(client, uid='synthetic', x_app_platform='desktop'))
+    await asyncio.wait_for(recording.wait(), 5)
+    if case == 'cancelled_while_recording':
+        route.cancel()
+    await asyncio.wait({route}, timeout=5)
+    assert route.done() and route.cancelled() is (case == 'cancelled_while_recording')
+    client.send_json.assert_any_await(words)
+    assert settle.call_args.args[2] > 0

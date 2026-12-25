@@ -33,11 +33,10 @@ from utils.stt.provider_stream_end import (
 )
 from config.live_stt_replay import ReplayLimits
 from config.live_stt_recovery import recovery_enabled
-from utils.stt.socket import STTSocket
+from utils.stt.socket import STTSocket, close_supplier
 from config.soniox_idle import idle_close_seconds
 from config.audio_timeline import soniox_wire_ledger_enabled
 from utils.stt.soniox_wire_ledger import SonioxProviderClock, OrderedSonioxProviderClock, capture_spans, observed_audio
-from utils.peer_socket import PROVIDER_CLOSE_SECONDS, PROVIDER_SEND_DRAIN_SECONDS, close_within
 from utils.stt.soniox_capture_axis import (
     CaptureAxisDiagnostics,
     diagnostic_error,
@@ -478,8 +477,17 @@ class SafeSonioxSocket(STTSocket):
 
     async def _drain_and_close(self) -> None:
         try:
-            await self._wait_for_tail()
-        finally:  # Also when the owner is cancelled: a blocked send must not outlive it.
+            self.finish()
+            await asyncio.gather(self._send_task, return_exceptions=True)
+            if self._audio_sent:
+                try:
+                    await asyncio.wait_for(self._done_event.wait(), timeout=60)
+                except asyncio.TimeoutError:
+                    logger.warning('Soniox drain timed out waiting for finished message')
+                    self._done_timed_out = True
+        except Exception:
+            pass
+        finally:  # Also when the owner is cancelled: nothing may keep running after it.
             self._closed = True
             self._recv_task.cancel()
             self._send_task.cancel()
@@ -489,29 +497,10 @@ class SafeSonioxSocket(STTSocket):
                 await asyncio.gather(self._recv_task, self._send_task, return_exceptions=True)
             finally:
                 try:
-                    await close_within(self._ws, PROVIDER_CLOSE_SECONDS)
+                    await close_supplier(self._ws)
                 finally:
                     # Idempotent: covers a receive task cancelled before it ever started.
                     self._record_spend_close()
-
-    async def _wait_for_tail(self) -> None:
-        try:
-            self.finish()
-            while True:  # Any write restarts the limit: a paced backlog may take longer in all.
-                last_write = self._last_write_at
-                _, unsent = await asyncio.wait({self._send_task}, timeout=PROVIDER_SEND_DRAIN_SECONDS)
-                if not unsent or self._last_write_at == last_write:
-                    break
-            if unsent:  # Latch dead so the owner knows that audio, and the end marker, never left.
-                self._mark_dead('send queue drain timed out', typed_reason=LOCAL_DELIVERY_REPLAY_SEND_STALLED)
-            elif self._audio_sent:
-                try:
-                    await asyncio.wait_for(self._done_event.wait(), timeout=60)
-                except asyncio.TimeoutError:
-                    logger.warning('Soniox drain timed out waiting for finished message')
-                    self._done_timed_out = True
-        except Exception:
-            pass
 
     def _record_spend_close(self) -> None:
         telemetry_call(self, '_connected_meter', 'flush', close=True)
@@ -1026,7 +1015,10 @@ async def _open_soniox(config: Dict[str, Any], url: str, stream_transcript: Any,
     try:
         await ws.send(json.dumps(config))
     except BaseException:
-        await close_within(ws, PROVIDER_CLOSE_SECONDS)
+        try:
+            await ws.close()
+        except Exception:
+            logger.warning('Failed to close Soniox socket after config send failure')
         raise
     loop = asyncio.get_running_loop()
     sock = SafeSonioxSocket(ws, stream_transcript, loop, preseconds=preseconds, sample_rate=sample_rate)

@@ -26,7 +26,6 @@ from utils.metrics import (
 )
 from utils.other.storage import reconcile_audio_chunk_prefix
 from utils.observability.fallback import record_fallback
-from utils.peer_socket import close_within, peer_confirmed_close, send_within, will_write
 from utils.pusher import PusherCircuitBreakerOpen, connect_to_trigger_pusher
 from utils.pusher_protocol import (
     AudioBackpressure,
@@ -123,11 +122,6 @@ FINALIZATION_STALE_GENERATION_ERROR = 'job_stale_generation'
 AUDIO_TIMELINE_ACK_TIMEOUT_SECONDS = 4.0
 RECORD_CLOSE_DEADLINE_SECONDS = 30.0
 RECORD_CLOSE_ATTEMPT_SECONDS = 5.0
-# A send only waits once the kernel and socket buffers are full, which is already more than a minute of
-# unread audio. After this the socket is dropped. What was not written stays queued for the next one.
-PUSHER_SEND_SECONDS = 10.0
-# A drop discards what the pusher has not read yet, so a slow one gets time to read the final flush.
-PUSHER_CLOSE_SECONDS = 10.0
 
 
 @dataclass
@@ -212,8 +206,6 @@ class ListenPusherSession:
         self.reconnect_task: Optional[asyncio.Task[None]] = None
         self.degraded_since: float = 0.0
         self.segment_buffers: Deque[Dict[str, Any]] = deque(maxlen=config.max_segment_buffer_size)
-        self.relay_evicted_segments = 0
-        self.relay_evicted_audio_bytes = 0
         self.last_synced_conversation_id: Optional[str] = None
         self.pending_conversation_requests: Dict[str, Dict[str, Any]] = {}
         self.pending_request_event = asyncio.Event()
@@ -268,27 +260,7 @@ class ListenPusherSession:
         return self.config.session_id
 
     def transcript_send(self, segments: List[Dict[str, Any]]) -> None:
-        self._queue_segments((*self.segment_buffers, *segments))
-
-    def _queue_segments(self, segments: Tuple[Dict[str, Any], ...]) -> None:
-        self.segment_buffers = deque(segments, maxlen=self.config.max_segment_buffer_size)
-        self._note_evicted(segments=len(segments) - len(self.segment_buffers))
-
-    def _note_evicted(self, *, segments: int = 0, audio_bytes: int = 0) -> None:
-        # Reported when it starts and in total at the end: a long outage evicts on every call.
-        first = not (self.relay_evicted_segments or self.relay_evicted_audio_bytes)
-        self.relay_evicted_segments += segments
-        self.relay_evicted_audio_bytes += audio_bytes
-        if first and (segments or audio_bytes):
-            self._report_relay_loss('queue_full', 'capacity_full', segments=segments, audio_bytes=audio_bytes)
-
-    def _report_relay_loss(self, event: str, reason: str, *, segments: int = 0, audio_bytes: int = 0) -> None:
-        """The relay feeds live integrations and pusher's audio copy; the saved transcript is not affected."""
-        logger.warning(
-            f"Pusher relay incomplete ({event}): segments={segments} audio_bytes={audio_bytes} "
-            f"{self.uid} {self.session_id}"
-        )
-        record_fallback(component='pusher', from_mode='relay', to_mode='none', reason=reason, outcome='degraded')
+        self.segment_buffers.extend(segments)
 
     def _buffer_pending_conversation_request(
         self,
@@ -342,9 +314,7 @@ class ListenPusherSession:
                 await self._audio_bytes_flush(lock_held=True)
                 if socket is not self.pusher_ws or not self.pusher_connected or self.audio_total_size:
                     return False  # Let the existing rollover/socket-end path close the retained tail.
-                await send_within(
-                    socket, struct.pack('<I', 104) + json.dumps(payload).encode('utf-8'), PUSHER_SEND_SECONDS
-                )
+                await socket.send(struct.pack('<I', 104) + json.dumps(payload).encode('utf-8'))
         except (TimeoutError, ConnectionClosed):
             return False
         return True
@@ -397,7 +367,7 @@ class ListenPusherSession:
                 if background_rollover and not payload['byok_keys']:
                     payload['background_rollover'] = True
             data.extend(bytes(json.dumps(payload), "utf-8"))
-            await send_within(self.pusher_ws, cast(bytes, data), PUSHER_SEND_SECONDS)
+            await self.pusher_ws.send(cast(bytes, data))
             logger.info(f"Sent process_conversation request to pusher: {conversation_id} {self.uid} {self.session_id}")
             return True
         except Exception as e:
@@ -420,7 +390,6 @@ class ListenPusherSession:
             if self.pusher_connected and pusher_ws and len(self.segment_buffers) > 0:
                 pending_segments = self.segment_buffers
                 self.segment_buffers = deque(maxlen=self.config.max_segment_buffer_size)
-                written = will_write(pusher_ws)
                 try:
                     data = bytearray()
                     data.extend(struct.pack("I", 102))
@@ -435,14 +404,11 @@ class ListenPusherSession:
                             "utf-8",
                         )
                     )
-                    await send_within(pusher_ws, cast(bytes, data), PUSHER_SEND_SECONDS)
+                    await pusher_ws.send(cast(bytes, data))
                 except (asyncio.CancelledError, Exception) as e:
-                    if not written:
-                        self._queue_segments((*pending_segments, *self.segment_buffers))
-                    elif not isinstance(e, asyncio.CancelledError):
-                        # The pusher may have this batch and cannot recognise a repeat: it would run the user's
-                        # integrations twice. A cancelled send stays in the open connection's own buffer.
-                        self._report_relay_loss('uncertain_send', 'connection_lost', segments=len(pending_segments))
+                    self.segment_buffers = deque(
+                        (*pending_segments, *self.segment_buffers), maxlen=self.config.max_segment_buffer_size
+                    )
                     if isinstance(e, asyncio.CancelledError):
                         raise
                     elif isinstance(e, ConnectionClosed):
@@ -672,8 +638,7 @@ class ListenPusherSession:
             ):
                 return False  # Failed/withheld audio keeps its producer fence.
             try:
-                await send_within(
-                    socket,
+                await socket.send(
                     struct.pack('<I', 104)
                     + json.dumps(
                         {
@@ -684,8 +649,7 @@ class ListenPusherSession:
                             'watermark': close.base + close.sent,
                             **({'source_tail_durable': True} if phase == 'abort' else {}),
                         }
-                    ).encode(),
-                    PUSHER_SEND_SECONDS,
+                    ).encode()
                 )
             except Exception:
                 logger.warning('event=record_close_notify outcome=send_failed')
@@ -849,28 +813,30 @@ class ListenPusherSession:
                         # Empty 103 restores pusher's existing unlinked custody
                         # route instead of attributing new input to a closed id.
                         header.extend(bytes(conversation or '', "utf-8"))
-                        await send_within(pusher_ws, cast(bytes, header), PUSHER_SEND_SECONDS)
+                        await pusher_ws.send(cast(bytes, header))
                         self.last_synced_conversation_id = conversation
                     data = bytearray()
                     data.extend(struct.pack("I", 101))
                     data.extend(struct.pack("d", cast(float, envelope.header_timestamp)))
                     data.extend(envelope.data)
-                    written = will_write(pusher_ws)
                     try:
-                        await send_within(pusher_ws, cast(bytes, data), PUSHER_SEND_SECONDS)
-                    except (asyncio.CancelledError, Exception) as e:
+                        await pusher_ws.send(cast(bytes, data))
+                    except (asyncio.CancelledError, Exception):
                         if timeline_active:
                             envelope.uncertain = True
-                        elif written and isinstance(e, asyncio.CancelledError):
-                            # Still in the open connection's buffer. A legacy pusher would store a repeat twice.
-                            self._note_audio_sent(envelope, pusher_ws, conversation)
-                            sent_envelopes += 1
                         else:
                             for run in envelope.source_runs or [envelope]:
                                 run.failed_socket = pusher_ws
                         raise
                     sent_envelopes += 1
-                    self._note_audio_sent(envelope, pusher_ws, conversation)
+                    SAMPLES.labels(stage='sent').inc(len(envelope.data) // 2)
+                    close = (
+                        self.pending_record_closes.get(conversation)
+                        if conversation and self.pending_record_closes is not None
+                        else None
+                    )
+                    if close is not None and close.socket is pusher_ws:
+                        close.sent += len(envelope.data)
                 if (
                     current_conversation_id
                     and current_conversation_id != self.last_synced_conversation_id
@@ -889,7 +855,7 @@ class ListenPusherSession:
                     data = bytearray()
                     data.extend(struct.pack("I", 103))
                     data.extend(bytes(current_conversation_id, "utf-8"))
-                    await send_within(pusher_ws, cast(bytes, data), PUSHER_SEND_SECONDS)
+                    await pusher_ws.send(cast(bytes, data))
                     self.last_synced_conversation_id = current_conversation_id
             except (asyncio.CancelledError, Exception) as e:
                 unsent: List[AudioRun] = []
@@ -903,10 +869,8 @@ class ListenPusherSession:
                 self.audio_runs.extendleft(reversed(unsent))
                 self.audio_total_size += sum(len(run.data) for run in unsent)
                 if not audio_outbox_enabled():
-                    held = self.audio_total_size
                     while self.audio_total_size > self.config.max_audio_buffer_size and self.audio_runs:
                         self.audio_total_size -= len(self.audio_runs.popleft().data)
-                    self._note_evicted(audio_bytes=held - self.audio_total_size)
                 if isinstance(e, asyncio.CancelledError):
                     raise
                 elif isinstance(e, ConnectionClosed):
@@ -1185,13 +1149,6 @@ class ListenPusherSession:
         await self._audio_bytes_flush()
         await self._transcript_flush()
 
-    def _note_audio_sent(self, envelope: AudioRun, pusher_ws: Any, conversation: Optional[str]) -> None:
-        SAMPLES.labels(stage='sent').inc(len(envelope.data) // 2)
-        closes = self.pending_record_closes if conversation else None
-        close = closes.get(cast(str, conversation)) if closes is not None else None
-        if close is not None and close.socket is pusher_ws:
-            close.sent += len(envelope.data)
-
     def _mark_disconnected(self):
         """Signal pusher disconnection and ensure one reconnect loop is running."""
         if not self.pusher_connected:
@@ -1294,10 +1251,11 @@ class ListenPusherSession:
             if self.pusher_connected:
                 return
             if self.pusher_ws:
-                if await close_within(self.pusher_ws, PUSHER_CLOSE_SECONDS):
+                try:
+                    await self.pusher_ws.close()
                     self.pusher_ws = None
-                else:
-                    logger.error(f"Pusher draining failed {self.uid} {self.session_id}")
+                except Exception as e:
+                    logger.error(f"Pusher draining failed: {e} {self.uid} {self.session_id}")
             await self._connect()
 
     def _audio_timeline_ack_check(self, message: Any) -> Optional[bool]:
@@ -1428,9 +1386,12 @@ class ListenPusherSession:
                         f"audio withheld as coverage gap {self.uid} {self.session_id}"
                     )
                 else:
-                    if not await close_within(self.pusher_ws, PUSHER_CLOSE_SECONDS):
+                    uncertain = self.pusher_ws
+                    try:
+                        await uncertain.close()
+                    except Exception as e:
                         logger.error(
-                            f"Uncertain pusher socket close failed; staying disconnected {self.uid} {self.session_id}"
+                            f"Uncertain pusher socket close failed; staying disconnected {e} {self.uid} {self.session_id}"
                         )
                         return
                     self.pusher_ws = None
@@ -1492,15 +1453,8 @@ class ListenPusherSession:
                 pass
             self.reconnect_task = None
         await self._flush()
-        lost_segments = len(self.segment_buffers) + self.relay_evicted_segments
-        lost_audio = self.audio_total_size + self.relay_evicted_audio_bytes
-        if lost_segments or lost_audio:
-            self._report_relay_loss('not_relayed', 'connection_lost', segments=lost_segments, audio_bytes=lost_audio)
         if self.pusher_ws:
-            closed = await close_within(self.pusher_ws, PUSHER_CLOSE_SECONDS, code)
-            if not (closed and peer_confirmed_close(self.pusher_ws)):
-                # Frames that left the queues may only have reached local buffers: how much is unknown.
-                self._report_relay_loss('unconfirmed_end', 'timeout' if not closed else 'connection_lost')
+            await self.pusher_ws.close(code)
 
     def is_degraded(self):
         return self.reconnect_state in (PusherReconnectState.DEGRADED, PusherReconnectState.HALF_OPEN_PROBE)
@@ -1520,7 +1474,6 @@ class ListenPusherSession:
                 f"{len(segment_ids)} segments ({len(self.pending_speaker_sample_requests)} pending) {self.uid} {self.session_id}"
             )
             return False
-        written = will_write(self.pusher_ws)
         try:
             data = bytearray()
             data.extend(struct.pack("I", 105))
@@ -1536,16 +1489,13 @@ class ListenPusherSession:
                     "utf-8",
                 )
             )
-            await send_within(self.pusher_ws, cast(bytes, data), PUSHER_SEND_SECONDS)
+            await self.pusher_ws.send(cast(bytes, data))
             logger.info(
                 f"Sent speaker sample request to pusher: person={person_id}, {len(segment_ids)} segments {self.uid} {self.session_id}"
             )
             return True
         except Exception as e:
-            if written:  # A repeat would take a second of the person's few sample slots.
-                self._report_relay_loss('uncertain_speaker_sample', 'connection_lost', segments=len(segment_ids))
-            else:
-                self.pending_speaker_sample_requests.append(request)
+            self.pending_speaker_sample_requests.append(request)
             if isinstance(e, ConnectionClosed):
                 self._mark_disconnected()
             logger.error(f"Failed to send speaker sample request: {e} {self.uid} {self.session_id}")
@@ -1561,7 +1511,7 @@ class ListenPusherSession:
                 break
             if self.pusher_connected and self.pusher_ws:
                 try:
-                    await send_within(self.pusher_ws, struct.pack("I", 100), PUSHER_SEND_SECONDS)
+                    await self.pusher_ws.send(struct.pack("I", 100))
                 except ConnectionClosed:
                     self._mark_disconnected()
                 except Exception as e:

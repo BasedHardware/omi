@@ -136,7 +136,7 @@ from utils.other.storage import get_user_has_speech_profile
 
 from .contracts import ListenLimits, ListenRequest, ListenSessionState
 from .conversations import LiveConversationController
-from .persistence import ListenPersistence, limit_closing_storage, run_storage
+from .persistence import ListenPersistence
 from .parity_capture import ListenParityCapture
 from utils.stt_cap_dispatch import customer_funded
 from . import receiver as receiver_module
@@ -1452,7 +1452,7 @@ class ListenSessionRuntime:
                 cohort.finish(completion[0], terminal_after_text=completion[1])
             if not self.request.owner_persistence_blocked.is_set():
                 try:
-                    await run_storage(storage_executor, self.parity_capture.persist)
+                    await run_blocking(storage_executor, self.parity_capture.persist)
                 except Exception as error:
                     logger.warning('Listen parity capture teardown failed type=%s', type(error).__name__)
 
@@ -1460,7 +1460,6 @@ class ListenSessionRuntime:
         unregister_listen_session(self)
         self.state.shutdown_event.set()
         self.task_supervisor.end_session()
-        limit_closing_storage()
         owner_persistence_blocked = self.request.owner_persistence_blocked.is_set()
         if not owner_persistence_blocked:
             try:
@@ -1491,10 +1490,7 @@ class ListenSessionRuntime:
         except Exception as error:
             logger.error('STT finish failed type=%s', type(error).__name__)
         if not owner_persistence_blocked:
-            try:
-                await self._flush_usage(final=True)
-            except Exception as error:  # Must not skip finalizing the conversation or closing the pusher.
-                logger.error('Listen usage flush failed type=%s', type(error).__name__)
+            await self._flush_usage(final=True)
         await self._observe_pending_client_close()
         if self.request.websocket.client_state == WebSocketState.CONNECTED and not self.state.stt_terminal_failure:
             try:

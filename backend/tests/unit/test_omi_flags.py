@@ -1223,9 +1223,7 @@ def test_set_dry_run_receipt_for_ios_rollback(dry_run_store, monkeypatch, capsys
     preflight.assert_not_called()
     fake.client_for.assert_called_once_with('based-hardware', 'omi-flags')
     fake.client.transaction.assert_not_called()
-    fake.flag_ref.get.assert_called_once()
-    options = fake.flag_ref.get.call_args.kwargs
-    assert options['timeout'] == options['retry'].timeout == cli.store.READ_TIMEOUT_SECONDS
+    fake.flag_ref.get.assert_called_once_with(timeout=cli.store.READ_TIMEOUT_SECONDS)
 
 
 def test_set_dry_run_refuses_inconsistent_version_reads(dry_run_store, capsys):

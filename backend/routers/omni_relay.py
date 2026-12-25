@@ -29,7 +29,6 @@ from utils.llm.realtime_usage import (
     realtime_turn_metadata,
 )
 from utils.observability.fallback import record_fallback
-from utils.peer_socket import PROVIDER_CLOSE_SECONDS, close_within, send_within
 from utils.other.endpoints import get_current_user_uid_ws_listen
 import database.llm_usage as llm_usage_db
 import database.user_usage as user_usage_db
@@ -64,7 +63,6 @@ GEMINI_URL = (
 OPENAI_URL = "wss://api.openai.com/v1/realtime?model={model}"
 # Same idle bound as the pusher socket: no client frame for this long ends the session.
 WS_RECEIVE_TIMEOUT = 300.0  # seconds
-UPSTREAM_SEND_SECONDS = 20.0  # The upstream ping_timeout, which cannot fire behind a blocked send.
 MANAGED_REALTIME_MODELS = {
     "openai": frozenset({DEFAULT_REALTIME_MODELS["openai"]}),
     "gemini": frozenset({DEFAULT_REALTIME_MODELS["gemini"], "gemini-2.5-flash-native-audio-preview-12-2025"}),
@@ -476,7 +474,7 @@ async def _relay_session(
                             # Forward the same parsed setup we authorized, including for binary JSON.
                             setup = json.dumps(payload, separators=(",", ":"))
                             frame = setup if isinstance(frame, str) else setup.encode()
-                        await send_within(upstream, frame, UPSTREAM_SEND_SECONDS)
+                        await upstream.send(frame)
                         if payer == "byok":
                             observer.observe_client_frame(frame)
 
@@ -520,7 +518,6 @@ async def _relay_session(
                     # accounting flushes, the slot is released and the socket
                     # closes, so nothing resumes on a dead session.
                     await drain_tasks(pumps, timeout=5.0, label="omni_relay_pump", cancel=True)
-                    await close_within(upstream, PROVIDER_CLOSE_SECONDS)
                 for t in done:
                     exc = t.exception()
                     if isinstance(exc, QuotaStop):

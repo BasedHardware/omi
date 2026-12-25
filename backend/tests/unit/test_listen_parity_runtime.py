@@ -163,7 +163,6 @@ def _install_runtime_fakes(monkeypatch, runtime, stt_sockets, blocking_calls):
         return False
 
     monkeypatch.setattr(runtime_module, 'run_blocking', run_blocking_fake)
-    monkeypatch.setattr(runtime_module, 'run_storage', run_blocking_fake)
     monkeypatch.setattr(runtime_module, 'load_listen_connect_base', load_base)
     monkeypatch.setattr(
         runtime_module,
@@ -257,8 +256,11 @@ async def test_listen_runtime_persists_and_exports_capture_exactly_once_after_cl
     _install_runtime_fakes(monkeypatch, runtime, stt_sockets, blocking_calls)
     caplog.set_level(logging.INFO)
 
-    await runtime.run()
-    assert ('Listen usage flush failed type=RuntimeError' in caplog.text) is fail_usage
+    if fail_usage:
+        with pytest.raises(RuntimeError, match='synthetic teardown persistence failure'):
+            await runtime.run()
+    else:
+        await runtime.run()
 
     assert runtime.parity_capture.enabled is True
     assert len(stt_sockets) == 1

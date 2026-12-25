@@ -24,7 +24,6 @@ from google.cloud import firestore
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database.redis_connection import create_bounded_redis_client
-from database.firestore_retry import within
 from utils.staging_fence import PROD_FIRESTORE_PROJECT
 
 FLAGS_COLLECTION = 'omi_flags'
@@ -71,7 +70,7 @@ def flags_client() -> Any | None:
 
 
 def read_version(client: Any) -> int:
-    snap = client.collection(META_COLLECTION).document(META_DOC).get(**within(READ_TIMEOUT_SECONDS))
+    snap = client.collection(META_COLLECTION).document(META_DOC).get(timeout=READ_TIMEOUT_SECONDS)
     return _snapshot_version(snap)
 
 
@@ -79,8 +78,7 @@ def read_all(client: Any) -> tuple[int, dict[str, dict[str, Any]]]:
     """Version first, then rules: a write racing the read is picked up by the next version poll."""
     version = read_version(client)
     rules = {
-        doc.id: doc.to_dict() or {}
-        for doc in client.collection(FLAGS_COLLECTION).stream(**within(READ_TIMEOUT_SECONDS))
+        doc.id: doc.to_dict() or {} for doc in client.collection(FLAGS_COLLECTION).stream(timeout=READ_TIMEOUT_SECONDS)
     }
     return version, rules
 
@@ -168,8 +166,8 @@ def plan_rule_write(
     flag_ref = client.collection(FLAGS_COLLECTION).document(key)
     audit_ref = client.collection(AUDIT_COLLECTION).document()
     if transaction is None:
-        meta = meta_ref.get(**within(READ_TIMEOUT_SECONDS))
-        current = flag_ref.get(**within(READ_TIMEOUT_SECONDS))
+        meta = meta_ref.get(timeout=READ_TIMEOUT_SECONDS)
+        current = flag_ref.get(timeout=READ_TIMEOUT_SECONDS)
     else:
         meta = meta_ref.get(transaction=transaction)
         current = flag_ref.get(transaction=transaction)

@@ -25,7 +25,6 @@ from database.record_wal_merge import plan_retention, RetainedMergeDeferred
 from database import listen_audio_writers as writers
 from database.conversation_merge_policy import UploadPending, source_has_merge_receipt
 from utils.conversations import terminal_settled
-from database.firestore_retry import within
 
 COLLECTION = 'conversation_finalization_jobs'
 KIND = 'conversation_merge'
@@ -53,7 +52,7 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
     A sync bridge keeps its source row and its audio, and has no ``merge_job_id``.
     """
     client = client_for(firestore_client)
-    source = _source(client, uid, conversation_id).get(field_paths=['deleted', 'merge_job_id'], **within(10))
+    source = _source(client, uid, conversation_id).get(field_paths=['deleted', 'merge_job_id'], timeout=10)
     if source.exists:
         row = source.to_dict() or {}
         merged = bool(row.get('deleted') and row.get('merge_job_id'))
@@ -65,11 +64,11 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
             job.get('kind') == KIND
             and job.get('uid') == uid
             and (job.get('status') == 'completed' or job.get('phase') == 'source_cleanup')
-            for job in (snapshot.to_dict() or {} for snapshot in jobs.limit(10).stream(**within(10)))
+            for job in (snapshot.to_dict() or {} for snapshot in jobs.limit(10).stream(timeout=10))
         )
     owner = client.collection('users').document(uid)
     tombstone = owner.collection('deleted_conversations').document(conversation_id)
-    return merged and not tombstone.get(**within(10)).exists
+    return merged and not tombstone.get(timeout=10).exists
 
 
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:

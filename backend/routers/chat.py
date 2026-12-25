@@ -97,7 +97,6 @@ from utils.sync.files import retrieve_file_paths, decode_files_to_wav
 from routers import chat_video
 from utils.stt.streaming import STTService, connect_stt_socket_with_fallback, drain_stt_socket
 from utils.stt.streaming import get_stt_service_for_language, process_audio_modulate, process_audio_parakeet
-from utils.stt.live_reason import LOCAL_DELIVERY_DEATH_REASONS
 from utils.stt.provider_resilience import close_rejected_socket, fallback_socket_is_serving
 from utils.stt.pre_recorded import get_prerecorded_service
 from config.prerecorded_stt import TranscriptionOutcome
@@ -1322,30 +1321,30 @@ async def transcribe_voice_message_stream(
             scope.closed = True
             await run_blocking(db_executor, scope.billed, 0)
 
-    def route_cancelled() -> bool:
-        # Counted by the task, so a provider client that swallowed the cancellation cannot hide it.
+    drain_cancelled = False
+
+    def cancel_requests() -> int:
         task = asyncio.current_task()
-        return task is not None and task.cancelling() > 0
+        return task.cancelling() if task is not None else 0
 
     async def drain_stt_or_close() -> bool:
         """Finalize and await the selected provider's tail before sender teardown."""
-        nonlocal stt_drained
+        nonlocal stt_drained, drain_cancelled
         if stt_send_failed:
             return False
         if stt_drained:
             return True
+        requests_before = cancel_requests()
         try:
             if dg_socket is None:
                 raise RuntimeError('missing STT socket')
             dg_socket.finalize()
             await drain_stt_socket(dg_socket)
-            if route_cancelled():
+            if cancel_requests() > requests_before:  # Also when a provider client swallowed the cancellation.
                 raise asyncio.CancelledError()
-            undelivered = getattr(dg_socket, 'typed_death_reason', None)
-            if isinstance(undelivered, str) and undelivered in LOCAL_DELIVERY_DEATH_REASONS:
-                # The provider stopped taking audio, so its text misses the end. Fail; never bill or call it done.
-                await close_stt_failure(undelivered)
-                return False
+        except asyncio.CancelledError:
+            drain_cancelled = True
+            raise
         except Exception:
             await close_stt_failure()
             return False
@@ -1491,8 +1490,7 @@ async def transcribe_voice_message_stream(
         websocket_active = False
         try:
             try:
-                # Nobody is left to receive a transcript once the route is cancelled: close, refund and leave.
-                if not route_cancelled():
+                if not drain_cancelled:
                     # Flush remaining audio buffer
                     if dg_socket and not stt_send_failed and not stt_drained and len(stt_audio_buffer) > 0:
                         if await send_stt_audio_or_close(bytes(stt_audio_buffer)):
@@ -1503,12 +1501,15 @@ async def transcribe_voice_message_stream(
                     # A rejected send still gets a best-effort close but no final transcript or usage charge.
                     if dg_socket and not stt_send_failed and await drain_stt_or_close():
                         await record_stt_usage_once()
+            except asyncio.CancelledError:
+                drain_cancelled = True
+                raise
             finally:
                 # Close the failed provider before the optional shadow settlement can
                 # yield. The peer has already received its terminal close and may
                 # cancel the route while that observer is waiting on its executor.
                 if dg_socket and not stt_drained:
-                    if route_cancelled():
+                    if drain_cancelled:
                         from utils.stt.replay_delivery import abort_replay_socket
 
                         await abort_replay_socket(dg_socket)

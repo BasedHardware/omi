@@ -14,7 +14,6 @@ from google.api_core.exceptions import Aborted, DeadlineExceeded, InvalidArgumen
 from google.cloud import firestore
 
 from database.people_generation import bump_people_generation
-from database import rpc_deadline
 from database.document_ids import document_id_from_seed
 from database.firestore_transaction_retry import (
     FirestoreAborted,
@@ -304,13 +303,6 @@ def get_firestore_client() -> Any:
             if _firestore_client is None:
                 _firestore_client = _build_firestore_client()
     return _firestore_client
-
-
-def bind_built_clients() -> None:
-    """Make the clients this process already built honour ``rpc_deadline``. Builds none."""
-    for client in (_firestore_client, _customer_firestore_client, _data_plane_firestore_client):
-        if client is not None:
-            rpc_deadline.bind_firestore_client(client)
 
 
 def _build_customer_firestore_client() -> Any:

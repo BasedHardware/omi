@@ -819,7 +819,7 @@ class TestDrainTailCustody(unittest.TestCase):
             sock = SafeModulateSocket(self.ws, lambda s: None, self.loop, preseconds=0)
             sock._recv_task.cancel()
             self.assertTrue(sock.send(b'\x00\x00'))
-            with patch('utils.stt.streaming.PROVIDER_SEND_DRAIN_SECONDS', 0.05):
+            with patch('utils.stt.streaming.SEND_DRAIN_SECONDS', 0.05):
                 await asyncio.wait_for(sock.drain_and_close(), timeout=5)
             return sock
 
