@@ -178,7 +178,7 @@ func (r *recordView) readJobs(tx *docstore.Tx) error {
 	if !ok || len(ids) > 128 {
 		return api.ErrUnavailable
 	}
-	seen := map[string]bool{}
+	seen, expired := map[string]bool{}, false
 	for _, id := range ids {
 		segment, valid := id.(string)
 		if !valid || seen[segment] {
@@ -189,10 +189,19 @@ func (r *recordView) readJobs(tx *docstore.Tx) error {
 		if e != nil {
 			return e
 		}
+		if job == nil {
+			expired = true
+			continue
+		}
 		if !r.validJob(job, segment) {
 			return api.ErrUnavailable
 		}
 		r.jobs = append(r.jobs, job)
+	}
+	if expired {
+		// Admission writes the receipt and every unit together, so an absent unit has expired.
+		// The rest cannot prove the whole recording: answer as if the receipt had expired too.
+		r.jobs = nil
 	}
 	r.canonical, err = r.load(tx, "users", r.uid, "sync_content_ledger", r.content)
 	return err

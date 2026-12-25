@@ -973,6 +973,16 @@ async def _registered_record_response(
             return prior, [], None, False, False, False
         intake = tx.get('intakes', 'bp_' + content)
         jobs = [tx.get('jobs', segment) for segment in intake.get('segment_ids', [])]
+        if not all(jobs) and all(
+            job.get('owner_id') == uid
+            and job.get('privacy_generation') == generation
+            and job.get('audio_erased_at') is None
+            for job in jobs
+            if job
+        ):
+            # Admission writes the receipt and every unit together, so an absent unit has expired.
+            # The rest cannot prove the whole recording: answer as if the receipt had expired too.
+            jobs = []
         coalesced = bool(intake.get('coalesce_group'))
         # Reuse the canonical receipt check for committed, same-owner units in
         # this privacy generation. It proves readiness, never these WAL bytes.
