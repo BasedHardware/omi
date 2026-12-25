@@ -270,6 +270,14 @@ def test_a_purge_links_the_files_of_an_unfinished_upload_before_it_removes_the_l
     assert phone.world.run_later() == ['erased'] and phone.label(path) is None
 
 
+def test_a_purge_takes_a_part_without_speech_as_placed(phone):
+    (path,) = phone.upload('job', 1000)
+    phone.rows[marker('conversation')] = BY_OWNER
+    phone.place(unit_0=part('conversation'), unit_1=part())
+    phone.purge('job', 'conversation')
+    assert phone.label(path) == ('conversation', '["conversation"]')
+
+
 @pytest.mark.parametrize('error', [ServiceUnavailable('names the file'), RetryError('names the file', None)])
 def test_a_purge_that_cannot_reach_the_file_fails_without_naming_it(phone, monkeypatch, error):
     (path,) = phone.upload('job', 1000)
