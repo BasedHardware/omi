@@ -82,6 +82,7 @@ from database.apps import (
     commit_mcp_oauth_token_refresh,
     get_unapproved_public_apps_db,
     get_app_by_id_db,
+    order_subscriptions_back,
     add_app_to_db,
     update_app_in_db,
     set_mcp_code_verifier,
@@ -1488,6 +1489,8 @@ def update_app(
             invalidate_popular_apps_cache()
     else:
         update_app_in_db(update_dict)
+    if update_dict.get('private') is False:
+        order_subscriptions_back(app_id, app)
     if new_logo:
         _delete_replaced_logo(app.get('image'), new_logo)
     try:
@@ -1848,6 +1851,8 @@ def change_app_visibility(
         update_app_in_db({'id': app_id, 'private': True, 'is_popular': False})
     else:
         update_app_visibility_in_db(app_id, private)
+    if app_data and not private:
+        order_subscriptions_back(app_id, app_data)
     # Toggling visibility of an approved app changes whether it appears in the public marketplace
     # list, so invalidate that cache too (mirrors approve/reject/delete). Otherwise a newly public
     # app does not show, and a newly private one keeps showing, until the list cache TTL expires
