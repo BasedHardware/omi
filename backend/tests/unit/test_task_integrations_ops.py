@@ -77,7 +77,7 @@ async def test_create_task_refused_token_marks_disconnected(app_key):
     assert result["success"] is False
     assert result["error_code"] == "api_error"
     mock_run_blocking.assert_awaited_once()
-    saved = mock_run_blocking.call_args[0][4]
+    saved = mock_run_blocking.call_args[0][5]
     assert saved["connected"] is False
 
 
@@ -97,7 +97,7 @@ async def test_a_refused_sign_in_with_no_refresh_token_marks_disconnected():
 
     assert result["error_code"] == "token_refresh_failed"
     mock_run_blocking.assert_awaited_once()
-    assert mock_run_blocking.call_args[0][3:] == ("asana", {"connected": False})
+    assert mock_run_blocking.call_args[0][3:] == ("asana", integration, {"connected": False})
 
 
 @pytest.mark.asyncio
@@ -114,7 +114,7 @@ async def test_a_refreshed_token_that_is_still_refused_marks_disconnected(monkey
     assert result["status_code"] == 401
     assert client.post.await_count == 2
     mock_run_blocking.assert_awaited_once()
-    assert mock_run_blocking.call_args[0][3:] == ("asana", {"connected": False})
+    assert mock_run_blocking.call_args[0][3:] == ("asana", {"access_token": "fresh"}, {"connected": False})
 
 
 @pytest.mark.asyncio

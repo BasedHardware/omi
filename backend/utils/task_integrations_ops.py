@@ -83,9 +83,14 @@ def _build_refresh_request(app_key: str, refresh_token: str) -> dict:
     raise HTTPException(status_code=400, detail=f"Unsupported integration: {app_key}")
 
 
-async def _mark_sign_in_refused(uid: str, app_key: str) -> None:
-    """Record that the provider no longer accepts this sign-in, so clients offer to reconnect."""
-    await run_blocking(db_executor, users_db.set_task_integration, uid, app_key, {'connected': False})
+async def _mark_sign_in_refused(uid: str, app_key: str, integration: dict) -> None:
+    """Record that the provider no longer accepts this sign-in, so clients offer to reconnect.
+
+    ``integration`` is the sign-in that was refused. A newer one, or a removed app, is left alone.
+    """
+    await run_blocking(
+        db_executor, users_db.update_task_integration_for_sign_in, uid, app_key, integration, {'connected': False}
+    )
 
 
 async def refresh_oauth_token(
@@ -94,7 +99,7 @@ async def refresh_oauth_token(
     name = OAUTH_CONFIGS.get(app_key, {'name': app_key}).get('name', app_key)
     refresh_token = integration.get('refresh_token')
     if not refresh_token:
-        await _mark_sign_in_refused(uid, app_key)
+        await _mark_sign_in_refused(uid, app_key, integration)
         raise HTTPException(status_code=401, detail=f"No refresh token available for {name}")
     try:
         req = _build_refresh_request(app_key, refresh_token)
@@ -122,8 +127,20 @@ async def refresh_oauth_token(
             if expires_in:
                 expires_at = datetime.now(timezone.utc) + timedelta(seconds=expires_in)
                 update_payload['expires_at'] = expires_at.isoformat()
-            await run_blocking(db_executor, users_db.set_task_integration, uid, app_key, update_payload)
-            return {**integration, **update_payload}
+            if await run_blocking(
+                db_executor,
+                users_db.update_task_integration_for_sign_in,
+                uid,
+                app_key,
+                integration,
+                update_payload,
+            ):
+                return {**integration, **update_payload}
+            # The person signed in again, removed the app, or another request refreshed first.
+            stored = await run_blocking(db_executor, users_db.get_task_integration, uid, app_key)
+            if stored and stored.get('connected') and stored.get('access_token'):
+                return stored
+            raise HTTPException(status_code=401, detail=f"{name} is no longer connected")
         else:
             error_text = token_response.text
             logger.error(
@@ -150,7 +167,7 @@ async def refresh_oauth_token(
                     if 'invalid_grant' in lower_text or 'invalid_refresh_token' in lower_text:
                         should_disconnect = True
                 if should_disconnect:
-                    await _mark_sign_in_refused(uid, app_key)
+                    await _mark_sign_in_refused(uid, app_key, integration)
             raise HTTPException(status_code=401, detail=f"Failed to refresh {name} token")
     except HTTPException:
         raise
@@ -188,7 +205,7 @@ async def ensure_valid_oauth_token(
     if need_refresh:
         if integration.get('refresh_token'):
             return await refresh_oauth_token(uid, app_key, integration, client=client)
-        await _mark_sign_in_refused(uid, app_key)
+        await _mark_sign_in_refused(uid, app_key, integration)
         return {**integration, 'connected': False}
     return integration
 
@@ -228,7 +245,7 @@ async def perform_request_with_token_retry(
                 logger.error('%s: Request failed after token refresh error_type=%s', app_key, type(e).__name__)
                 return response, integration, e
         if response.status_code == 401:
-            await _mark_sign_in_refused(uid, app_key)
+            await _mark_sign_in_refused(uid, app_key, integration)
     return response, integration, None
 
 

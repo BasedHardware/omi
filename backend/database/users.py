@@ -3011,6 +3011,10 @@ def first_week_stamp_for(uid: str, created_at: Any, *, interval_from: tuple[Any,
 # **************************************
 
 
+# Together these name one sign-in. Every new sign-in and every refresh changes at least one.
+TASK_SIGN_IN_FIELDS = ('access_token', 'refresh_token', 'expires_at')
+
+
 def get_task_integrations(uid: str) -> dict:
     """
     Get all task integration connections for a user.
@@ -3069,6 +3073,42 @@ def set_task_integration(uid: str, app_key: str, data: dict) -> None:
         data['created_at'] = datetime.now(timezone.utc)
 
     integration_ref.set(data, merge=True)
+
+
+def update_task_integration_for_sign_in(
+    uid: str, app_key: str, sign_in: Mapping[str, Any], data: dict, *, firestore_client=None
+) -> bool:
+    """
+    Update a task integration only while it still holds the sign-in the caller used.
+
+    A provider can answer after the person has signed in again or removed the app.
+    That answer says nothing about the stored connection, so it must not change it,
+    and it must never create one.
+
+    Args:
+        uid: User ID
+        app_key: Task integration app key
+        sign_in: The connection as read before calling the provider
+        data: Fields to change
+
+    Returns:
+        True if the stored connection was updated
+    """
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    integration_ref = client.collection('users').document(uid).collection('task_integrations').document(app_key)
+
+    @transactional
+    def update_if_same_sign_in(transaction) -> bool:
+        snapshot = integration_ref.get(transaction=transaction)
+        if not snapshot.exists:
+            return False
+        stored = snapshot.to_dict() or {}
+        if any((stored.get(field) or None) != (sign_in.get(field) or None) for field in TASK_SIGN_IN_FIELDS):
+            return False
+        transaction.update(integration_ref, {**data, 'updated_at': datetime.now(timezone.utc)})
+        return True
+
+    return update_if_same_sign_in(client.transaction())
 
 
 def delete_task_integration(uid: str, app_key: str) -> bool:

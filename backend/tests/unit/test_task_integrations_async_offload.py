@@ -18,7 +18,12 @@ SOURCE_PATHS = (
     Path(__file__).resolve().parents[2] / "routers" / "task_integrations.py",
     Path(__file__).resolve().parents[2] / "utils" / "task_integrations_ops.py",
 )
-BLOCKING = {"get_task_integration", "set_task_integration", "delete_task_integration"}
+BLOCKING = {
+    "get_task_integration",
+    "set_task_integration",
+    "update_task_integration_for_sign_in",
+    "delete_task_integration",
+}
 
 
 def _trees():
