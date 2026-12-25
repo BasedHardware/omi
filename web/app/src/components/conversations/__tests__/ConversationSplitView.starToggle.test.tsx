@@ -10,6 +10,9 @@ const harness = vi.hoisted(() => ({
   conversations: [] as Conversation[],
   recaps: [] as DailySummary[],
   searchResults: [] as Conversation[],
+  open: null as Conversation | null,
+  updateOpen: vi.fn(),
+  detailUpdate: null as ((updated: Conversation) => void) | null,
   refresh: vi.fn(),
   replaceConversation: vi.fn(),
   replaceSearchConversation: vi.fn(),
@@ -68,7 +71,11 @@ vi.mock('@/hooks/useConversations', () => ({
   }),
 }));
 vi.mock('@/hooks/useConversation', () => ({
-  useConversation: () => ({ conversation: null, loading: false, update: vi.fn() }),
+  useConversation: () => ({
+    conversation: harness.open,
+    loading: false,
+    update: harness.updateOpen,
+  }),
 }));
 vi.mock('@/hooks/useRecaps', () => ({
   useRecaps: () => ({
@@ -94,7 +101,12 @@ vi.mock('@/components/layout/PageToolbar', () => ({
   PageToolbar: ({ controls }: { controls: React.ReactNode }) => <div>{controls}</div>,
 }));
 vi.mock('@/components/conversations/ConversationDetailPanel', () => ({
-  ConversationDetailPanel: () => null,
+  ConversationDetailPanel: (props: {
+    onConversationUpdate: (updated: Conversation) => void;
+  }) => {
+    harness.detailUpdate = props.onConversationUpdate;
+    return null;
+  },
 }));
 vi.mock('@/components/recaps/RecapDetailPanel', () => ({ RecapDetailPanel: () => null }));
 vi.mock('@/components/conversations/DateFilter', () => ({ DateFilter: () => null }));
@@ -151,6 +163,8 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  harness.open = null;
+  harness.updateOpen.mockReset();
   harness.searchResults = [];
   harness.recaps = [];
   harness.replaceConversation.mockClear();
@@ -255,6 +269,40 @@ describe('ConversationSplitView star toggle', () => {
         screen.getByRole('button', { name: 'Unstar conversation' }),
       ).toBeInTheDocument(),
     );
+  });
+});
+
+describe('ConversationSplitView open conversation and its tile', () => {
+  it('stars the open conversation when its tile is starred', async () => {
+    harness.open = { ...harness.conversations[0], transcript_segments: [] };
+    harness.toggleStarred.mockResolvedValue(undefined);
+    render(<ConversationSplitView />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Star conversation' }));
+
+    await waitFor(() => expect(harness.refresh).toHaveBeenCalledOnce());
+    expect(harness.updateOpen).toHaveBeenCalledExactlyOnceWith({
+      ...harness.open,
+      starred: true,
+    });
+  });
+
+  it('puts an edit made in the detail pane on the tile and keeps its Home step', () => {
+    harness.conversations[0].status = 'completed';
+    harness.conversations[0].home_step = 'ready';
+    harness.open = { ...harness.conversations[0], home_step: undefined };
+    render(<ConversationSplitView />);
+    const renamed = {
+      ...harness.open,
+      structured: { ...harness.open.structured, title: 'Launch plan' },
+    };
+
+    act(() => harness.detailUpdate?.(renamed));
+
+    expect(harness.updateOpen).toHaveBeenCalledExactlyOnceWith(renamed);
+    const tile = { ...renamed, home_step: 'ready' };
+    expect(harness.replaceConversation).toHaveBeenCalledExactlyOnceWith(tile);
+    expect(harness.replaceSearchConversation).toHaveBeenCalledExactlyOnceWith(tile);
   });
 });
 

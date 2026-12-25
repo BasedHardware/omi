@@ -222,6 +222,9 @@ export function ConversationSplitView() {
     userOpen: selection?.kind === 'conversation' && selection.userOpen,
   });
 
+  const selectedConversationRef = useRef(selectedConversation);
+  selectedConversationRef.current = selectedConversation;
+
   // Update chat context when the selected tile changes. Recaps and
   // conversations both feed "ask about this", so both write the same context.
   useEffect(() => {
@@ -270,7 +273,7 @@ export function ConversationSplitView() {
     }
   }, [urlConversationId]);
 
-  // A recap deep link resolves to the full recap once the list has loaded.
+  // A recap deep link opens its recap once, not again each time the list changes.
   useEffect(() => {
     const prevUrlRecapId = prevUrlRecapIdRef.current;
     prevUrlRecapIdRef.current = urlRecapId;
@@ -288,8 +291,7 @@ export function ConversationSplitView() {
 
     setSelection({ kind: 'recap', id: urlRecapId });
     preventAutoSelect.current = false;
-    const known = recaps.find((r) => r.id === urlRecapId);
-    setSelectedRecap(known ?? null);
+    setSelectedRecap(recaps.find((r) => r.id === urlRecapId) ?? null);
     void getRecapDetail(urlRecapId).then((fullRecap) => {
       const activeSelection = selectionRef.current;
       if (
@@ -300,7 +302,14 @@ export function ConversationSplitView() {
         setSelectedRecap(fullRecap);
       }
     });
-  }, [urlConversationId, urlRecapId, recaps, getRecapDetail]);
+  }, [urlConversationId, urlRecapId, getRecapDetail]);
+
+  // Until its full recap arrives, a deep link shows what the list knows of it.
+  useEffect(() => {
+    if (selection?.kind !== 'recap' || selectedRecap) return;
+    const known = recaps.find((r) => r.id === selection.id);
+    if (known) setSelectedRecap(known);
+  }, [selection, selectedRecap, recaps]);
 
   // Determine if we're showing search results or regular list
   const isSearching = submittedSearchQuery.length > 0;
@@ -487,6 +496,28 @@ export function ConversationSplitView() {
     ],
   );
 
+  // An edit in the detail pane also belongs on the conversation's tile. The detail
+  // read omits the list's home_step, so keep that while the status is the same.
+  const handleDetailUpdate = useCallback(
+    (updated: Conversation) => {
+      updateSelectedConversation(updated);
+      const row = [...conversations, ...searchResults].find((c) => c.id === updated.id);
+      const tile =
+        row && row.status === updated.status
+          ? { ...updated, home_step: updated.home_step ?? row.home_step }
+          : updated;
+      replaceConversation(tile);
+      replaceSearchConversation(tile);
+    },
+    [
+      conversations,
+      searchResults,
+      updateSelectedConversation,
+      replaceConversation,
+      replaceSearchConversation,
+    ],
+  );
+
   // Handle star toggle
   const handleStarToggle = useCallback(
     async (id: string, starred: boolean) => {
@@ -498,10 +529,20 @@ export function ConversationSplitView() {
         // The tile already shows the change; rethrow so it takes it back
         throw error;
       }
+      const result = searchResults.find((c) => c.id === id);
+      if (result) replaceSearchConversation({ ...result, starred });
+      const open = selectedConversationRef.current;
+      if (open?.id === id) updateSelectedConversation({ ...open, starred });
       // Refresh the list to update starred status
       await refresh();
     },
-    [refresh, showToast],
+    [
+      refresh,
+      showToast,
+      searchResults,
+      replaceSearchConversation,
+      updateSelectedConversation,
+    ],
   );
 
   // Handle folder selection with loading state
@@ -1127,7 +1168,7 @@ export function ConversationSplitView() {
                     loading={detailLoading}
                     userName={user?.displayName || undefined}
                     onBack={exitDetail}
-                    onConversationUpdate={updateSelectedConversation}
+                    onConversationUpdate={handleDetailUpdate}
                     onDelete={() => {
                       setSelection(null);
                       refresh();
