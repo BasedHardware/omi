@@ -2,6 +2,7 @@
 
 import re
 import unicodedata
+from collections.abc import Collection
 
 
 def normalized_name(value: object) -> str:
@@ -23,7 +24,8 @@ UNKNOWN_OWNERS = {
     'one speaker',
     'another speaker',
 }
-OWNER_ALIASES = {'user', 'the user', 'me', 'myself', 'i', 'account owner'}
+# 'you' is how display_participants labels the account owner's voice in a prompt.
+OWNER_ALIASES = {'user', 'the user', 'me', 'myself', 'i', 'you', 'account owner'}
 
 
 def _given_name(name: str) -> str:
@@ -44,6 +46,15 @@ def clearly_other_owner(owner_name: object, profile_name: str | None) -> bool:
     # losing the owner's commitment; only a different given name is a rejection.
     owner_given, profile_given = _given_name(name), _given_name(profile)
     return bool(owner_given and profile_given and owner_given != profile_given)
+
+
+def is_sole_voice_label(owner_name: object, voice_labels: Collection[str]) -> bool:
+    """Whether ``owner_name`` is the anonymous label ("Speaker A") of the only voice in the transcript.
+
+    With a second voice, named or not, an anonymous label says nothing about who it is.
+    """
+    name = normalized_name(owner_name)
+    return bool(re.fullmatch(r'speaker [a-z]+', name)) and {normalized_name(label) for label in voice_labels} == {name}
 
 
 _STATUS = re.compile(
