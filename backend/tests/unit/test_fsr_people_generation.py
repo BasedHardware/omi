@@ -115,8 +115,9 @@ def test_account_purge_erases_generation_head_after_source_batches(monkeypatch):
     meta = owner.collection.return_value.document.return_value
     meta.delete.side_effect = lambda: events.append('head_delete')
     monkeypatch.setattr(batch_pipeline_purge, 'purge_batch_owner', lambda uid: None)
-    monkeypatch.setattr(user_data_deletion, 'search_apps_db', lambda _uid, my_apps: [])
+    monkeypatch.setattr(user_data_deletion, '_creator_owned_apps', lambda _uid, _client: [])
     monkeypatch.setattr(user_data_deletion, 'get_data_plane_firestore_client', lambda: MagicMock())
+    monkeypatch.setattr(user_data_deletion, 'read_preserved_plugin_app_ids', lambda *_a, **_kw: frozenset())
     monkeypatch.setattr(user_data_deletion, 'purge_plugin_user_state', lambda *_args: None)
     monkeypatch.setattr(user_data_deletion, 'purge_finalization_jobs', lambda *args, **kwargs: None)
     # Test the erasure function independently of its unrelated staged-cache decorator.
