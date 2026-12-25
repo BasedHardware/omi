@@ -440,7 +440,7 @@ async def auth_callback_google(
         )
         raise HTTPException(status_code=400, detail=f"Auth error: {error}")
 
-    session_data = await run_blocking(critical_executor, consume_auth_session, state)
+    session_data = await run_blocking(critical_executor, consume_auth_session, state or '')
     if not session_data:
         _log_auth_event(
             provider="google",
