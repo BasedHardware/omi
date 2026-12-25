@@ -25,8 +25,9 @@ def text_ready_at(row, sources):
     """When the last of this card's text was ready, or None when one of its recordings does not say.
 
     A recording says it with the stamp of the write that stored its words. Without that stamp, it says since
-    when it has waited for the builder, or when it was last written: its words are no newer than that. Words
-    are never ready before they are spoken, so the end of the card is a lower bound.
+    when it has waited for the builder, or when it was last written: its words are no newer than that. A repair
+    of missing audio holds the card until it ends, also when it finds no new words. Words are never ready before
+    they are spoken, so the end of the card is a lower bound.
     """
     ready = [policy.capture_clock(row.get('finished_at')), policy.capture_clock(row.get(SPEECH_LANDED_FIELD))]
     for source in sources:
@@ -36,7 +37,7 @@ def text_ready_at(row, sources):
         at = next((clock for clock in clocks if clock), None)
         if at is None:
             return None
-        ready.append(at)
+        ready += [at, policy.capture_clock((source.get('record_audio_partial') or {}).get('applied_at'))]
     return max((at for at in ready if at is not None), default=None)
 
 

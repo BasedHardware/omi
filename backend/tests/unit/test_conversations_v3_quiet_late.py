@@ -9,7 +9,7 @@ import logging
 
 import pytest
 
-from utils.conversations.v3 import policy, quiet_late
+from utils.conversations.v3 import policy, quiet_late, service
 from utils.other import recap_window
 from tests.unit.test_conversations_v3_claim_growth import strict, owners_import, path  # noqa: F401
 from tests.unit.test_conversations_v3_live_passes import (
@@ -147,19 +147,31 @@ async def test_a_card_that_was_finished_in_time_stays_ordinary(strict, monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize('new_words', [True, False])
 @pytest.mark.parametrize('waited, quiet', [(timedelta(minutes=5), None), (2 * DAY, True)])
-async def test_a_card_that_waited_for_the_rest_of_its_text_counts_from_that_text(
-    strict, monkeypatch, waited, quiet  # noqa: F811
+async def test_a_card_held_by_an_audio_repair_counts_from_its_end(
+    strict, monkeypatch, waited, quiet, new_words  # noqa: F811
 ):
+    """The builder ran in time and waited for the repair. It may end without new words, so with the old text stamp."""
     put(strict, synced('a', T0, 1000, READY, record_audio_partial={'generation': 1, 'applied_generation': 0}))
-    await run(strict, monkeypatch, NOW)
+    await run(strict, monkeypatch, READY + timedelta(minutes=10))
     waiting = finished(strict, 'a')
     assert waiting['tile_state'] == 'transcribing' and not waiting.get('v3_quiet_repair')
-    whole = synced('a', T0, 1000, NOW, record_audio_partial={'generation': 1, 'applied_generation': 1})
+    ended = {'generation': 1, 'applied_generation': 1, 'applied_at': NOW}
+    whole = synced('a', T0, 1000, NOW if new_words else READY, record_audio_partial=ended)
     put(strict, {**whole, 'claims': strict.rows[path('a')]['claims']})
     await run(strict, monkeypatch, NOW + waited)
     card = finished(strict, 'a')
     assert card['v3_process_pending'] is True and card.get('v3_quiet_repair') is quiet
+
+
+@pytest.mark.asyncio
+async def test_a_quarantined_card_is_left_alone(strict, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(service.pre_pairing_quarantine, 'is_pre_pairing_quarantined', lambda row: True)
+    monkeypatch.setattr(service.pre_pairing_quarantine, 'stamp_quarantine', lambda row, **_: None)
+    put(strict, synced('old', T0, 1000, READY))
+    await run(strict, monkeypatch, NOW)
+    assert not any(row.get('v3_quiet_repair') for row in cards(strict, 'old'))
 
 
 @pytest.mark.asyncio

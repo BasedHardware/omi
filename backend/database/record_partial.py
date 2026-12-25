@@ -139,6 +139,8 @@ def finish_partial(store, path, *, reason, proof, now, register=None, preview=Fa
             'applied_generation': mark.get('applied_generation', 0),
             'finished_partial_at': mark.get('finished_partial_at', datetime.fromtimestamp(now, timezone.utc)),
         }
+        if applied_at := (row.get('record_audio_partial') or {}).get('applied_at'):
+            mark['applied_at'] = applied_at
         if aged_retry:
             mark['repair_attempted_at'] = datetime.fromtimestamp(now, timezone.utc)
         # A changed upload revision or proof-gated aged retry reopens the
@@ -216,8 +218,9 @@ def update_run(store, pending, barrier, expected_run, run, *, now, applied=False
         tx.check_privacy(uid, (cid,), expected_generation=pending['privacy_generation'])
         mark = dict(row['record_audio_partial'])
         mark['generation'] = run['generation']
-        if applied:
-            mark['applied_generation'] = run['generation']
+        if applied and mark.get('applied_generation') != run['generation']:
+            # When the repair ended is when the text was whole (utils/conversations/v3/quiet_late.py).
+            mark.update(applied_generation=run['generation'], applied_at=datetime.fromtimestamp(now, timezone.utc))
         job.update(partial_run=run, available_at=run['next_inventory_at'] if run.get('complete') else now + 60)
         if run.get('retired_at'):
             job['state'] = 'partial_retired'

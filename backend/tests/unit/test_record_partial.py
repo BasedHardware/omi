@@ -788,7 +788,8 @@ async def test_real_staging_admission_worker_late_audio_and_serial_receipts(sour
     store.run(lambda tx: tx.put('content', 'synthetic/' + content, {'status': 'completed'}))
     await audio.drain()
     assert pending(source)['partial_run']['complete']
-    assert source[1].rows[ROW]['record_audio_partial']['applied_generation'] == 1
+    mark = source[1].rows[ROW]['record_audio_partial']
+    assert mark['applied_generation'] == 1 and mark['applied_at'] == datetime.fromtimestamp(NOW, timezone.utc)
     audio.add(101)
     await audio.drain(now=NOW + 3600)
     await audio.drain(now=NOW + 3600)
@@ -1197,6 +1198,17 @@ async def test_frames_fill_interior_gap_after_complete_seal_and_schedule_real_wo
     assert worker.process_batch([item])[0].segment_id == item.segment_id
     assert saved[item.segment_id]['words'] and not failures
     assert source[0].run(lambda tx: tx.get('jobs', original['segment_id'])) == original
+
+
+def test_audio_added_after_a_repair_keeps_when_that_repair_ended(source):
+    assert finish(source) == 'partial_finished'
+    ended = {'generation': 2, 'applied_generation': 2, 'applied_at': datetime.fromtimestamp(NOW, timezone.utc)}
+    row = source[1].rows[ROW]
+    row['record_audio_partial'].update(ended)
+    row['record_upload_revision'] = (row.get('record_upload_revision') or 0) + 1
+    assert finish(source) == 'partial_finished'
+    mark = source[1].rows[ROW]['record_audio_partial']
+    assert mark['upload_revision'] == row['record_upload_revision'] and ended.items() <= mark.items()
 
 
 def test_crashed_post_seal_producer_has_partial_finish_exit_on_recovery_coordinator(source, monkeypatch):

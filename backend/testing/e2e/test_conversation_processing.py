@@ -321,6 +321,12 @@ def test_a_card_of_text_that_waited_over_a_day_sends_nothing(client, auth_header
     if quiet:
         assert {way: sent.call_count for way, sent in ways_out.items() if sent.called} == {}
         assert read_action_items('123') == []
+        # The person asks for it again: now its tasks are made. It is still no new conversation to anyone else.
+        asked = client.post('/v1/conversations/late-card/reprocess', headers=auth_headers)
+        assert asked.status_code == 200, asked.text
+        asyncio.run(created.deliver('123'))
+        assert read_action_items('123')
+        assert not any(ways_out[way].called for way in ('push', 'webhook', 'apps on creation'))
     else:
         assert ways_out['apps on creation'].called and ways_out['apps on the summary'].called
         assert read_action_items('123')
