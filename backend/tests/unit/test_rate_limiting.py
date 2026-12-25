@@ -698,7 +698,11 @@ class TestRouterWiring(unittest.TestCase):
     def test_conversations_router_has_rate_limits(self):
         matches = self._grep_file("routers/conversations.py", r"with_rate_limit.*conversations:")
         self.assertEqual(len(matches), 5, f"conversations.py expected 5 standard rate limits, got {len(matches)}")
-        self.assertEqual(len(self._grep_file("routers/conversations.py", r"Depends\(_reserve_reprocess_slot\)")), 1)
+        self.assertEqual(
+            len(self._grep_file("routers/conversations.py", r"Depends\(_reserve_reprocess_slot\)")),
+            2,
+            "both /reprocess and /reprocess/stream reserve the same reprocess slot",
+        )
         self.assertEqual(
             len(
                 self._grep_file(
