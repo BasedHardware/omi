@@ -1142,7 +1142,7 @@ def due_records(
     if above is not None:
         query = query.where('available_at', '>', above)
     docs = query.where('available_at', '<=', now).order_by('available_at').limit(max(1, min(limit, 500))).stream()
-    return [(doc.id, (doc.to_dict() or {})['available_at']) for doc in docs]
+    return [(doc.id, float((doc.to_dict() or {})['available_at'])) for doc in docs]
 
 
 def due_page(

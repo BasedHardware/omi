@@ -75,10 +75,14 @@ def test_spare_backlog_room_goes_to_the_remaining_wakes(drain):
     assert [key for key in drain if key.startswith('old')] == [f'old{i:03}' for i in range(10)]
 
 
-def test_a_page_of_one_still_admits_a_woken_row(drain, monkeypatch):
+@pytest.mark.parametrize(
+    'toss,backlog,admitted', [(0, 5, 'old000'), (1, 5, 'woken000'), (0, 0, 'woken000')], ids=['old', 'woken', 'no-old']
+)
+def test_a_page_of_one_alternates_so_wakes_cannot_starve_the_backlog(drain, monkeypatch, toss, backlog, admitted):
     monkeypatch.setenv('RECORD_DRAIN_BATCH', '1')
-    asyncio.run(live.drain_recordings(_store(woken=1, backlog=1)))
-    assert drain == ['woken000']
+    monkeypatch.setattr(random, 'randrange', lambda stop: toss)
+    asyncio.run(live.drain_recordings(_store(woken=5, backlog=backlog)))
+    assert drain == [admitted]
 
 
 def test_two_replicas_admit_a_woken_row_once(drain):

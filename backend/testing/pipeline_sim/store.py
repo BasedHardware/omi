@@ -323,7 +323,7 @@ class SimStore:
         rows = sorted(
             (self.rows[('jobs', key)]['available_at'], key) for key in self._by_state.get('record_pending', ())
         )
-        due = [(key, at) for at, key in rows if at <= now and (above is None or at > above)]
+        due = [(key, float(at)) for at, key in rows if at <= now and (above is None or at > above)]
         return due[: max(1, min(limit, 500))]
 
     def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:

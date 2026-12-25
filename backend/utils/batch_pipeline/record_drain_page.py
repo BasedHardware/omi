@@ -20,7 +20,8 @@ def select_records(store, now: float, limit: int) -> list[str]:
     page = store.due_records(now, limit)
     woken = [segment for segment, available_at in page if available_at <= 0]
     backlog = [segment for segment, available_at in page if available_at > 0]
-    share = max(1, limit // 2)
+    # A page of one cannot be split, so a coin toss picks the side.
+    share = limit // 2 or random.randrange(2)
     if len(page) == limit and len(woken) > share:
         # Wakes sort first, so they can push the backlog off the page: read its half directly.
         backlog = [segment for segment, _ in store.due_records(now, limit - share, above=0)]

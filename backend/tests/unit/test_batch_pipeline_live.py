@@ -17,6 +17,7 @@ import pytest
 from config.batch_pipeline import live_record_enabled_for
 from database.batch_pipeline_intake import AdmissionDisabled, admit
 from database.batch_pipeline_store import FirestoreStore, due
+from database.jobstore.codec import canonical
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.live import record_identity, register_recording
@@ -239,7 +240,8 @@ def test_due_records_keeps_the_page_bounds_and_promotes_only_on_the_first_read(m
     row.to_dict.return_value = {'available_at': 0}
     query.stream.side_effect = [[]] * (len(reads) - 1) + [[row]]
     store = FirestoreStore('batch_pipeline_dev', firestore_client=query)
-    assert store.due_records(1000, 999, above=above) == [('synthetic', 0)]
+    # Firestore keeps the seal's int 0; the Postgres column answers 0.0. Parity compares their encodings.
+    assert canonical(store.due_records(1000, 999, above=above)) == canonical([('synthetic', 0.0)])
     states = [request.args[2] for request in query.where.call_args_list if request.args[0] == 'state']
     assert states == reads
     assert (call('available_at', '>', 0) in query.where.call_args_list) is (above == 0)

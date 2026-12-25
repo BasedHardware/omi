@@ -5,7 +5,7 @@ it is always on the next page read. The drain then shuffled the whole page, so a
 ended could wait behind up to 99 backlog rows for most of a pass (15 to 30 s p50, 60 to 65 s p90).
 
 Each pass now claims woken rows first, for at most half the page. The backlog follows, then any woken rows left
-over. If wakes push the backlog off a full page, one extra query reads the backlog's half directly. Both groups
+over. A page of one picks a side at random. If wakes push the backlog off a full page, one extra query reads the backlog's half directly. Both groups
 are still shuffled, and the per-row claim still decides which replica admits a row. Leases, retry delays and
 page size are unchanged.
 

@@ -384,7 +384,7 @@ class PostgresStore:
                     max(1, min(limit, 500)),
                 ),
             ).fetchall()
-        return [(row[0], row[1]) for row in rows]
+        return [(row[0], float(row[1])) for row in rows]
 
     def due_page(self, state: str, now: float, limit: int = 100, after=None) -> list[tuple[str, Any]]:
         """``due`` with a cursor: ``(key, due value)`` oldest first, after ``after`` (SCA-7909)."""
