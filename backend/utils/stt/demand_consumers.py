@@ -7,7 +7,7 @@ from utils.executors import db_executor, run_blocking
 
 
 async def realtime_consumer_active(uid: str) -> bool:
-    apps = await run_blocking(db_executor, get_available_apps, uid)
+    apps = await run_blocking(db_executor, get_available_apps, uid, enabled_only=True)
     if any(app.enabled and (app.triggers_realtime() or app.triggers_realtime_audio_bytes()) for app in apps):
         return True
     for kind in (WebhookType.realtime_transcript, WebhookType.audio_bytes):

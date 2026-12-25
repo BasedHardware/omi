@@ -136,7 +136,6 @@ finally:
 
 def _setup_gates():
     integ.visible_action_items = visible_action_items
-    integ.apps_db.get_app_by_id_db = MagicMock(return_value={'id': 'app-1', 'name': 'test'})
     integ.redis_db.get_enabled_apps = MagicMock(return_value=['app-1'])
 
 

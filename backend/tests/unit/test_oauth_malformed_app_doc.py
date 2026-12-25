@@ -27,7 +27,7 @@ def _client():
 
 
 def test_the_consent_page_for_a_malformed_app_is_not_found():
-    with patch.object(oauth, 'get_app_by_id_db', return_value=dict(MALFORMED_APP)):
+    with patch.object(oauth, 'get_available_app_by_id', return_value=dict(MALFORMED_APP)):
         response = _client().get('/v1/oauth/authorize', params={'app_id': 'app-1'})
 
     assert response.status_code == 404
@@ -38,7 +38,7 @@ def test_the_token_exchange_for_a_malformed_app_is_not_found():
     client.cookies.set(oauth.OAUTH_CSRF_COOKIE_NAME, CSRF)
     with patch.object(oauth.firebase_admin.auth, 'verify_id_token', return_value={'uid': 'user-1'}), patch.object(
         oauth, 'enforce_account_deletion_http_access'
-    ), patch.object(oauth, 'get_app_by_id_db', return_value=dict(MALFORMED_APP)):
+    ), patch.object(oauth, 'get_available_app_by_id', return_value=dict(MALFORMED_APP)):
         response = client.post(
             '/v1/oauth/token',
             data={'firebase_id_token': 'token', 'app_id': 'app-1', 'csrf_token': CSRF},

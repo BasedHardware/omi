@@ -8,7 +8,8 @@ os.environ.setdefault("OPENAI_API_KEY", "test-openai-key-not-real")
 os.environ.setdefault("PINECONE_API_KEY", "test-pinecone-key-not-real")
 
 import asyncio
-from unittest.mock import MagicMock
+import fakeredis
+import pytest
 
 from starlette.requests import Request
 
@@ -41,45 +42,17 @@ def _public_app() -> dict:
     }
 
 
-def _install(monkeypatch):
-    enabled = set()
-    counted = []
-    monkeypatch.setattr(apps, 'get_available_app_by_id', lambda app_id, uid: _public_app())
-
-    def sadd(uid, app_id):
-        added = (uid, app_id) not in enabled
-        enabled.add((uid, app_id))
-        return added
-
-    monkeypatch.setattr(apps, 'enable_app', sadd)
-    monkeypatch.setattr(apps, 'is_tester', lambda uid: False)
-    monkeypatch.setattr(apps, 'increase_app_installs_count', counted.append)
-    return enabled, counted
-
-
-def test_enabling_an_installed_app_again_counts_one_install(monkeypatch):
-    enabled, counted = _install(monkeypatch)
-
-    asyncio.run(apps.enable_app_endpoint('app-1', _fake_request(), uid='user-1'))
-    asyncio.run(apps.enable_app_endpoint('app-1', _fake_request(), uid='user-1'))
-
-    assert enabled == {('user-1', 'app-1')}
-    assert counted == ['app-1']
-
-
-def test_each_new_user_still_counts_an_install(monkeypatch):
-    _enabled, counted = _install(monkeypatch)
-
-    asyncio.run(apps.enable_app_endpoint('app-1', _fake_request(), uid='user-1'))
-    asyncio.run(apps.enable_app_endpoint('app-1', _fake_request(), uid='user-2'))
-
-    assert counted == ['app-1', 'app-1']
-
-
-def test_enable_app_reports_whether_the_app_was_newly_enabled(monkeypatch):
-    fake = MagicMock()
-    fake.sadd.side_effect = [1, 0]
+@pytest.mark.parametrize('tester', [True, False])
+def test_rank_tracks_the_original_install(monkeypatch, tester):
+    fake = fakeredis.FakeRedis()
     monkeypatch.setattr(redis_db, 'r', fake)
-
-    assert redis_db.enable_app('user-1', 'app-1') is True
-    assert redis_db.enable_app('user-1', 'app-1') is False
+    monkeypatch.setattr(apps, 'get_available_app_by_id', lambda app_id, uid, **kw: _public_app())
+    monkeypatch.setattr(apps, 'is_tester', lambda uid: tester)
+    monkeypatch.setattr(apps, 'record_product_event', lambda *a, **kw: None)
+    for uid in ('user-1', 'user-2', 'user-1'):
+        asyncio.run(apps.enable_app_endpoint('app-1', _fake_request(), uid=uid))
+    assert redis_db.get_apps_installs_count(['app-1']).get('app-1', 0) == (0 if tester else 2)
+    monkeypatch.setattr(apps, 'is_tester', lambda uid: not tester)
+    for uid in ('user-1', 'user-2'):
+        apps.disable_app_endpoint('app-1', _fake_request(), uid=uid)
+    assert int(fake.get('plugins:app-1:installs') or 0) == 0

@@ -326,7 +326,7 @@ BODY_DIGEST = {
     'database.apps.claim_username': '23b91144245bac9e517825f4bc52b0b9ab94978b6fdd803d3ee5c9fc91deb81e',
     # Re-reviewed 2026-12-20: also sweeps self-heal pilot rows before finalization jobs and deletes app reviews/usernames on wipe.
     # Re-reviewed 2026-12-24: reads account_deletions/{uid} point doc for preserve_plugin_app_ids and delegates creator-owned app enumeration to _creator_owned_apps.
-    'database.user_data_deletion.purge_user_subtree': '446ef99b9176b650149aa184fc75191fbb1e32c7be3e1f0b8a3d4dd2dde3007f',
+    'database.user_data_deletion.purge_user_subtree': '44bf9693e709a930e31965a89cdec4ca99ea1bfb9490dcd3bace455498fc96ba',
     # Closed batch recovery checks the existing recording lease and stamps the close marker.
     'database.conversation_finalization_jobs._create_or_get_finalization_intent_txn': '70d8781c61173f0d0302e63b5db15cff051edffb61efcfca1bfe00a9dc35c3a3',
     'database.durable_queue_age._publish_queue_ages': '58e66cfc32f39bdc2e9b1e6c805d18599c1ff14be8dbcff68eadc23506656d9b',
@@ -839,10 +839,18 @@ _add(
 )
 
 _add(
+    DriverEntry(
+        'database.user_data_deletion._creator_drafts',
+        base={'uid': UID},
+    )
+)
+
+_add(
     CoveredByEntry(
         'database.user_data_deletion.purge_user_subtree',
         covered_by=(
             'database.user_data_deletion._creator_owned_apps',
+            'database.user_data_deletion._creator_drafts',
             'database.user_data_deletion.purge_selfheal_pilot_rows',
             'database.user_data_deletion.purge_finalization_jobs',
             'database.user_data_deletion._purge_outbox_matches',
@@ -1200,6 +1208,14 @@ _add(
     DriverEntry(
         'database.apps.get_unapproved_public_apps_db',
         neutrals={'review_versions': (False, 'adds revision metadata to returned snapshots after the same query')},
+    )
+)
+_add(
+    CoveredByEntry(
+        'database.marketplace_drafts.queue',
+        covered_by=('database.apps.get_unapproved_public_apps_db',),
+        reason='The public moderation queue streams submissions alongside legacy records.',
+        expect_observed=True,
     )
 )
 _add(DriverEntry('database.apps.get_user_persona_by_uid', base={'uid': UID}))

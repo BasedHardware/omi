@@ -29,7 +29,7 @@ def _install(monkeypatch, existing=None):
     stored = {}
     if existing is not None:
         stored[('app-1', 'user-1')] = existing
-    monkeypatch.setattr(apps, 'get_available_app_by_id', lambda app_id, uid: _public_app())
+    monkeypatch.setattr(apps, 'get_available_app_by_id', lambda app_id, uid, **kwargs: _public_app())
     monkeypatch.setattr(apps, 'get_specific_user_review', lambda app_id, uid: stored.get((app_id, uid)))
     monkeypatch.setattr(apps, 'set_app_review', lambda app_id, uid, review: stored.__setitem__((app_id, uid), review))
     monkeypatch.setattr(apps, 'send_new_app_review_notification', lambda **kwargs: None)

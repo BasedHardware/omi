@@ -32,6 +32,7 @@ def test_search_apps_skips_malformed_record(monkeypatch):
     good = _valid_app_dict('a1')
     bad = {'id': 'a2'}  # missing required fields -> ValidationError -> must be skipped, not 500
     monkeypatch.setattr(apps_mod, 'search_apps_db', lambda **kw: [dict(good), dict(bad)])
+    monkeypatch.setattr(apps_mod, 'current_public_apps', lambda hits, uid: hits)
     monkeypatch.setattr(apps_mod, 'get_enabled_apps', lambda uid: set())
     monkeypatch.setattr(apps_mod, 'get_apps_installs_count', lambda ids: {})
     monkeypatch.setattr(apps_mod, 'get_apps_reviews', lambda ids: {})
@@ -59,6 +60,7 @@ def test_search_apps_skips_record_without_id(monkeypatch):
     good = _valid_app_dict('a1')
     no_id = {'name': 'No Id App', 'category': 'productivity', 'author': 'Someone'}  # no 'id'
     monkeypatch.setattr(apps_mod, 'search_apps_db', lambda **kw: [dict(no_id), dict(good)])
+    monkeypatch.setattr(apps_mod, 'current_public_apps', lambda hits, uid: hits)
     monkeypatch.setattr(apps_mod, 'get_enabled_apps', lambda uid: set())
     monkeypatch.setattr(apps_mod, 'get_apps_installs_count', lambda ids: {})
     monkeypatch.setattr(apps_mod, 'get_apps_reviews', lambda ids: {})

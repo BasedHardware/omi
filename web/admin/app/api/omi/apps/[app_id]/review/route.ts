@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireScope } from "@/lib/auth";
+import { OmiApiError } from "@/lib/services/omi-api/client";
 import { reviewApp } from "@/lib/services/omi-api/apps";
 
 export const dynamic = "force-dynamic"; // Necessary because we read headers
 
 interface ReviewRequestBody {
   action: "approve" | "reject";
-  reason?: string; // Optional for rejection
+  uid: string;
+  review_version: string;
 }
 
 export async function POST(
@@ -30,7 +32,7 @@ export async function POST(
     return authResult.json({ error: "Invalid request body" }, { status: 400 });
   }
 
-  const { action, reason } = requestBody;
+  const { action, uid, review_version } = requestBody ?? {};
 
   if (!action || (action !== "approve" && action !== "reject")) {
     return authResult.json(
@@ -39,35 +41,33 @@ export async function POST(
     );
   }
 
-  if (action === "reject" && !reason) {
-    // Consider if reason should be mandatory for rejection
-    // return authResult.json({ error: 'Reason is required for rejection.' }, { status: 400 });
+  if (
+    typeof uid !== "string" ||
+    !uid ||
+    typeof review_version !== "string" ||
+    !review_version
+  ) {
+    return authResult.json(
+      { error: "Missing submission owner or version" },
+      { status: 400 }
+    );
   }
 
-  // 3. Call Omi API Service
   try {
-    const result = await reviewApp(authResult.uid, app_id, action, reason);
-
-    if (result.success) {
-      return authResult.json(
-        { message: `App ${action}d successfully.` },
-        { status: 200 }
-      );
-    } else {
-      return authResult.json(
-        { error: result.message || `Failed to ${action} app.` },
-        { status: 500 }
-      );
-    }
-  } catch (error: any) {
-    console.error(`API Review Error (${action}ing app ${app_id}):`, error);
+    await reviewApp(authResult.uid, app_id, action, uid, review_version);
+    return authResult.json({
+      message: action === "approve" ? "App approved" : "App rejected",
+    });
+  } catch (error) {
+    const status = error instanceof OmiApiError ? error.status : 500;
     return authResult.json(
       {
         error:
-          error.message ||
-          "An internal server error occurred while reviewing the app.",
+          status === 409
+            ? "Submission changed. Refresh before reviewing."
+            : "Review failed.",
       },
-      { status: 500 }
+      { status }
     );
   }
 }

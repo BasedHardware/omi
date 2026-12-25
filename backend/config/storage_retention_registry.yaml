@@ -19,6 +19,7 @@
 schema_version: 1
 
 firestore_collections:
+  marketplace_drafts: {"retention_class": "user_data", "owner": "code", "notes": "Creator submissions retained until promotion, reversion, app deletion or account erasure (creator app holdbacks apply)"}
   users: {"retention_class": "user_data", "notes": "Canonical user accounts", "owner": "code"}
   conversations: {"retention_class": "user_data", "notes": "User conversations"}
   people: {"retention_class": "user_data", "notes": "User-defined speaker profiles"}

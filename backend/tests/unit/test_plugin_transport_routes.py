@@ -159,7 +159,7 @@ async def test_actual_finalized_fanout_signs_payload_and_retains_idempotency(con
     ordinary.id, ordinary.uid, ordinary.enabled = ORDINARY, 'author', True
     ordinary.external_integration.webhook_url = BASE + '/ordinary'
     ordinary.triggers_on_conversation_creation.return_value = True
-    monkeypatch.setattr(integrations, 'get_available_apps', lambda uid: [app, ordinary])
+    monkeypatch.setattr(integrations, 'get_available_apps', lambda uid, **kwargs: [app, ordinary])
     monkeypatch.setattr(integrations, 'account_deletion_blocks_user_work', lambda uid: False)
     monkeypatch.setattr(integrations, 'is_app_webhook_disabled', lambda app_id: False)
     monkeypatch.setattr(

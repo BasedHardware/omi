@@ -527,6 +527,9 @@ def test_purge_user_subtree_preserves_held_app_subcollections_and_redis_while_er
         'wipe_status': 'running',
         PRESERVE_PLUGIN_APP_IDS_FIELD: ['app-preserved', 'app-preserved-no-body-id', 'app-third-party'],
     }
+    store.docs[('marketplace_drafts', 'app-preserved')] = {'uid': UID}
+    store.docs[('marketplace_drafts', 'orphan')] = {'uid': UID}
+    store.docs[('marketplace_drafts', 'other')] = {'uid': OTHER_UID}
     # 1. Preserved private creator app + nested subcollections + owner's own review + Redis caches.
     store.docs[('plugins_data', 'app-preserved')] = {'id': 'app-preserved', 'uid': UID, 'private': True}
     store.docs[('plugins_data', 'app-preserved', 'api_keys', 'k-keep')] = {'label': 'keep'}
@@ -600,6 +603,9 @@ def test_purge_user_subtree_preserves_held_app_subcollections_and_redis_while_er
     )
     assert result == {'status': 'ok', 'message': 'Account deleted successfully'}
 
+    assert ('marketplace_drafts', 'app-preserved') in store.docs
+    assert ('marketplace_drafts', 'orphan') not in store.docs
+    assert ('marketplace_drafts', 'other') in store.docs
     # Preserved apps, ALL their subcollections, and BOTH Redis caches remain completely untouched.
     assert ('plugins_data', 'app-preserved') in store.docs
     assert ('plugins_data', 'app-preserved', 'api_keys', 'k-keep') in store.docs
