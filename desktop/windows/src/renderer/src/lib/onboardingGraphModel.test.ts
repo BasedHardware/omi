@@ -36,6 +36,11 @@ describe('onboardingGraphModel', () => {
     ])
   })
 
+  it('keeps apps named in other alphabets apart', () => {
+    const { nodes } = buildApps([{ name: 'Яндекс' }, { name: 'Блокнот' }, { name: '微信' }])
+    expect(nodes.map((n) => n.label)).toEqual(['Яндекс', 'Блокнот', '微信'])
+  })
+
   it('slugId lowercases, trims, and dashes non-alphanumerics', () => {
     expect(slugId('Adobe  Photoshop 2024!')).toBe('adobe-photoshop-2024')
   })

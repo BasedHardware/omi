@@ -59,6 +59,11 @@ describe('slugify / nodeId', () => {
     expect(slugify('C++')).toBe('cpp')
     expect(slugify('C#')).toBe('csharp')
   })
+  it('keeps names in other alphabets distinct', () => {
+    const names = ['Анна Иванова', 'Пётр', '田中', 'हरि', 'हीरा']
+    expect(new Set(names.map((n) => nodeId(n, 'person'))).size).toBe(names.length)
+    expect(slugify('Анна Иванова')).toBe('анна-иванова')
+  })
   it('builds a stable id from label + type', () => {
     expect(nodeId('TypeScript', 'technology')).toBe('typescript:technology')
   })

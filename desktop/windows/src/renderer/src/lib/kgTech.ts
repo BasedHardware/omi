@@ -11,7 +11,9 @@ export function slugify(label: string): string {
     // "C", "C++" and "C#" all collapse to "c" and share one technology node id.
     .replace(/\+/g, 'p')
     .replace(/#/g, 'sharp')
-    .replace(/[^a-z0-9]+/g, '-')
+    // Letters of every alphabet: with a-z only, every Russian or Japanese name gets the
+    // same empty slug and all but the first are dropped from the graph.
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '')
 }
 
