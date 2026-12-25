@@ -601,32 +601,32 @@ void main() {
         sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
       }
 
-      // The searches of one wake: true for a short one.
-      Future<List<Object?>> wake({int after = 0}) async {
+      // Expects these searches of one wake: true for a short one. A slow machine may start them late.
+      Future<void> wake(List<bool> searches, {int after = 0}) async {
         events.clear();
         (scans, reads) = (0, 0);
         resume(after: after);
-        await settle(() => scans == events.length);
-        return [for (final e in events) e['short_pass']];
+        await settle(() => events.length >= searches.length && scans == events.length);
+        expect([for (final e in events) e['short_pass']], searches);
       }
 
       test('a pass that ran out of time goes on alone every 15 minutes, a finished one waits for the next wake',
           () async {
-        expect(await wake(), [true, false]);
-        expect(await wake(after: 14 * 60), isEmpty);
-        expect(await wake(after: 60), [true]);
-        expect(await wake(after: 15 * 60), [true]);
+        await wake([true, false]);
+        await wake([], after: 14 * 60);
+        await wake([true], after: 60);
+        await wake([true], after: 15 * 60);
         readFor = const Duration(minutes: 1);
-        expect(await wake(after: 15 * 60), [true]);
-        expect(await wake(after: 15 * 60), isEmpty);
-        expect(await wake(after: 60 * 60), [true, false]);
+        await wake([true], after: 15 * 60);
+        await wake([], after: 15 * 60);
+        await wake([true, false], after: 60 * 60);
       });
 
       test('a full search that saw every file leaves nothing to go on with', () async {
         fullWorks = true;
-        expect(await wake(), [true, false]);
+        await wake([true, false]);
         expect(returned(sync), [name(now - 2 * day)]);
-        expect(await wake(after: 15 * 60), isEmpty);
+        await wake([], after: 15 * 60);
       });
 
       test('a full search that could not return all it found leaves the place to go on from', () async {
@@ -634,10 +634,10 @@ void main() {
           await lost(now - 3 * day + i);
         }
         fullWorks = true;
-        expect(await wake(), [true, false]);
+        await wake([true, false]);
         expect(returned(sync), hasLength(orphanRecoveryPassCap));
         readFor = const Duration(minutes: 1);
-        expect(await wake(after: 15 * 60), [true]);
+        await wake([true], after: 15 * 60);
         expect(returned(sync).last, name(now - 2 * day));
       });
 
@@ -646,22 +646,22 @@ void main() {
           await lost(now - 3 * day + i);
         }
         readFor = const Duration(minutes: 1);
-        expect(await wake(), [true, false]);
+        await wake([true, false]);
         expect(events.first['ended'], isFalse);
         expect(returned(sync), hasLength(orphanRecoveryPassCap));
-        expect(await wake(after: 15 * 60), isEmpty);
+        await wake([], after: 15 * 60);
       });
 
       test('a list written during the search is worth another try, a damaged one is not', () async {
         final old = await File('${dir.path}/older.txt').writeAsString('x');
         stat = (file) => (p.basename(file.path) == 'wals.json' ? old : file).stat();
-        expect(await wake(), [true, false]);
+        await wake([true, false]);
         expect(events.first['result'], 'incomplete_census');
         stat = null;
         await File('${dir.path}/wals.json.corrupt-1').writeAsString('{');
-        expect(await wake(after: 15 * 60), [true]);
+        await wake([true], after: 15 * 60);
         expect(events.single['result'], 'incomplete_census');
-        expect(await wake(after: 15 * 60), isEmpty);
+        await wake([], after: 15 * 60);
       });
 
       for (final before in ['the search looks at it', 'its turn comes']) {
@@ -674,9 +674,9 @@ void main() {
             if (backup && before == 'its turn comes') await file.delete();
             return found;
           };
-          expect(await wake(), [true, false]);
+          await wake([true, false]);
           expect(events.first['result'], 'incomplete_census');
-          expect(await wake(after: 15 * 60), [true]);
+          await wake([true], after: 15 * 60);
         });
       }
 
@@ -692,28 +692,28 @@ void main() {
           filePath: 'foreign.bin',
         );
         atCommit = () => sync.testWals.add(foreign);
-        expect(await wake(), [true, false]);
+        await wake([true, false]);
         expect(events.first['result'], 'sources_changed');
         sync.testWals.remove(foreign);
         atCommit = () => throw StateError('commit failed');
-        expect(await wake(after: 15 * 60), [true]);
+        await wake([true], after: 15 * 60);
         expect(events.single['result'], 'failed');
-        expect(await wake(after: 15 * 60), isEmpty);
+        await wake([], after: 15 * 60);
       });
 
       test('leaving the app gives the wake back', () async {
-        expect(await wake(), [true, false]);
+        await wake([true, false]);
         seconds += 15 * 60;
-        final left = wake();
+        final left = wake([true]);
         foreground = false;
-        expect(await left, [true]);
+        await left;
         expect(events.single['result'], 'background');
         foreground = true;
-        expect(await wake(after: 1), [true]);
+        await wake([true], after: 1);
       });
 
       test('a wake that falls into a pass on its own starts right after it', () async {
-        expect(await wake(), [true, false]);
+        await wake([true, false]);
         final held = Completer<void>();
         before[1] = () => held.future;
         (scans, reads) = (0, 0);
@@ -726,7 +726,7 @@ void main() {
         held.complete();
         await settle(() => events.length == 1);
         before.clear();
-        expect(await wake(after: 1), [true, false]);
+        await wake([true, false], after: 1);
       });
 
       test('a wake that falls into a pass that the user left is not lost', () async {
@@ -740,7 +740,7 @@ void main() {
         await settle(() => events.length == 1);
         expect((scans, events.single['result']), (1, 'background'));
         before.clear();
-        expect(await wake(after: 1), [true, false]);
+        await wake([true, false], after: 1);
       });
     });
 
