@@ -63,7 +63,7 @@ def drop(late, *segments):
         del late.rows[(f'{NS}_jobs', segment)]
 
 
-@pytest.mark.parametrize('end,status', [(RECENT, 503), (OLD, 409)])
+@pytest.mark.parametrize('end,status', [(RECENT, 503), (OLD, 409)], ids=['recent', 'old'])
 @pytest.mark.parametrize('gone', [SEGMENTS, SEGMENTS[:1], SEGMENTS[1:]])
 async def test_expired_units_answer_like_an_expired_receipt(late, gone, end, status):
     drop(late, *gone)
