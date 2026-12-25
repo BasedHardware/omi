@@ -14,7 +14,7 @@ import json
 import os
 import time
 from concurrent.futures import Future, wait
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from threading import Lock
 
 from cachetools import TTLCache
@@ -2444,7 +2444,8 @@ def delete_conversation(
         if accepting and _same_account_delete_running(uid, db_client):
             # Lock-free: no transaction on the gate the holder must release.
             return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
-        with ExitStack() as held:
+        cut_owed = suppress(conversation_tombstones.RecordingCutOwed) if accepting else nullcontext()
+        with cut_owed, ExitStack() as held:
             try:
                 held.enter_context(gate)
             except Exception as error:
@@ -2466,6 +2467,8 @@ def delete_conversation(
                 # Only now is it physically gone: until here the marker keeps it on release follow-up.
                 conversation_tombstones.clear_legal_hold_deferral(uid, conversation_id)
             return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'tombstoned'})
+        # A retry would fail the same way until the recording has room. The runner comes back for the cut.
+        return _accept_conversation_delete(uid, conversation_id, http_request, expected_exists=expected_exists)
     except conversation_tombstones.ConversationDeleteTargetChanged as error:
         raise HTTPException(
             status_code=409, detail='Conversation changed during deletion; refresh and retry'
