@@ -13364,6 +13364,9 @@ class AppLocalizationsTa extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Omi உடன் உங்கள் தொலைபேசி அழைப்புகளைப் பதிவு செய்யுங்கள்';
+
+  @override
   String get paywallTrialHeadline => 'உங்கள் இலவசச் சோதனை இப்படித்தான் செயல்படுகிறது.';
 
   @override

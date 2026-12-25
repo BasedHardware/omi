@@ -18,6 +18,7 @@ from database import flag_experiments as store  # noqa: E402
 from database.wear_reactivation import PendantHistory  # noqa: E402
 from utils import flag_experiments as experiments  # noqa: E402
 from utils import omi_flags  # noqa: E402
+from utils import onboarding_paywall_tests as paywall_tests  # noqa: E402
 from utils import product_telemetry as telemetry  # noqa: E402
 from utils.other.endpoints import get_current_user_uid  # noqa: E402
 
@@ -325,9 +326,68 @@ def test_pendant_rows_are_not_read_for_a_plan_only_audience_or_a_stored_arm():
     assert reads == []
 
 
+UNTIL = datetime(2027, 1, 8, tzinfo=timezone.utc)
+OUTSIDE = {'outside_paywall_tests': {'hard_position': '2027-01-08T00:00:00Z'}}
+ONBOARDED = {'onboarding': {'completed': True}}
+
+
+@pytest.mark.parametrize(
+    'user, before, after',
+    [
+        (ONBOARDED, True, True),
+        ({'onboarding': {'device_onboarding_completed': True}}, True, True),
+        ({**ONBOARDED, 'paywall_tests': {'hard_position': {'arm': 'hard_start'}}}, False, True),
+        # An arm of another onboarding paywall test does not count.
+        ({**ONBOARDED, 'paywall_tests': {'placement': {'arm': 'both'}}}, True, True),
+        # Still in onboarding: the paywall test may draw it minutes later.
+        ({}, False, True),
+        ({'onboarding': {'completed': False}}, False, True),
+    ],
+)
+def test_accounts_of_an_onboarding_paywall_test_wait_for_its_read(user, before, after):
+    for now, enrolled in ((UNTIL - timedelta(seconds=1), before), (UNTIL, after)):
+        world = World(rule('exp-a', {'audience': OUTSIDE}), users={'account-1': dict(user)})
+        assert (world.arm('account-1', 'exp-a', now=now) is not None) is enrolled
+        assert len(world.exposures) == int(enrolled)
+
+
+def test_an_account_already_assigned_keeps_its_arm_when_a_paywall_test_is_left_out():
+    world = World(rule('exp-a', {}))
+    arm = world.arm('account-1', 'exp-a')
+    world.users['account-1']['paywall_tests'] = {'hard_position': {'arm': 'soft_start'}}
+    world.rules['exp-a'] = rule('exp-a', {'audience': OUTSIDE})
+    assert arm is not None and world.arm('account-1', 'exp-a') == arm
+
+
+def test_the_left_out_test_names_are_the_stored_ones_and_the_account_read_carries_them():
+    assert set(experiments.PAYWALL_TESTS) == {
+        paywall_tests.TRIAL_TERMS_FIELD,
+        paywall_tests.PLACEMENT_FIELD,
+        paywall_tests.HARD_POSITION_FIELD,
+    }
+    asked = []
+
+    class Client:
+        def collection(self, _):
+            return self
+
+        def document(self, _):
+            return self
+
+        def get(self, *, field_paths, timeout):
+            asked.extend(field_paths)
+            return SimpleNamespace(exists=True, to_dict=lambda: {})
+
+    store.read_user('account-1', firestore_client=Client())
+    assert {'paywall_tests', 'onboarding', 'subscription'} <= set(asked)
+
+
 @pytest.mark.parametrize(
     'experiment',
     [
+        {'audience': {'outside_paywall_tests': {'hard': '2027-01-08T00:00:00Z'}}},
+        {'audience': {'outside_paywall_tests': {'hard_position': '2027-01-08'}}},
+        {'audience': {'outside_paywall_tests': ['hard_position']}},
         {'arms': {'only': 1}},
         {'arms': {'control': 0, 'test': 1}},
         {'arms': {'control': True, 'test': 1}},
@@ -505,6 +565,10 @@ def test_one_command_starts_an_experiment_the_server_can_serve(flag_cli):
             ('--plans', 'paying', '--min-build', 'ios=1800', 'android=1801'),
             {'plans': ['paying'], 'min_build': {'ios': 1800, 'android': 1801}},
         ),
+        (
+            ('--plans', 'free', '--outside-paywall-test', 'hard_position=2027-01-08T00:00:00Z'),
+            {'plans': ['free'], **OUTSIDE},
+        ),
     ],
 )
 def test_audience_options(flag_cli, options, audience):
@@ -554,6 +618,8 @@ def test_changing_the_split_keeps_the_rest_and_does_not_count_enrolment_again(fl
         ('--arm-payload', 'test=not-json'),
         ('--override', 'account-1=missing'),
         ('--start', 'tomorrow'),
+        ('--outside-paywall-test', 'hard_position=2027-01-08'),
+        ('--outside-paywall-test', 'unknown=2027-01-08T00:00:00Z'),
     ],
 )
 def test_options_the_server_could_not_serve_write_nothing(flag_cli, options):
@@ -617,6 +683,11 @@ def test_preview_counts_the_accounts_the_rule_would_enrol():
     assert 440 < half['expected']['first_week'] < 560
     off = preview.estimate(rule('exp-a', {}, active=False), experiments.Config(), now=NOW, firestore_client=client)
     assert off['expected']['first_week'] == 0
+    outside = rule('exp-a', {'audience': OUTSIDE})
+    outside_config = experiments.config_from({'audience': OUTSIDE})
+    assert preview.estimate(outside, outside_config, now=NOW, firestore_client=client)['expected']['first_week'] == 0
+    client.rows['account-1'].update(ONBOARDED)
+    assert preview.estimate(outside, outside_config, now=NOW, firestore_client=client)['expected']['first_week'] == 1
 
 
 def test_preview_scales_a_pendant_audience_from_a_sample_and_prints_no_account():

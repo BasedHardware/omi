@@ -773,7 +773,12 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
                           padding: const EdgeInsets.symmetric(horizontal: 24),
                           // No trial on the selected plan: the trial headline would not be true.
                           child: Text(
-                              terms != _TrialTerms.freeTrial ? l10n.paywallPlanHeadline : l10n.paywallTrialHeadline,
+                              switch (terms) {
+                                _TrialTerms.freeTrial when widget.source == 'phone_calls' =>
+                                  l10n.paywallPhoneCallsHeadline,
+                                _TrialTerms.freeTrial => l10n.paywallTrialHeadline,
+                                _ => l10n.paywallPlanHeadline,
+                              },
                               textAlign: TextAlign.center,
                               style: _Paper.headline(30)),
                         ),

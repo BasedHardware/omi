@@ -13268,6 +13268,9 @@ class AppLocalizationsEt extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Salvesta oma telefonikõned Omiga';
+
+  @override
   String get paywallTrialHeadline => 'Nii töötab sinu tasuta prooviperiood.';
 
   @override

@@ -11417,6 +11417,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/taon} other{/buwan}}",
     "billingTrialPrice": "{days} araw na libre, pagkatapos ay {price}{interval, select, year{/taon} other{/buwan}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "I-record ang iyong mga tawag sa telepono gamit ang Omi",
     "paywallTrialHeadline": "Ganito gumagana ang iyong libreng trial.",
     "paywallTrialSlideSummariesTitle": "Walang limitasyong buod, mananatili magpakailanman",
     "paywallTrialSlideSummariesBody": "Bawat pag-uusap ay nagiging malinis na buod na may mga susunod na hakbang, para walang makaligtaan.",

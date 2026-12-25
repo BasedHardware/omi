@@ -438,6 +438,8 @@ def experiment_config(stored_payload: str | None, args: argparse.Namespace, now:
             platform: int(_number(build, '--min-build'))
             for platform, build in _pairs(args.min_build, '--min-build').items()
         }
+    if args.outside_paywall_test is not None:
+        audience['outside_paywall_tests'] = _pairs(args.outside_paywall_test, '--outside-paywall-test')
     config['audience'] = {name: value for name, value in audience.items() if value not in (None, [], {}, False)}
     if args.start is not None:
         config['start'] = now.replace(microsecond=0).isoformat() if args.start == 'now' else args.start
@@ -632,6 +634,12 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument('--days', type=int, help='wearers: recorded within N days; new-owners: first N days')
         command.add_argument('--plans', nargs='*', choices=flag_experiments.PLANS)
         command.add_argument('--min-build', nargs='*', metavar='PLATFORM=BUILD')
+        command.add_argument(
+            '--outside-paywall-test',
+            nargs='*',
+            metavar='TEST=UNTIL',
+            help='leave out accounts of that onboarding paywall test, and accounts still in onboarding, until a time',
+        )
         command.add_argument('--start', metavar='now|ISO-8601', help='nobody is enrolled before it')
         command.add_argument('--override', nargs='+', metavar='UID=ARM', help='QA: shown that arm, never counted')
         command.add_argument('--rollout', type=float, help='share of the audience enrolled; default 100')

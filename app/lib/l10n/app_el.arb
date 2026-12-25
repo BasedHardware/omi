@@ -4080,6 +4080,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/έτος} other{/μήνα}}",
     "billingTrialPrice": "{days} ημέρες δωρεάν, μετά {price}{interval, select, year{/έτος} other{/μήνα}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Ηχογραφήστε τις τηλεφωνικές σας κλήσεις με το Omi",
     "paywallTrialHeadline": "Δείτε πώς λειτουργεί η δωρεάν δοκιμή σας.",
     "paywallTrialSlideSummariesTitle": "Unlimited περιλήψεις, για πάντα",
     "paywallTrialSlideSummariesBody": "Κάθε συζήτηση γίνεται μια καθαρή περίληψη με επόμενα βήματα, ώστε τίποτα να μην ξεφεύγει.",

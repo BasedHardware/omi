@@ -4080,6 +4080,7 @@
     "billingRecurringPrice": "{price}{interval, select, year{/năm} other{/tháng}}",
     "billingTrialPrice": "Miễn phí {days} ngày, sau đó {price}{interval, select, year{/năm} other{/tháng}}",
     "paywallTrialBrand": "Omi Pro",
+    "paywallPhoneCallsHeadline": "Ghi âm cuộc gọi điện thoại của bạn với Omi",
     "paywallTrialHeadline": "Đây là cách dùng thử miễn phí của bạn hoạt động.",
     "paywallTrialSlideSummariesTitle": "Tóm tắt Unlimited, lưu trữ vĩnh viễn",
     "paywallTrialSlideSummariesBody": "Mọi cuộc trò chuyện đều được tóm tắt rõ ràng với các bước tiếp theo, không bỏ sót điều gì.",
