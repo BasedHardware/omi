@@ -1,11 +1,14 @@
 """Serialize separate Checkout events for one account, independent of the event-id ledger."""
 
 from datetime import datetime, timedelta, timezone
+import logging
 
 from google.cloud import firestore
 
 from config.refactor_modes import cohort_bucket, uid_digest
 from database._client import get_data_plane_firestore_client, get_firestore_client, run_transactional
+
+logger = logging.getLogger(__name__)
 
 FIELD = 'stripe_checkout_state'
 LEASE = timedelta(minutes=3)
@@ -20,13 +23,20 @@ def rollout(uid: str, document: str, timeout: float = 0.25) -> str:
         .get(retry=None, timeout=timeout)
     )
     rule = record.to_dict() or {}
-    if not uid or rule.get('enabled') is not True or rule.get('disabled', False) is not False:
-        return 'legacy'
+    enabled, disabled = rule.get('enabled', False), rule.get('disabled', False)
     percent = rule.get('percent', 0)
     digests = rule.get('qa_uid_sha256s', [])
-    if type(percent) is not int or percent not in (0, 10, 100) or not isinstance(digests, list):
+    if (
+        not isinstance(enabled, bool)
+        or not isinstance(disabled, bool)
+        or type(percent) is not int
+        or percent not in (0, 10, 100)
+        or not isinstance(digests, list)
+        or not all(isinstance(d, str) and len(d) == 64 and all(c in '0123456789abcdef' for c in d) for d in digests)
+    ):
+        logger.warning('Live billing rule %s is malformed and counts as off', document)
         return 'legacy'
-    if not all(isinstance(d, str) and len(d) == 64 and all(c in '0123456789abcdef' for c in d) for d in digests):
+    if not uid or not enabled or disabled:
         return 'legacy'
     if uid_digest(uid) in digests:
         return 'qa'

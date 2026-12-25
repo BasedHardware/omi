@@ -104,7 +104,8 @@
         "sameAsApid": ["FIRESTORE_DATABASE_ID"]
       },
       "refusalCounter": "omi_apid_usage_quota_byok_refusals_total",
-      "byHand": ["URL map: a header-presence rule keeps GET /v1/users/me/usage-quota on Python for each of X-BYOK-OpenAI, X-BYOK-Anthropic, X-BYOK-Gemini, X-BYOK-OpenRouter and X-BYOK-Deepgram (backend/utils/byok.py BYOK_HEADERS); the planner has no header-present-to-Python guard rule yet (headerMatches route matches to apid only)"]
+      "byHand": ["URL map: a header-presence rule keeps GET /v1/users/me/usage-quota on Python for each of X-BYOK-OpenAI, X-BYOK-Anthropic, X-BYOK-Gemini, X-BYOK-OpenRouter and X-BYOK-Deepgram (backend/utils/byok.py BYOK_HEADERS); the planner has no header-present-to-Python guard rule yet (headerMatches route matches to apid only)",
+                 "Omi Pro at its question limit: Python answers with chat_at_cap and with ops_kill_switches/pro_question_limit applied (backend/utils/pro_question_limit.py, temporary until 2027-01-31); apid has neither, so the route stays on Python until apid writes the same chat_at_cap and the setting is gone or ported"]
     },
     "msg-reconcile": {
       "why": "chatsessionstore signs chat file thumbnails from Python's signed URL cache (Redis urls:chat_files/{bucket}/{path}) and has no signer: apid's identity lacks iam.serviceAccounts.signBlob on itself and storage.objects.get on the chat-files bucket, so a page holding a thumbnail the cache cannot answer refuses 503 chat_thumbnail_unsigned. Python signs those with CHAT_FILES_SIGNED_URLS_ENABLED on (its default) in BUCKET_CHAT_FILES.",

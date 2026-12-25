@@ -572,7 +572,10 @@ def chat_at_cap(plan_id: str, reset_at: int, locale: str | None = None, *, for_t
         'title': text['title'],
         'body': text['body_day' if for_the_day else 'body'],
         'reset_at': reset_at,
-        'reset_line': text['reset_line'].format(date=format_date(reset_at, locale)),
+        # A date would be a day off for whoever is past midnight in UTC but not at home, or the other way round.
+        'reset_line': (
+            text['reset_line_day'] if for_the_day else text['reset_line'].format(date=format_date(reset_at, locale))
+        ),
         'trigger': 'usage_budget',
         'upgrade_plan': upgrade[0] if upgrade else None,
         'upgrade_label': text['upgrade_label'].format(plan=upgrade[1]) if upgrade else None,

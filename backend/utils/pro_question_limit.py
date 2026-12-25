@@ -59,8 +59,9 @@ def apply(uid: str, usage: Mapping[str, Any], quota: dict[str, Any]) -> dict[str
     is_lifted = quota['used'] >= DAILY_STOP and lifted(uid)
     if is_lifted:
         today = usage['questions_today']
-        # `limit` is what screens show, `stops_at` what the month's count is held to today.
-        quota.update(limit=None, stops_at=quota['used'] - today + DAILY_STOP, allowed=today < DAILY_STOP)
+        # `limit` is what screens show, `stops_at` what the month's count is held to today: never less than unlifted.
+        stops_at = max(quota['limit'] or 0, quota['used'] - today + DAILY_STOP)
+        quota.update(limit=None, stops_at=stops_at, allowed=today < DAILY_STOP)
         if not quota['allowed']:
             quota['reset_at'] = tomorrow()
     if not quota['allowed']:

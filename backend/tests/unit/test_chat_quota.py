@@ -518,10 +518,11 @@ def test_every_language_has_its_own_limit_texts():
     for name in load_copy()['locales']:
         month = chat_at_cap('unlimited_v2', _RESET_AT, name)
         day = chat_at_cap('unlimited_v2', _RESET_AT, name, for_the_day=True)
-        assert month['body'] != day['body']
+        assert month['body'] != day['body'] and month['reset_line'] != day['reset_line']
         assert '{' not in _words(month) + _words(day)
         if name != 'en':
             assert month['body'] != english['body'] and day['body'] != english['body_day'], name
+            assert day['reset_line'] != english['reset_line_day'], name
 
 
 @pytest.mark.parametrize('setting', ['qa', 'all'])
@@ -537,6 +538,11 @@ def test_a_lifted_pro_account_keeps_asking_past_the_month_and_sees_no_limit(monk
     sub_mod.enforce_chat_quota('uid123')
 
 
+def test_lifting_never_holds_voice_to_less_than_the_month_did(monkeypatch):
+    sub_mod, _ = _asked(monkeypatch, PlanType.unlimited_v2, 600, today=450, setting='qa')
+    assert sub_mod.get_chat_quota_snapshot('uid123')['stops_at'] == 1000
+
+
 @pytest.mark.parametrize('setting', ['qa', 'all'])
 @pytest.mark.parametrize('month', [500, 5000])
 def test_a_lifted_pro_account_stops_at_500_a_day_until_tomorrow(monkeypatch, setting, month):
@@ -550,6 +556,7 @@ def test_a_lifted_pro_account_stops_at_500_a_day_until_tomorrow(monkeypatch, set
     pause = detail['chat_at_cap']
     assert pause['reset_at'] == detail['reset_at']
     assert pause['body'].startswith('You’ve reached today’s limit')
+    assert pause['reset_line'] == 'Chat is back tomorrow.'
     assert pause['upgrade_label'] is None and 'upgrade' not in _words(pause).lower()
 
 
