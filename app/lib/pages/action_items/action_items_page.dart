@@ -666,6 +666,18 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     deleteTaskWithUndo(context, provider, item);
   }
 
+  /// A refresh the user asked for: when it fails over a loaded list, the list stays and this says so.
+  Future<void> _refresh(ActionItemsProvider provider) async {
+    await provider.forceRefreshActionItems();
+    if (!mounted || provider.apiViewState.phase != ApiViewPhase.error || provider.actionItems.isEmpty) return;
+    OmiFeedback.error(
+      context,
+      context.l10n.somethingWentWrong,
+      actionLabel: context.l10n.tryAgain,
+      onAction: () => _refresh(provider),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -693,12 +705,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                   onRefresh: () async {
                     OmiHaptics.medium();
                     if (_groupByProject) provider.loadProjects();
-                    await provider.forceRefreshActionItems();
-                    if (context.mounted &&
-                        provider.apiViewState.phase == ApiViewPhase.error &&
-                        provider.actionItems.isNotEmpty) {
-                      OmiFeedback.error(context, context.l10n.somethingWentWrong);
-                    }
+                    await _refresh(provider);
                   },
                   // First load cross-fades the skeleton into the list in the same place (§10 Motion).
                   child: AnimatedSwitcher(
