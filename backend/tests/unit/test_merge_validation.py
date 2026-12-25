@@ -99,7 +99,7 @@ def merge():
         "models.client_processing": ["PROJECTION_FAMILY_FIELDS"],
         "models.conversation": ["Conversation"],
         "models.conversation_enums": ["ConversationStatus"],
-        "models.structured": ["Structured"],
+        "models.structured": ["ActionItem", "Structured"],
         "models.client_processing": ["PROJECTION_FAMILY_FIELDS"],
     }
     model_stubs: dict[str, ModuleType] = {}
