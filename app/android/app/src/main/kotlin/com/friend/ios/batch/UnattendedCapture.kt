@@ -8,9 +8,9 @@ package com.friend.ios.batch
  * stays silent until the app is opened. Here native sets the switch itself, so the streamer and
  * its handover back to Dart work as after any other app close.
  *
- * Without a network a subscribed pendant sends its audio to a phone that cannot pass it on. Firmware
- * that stores unheard audio is therefore left alone until the network is back; any other pendant
- * would lose that audio either way and stays subscribed (INV-CAP-1).
+ * While the phone cannot pass audio on, a subscribed pendant sends it into nothing. Firmware that
+ * stores unheard audio is therefore left alone for that time; any other pendant would lose the
+ * audio either way and stays subscribed (INV-CAP-1).
  */
 internal class UnattendedCapture(
     private val prefs: NativeBlePreferences,
@@ -18,19 +18,18 @@ internal class UnattendedCapture(
     private val firmware: (deviceId: String) -> String?,
     private val setStreaming: (Boolean) -> Unit,
 ) {
-    /** UNPROVEN: there is a network, but Android has not confirmed that it reaches the internet. */
-    enum class Network { NONE, UNPROVEN, VALIDATED }
-
     private val settingsReader = NativeBleStreamSettingsReader(prefs)
 
-    /** Returns the device whose streaming switch changed, or null. The new value is in the prefs. */
-    fun reconcile(network: Network): NativeBleStreamConfig? {
-        if (flutterAlive() || !prefs.boolean("backgroundModeEnabled") || network == Network.UNPROVEN) return null
-        val streaming = network == Network.VALIDATED
-        if (prefs.boolean("nativeBleStreamingEnabled") == streaming) return null
+    /**
+     * Sets the streaming switch to [deliverable] where that is allowed. Returns the device whose
+     * switch changed, or null.
+     */
+    fun reconcile(deliverable: Boolean): NativeBleStreamConfig? {
+        if (flutterAlive() || !prefs.boolean("backgroundModeEnabled")) return null
+        if (prefs.boolean("nativeBleStreamingEnabled") == deliverable) return null
         val config = settingsReader.forwardableConfig() ?: return null
-        if (!wanted(config) || (!streaming && !storesUnheardAudio(firmware(config.deviceId)))) return null
-        setStreaming(streaming)
+        if (!wanted(config) || (!deliverable && !storesUnheardAudio(firmware(config.deviceId)))) return null
+        setStreaming(deliverable)
         return config
     }
 

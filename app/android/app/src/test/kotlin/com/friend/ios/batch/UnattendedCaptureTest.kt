@@ -1,6 +1,5 @@
 package com.friend.ios.batch
 
-import com.friend.ios.batch.UnattendedCapture.Network
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -35,49 +34,41 @@ class UnattendedCaptureTest {
 
     @Test fun `a link drop before the engine died no longer leaves the pendant unheard`() {
         val phone = Phone()
-        val changed = phone.capture.reconcile(Network.VALIDATED)
+        val changed = phone.capture.reconcile(deliverable = true)
         assertEquals("device", changed?.deviceId)
         assertTrue(phone.streaming)
-        assertNull("Only a change is reported", phone.capture.reconcile(Network.VALIDATED))
+        assertNull("Only a change is reported", phone.capture.reconcile(deliverable = true))
     }
 
-    @Test fun `without a network the pendant is left to store its own audio`() {
+    @Test fun `an undeliverable pendant is left to store its own audio`() {
         val phone = Phone()
-        assertNull(phone.capture.reconcile(Network.NONE))
+        assertNull(phone.capture.reconcile(deliverable = false))
         assertFalse(phone.streaming)
 
-        phone.capture.reconcile(Network.VALIDATED)
-        assertEquals("device", phone.capture.reconcile(Network.NONE)?.deviceId)
+        phone.capture.reconcile(deliverable = true)
+        assertEquals("device", phone.capture.reconcile(deliverable = false)?.deviceId)
         assertFalse(phone.streaming)
-        phone.capture.reconcile(Network.VALIDATED)
+        phone.capture.reconcile(deliverable = true)
         assertTrue(phone.streaming)
     }
 
-    @Test fun `without a network a pendant that would not store its audio stays subscribed`() {
+    @Test fun `an undeliverable pendant that would not store its audio stays subscribed`() {
         for (old in listOf(null, "", "3.0.21", "2.0.12", "unknown")) {
             val phone = Phone(SWITCH to true).apply { firmware = old }
-            assertNull(old, phone.capture.reconcile(Network.NONE))
+            assertNull(old, phone.capture.reconcile(deliverable = false))
             assertTrue(old, phone.streaming)
         }
         for (storing in listOf("3.0.23", "3.0.26", "3.1.0", "4.0.0")) {
             val phone = Phone(SWITCH to true).apply { firmware = storing }
-            assertEquals(storing, "device", phone.capture.reconcile(Network.NONE)?.deviceId)
+            assertEquals(storing, "device", phone.capture.reconcile(deliverable = false)?.deviceId)
             assertFalse(storing, phone.streaming)
         }
     }
 
-    @Test fun `a network without proven internet changes nothing`() {
-        for (streaming in listOf(true, false)) {
-            val phone = Phone(SWITCH to streaming)
-            assertNull(phone.capture.reconcile(Network.UNPROVEN))
-            assertEquals(streaming, phone.streaming)
-        }
-    }
-
     @Test fun `a living engine owns the switch`() {
-        for (streaming in listOf(true, false)) for (network in Network.values()) {
+        for (streaming in listOf(true, false)) for (deliverable in listOf(true, false)) {
             val phone = Phone(SWITCH to streaming).apply { engine = true }
-            assertNull(phone.capture.reconcile(network))
+            assertNull(phone.capture.reconcile(deliverable))
             assertEquals(streaming, phone.streaming)
         }
     }
@@ -99,9 +90,9 @@ class UnattendedCaptureTest {
             "another account's pendant" to arrayOf("nativeBleStreamConfig" to config(uid = "account-b")),
             "config of an older build" to arrayOf("nativeBleStreamConfig" to config(uid = "")),
             "forgotten pendant" to arrayOf("nativeBleStreamConfig" to ""),
-        )) for ((streaming, network) in listOf(false to Network.VALIDATED, true to Network.NONE)) {
+        )) for (streaming in listOf(true, false)) {
             val phone = Phone(*changes, SWITCH to streaming)
-            assertNull(case, phone.capture.reconcile(network))
+            assertNull(case, phone.capture.reconcile(deliverable = !streaming))
             assertEquals(case, streaming, phone.streaming)
         }
     }
@@ -111,7 +102,7 @@ class UnattendedCaptureTest {
             "captureMicrophonePriorPolicy:account-a" to "open",
             "capturePhoneRestorePending" to true, "capturePhoneRestoreMuted" to false,
         )
-        phone.capture.reconcile(Network.VALIDATED)
+        phone.capture.reconcile(deliverable = true)
         assertTrue(phone.streaming)
     }
 }

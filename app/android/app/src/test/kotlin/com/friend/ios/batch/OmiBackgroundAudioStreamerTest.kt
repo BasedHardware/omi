@@ -224,8 +224,8 @@ class OmiBackgroundAudioStreamerTest {
         h.prefs.values["nativeBleStreamConfig"] = """{"uid":"account-a","deviceId":"device","serviceUuid":"service","characteristicUuid":"audio","deviceType":"omi"}"""
         assertNull(h.streamer.configuredAudioTargetFor("device"))
 
-        UnattendedCapture(h.prefs, { h.foreground }) { h.prefs.values["nativeBleStreamingEnabled"] = it }
-            .reconcile(UnattendedCapture.Network.VALIDATED)
+        UnattendedCapture(h.prefs, { h.foreground }, { null }) { h.prefs.values["nativeBleStreamingEnabled"] = it }
+            .reconcile(deliverable = true)
         assertEquals("service" to "audio", h.streamer.configuredAudioTargetFor("device"))
         h.frame(7)
         h.sockets.single().open()
@@ -238,6 +238,28 @@ class OmiBackgroundAudioStreamerTest {
         h.frame(9)
         assertTrue(h.sockets.single().closed)
         assertEquals(listOf(7, 8), h.sockets.single().values())
+    }
+
+    @Test fun `audio that no socket takes for 30 seconds is reported once per 30 seconds`() {
+        val h = Harness()
+        assertFalse("Nothing waits yet", h.streamer.undeliverable())
+        h.frame()
+        h.time += 29_999
+        assertFalse(h.streamer.undeliverable())
+        h.time += 1
+        assertTrue(h.streamer.undeliverable())
+        assertFalse(h.streamer.undeliverable())
+        h.time += 30_000
+        h.sockets.single().open()
+        assertFalse("An open socket takes the audio", h.streamer.undeliverable())
+
+        h.sockets.single().closeCleanly(1013)
+        h.frame()
+        h.time += 30_000
+        h.streamer.stop("disabled")
+        assertFalse("A stopped stream waits for nothing", h.streamer.undeliverable())
+        h.frame()
+        assertFalse("A new start counts from its own first frame", h.streamer.undeliverable())
     }
 
     @Test fun `policy revoked before onOpen cannot drain queued audio`() {

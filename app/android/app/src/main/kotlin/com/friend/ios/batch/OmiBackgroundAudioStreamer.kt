@@ -48,6 +48,7 @@ class OmiBackgroundAudioStreamer internal constructor(
         private const val EARLY_RENEW_WAIT_MS = 2_000L
         private const val RENEW_MIN_INTERVAL_MS = 30_000L
         private const val MAX_CACHED_TRANSCRIPT_MESSAGES = 200
+        private const val UNDELIVERABLE_AFTER_MS = 30_000L
         private val transcriptCacheLock = Any()
         private val cachedTranscriptMessages = ArrayDeque<String>()
         @Volatile
@@ -83,6 +84,10 @@ class OmiBackgroundAudioStreamer internal constructor(
     @Volatile
     private var lastFailureAtMs = 0L
 
+    // When audio began to wait for a socket; 0 while one is open or nothing waits.
+    @Volatile
+    private var waitingSinceMs = 0L
+
     private class Renewal(val uid: String, val staleToken: String, val startedAtMs: Long, val refused: Boolean) {
         var dispatched = false
     }
@@ -103,6 +108,15 @@ class OmiBackgroundAudioStreamer internal constructor(
         return config.serviceUuid to config.characteristicUuid
     }
 
+    /** True once every 30 seconds while audio keeps arriving and no socket opens to take it. */
+    fun undeliverable(): Boolean {
+        if (waitingSinceMs == 0L) return false
+        return synchronized(lock) {
+            val now = nowMs()
+            (waitingSinceMs != 0L && now - waitingSinceMs >= UNDELIVERABLE_AFTER_MS).also { if (it) waitingSinceMs = now }
+        }
+    }
+
     fun stop(reason: String) {
         var socketToClose: WebSocket? = null
         synchronized(lock) {
@@ -117,6 +131,7 @@ class OmiBackgroundAudioStreamer internal constructor(
             renewal = null
             nextRenewalAtMs = 0L
             nextRefusedRenewalAtMs = 0L
+            waitingSinceMs = 0L
             pendingFrames.clear()
             clearTranscriptsIfAccountChanged()
             hasNativeState = false
@@ -330,6 +345,7 @@ class OmiBackgroundAudioStreamer internal constructor(
                 }
                 connecting = false
                 connected = true
+                waitingSinceMs = 0L
                 log(Log.INFO, "Background transcription socket connected")
                 while (pendingFrames.isNotEmpty()) {
                     val pending = pendingFrames.removeFirst()
@@ -438,6 +454,7 @@ class OmiBackgroundAudioStreamer internal constructor(
     }
 
     private fun queueFrameLocked(frame: ByteArray, admittedPolicy: CaptureAdmissionPolicy) {
+        if (waitingSinceMs == 0L) waitingSinceMs = nowMs()
         if (pendingFrames.size >= MAX_PENDING_FRAMES) {
             pendingFrames.removeFirst()
         }
