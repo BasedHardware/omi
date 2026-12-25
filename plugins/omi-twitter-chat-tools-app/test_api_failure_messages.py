@@ -109,6 +109,35 @@ HANDLERS = {
 }
 
 
+class TweetLengthTests(unittest.TestCase):
+    def post(self, text):
+        sent = []
+
+        def api(uid, method, path, json_data=None, **kwargs):
+            sent.append(json_data["text"])
+            return {"data": {"id": "1"}}
+
+        with patch.object(app, "get_valid_access_token", lambda uid: "t"), \
+             patch.object(app, "twitter_api_request", api):
+            return asyncio.run(app.tool_post_tweet(_request({"uid": "u", "text": text}))), sent
+
+    def test_a_link_counts_as_23_characters(self):
+        link = "https://example.com/" + "a" * 300
+        text = "x" * 256 + " " + link  # 256 + 1 + 23 = 280
+        response, sent = self.post(text)
+        self.assertIsNone(response.error)
+        self.assertEqual(sent, [text])
+
+        response, sent = self.post("x" + text)
+        self.assertIn("(281 characters)", response.error)
+        self.assertEqual(sent, [])
+
+    def test_text_without_a_link_is_still_limited(self):
+        response, sent = self.post("x" * 281)
+        self.assertIn("(281 characters)", response.error)
+        self.assertEqual(sent, [])
+
+
 class ApiFailureMessageTests(unittest.TestCase):
     def drive(self, name, api_result, raises=None):
         handler = getattr(app, name)
