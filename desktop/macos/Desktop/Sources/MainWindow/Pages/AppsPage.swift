@@ -1141,19 +1141,6 @@ final class ImportConnectorStatusStore: ObservableObject {
     }
   }
 
-  private static func liveServerStatus(connectorID: String) async throws -> ConnectionStatus? {
-    guard let owner = RuntimeOwnerIdentity.captureAuthorizationSnapshot() else { return nil }
-    switch connectorID {
-    case "calendar":
-      let grant = try await APIClient.shared.googleCalendarSignIn(authorizationSnapshot: owner)
-      return grant.needsReconnect ? .needsAttention(action: "Reconnect") : nil
-    case "x":
-      return try await APIClient.shared.xConnectionStatus().connected ? nil : .notConnected
-    default:
-      return nil
-    }
-  }
-
   private func clearServerStatus(for connectorID: String) {
     serverStatusGeneration += 1
     serverStatusByID[connectorID] = nil
