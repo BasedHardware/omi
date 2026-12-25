@@ -1854,14 +1854,17 @@ def get_shared_chat_messages(token: str):
     try:
         if account_deletion_blocks_user_work(sender_uid):
             raise HTTPException(status_code=404, detail='Share link expired or not found')
+        found = [chat_db.get_message(sender_uid, mid, public=True) for mid in message_ids]
     except HTTPException:
         raise
+    except chat_db.SourceRemoved as exc:
+        # Hide the whole share: the messages around that answer can repeat what it said.
+        raise HTTPException(status_code=404, detail='Share link expired or not found') from exc
     except Exception as exc:
         raise HTTPException(status_code=503, detail='Shared chat unavailable') from exc
 
     messages = []
-    for mid in message_ids:
-        msg_result = chat_db.get_message(sender_uid, mid)
+    for msg_result in found:
         if msg_result:
             message, _ = msg_result
             messages.append(

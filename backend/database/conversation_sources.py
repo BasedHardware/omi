@@ -106,10 +106,17 @@ def visible_records(uid: str, rows: list[T], *, client, budget=None, summaries: 
     return [row for row, linked in zip(rows, refs) if linked.isdisjoint(removed)]
 
 
-def filter_chat_sources(uid: str, messages: list[dict], *, client) -> set[str]:
+class SourceRemoved(LookupError):
+    """A message refers to a conversation its owner has deleted."""
+
+
+def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False) -> set[str]:
     """Preserve the answer while removing unavailable supplemental references."""
     ids = {key for msg in messages for key in memory_conversation_ids(msg) if isinstance(key, str) and key}
     removed = deleted_ids(uid, ids, client=client) if ids else set()
+    if removed and public:
+        # The text can quote the source, so removing the reference is not enough for a stranger.
+        raise SourceRemoved()
     hydrate = set()
     for msg in messages:
         if 'memories_id' in msg:
