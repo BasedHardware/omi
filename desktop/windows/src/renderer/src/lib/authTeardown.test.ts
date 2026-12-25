@@ -28,7 +28,8 @@ import { cache as goalsCache } from './goalsCache'
 
 const LAST_UID_KEY = 'omi.lastSignedInUid'
 
-const wipeUserData = vi.fn(async () => {})
+const wipeUserData = vi.fn(async (_keep?: unknown) => {})
+const restoreUnsentUserData = vi.fn(async (_uid: string) => 0)
 const byokClearAll = vi.fn(async () => {})
 const byokClearCodex = vi.fn(async () => {})
 const mcpClearKey = vi.fn(async () => {})
@@ -37,6 +38,7 @@ const codingAgentSignOut = vi.fn(async () => ({ connected: false }))
 
 beforeEach(() => {
   wipeUserData.mockClear()
+  restoreUnsentUserData.mockClear()
   byokClearAll.mockClear()
   byokClearCodex.mockClear()
   mcpClearKey.mockClear()
@@ -49,6 +51,7 @@ beforeEach(() => {
   h.resetOnboarding.mockClear()
   ;(globalThis as { window: { omi: unknown } }).window.omi = {
     wipeUserData,
+    restoreUnsentUserData,
     byokClearAll,
     byokClearCodex,
     mcpClearKey,
@@ -157,6 +160,42 @@ describe('reconcileAccountForSignIn — account-switch guard', () => {
     expect(localStorage.getItem(LAST_UID_KEY)).toBe('userB')
     // The uid pointer must survive teardown (it's machine-scoped, not in the
     // user-scoped key list) so the NEXT switch is still detected.
+  })
+
+  it('keeps what the previous account had not uploaded, and restores for the new one after', async () => {
+    localStorage.setItem(LAST_UID_KEY, 'userA')
+
+    await reconcileAccountForSignIn('userB')
+
+    expect(wipeUserData).toHaveBeenCalledWith({ uid: 'userA', recordings: true })
+    expect(restoreUnsentUserData.mock.calls).toEqual([['userB']])
+    expect(wipeUserData.mock.invocationCallOrder[0]).toBeLessThan(
+      restoreUnsentUserData.mock.invocationCallOrder[0]
+    )
+  })
+
+  it('finishes one sign-in before it starts the next', async () => {
+    localStorage.setItem(LAST_UID_KEY, 'userA')
+    let release = (): void => {}
+    wipeUserData.mockImplementationOnce(() => new Promise<void>((r) => (release = r)))
+
+    const first = reconcileAccountForSignIn('userB')
+    const second = reconcileAccountForSignIn('userA')
+    await vi.waitFor(() => expect(wipeUserData).toHaveBeenCalledTimes(1))
+    expect(restoreUnsentUserData).not.toHaveBeenCalled()
+    release()
+    await Promise.all([first, second])
+
+    expect(wipeUserData.mock.calls).toEqual([
+      [{ uid: 'userA', recordings: true }],
+      [{ uid: 'userB', recordings: true }]
+    ])
+    expect(restoreUnsentUserData.mock.calls).toEqual([['userB'], ['userA']])
+  })
+
+  it('still signs in when the kept work cannot be read', async () => {
+    restoreUnsentUserData.mockRejectedValueOnce(new Error('unreadable'))
+    await expect(reconcileAccountForSignIn('userA')).resolves.toBeUndefined()
   })
 
   it('does NOT wipe when the SAME uid re-authenticates (light-401 recovery)', async () => {

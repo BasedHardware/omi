@@ -86,7 +86,7 @@ export async function signInWithProvider(provider: SignInProvider): Promise<User
   return cred.user
 }
 
-export async function signOutUser(): Promise<void> {
+export async function signOutUser(agreedToDeleteRecordings = false): Promise<void> {
   // User-initiated sign-out is the NUCLEAR path (vs the LIGHT session
   // invalidation on a 401 — see authSession.forceReauth): tear down all
   // user-scoped local data FIRST so a second account on this machine can't see
@@ -96,8 +96,9 @@ export async function signOutUser(): Promise<void> {
   // the session is still valid: teardownUserData wipes the local keys, and this
   // DELETE drops the matching backend enrollment so this account isn't left
   // "enrolled" with no keys (which would 403 its own next requests). Best-effort.
+  const uid = auth.currentUser?.uid
   const token = await auth.currentUser?.getIdToken().catch(() => undefined)
-  await teardownUserData()
+  await teardownUserData(uid ? { uid, recordings: !agreedToDeleteRecordings } : undefined)
   if (token) {
     try {
       await window.omi.byokDeactivate(token)

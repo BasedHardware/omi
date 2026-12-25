@@ -81,7 +81,7 @@ export async function requestSignOut(
       if (!(await confirmDelete(left?.length ?? null))) return
       agreed = left ?? 'all'
     }
-    await signOutUser()
+    await signOutUser(agreed !== undefined)
   } finally {
     await window.omi.resumeUploads()
   }

@@ -118,7 +118,8 @@ const omi: OmiBridgeApi = {
     ipcRenderer.invoke('db:markVoiceTurnAcked', idempotencyKey),
   recordVoiceTurnFailure: (idempotencyKey: string, error: string) =>
     ipcRenderer.invoke('db:recordVoiceTurnFailure', idempotencyKey, error),
-  wipeUserData: () => ipcRenderer.invoke('db:wipeUserData'),
+  wipeUserData: (keepUnsent) => ipcRenderer.invoke('db:wipeUserData', keepUnsent),
+  restoreUnsentUserData: (uid) => ipcRenderer.invoke('db:restoreUnsentUserData', uid),
   onRecordHotkey: (cb: (choice: CaptureChoice) => void) => {
     const listener = (_e: Electron.IpcRendererEvent, choice: CaptureChoice): void => cb(choice)
     ipcRenderer.on('recorder:hotkey', listener)

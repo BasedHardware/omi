@@ -21,6 +21,7 @@ import {
 } from './dbRecovery'
 import { captureError } from '../sentry'
 import { wipeUserDataOn } from './dbWipe'
+import { parkUnsentWork, parkedFile, restoreUnsentWork, type ParkingDb } from './parkedUserData'
 import {
   dropLegacyProfile,
   readNewestLegacyProfile,
@@ -151,6 +152,7 @@ import type {
   OcrLine,
   RewindFrame,
   SyncSegment,
+  UnsentWorkOwner,
   UsageCategory,
   VoiceTurnOutboxEntry,
   VoiceTurnOutboxInput
@@ -1006,7 +1008,15 @@ export function setAppMeta(key: string, value: string): void {
 // Clear every user-scoped table on sign-out (see dbWipe.ts for scope + rationale).
 // wipeUserDataOn lives in the better-sqlite3-free dbWipe.ts so it is unit-testable
 // under plain-node vitest, which can't load this module's Electron-ABI native dep.
-export async function wipeUserData(): Promise<void> {
+export async function wipeUserData(keepUnsent?: UnsentWorkOwner): Promise<void> {
+  if (keepUnsent) {
+    try {
+      parkUnsentWork(get() as unknown as ParkingDb, parkedFile(keepUnsent.uid), keepUnsent)
+    } catch (e) {
+      // The next account must still start clean.
+      console.warn('[db] unsent work could not be kept:', (e as Error).message)
+    }
+  }
   wipeUserDataOn(get())
   // BYOK provider keys live in a separate encrypted file (not SQLite), but they
   // are user-scoped too: drop them on an account wipe so a different account on
@@ -1025,6 +1035,11 @@ export async function wipeUserData(): Promise<void> {
   } catch {
     /* best-effort */
   }
+}
+
+/** Give a signed-in account back what wipeUserData kept for it. */
+export function restoreUnsentUserData(uid: string): number {
+  return restoreUnsentWork(get() as unknown as ParkingDb, parkedFile(uid))
 }
 
 export function getFileIndexStats(): { filesIndexed: number; byType: Record<string, number> } {

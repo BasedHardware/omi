@@ -16,6 +16,7 @@ import { resetByokKeys } from './byokKeys'
 import { clearAllPersistedCaches } from './persistentCache'
 import { resetMemoriesCache } from './memoriesCache'
 import { resetGoalsCache } from './goalsCache'
+import type { UnsentWorkOwner } from '../../../shared/types'
 
 // Standalone user-scoped localStorage keys (the device-prefs blob and sidebar
 // collapse state are machine-scoped and NOT listed here).
@@ -24,11 +25,11 @@ const USER_SCOPED_LOCALSTORAGE_KEYS = [
   POST_HISTORY_KEY // from-segments post history (backfill dedupe)
 ]
 
-export async function teardownUserData(): Promise<void> {
+export async function teardownUserData(keepUnsent?: UnsentWorkOwner): Promise<void> {
   // 1. Local SQLite: every table holds user data (conversations + outbox,
   //    captions, local KG, rewind frames, app usage, insights, indexed files).
   try {
-    await window.omi?.wipeUserData?.()
+    await window.omi?.wipeUserData?.(keepUnsent)
   } catch (e) {
     console.warn('[auth-teardown] wipeUserData failed:', (e as Error).message)
   }
@@ -120,8 +121,19 @@ const LAST_UID_KEY = 'omi.lastSignedInUid'
  * does NOT wipe — that is the whole point of the light path. First-ever sign-in
  * (no stored uid) does not wipe. `await` this before mounting the authed shell so
  * hydration can't race the wipe.
+ *
+ * The previous user never got to choose, so what they had not uploaded yet is kept for them
+ * and put back when they sign in again. One at a time: a quick second sign-in must not wipe
+ * before the first has finished restoring.
  */
-export async function reconcileAccountForSignIn(uid: string | null): Promise<void> {
+export function reconcileAccountForSignIn(uid: string | null): Promise<void> {
+  const run = reconciling.then(() => reconcile(uid))
+  reconciling = run.catch(() => undefined)
+  return run
+}
+let reconciling: Promise<void> = Promise.resolve()
+
+async function reconcile(uid: string | null): Promise<void> {
   // Sign-out: keep the stored uid so the next DIFFERENT sign-in is still detected.
   if (!uid) return
   let stored: string | null = null
@@ -132,11 +144,16 @@ export async function reconcileAccountForSignIn(uid: string | null): Promise<voi
   }
   if (stored && stored !== uid) {
     resetOnboarding()
-    await teardownUserData()
+    await teardownUserData({ uid: stored, recordings: true })
   }
   try {
     localStorage.setItem(LAST_UID_KEY, uid)
   } catch {
     /* privacy mode / quota */
+  }
+  try {
+    await window.omi?.restoreUnsentUserData?.(uid)
+  } catch (e) {
+    console.warn('[auth-teardown] restoreUnsentUserData failed:', (e as Error).message)
   }
 }

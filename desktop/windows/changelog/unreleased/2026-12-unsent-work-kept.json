@@ -1,0 +1,3 @@
+{
+  "change": "Fixed recordings and new tasks that had not uploaded yet being deleted when another account signed in; they come back when you sign in again"
+}

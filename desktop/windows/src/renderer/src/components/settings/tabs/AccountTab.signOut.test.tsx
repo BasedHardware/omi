@@ -92,7 +92,7 @@ describe('sign out with pending recordings', () => {
     expect(h.post).toHaveBeenCalledOnce()
     expect(rows.get('local-1')!.syncState).toBe('done')
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(h.signOutUser).toHaveBeenCalledOnce()
+    expect(h.signOutUser.mock.calls).toEqual([[false]])
     expect(h.track.mock.calls[0][0]).toMatchObject({ reason: 'sign_out', outcome: 'recovered' })
   })
 
@@ -125,7 +125,8 @@ describe('sign out with pending recordings', () => {
     await clickSignOut()
     fireEvent.click(button('Sign out and delete'))
     await act(() => vi.advanceTimersByTimeAsync(0))
-    expect(h.signOutUser).toHaveBeenCalledOnce()
+    // Only recordings the user agreed to delete are not kept for them.
+    expect(h.signOutUser.mock.calls).toEqual([[true]])
   })
 
   // A post that stays open until the returned function answers it.

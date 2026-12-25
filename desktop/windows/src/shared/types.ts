@@ -176,6 +176,9 @@ export type SyncSegment = {
   end: number
 }
 
+/** Whose unsent work a wipe keeps. `recordings` is false when they agreed to delete those. */
+export type UnsentWorkOwner = { uid: string; recordings: boolean }
+
 /** Outbox transition persisted via updateLocalConversationSync. */
 export type ConversationSyncPatch = {
   syncState: ConversationSyncState
@@ -772,8 +775,11 @@ export type OmiBridgeApi = {
   recordVoiceTurnFailure: (idempotencyKey: string, error: string) => Promise<void>
   /** Sign-out teardown: delete every user-scoped local table (conversations,
    *  captions, local KG, rewind frames, app usage, insights, indexed files) so a
-   *  different account on this machine starts clean. */
-  wipeUserData: () => Promise<void>
+   *  different account on this machine starts clean. Work that exists only here is kept
+   *  for `keepUnsent`, out of the next account's reach. */
+  wipeUserData: (keepUnsent?: UnsentWorkOwner) => Promise<void>
+  /** After sign-in: put back what wipeUserData kept for this account. */
+  restoreUnsentUserData: (uid: string) => Promise<number>
   // The mic record chord (default Ctrl+Space, rebindable via setRecordHotkey)
   // fires on channel 'recorder:hotkey' from main; the callback receives the
   // capture mode to toggle ('mic'). Returns an unsubscribe function.

@@ -19,7 +19,7 @@ import { listCaptureSources } from './ipc/capture'
 import { isAllowedExternalScheme } from './externalUrl'
 import { installContextMenu } from './contextMenu'
 import { GPU_CONTEXT_LOST_CHANNEL } from '../shared/types'
-import type { ConversationFolder, LiveNote } from '../shared/types'
+import type { ConversationFolder, LiveNote, UnsentWorkOwner } from '../shared/types'
 import {
   isListenSessionOwnedBy,
   registerOmiListenHandlers,
@@ -462,7 +462,8 @@ import {
   pruneOrphanedRewindEmbeddings,
   getDbRecoveryStatus,
   initDatabase,
-  wipeUserData
+  wipeUserData,
+  restoreUnsentUserData
 } from './ipc/db'
 import {
   beginUpload,
@@ -860,7 +861,10 @@ app.whenReady().then(async () => {
   )
   // Sign-out teardown: clear every user-scoped table so a second account on this
   // machine can't see the prior user's local data (renderer authTeardown.ts).
-  ipcMain.handle('db:wipeUserData', async () => wipeUserData())
+  ipcMain.handle('db:wipeUserData', async (_e, keepUnsent?: UnsentWorkOwner) =>
+    wipeUserData(keepUnsent)
+  )
+  ipcMain.handle('db:restoreUnsentUserData', async (_e, uid: string) => restoreUnsentUserData(uid))
   registerOmiListenHandlers((ownerId) => {
     const captureWc = getCaptureWc()
     const mainWc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null
