@@ -92,6 +92,8 @@ func TestAMarkIsAllAnOldRecordingNeedsToBeSaved(t *testing.T) {
 	f := newSessionAudioFixture(t)
 	f.seed("owner", "bss_a", "conv-a", 2) // Published before saving existed: it owes nothing, and no piece has a state.
 	f.add("bss_a", "a", 200, 9)           // Not published yet, so in neither list.
+	// The name every staged piece has (batchobjects). The list takes no other object for its audio.
+	f.exec("UPDATE session_chunks SET object_uri='gs://bucket/owners/o/'||chunk_key||'/audio'")
 	tick, sent := f.saver()
 	tick()
 	f.want("sent without a mark", *sent)
