@@ -453,12 +453,13 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     if (!android ||
         first?.status == DeviceConnectionState.connected ||
         tried.elapsed > const Duration(seconds: 15) ||
-        service.staleBondRecoveryRequired ||
-        BluetoothReadiness.instance.state == BluetoothAdapterState.off) {
+        const {BluetoothAdapterState.off, BluetoothAdapterState.unauthorized}
+            .contains(BluetoothReadiness.instance.state)) {
       return first;
     }
     await Future<void>.delayed(pause);
-    if (cancelled()) return null;
+    // Forgetting the device meanwhile also ends the attempt: a second link would bring it back.
+    if (cancelled() || !service.canAutoReconnectDevice(device.id)) return null;
     service.addAuthorizedDevice(device);
     return service.ensureConnection(device.id, force: true, cancelled: cancelled);
   }
