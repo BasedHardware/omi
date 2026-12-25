@@ -643,6 +643,8 @@ class AppState: ObservableObject {
   /// (`CaptureAttemptOutcomeState`). Non-nil exactly between arming in
   /// `startTranscription` and terminalization in `clearTranscriptionState`.
   var captureAttempt: CaptureAttemptOutcomeState?
+  /// The on-device stop still saving its last words, and the attempt it ends. Every other stop joins it.
+  var runningStop: (attempt: String?, task: Task<Void, Never>)?
   /// Serializes segment persistence so a local duplicate replacement cannot race
   /// the original mic segment's upsert in SQLite.
   var transcriptPersistenceTail: Task<Void, Never>?
@@ -924,7 +926,7 @@ class AppState: ObservableObject {
   /// Detach the session and any local decoders before stopAudioCapture allows a new
   /// start. Only a stop that still owns the UI may feed the live transcript.
   func drainCapture(
-    reason: TranscriptionFinalizationReason, stoppedAt: Date,
+    reason: TranscriptionFinalizationReason, stoppedAt: Date, waitForModel: Bool = false,
     onCurrent: (@MainActor (Int64?) -> Void)? = nil
   ) -> Task<Void, Never> {
     let account = captureAccount
@@ -947,9 +949,10 @@ class AppState: ObservableObject {
     let previousSegments = speakerSegments
     let assignments = liveManualSpeakerPersonMap
     let playback = FloatingBarVoicePlaybackService.shared.recentlySpokenWords
-    let mic = local ? localMicService?.retireForStop(waitForModel: reason == .systemSleep) : nil
+    let waitForModel = waitForModel || reason == .systemSleep
+    let mic = local ? localMicService?.retireForStop(waitForModel: waitForModel) : nil
     let system =
-      local ? localSystemService?.retireForStop(waitForModel: reason == .systemSleep, recheckAfter: mic) : nil
+      local ? localSystemService?.retireForStop(waitForModel: waitForModel, recheckAfter: mic) : nil
     if local {
       localMicService = nil
       localSystemService = nil

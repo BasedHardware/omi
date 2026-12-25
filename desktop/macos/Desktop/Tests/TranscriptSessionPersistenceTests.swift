@@ -563,6 +563,54 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     XCTAssertEqual(words, ["last words"], "saved while the account's own database is still open")
   }
 
+  func testSignOutWaitsForAStopThatIsAlreadyRunning() async throws {
+    let state = AppState()
+    state.servicesCoordinator.removeLifecycleObservers()
+    state.notificationHealthTimer?.invalidate()
+    let id = try await sleepRecording(state)
+    let started = expectation(description: "the first stop is recognizing the last words")
+    let release = holdSleepDecoder(state, started: started)
+    let first = try XCTUnwrap(state.stopTranscription())
+    XCTAssertEqual(state.stopTranscription(), first, "a second press at once joins the first")
+    await fulfillment(of: [started], timeout: 4)
+    let saved = SavedWords()
+    Task {
+      // omi-test-quality: wall-clock-wait -- the recognizer finishes while sign-out is waiting
+      try? await Task.sleep(for: .seconds(1))
+      release.finish()
+    }
+
+    let signedOut = try await signOut { await saved.read(session: id) }
+
+    XCTAssertTrue(signedOut)
+    let words = await saved.words
+    XCTAssertEqual(words, ["last words"])
+  }
+
+  #if DEBUG
+    func testSignOutWaitsForTheSpeechModelToLoad() async throws {
+      let state = AppState()
+      state.servicesCoordinator.removeLifecycleObservers()
+      state.notificationHealthTimer?.invalidate()
+      let id = try await sleepRecording(state)
+      let service = LocalTranscriptionService(onSegments: { _ in })
+      state.localMicService = service
+      service.appendAudio([Int16](repeating: 1600, count: 16000).withUnsafeBufferPointer { Data(buffer: $0) })
+      service.loadModelForTesting {
+        // omi-test-quality: wall-clock-wait -- the model becomes ready while sign-out is waiting
+        try? await Task.sleep(for: .seconds(1))
+        return { _ in .init(text: "last words", confidence: 1, rtfx: 1) }
+      }
+      let saved = SavedWords()
+
+      let signedOut = try await signOut { await saved.read(session: id) }
+
+      XCTAssertTrue(signedOut)
+      let words = await saved.words
+      XCTAssertEqual(words, ["last words"])
+    }
+  #endif
+
   func testAStuckRecognizerDoesNotBlockSignOut() async throws {
     let state = AppState()
     state.servicesCoordinator.removeLifecycleObservers()
@@ -574,6 +622,7 @@ final class TranscriptSessionPersistenceTests: XCTestCase {
     let signedOut = try await signOut {}
 
     XCTAssertTrue(signedOut)
+    XCTAssertNil(state.captureAttempt, "nothing of the recording is left for the next account")
   }
 
   private actor SavedWords {

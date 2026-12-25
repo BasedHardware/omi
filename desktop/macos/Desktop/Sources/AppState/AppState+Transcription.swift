@@ -928,9 +928,11 @@ extension AppState {
   /// The Python backend handles conversation lifecycle automatically when the WebSocket closes.
   /// When `/v4/listen` has announced the backend conversation id, finalize that exact conversation
   /// instead of relying on the user's current in-progress pointer.
+  /// Sign-out sets `waitForModel`: words heard while the speech model loads have no later chance.
   @discardableResult
   func stopTranscription(
     finalizationReason: TranscriptionFinalizationReason = .userStop,
+    waitForModel: Bool = false,
     handoffUnsentPCM: ((Data) -> Void)? = nil
   ) -> Task<Void, Never>? {
     // WS-1: PCM the cloud socket never sent goes to a restarting caller, or is logged.
@@ -955,7 +957,7 @@ extension AppState {
     // already ended in failure must dismiss its banner.
     guard isTranscribing else {
       transcriptionServiceError = nil
-      return nil
+      return runningStop?.task
     }
     preferredMicrophoneReconnectMonitor.stop()
     let meetingCaptureEnd = audioRecordingMode == .onlyMeetings ? meetingDetector?.resumeOffAt : nil
@@ -969,10 +971,12 @@ extension AppState {
       // Leave ownership intact until teardown runs. Sleep may take over
       // before this task gets a turn on the main actor.
       let attempt = captureAttempt?.attemptId
-      return Task { @MainActor in
+      if let runningStop, let attempt, runningStop.attempt == attempt { return runningStop.task }
+      let stop = Task { @MainActor in
         guard self.isTranscribing, self.captureAttempt?.attemptId == attempt else { return }
-        let drain = self.drainCapture(reason: finalizationReason, stoppedAt: meetingCaptureEnd ?? Date()) {
-          sessionId in
+        let drain = self.drainCapture(
+          reason: finalizationReason, stoppedAt: meetingCaptureEnd ?? Date(), waitForModel: waitForModel
+        ) { sessionId in
           // Same stop contract as cloud: hold the Live card's slot with the
           // Saving card until the finalized conversation is loaded as a row.
           self.isFinalizingCapture = sessionId != nil
@@ -1005,6 +1009,8 @@ extension AppState {
         settleUnsent(self.stopAudioCapture())
         await drain.value
       }
+      runningStop = (attempt, stop)
+      return stop
     }
     // Capture session metadata BEFORE clearing state (clearTranscriptionState sets sessionId to nil).
     let sessionCreation = sessionCreationTask
@@ -1691,6 +1697,7 @@ extension AppState {
     }
 
     // Clear segments after finalization
+    runningStop = nil
     speakerSegments = []
     (liveSpeakerPersonMap, liveManualSpeakerPersonMap) = ([:], [:])
     LiveTranscriptMonitor.shared.clear()
