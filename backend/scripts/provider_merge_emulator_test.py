@@ -27,7 +27,7 @@ from config.policy import BatchUnitPolicy
 from database import batch_pipeline_intake
 from database.outbox import EnqueueResult
 from testing.store_fixtures import store_backend  # noqa: F401
-from utils.batch_pipeline import provider_stt_admission
+from utils.batch_pipeline import backlog_release, provider_stt_admission
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
 from utils.batch_pipeline.merge import OrderedMerge
 from utils.batch_pipeline.provider_stt import ProviderSttStage
@@ -188,6 +188,7 @@ def test_pl585_fresh_provider_passes_held_backlog_without_releasing_it(h, monkey
     # Explicit release resumes the retained result, after the fresh log entry.
     monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'false')
     monkeypatch.setenv(RELEASE, 'true')
+    monkeypatch.setattr(backlog_release, 'paid_owner', lambda owner_id: owner_id == h.uid('owner'))
     released = OrderedMerge(h.store, head_wait_seconds=60, catch_up_depth=depth).commit_next(
         h.uid('owner'), SETTLED + 1001
     )
@@ -302,10 +303,11 @@ def test_pl584_a_predecessor_settled_before_fresh_commit_cannot_be_skipped(h, mo
 
 def test_meter_spends_one_token_with_the_result_and_preserves_fresh_chain(h, monkeypatch):
     monkeypatch.setenv('BATCH_PIPELINE_BACKLOG_RELEASE_METER_ENABLED', 'true')
+    monkeypatch.setattr(backlog_release, 'paid_owner', lambda owner_id: True)
     for n in range(2):
         admit(h, f'old-{n}', capture=CAPTURE + n, lag=90_000)
         settle(h, f'old-{n}')
-    heartbeat = SETTLED + 100
+    heartbeat = SETTLED + 300_000  # Older than the historical age, so the release stamps it.
     control = dict(
         state='open',
         rate_per_hour=1,
@@ -321,9 +323,12 @@ def test_meter_spends_one_token_with_the_result_and_preserves_fresh_chain(h, mon
     spent = h.store.run(lambda tx: tx.get('backlog_release', 'gate'))
     assert spent == {**control, 'tokens_used': 1}
     assert merge.commit_next(h.uid('owner'), heartbeat) is None
-    admit(h, 'fresh', capture=CAPTURE + 10)
-    settle(h, 'fresh')
-    fresh = merge.commit_next(h.uid('owner'), heartbeat)
+    # A five-second capture during the drain arrives after the default 60s upload lag.
+    admitted = admit(h, 'fresh', capture=heartbeat + 10)
+    assert admitted['enqueued_at'] > heartbeat and admitted['fresh_capture'] is True
+    settled_at = admitted['enqueued_at'] + 1
+    settle(h, 'fresh', now=settled_at)
+    fresh = merge.commit_next(h.uid('owner'), settled_at)
     assert fresh['segment_id'] == 'fresh' and 'backlog_release' not in fresh
     assert fresh['previous_segment_id'] == 'old-0'
     assert h.store.run(lambda tx: tx.get('backlog_release', 'gate')) == spent

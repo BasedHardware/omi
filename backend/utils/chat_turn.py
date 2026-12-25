@@ -25,6 +25,7 @@ from fastapi import HTTPException
 from utils.closing_streaming_response import ClosingStreamingResponse, closing_async_stream
 import database.chat as chat_db
 import database.notifications as notification_db
+from utils.chat_screen_text import drop_screen_text
 from utils.chat_session_target import resolve_chat_target
 import database.llm_usage as llm_usage_db
 from database.apps import record_app_usage
@@ -416,6 +417,10 @@ def run_chat_turn(uid, surface, session, message, reply_sink, *, principal, opti
             )
         )
     )
+    # Saved before the server removed it on arrival. The stored messages stay as they are.
+    for saved in messages:
+        if saved.sender == MessageSender.human:
+            saved.text = drop_screen_text(saved.text)
 
     def process_message(response: str, callback_data: dict):
         memories = callback_data.get('memories_found', [])

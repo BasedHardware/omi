@@ -163,8 +163,9 @@ func uploadLogin(t *testing.T) (loginUploads, *batch) {
 	u.User = url.UserPassword(role, password)
 	t.Setenv("APID_DATABASE_URL", u.String())
 	open := func() (*batch, error) {
-		b := &batch{uploadObjects: f.objects}
+		b := &batch{uploadObjects: f.objects, docs: f.db.Store, primary: f.primary("")}
 		openErr := b.openUploads(ctx)
+		b.docs = nil // the bench closes it
 		t.Cleanup(func() {
 			if closeErr := b.close(); closeErr != nil {
 				t.Error(closeErr)
@@ -187,12 +188,15 @@ func uploadLogin(t *testing.T) (loginUploads, *batch) {
 	if err != nil {
 		t.Fatalf("upload startup as %s: %v", role, err)
 	}
+	if r.deletions == nil {
+		t.Fatal("startup did not open the delete marks")
+	}
 	var who string
 	var super bool
 	if err = r.uploadPool.QueryRow(ctx, "SELECT current_user, rolsuper FROM pg_roles WHERE rolname=current_user").Scan(&who, &super); err != nil || who != role || super {
 		t.Fatalf("connected as %q super=%v: %v", who, super, err)
 	}
-	f.b.jobs, f.b.audioPool, f.b.uploadPool = r.jobs, r.audioPool, r.uploadPool
+	f.b.jobs, f.b.audioPool, f.b.uploadPool, f.b.deletions = r.jobs, r.audioPool, r.uploadPool, r.deletions
 	f.bind(t)
 	return f, r
 }

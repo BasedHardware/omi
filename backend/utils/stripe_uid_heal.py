@@ -15,6 +15,7 @@ import stripe
 
 from config.refactor_modes import default_on
 from database import redis_db, stripe_checkout
+from database.firestore_read_scope import request_read_budget
 from utils.billing_reads import stripe_read
 from utils.observability.fallback import record_fallback
 
@@ -26,6 +27,8 @@ INTERVAL_SECONDS = 86400
 
 def stripe_binding_guard(uid: str) -> bool:
     """One fresh ops read on the DB executor, shared by webhook and app-open repair."""
+    # The switch has its own 250 ms timeout. Its read must not charge or exhaust the entitlement budget.
+    token = request_read_budget.set(None)
     try:
         return stripe_checkout.rollout(uid, 'stripe_binding_guard') in ('qa', 'canary', 'all')
     except Exception as error:
@@ -39,6 +42,8 @@ def stripe_binding_guard(uid: str) -> bool:
             log=logger,
         )
         return False
+    finally:
+        request_read_budget.reset(token)
 
 
 def claim(uid: str) -> bool:

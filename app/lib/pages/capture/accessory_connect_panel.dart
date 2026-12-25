@@ -88,7 +88,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
         widget.connect?.call(device) ?? context.read<OnboardingProvider>().connectAuthorizedDevice(device),
     // Tests inject [connect]; only the real path gives a failed pick's access back.
     release: (device) async {
-      if (widget.connect == null) await releaseAccessory(device);
+      if (widget.connect == null) await releaseAccessory(device, _onboarding!);
     },
     devices: widget.devices ?? _loadAuthorizedDevices,
     nearby: widget.nearby ?? AccessorySetup.instance.nearby,
@@ -102,6 +102,9 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
   )..addListener(_onFlow);
   StreamSubscription<AccessoryEvent>? _events;
   bool _left = false;
+
+  /// Read up front: leaving the page releases a pick from [dispose], where the context is gone.
+  OnboardingProvider? _onboarding;
   bool _reportedSavedAuthorization = false;
 
   Future<List<BtDevice>> _loadAuthorizedDevices() {
@@ -146,6 +149,7 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
   @override
   void initState() {
     super.initState();
+    if (widget.connect == null) _onboarding = context.read<OnboardingProvider>();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_flow.loadChoices());
     // Removed in Settings → the app → Accessories, or added by the picker: list what is set up now.
