@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"log/slog"
 	"net"
 	"net/http"
@@ -45,9 +44,9 @@ const ageSQL = `DO $$ DECLARE c record; BEGIN
 END $$`
 
 // benchRowsSQL is what the session log knows about one owner's audio.
-const benchRowsSQL = `SELECT COALESCE(json_agg(r), '[]')::text FROM (
-	SELECT c.*, s.conversation_id, s.deleted_at AS session_deleted_at, s.empty_at, s.revision, s.flushed
-	FROM session_chunks c LEFT JOIN sessions s ON s.uid = c.uid AND s.session_id = c.session_id WHERE c.uid = $1) r`
+const benchRowsSQL = `SELECT COALESCE(json_agg(to_jsonb(c) || jsonb_build_object('conversation_id', s.conversation_id,
+		'session_deleted_at', s.deleted_at, 'empty_at', s.empty_at, 'revision', s.revision, 'flushed', s.flushed)), '[]')::text
+	FROM session_chunks c LEFT JOIN sessions s ON s.uid = c.uid AND s.session_id = c.session_id WHERE c.uid = $1`
 
 // TestServeRecordingBench runs the real workerd session runtime for backend/testing/lifecycle_sim,
 // which calls its passes one at a time and kills this process between and inside them. Storage and
@@ -127,7 +126,7 @@ func serveFaultyFirestore(t *testing.T, emulator, bench string) string {
 	protocols.SetUnencryptedHTTP2(true)
 	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: emulator})
 	proxy.Transport, proxy.FlushInterval = &http.Transport{Protocols: &protocols}, -1
-	proxy.ErrorLog = log.New(io.Discard, "", 0)
+	proxy.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, slog.LevelError)
 	proxy.ModifyResponse = func(response *http.Response) error {
 		if !strings.HasSuffix(response.Request.URL.Path, "/BeginTransaction") {
 			return nil
@@ -192,7 +191,7 @@ func commitFault(ctx context.Context, bench string) string {
 		return ""
 	}
 	mode, err := io.ReadAll(response.Body)
-	if err := errors.Join(err, response.Body.Close()); err != nil {
+	if errors.Join(err, response.Body.Close()) != nil {
 		return ""
 	}
 	return string(mode)
