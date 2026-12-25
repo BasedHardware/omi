@@ -184,6 +184,19 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(increase(omi_conversations_v3_owner_deletions_total{cluster=\"__run__\",age=\"overdue\"}[6h])) or vector(0)",
+      "file": "alerts/backend-sync.json",
+      "issues": [],
+      "metrics": [
+        "omi_conversations_v3_owner_deletions_total"
+      ],
+      "owner_title": "Sound of a conversation the owner deleted is still stored after 48 hours",
+      "owner_uid": "omi-v3-owner-deletion-overdue",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "sum(increase(omi_capture_retry_cap_total{outcome=\"quarantine\"}[30m])) or vector(0)",
       "file": "alerts/backlog-state-machine.json",
       "issues": [],
@@ -7633,7 +7646,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 494
+    "query_consumers": 495
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

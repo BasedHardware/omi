@@ -29,7 +29,7 @@ from google.api_core.exceptions import NotFound, ServiceUnavailable  # noqa: E40
 from google.protobuf.timestamp_pb2 import Timestamp  # noqa: E402
 
 from config import reliability_experiments, sync_reprocess  # noqa: E402
-from database import conversations_v3 as store, conversations_v3_leases as leases  # noqa: E402
+from database import conversations_v3 as store, conversations_v3_leases as leases, recording_deletions  # noqa: E402
 from database import conversations_v3_processing as writers  # noqa: E402
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION  # noqa: E402
 from database.conversation_tombstones import COLLECTION as TOMBSTONES  # noqa: E402
@@ -162,6 +162,7 @@ def inline(monkeypatch):
 
     for module in (service, memory, handoff, created):
         monkeypatch.setattr(module, 'run_blocking', run)
+    monkeypatch.setattr(recording_deletions, 'next_waits', lambda *_args, **_kwargs: [])
 
 
 # ---- the table and the switch ---------------------------------------------------------------------

@@ -2857,7 +2857,7 @@ def delete_conversation_endpoint(
                     wait_seconds=20.0,
                     peer_kinds=frozenset({'audio_conversation_deletion'}),
                 ):
-                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True)
+                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True, by_owner=True)
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                     if not retraction_can_be_skipped(
                         uid, conversation_id, memory_service=memory_service, db_client=db_client
@@ -2879,7 +2879,7 @@ def delete_conversation_endpoint(
                 peer_kinds=frozenset({'explicit_memory_deletion'}),
             ):
                 if not cascade:
-                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True)
+                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True, by_owner=True)
                     delete_owner_prompt_embedding_cache(uid, conversation_id)
                 source_ids = list(conversation.get('sync_merged_from') or [])
                 if os.getenv('BUCKET_CANONICAL_AUDIO'):

@@ -18,6 +18,8 @@ from database import live_privacy_lease
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
+# Only the owner's own delete requests write this. A tombstone without it proves nothing about who deleted.
+OWNER_DELETED_FIELD = 'deleted_by_owner'
 
 
 class ConversationDeleteTargetChanged(RuntimeError):
@@ -89,12 +91,13 @@ def deletion_metadata(conversation_id: str, row: dict, now: datetime) -> dict:
     return marker
 
 
-def _tombstone_payload(conversation_id: str, row: dict) -> dict:
+def _tombstone_payload(conversation_id: str, row: dict, *, by_owner: bool) -> dict:
     # Store identity only, never transcript, structured data, or calendar identity.
     external = row.get('external_data') or {}
     return {
         **deletion_metadata(conversation_id, row, datetime.now(timezone.utc)),
         'client_session_id': external.get('from_segments_client_session_id'),
+        **({OWNER_DELETED_FIELD: True} if by_owner else {}),
     }
 
 
@@ -172,7 +175,7 @@ def accept_deletion(
             if source and source != conversation_id and str(source) not in sources:
                 sources.append(str(source))
         if not tombstone_exists:
-            payload = _tombstone_payload(conversation_id, row)
+            payload = _tombstone_payload(conversation_id, row, by_owner=True)
             if legal_hold_deferred:
                 payload['legal_hold_deferred'] = True
                 payload['erasure_armed'] = arm_erasure or prior_owed
@@ -320,7 +323,8 @@ def _in_transaction(client: Any, body: Any) -> Any:
 
 
 @cache_writer('tombstone_negative_cache')
-def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False) -> None:
+def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = False, by_owner: bool = False) -> None:
+    """``by_owner``: the owner asked for this delete. A merge or a repair that removes a conversation leaves it out."""
     from database.go_conversation_purge import GO_SESSION_BINDING, arm
     from database.session_audio_purge_jobs import covered_by_delete, schedule
 
@@ -356,7 +360,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
                 if not snapshot.exists and not fields.get('post_window'):
                     stage_queue_rows(transaction, 'conversation_batch_purge', 'in')
             if not tombstone.exists:
-                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row))
+                transaction.create(tombstone_ref, _tombstone_payload(conversation_id, row, by_owner=by_owner))
             # A retried delete preserves the original tombstone and re-arms both passes.
             arm(transaction, db, uid, conversation_id, row)
             for reference, fields in obligations:
@@ -368,7 +372,7 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
         row = _in_transaction(db, body)
     else:
         row = conversation_ref.get().to_dict() or {}
-        tombstone_payload = _tombstone_payload(conversation_id, row)
+        tombstone_payload = _tombstone_payload(conversation_id, row, by_owner=by_owner)
         if row.get(GO_SESSION_BINDING):
             try:
                 batch = db.batch()

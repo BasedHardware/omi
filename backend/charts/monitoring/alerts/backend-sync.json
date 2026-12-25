@@ -2032,5 +2032,135 @@
       ]
     },
     "record": null
+  },
+  {
+    "uid": "omi-v3-owner-deletion-overdue",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Backend-sync",
+    "title": "Sound of a conversation the owner deleted is still stored after 48 hours",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 21600,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(increase(omi_conversations_v3_owner_deletions_total{cluster=\"__run__\",age=\"overdue\"}[6h])) or vector(0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "math"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "C",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "reducer": "last",
+          "refId": "D",
+          "type": "reduce"
+        }
+      }
+    ],
+    "updated": "2026-12-25T10:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "30m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "An owner deleted a conversation at least 48 hours ago and the step that erases its sound keeps failing, so the sound is still stored",
+      "threshold": "sum(increase(omi_conversations_v3_owner_deletions_total{age=overdue}[6h])) > 0, for 30m. A waiting recording is counted when its turn comes: every sweep up to 100 waits, about every 50 minutes at 1,000",
+      "user_impact": "Sound of a conversation the owner deleted is still stored. The conversation itself is gone from the app.",
+      "scope": "gmp-cloud-run omi_conversations_v3_owner_deletions_total from the v3 sweep on backend-sync (utils/conversations/v3/deletion_finish.py). Reads recording_deletion_waits.",
+      "verification": "Group by reason. unreadable: the words, a time or the hold record could not be read. waiting: the audio purge is armed and keeps failing, or something still writes to the recording. All other reasons keep the recording on purpose and are never overdue. Series absent until this change is serving; provision after backend-sync has rolled",
+      "safe_next_action": "Find why that step fails: omi_conversations_v3_audio_purges_total for waiting, the sweep log for unreadable. The sweep retries by itself. Never delete a wait or a recording by hand. CONVERSATIONS_V3_FINISH_OWNER_DELETIONS=off stops the step.",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "backend-sync",
+      "impact": "infrastructure",
+      "severity": "ticket",
+      "instatus_component": "api",
+      "alert_identity": "omi-v3-owner-deletion-overdue",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "conversations-v3"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
   }
 ]

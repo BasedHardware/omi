@@ -186,6 +186,16 @@ def store(monkeypatch):
         yield store
 
 
+def test_only_a_delete_the_owner_asked_for_says_so_and_a_retry_never_adds_it(store):
+    path = 'users/u/deleted_conversations/c'
+    tombstones.record_deletion('u', 'c')
+    tombstones.record_deletion('u', 'c', by_owner=True)
+    assert tombstones.OWNER_DELETED_FIELD not in store.rows[path]
+    del store.rows[path]
+    tombstones.record_deletion('u', 'c', by_owner=True)
+    assert store.rows[path][tombstones.OWNER_DELETED_FIELD] is True
+
+
 def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store):
     tombstones.record_deletion('u', 'c')
     row = store.rows['users/u/deleted_conversations/c']
