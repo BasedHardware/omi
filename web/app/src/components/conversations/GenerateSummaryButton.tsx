@@ -328,6 +328,44 @@ export function GenerateSummaryButton({
     }
   };
 
+  const renderTemplate = (app: App) => (
+    <button
+      key={app.id}
+      onClick={() => handleGenerateSummary(app.id)}
+      disabled={!!generating}
+      className={cn(
+        'w-full flex items-center gap-3 p-3 rounded-lg',
+        'text-left transition-all duration-150',
+        'hover:bg-bg-tertiary',
+        generating === app.id && 'bg-white/[0.08]',
+        generating && generating !== app.id && 'opacity-50',
+      )}
+    >
+      {app.image ? (
+        <img
+          src={app.image}
+          alt={app.name}
+          className="w-10 h-10 rounded-lg object-cover flex-shrink-0"
+        />
+      ) : (
+        <div className="w-10 h-10 rounded-lg bg-white/[0.14] flex items-center justify-center flex-shrink-0">
+          <Sparkles className="w-5 h-5 text-text-primary" />
+        </div>
+      )}
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-medium text-text-primary truncate">{app.name}</p>
+        {app.description && (
+          <p className="text-xs text-text-tertiary truncate">{app.description}</p>
+        )}
+      </div>
+      {generating === app.id ? (
+        <Loader2 className="w-4 h-4 animate-spin text-text-primary flex-shrink-0" />
+      ) : existingAppIds.has(app.id) ? (
+        <span className="text-xs text-text-quaternary flex-shrink-0">Generated</span>
+      ) : null}
+    </button>
+  );
+
   // Always show button (for test prompt even if no apps)
   const hasApps = availableAppIds.length > 0;
 
@@ -463,49 +501,7 @@ export function GenerateSummaryButton({
                     <p className="px-3 py-1.5 text-xs font-medium text-text-tertiary uppercase tracking-wide">
                       Suggested Templates
                     </p>
-                    {apps.map((app) => (
-                      <button
-                        key={app.id}
-                        onClick={() => handleGenerateSummary(app.id)}
-                        disabled={!!generating}
-                        className={cn(
-                          'w-full flex items-center gap-3 p-3 rounded-lg',
-                          'text-left transition-all duration-150',
-                          'hover:bg-bg-tertiary',
-                          generating === app.id && 'bg-white/[0.08]',
-                          generating && generating !== app.id && 'opacity-50',
-                        )}
-                      >
-                        {app.image ? (
-                          <img
-                            src={app.image}
-                            alt={app.name}
-                            className="w-10 h-10 rounded-lg object-cover flex-shrink-0"
-                          />
-                        ) : (
-                          <div className="w-10 h-10 rounded-lg bg-white/[0.14] flex items-center justify-center flex-shrink-0">
-                            <Sparkles className="w-5 h-5 text-text-primary" />
-                          </div>
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-text-primary truncate">
-                            {app.name}
-                          </p>
-                          {app.description && (
-                            <p className="text-xs text-text-tertiary truncate">
-                              {app.description}
-                            </p>
-                          )}
-                        </div>
-                        {generating === app.id ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-text-primary flex-shrink-0" />
-                        ) : existingAppIds.has(app.id) ? (
-                          <span className="text-xs text-text-quaternary flex-shrink-0">
-                            Generated
-                          </span>
-                        ) : null}
-                      </button>
-                    ))}
+                    {apps.map(renderTemplate)}
                   </div>
                 )}
 
@@ -515,49 +511,7 @@ export function GenerateSummaryButton({
                     <p className="px-3 py-1.5 text-xs font-medium text-text-tertiary uppercase tracking-wide">
                       Your Templates
                     </p>
-                    {userTemplates.map((app) => (
-                      <button
-                        key={app.id}
-                        onClick={() => handleGenerateSummary(app.id)}
-                        disabled={!!generating}
-                        className={cn(
-                          'w-full flex items-center gap-3 p-3 rounded-lg',
-                          'text-left transition-all duration-150',
-                          'hover:bg-bg-tertiary',
-                          generating === app.id && 'bg-white/[0.08]',
-                          generating && generating !== app.id && 'opacity-50',
-                        )}
-                      >
-                        {app.image ? (
-                          <img
-                            src={app.image}
-                            alt={app.name}
-                            className="w-10 h-10 rounded-lg object-cover flex-shrink-0"
-                          />
-                        ) : (
-                          <div className="w-10 h-10 rounded-lg bg-white/[0.14] flex items-center justify-center flex-shrink-0">
-                            <Sparkles className="w-5 h-5 text-text-primary" />
-                          </div>
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <p className="text-sm font-medium text-text-primary truncate">
-                            {app.name}
-                          </p>
-                          {app.description && (
-                            <p className="text-xs text-text-tertiary truncate">
-                              {app.description}
-                            </p>
-                          )}
-                        </div>
-                        {generating === app.id ? (
-                          <Loader2 className="w-4 h-4 animate-spin text-text-primary flex-shrink-0" />
-                        ) : existingAppIds.has(app.id) ? (
-                          <span className="text-xs text-text-quaternary flex-shrink-0">
-                            Generated
-                          </span>
-                        ) : null}
-                      </button>
-                    ))}
+                    {userTemplates.map(renderTemplate)}
                   </div>
                 )}
 
@@ -726,19 +680,19 @@ export function GenerateSummaryButton({
               </>
             )}
 
-            {/* Create Template View */}
-            {viewMode === 'create' && (
+            {/* Create Template View, also used to save a tested prompt */}
+            {(viewMode === 'create' || viewMode === 'save') && (
               <>
                 {/* Header */}
                 <div className="flex items-center gap-2 p-3 border-b border-bg-tertiary">
                   <button
-                    onClick={() => setViewMode('apps')}
+                    onClick={() => setViewMode(viewMode === 'save' ? 'result' : 'apps')}
                     className="p-1 rounded-md hover:bg-bg-tertiary transition-colors"
                   >
                     <ArrowLeft className="w-4 h-4 text-text-tertiary" />
                   </button>
                   <span className="text-sm font-medium text-text-primary flex-1">
-                    Create Template
+                    {viewMode === 'save' ? 'Save as Template' : 'Create Template'}
                   </span>
                   <button
                     onClick={handleClose}
@@ -785,138 +739,11 @@ export function GenerateSummaryButton({
                     <textarea
                       value={templatePrompt}
                       onChange={(e) => setTemplatePrompt(e.target.value)}
-                      placeholder="e.g., Extract all action items, decisions made, and key takeaways from this conversation..."
-                      rows={4}
-                      className={cn(
-                        'w-full p-3 rounded-lg resize-none',
-                        'bg-bg-tertiary border border-bg-quaternary',
-                        'text-sm text-text-primary placeholder:text-text-quaternary',
-                        'focus:outline-none focus:ring-2 focus:ring-white/25',
-                      )}
-                    />
-                  </div>
-
-                  {/* Public/Private Toggle */}
-                  <button
-                    onClick={() => setIsPublic(!isPublic)}
-                    className={cn(
-                      'w-full flex items-center gap-3 p-3 rounded-lg',
-                      'text-left transition-all duration-150',
-                      'bg-bg-tertiary hover:bg-bg-quaternary',
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        'w-10 h-10 rounded-lg flex items-center justify-center flex-shrink-0',
-                        isPublic ? 'bg-green-500/20' : 'bg-bg-quaternary',
-                      )}
-                    >
-                      {isPublic ? (
-                        <Globe className="w-5 h-5 text-green-400" />
-                      ) : (
-                        <Lock className="w-5 h-5 text-text-tertiary" />
-                      )}
-                    </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-medium text-text-primary">
-                        {isPublic ? 'Public' : 'Private'}
-                      </p>
-                      <p className="text-xs text-text-tertiary">
-                        {isPublic
-                          ? 'Anyone can discover your template'
-                          : 'Only you can use this template'}
-                      </p>
-                    </div>
-                  </button>
-
-                  {/* Create Button */}
-                  <button
-                    onClick={handleCreateTemplate}
-                    disabled={
-                      !templateName.trim() || !templatePrompt.trim() || creatingTemplate
-                    }
-                    className={cn(
-                      'w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg',
-                      'text-sm font-medium transition-all duration-150',
-                      'bg-text-primary hover:bg-text-primary/90 text-bg-primary',
-                      'disabled:opacity-50 disabled:cursor-not-allowed',
-                    )}
-                  >
-                    {creatingTemplate ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Creating...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Plus className="w-4 h-4" />
-                        <span>Create Template</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </>
-            )}
-
-            {/* Save as Template View (after testing prompt) */}
-            {viewMode === 'save' && (
-              <>
-                {/* Header */}
-                <div className="flex items-center gap-2 p-3 border-b border-bg-tertiary">
-                  <button
-                    onClick={() => setViewMode('result')}
-                    className="p-1 rounded-md hover:bg-bg-tertiary transition-colors"
-                  >
-                    <ArrowLeft className="w-4 h-4 text-text-tertiary" />
-                  </button>
-                  <span className="text-sm font-medium text-text-primary flex-1">
-                    Save as Template
-                  </span>
-                  <button
-                    onClick={handleClose}
-                    className="p-1 rounded-md hover:bg-bg-tertiary transition-colors"
-                  >
-                    <X className="w-4 h-4 text-text-tertiary" />
-                  </button>
-                </div>
-
-                {/* Error message */}
-                {error && (
-                  <div className="p-3 bg-error/10 border-b border-error/20 text-error text-sm">
-                    {error}
-                  </div>
-                )}
-
-                {/* Form */}
-                <div className="p-3 space-y-4">
-                  {/* Template Name */}
-                  <div>
-                    <label className="block text-xs font-medium text-text-tertiary mb-1.5">
-                      Template Name
-                    </label>
-                    <input
-                      ref={templateNameInputRef}
-                      type="text"
-                      value={templateName}
-                      onChange={(e) => setTemplateName(e.target.value)}
-                      placeholder="e.g., Meeting Action Items"
-                      className={cn(
-                        'w-full p-3 rounded-lg',
-                        'bg-bg-tertiary border border-bg-quaternary',
-                        'text-sm text-text-primary placeholder:text-text-quaternary',
-                        'focus:outline-none focus:ring-2 focus:ring-white/25',
-                      )}
-                    />
-                  </div>
-
-                  {/* Prompt (pre-filled, editable) */}
-                  <div>
-                    <label className="block text-xs font-medium text-text-tertiary mb-1.5">
-                      Prompt
-                    </label>
-                    <textarea
-                      value={templatePrompt}
-                      onChange={(e) => setTemplatePrompt(e.target.value)}
+                      placeholder={
+                        viewMode === 'create'
+                          ? 'e.g., Extract all action items, decisions made, and key takeaways from this conversation...'
+                          : undefined
+                      }
                       rows={4}
                       className={cn(
                         'w-full p-3 rounded-lg resize-none',
