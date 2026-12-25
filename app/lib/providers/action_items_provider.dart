@@ -817,7 +817,7 @@ class ActionItemsProvider extends ChangeNotifier {
         }
         SiriIntegration.current.queueUpsertTasks([updatedItem]);
         _reminders.sync([updatedItem]);
-        _pushUpdateToAppleReminder(item, dueDate: dueDate);
+        _pushUpdateToAppleReminder(item, dueDate: dueDate, clearDueDate: dueDate == null);
         return true;
       } else {
         // Revert on failure — re-find index in case list changed during await
@@ -1228,7 +1228,8 @@ class ActionItemsProvider extends ChangeNotifier {
   }
 
   /// Push a field update to the linked Apple Reminder immediately.
-  void _pushUpdateToAppleReminder(ActionItemWithMetadata item, {bool? completed, String? title, DateTime? dueDate}) {
+  void _pushUpdateToAppleReminder(ActionItemWithMetadata item,
+      {bool? completed, String? title, DateTime? dueDate, bool clearDueDate = false}) {
     if (!PlatformService.isApple) return;
     if (item.appleReminderId == null || item.appleReminderId!.isEmpty) return;
 
@@ -1237,6 +1238,7 @@ class ActionItemsProvider extends ChangeNotifier {
       completed: completed,
       title: title,
       dueDate: dueDate,
+      clearDueDate: clearDueDate,
     );
   }
 
