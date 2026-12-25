@@ -19,7 +19,7 @@ The original env levers default **on**. The polling controls below default **off
 | `OMI_EXTERNAL_LIST_METRICS_ENABLED` | Stop the four-route HTTP outcome counter. |
 | `OMI_EXTERNAL_LIST_CACHE_ENABLED` | Bypass all response cache reads/writes; run the original handlers. |
 | `OMI_MCP_MEMORY_LIST_BUDGET_ENABLED` | Restore the prior growing-prefix MCP compatibility scan with no shared budget. |
-| `OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED` | Restore unbudgeted Developer conversation offsets and omit new guidance/truncation headers. |
+| `OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED` | Restore unbudgeted Developer conversation list reads and omit new guidance/truncation headers. |
 | `OMI_STAGED_TASK_PROMOTE_EMPTY_CACHE_ENABLED` | Restore control + full projection for every staged promote poll. |
 
 Full behavior rollback also disables the four round-2 levers documented in the linked runbook. Deployment state: the adaptive polling cache is enabled for 5% of API keys on the Cloud Run backend (#24623, 2026-11-04); enrolled fast pollers can receive list data up to the disclosed 60/120/300s old after a write.

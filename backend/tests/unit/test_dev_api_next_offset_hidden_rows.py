@@ -280,7 +280,7 @@ def budgeted(request, api, monkeypatch):
     _, _, developer = api
     if request.param:
         budget = SimpleNamespace(truncated=False, observe=lambda *a, **k: None)
-        monkeypatch.setattr(developer.external_lists, "developer_conversation_offset_budget", lambda *a, **k: budget)
+        monkeypatch.setattr(developer.external_lists, "developer_conversation_list_budget", lambda *a, **k: budget)
     return HIDDEN_CAP_BUDGETED if request.param else HIDDEN_CAP_UNBUDGETED
 
 

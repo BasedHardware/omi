@@ -30,6 +30,7 @@ from enum import Enum
 from typing import Any, List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Request, Response
+from google.api_core.exceptions import DeadlineExceeded
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, ValidationError, field_validator, model_serializer
 
 import database.folders as folders_db
@@ -1605,7 +1606,7 @@ def get_conversations(
             logger.error(f"Invalid category in developer conversations: {type(e).__name__}")
             raise HTTPException(status_code=400, detail="Invalid category. Please provide a valid category.")
 
-        budget = external_lists.developer_conversation_offset_budget(request, response, offset, auth)
+        budget = external_lists.developer_conversation_list_budget(request, response, auth)
         cached = (
             external_lists.cached_external_list(request, response, auth, locals())
             if not home_transcription_presentation_gate_enabled()
@@ -1615,6 +1616,8 @@ def get_conversations(
             rows = json.loads(bytes(cached.body))
             # A hidden row invalidates the cached body and its pagination headers.
             if not deleted_ids(uid, [row.get('id') for row in rows], budget=budget):
+                if budget is not None:
+                    finish_list_budget(cached, budget)
                 status = 200
                 returned_count = len(rows)
                 return cached
@@ -1725,9 +1728,13 @@ def get_conversations(
         status = 200
         returned_count = len(valid_conversations)
         return valid_conversations
-    except ConversationMarkersUnavailable as exc:
+    except (ConversationMarkersUnavailable, ListReadBudgetExhausted, DeadlineExceeded) as exc:
         status = 503
-        raise HTTPException(status, detail='Conversations temporarily unavailable') from exc
+        raise HTTPException(
+            status,
+            detail='Conversation list temporarily unavailable. Retry shortly.',
+            headers={'Retry-After': '60'},
+        ) from exc
     except HTTPException as e:
         status = e.status_code
         returned_count = 0 if returned_count is None else returned_count

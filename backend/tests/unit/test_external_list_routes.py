@@ -3,12 +3,15 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import DeadlineExceeded
 
+from database import _client as database_client
+from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 from dependencies import ApiKeyAuth
 from routers import developer, mcp
 from utils import external_list_reads as cache
@@ -16,7 +19,7 @@ from utils.mcp_server.cursors import encode_cursor
 from utils.mcp_server.handlers import memories as memory_handlers
 from utils.observability.external_lists import ExternalListMetricsMiddleware
 from utils.other import list_budget as budgets
-from utils.other.list_budget import ListReadBudget
+from utils.other.list_budget import ListReadBudget, ListReadBudgetExhausted
 from tests.unit.test_external_list_cache import FakeRedis, immediate_population
 
 PATHS = ['/v1/dev/user/conversations', '/v1/dev/user/memories', '/v1/dev/user/action-items', '/v1/mcp/memories']
@@ -264,6 +267,139 @@ def test_conversation_offset_budget_guidance_truncation_and_off_switch(routes, m
     assert 'X-Omi-List-Truncated' not in off.headers and 'X-Pagination-Guidance' not in off.headers
     assert 'budget' not in getattr(calls, origin).call_args.kwargs
     assert 'X-Omi-Has-More' in off.headers
+
+
+def test_developer_conversation_budget_covers_first_page_cursor_and_transcript(routes, monkeypatch):
+    client, _, calls, _ = routes
+    monkeypatch.setenv('OMI_EXTERNAL_LIST_CACHE_ENABLED', 'false')
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+
+    for params, origin in (
+        ({'limit': 100}, 'cards'),
+        ({'limit': 200}, 'cards'),
+        ({'cursor': 'opaque-position'}, 'cards'),
+        ({'include_transcript': 'true'}, 'legacy'),
+        ({'folder_id': 'folder-1', 'starred': 'false'}, 'legacy'),
+    ):
+        response = client.get(PATHS[0], params=params)
+        assert response.status_code == 200, response.text
+        budget = getattr(calls, origin).call_args.kwargs['budget']
+        assert isinstance(budget, ListReadBudget)
+        assert budget.route == 'developer-conversations'
+
+
+def test_cached_developer_conversation_body_uses_a_bounded_marker_check(routes, monkeypatch):
+    client, _, _, _ = routes
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+    cached = Response(content=b'[]', media_type='application/json')
+    marker_check = Mock(return_value=set())
+    monkeypatch.setattr(developer.external_lists, 'cached_external_list', lambda *args: cached)
+    monkeypatch.setattr(developer, 'deleted_ids', marker_check)
+
+    response = client.get(PATHS[0])
+
+    assert response.status_code == 200
+    assert marker_check.call_args.kwargs['budget'].route == 'developer-conversations'
+
+
+@pytest.mark.parametrize('surface', ['cards', 'transcript'])
+@pytest.mark.parametrize(
+    'failure',
+    [
+        ConversationMarkersUnavailable('marker timeout'),
+        ListReadBudgetExhausted('deadline'),
+        DeadlineExceeded('read deadline'),
+    ],
+    ids=['marker-timeout', 'budget-exhausted', 'read-deadline'],
+)
+def test_developer_list_failures_return_a_retryable_503(routes, monkeypatch, surface, failure):
+    client, _, _, _ = routes
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+
+    def fail(*args, **kwargs):
+        raise failure
+
+    if surface == 'cards':
+        monkeypatch.setattr(developer, 'conversation_cards_page_core', fail)
+        params = {'limit': 100}
+    else:
+        monkeypatch.setattr(developer.conversations_db, 'get_conversations_without_photos', fail)
+        params = {'include_transcript': 'true'}
+
+    response = client.get(PATHS[0], params=params)
+
+    assert response.status_code == 503, response.text
+    assert response.json() == {'detail': 'Conversation list temporarily unavailable. Retry shortly.'}
+    assert response.headers['Retry-After'] == '60'
+
+
+@pytest.mark.parametrize(
+    'outcomes,status,calls',
+    [
+        ([DeadlineExceeded('first attempt'), [SimpleNamespace(id='c1', exists=False)]], 200, 2),
+        ([DeadlineExceeded('first attempt'), DeadlineExceeded('second attempt')], 503, 2),
+    ],
+    ids=['retry-succeeds', 'second-attempt-times-out'],
+)
+def test_cached_marker_timeout_retries_within_the_request_budget(routes, monkeypatch, outcomes, status, calls):
+    client, _, _, _ = routes
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '100')
+    cached = Response(content=b'[{"id":"c1"}]', media_type='application/json')
+    monkeypatch.setattr(developer.external_lists, 'cached_external_list', lambda *args: cached)
+
+    marker_collection = MagicMock()
+    fake_client = MagicMock()
+    fake_client.collection.return_value.document.return_value.collection.return_value = marker_collection
+    outcomes_iter = iter(outcomes)
+    calls_seen = []
+
+    def get_all(*args, **kwargs):
+        calls_seen.append(kwargs)
+        result = next(outcomes_iter)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    fake_client.get_all.side_effect = get_all
+    monkeypatch.setattr(database_client, 'db', fake_client)
+    monkeypatch.setattr(developer, 'deleted_ids', deleted_ids)
+
+    response = client.get(PATHS[0])
+
+    assert response.status_code == status, response.text
+    assert len(calls_seen) == calls
+    assert all(0 < call['timeout'] <= 2 for call in calls_seen)
+    if status == 503:
+        assert response.json() == {'detail': 'Conversation list temporarily unavailable. Retry shortly.'}
+        assert response.headers['Retry-After'] == '60'
+
+
+def test_cached_marker_budget_exhaustion_stops_before_an_unbudgeted_retry(routes, monkeypatch):
+    client, _, _, _ = routes
+    monkeypatch.setenv('OMI_DEV_CONVERSATION_LIST_BUDGET_ENABLED', 'true')
+    monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', '10')
+    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '1')
+    monkeypatch.setattr(
+        developer.external_lists,
+        'cached_external_list',
+        lambda *args: Response(content=b'[{"id":"c1"}]', media_type='application/json'),
+    )
+    fake_client = MagicMock()
+    fake_client.collection.return_value.document.return_value.collection.return_value = MagicMock()
+    fake_client.get_all.side_effect = DeadlineExceeded('marker timeout')
+    monkeypatch.setattr(database_client, 'db', fake_client)
+    monkeypatch.setattr(developer, 'deleted_ids', deleted_ids)
+
+    response = client.get(PATHS[0])
+
+    assert response.status_code == 503, response.text
+    assert response.headers['Retry-After'] == '60'
+    assert fake_client.get_all.call_count == 1
 
 
 def test_mcp_budget_truncation_and_off_switch(routes, monkeypatch):
