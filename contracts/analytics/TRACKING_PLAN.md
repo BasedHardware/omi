@@ -226,6 +226,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | captureRecoveryObserved | Capture Recovery Observed | kind, trigger | active | capture-recovery |
 | pendantFramesDropped | Pendant Frames Dropped | count, reason | active | wal-backlog-health |
 | mobileHeldWalBacklog | Mobile Held WAL Backlog | trigger, held_wal_count, oldest_held_age_s, hold_flag_on, hold_state, cohort | active | mobile-held-wal-backlog |
+| walLocalFailuresDaily | WAL Local Failures Daily | unsupported_audio_count, retry_exhausted_count, audio_minutes, oldest_age_days, age_0_7_count, age_8_30_count, age_31_45_count, age_46_60_count, age_over_60_count | active | wal-local-failures |
 | walReconcilePollSummary | WAL Reconcile Poll Summary | backlog_jobs, polled_jobs, transient_jobs, throttled_jobs, missing_confirmation_jobs, locally_deferred_jobs | active | wal-backlog-health |
 | nativeCustodyObserved | Native Custody Observed | outcome | active | native-custody-health |
 | livePreviewEngineSelected | Live Preview Engine | engine, reason, platform, os_major, bundled_installed | active | live-preview |
@@ -301,6 +302,7 @@ Source: events.json. Presence is not task success. Existing SDK provenance/ident
 | onboardingSecondPaywallShown | Onboarding Second Paywall Shown | none | active | onboarding-trial-paywall-placement |
 | onboardingSecondPaywallAnswered | Onboarding Second Paywall Answered | outcome | active | onboarding-trial-paywall-placement |
 | lockedUplinkParkInterval | Locked Uplink Park Interval | duration_s, unpark_reason, park_kind, bursts, entry_wait_s, native_attempts, held_dispatches | active | locked-uplink-park |
+| onDeviceCapabilityObserved | On Device Capability Observed | capable, monthly_cloud_minutes, engine, blocked_reason, model_state, speech_permission, os_version | active | on-device-capability |
 
 ## App Review Opportunity decisions
 

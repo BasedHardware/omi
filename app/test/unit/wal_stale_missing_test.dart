@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import '../support/capture/capture_replay_world.dart';
@@ -8,7 +9,9 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
+import 'package:omi/services/wals/wal_backlog_telemetry.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/utils/analytics/registry/events.g.dart';
 
 class Listener implements IWalSyncListener {
   @override
@@ -92,6 +95,39 @@ void main() {
     sync.testWals.single.status = WalStatus.synced;
     sync.reportStaleMissingWals(trigger: 'foreground');
     expect(events, hasLength(2));
+  });
+  test('startup and resume sample only admitted failures even without a stale miss', () async {
+    var now = start;
+    final dir = await Directory.systemTemp.createTemp('wal_failure_load_');
+    addTearDown(() => dir.delete(recursive: true));
+    final world = await CaptureReplayWorld.boot(tempDir: dir, initialPrefs: {'uid': 'owner'});
+    addTearDown(world.dispose);
+    final rows = <Wal>[];
+    for (final owner in ['owner', 'other']) {
+      final file = '$owner.bin';
+      await File('${dir.path}/$file').writeAsBytes([1]);
+      rows.add(wal(start.millisecondsSinceEpoch ~/ 1000, status: WalStatus.unsupportedAudio)
+        ..filePath = file
+        ..ownerUid = owner);
+    }
+    var received = Completer<WalLocalFailuresDaily>();
+    final sync = LocalWalSyncImpl(
+      Listener(),
+      now: () => now,
+      loadWals: () async => rows,
+      periodic: world.scheduler.periodic,
+      backlogTelemetry: WalBacklogTelemetry(emit: (event) {
+        if (event is WalLocalFailuresDaily) received.complete(event);
+      }),
+    );
+    sync.start();
+    addTearDown(sync.stop);
+    await sync.walReady;
+    expect((await received.future).unsupportedAudioCount, 1);
+    received = Completer<WalLocalFailuresDaily>();
+    now = now.add(const Duration(days: 1));
+    sync.didChangeAppLifecycleState(AppLifecycleState.resumed);
+    expect((await received.future).unsupportedAudioCount, 1);
   });
   test('telemetry failure does not abort recovery or remove recordings', () {
     final sync = LocalWalSyncImpl(Listener(), now: () => start, staleWalTelemetry: (_) => throw StateError('analytics'))
