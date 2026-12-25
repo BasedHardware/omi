@@ -13304,6 +13304,9 @@ class AppLocalizationsMs extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Rakam panggilan telefon anda dengan Omi';
+
+  @override
   String get paywallTrialHeadline => 'Begini cara percubaan percuma anda berfungsi.';
 
   @override
@@ -16142,6 +16145,40 @@ class AppLocalizationsMs extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'Disimpan dengan selamat · pemprosesan dijeda';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count nota lama',
+      one: '1 nota lama',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Lebih 30 hari · tidak dipadamkan';
+
+  @override
+  String get olderNotesTitle => 'Lebih lama daripada 30 hari';
+
+  @override
+  String get olderNotesPlan =>
+      'Pelan percuma menunjukkan nota daripada 30 hari terakhir. Pro menunjukkan semula nota yang lebih lama.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Nota lama akan memerlukan Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Mulai $date, pelan percuma menunjukkan nota daripada $days hari terakhir. Nota yang lebih lama disembunyikan, bukan dipadamkan. Pro menunjukkan semuanya semula. Anda boleh mengeksport semuanya pada bila-bila masa dalam Tetapan, di bawah $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Tiada apa-apa dipadamkan. Anda boleh mengeksport semuanya dalam Tetapan, di bawah $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Mengambil masa lebih lama daripada biasa';
