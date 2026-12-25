@@ -970,7 +970,7 @@ async def _supervise_archive_followup(stop):
                         service = await run_blocking(sync_executor, serving_for_stage, current_stage())
                         leader = LeaderLease(service.store, ARCHIVE_FOLLOWUP, ttl_seconds=30)
                     if leader.seconds_left() > 10 or await run_blocking(sync_executor, leader.acquire):
-                        if await archive_followup.sweep():
+                        if await archive_followup.sweep(leader):
                             delay = 0.1
                     else:
                         archive_followup.clear_report()

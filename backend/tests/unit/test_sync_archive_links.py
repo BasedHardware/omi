@@ -15,6 +15,8 @@ SOURCE = (*USER, 'conversations', 'source')
 TARGET = (*USER, 'conversations', 'target')
 PATH = 'raw-mobile-batch/owner/synthetic'
 MARK = (*USER, 'deleted_conversations')
+VALID = {'total_segments': 1, 'failed_segments': 0, 'errors': [], 'outcome': 'success'}
+EMPTY = {**VALID, 'outcome': 'expected_silence'}
 
 
 @pytest.fixture
@@ -164,7 +166,7 @@ def test_cached_result_is_queued_without_trusting_hint(store, monkeypatch):
     ref = waiting(store, hint='hint')
     store.rows[(*USER, 'sync_content_ledger', 'bundle')] = {
         'status': 'completed',
-        'result': {'updated_memories': ['source']},
+        'result': {**VALID, 'updated_memories': ['source']},
     }
     snap = snapshot(ref)
     snap.reference = Mock()
@@ -215,7 +217,7 @@ def test_live_alias_uses_authoritative_result(store):
     store.rows[(*USER, 'sync_content_ledger', 'bundle')] = {'record_content_id': canonical, 'job_id': 'record'}
     store.rows[(*USER, 'sync_content_ledger', canonical)] = {
         'status': 'completed',
-        'result': {'new_memories': ['target']},
+        'result': {**VALID, 'new_memories': ['target']},
         'job_id': 'record',
     }
     snap = snapshot(ref)
@@ -228,7 +230,7 @@ def test_suppressed_without_ids_still_records_generation(store):
     ref = waiting(store, state='ready', suppressed=True)
     b, blob = bucket()
     follow.deliver(store, b, snapshot(ref))
-    blob.patch.assert_not_called()
+    assert blob.metadata[links.UNCERTAIN] == links.INCOMPLETE and links.FINAL not in blob.metadata
     blob.delete.assert_not_called()
     debt = next(row for row in store.rows.values() if row.get('state') == 'missed')
     assert debt['path'] == PATH and debt['generation'] == 4 and debt['uncertain']
@@ -276,7 +278,7 @@ async def test_residual_lease_sweeps_when_serving_off(monkeypatch):
     )
     stop = asyncio.Event()
 
-    async def tick():
+    async def tick(lease):
         stop.set()
         return True
 
@@ -332,14 +334,14 @@ def test_provisional_expiry_replaced_at_completion(store, monkeypatch):
     links.register('owner', 'bundle', PATH, None)
     assert not {'waiting_expiry', 'expiry'}.intersection(ref.update.call_args.args[0])
     tx = Mock()
-    links.publish(tx, [(ref, False, initial)], {}, completed_at=initial['since'] + 300)
+    links.publish(tx, [(ref, False, initial)], EMPTY, completed_at=initial['since'] + 300)
     patch = tx.update.call_args.args[1]
     assert patch['ready_expiry'] == patch['expiry'] == initial['expiry'] + 300
     assert patch['waiting_expiry'] is firestore.DELETE_FIELD
 
 
 def test_completed_empty_is_distinct_from_unknown_and_later_linkable(store):
-    ref = waiting(store, state='ready', ids=[])
+    ref = waiting(store, state='ready', ids=[], empty=True)
     b, blob = bucket()
     blob.metadata = {}
     follow.deliver(store, b, snapshot(ref))
@@ -359,11 +361,11 @@ def test_alias_empty_requires_completed_authority(store):
         'record_content_id': canonical,
         'job_id': 'job',
         'status': 'completed',
-        'result': {},
+        'result': EMPTY,
     }
     b, blob = bucket()
     for status in ('processing', 'completed'):
-        store.rows[(*USER, 'sync_content_ledger', canonical)] = {'job_id': 'job', 'status': status, 'result': {}}
+        store.rows[(*USER, 'sync_content_ledger', canonical)] = {'job_id': 'job', 'status': status, 'result': EMPTY}
         snap = snapshot(ref)
         snap.reference = Mock()
         follow.deliver(store, b, snap)
@@ -402,3 +404,42 @@ def test_no_completion_keeps_waiter_while_object_exists(store, status):
     assert 'state' not in change and change['due'] >= start + 86400
     snap.reference.delete.assert_not_called()
     blob.patch.assert_not_called()
+
+
+def test_registration_grace_uses_latest_attempt(store):
+    ref = waiting(store, registered=follow.time.time())
+    snap = snapshot(ref)
+    snap.reference = Mock()
+    b, blob = bucket()
+    blob.exists.return_value = False
+    follow.deliver(store, b, snap)
+    snap.reference.delete.assert_not_called()
+    blob.exists.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_lost_lease_during_counts_clears_gauges(monkeypatch, store):
+    monkeypatch.setattr(follow, 'db', store)
+    monkeypatch.setattr(follow, '_next_counts', 0)
+    monkeypatch.setattr(follow, 'due', lambda *_: [])
+    monkeypatch.setattr(follow, 'report', lambda *_: [('waiting', 4, 7, 1)])
+    await follow.sweep(SimpleNamespace(seconds_left=lambda: 0))
+    assert not next(iter(follow.WAITING.collect())).samples
+
+
+def test_positive_empty_proof_only():
+    assert links.evidence(VALID) == 'unknown'
+    assert links.evidence({**VALID, 'no_recoverable_speech_segments': 1}) == 'empty'
+    assert links.evidence({**EMPTY, 'reason_code': 'other'}) == 'unknown'
+    assert links.evidence({**EMPTY, 'held_audio': True}) == 'unknown'
+
+
+def test_incomplete_is_sticky_and_unknown_stays_counted(store):
+    ref = waiting(store)
+    links.publish(store.transaction(), [(ref, False, store.rows[ref.path])], VALID)
+    assert store.rows[ref.path]['state'] == 'waiting'
+    b, blob = bucket()
+    blob.metadata = {links.UNCERTAIN: links.INCOMPLETE}
+    follow.patch(blob, 'owner', {'source'}, True)
+    assert blob.metadata[links.UNCERTAIN] == links.INCOMPLETE
+    assert links.final_ids(blob.metadata) == {'source'}

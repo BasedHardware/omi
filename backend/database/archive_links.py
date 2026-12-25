@@ -6,6 +6,7 @@ import time
 
 from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, NotFound
+from google.api_core.retry import Retry
 
 from config.policy import kill_switch
 from database._client import db
@@ -14,6 +15,8 @@ from utils.sync.stage import collection_name
 
 FINAL = 'final_conversation_ids'
 UNCERTAIN = 'final_conversation_ids_uncertain'
+INCOMPLETE = 'incomplete'
+_REGISTER_RETRY = Retry(initial=0.1, maximum=1, timeout=5)
 
 
 def enabled():
@@ -40,6 +43,7 @@ def register(uid, content, path, hint):
     fields = {
         'owner': uid,
         'content': content,
+        'registered': time.time(),
         'paths': firestore.ArrayUnion([path]),
         'due': time.time() + 60,
         'state': 'waiting',
@@ -51,15 +55,15 @@ def register(uid, content, path, hint):
     expiry = now + LEDGER_RETENTION_DAYS * 86400
     initial = {**fields, 'since': now, 'waiting_since': now, 'expiry': expiry, 'waiting_expiry': expiry}
     try:
-        ref.create(initial)
+        ref.create(initial, timeout=5, retry=_REGISTER_RETRY)
     except AlreadyExists:
         # Replays cannot discard a terminal result or reset the oldest age.
         try:
-            ref.update({k: v for k, v in fields.items() if k != 'state'})
+            ref.update({k: v for k, v in fields.items() if k != 'state'}, timeout=5, retry=_REGISTER_RETRY)
         except NotFound:
             # Delivery retired it between create and update. A concurrent
             # re-creation can safely make this upload retry before GCS.
-            ref.create(initial)
+            ref.create(initial, timeout=5, retry=_REGISTER_RETRY)
 
 
 def destinations(result):
@@ -68,8 +72,37 @@ def destinations(result):
 
 def suppressed(result):
     return bool(
-        result.get('deleted_output_segments') or result.get('reason_code') in ('source_deleted', 'conversation_deleted')
+        any(
+            result.get(k)
+            for k in ('deleted_output_segments', 'erased_segments', 'superseded_segments', 'privacy_deleted_segments')
+        )
+        or result.get('reason_code') in ('source_deleted', 'conversation_deleted')
     )
+
+
+def evidence(result, *, partial=False):
+    # Use the same proof for publication, cached completions and inventory.
+    from database.sync_ledger import is_valid_completed_sync_content_result
+
+    if not partial and not is_valid_completed_sync_content_result(result):
+        return 'unknown'
+    if suppressed(result):
+        return INCOMPLETE
+    if destinations(result):
+        return 'linked'
+    if (
+        not partial
+        and not result.get('reason_code')
+        and (
+            result.get('outcome') == 'expected_silence'
+            or (
+                result.get('total_segments', 0) > 0
+                and result.get('no_recoverable_speech_segments') == result['total_segments']
+            )
+        )
+    ):
+        return 'empty'
+    return 'unknown'
 
 
 def prepare(client, transaction, binding, ledger):
@@ -89,16 +122,19 @@ def prepare(client, transaction, binding, ledger):
 def publish(transaction, rows, result, previous=None, *, partial=False, completed_at=None):
     for ref, joined, prior in rows:
         ids = destinations(result)
-        fields = {'due': time.time(), 'state': 'ready', 'partial': partial, 'offset': 0}
-        fields.update(transition(prior, 'ready'))
+        proof = evidence(result, partial=partial)
+        fields = {'due': time.time(), 'state': 'ready', 'partial': partial, 'offset': 0, 'empty': proof == 'empty'}
+        if not partial and proof == 'unknown' and not ids and not suppressed(result):
+            fields['state'] = 'waiting'
+        fields.update(transition(prior, fields['state']))
         if completed_at is not None and not partial:
-            fields['expiry'] = fields['ready_expiry'] = completed_at + LEDGER_RETENTION_DAYS * 86400
+            fields['expiry'] = fields[fields['state'] + '_expiry'] = completed_at + LEDGER_RETENTION_DAYS * 86400
         if suppressed(result):
             fields['suppressed'] = True
             ids = sorted(set(ids + destinations(previous or {})))
         if ids:
             fields['ids'] = sorted(set(prior.get('ids', []) + ids))
-        if joined or len(ids) > 1:
+        if joined or partial or len(ids) > 1:
             fields['uncertain'] = True
         transaction.update(ref, fields)
 

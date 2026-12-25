@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 _next_counts = 0.0
 
 
-def patch(blob, uid, ids, uncertain, *, completed_empty=False):
+def patch(blob, uid, ids, uncertain, *, completed_empty=False, incomplete=False):
     if not blob.name.startswith((f'raw-mobile-batch/{uid}/', f'raw-sync/{uid}/')) or any(
         part in ('', '.', '..') for part in blob.name.split('/')
     ):
@@ -31,10 +31,11 @@ def patch(blob, uid, ids, uncertain, *, completed_empty=False):
     metadata = dict(blob.metadata or {})
     previous = links.final_ids(metadata)
     combined = sorted(previous | set(ids))
-    if not combined and not completed_empty:
-        return previous
-    metadata[links.FINAL] = json.dumps(combined, separators=(',', ':'))
-    if combined and (uncertain or bool(previous - set(ids))):
+    if combined or completed_empty:
+        metadata[links.FINAL] = json.dumps(combined, separators=(',', ':'))
+    if incomplete:
+        metadata[links.UNCERTAIN] = links.INCOMPLETE
+    elif metadata.get(links.UNCERTAIN) != links.INCOMPLETE and combined and (uncertain or bool(previous - set(ids))):
         metadata[links.UNCERTAIN] = 'true'
     if metadata != blob.metadata:
         blob.metadata = metadata
@@ -62,7 +63,7 @@ def settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partia
         states = [links.resolve(client, uid, cid, tx, resolved) for cid in applied]
         deleted = {cid for cid, state in states if state == 'deleted'}
         now = time.time()
-        if suppressed and not deleted:
+        if suppressed:
             debt = links.collection(client).document(links.key('missed', uid, blob.name, str(blob.generation)))
             previous = debt.get(transaction=tx).to_dict() or {}
             since = previous.get('since', now)
@@ -150,14 +151,11 @@ def deliver(client, bucket, snapshot):
                 authoritative = True
                 ledger = latest
         result = ledger.get('result') or {}
-        if (
-            ledger.get('status') != 'completed'
-            or not isinstance(ledger.get('result'), dict)
-            or (not authoritative and not links.destinations(result) and not links.suppressed(result))
-        ):
+        proof = links.evidence(result)
+        if ledger.get('status') != 'completed' or proof == 'unknown' or (not authoritative and proof == 'empty'):
             attempts = row.get('attempts', 0) + 1
             delay = min(86400, 60 * 2 ** min(attempts, 11))
-            if time.time() - row['since'] > 600 and not any(
+            if time.time() - row.get('registered', row['since']) > 600 and not any(
                 bucket.blob(name).exists(timeout=5, retry=None) for name in row['paths']
             ):
                 ref.delete(option=option)
@@ -176,12 +174,13 @@ def deliver(client, bucket, snapshot):
                 'uncertain': True,
                 'suppressed': suppressed,
                 'partial': False,
+                'empty': proof == 'empty',
                 'due': time.time(),
             },
             option=option,
         )
         return
-    if not ids and not suppressed and partial:
+    if not ids and not suppressed and (partial or not row.get('empty')) and row['state'] != 'unresolved':
         ref.update({**links.transition(row, 'waiting'), 'due': time.time() + 300}, option=option)
         return
     name = row['paths'][row.get('offset', 0)]
@@ -198,10 +197,11 @@ def deliver(client, bucket, snapshot):
             uid,
             ids.union(edges.values()),
             uncertain or len(ids) > 1,
-            completed_empty=not ids and not suppressed and not partial,
+            completed_empty=bool(row.get('empty')) and not ids and not suppressed and not partial,
+            incomplete=suppressed,
         )
     except NotFound:
-        if time.time() - row['since'] < 600:
+        if time.time() - row.get('registered', row['since']) < 600:
             raise
         applied, edges, suppressed = set(), {}, False
     settle(client, snapshot, blob, applied, edges, suppressed, uncertain, partial)
@@ -263,7 +263,7 @@ def due(work, now):
     return list(work.where(filter=FieldFilter('due', '<=', now)).order_by('due').limit(64).stream(timeout=5))
 
 
-async def sweep():
+async def sweep(lease=None):
     global _next_counts
     if not links.enabled():
         return False
@@ -282,5 +282,9 @@ async def sweep():
             break
     if time.monotonic() >= _next_counts:
         _next_counts = time.monotonic() + 600
-        publish_report(await run_blocking(storage_executor, report, work, time.time()))
+        rows = await run_blocking(storage_executor, report, work, time.time())
+        if (lease is None or lease.seconds_left() > 0) and links.enabled():
+            publish_report(rows)
+        else:
+            clear_report()
     return bool(page)

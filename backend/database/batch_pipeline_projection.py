@@ -1191,6 +1191,11 @@ class ProjectionStore:
                     else 'expected_silence'
                 ),
             }
+            if erased_count:
+                result['erased_segments'] = erased_count
+            privacy_deleted = sum(r.get('privacy_reason') == 'conversation_deleted' for r in receipts)
+            if privacy_deleted:
+                result['privacy_deleted_segments'] = privacy_deleted
             if terminal_empty_count:
                 result['no_recoverable_speech_segments'] = terminal_empty_count
             if speech_detected_no_text and not source_deleted:
@@ -1766,11 +1771,19 @@ class ProjectionStore:
                 'errors': [],
                 'outcome': 'partial',
             }
+            deleted_outputs = sum(r.get('disposition') == 'output_deleted' for r in receipts)
+            if deleted_outputs:
+                result['deleted_output_segments'] = deleted_outputs
             if missing_count:
                 # This publishes siblings while keeping the upload unacknowledged.
                 result['reason_code'] = ARTIFACT_MISSING_REASON
             if source_deleted:
                 result['reason_code'] = 'source_deleted'
+            if erased_count:
+                result['erased_segments'] = erased_count
+            privacy_deleted = sum(r.get('privacy_reason') == 'conversation_deleted' for r in receipts)
+            if privacy_deleted:
+                result['privacy_deleted_segments'] = privacy_deleted
             if terminal_empty_count:
                 result['no_recoverable_speech_segments'] = terminal_empty_count
             superseded_count = sum(receipt.get('disposition') == 'superseded' for receipt in receipts)
