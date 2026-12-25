@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-desktop-windows-popup-pro-at-limit.png",
+      "platform": "desktop-windows",
+      "description": "Usage-limit popup for Omi Pro at the daily stop, the shipped component with synthetic data in an off-screen Electron window on macOS.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-desktop-windows-usage-card-pro-at-limit.png",
+      "platform": "desktop-windows",
+      "description": "Usage card in Plan and Usage for the same account, rendered the same way.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}
