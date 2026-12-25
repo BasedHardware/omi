@@ -195,4 +195,4 @@ known failure starts passing the run prints a nudge to delete its entry; do that
   search caveat, the history-depth probe, screen watermarks derived from real rows — is exercised
   only in its "not configured" branch. Those paths need a live account and stay out of this eval.
 - **Capture.** Audio, transcription, OCR, and permissions are upstream of the database this seeds.
-- **Whether Claude actually reaches for the tools.** That is what `scripts/testbench.py` is for.
+- **Whether Claude actually reaches for the tools.** The harness calls them itself; no model is in the loop.
