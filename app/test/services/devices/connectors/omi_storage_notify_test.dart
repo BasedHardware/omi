@@ -57,6 +57,9 @@ class _StorageTransport extends DeviceTransport {
 class _StorageHost extends BleHostApi {
   int subscribes = 0;
   int failures = 0;
+
+  /// Older firmware answers the same command byte with its file list instead of the ring INFO.
+  bool multiFile = false;
   bool _notifying = false;
 
   @override
@@ -78,9 +81,9 @@ class _StorageHost extends BleHostApi {
   @override
   Future<void> writeCharacteristic(String uuid, String service, String characteristic, Uint8List data) async {
     if (!_notifying) return;
-    final reply = data.first == RingProtocol.cmdInfo
-        ? (Uint8List(31)..[0] = RingProtocol.notifyInfo)
-        : Uint8List.fromList([0x01, 0x65, 0x00, 0x00, 0x10, 0x00, 0x00, 0x04, 0x00]);
+    final reply = multiFile
+        ? Uint8List.fromList([0x01, 0x65, 0x00, 0x00, 0x10, 0x00, 0x00, 0x04, 0x00])
+        : (Uint8List(31)..[0] = RingProtocol.notifyInfo);
     scheduleMicrotask(() => BleBridge.instance.onCharacteristicValueUpdated(uuid, service, characteristic, reply));
   }
 }
@@ -150,6 +153,7 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 400));
 
     expect(await connection.getRingInfo(), isNotNull);
+    host.multiFile = true;
     expect(await connection.listStorageFiles(), hasLength(1));
     expect(host.subscribes, 2);
   });
