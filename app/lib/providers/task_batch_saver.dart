@@ -1,8 +1,6 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:omi/utils/logger.dart';
-
 /// Saves one field of many tasks (their order or their indent) shortly after the reader stops
 /// changing it.
 ///
@@ -70,10 +68,7 @@ class TaskBatchSaver {
     var saved = false;
     try {
       saved = await send(_items(batch));
-    } catch (e) {
-      // omi-ux-allow: silent-catch -- retried below, then reported through onLost
-      Logger.debug('Task $field save failed: ${e.runtimeType}');
-    }
+    } catch (_) {} // omi-ux-allow: silent-catch -- retried below, then reported through onLost
     if (generation != _generation) return;
     _sending = false;
 
