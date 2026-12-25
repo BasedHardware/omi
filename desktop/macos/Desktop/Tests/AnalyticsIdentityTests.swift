@@ -13,8 +13,20 @@ final class AnalyticsIdentityTests: XCTestCase {
   private let sent = SentEvents()
   private var owners: [String] = []
   private var project = ""
+  private var priorEnvironment: [String: String?] = [:]
+  /// A closed port instead of the real backend: its 401 to a made-up token would end the test's session.
+  private let environment = [
+    "FIREBASE_API_KEY": "test-firebase-api-key",
+    "OMI_PYTHON_API_URL": "http://127.0.0.1:9/",
+    "OMI_DESKTOP_API_URL": "http://127.0.0.1:9/",
+  ]
 
   override func setUp() async throws {
+    for (name, value) in environment {
+      let prior = getenv(name).flatMap { String(validatingCString: $0) }
+      priorEnvironment.updateValue(prior, forKey: name)
+      setenv(name, value, 1)
+    }
     originalPhase = AuthState.shared.sessionPhase
     clearAuthDefaults()
     auth = AuthService()
@@ -43,6 +55,9 @@ final class AnalyticsIdentityTests: XCTestCase {
         at: DesktopLocalProfile.applicationSupportURL().appendingPathComponent("users/\(owner)", isDirectory: true))
     }
     AuthState.shared.transition(to: originalPhase)
+    for (name, value) in priorEnvironment {
+      if let value { setenv(name, value, 1) } else { unsetenv(name) }
+    }
   }
 
   func testNothingIsSentUnderADeletedAccount() async throws {
@@ -131,11 +146,11 @@ final class AnalyticsIdentityTests: XCTestCase {
     PostHogManager.shared.track("before")
     XCTAssertEqual(sent.owner(of: "before"), "old-account")
 
-    sent.clear()
     answerRefresh(
       status: 200, #"{"id_token":"fresh","refresh_token":"fresh","expires_in":"3600","user_id":"\#(current)"}"#)
     await auth.retryRestoredSession()
     XCTAssertEqual(AuthState.shared.sessionPhase, .authenticated)
+    sent.clear()  // an event on its way before the correction still has the old id
     PostHogManager.shared.track("after the launch")
     XCTAssertFalse(sent.mentions("old-account"))
     XCTAssertEqual(sent.owner(of: "after the launch"), current)
