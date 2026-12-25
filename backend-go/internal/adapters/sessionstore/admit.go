@@ -280,7 +280,7 @@ func (s *Store) insertUpload(ctx context.Context, tx pgx.Tx, uid, handle string,
 			return out, err
 		}
 	}
-	if err := stampAdmission(ctx, tx, uid, pending, plan); err != nil {
+	if err := stampAdmission(ctx, tx, uid, details.Kind, pending, plan); err != nil {
 		return out, err
 	}
 	if details.Kind == session.ExternalUpload {

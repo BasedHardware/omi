@@ -262,12 +262,17 @@ type admissionTerms struct {
 }
 
 // termsFor reads what is left for the plan, and keeps the decision it carries.
-func termsFor(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (admissionTerms, error) {
+// A funded claim on a recording speaks for that recording alone: the seconds left
+// stay with the owner's last upload.
+func termsFor(ctx context.Context, tx pgx.Tx, uid string, kind session.Kind, plan AudioPlan) (admissionTerms, error) {
 	var err error
 	if plan.funded() {
 		terms := admissionTerms{}
 		if plan.paid() {
 			terms.paidUntil = plan.PaidUntil
+		}
+		if kind != session.ExternalUpload {
+			return terms, nil
 		}
 		return terms, recordClaim(ctx, tx, uid, plan)
 	}
@@ -293,14 +298,14 @@ func termsFor(ctx context.Context, tx pgx.Tx, uid string, plan AudioPlan) (admis
 }
 
 // stampAdmission only sees new rows and reopened holds. A replay cannot re-arm a grant.
-func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, plan *AudioPlan) error {
+func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, kind session.Kind, keys []string, plan *AudioPlan) error {
 	if len(keys) == 0 {
 		return nil
 	}
 	var terms admissionTerms
 	if plan != nil {
 		var err error
-		if terms, err = termsFor(ctx, tx, uid, *plan); err != nil {
+		if terms, err = termsFor(ctx, tx, uid, kind, *plan); err != nil {
 			return err
 		}
 	}
