@@ -294,6 +294,8 @@ def test_retry_all_pays_once_for_recordings_that_share_a_card(client, monkeypatc
         row.update(created_at=NOW, kind='conversation', summary_output_present=True)
         row['transcript_segments'][0]['is_user'] = False
     monkeypatch.setattr(writers.store, 'get_firestore_client', lambda: client)
+    # Which words a deletion takes from a card has its own tests. No conversation is deleted here.
+    monkeypatch.setattr(media_disclosure, 'read_card', lambda _uid, _cid, row, **_: media_disclosure.CardRead(row))
     monkeypatch.setattr(service.summary_wake, 'publish', lambda *args: None)
     paid = []
 
