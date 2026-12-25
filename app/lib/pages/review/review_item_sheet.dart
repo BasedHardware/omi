@@ -35,7 +35,7 @@ typedef _AnswerSender = Future<void> Function(ReviewAnswer answer);
 
 /// The body of the detail sheet. Public so the visual audit can render it without a route.
 ///
-/// The sheet closes once the answer is saved. If it could not be saved, the sheet stays with
+/// The sheet stays open while the answer is sent and closes once it is saved. If it could not be saved, the sheet stays with
 /// whatever was typed or picked and says so.
 class ReviewItemDetail extends StatefulWidget {
   const ReviewItemDetail({super.key, required this.item, this.onDone});
@@ -68,34 +68,37 @@ class _ReviewItemDetailState extends State<ReviewItemDetail> {
     setState(() => _sending = false);
     if (!settled && _error != null) return;
     final onDone = widget.onDone;
-    onDone != null ? onDone() : Navigator.of(context).maybePop();
+    onDone != null ? onDone() : Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    return AbsorbPointer(
-      absorbing: _sending,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          switch (item.kind) {
-            ReviewItemKind.speaker => _SpeakerDetail(item: item, send: _send),
-            ReviewItemKind.task => _TaskDetail(item: item, send: _send),
-            ReviewItemKind.samePerson => _SamePersonDetail(item: item, send: _send),
-            ReviewItemKind.spelling => _SpellingDetail(item: item, send: _send),
-            ReviewItemKind.agentProposal => _ProposalDetail(item: item, send: _send),
-          },
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: OmiSpacing.sm),
-              child: Semantics(
-                liveRegion: true,
-                child: Text(_error!, style: OmiType.footnote.copyWith(color: OmiColors.danger)),
+    return PopScope(
+      canPop: !_sending,
+      child: AbsorbPointer(
+        absorbing: _sending,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            switch (item.kind) {
+              ReviewItemKind.speaker => _SpeakerDetail(item: item, send: _send),
+              ReviewItemKind.task => _TaskDetail(item: item, send: _send),
+              ReviewItemKind.samePerson => _SamePersonDetail(item: item, send: _send),
+              ReviewItemKind.spelling => _SpellingDetail(item: item, send: _send),
+              ReviewItemKind.agentProposal => _ProposalDetail(item: item, send: _send),
+            },
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: OmiSpacing.sm),
+                child: Semantics(
+                  liveRegion: true,
+                  child: Text(_error!, style: OmiType.footnote.copyWith(color: OmiColors.danger)),
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

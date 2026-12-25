@@ -303,7 +303,8 @@ class _Header extends StatelessWidget {
 }
 
 /// "What's not right?": free text that becomes a fact only the user can overrule.
-/// Sends the correction itself and closes only once it is saved, so a failed send keeps the text.
+/// Sends the correction itself, stays open while it does, and closes only once it is saved, so a failed
+/// send is always seen and keeps the text.
 class _CorrectionSheet extends StatefulWidget {
   const _CorrectionSheet({required this.send});
 
@@ -344,35 +345,38 @@ class _CorrectionSheetState extends State<_CorrectionSheet> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.only(top: OmiSpacing.xs, bottom: OmiSpacing.md),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            key: const Key('entity_correction_text'),
-            controller: _text,
-            autofocus: true,
-            readOnly: _sending,
-            minLines: 3,
-            maxLines: 6,
-            maxLength: 2000,
-            textCapitalization: TextCapitalization.sentences,
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              hintText: l10n.entityCorrectionHint,
-              errorText: _failed ? l10n.entityCorrectionFailed : null,
-              errorMaxLines: 3,
+    return PopScope(
+      canPop: !_sending,
+      child: Padding(
+        padding: const EdgeInsets.only(top: OmiSpacing.xs, bottom: OmiSpacing.md),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const Key('entity_correction_text'),
+              controller: _text,
+              autofocus: true,
+              readOnly: _sending,
+              minLines: 3,
+              maxLines: 6,
+              maxLength: 2000,
+              textCapitalization: TextCapitalization.sentences,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                hintText: l10n.entityCorrectionHint,
+                errorText: _failed ? l10n.entityCorrectionFailed : null,
+                errorMaxLines: 3,
+              ),
             ),
-          ),
-          const SizedBox(height: OmiSpacing.sm),
-          OmiButton(
-            label: l10n.save,
-            expand: true,
-            onPressed: _text.text.trim().isEmpty ? null : _send,
-          ),
-        ],
+            const SizedBox(height: OmiSpacing.sm),
+            OmiButton(
+              label: l10n.save,
+              expand: true,
+              onPressed: _text.text.trim().isEmpty ? null : _send,
+            ),
+          ],
+        ),
       ),
     );
   }

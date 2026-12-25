@@ -215,6 +215,41 @@ void main() {
     expect((answers.last['task'] as Map)['edited_description'], 'Send the signed SOW to Mia');
   });
 
+  testWidgets('an answer cannot be left while it sends, so a late failure keeps the edited task', (tester) async {
+    final answer = Completer<ApiResult<int>>();
+    final provider = ReviewProvider(
+      isEligible: () => true,
+      reportChannel: (_, {appBuild}) async => const ApiSuccess<void>(null),
+      loadItems: () async => const ApiSuccess(ReviewItemsResponse(items: [_task], remainingToday: 1)),
+      loadOpenLoopCards: () async => const ApiSuccess(OpenLoopCardsResponse(cards: [])),
+      sendAnswer: (_, __) => answer.future,
+    );
+    await provider.load();
+    await tester.pumpWidget(_host(
+      provider,
+      Builder(
+        builder: (context) =>
+            TextButton(onPressed: () => showReviewItemSheet(context, _task), child: const Text('open')),
+      ),
+    ));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('review_task_title')), 'Send the signed SOW to Mia');
+    await tester.tap(find.byKey(const Key('review_task_add')));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.tapAt(const Offset(20, 20)); // the scrim
+    await tester.pump(const Duration(milliseconds: 500));
+    answer.complete(const ApiFailure(ApiProblem(ApiProblemKind.transport)));
+    await tester.pumpAndSettle();
+    expect(find.text('Send the signed SOW to Mia').hitTestable(), findsOneWidget);
+    expect(find.text('Couldn’t save your answer. Try again.').hitTestable(), findsOneWidget);
+
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReviewItemDetail), findsNothing, reason: 'after the answer it closes');
+  });
+
   testWidgets('a question answered elsewhere closes its sheet and says why', (tester) async {
     final provider = ReviewProvider(
       isEligible: () => true,
