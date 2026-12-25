@@ -45,6 +45,21 @@ void main() {
     expect(prefs.getBool('onboardingCompleted'), isNull);
   });
 
+  test('sign out keeps work the server has not seen; deleting the account drops its own memories', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('pendingMemories:user-123', ['{"id":"draft"}']);
+    await prefs.setStringList('pendingMemories:another-user', ['{"id":"other"}']);
+    await prefs.setStringList(SharedPreferencesUtil.walServerCancelTombstonesKey, ['{"job_id":"job-1"}']);
+
+    await clearPreferencesForSignOut();
+    expect(prefs.getStringList('pendingMemories:user-123'), ['{"id":"draft"}']);
+    expect(prefs.getStringList(SharedPreferencesUtil.walServerCancelTombstonesKey), ['{"job_id":"job-1"}']);
+
+    await SharedPreferencesUtil().clear(deletedUid: 'user-123');
+    expect(prefs.getStringList('pendingMemories:user-123'), isNull);
+    expect(prefs.getStringList('pendingMemories:another-user'), ['{"id":"other"}']);
+  });
+
   test('sign out keeps the migrated installation reconnect cap and clears account enrollment', () async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt('pendant_reconnect_nudge_last_shown_at:user-123', 100);
