@@ -15,24 +15,19 @@ class $AssetsAgentLogosGen {
   const $AssetsAgentLogosGen();
 
   /// File path: assets/agent_logos/chatgpt.png
-  AssetGenImage get chatgpt =>
-      const AssetGenImage('assets/agent_logos/chatgpt.png');
+  AssetGenImage get chatgpt => const AssetGenImage('assets/agent_logos/chatgpt.png');
 
   /// File path: assets/agent_logos/claude.png
-  AssetGenImage get claude =>
-      const AssetGenImage('assets/agent_logos/claude.png');
+  AssetGenImage get claude => const AssetGenImage('assets/agent_logos/claude.png');
 
   /// File path: assets/agent_logos/grok_bot.png
-  AssetGenImage get grokBot =>
-      const AssetGenImage('assets/agent_logos/grok_bot.png');
+  AssetGenImage get grokBot => const AssetGenImage('assets/agent_logos/grok_bot.png');
 
   /// File path: assets/agent_logos/hermes.png
-  AssetGenImage get hermes =>
-      const AssetGenImage('assets/agent_logos/hermes.png');
+  AssetGenImage get hermes => const AssetGenImage('assets/agent_logos/hermes.png');
 
   /// File path: assets/agent_logos/instinct.png
-  AssetGenImage get instinct =>
-      const AssetGenImage('assets/agent_logos/instinct.png');
+  AssetGenImage get instinct => const AssetGenImage('assets/agent_logos/instinct.png');
 
   /// File path: assets/agent_logos/muse.png
   AssetGenImage get muse => const AssetGenImage('assets/agent_logos/muse.png');
@@ -41,20 +36,17 @@ class $AssetsAgentLogosGen {
   AssetGenImage get omi => const AssetGenImage('assets/agent_logos/omi.png');
 
   /// File path: assets/agent_logos/openclaw.png
-  AssetGenImage get openclaw =>
-      const AssetGenImage('assets/agent_logos/openclaw.png');
+  AssetGenImage get openclaw => const AssetGenImage('assets/agent_logos/openclaw.png');
 
   /// List of all assets
-  List<AssetGenImage> get values =>
-      [chatgpt, claude, grokBot, hermes, instinct, muse, omi, openclaw];
+  List<AssetGenImage> get values => [chatgpt, claude, grokBot, hermes, instinct, muse, omi, openclaw];
 }
 
 class $AssetsCompetitorLogosGen {
   const $AssetsCompetitorLogosGen();
 
   /// File path: assets/competitor-logos/limitless-logo.jpg
-  AssetGenImage get limitlessLogo =>
-      const AssetGenImage('assets/competitor-logos/limitless-logo.jpg');
+  AssetGenImage get limitlessLogo => const AssetGenImage('assets/competitor-logos/limitless-logo.jpg');
 
   /// List of all assets
   List<AssetGenImage> get values => [limitlessLogo];
@@ -67,146 +59,115 @@ class $AssetsImagesGen {
   String get aiMagic => 'assets/images/ai_magic.svg';
 
   /// File path: assets/images/app_launcher_icon.png
-  AssetGenImage get appLauncherIcon =>
-      const AssetGenImage('assets/images/app_launcher_icon.png');
+  AssetGenImage get appLauncherIcon => const AssetGenImage('assets/images/app_launcher_icon.png');
 
   /// File path: assets/images/apple-reminders-logo.png
-  AssetGenImage get appleRemindersLogo =>
-      const AssetGenImage('assets/images/apple-reminders-logo.png');
+  AssetGenImage get appleRemindersLogo => const AssetGenImage('assets/images/apple-reminders-logo.png');
 
   /// File path: assets/images/apple_logo.png
-  AssetGenImage get appleLogo =>
-      const AssetGenImage('assets/images/apple_logo.png');
+  AssetGenImage get appleLogo => const AssetGenImage('assets/images/apple_logo.png');
 
   /// File path: assets/images/apple_watch.png
-  AssetGenImage get appleWatch =>
-      const AssetGenImage('assets/images/apple_watch.png');
+  AssetGenImage get appleWatch => const AssetGenImage('assets/images/apple_watch.png');
 
   /// File path: assets/images/background.png
-  AssetGenImage get background =>
-      const AssetGenImage('assets/images/background.png');
+  AssetGenImage get background => const AssetGenImage('assets/images/background.png');
 
   /// File path: assets/images/bee_device.webp
-  AssetGenImage get beeDevice =>
-      const AssetGenImage('assets/images/bee_device.webp');
+  AssetGenImage get beeDevice => const AssetGenImage('assets/images/bee_device.webp');
 
   /// File path: assets/images/blob.webp
   AssetGenImage get blob => const AssetGenImage('assets/images/blob.webp');
 
   /// File path: assets/images/calendar_logo.png
-  AssetGenImage get calendarLogo =>
-      const AssetGenImage('assets/images/calendar_logo.png');
+  AssetGenImage get calendarLogo => const AssetGenImage('assets/images/calendar_logo.png');
 
   /// File path: assets/images/email_logo.png
-  AssetGenImage get emailLogo =>
-      const AssetGenImage('assets/images/email_logo.png');
+  AssetGenImage get emailLogo => const AssetGenImage('assets/images/email_logo.png');
 
   /// File path: assets/images/fieldy.webp
   AssetGenImage get fieldy => const AssetGenImage('assets/images/fieldy.webp');
 
   /// File path: assets/images/friend-pendant.webp
-  AssetGenImage get friendPendant =>
-      const AssetGenImage('assets/images/friend-pendant.webp');
+  AssetGenImage get friendPendant => const AssetGenImage('assets/images/friend-pendant.webp');
 
   /// File path: assets/images/google_logo.png
-  AssetGenImage get googleLogo =>
-      const AssetGenImage('assets/images/google_logo.png');
+  AssetGenImage get googleLogo => const AssetGenImage('assets/images/google_logo.png');
 
   /// File path: assets/images/herologo.png
-  AssetGenImage get herologo =>
-      const AssetGenImage('assets/images/herologo.png');
+  AssetGenImage get herologo => const AssetGenImage('assets/images/herologo.png');
 
   /// File path: assets/images/imessage_logo.svg
   String get imessageLogo => 'assets/images/imessage_logo.svg';
 
   /// File path: assets/images/instagram_logo.png
-  AssetGenImage get instagramLogo =>
-      const AssetGenImage('assets/images/instagram_logo.png');
+  AssetGenImage get instagramLogo => const AssetGenImage('assets/images/instagram_logo.png');
 
   /// File path: assets/images/limitless.png
-  AssetGenImage get limitless =>
-      const AssetGenImage('assets/images/limitless.png');
+  AssetGenImage get limitless => const AssetGenImage('assets/images/limitless.png');
 
   /// File path: assets/images/logo_transparent.png
-  AssetGenImage get logoTransparent =>
-      const AssetGenImage('assets/images/logo_transparent.png');
+  AssetGenImage get logoTransparent => const AssetGenImage('assets/images/logo_transparent.png');
 
   /// File path: assets/images/neo_one.webp
   AssetGenImage get neoOne => const AssetGenImage('assets/images/neo_one.webp');
 
   /// File path: assets/images/omi-devkit-without-rope.png
-  AssetGenImage get omiDevkitWithoutRope =>
-      const AssetGenImage('assets/images/omi-devkit-without-rope.png');
+  AssetGenImage get omiDevkitWithoutRope => const AssetGenImage('assets/images/omi-devkit-without-rope.png');
 
   /// File path: assets/images/omi-glass.png
-  AssetGenImage get omiGlass =>
-      const AssetGenImage('assets/images/omi-glass.png');
+  AssetGenImage get omiGlass => const AssetGenImage('assets/images/omi-glass.png');
 
   /// File path: assets/images/omi-with-rope-no-padding.webp
-  AssetGenImage get omiWithRopeNoPadding =>
-      const AssetGenImage('assets/images/omi-with-rope-no-padding.webp');
+  AssetGenImage get omiWithRopeNoPadding => const AssetGenImage('assets/images/omi-with-rope-no-padding.webp');
 
   /// File path: assets/images/omi-without-rope-red.webp
-  AssetGenImage get omiWithoutRopeRed =>
-      const AssetGenImage('assets/images/omi-without-rope-red.webp');
+  AssetGenImage get omiWithoutRopeRed => const AssetGenImage('assets/images/omi-without-rope-red.webp');
 
   /// File path: assets/images/omi-without-rope-turned-off.webp
-  AssetGenImage get omiWithoutRopeTurnedOff =>
-      const AssetGenImage('assets/images/omi-without-rope-turned-off.webp');
+  AssetGenImage get omiWithoutRopeTurnedOff => const AssetGenImage('assets/images/omi-without-rope-turned-off.webp');
 
   /// File path: assets/images/omi-without-rope.webp
-  AssetGenImage get omiWithoutRope =>
-      const AssetGenImage('assets/images/omi-without-rope.webp');
+  AssetGenImage get omiWithoutRope => const AssetGenImage('assets/images/omi-without-rope.webp');
 
   /// File path: assets/images/onboarding-bg-1.webp
-  AssetGenImage get onboardingBg1 =>
-      const AssetGenImage('assets/images/onboarding-bg-1.webp');
+  AssetGenImage get onboardingBg1 => const AssetGenImage('assets/images/onboarding-bg-1.webp');
 
   /// File path: assets/images/onboarding-bg-2.webp
-  AssetGenImage get onboardingBg2 =>
-      const AssetGenImage('assets/images/onboarding-bg-2.webp');
+  AssetGenImage get onboardingBg2 => const AssetGenImage('assets/images/onboarding-bg-2.webp');
 
   /// File path: assets/images/onboarding-bg-3.webp
-  AssetGenImage get onboardingBg3 =>
-      const AssetGenImage('assets/images/onboarding-bg-3.webp');
+  AssetGenImage get onboardingBg3 => const AssetGenImage('assets/images/onboarding-bg-3.webp');
 
   /// File path: assets/images/onboarding-bg-4.webp
-  AssetGenImage get onboardingBg4 =>
-      const AssetGenImage('assets/images/onboarding-bg-4.webp');
+  AssetGenImage get onboardingBg4 => const AssetGenImage('assets/images/onboarding-bg-4.webp');
 
   /// File path: assets/images/plaud_note_pin.webp
-  AssetGenImage get plaudNotePin =>
-      const AssetGenImage('assets/images/plaud_note_pin.webp');
+  AssetGenImage get plaudNotePin => const AssetGenImage('assets/images/plaud_note_pin.webp');
 
   /// File path: assets/images/rayban_meta.png
-  AssetGenImage get raybanMeta =>
-      const AssetGenImage('assets/images/rayban_meta.png');
+  AssetGenImage get raybanMeta => const AssetGenImage('assets/images/rayban_meta.png');
 
   /// File path: assets/images/speaker_0_icon.png
-  AssetGenImage get speaker0Icon =>
-      const AssetGenImage('assets/images/speaker_0_icon.png');
+  AssetGenImage get speaker0Icon => const AssetGenImage('assets/images/speaker_0_icon.png');
 
   /// File path: assets/images/speaker_1_icon.png
-  AssetGenImage get speaker1Icon =>
-      const AssetGenImage('assets/images/speaker_1_icon.png');
+  AssetGenImage get speaker1Icon => const AssetGenImage('assets/images/speaker_1_icon.png');
 
   /// File path: assets/images/splash.png
   AssetGenImage get splash => const AssetGenImage('assets/images/splash.png');
 
   /// File path: assets/images/splash_icon.png
-  AssetGenImage get splashIcon =>
-      const AssetGenImage('assets/images/splash_icon.png');
+  AssetGenImage get splashIcon => const AssetGenImage('assets/images/splash_icon.png');
 
   /// File path: assets/images/stripe_logo.svg
   String get stripeLogo => 'assets/images/stripe_logo.svg';
 
   /// File path: assets/images/telegram_logo.png
-  AssetGenImage get telegramLogo =>
-      const AssetGenImage('assets/images/telegram_logo.png');
+  AssetGenImage get telegramLogo => const AssetGenImage('assets/images/telegram_logo.png');
 
   /// File path: assets/images/whatsapp_logo.png
-  AssetGenImage get whatsappLogo =>
-      const AssetGenImage('assets/images/whatsapp_logo.png');
+  AssetGenImage get whatsappLogo => const AssetGenImage('assets/images/whatsapp_logo.png');
 
   /// List of all assets
   List<dynamic> get values => [
@@ -255,52 +216,40 @@ class $AssetsIntegrationAppLogosGen {
   const $AssetsIntegrationAppLogosGen();
 
   /// File path: assets/integration_app_logos/apple-health-logo.png
-  AssetGenImage get appleHealthLogo =>
-      const AssetGenImage('assets/integration_app_logos/apple-health-logo.png');
+  AssetGenImage get appleHealthLogo => const AssetGenImage('assets/integration_app_logos/apple-health-logo.png');
 
   /// File path: assets/integration_app_logos/asana-logo.png
-  AssetGenImage get asanaLogo =>
-      const AssetGenImage('assets/integration_app_logos/asana-logo.png');
+  AssetGenImage get asanaLogo => const AssetGenImage('assets/integration_app_logos/asana-logo.png');
 
   /// File path: assets/integration_app_logos/clickup-logo.png
-  AssetGenImage get clickupLogo =>
-      const AssetGenImage('assets/integration_app_logos/clickup-logo.png');
+  AssetGenImage get clickupLogo => const AssetGenImage('assets/integration_app_logos/clickup-logo.png');
 
   /// File path: assets/integration_app_logos/github-logo.png
-  AssetGenImage get githubLogo =>
-      const AssetGenImage('assets/integration_app_logos/github-logo.png');
+  AssetGenImage get githubLogo => const AssetGenImage('assets/integration_app_logos/github-logo.png');
 
   /// File path: assets/integration_app_logos/gmail-logo.jpeg
-  AssetGenImage get gmailLogo =>
-      const AssetGenImage('assets/integration_app_logos/gmail-logo.jpeg');
+  AssetGenImage get gmailLogo => const AssetGenImage('assets/integration_app_logos/gmail-logo.jpeg');
 
   /// File path: assets/integration_app_logos/google-calendar.png
-  AssetGenImage get googleCalendar =>
-      const AssetGenImage('assets/integration_app_logos/google-calendar.png');
+  AssetGenImage get googleCalendar => const AssetGenImage('assets/integration_app_logos/google-calendar.png');
 
   /// File path: assets/integration_app_logos/google-tasks-logo.png
-  AssetGenImage get googleTasksLogo =>
-      const AssetGenImage('assets/integration_app_logos/google-tasks-logo.png');
+  AssetGenImage get googleTasksLogo => const AssetGenImage('assets/integration_app_logos/google-tasks-logo.png');
 
   /// File path: assets/integration_app_logos/monday-logo.jpeg
-  AssetGenImage get mondayLogo =>
-      const AssetGenImage('assets/integration_app_logos/monday-logo.jpeg');
+  AssetGenImage get mondayLogo => const AssetGenImage('assets/integration_app_logos/monday-logo.jpeg');
 
   /// File path: assets/integration_app_logos/notion-logo.png
-  AssetGenImage get notionLogo =>
-      const AssetGenImage('assets/integration_app_logos/notion-logo.png');
+  AssetGenImage get notionLogo => const AssetGenImage('assets/integration_app_logos/notion-logo.png');
 
   /// File path: assets/integration_app_logos/todoist-logo.webp
-  AssetGenImage get todoistLogo =>
-      const AssetGenImage('assets/integration_app_logos/todoist-logo.webp');
+  AssetGenImage get todoistLogo => const AssetGenImage('assets/integration_app_logos/todoist-logo.webp');
 
   /// File path: assets/integration_app_logos/trello-logo.png
-  AssetGenImage get trelloLogo =>
-      const AssetGenImage('assets/integration_app_logos/trello-logo.png');
+  AssetGenImage get trelloLogo => const AssetGenImage('assets/integration_app_logos/trello-logo.png');
 
   /// File path: assets/integration_app_logos/whoop.png
-  AssetGenImage get whoop =>
-      const AssetGenImage('assets/integration_app_logos/whoop.png');
+  AssetGenImage get whoop => const AssetGenImage('assets/integration_app_logos/whoop.png');
 
   /// File path: assets/integration_app_logos/x-logo.avif
   String get xLogo => 'assets/integration_app_logos/x-logo.avif';
@@ -421,8 +370,7 @@ class $AssetsOnboardingGen {
   String get shieldCheck => 'assets/onboarding/shield-check.svg';
 
   /// File path: assets/onboarding/signin.webp
-  AssetGenImage get signin =>
-      const AssetGenImage('assets/onboarding/signin.webp');
+  AssetGenImage get signin => const AssetGenImage('assets/onboarding/signin.webp');
 
   /// File path: assets/onboarding/smartphone.svg
   String get smartphone => 'assets/onboarding/smartphone.svg';
@@ -506,11 +454,9 @@ class $AssetsTestGen {
 
 abstract final class Assets {
   static const $AssetsAgentLogosGen agentLogos = $AssetsAgentLogosGen();
-  static const $AssetsCompetitorLogosGen competitorLogos =
-      $AssetsCompetitorLogosGen();
+  static const $AssetsCompetitorLogosGen competitorLogos = $AssetsCompetitorLogosGen();
   static const $AssetsImagesGen images = $AssetsImagesGen();
-  static const $AssetsIntegrationAppLogosGen integrationAppLogos =
-      $AssetsIntegrationAppLogosGen();
+  static const $AssetsIntegrationAppLogosGen integrationAppLogos = $AssetsIntegrationAppLogosGen();
   static const $AssetsModelsGen models = $AssetsModelsGen();
   static const $AssetsOnboardingGen onboarding = $AssetsOnboardingGen();
   static const $AssetsTestGen test = $AssetsTestGen();

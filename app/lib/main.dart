@@ -318,7 +318,8 @@ Future _init() async {
   if (Env.profile.usesFirebaseAuthEmulator) {
     await PhysicalQualification.startupStage(
       'auth_emulator',
-      () => FirebaseAuth.instance.useAuthEmulator(Env.firebaseAuthEmulatorHost, Env.firebaseAuthEmulatorPort, automaticHostMapping: false),
+      () => FirebaseAuth.instance
+          .useAuthEmulator(Env.firebaseAuthEmulatorHost, Env.firebaseAuthEmulatorPort, automaticHostMapping: false),
     );
   }
 

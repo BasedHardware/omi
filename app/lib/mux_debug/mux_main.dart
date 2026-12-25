@@ -284,11 +284,16 @@ void _registerMuxHooks() {
     final ctx = _ctx;
     final prefs = SharedPreferencesUtil();
     final dev = BtDevice(
-      id: p['ble'] ?? 'MUX-OMI-0001', name: 'Omi', type: DeviceType.omi, rssi: -58,
+      id: p['ble'] ?? 'MUX-OMI-0001',
+      name: 'Omi',
+      type: DeviceType.omi,
+      rssi: -58,
       locator: p['ble'] == null ? null : DeviceLocator.bluetooth(deviceId: p['ble']!),
-      modelNumber: p['model'] ?? 'Omi DevKit 2', firmwareRevision: p['firmware'] ?? '3.0.15',
+      modelNumber: p['model'] ?? 'Omi DevKit 2',
+      firmwareRevision: p['firmware'] ?? '3.0.15',
       hardwareRevision: 'Seeed Xiao BLE Sense',
-      manufacturerName: 'Based Hardware', serialNumber: 'MUX0001',
+      manufacturerName: 'Based Hardware',
+      serialNumber: 'MUX0001',
     );
     final dp = ctx?.read<DeviceProvider>();
     switch (p['state']) {
@@ -370,8 +375,15 @@ void _registerMuxHooks() {
     final dynamic seam = tour;
     try {
       seam.onTranscriptSegments([
-        TranscriptSegment(id: 'mux-tour-0', text: p['text'] ?? 'Remind me to call Sam tomorrow.', speaker: 'SPEAKER_00',
-            isUser: true, personId: null, start: 0, end: 2.5, translations: []),
+        TranscriptSegment(
+            id: 'mux-tour-0',
+            text: p['text'] ?? 'Remind me to call Sam tomorrow.',
+            speaker: 'SPEAKER_00',
+            isUser: true,
+            personId: null,
+            start: 0,
+            end: 2.5,
+            translations: []),
       ]);
       return _ok({'step': tour.currentStep, 'words': seam.wordCount, 'complete': seam.transcriptionComplete});
     } on NoSuchMethodError {
