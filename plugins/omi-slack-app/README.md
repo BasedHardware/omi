@@ -121,6 +121,10 @@ OMI_PLUGIN_REPLAY_REDIS_URL= # Shared nonce store, or set OMI_PLUGIN_REPLAY_DB_P
 # OpenAI API Key (for AI channel matching & message extraction)
 OPENAI_API_KEY=your_openai_key
 
+# OMI API for notifications (the result of a command that ends with a pause)
+OMI_APP_ID=your_omi_app_id
+OMI_APP_SECRET=your_omi_app_secret
+
 # App Settings
 APP_HOST=0.0.0.0
 APP_PORT=8000

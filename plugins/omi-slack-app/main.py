@@ -4,6 +4,7 @@ import html
 import os
 import sys
 from urllib.parse import quote
+import requests
 from dotenv import load_dotenv
 from typing import List, Any
 import secrets
@@ -61,6 +62,25 @@ app = FastAPI(
 
 # Background task for timeout monitoring
 background_task = None
+
+
+def send_omi_notification(uid: str, message: str):
+    """Send a text notification to an Omi user."""
+    app_id, app_secret = os.getenv("OMI_APP_ID"), os.getenv("OMI_APP_SECRET")
+    if not app_id or not app_secret:
+        print("⚠️  OMI credentials not configured, skipping notification", flush=True)
+        return
+    try:
+        response = requests.post(
+            f"https://api.omi.me/v2/integrations/{app_id}/notification",
+            headers={"Authorization": f"Bearer {app_secret}"},
+            params={"uid": uid, "message": message},
+            timeout=10,
+        )
+        if response.status_code != 200:
+            print(f"⚠️  Failed to send notification: {response.status_code}", flush=True)
+    except requests.RequestException as e:
+        print(f"❌ Error sending notification: {type(e).__name__}", flush=True)
 
 
 async def monitor_session_timeouts():
@@ -124,8 +144,10 @@ async def monitor_session_timeouts():
                             # channel that did not resolve must not fall
                             # through to the default and post there.
                             if not channel_id and channel_name:
+                                outcome = f"❌ No single channel matches '#{channel_name}'; say the full channel name"
                                 print(f"⏰ Not sending: channel '{channel_name}' not found or ambiguous", flush=True)
                             elif not channel_id:
+                                outcome = "❌ No channel specified and no default channel set"
                                 channel_id = user.get("selected_channel")
                                 if channel_id:
                                     for ch in channels:
@@ -143,18 +165,27 @@ async def monitor_session_timeouts():
                                 )
                                 
                                 if result and result.get("success"):
+                                    outcome = f"✅ Message sent to #{channel_name}: {message}"
                                     print(f"⏰ SUCCESS! Timeout message sent to #{channel_name}", flush=True)
                                 else:
-                                    print(f"⏰ FAILED: {result.get('error') if result else 'Unknown'}", flush=True)
+                                    error = result.get("error", "Unknown") if result else "Failed"
+                                    outcome = f"❌ Failed: {error}"
+                                    print(f"⏰ FAILED: {error}", flush=True)
                             else:
+                                if channel_id:
+                                    outcome = "❌ No valid message content"
                                 print("⏰ Insufficient content to send", flush=True)
                             
                             # Reset session
                             SimpleSessionStorage.reset_session(session_id)
                             
                         except Exception as e:
+                            outcome = "❌ Failed: Internal error sending message"
                             print(f"⏰ Error processing timeout: {e}", flush=True)
                             SimpleSessionStorage.reset_session(session_id)
+
+                        # No webhook answer is left to carry the result, so notify the user.
+                        await asyncio.to_thread(send_omi_notification, uid, outcome)
         
         except Exception as e:
             print(f"❌ Timeout monitor error: {e}", flush=True)
