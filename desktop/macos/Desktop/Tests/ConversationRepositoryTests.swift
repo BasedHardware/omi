@@ -1140,7 +1140,8 @@ final class ConversationRepositoryTests: XCTestCase {
     let suspendedSearches = SuspendedConversationLists()
     let remote = FakeConversationRemote(deleteResult: .success(()))
     remote.searchHandler = { text in await suspendedSearches.result(for: text) }
-    let repository = ConversationRepository(remote: remote, local: FakeConversationLocal())
+    let local = FakeConversationLocal()
+    let repository = ConversationRepository(remote: remote, local: local)
 
     let search = Task { try await repository.search(text: "synthetic") }
     await suspendedSearches.waitUntilRequested("synthetic")
@@ -1149,6 +1150,20 @@ final class ConversationRepositoryTests: XCTestCase {
 
     let results = try await search.value
     XCTAssertEqual(results.map(\.id), ["kept"])
+    XCTAssertEqual(local.stored.map(\.id), ["kept"], "The cache must not bring the row back either")
+  }
+
+  func testARowDeletedWhileItIsCachedIsEvictedAgain() async throws {
+    let deleted = makeConversation(id: "deleted", revision: 1)
+    let remote = FakeConversationRemote(deleteResult: .success(()))
+    remote.searchHandler = { _ in [deleted] }
+    let local = FakeConversationLocal()
+    let repository = ConversationRepository(remote: remote, local: local)
+    local.storeHandler = { _ in _ = try await repository.delete(id: "deleted") }
+
+    let results = try await repository.search(text: "synthetic")
+    XCTAssertEqual(results.map(\.id), [])
+    XCTAssertEqual(local.events, ["delete:deleted", "store:deleted", "delete:deleted"])
   }
 
   func testRuntimeOwnerChangeClearsThePreviousAccountsConversations() async {
