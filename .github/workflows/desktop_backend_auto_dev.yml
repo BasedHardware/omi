@@ -281,7 +281,7 @@ jobs:
             --vpc-egress=private-ranges-only
             --service-account=dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com
             --remove-secrets=AGENT_ANTHROPIC_API_KEY,AGENT_GEMINI_API_KEY,DESKTOP_LEGACY_ANTHROPIC_KEY,/secrets/firebase/service-account.json
-            --remove-env-vars=GOOGLE_APPLICATION_CREDENTIALS,SERVICE_ACCOUNT_JSON,FIREBASE_AUTH_CREDENTIALS_PATH,OMI_DESKTOP_RELEASE_TAG,OMI_DESKTOP_RELEASE_SHA,OMI_DESKTOP_RELEASE_CHANNEL,AGENT_VM_TRUSTED_HEALTH_CHANNEL,AGENT_GCS_BUCKET,GCE_SERVICE_ACCOUNT,GCE_RUNTIME_SERVICE_ACCOUNT,GCE_PROJECT_ID,AGENT_VM_BOOT_IMAGE,AGENT_VM_STARTUP_URI,AGENT_VM_RELEASE_ID,AGENT_VM_IMAGE_DIGEST,AGENT_VM_STARTUP_SHA256,AGENT_VM_STOP_AUDIENCE,AGENT_VM_PROVISIONING_ENABLED
+            --remove-env-vars=GOOGLE_APPLICATION_CREDENTIALS,SERVICE_ACCOUNT_JSON,FIREBASE_AUTH_CREDENTIALS_PATH,FIREBASE_SIGNER_SERVICE_ACCOUNT,OMI_DESKTOP_RELEASE_TAG,OMI_DESKTOP_RELEASE_SHA,OMI_DESKTOP_RELEASE_CHANNEL,AGENT_VM_TRUSTED_HEALTH_CHANNEL,AGENT_GCS_BUCKET,GCE_SERVICE_ACCOUNT,GCE_RUNTIME_SERVICE_ACCOUNT,GCE_PROJECT_ID,AGENT_VM_BOOT_IMAGE,AGENT_VM_STARTUP_URI,AGENT_VM_RELEASE_ID,AGENT_VM_IMAGE_DIGEST,AGENT_VM_STARTUP_SHA256,AGENT_VM_STOP_AUDIENCE,AGENT_VM_PROVISIONING_ENABLED
           env_vars: |
             STT_CAP_DISPATCH_ENFORCEMENT=false
             DELETION_MARKER_FOUND_CACHE=false
@@ -309,7 +309,6 @@ jobs:
             ${{ steps.desktop-expected-env.outputs.firestore_read_env_vars }}
             ${{ steps.desktop-expected-env.outputs.conversations_v3_env_vars }}
             ${{ steps.desktop-expected-env.outputs.firestore_database_env_vars }}
-            FIREBASE_SIGNER_SERVICE_ACCOUNT=dev-auth-token-signer@based-hardware.iam.gserviceaccount.com
             BASE_API_URL=${{ steps.desktop-base-api-url.outputs.base_api_url }}
             OMI_DESKTOP_BACKEND_RELEASE_SHA=${{ steps.candidate-identity.outputs.source_sha }}
             OMI_DESKTOP_BACKEND_RELEASE_CHANNEL=development
