@@ -530,7 +530,9 @@ A release, manual or automatic, waits while intake refuses the owner's held file
 next one, and retries that hold after 10 minutes, doubling to 6 hours (`intake_wait` on the
 summary). Until then its held audio spends no pacing, owner or fleet budget. Deferred summaries still
 run. The first accepted hold or a new choice clears the pause. `go_missing_target` still passes
-the hold over: that target never comes back, so waiting would block every other hold.
+the hold over: that target never comes back, so waiting would block every other hold. A hold whose
+conversation the live lane owns (`go_record_target`, or `record_capture_pending` off Go) is passed
+over for the same reason. Its hours are given back and its audio stays held.
 
 A paid owner's tap expires at the monthly rollover only when recovery spends a
 finite allowance (Plus keeps the monthly tap, so prior consent never spends a new

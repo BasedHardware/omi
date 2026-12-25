@@ -53,6 +53,7 @@ def release(worker_reservation, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(recovery, 'recover_selected', recover)
     monkeypatch.setattr(worker, 'release_enabled', lambda: True)
     fleet, paced, pins, asked, handed = [], [], {'engine': 'python'}, [], []
+    live_owned = set()
 
     def decide(uid, job, units, **kwargs):
         fleet.append(units)
@@ -123,12 +124,18 @@ def release(worker_reservation, monkeypatch, tmp_path):  # noqa: F811
 
     def authorize(backend, seed, *, snapshots):
         target = {'id': seed.conversation_id}
+        if seed.conversation_id in live_owned:
+            target['record_lane_owner'] = 'batch_live_v1'
         snapshots.update(user={'private_cloud_sync_enabled': True}, conversations={seed.conversation_id: target})
         return SimpleNamespace(generation=0)
 
     monkeypatch.setattr(intake, 'batch_artifact_authorize', authorize)
 
+    admit_session_upload = intake.admit_session_upload
+
     async def admit(uid, *args, **kwargs):
+        if kwargs['record_owned']:
+            return await admit_session_upload(uid, *args, **kwargs)
         handed.append(asked[-1])
         return JSONResponse(status_code=202, content={'status': 'queued', 'job_id': GO_HANDLE})
 
@@ -171,6 +178,7 @@ def release(worker_reservation, monkeypatch, tmp_path):  # noqa: F811
         fleet=fleet,
         paced=paced,
         pins=pins,
+        live_owned=live_owned,
         asked=asked,
         handed=handed,
         sweep=sweep,
@@ -269,3 +277,26 @@ async def test_an_accepted_upgrade_is_taken_while_the_release_waits(release):
     # The pause belongs to intake, not to the choice.
     assert await release.sweep() is False
     assert release.asked == ['newest'] and release.choice['intake_wait']['count'] == 1
+
+
+async def test_a_file_whose_conversation_the_live_lane_owns_does_not_block_the_next_one(release):
+    release.live_owned.add('newest')
+    release.pins['engine'] = 'go'
+    await release.sweep(10 * MINUTE)
+    assert release.asked == ['newest', 'live'] and release.handed == ['live']
+    # The passed-over file keeps its audio and gives its hours back.
+    assert release.newest['state'] == 'held' and release.newest['lease_until'] == 0
+    assert release.older['state'] == 'batch_admitted'
+    assert release.choice['remaining'] == 18.0 and release.choice['state'] == 'waiting_choice'
+
+
+async def test_a_live_owned_file_off_go_is_passed_over_and_the_next_one_waits_for_intake(release):
+    release.live_owned.add('newest')
+    await release.sweep(MINUTE)
+    assert release.asked == ['newest', 'live'] and release.handed == []
+    assert release.choice['state'] == 'processing' and release.choice['intake_wait']['count'] == 1
+    release.untouched()
+    release.pins['engine'] = 'go'
+    await release.sweep(10 * MINUTE)
+    assert release.handed == ['live'] and release.newest['state'] == 'held'
+    assert release.choice['remaining'] == 18.0
