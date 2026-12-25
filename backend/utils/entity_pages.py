@@ -16,7 +16,7 @@ from fastapi import HTTPException
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from database import action_items, conversations, knowledge_graph, review_queries, review_store as store, users
-from database import transcript_multipart
+from database import conversation_markers, transcript_multipart
 from database.firestore_read_scope import request_read_budget
 from models.entity_pages import ConversationRef, EntityPage, Fact, FactSource, TaskRef
 from models.memory_apply import ApplyStatus, WriterAdmissionError, WriterMode
@@ -284,7 +284,8 @@ def _entity_page_conversation_page(uid: str) -> dict[str, dict]:
         conversation = conversations.prepare_conversation_for_read(conversation, uid)
         if conversations.is_visible_conversation(conversation):
             result[snapshot.id] = conversation
-    return result
+    removed = conversation_markers.deleted_ids(uid, result, client=store.client())
+    return {cid: conversation for cid, conversation in result.items() if cid not in removed}
 
 
 def _entity_ids_for_conversation(conversation: dict) -> list[str]:
@@ -498,6 +499,10 @@ def get_entity_page(uid: str, entity_id: str, *, budget: ListReadBudget | None =
         if budget is None:
             raise
         budget.mark_exhausted(exc.reason)
+    except conversation_markers.ConversationMarkersUnavailable as exc:
+        if budget is None or not isinstance(exc.__cause__, ListReadBudgetExhausted):
+            raise
+        budget.mark_exhausted(exc.__cause__.reason)
     if organization is None and node['type'] != 'organization':
         organization = next((r for r in related.values() if r.type == 'organization'), None)
     return EntityPage(

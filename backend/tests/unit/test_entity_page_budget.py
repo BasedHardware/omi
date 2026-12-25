@@ -1,11 +1,13 @@
 """Count point reads, query rows and empty queries at the Firestore boundary."""
 
 from collections import Counter
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from google.api_core.exceptions import ServiceUnavailable
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 from google.cloud.firestore_v1 import DocumentReference, Query
@@ -16,6 +18,7 @@ from routers import review
 from utils import entity_pages as pages
 from utils.other.list_budget import OMI_LIST_TRUNCATED_HEADER as HEADER
 
+AT = datetime(2026, 12, 1, tzinfo=timezone.utc)
 PAGE = '/v1/entities/root/page'
 CHIPS = '/v1/conversations/c/entities'
 
@@ -25,6 +28,8 @@ class CounterDB:
         self.rows = {}
         self.points = Counter()
         self.queries = Counter()
+        self.batches = Counter()
+        self.markers_down = False
         self.docs = 0
 
     def snapshot(self, key):
@@ -66,7 +71,17 @@ def harness(monkeypatch):
         db.docs += max(1, len(keys))
         return iter(db.snapshot(key) for key in keys)
 
+    def get_all(client, references, field_paths=None, transaction=None, retry=None, timeout=None):
+        assert timeout > 0
+        for ref in references:
+            if db.markers_down and ref.parent.id == 'deleted_conversations':
+                raise ServiceUnavailable('down')
+            db.batches[ref.parent.id] += 1
+            db.docs += 1
+            yield db.snapshot((ref.parent.id, ref.id))
+
     monkeypatch.setattr(DocumentReference, 'get', budget_firestore_rpc(get))
+    monkeypatch.setattr(firestore.Client, 'get_all', budget_firestore_rpc(get_all, stream=True, batch=True))
     monkeypatch.setattr(Query, 'stream', budget_firestore_rpc(stream, stream=True))
     db.rows['knowledge_nodes', 'root'] = dict(id='root', node_type='organization', merged_entity_ids=['alias'])
     db.rows['conversations', 'c'] = dict(id='c', entity_ids=['person:s'], data_protection_level='standard')
@@ -89,7 +104,7 @@ def test_ordinary_projection(harness, url):
     result = http.get(url)
     assert result.status_code == 200, result.text
     assert HEADER not in result.headers
-    assert (db.docs, db.queries.total()) == ((13, 7) if url == PAGE else (6, 2))
+    assert (db.docs, db.queries.total()) == ((14, 7) if url == PAGE else (6, 2))
     if url == PAGE:
         assert result.json()['people'][0]['name'] == 'Sam'
     else:
@@ -177,3 +192,47 @@ def test_citation_cut_is_visible_even_with_reads_left(harness):
     assert response.headers[HEADER] == 'true'
     assert response.json()['entities'][0]['entity_id'] == 'person:s'
     assert db.docs < 768
+
+
+def _conversation(cid, title):
+    return dict(
+        id=cid,
+        entity_ids=['root'],
+        data_protection_level='standard',
+        created_at=AT,
+        started_at=AT,
+        structured=dict(title=title),
+    )
+
+
+def _titles(response):
+    return [row['title'] for row in response.json()['recent_conversations']]
+
+
+@pytest.mark.parametrize('extra', [0, 12])
+def test_page_leaves_out_deleted_conversations(harness, extra):
+    http, db = harness
+    db.rows['conversations', 'c'] = _conversation('c', 'Kept')
+    db.rows['conversations', 'd'] = _conversation('d', 'Deleted')
+    for index in range(extra):
+        db.rows['conversations', f'e{index:02}'] = _conversation(f'e{index:02}', 'Kept')
+    assert 'Deleted' in _titles(http.get(PAGE))
+    db.rows['deleted_conversations', 'd'] = dict(id='d')
+    result = http.get(PAGE)
+    assert result.status_code == 200, result.text
+    assert _titles(result) == ['Kept'] * min(10, extra + 1)
+    assert 'Deleted' not in result.text
+
+
+def test_page_without_marker_reads_hides_titles(harness, monkeypatch):
+    http, db = harness
+    db.rows['conversations', 'c'] = _conversation('c', 'Unchecked')
+    db.markers_down = True
+    result = http.get(PAGE)
+    assert result.status_code == 503 and 'Unchecked' not in result.text
+    db.markers_down = False
+    # One read short of the marker check: the page is partial, not failed.
+    monkeypatch.setenv('OMI_LIST_READ_MAX_DOCUMENTS', '3')
+    result = http.get(PAGE)
+    assert result.status_code == 200 and result.headers[HEADER] == 'true'
+    assert not db.batches['deleted_conversations'] and 'Unchecked' not in result.text
