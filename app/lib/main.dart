@@ -70,6 +70,7 @@ import 'package:omi/startup/boot_journal.dart';
 import 'package:omi/startup/boot_recovery.dart';
 import 'package:omi/startup/boot_recovery_app.dart';
 import 'package:omi/startup/local_dev_reachability.dart';
+import 'package:omi/startup/single_start.dart';
 import 'package:omi/startup/startup_error_router.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
@@ -216,9 +217,11 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   }
 }
 
-/// Set once [ServiceManager.init] has run: it refuses a second call, and Try Again on the startup
-/// failure screen re-runs [_init].
+/// Set once each has run: Try Again re-runs [_init], and [initOpus] throws on a second call.
 bool _serviceManagerInitialized = false;
+bool _opusInitialized = false;
+
+final _singleStart = SingleStart();
 
 final StartupErrorRouter _startupErrorRouter = StartupErrorRouter(
   report: (error, stack, {required fatal, required origin}) {
@@ -435,7 +438,10 @@ Future _init() async {
       );
     }
   }
-  initOpus(await PhysicalQualification.startupStage<dynamic>('opus_load', opus_flutter.load));
+  if (!_opusInitialized) {
+    initOpus(await PhysicalQualification.startupStage<dynamic>('opus_load', opus_flutter.load));
+    _opusInitialized = true;
+  }
 
   // Register native BLE bridge
   if (PhysicalQualification.enabled) {
@@ -474,7 +480,9 @@ Future _init() async {
 }
 
 /// Runs start-up and shows the app, or the failure screen (whose Try Again calls this again).
-Future<void> _start({bool forceFull = false}) async {
+Future<void> _start({bool forceFull = false}) => _singleStart.run(() => _startOnce(forceFull: forceFull));
+
+Future<void> _startOnce({required bool forceFull}) async {
   BootRecovery? recovery;
   try {
     if (!PhysicalQualification.enabled) _startupErrorRouter.beginStartup();

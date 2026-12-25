@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Ce ai vrea să ții minte?",
     "category": "Categorie",
     "public": "Public",
+    "transcriptEditLimitReached": "Această transcriere a atins limita de editări. Modificarea ta nu a fost salvată.",
     "failedToSaveCheckConnection": "Salvare eșuată. Verifică conexiunea.",
     "createMemory": "Creează amintire",
     "deleteMemoryConfirmation": "Ștergi această amintire? Această acțiune nu poate fi anulată.",

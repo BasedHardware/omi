@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "transcriptEditLimitReached": "התמלול הזה הגיע למגבלת העריכות. השינוי שלך לא נשמר.",
     "failedToSaveCheckConnection": "השמירה נכשלה. אנא בדוק את החיבור שלך.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
