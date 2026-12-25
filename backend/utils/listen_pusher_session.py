@@ -124,7 +124,7 @@ AUDIO_TIMELINE_ACK_TIMEOUT_SECONDS = 4.0
 RECORD_CLOSE_DEADLINE_SECONDS = 30.0
 RECORD_CLOSE_ATTEMPT_SECONDS = 5.0
 # A send only waits once the kernel and socket buffers are full, which is already more than a minute of
-# unread audio. After this the socket is dropped; unsent audio and words stay queued for the next one.
+# unread audio. After this the socket is dropped. What was not written stays queued for the next one.
 PUSHER_SEND_SECONDS = 10.0
 # A drop discards what the pusher has not read yet, so a slow one gets time to read the final flush.
 PUSHER_CLOSE_SECONDS = 10.0

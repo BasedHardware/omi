@@ -95,7 +95,6 @@ from utils.voice_answer_delivery import VoiceAnswerDelivery, VoiceAnswerStreamin
 from utils.other.owned_paths import cleanup_temp_voice_wavs as _cleanup_temp_voice_wavs, is_sync_path_segment
 from utils.sync.files import retrieve_file_paths, decode_files_to_wav
 from routers import chat_video
-from utils.stt.replay_delivery import abort_replay_socket
 from utils.stt.streaming import STTService, connect_stt_socket_with_fallback, drain_stt_socket
 from utils.stt.streaming import get_stt_service_for_language, process_audio_modulate, process_audio_parakeet
 from utils.stt.live_reason import LOCAL_DELIVERY_DEATH_REASONS
@@ -1510,6 +1509,8 @@ async def transcribe_voice_message_stream(
                 # cancel the route while that observer is waiting on its executor.
                 if dg_socket and not stt_drained:
                     if route_cancelled():
+                        from utils.stt.replay_delivery import abort_replay_socket
+
                         await abort_replay_socket(dg_socket)
                     else:
                         try:

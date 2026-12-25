@@ -80,8 +80,7 @@ def will_write(ws: Any) -> bool:
 async def send_within(ws: Any, data: Any, seconds: float) -> None:
     """``ws.send(data)``, dropping a peer that leaves no buffer space for ``seconds``.
 
-    The blocked ``send`` raises ``ConnectionClosed``, so callers keep the unsent data through the
-    same path as any other lost connection.
+    The blocked ``send`` raises ``ConnectionClosed``. The peer may still have read ``data``: see ``will_write``.
     """
     limit = asyncio.get_running_loop().call_later(seconds, drop, ws)
     try:

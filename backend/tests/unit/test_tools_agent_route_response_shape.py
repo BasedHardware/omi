@@ -140,7 +140,10 @@ def _install_route_stubs(monkeypatch):
     google_api_exceptions_mod.AlreadyExists = type('AlreadyExists', (Exception,), {})
     google_api_exceptions_mod.Conflict = type('Conflict', (Exception,), {})
     google_api_exceptions_mod.DeadlineExceeded = type('DeadlineExceeded', (Exception,), {})
+    google_api_exceptions_mod.InternalServerError = type('InternalServerError', (Exception,), {})
     google_api_exceptions_mod.NotFound = type('NotFound', (Exception,), {})
+    google_api_exceptions_mod.ResourceExhausted = type('ResourceExhausted', (Exception,), {})
+    google_api_exceptions_mod.ServiceUnavailable = type('ServiceUnavailable', (Exception,), {})
     google_auth_mod = types.ModuleType('google.auth')
     google_auth_mod.__path__ = []
     google_transport_mod = types.ModuleType('google.auth.transport')

@@ -163,6 +163,7 @@ def _install_runtime_fakes(monkeypatch, runtime, stt_sockets, blocking_calls):
         return False
 
     monkeypatch.setattr(runtime_module, 'run_blocking', run_blocking_fake)
+    monkeypatch.setattr(runtime_module, 'run_storage', run_blocking_fake)
     monkeypatch.setattr(runtime_module, 'load_listen_connect_base', load_base)
     monkeypatch.setattr(
         runtime_module,
