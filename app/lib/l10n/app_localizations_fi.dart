@@ -13277,6 +13277,9 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Tallenna puhelusi Omilla';
+
+  @override
   String get paywallTrialHeadline => 'Näin ilmainen kokeilujaksosi toimii.';
 
   @override
@@ -16106,6 +16109,40 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'Turvassa · käsittely tauolla';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count vanhempaa muistiinpanoa',
+      one: '1 vanhempi muistiinpano',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Yli 30 päivää vanha · ei poistettu';
+
+  @override
+  String get olderNotesTitle => 'Yli 30 päivää vanhat';
+
+  @override
+  String get olderNotesPlan =>
+      'Ilmainen paketti näyttää viimeisten 30 päivän muistiinpanot. Pro näyttää vanhemmat taas.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Vanhempiin muistiinpanoihin tarvitaan Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date alkaen ilmainen paketti näyttää viimeisten $days päivän muistiinpanot. Vanhemmat muistiinpanot piilotetaan, niitä ei poisteta. Pro näyttää ne kaikki taas. Voit viedä kaiken milloin tahansa asetuksissa kohdassa $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Mitään ei ole poistettu. Voit viedä kaiken asetuksissa kohdassa $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Kestää tavallista kauemmin';
