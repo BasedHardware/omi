@@ -62,6 +62,10 @@ class CompositeTranscriptionSocket implements IPureSocket {
   /// [keepPrimaryWhenSecondaryFails]).
   bool get secondaryDegraded => _secondaryDegraded;
 
+  /// How long [stop] waits, in all, for the primary's last transcript before closing the Omi socket.
+  final Duration stopDrainLimit;
+  bool _drainingPrimary = false;
+
   CompositeTranscriptionSocket({
     required this.primarySocket,
     required this.secondarySocket,
@@ -71,6 +75,7 @@ class CompositeTranscriptionSocket implements IPureSocket {
     this.keepPrimaryWhenSecondaryFails = false,
     this.secondaryRetryInitialDelay = const Duration(seconds: 5),
     this.secondaryRetryMaxDelay = const Duration(seconds: 60),
+    this.stopDrainLimit = const Duration(seconds: 10),
   }) {
     _nextSecondaryRetryDelay = secondaryRetryInitialDelay;
     _primaryListener = _PrimarySocketListener(this);
@@ -214,7 +219,17 @@ class CompositeTranscriptionSocket implements IPureSocket {
     _status = PureSocketStatus.disconnected;
     _clearDegraded();
     _clearPendingSuggestedTranscripts();
-    await Future.wait([primarySocket.stop(), secondarySocket.stop()]);
+
+    // Stopping the primary transcribes what it still buffers. Those are the last words the user
+    // said, so the Omi socket stays open for them, but never holds Stop up for a stalled provider.
+    _drainingPrimary = secondarySocket.status == PureSocketStatus.connected;
+    try {
+      await primarySocket.stop().timeout(stopDrainLimit, onTimeout: () {});
+    } catch (e) {
+      CustomSttLogService.instance.warning('Composite', 'Primary did not stop cleanly: $e');
+    }
+    _drainingPrimary = false;
+    await secondarySocket.stop();
   }
 
   void _enterDegraded(String reason) {
@@ -365,7 +380,8 @@ class CompositeTranscriptionSocket implements IPureSocket {
   }
 
   void _forwardAsSuggestedTranscript(dynamic message) {
-    if (_status != PureSocketStatus.connected || (_secondaryDegraded && forwardRawAudioToSecondary)) {
+    if (!(_status == PureSocketStatus.connected || _drainingPrimary) ||
+        (_secondaryDegraded && forwardRawAudioToSecondary)) {
       return;
     }
 
