@@ -94,6 +94,10 @@ describe('AppForm saved fields', () => {
     expect(saved).not.toHaveProperty('proactive_notification_scopes');
   });
 
+  it('tells the server when a paid app becomes free', async () => {
+    expect((await save({ is_paid: false })).is_paid).toBe(false);
+  });
+
   it('keeps the integration settings this form does not show', async () => {
     const hidden = {
       auth_steps: [{ name: 'Sign in', url: 'https://app.test/login' }],
