@@ -230,16 +230,16 @@ void main() {
     expect(released, 1);
   });
 
-  test('sign-out releases the phone choice so the next account starts on Omi', () async {
-    await _switchToFreeFromPaywall();
+  test('the end of a sign-in leaves the phone choice with the account that made it', () async {
+    final pinned = await _switchToFreeFromPaywall();
     SharedPreferencesUtil().phoneModelOnWifiPending = 'pin';
     final provider = UsageProvider(subscriptionRequest: () async => null);
     addTearDown(provider.dispose);
     provider.clearUserData();
     await pumpEventQueue();
-    expect(SharedPreferencesUtil().customSttConfig.isEnabled, isFalse);
-    expect(SharedPreferencesUtil().paywallOnDeviceSttConfigId, isEmpty);
-    expect(SharedPreferencesUtil().phoneModelOnWifiPending, isEmpty);
+    expect(SharedPreferencesUtil().customSttConfig.sttConfigId, pinned.sttConfigId);
+    expect(SharedPreferencesUtil().paywallOnDeviceSttConfigId, pinned.sttConfigId);
+    expect(SharedPreferencesUtil().phoneModelOnWifiPending, 'pin');
   });
 
   group('Android "On Wi-Fi later"', () {
@@ -281,6 +281,21 @@ void main() {
       expect(PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil()), isTrue);
       expect(SharedPreferencesUtil().customSttConfig.sendRawAudioToOmi, isFalse);
       expect(SharedPreferencesUtil().phoneModelOnWifiPending, isEmpty);
+    });
+
+    test('the sign-in ended while the model downloaded: the choice waits for the same person', () async {
+      SharedPreferencesUtil().uid = 'first';
+      SharedPreferencesUtil().phoneModelOnWifiPending = 'pin';
+      FreemiumTranscriptionService().appleReadinessReader = (_) async {
+        SharedPreferencesUtil().closeTranscriptionChoice();
+        return const AppleSpeechReadiness('fake', 'ready');
+      };
+      expect(await finish(PlanType.basic), 0);
+      expect(SharedPreferencesUtil().phoneModelOnWifiPending, 'pin');
+      SharedPreferencesUtil().uid = 'first';
+      FreemiumTranscriptionService().appleReadinessReader = (_) async => const AppleSpeechReadiness('fake', 'ready');
+      expect(await finish(PlanType.basic), 1);
+      expect(PhoneTranscriptionChoice.isPinned(SharedPreferencesUtil()), isTrue);
     });
 
     test('upgraded while the model downloaded: the choice is kept unpinned', () async {

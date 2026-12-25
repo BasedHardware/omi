@@ -22,6 +22,7 @@ import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/notifications.dart';
+import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
 import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
@@ -63,7 +64,7 @@ class AuthenticationProvider extends BaseProvider {
   // A counter also handles sign-out and sign-in to the same UID in one frame.
   int _accountGeneration = 0;
   bool _switching = false;
-  int? get accountGeneration => _switching ? null : _accountGeneration;
+  int? get accountGeneration => _switching || _admission != null ? null : _accountGeneration;
   Future<void>? _retirement;
 
   /// Explicit sign-out and deletion retire capture before Firebase exits.
@@ -85,6 +86,44 @@ class AuthenticationProvider extends BaseProvider {
     }
   }
 
+  Future<bool>? _admission;
+  String? _admitting;
+
+  /// What the previous account chose for transcription, and its keys, are erased before [uid] starts any
+  /// work. When they cannot be, [uid] is signed out again and the answer is false.
+  Future<bool> _admit(String uid) {
+    if (_admission case final running?) return _admitting == uid ? running : running.then((_) => _admit(uid));
+    final erasing = SharedPreferencesUtil().admitTranscriptionOwner(uid);
+    _admitting = uid;
+    if (erasing != null) return _admission = _finishAdmission(erasing);
+    unawaited(OnDeviceTranscriptionController.instance.reloadSettings());
+    return Future.value(true);
+  }
+
+  Future<bool> _finishAdmission(Future<bool> erasing) async {
+    var admitted = false;
+    try {
+      admitted = await erasing;
+      if (admitted) await OnDeviceTranscriptionController.instance.reloadSettings();
+    } catch (e) {
+      admitted = false;
+      Logger.debug('DEBUG AuthProvider: admission failed: ${e.runtimeType}');
+    }
+    // Should the sign-out fail as well, the tree stays closed until the next launch erases again.
+    if (!admitted) await signOutUnadmitted();
+    _admission = null;
+    if (hasListeners) notifyListeners();
+    if (!admitted) {
+      // The sign-in screen comes back with the next frame, and the message needs it.
+      unawaited(WidgetsBinding.instance.endOfFrame.then((_) => AppSnackbar.showSnackbarError(
+          globalNavigatorKey.currentContext?.l10n.authenticationFailed ?? 'Authentication failed. Please try again.')));
+    }
+    return admitted;
+  }
+
+  @visibleForTesting
+  Future<void> signOutUnadmitted() => AuthService.instance.signOut();
+
   set user(User? next) {
     final previous = _user;
     if (previous?.uid != next?.uid) {
@@ -99,6 +138,11 @@ class AuthenticationProvider extends BaseProvider {
         resetAccountNavigator();
       }
       _accountGeneration++;
+      if (next != null) {
+        unawaited(_admit(next.uid));
+      } else {
+        SharedPreferencesUtil().closeTranscriptionChoice();
+      }
     }
     _user = next;
   }
@@ -196,6 +240,11 @@ class AuthenticationProvider extends BaseProvider {
     _startupUid = SharedPreferencesUtil().uid;
     // The first stream event for a restored session must not restart Home.
     _user = _auth.currentUser;
+    if (_user case final restored?) {
+      unawaited(_admit(restored.uid));
+    } else {
+      SharedPreferencesUtil().closeTranscriptionChoice();
+    }
     // DEBUG: Log initial state
     Logger.debug(
       'DEBUG AuthProvider: Initial currentUser=${_auth.currentUser?.uid}, isAnonymous=${_auth.currentUser?.isAnonymous}',
@@ -210,6 +259,7 @@ class AuthenticationProvider extends BaseProvider {
           'DEBUG AuthProvider: authStateChanges fired - user=${user?.uid}, isAnonymous=${user?.isAnonymous}',
         );
         this.user = user;
+        if (user != null && _admission != null && (!await _admit(user.uid) || _user?.uid != user.uid)) return;
         if (user == null) {
           _deletionStatus = null;
           _deletionStatusUid = null;
@@ -490,7 +540,7 @@ class AuthenticationProvider extends BaseProvider {
     if (token != null) {
       User currentUser;
       try {
-        currentUser = FirebaseAuth.instance.currentUser!;
+        currentUser = _auth.currentUser!;
       } catch (e, stackTrace) {
         AppSnackbar.showSnackbarError(
           globalNavigatorKey.currentContext?.l10n.authUnexpectedErrorFirebase ??
@@ -503,6 +553,7 @@ class AuthenticationProvider extends BaseProvider {
       final newUid = currentUser.uid;
       SharedPreferencesUtil().uid = newUid;
       user = currentUser;
+      if (!await _admit(newUid)) return;
       authToken = token;
       _requiresReauthentication = false;
       PlatformManager.instance.analytics.identify(

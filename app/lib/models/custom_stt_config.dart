@@ -179,6 +179,12 @@ class CustomSttConfig {
 
   static const defaultConfig = CustomSttConfig(provider: SttProvider.omi);
 
+  /// The same route without what it takes to reach, or sign in to, the person's own provider. On-device
+  /// speech reaches nothing.
+  CustomSttConfig get withoutCredentials => provider == SttProvider.onDeviceWhisper
+      ? this
+      : CustomSttConfig(provider: provider, language: language, model: model, sendRawAudioToOmi: sendRawAudioToOmi);
+
   /// Copy with new values
   CustomSttConfig copyWith({
     SttProvider? provider,

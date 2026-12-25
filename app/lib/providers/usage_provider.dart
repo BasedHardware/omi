@@ -538,7 +538,8 @@ class UsageProvider with ChangeNotifier {
     }
     if (pending == 'pin' && await FreeTierOnDeviceSttFlag.killed()) return;
     await OnDeviceSttPreparer.prepareAndWait();
-    if (prefs.phoneModelOnWifiPending != pending) return;
+    // Another choice, or the session ended: the account finds its choice still waiting when it returns.
+    if (prefs.phoneModelOnWifiPending != pending || !prefs.ownsTranscriptionChoice) return;
     final freemium = FreemiumTranscriptionService();
     final config = freemium.readiness == FreemiumReadiness.ready ? freemium.getFreemiumConfig() : null;
     if (config == null) return _retryOnWifi();
@@ -656,9 +657,7 @@ class UsageProvider with ChangeNotifier {
   /// Wipes user-scoped state on logout so the next account doesn't inherit
   /// the previous account's subscription/usage (e.g. a stale Pro badge).
   void clearUserData() {
-    // The phone choice belongs to the account that made it; the next account starts on Omi.
-    unawaited(PhoneTranscriptionChoice.release(SharedPreferencesUtil()));
-    SharedPreferencesUtil().phoneModelOnWifiPending = '';
+    // The phone choice stays with the account that made it: SharedPreferencesUtil erases it for another one.
     unawaited(_wifiWait?.cancel());
     _wifiWait = null;
     _backlogIdempotencyKey = null;
