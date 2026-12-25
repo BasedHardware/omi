@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from base64 import b64encode
 from contextlib import suppress
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import ssl
@@ -43,10 +45,11 @@ class World:
         self.state.mkdir(parents=True, exist_ok=True)
         self.tasks = TaskQueue(self.state / 'tasks')
         self.go_faults = FaultPlan(self.state / 'go-fault.json')
-        self.ports = {name: free_port() for name in ('stub', 'go', 'health', 'metrics', 'admission')}
+        self.ports = {name: free_port() for name in ('stub', 'go', 'health', 'metrics', 'admission', 'redis')}
+        os.environ.update(REDIS_DB_HOST='127.0.0.1', REDIS_DB_PORT=str(self.ports['redis']), REDIS_DB_PASSWORD='')
         self.go_url = f"https://127.0.0.1:{self.ports['go']}"
         self.settings = {role: production.role_settings(role) for role in production.ROLES}
-        self.stub = self.go = None
+        self.stub = self.go = self.redis = None
         self.admission = 0
         self.log: list[dict] = []
 
@@ -62,6 +65,20 @@ class World:
 
     def start(self) -> None:
         self.forget_documents()
+        self.redis = subprocess.Popen(
+            [
+                'redis-server',
+                '--port',
+                str(self.ports['redis']),
+                '--bind',
+                '127.0.0.1',
+                '--save',
+                '',
+                '--dir',
+                self.root,
+            ],
+            stdout=subprocess.DEVNULL,
+        )
         self.stub = subprocess.Popen(
             [
                 sys.executable,
@@ -73,7 +90,7 @@ class World:
             ]
         )
         self._until(lambda: socket.create_connection(('127.0.0.1', self.ports['stub']), 1).close(), 'storage')
-        self.start_go()
+        self.start_go(fresh=True)
         self.admission = self._fork('intake', 'serve_admission', (self.ports['admission'],), None)[0]
         self._until(lambda: socket.create_connection(('127.0.0.1', self.ports['admission']), 1).close(), 'admission')
 
@@ -84,7 +101,7 @@ class World:
         path = f'/emulator/v1/projects/{project}/databases/(default)/documents'
         urlopen(Request(f"http://{os.environ['FIRESTORE_EMULATOR_HOST']}{path}", method='DELETE'), timeout=60).close()
 
-    def start_go(self) -> None:
+    def start_go(self, fresh: bool = False) -> None:
         certificate = self.state / 'cert.pem'
         certificate.unlink(missing_ok=True)
         env = {
@@ -96,6 +113,7 @@ class World:
             'METRICS_PORT': str(self.ports['metrics']),
             'OMI_RECORDING_BENCH_DIR': str(self.state),
             'OMI_RECORDING_BENCH_GOOGLE_URL': f"http://127.0.0.1:{self.ports['stub']}",
+            'OMI_RECORDING_BENCH_FRESH': '1' if fresh else '',
             'OMI_RECORDING_BENCH_ADDRESS': f"127.0.0.1:{self.ports['go']}",
         }
         with (self.root / 'go.log').open('ab') as log:
@@ -124,13 +142,38 @@ class World:
         raise RuntimeError(f'{label} did not start; see {self.root}')
 
     def close(self) -> None:
-        for process in (self.go, self.stub):
+        for process in (self.go, self.stub, self.redis):
             if process is not None:
                 process.kill()
                 process.wait()
         if self.admission:
             os.kill(self.admission, signal.SIGKILL)
             os.waitpid(self.admission, 0)
+
+    def reset(self) -> None:
+        """An empty world for the next person: documents, database, cache, tasks, faults and files."""
+        self.kill_go()
+        self.forget_documents()
+        self.tasks.clear()
+        for bucket in Path(os.environ['OMI_LOCAL_STORAGE_ROOT']).iterdir():
+            shutil.rmtree(bucket)
+        self.log.clear()
+        for name in ('steps.log', 'go.log'):
+            (self.root / name).write_bytes(b'')
+        self.step('home', 'forget_cache')
+        self.start_go(fresh=True)
+
+    # --- time and expiry
+
+    def wait(self, seconds: int) -> None:
+        self.go_call('POST', f'age/{seconds}')
+        self.tasks.wait(seconds)
+        self.step('home', 'wait', seconds)
+
+    def expire_temporary_audio(self) -> None:
+        for bucket in ('staging', 'temporal'):
+            for root in (Path(os.environ['OMI_LOCAL_STORAGE_ROOT']) / bucket,):
+                shutil.rmtree(root, ignore_errors=True)
 
     # --- one step
 
@@ -184,6 +227,7 @@ class World:
             raw = answers.read()
         _, status = os.waitpid(pid, 0)
         code = os.waitstatus_to_exitcode(status)
+        self._release_locks()
         entry = {'step': name, 'role': role, 'fault': fault, 'seconds': round(time.monotonic() - started, 2)}
         self.log.append(entry)
         if code == KILLED:
@@ -197,6 +241,22 @@ class World:
             entry['error'] = answer['error']
             raise StepFailed(f"{name}: {answer['error']}")
         return answer['value']
+
+    def _release_locks(self) -> None:
+        """Firestore drops a gone client's locks after a minute; the emulator would hold up every later step."""
+        log = self.state / self.steps.OPEN_TRANSACTIONS
+        if not log.exists():
+            return
+        begun = log.read_text().split()
+        log.unlink()
+        host = os.environ['FIRESTORE_EMULATOR_HOST']
+        path = f"/v1/projects/{os.environ['GOOGLE_CLOUD_PROJECT']}/databases/(default)/documents:rollback"
+        for transaction in begun:
+            body = json.dumps({'transaction': b64encode(bytes.fromhex(transaction)).decode()}).encode()
+            with suppress(HTTPError):  # it was committed or rolled back already
+                urlopen(
+                    Request(f'http://{host}{path}', data=body, headers={'Content-Type': 'application/json'})
+                ).close()
 
     # --- the Go worker
 

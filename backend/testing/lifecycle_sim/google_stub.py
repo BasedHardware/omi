@@ -16,12 +16,20 @@ from pathlib import Path
 import signal
 import sys
 import threading
+import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from google.api_core.exceptions import PreconditionFailed
 from google.cloud.exceptions import NotFound
 
 from utils.other.local_storage import LocalStorageClient
+
+
+def _reads_a_clock(part: str) -> bool:
+    """Whether this part of a task name is the time in some unit, as in one wake a minute."""
+    return part.isdigit() and any(
+        abs(int(part) * unit - time.time()) < 86400 for unit in (0.001, 1, 5, 10, 15, 30, 60, 300)
+    )
 
 
 class TaskQueue:
@@ -44,10 +52,18 @@ class TaskQueue:
             pending.unlink()
 
     def rows(self) -> list[dict]:
-        return [json.loads(path.read_text()) for path in sorted(self.root.glob('*.json'))]
+        return [{**json.loads(path.read_text()), 'file': path.name} for path in sorted(self.root.glob('*.json'))]
+
+    def wait(self, seconds: float) -> None:
+        """Tasks come due, and a name built from the clock is free again: the next one has a later clock in it."""
+        for row in self.rows():
+            if row['schedule_at'] and not row['done']:
+                self.update({**row, 'schedule_at': row['schedule_at'] - seconds})
+            if any(_reads_a_clock(part) for part in row['name'].split('-')):
+                (self.root / row['file']).rename(self.root / f"{row['name']}~{time.time_ns()}.json")
 
     def update(self, row: dict) -> None:
-        path = self.root / f"{row['name']}.json"
+        path = self.root / row['file']
         path.with_suffix('.tmp').write_text(json.dumps(row))
         path.with_suffix('.tmp').replace(path)
 
@@ -175,7 +191,12 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _properties(blob) -> dict:
-        return {'name': blob.name, 'bucket': blob.bucket.name, 'generation': str(blob.generation), 'size': str(blob.size)}
+        return {
+            'name': blob.name,
+            'bucket': blob.bucket.name,
+            'generation': str(blob.generation),
+            'size': str(blob.size),
+        }
 
 
 def main() -> None:

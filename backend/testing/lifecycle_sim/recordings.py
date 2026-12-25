@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
+import hashlib
 from typing import Iterator
 
 import numpy as np
@@ -21,6 +22,8 @@ BASE = 1000  # digits are BASE + 8 * value, far below HEAD
 VOICED = np.array([9000, -9000] * ((SYMBOL - 8) // 2), dtype='<i2')
 WORD_SYMBOL = SYMBOLS // 2  # the symbol in the middle of a second decides which unit owns its word
 WORD_SECONDS = 0.4
+POISON = 9  # a voice the recognizer always fails on
+WORDY = 8  # a voice whose every second is followed by kilobytes of sounds nobody can spell
 CONSONANTS, VOWELS = 'bdfgklmnprstvz', 'aeiou'
 SYLLABLES = [c + v for c in CONSONANTS for v in VOWELS]
 
@@ -43,6 +46,13 @@ def word(recording: int, second: int) -> str:
         number, index = divmod(number, len(SYLLABLES))
         syllables.append(SYLLABLES[index])
     return ''.join(reversed(syllables))
+
+
+def spoken(recording: int, second: int, voice: int) -> str:
+    text = word(recording, second)
+    if voice == WORDY:
+        text += ' ' + hashlib.shake_256(f'{recording}:{second}'.encode()).hexdigest(4000)
+    return text
 
 
 def second_of(token: str) -> tuple[int, int] | None:
@@ -98,9 +108,7 @@ def _symbols(samples) -> tuple[np.ndarray, np.ndarray]:
     last = len(values) - 8
     if last < 0:
         return np.zeros(0, dtype=int), np.zeros((0, 5), dtype=int)
-    head = (
-        (values[: last + 1] == HEAD[0]) & (values[1 : last + 2] == HEAD[1]) & (values[2 : last + 3] == HEAD[2])
-    )
+    head = (values[: last + 1] == HEAD[0]) & (values[1 : last + 2] == HEAD[1]) & (values[2 : last + 3] == HEAD[2])
     at = np.flatnonzero(head)
     digits = (values[at[:, None] + np.arange(3, 8)] - BASE) // 8
     return at, digits
@@ -118,12 +126,15 @@ def heard(samples) -> list[Heard]:
 
 def words(samples) -> list[dict]:
     """What a perfect recognizer returns for this audio."""
+    found = heard(samples)
+    if any(item.voice == POISON for item in found):
+        raise RuntimeError('the invented recognizer fails on this voice')
     return [
         {
-            'word': word(item.recording, item.second),
+            'word': spoken(item.recording, item.second, item.voice),
             'timestamp': [round(max(0.0, item.at - WORD_SECONDS / 2), 3), round(item.at + WORD_SECONDS / 2, 3)],
         }
-        for item in heard(samples)
+        for item in found
     ]
 
 

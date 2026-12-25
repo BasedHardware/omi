@@ -1,0 +1,393 @@
+"""One invented person's recordings, sent through production's own steps in a random order while things break.
+
+A seed fixes everything the bench decides: who records what and how, the order of the steps, and every fault. The
+real code picks its own ids and timestamps, so a seed repeats the plan, not every byte.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import asdict, dataclass, field
+import random
+import time
+
+from testing.lifecycle_sim import outcomes, recordings
+from testing.lifecycle_sim.recordings import Recording
+from testing.lifecycle_sim.world import StepFailed, World
+
+SCHEDULED = ('/v1/conversations-v3/sweep', '/v2/enrichment/sweep', '/v2/cap-hold-recovery/sweep')
+PIECE = 30  # seconds of audio the pusher stores at once
+GO_PASSES = ('publish', 'summary', 'session_audio', 'promote', 'compute_expiry', 'reopen_hidden')
+WAITS = (61, 61, 130, 310, 310, 610, 1300, 1900, 3700, 3700, 7300)  # what the calm after the faults is made of
+GO_TROUBLE = ('before', 'after', 'error')
+PYTHON_TROUBLE = ('kill_before', 'kill_after', 'refused', 'lost')
+
+
+@dataclass
+class Plan:
+    """What a scenario fixes in advance. A None is drawn from the seed."""
+
+    seed: int
+    engine: str | None = None  # 'go' or 'python'
+    kinds: tuple[str, ...] | None = None  # 'live', 'batch' or 'upload', one per recording
+    trouble: float | None = None  # how often a step is broken
+    extras: tuple[str, ...] | None = None  # 'delete', 'storage_off', 'garbage', 'bad', 'big', 'late', 'copy', 'switch'
+    known: bool | None = None  # whether Go Batch already serves this person
+    quiet_last: bool = False  # let every other recording finish before the late words arrive
+    only: tuple[str, ...] = ()  # break only these steps
+
+
+@dataclass
+class Part:
+    """One recording and what its device still has to do with it, in order."""
+
+    said: Recording
+    kind: str
+    todo: list = field(default_factory=list)
+    conversation: str = ''
+    tokens: list[str] = field(default_factory=list)  # pusher sessions that are still alive
+    jobs: list[str] = field(default_factory=list)
+    answers: list = field(default_factory=list)
+
+
+class Journey:
+    def __init__(self, world: World, plan: Plan, note=lambda *_: None):
+        self.w, self.plan, self.note = world, plan, note
+        self.rng = rng = random.Random(plan.seed)
+        self.uid = f'person{plan.seed}'
+        self.engine = plan.engine or rng.choice(('go', 'go', 'go', 'python'))
+        self.trouble = rng.choice((0.0, 0.1, 0.25)) if plan.trouble is None else plan.trouble
+        extras = plan.extras
+        if extras is None:
+            extras = tuple(
+                name
+                for name, odds in {
+                    'delete': 0.25,
+                    'storage_off': 0.12,
+                    'garbage': 0.15,
+                    'bad': 0.15,
+                    'big': 0.05,
+                    'late': 0.35,
+                    'copy': 0.25,
+                    'switch': 0.15,
+                }.items()
+                if rng.random() < odds
+            )
+        self.extras = extras
+        self.known = rng.random() < 0.7 if plan.known is None else plan.known
+        self.writes: Counter = Counter()  # how many writes each step usually makes, to aim faults
+        self.surprises: list[str] = []
+        self.deleted: set[tuple[int, int]] = set()
+        self.storage_off = False
+        self.parts = self._people(plan.kinds or tuple(rng.choices(('live', 'batch', 'upload'), k=rng.randint(1, 3))))
+        self.once: list = []
+        if 'delete' in extras:
+            self.once.append(self.delete_one)
+        if 'storage_off' in extras:
+            self.once.append(self.turn_storage_off)
+        if 'garbage' in extras:
+            self.once.append(self.send_garbage)
+        if 'switch' in extras:
+            self.once.append(self.switch_engine)
+
+    def _voices(self) -> tuple[int, ...]:
+        rng, voices = self.rng, []
+        while len(voices) < 40:
+            voices += [rng.choice((1, 1, 2, 3))] * rng.randint(8, 25) + [0] * rng.choice((0, 0, 3, 12))
+        return tuple(voices[: rng.choice((40, 55, 70))])
+
+    def _people(self, kinds) -> list[Part]:
+        rng, parts = self.rng, []
+        at = int(time.time()) - rng.choice((900, 2400, 5000))
+        base = self.plan.seed % 200 * 10
+        for index, kind in enumerate(kinds):
+            voices = self._voices()
+            if index == 0 and 'bad' in self.extras and len(kinds) > 1:
+                voices = tuple(recordings.POISON if voice else 0 for voice in voices)
+            if index == 0 and 'big' in self.extras:
+                voices = tuple(recordings.WORDY if voice else 0 for voice in voices * 3)
+            said = Recording(base + index, at, voices)
+            at += len(voices) + rng.choice((2, 20, 200, 400))
+            parts.append(self._device(said, kind, index))
+        return parts
+
+    def _device(self, said: Recording, kind: str, index: int) -> Part:
+        part = Part(said, kind, conversation=f'c{self.plan.seed}x{index}')
+        length = len(said.voices)
+        if kind == 'upload':
+            part.todo = [(self.upload, 0, length)]
+            return part
+        part.todo = [(self.start,)]
+        pieces = [(at, min(at + PIECE, length)) for at in range(0, length, PIECE)]
+        missing = pieces.pop() if 'late' in self.extras and len(pieces) > 1 else None
+        for start, end in pieces:
+            part.todo += [(self.save, start, end)] + ([(self.caption, end)] if kind == 'live' else [])
+        part.todo += [(self.end,), (self.close,)]
+        if missing:
+            part.todo += [(self.quiet,)] * self.plan.quiet_last + [(self.upload, *missing)]
+        elif 'copy' in self.extras:
+            part.todo.append((self.upload, 0, length))
+        return part
+
+    # --- running a step, perhaps breaking it
+
+    def step(self, role: str, name: str, *args, calm=False):
+        """``(True, answer)``, or ``(False, None)`` when the step died or raised."""
+        fault = None
+        if not calm and (not self.plan.only or name in self.plan.only) and self.rng.random() < self.trouble:
+            fault = {'at': self.rng.randint(1, self.writes[name] + 1), 'mode': self.rng.choice(PYTHON_TROUBLE)}
+        try:
+            answer = self.w.step(role, name, *args, fault=fault)
+        except StepFailed as failure:
+            if fault is None and self.w.go.poll() is None:
+                self.surprises.append(str(failure))
+            return self._after(name, fault, False, None)
+        entry = self.w.log[-1]
+        self.writes[name] = max(self.writes[name], entry.get('effects') or 0)
+        return self._after(name, fault, not entry.get('killed'), answer)
+
+    def _after(self, name, fault, ok, answer):
+        if self.w.go.poll() is not None:
+            self.w.kill_go()
+            self.w.start_go()
+        self.note(name, fault, ok, answer)
+        return ok, answer
+
+    def go(self, name: str, calm=False) -> None:
+        trouble = None
+        if not calm and (not self.plan.only or name in self.plan.only) and self.rng.random() < self.trouble:
+            trouble = self.rng.choice(GO_TROUBLE)
+            self.w.go_faults.arm(self.rng.randint(1, 3), trouble, self.w.go.pid)
+        ok = True
+        try:
+            self.w.go_pass(name)
+        except (StepFailed, OSError) as failure:
+            ok = False
+            if trouble is None:
+                self.surprises.append(str(failure))
+        self.w.go_faults.disarm()
+        self._after('go ' + name, trouble, ok, None)
+
+    # --- the devices
+
+    def start(self, part: Part) -> bool:
+        ok, _ = self.step('listen', 'start_live', self.uid, part.conversation, part.said.start, part.kind == 'batch')
+        return ok
+
+    def save(self, part: Part, start: int, end: int) -> bool:
+        if not part.tokens:
+            part.tokens.append(f'pusher{self.rng.getrandbits(40):x}')
+        ok, _ = self.step(
+            'pusher', 'save_live_audio', self.uid, part.conversation, asdict(part.said), start, end, part.tokens[-1],
+            part.kind == 'batch',
+        )  # fmt: skip
+        if not ok:
+            part.tokens.clear()  # that pusher is gone; the socket replays the same audio to a new one
+        return ok
+
+    def caption(self, part: Part, end: int) -> bool:
+        return self.step('listen', 'caption_live', self.uid, part.conversation, asdict(part.said), end)[0]
+
+    def end(self, part: Part) -> bool:
+        ok, answer = self.step('home', 'end_live', self.uid, part.conversation)
+        return ok and answer[0] < 500 and answer[0] != 429
+
+    def close(self, part: Part) -> bool:
+        return self.step('pusher', 'close_live', self.uid, part.conversation, part.tokens)[0]
+
+    def quiet(self, _part: Part) -> bool:
+        self.settle(4)
+        return True
+
+    def upload(self, part: Part, start: int, end: int) -> bool:
+        ok, answer = self.step('intake', 'upload', self.uid, asdict(part.said), start, end)
+        if not ok:
+            return False
+        status, body = answer
+        part.answers.append((status, body.get('code') or body.get('status') if isinstance(body, dict) else body))
+        if status in (200, 202) and body.get('job_id'):
+            part.jobs.append(body['job_id'])
+        if status < 300:
+            part.todo.append((self.poll, start, end))
+            return True
+        return status < 500 and status != 429
+
+    def poll(self, part: Part, start: int, end: int) -> bool:
+        """The phone forgets its file only when the job says the words are kept."""
+        if not part.jobs:
+            return True
+        ok, answer = self.step('intake', 'upload_status', self.uid, part.jobs[-1])
+        if not ok:
+            return False
+        status, body = answer
+        state = body.get('status') if isinstance(body, dict) else None
+        part.answers.append((status, state))
+        if status == 404 or state in ('failed', 'partial_failure', 'expired'):
+            if len(part.jobs) < 4:
+                part.todo.append((self.upload, start, end))
+            return True
+        return state in ('completed', 'kept_on_device')
+
+    # --- once in a journey
+
+    def delete_one(self) -> bool:
+        ok, seen = self.step('home', 'look', self.uid, calm=True)
+        cards = [card['card'] for card in seen['cards'] if card['status'] == 200] if ok else []
+        ids = [card['id'] for card in cards] or [part.conversation for part in self.parts if part.kind != 'upload']
+        if not ids:
+            return False
+        target = self.rng.choice(ids)
+        said = {second for card in cards if card['id'] == target for second in outcomes.said_on(card)}
+        ok, answer = self.step('home', 'delete', self.uid, target)
+        if ok and answer[0] < 300:
+            self.deleted |= said
+            self.note('deleted', target, len(said), answer)
+            return True
+        return ok and answer[0] < 500
+
+    def turn_storage_off(self) -> bool:
+        ok, answer = self.step('home', 'set_storage', self.uid, False)
+        self.storage_off = True
+        return ok and answer[0] < 300
+
+    def send_garbage(self) -> bool:
+        return self.step('intake', 'upload_garbage', self.uid, int(time.time()) - 6000)[0]
+
+    def switch_engine(self) -> bool:
+        self.engine = 'python' if self.engine == 'go' else 'go'
+        return self.step('serving', 'open_go_intake', self.engine == 'go', calm=True)[0]
+
+    # --- production's own turns
+
+    def _due(self, everything=False) -> list[dict]:
+        now = time.time()
+        return [
+            row for row in self.w.tasks.rows() if not row['done'] and (everything or (row['schedule_at'] or 0) <= now)
+        ]
+
+    def deliver(self, task: dict, calm=False) -> None:
+        role = 'intake' if task['path'].startswith('/v2/') or 'finalization' in task['path'] else 'serving'
+        ok, answer = self.step(role, 'deliver', task, calm=calm)
+        status = answer[0] if ok else None
+        self.note('  delivered', task['path'], status, str(answer)[:120])
+        done = ok and 200 <= status < 300
+        task.update(deliveries=task['deliveries'] + 1, done=task['done'] or done)
+        if not done and not task['done']:
+            task['schedule_at'] = time.time() + min(300, 10 * 2 ** min(task['deliveries'], 5))
+        self.w.tasks.update(task)
+
+    def production(self) -> None:
+        """One random turn of one production process."""
+        turn = self.rng.choices(
+            ('tasks', 'again', 'gpu', 'drain', 'serve', 'go', 'wait', 'sweep', 'kill go'),
+            (30, 5, 20, 12, 6, 25, 10, 3, 3),
+        )[0]
+        if turn == 'tasks':
+            if due := self._due():
+                self.deliver(self.rng.choice(due))
+        elif turn == 'again':  # Cloud Tasks may deliver a finished task once more
+            if rows := [row for row in self.w.tasks.rows() if row['done']]:
+                self.deliver(self.rng.choice(rows))
+        elif turn == 'gpu':
+            self.step('gpu', 'gpu', 1)
+        elif turn == 'drain':
+            self.step('serving', 'drain_records')
+        elif turn == 'serve':
+            self.step('serving', 'serve')
+        elif turn == 'sweep':
+            self.sweep()
+        elif turn == 'go':
+            self.go(self.rng.choice(GO_PASSES))
+        elif turn == 'wait':
+            self.w.wait(self.rng.choice((15, 61, 61, 400)))
+        elif self.trouble:
+            self.w.kill_go()
+            self.w.start_go()
+
+    def sweep(self, calm=False) -> None:
+        """What a clock starts: every server's own loops, Cloud Scheduler's calls and the hourly sealing job."""
+        self.step('home', 'housekeeping', calm=calm)
+        for path in SCHEDULED:
+            ok, answer = self.step('intake', 'scheduled', path, calm=calm)
+            if ok and calm and answer[0] >= 300:
+                self.surprises.append(f'{path}: {answer}')
+        self.step('serving', 'seal_dead_recordings', [name for part in self.parts for name in part.tokens], calm=calm)
+
+    def settle(self, rounds: int, check=None) -> list[str]:
+        """Nothing breaks any more: every process takes its turns and the waits grow, until the person has it all."""
+        problems = ['never checked']
+        for turn, seconds in enumerate(WAITS[:rounds]):
+            self.w.wait(seconds)
+            self.step('serving', 'drain_records', calm=True)
+            self.step('serving', 'serve', calm=True)
+            self.sweep(calm=True)
+            for _ in range(2):
+                while (self.step('gpu', 'gpu', 1, calm=True)[1] or 0) > 0:
+                    pass
+                self.w.wait(11)
+                for name in GO_PASSES:
+                    self.go(name, calm=True)
+                for task in self._due():
+                    self.deliver(task, calm=True)
+            if check and turn:
+                problems = check()
+                if not problems:
+                    break
+        return problems
+
+    # --- the whole of it
+
+    def run(self) -> list[str]:
+        self.step('serving', 'open_go_intake', self.engine == 'go', calm=True)
+        self.step('home', 'seed_user', self.uid, calm=True)
+        if self.engine == 'go' and self.known:
+            # Go Batch takes a live recording only from a person it already serves.
+            first = Recording(self.parts[0].said.number + 9, self.parts[0].said.start - 1200, (1,) * 12)
+            part = Part(first, 'upload')
+            self.parts.append(part)
+            self.step('intake', 'upload', self.uid, asdict(first), 0, 12, calm=True)
+        while any(part.todo for part in self.parts) or self.once:
+            waiting = [part for part in self.parts if part.todo]
+            choice = self.rng.random()
+            if self.once and (choice < 0.08 or not waiting):
+                action = self.rng.choice(self.once)
+                if action() or self.rng.random() < 0.2:
+                    self.once.remove(action)
+            elif waiting and choice < 0.5:
+                part = self.rng.choice(waiting)
+                action, *args = part.todo[0]
+                if action == self.poll:
+                    if all(todo[0] == self.poll for other in waiting for todo in other.todo):
+                        break
+                elif action(part, *args):
+                    part.todo.pop(0)
+            else:
+                self.production()
+            self.trouble *= 0.995  # an endless storm would only test patience
+        problems = self.settle(len(WAITS), self.check)
+        if not problems:
+            problems = self.afterwards()
+        return problems
+
+    def check(self) -> list[str]:
+        for part in self.parts:
+            while part.todo:
+                action, *args = part.todo[0]
+                if not action(part, *args):
+                    break
+                part.todo.pop(0)
+        ok, seen = self.step('home', 'look', self.uid, calm=True)
+        for task in self._due(everything=True):  # a person who presses play waits for the merge
+            if 'audio-merge' in task['path']:
+                self.deliver(task, calm=True)
+        ok, seen = self.step('home', 'look', self.uid, calm=True)
+        self.seen = seen
+        return outcomes.problems(self, seen) if ok else ['Home could not be opened']
+
+    def afterwards(self) -> list[str]:
+        """The temporary copies expire and every message arrives once more. Nothing may change for the person."""
+        for task in self.w.tasks.rows():
+            self.deliver(task, calm=True)
+        self.settle(2)
+        self.w.expire_temporary_audio()
+        return ['after the temporary audio expired: ' + problem for problem in self.check()]

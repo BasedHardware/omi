@@ -8,6 +8,7 @@ import google_crc32c
 import fcntl
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import logging
 import os
 import shutil
@@ -122,6 +123,12 @@ class LocalBlob:
     def upload_from_file(self, file_obj, *args, **kwargs) -> None:
         # Same create-only/generation contract as upload_from_string.
         self.upload_from_string(file_obj.read(), *args, **kwargs)
+
+    @property
+    def updated(self) -> datetime | None:
+        if not self.path.is_file():
+            return None
+        return datetime.fromtimestamp(self.path.stat().st_mtime, timezone.utc)
 
     @property
     def metageneration(self) -> int | None:

@@ -8,13 +8,15 @@ invented: storage is files, Cloud Tasks is a folder, and the speech, voice and n
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import partial
 import json
 import os
 from pathlib import Path
 import struct
 import time
+import traceback
+from urllib.parse import unquote, urlsplit
 import urllib.request
 
 import numpy as np
@@ -23,24 +25,35 @@ from testing.lifecycle_sim import production, recordings
 from testing.lifecycle_sim.google_stub import TaskQueue
 
 # The world installs its storage client, then imports this module and with it the whole backend.
-from main import app  # noqa: E402
+import main  # noqa: E402
 
 from database import conversations as conversations_db, record_audio  # noqa: E402
 from database._client import get_firestore_client  # noqa: E402
+from database.redis_db import r as redis_client  # noqa: E402
+from database.server_batch_audio import note_server_batch_audio  # noqa: E402
 from database.batch_pipeline_store import FirestoreStore  # noqa: E402
 import diarizer.batch_pipeline as gpu_pipeline  # noqa: E402
 from diarizer.batch_pipeline_models import StagedAudio  # noqa: E402
 from diarizer.batch_pipeline_runtime import SynchronizedWorker  # noqa: E402
+from pydub import AudioSegment  # noqa: E402
 from prometheus_client import CollectorRegistry  # noqa: E402
 import uvicorn  # noqa: E402
 from config.batch_pipeline_providers import provider_config  # noqa: E402
 from google.api_core.exceptions import AlreadyExists, ServiceUnavailable  # noqa: E402
+from google.cloud.firestore_v1.field_path import FieldPath  # noqa: E402
 from google.cloud.firestore_v1.services.firestore import FirestoreClient  # noqa: E402
+from google.oauth2 import id_token  # noqa: E402
 import httpx  # noqa: E402
 from models.structured import Structured  # noqa: E402
 from models.transcript_segment import TranscriptSegment  # noqa: E402
 import utils.cloud_tasks as cloud_tasks  # noqa: E402
-from utils.batch_pipeline import go_session, live, serving  # noqa: E402
+from utils.batch_pipeline import (  # noqa: E402
+    go_session,
+    live,
+    record_producer_proof,
+    record_seal_sweeper,
+    serving,
+)
 import utils.batch_pipeline.compute_client as compute_client  # noqa: E402
 import utils.batch_pipeline.pump as pump_module  # noqa: E402
 import utils.batch_pipeline.remote_scheduler as remote_scheduler  # noqa: E402
@@ -56,7 +69,7 @@ from utils.conversations.memory_extraction_telemetry import (  # noqa: E402
     ConversationMemoryExtractionResult,
     source_for_conversation,
 )
-from utils.conversations.v3 import client_capability, service as v3_service  # noqa: E402
+from utils.conversations.v3 import client_capability  # noqa: E402
 import utils.conversations.v3.models as v3_models  # noqa: E402
 from utils.other import storage as omi_storage  # noqa: E402
 from utils.other.local_storage import LocalBlob, create_storage_client  # noqa: E402
@@ -65,6 +78,15 @@ from utils.rollout import runtime_percent  # noqa: E402
 import utils.stt.local_vad as local_vad  # noqa: E402
 
 DEVICE = 'invented1'
+OPEN_TRANSACTIONS = 'transactions'
+HOUSEKEEPING = (
+    main._drain_pending_deletion_wipes,
+    main._drain_conversation_batch_purges,
+    main._drain_listen_finalization_jobs,
+    main._drain_stale_processing_conversations,
+    main._drain_stale_in_progress_conversations,
+    main.reconcile_go_paid_releases,
+)
 ONE_CONVERSATION = json.dumps(
     {'conversations': [{'first_line': 1, 'title': 'Invented talk', 'line': 'Invented.', 'kind': 'conversation'}]}
 )
@@ -121,7 +143,7 @@ class BenchTasks:
         return task
 
     def get_task(self, *, name=None, request=None, **_kwargs):
-        name = (name or request['name']).rsplit('/', 1)[1]
+        name = (name or request.name).rsplit('/', 1)[1]
         if not any(row['name'] == name and not row['done'] for row in self.queue.rows()):
             raise cloud_tasks.NotFound(name)
         return name
@@ -157,6 +179,9 @@ def install_models() -> None:
     processing._extract_memories_canonical = _no_memories
     processing.assign_conversation_to_folder = lambda *_args, **_kwargs: (None, 0.0, 'invented')
     processing.conversation_created_webhook = _nothing_async
+    AudioSegment.export = lambda self, out, **_kwargs: out.write(self.raw_data)  # an MP3 would blur the code in it
+    omi_storage.encode_pcm_to_opus = lambda pcm, **_kwargs: bytes(pcm)  # the same for Opus: the stored copy stays exact
+    omi_storage.decode_opus_to_pcm = lambda data, **_kwargs: data
     for name in ('trigger_conversation_apps', 'save_structured_vector', '_save_action_items', 'update_goal_progress'):
         setattr(processing, name, _nothing)
     finalizer.trigger_external_integrations = _nothing_async
@@ -164,9 +189,8 @@ def install_models() -> None:
     v3_models.background_outline = _nothing_async
     v3_models.live_title = lambda *_args, **_kwargs: 'Invented title'
     local_vad.offline_pcm_speech_segments = _heard_spans
-    go_session.fetch_id_token = lambda *_args, **_kwargs: 'local-identity'
-    remote_scheduler.fetch_id_token = lambda *_args, **_kwargs: 'local-identity'
-    compute_client.fetch_id_token = lambda *_args, **_kwargs: 'local-identity'
+    for module in (id_token, go_session, remote_scheduler, compute_client):
+        module.fetch_id_token = lambda *_args, **_kwargs: 'local-identity'
     cloud_tasks.id_token.verify_oauth2_token = lambda _token, _request, audience=None, **_kwargs: {
         'email': production.WORKER,
         'email_verified': True,
@@ -184,6 +208,15 @@ def _ask_admission(request, timeout=9):
 def install_process(state: Path, fault: dict | None) -> Effects:
     """This process's connections, with its one fault. Called in the child."""
     effects = Effects(fault)
+    begin = FirestoreClient.begin_transaction
+
+    def begin_noted(*args, **kwargs):
+        begun = begin(*args, **kwargs)
+        with (state / OPEN_TRANSACTIONS).open('a') as log:
+            log.write(begun.transaction.hex() + '\n')
+        return begun
+
+    FirestoreClient.begin_transaction = begin_noted
     FirestoreClient.commit = effects.around(FirestoreClient.commit)
     LocalBlob.upload_from_string = effects.around(LocalBlob.upload_from_string)
     LocalBlob.delete = effects.around(LocalBlob.delete)
@@ -204,10 +237,15 @@ def _request(method: str, path: str, uid: str | None = None, headers=None, **kwa
     """One HTTP request to the real application, without its startup jobs."""
 
     async def send():
-        transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+        transport = httpx.ASGITransport(app=main.app)
         async with httpx.AsyncClient(transport=transport, base_url=production.ORIGIN, timeout=120) as client:
             token = production.ADMIN_KEY + uid if uid else 'local-identity'
-            answer = await client.request(method, path, headers={'Authorization': f'Bearer {token}', **(headers or {})}, **kwargs)
+            headers_ = {'Authorization': f'Bearer {token}', **(headers or {})}
+            try:
+                answer = await client.request(method, path, headers=headers_, **kwargs)
+            except Exception as error:
+                traceback.print_exc()
+                return 500, f'{type(error).__name__}: {str(error)[:200]}'
             try:
                 return answer.status_code, answer.json()
             except ValueError:
@@ -243,14 +281,18 @@ def seed_user(uid: str) -> None:
             'private_cloud_sync_enabled': True,
             'data_protection_level': 'enhanced',
             'transcription_preferences': {'uses_custom_stt': False, 'single_language_mode': True},
-            'subscription': {'plan': 'unlimited', 'status': 'active'},
+            'subscription': {
+                'plan': 'unlimited',
+                'status': 'active',
+                'current_period_end': int(time.time()) + 300 * 86400,
+            },
         }
     )
     user.collection('fair_use_state').document('current').set({'stage': 'none'})
     client_capability.note_capable(uid)
 
 
-def start_live(uid: str, conversation_id: str, start: int) -> dict:
+def start_live(uid: str, conversation_id: str, start: int, server_batch: bool = False) -> dict:
     lifecycle.create_in_progress_conversation(
         uid,
         {
@@ -261,12 +303,15 @@ def start_live(uid: str, conversation_id: str, start: int) -> dict:
             'source': 'omi',
             'language': 'en',
             'client_device_id': DEVICE,
+            'client_platform': 'ios',
             'structured': Structured().model_dump(),
             'transcript_segments': [],
             'private_cloud_sync_enabled': True,
             'status': 'in_progress',
             'data_protection_level': 'enhanced',
         },
+        idempotent=True,
+        **({'server_batch_requested': True} if server_batch else {}),
     )
     row = _conversation(uid, conversation_id).get().to_dict() or {}
     return {key: row.get(key) for key in ('record_lane_owner', 'recording')}
@@ -285,22 +330,29 @@ def caption_live(uid: str, conversation_id: str, recording: dict, end: int) -> b
         voice = said.voices[second]
         if not voice:
             continue
-        text = recordings.word(said.number, second)
+        text = recordings.spoken(said.number, second, voice)
         if lines and lines[-1]['speaker_id'] == voice - 1 and lines[-1]['end'] == second:
             lines[-1].update(end=second + 1, text=lines[-1]['text'] + ' ' + text)
         else:
-            line = TranscriptSegment(text=text, speaker=f'SPEAKER_{voice - 1:02d}', is_user=False, start=second, end=second + 1)
+            line = TranscriptSegment(
+                text=text, speaker=f'SPEAKER_{voice - 1:02d}', is_user=False, start=second, end=second + 1
+            )
             lines.append({**line.model_dump(), 'id': f'{conversation_id}-{second}', 'speaker_id': voice - 1})
     return conversations_db.update_conversation_segments(uid, conversation_id, lines, finished_at=_at(said.start + end))
 
 
-def save_live_audio(uid: str, conversation_id: str, recording: dict, start: int, end: int, session: str) -> None:
+def save_live_audio(
+    uid: str, conversation_id: str, recording: dict, start: int, end: int, session: str, server_batch: bool = False
+) -> None:
     """The pusher's storage pass for some seconds of a live recording."""
     said = recordings.Recording(**{**recording, 'voices': tuple(recording['voices'])})
-    record_audio.set_record_upload_pending(uid, conversation_id, session, True)
+    producer = {'pod': session, 'process_started_at': time.time()}
+    record_audio.set_record_upload_pending(uid, conversation_id, session, True, producer=producer)
     paths = omi_storage.upload_audio_chunks_batch(
         [{'data': said.pcm(start, end), 'timestamp': float(said.start + start)}], uid, conversation_id, 'enhanced'
     )
+    if server_batch:
+        note_server_batch_audio(uid, conversation_id, float(said.start + start), float(said.start + end))
     _conversation(uid, conversation_id).update({'finished_at': _at(said.start + end)})  # the listen socket's write
     PusherAudioProjection(uid, on_refresh=_nothing).refresh(conversation_id, paths, force=True)
 
@@ -317,18 +369,27 @@ def end_live(uid: str, conversation_id: str) -> tuple:
     return _request('POST', f'/v1/conversations/{conversation_id}/finalize', uid)
 
 
-def upload(uid: str, recording: dict) -> tuple:
+def upload(uid: str, recording: dict, start: int, end: int) -> tuple:
     """The phone's offline upload: one recording, uncompressed, named by its first second."""
     said = recordings.Recording(**{**recording, 'voices': tuple(recording['voices'])})
-    pcm = said.pcm()
-    framed = b''.join(struct.pack('<I', 320) + pcm[at : at + 320] for at in range(0, len(pcm), 320))
-    name = f'audio_omi_pcm16_16000_1_fs160_{said.start}.bin'
+    pcm = said.pcm(start, end)
+    return _send_file(
+        uid, said.start + start, b''.join(struct.pack('<I', 320) + pcm[at : at + 320] for at in range(0, len(pcm), 320))
+    )
+
+
+def upload_garbage(uid: str, start: int) -> tuple:
+    """A file whose frames cannot be read."""
+    return _send_file(uid, start, bytes(range(1, 256)) * 400)
+
+
+def _send_file(uid: str, start: int, framed: bytes) -> tuple:
     return _request(
         'POST',
         '/v2/sync-local-files',
         uid,
         headers={'X-App-Platform': 'ios', 'X-Device-Id-Hash': DEVICE},
-        files=[('files', (name, framed, 'application/octet-stream'))],
+        files=[('files', (f'audio_omi_pcm16_16000_1_fs160_{start}.bin', framed, 'application/octet-stream'))],
     )
 
 
@@ -346,7 +407,7 @@ def set_storage(uid: str, allowed: bool) -> tuple:
 
 def serve_admission(port: int) -> None:
     """The intake role's web server, for the worker's spend check."""
-    uvicorn.run(app, host='127.0.0.1', port=port, lifespan='off', log_level='warning')
+    uvicorn.run(main.app, host='127.0.0.1', port=port, lifespan='off', log_level='warning')
 
 
 # --- Production's own processes ---------------------------------------------------------------------------------
@@ -445,11 +506,44 @@ def deliver(task: dict) -> tuple:
     return _request('POST', task['path'], headers=headers, json=task['payload'])
 
 
-def sweep_cards() -> object:
-    return asyncio.run(v3_service.sweep())
+def housekeeping() -> None:
+    """One turn of the loops every API server starts."""
+    for turn in HOUSEKEEPING:
+        turn()
+
+
+def scheduled(path: str) -> tuple:
+    """Cloud Scheduler calls one of the sweeps in deploy/scheduler/jobs.yaml."""
+    return _request('POST', path)
+
+
+def seal_dead_recordings(living: list[str]) -> dict:
+    """The hourly job that seals recordings whose pusher is gone. ``living`` names the pushers still running."""
+    pods = [
+        {
+            'metadata': {
+                'name': name,
+                'namespace': record_producer_proof.NAMESPACE,
+                'labels': {record_producer_proof.POD_ENGINE_LABEL: 'pusher'},
+            }
+        }
+        for name in living
+    ]
+    listing = {'kind': 'PodList', 'apiVersion': 'v1', 'metadata': {'resourceVersion': '1'}, 'items': pods}
+    proof = record_producer_proof.parse_queried_pod_proof(
+        json.dumps(listing).encode(),
+        datetime.now(timezone.utc).isoformat(),
+        record_producer_proof.producer_proof_coverage(),
+    )
+    store = FirestoreStore(production.NAMESPACE)
+    return record_seal_sweeper.sweep(store, None, None, inventory=lambda: proof, runtime_reads=True)
 
 
 # --- What the person sees ---------------------------------------------------------------------------------------
+
+
+# Why a card with words may stay off Home; the app lists such cards elsewhere.
+EXPLAINED = ('below_word_minimum', 'media', 'background')
 
 
 def look(uid: str) -> dict:
@@ -464,13 +558,100 @@ def look(uid: str) -> dict:
     seen = []
     for card in cards:
         code, full = _request('GET', f"/v1/conversations/{card['id']}", uid)
-        seen.append({'home': card, 'status': code, 'card': full, 'audio': _playable(uid, card['id'])})
-    rows = [
-        {'id': row.id, **(row.to_dict() or {})}
-        for row in get_firestore_client().collection('users').document(uid).collection('conversations').stream()
+        audio, plays = _play(uid, card['id'])
+        seen.append({'home': card, 'status': code, 'card': full, 'audio': audio, 'plays': plays})
+    shown = {card['id'] for card in cards}
+    hidden = [
+        (row['home_hidden_reason'], _request('GET', f"/v1/conversations/{row['id']}", uid)[1])
+        for row in rows(uid)
+        if row['id'] not in shown and row.get('v3_derived') and row.get('home_hidden_reason') in EXPLAINED
     ]
-    return {'status': status, 'cards': seen, 'error': None if isinstance(home, list) else home, 'rows': rows}
+    return {'status': status, 'cards': seen, 'hidden': hidden, 'error': None if isinstance(home, list) else home}
 
 
-def _playable(uid: str, conversation_id: str) -> object:
-    return _request('GET', f'/v1/sync/audio/{conversation_id}/urls', uid)
+def rows(uid: str) -> list[dict]:
+    """The person's stored conversations, for a report."""
+    stored = get_firestore_client().collection('users').document(uid).collection('conversations').stream()
+    return [{'id': row.id, **(row.to_dict() or {})} for row in stored]
+
+
+def _play(uid: str, conversation_id: str) -> tuple[str, list[tuple[int, int]]]:
+    """Press play: what the app is told, and every second it would hear."""
+    code, answer = _request('GET', f'/v1/sync/audio/{conversation_id}/urls', uid)
+    if code != 200:
+        return f'{code} {answer}', []
+    whole = answer.get('conversation_audio') or {}
+    sources = [whole] if whole.get('signed_url') else [file for file in answer['audio_files'] if file.get('signed_url')]
+    plays = []
+    for source in sources:
+        path = Path(os.environ['OMI_LOCAL_STORAGE_ROOT']) / unquote(urlsplit(source['signed_url']).path).lstrip('/')
+        if path.exists():
+            plays += [
+                (item.recording, item.second) for item in recordings.heard(np.frombuffer(path.read_bytes(), '<i2'))
+            ]
+    states = sorted({str(file['status']) for file in [whole, *answer['audio_files']] if file.get('status')})
+    return ' '.join(states) or 'no audio', plays
+
+
+# --- Time -------------------------------------------------------------------------------------------------------
+
+# When something was said, or what the person asked for by the clock. Waiting changes neither.
+FACTS = {
+    *('capture_at', 'started_at', 'start', 'end', 'record_ranges', 'record_snapshot', 'record_finished_at'),
+    *('recorded_start', 'recorded_end', 'home_sort_at', 'home_started_at', 'last_activity_at', 'chunk_timestamps'),
+    *('summary_covers_through', 'v3_end_requested_at', 'at', 'through', 'sync_recorded_end_at', 'finished_at'),
+    *(
+        'current_period_end',
+        'playback_start',
+        'server_batch_audio_start',
+        'server_batch_audio_end',
+        'claims',
+        'recording_pieces',
+    ),
+}
+
+
+def forget_cache() -> None:
+    redis_client.flushall()
+
+
+def wait(seconds: float) -> int:
+    """Everything stored in this lane's Firestore project happened ``seconds`` longer ago."""
+    client, moved = get_firestore_client(), 0
+    earlier = timedelta(seconds=seconds)
+    now = time.time()
+
+    def older(value):
+        if isinstance(value, datetime):
+            return value - earlier
+        if isinstance(value, dict):
+            return {key: inner if key in FACTS else older(inner) for key, inner in value.items()}
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value - now) < 400 * 86400:
+            return value - seconds
+        return value
+
+    batch = client.batch()
+
+    def visit(parent):
+        nonlocal moved
+        for collection in parent.collections():
+            if collection.id in ('rollout_cohorts',):
+                continue
+            facts = FACTS | ({'created_at'} if collection.id == 'conversations' else set())
+            for row in collection.stream():
+                old = row.to_dict() or {}
+                changed = {
+                    key: new for key, value in old.items() if key not in facts and (new := older(value)) != value
+                }
+                if changed:
+                    batch.update(row.reference, {FieldPath(key).to_api_repr(): new for key, new in changed.items()})
+                    moved += 1
+                visit(row.reference)
+
+    visit(client)
+    batch.commit()
+    for key in redis_client.scan_iter(count=1000):
+        left = redis_client.pttl(key)
+        if left > 0:
+            redis_client.pexpire(key, max(1, int(left - seconds * 1000)))
+    return moved

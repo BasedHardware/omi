@@ -26,7 +26,18 @@ ROLES = (*CLOUD_RUN, *GKE, 'gpu')
 WORKER_CHART = BACKEND / 'charts/batch-pipeline-worker'
 TEMPLATED = re.compile(r'\{name: (\w+), value: (?:\{\{ \.Values\.([\w.]+) \| quote \}\}|"?([\w.-]*)"?)\}')
 # Set by the bench below, or an account that production alone has.
-UNUSED = ('GOOGLE_', 'FIREBASE_', 'FIRESTORE_', 'REDIS_', 'GCLOUD_', 'PROMETHEUS_', 'TYPESENSE_', 'PINECONE_', 'OMI_FIRESTORE_', 'OMI_FLAGS_')
+UNUSED = (
+    'GOOGLE_',
+    'FIREBASE_',
+    'FIRESTORE_',
+    'REDIS_',
+    'GCLOUD_',
+    'PROMETHEUS_',
+    'TYPESENSE_',
+    'PINECONE_',
+    'OMI_FIRESTORE_',
+    'OMI_FLAGS_',
+)
 
 
 def _worker_chart() -> dict[str, str]:

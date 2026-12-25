@@ -81,10 +81,13 @@ func TestServeRecordingBench(t *testing.T) {
 	}
 	defer pool.Close()
 
-	compute := batchComputeEndpoint{compute: runtime.gpu, caller: func(context.Context, string) int { return http.StatusOK }}
+	caller := batchComputeEndpoint{compute: runtime.gpu, caller: func(context.Context, string) int { return http.StatusOK }}
 	mux := http.NewServeMux()
 	mux.Handle("/", runtime.handler)
-	mux.Handle(batchComputePath, compute.routes())
+	mux.Handle(batchComputePath, caller.routes())
+	registerSessionPrivacy(mux, caller, runtime.privacy)
+	registerRecordRetention(mux, caller, runtime.store)
+	registerSessionCoverDue(mux, caller, runtime.store)
 	mountBenchControl(mux, runtime, pool)
 
 	var config net.ListenConfig
@@ -120,6 +123,11 @@ func createBenchDatabase(t *testing.T, target string) {
 	conn, err := pgx.Connect(t.Context(), parsed.String())
 	if err != nil {
 		t.Fatal(err)
+	}
+	if os.Getenv("OMI_RECORDING_BENCH_FRESH") != "" {
+		if _, err = conn.Exec(t.Context(), "DROP DATABASE IF EXISTS "+pgx.Identifier{name}.Sanitize()+" WITH (FORCE)"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_, err = conn.Exec(t.Context(), "CREATE DATABASE "+pgx.Identifier{name}.Sanitize())
 	if failure, ok := errors.AsType[*pgconn.PgError](err); err != nil && (!ok || failure.Code != "42P04") {
