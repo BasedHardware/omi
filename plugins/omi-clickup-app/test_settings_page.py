@@ -256,5 +256,58 @@ class SettingsPageTests(unittest.TestCase):
         save_mock.assert_not_called()
 
 
+class RealStorageTests(unittest.TestCase):
+    """The same routes on the real user storage, so its signature cannot drift from the callers."""
+
+    WORKSPACES = [{"id": "T1", "name": "Acme"}]
+    LISTS = [{"id": "l1", "name": "Inbox"}, {"id": "l2", "name": "Bugs"}]
+    MEMBERS = [{"id": 7, "username": "ann"}]
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location(
+            "clickup_storage_under_test", Path(__file__).with_name("simple_storage.py")
+        )
+        self.storage = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.storage)
+        self.storage.users = {}
+        for patcher in (
+            patch.object(self.storage, "save_users"),
+            patch.object(main, "SimpleUserStorage", self.storage.SimpleUserStorage),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.request = types.SimpleNamespace(
+            cookies={main.COOKIE_NAME: main.session_value("u1")}, url=types.SimpleNamespace(scheme="https")
+        )
+
+    def clickup(self, **overrides):
+        answers = {
+            "exchange_code_for_token": Mock(return_value={"access_token": "cu-new"}),
+            "get_authorized_user": Mock(return_value={"id": 1}),
+            "get_workspaces": Mock(return_value=self.WORKSPACES),
+            "get_all_lists": Mock(return_value=self.LISTS),
+            "get_workspace_members": Mock(return_value=self.MEMBERS),
+        }
+        answers.update(overrides)
+        return patch.multiple(main.clickup_client, **answers)
+
+    def sign_in(self, **overrides):
+        with self.clickup(**overrides), patch.object(main, "finish_oauth", return_value="u1"):
+            return asyncio.run(main.auth_callback(self.request, code="code", state="st"))
+
+    def refresh(self, **overrides):
+        with self.clickup(**overrides):
+            return asyncio.run(main.refresh_lists(self.request, uid="u1"))
+
+    def test_sign_in_then_refresh_store_the_account(self):
+        self.assertIn("Successfully Connected", self.sign_in().content)
+        user = self.storage.users["u1"]
+        self.assertEqual((user["access_token"], user["selected_list"]), ("cu-new", "l1"))
+        self.assertEqual(user["timezone"], "America/Los_Angeles")
+
+        self.assertEqual(self.refresh(), {"success": True, "lists_count": 2})
+        self.assertEqual(self.storage.users["u1"]["timezone"], "America/Los_Angeles")
+
+
 if __name__ == "__main__":
     unittest.main()
