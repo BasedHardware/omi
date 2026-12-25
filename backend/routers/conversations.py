@@ -2627,41 +2627,6 @@ def erase_accepted_conversation(uid: str, conversation_id: str, audio_source_ids
         func(*args, **kwargs)
 
 
-def erase_interrupted_delete(
-    uid: str, conversation_id: str, audio_source_ids: List[str], *, retract_memories: bool = False
-) -> None:
-    """The obligation runner's erasure of a delete that keeps the tasks; raises while a gate is busy.
-
-    The same steps as the request that did not finish, each of them idempotent. Memories go only
-    where that request asked for it.
-    """
-    db_client = getattr(db_client_module, 'db', None)
-    with deferred_batch_purges(uid):
-        if retract_memories:
-            memory_service = MemoryService(db_client=db_client)
-            with destructive_operation_gate(
-                uid,
-                kind='explicit_memory_deletion',
-                firestore_client=db_client,
-                wait_seconds=ACCEPTED_ERASURE_GATE_WAIT_SECONDS,
-            ):
-                if not retraction_can_be_skipped(
-                    uid, conversation_id, memory_service=memory_service, db_client=db_client
-                ):
-                    memory_service.retract_conversation_memories(uid, conversation_id)
-        _delete_conversation_under_gate(
-            conversation_id,
-            _DeferredCleanup(),
-            False,
-            None,
-            uid,
-            None,
-            db_client,
-            record_event=False,
-            audio_source_ids=audio_source_ids,
-        )
-
-
 def _delete_privacy_audio_after_response(
     uid: str, conversation_id: str, *, source_ids: List[str], owed_revision: str | None = None
 ) -> None:
@@ -2864,6 +2829,41 @@ def _delete_conversation_under_gate(
     if record_event:
         record_product_event('conversation_deleted', request=http_request)
     # 204, no body: released mobile clients gate delete success on exactly 204.
+
+
+def erase_interrupted_delete(
+    uid: str, conversation_id: str, audio_source_ids: List[str], *, retract_memories: bool = False
+) -> None:
+    """The obligation runner's erasure of a delete that keeps the tasks; raises while a gate is busy.
+
+    The same steps as the request that did not finish, each of them idempotent. Memories go only
+    where that request asked for it.
+    """
+    db_client = getattr(db_client_module, 'db', None)
+    with deferred_batch_purges(uid):
+        if retract_memories:
+            memory_service = MemoryService(db_client=db_client)
+            with destructive_operation_gate(
+                uid,
+                kind='explicit_memory_deletion',
+                firestore_client=db_client,
+                wait_seconds=ACCEPTED_ERASURE_GATE_WAIT_SECONDS,
+            ):
+                if not retraction_can_be_skipped(
+                    uid, conversation_id, memory_service=memory_service, db_client=db_client
+                ):
+                    memory_service.retract_conversation_memories(uid, conversation_id)
+        _delete_conversation_under_gate(
+            conversation_id,
+            _DeferredCleanup(),
+            False,
+            None,
+            uid,
+            None,
+            db_client,
+            record_event=False,
+            audio_source_ids=audio_source_ids,
+        )
 
 
 @router.get(
