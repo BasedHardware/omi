@@ -828,6 +828,19 @@ class VendorHoldOutcome(StrEnum):
     RELEASED = 'released'
 
 
+class DispatchRefusalReason(StrEnum):
+    """Why no byte of a unit's audio may be sent to a vendor (``..._vendor_dispatch_blocked_total{outcome}``).
+
+    ``deleted`` is final for the unit; the others wait and check again. The Go sender uses the same values.
+    """
+
+    UNKNOWN = 'unknown'
+    DELETED = 'deleted'
+    SPAN_OVERLAP = 'span_overlap'
+    SPAN_UNKNOWN = 'span_unknown'
+    UNAVAILABLE = 'unavailable'
+
+
 class LiveSttReason(StrEnum):
     """Live STT failover and health reasons (1:1 with the legacy LIVE_STT_REASONS frozenset)."""
 
