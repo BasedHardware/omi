@@ -10,6 +10,9 @@ covers:
   - app/lib/pages/onboarding/auth.dart
   - app/lib/pages/onboarding/ai_consent_widget.dart
   - app/lib/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart
+  - app/lib/pages/onboarding/device_gate/device_waiting_room.dart
+  - app/lib/pages/onboarding/device_gate/device_gate_menu.dart
+  - app/lib/pages/onboarding/interactive_device_onboarding/interactive_device_onboarding_wrapper.dart
   - app/lib/pages/onboarding/name/name_widget.dart
   - app/lib/pages/onboarding/permissions/permission_priming_step.dart
   - app/lib/pages/onboarding/primary_language/primary_language_widget.dart
@@ -20,44 +23,52 @@ covers:
 preconditions:
   - Use a fresh test account on the local or dev backend.
   - Sign in through Auth and start at AI Consent. The configured signup offer may appear before the steps.
+  - A powered Omi CV1 next to the phone. Without one (a simulator has no Bluetooth) the run ends at S2.
 
 steps:
   - id: S1
-    name: Consent and name
-    do: "Accept AI Consent and dismiss any signup offer. If asked for a name, fill the name and continue."
+    name: Consent and offer
+    do: "Accept AI Consent and dismiss any signup offer. Verify Turn on Omi opens, with no way to skip it."
     evidence:
       - screenshot: step-S1.webp
 
   - id: S2
-    name: Permission screens
-    do: "Continue through the notifications and location screens. The app skips grants already held."
+    name: Waiting room
+    do: "Tap Don't have your Omi yet?, then I've Ordered Mine. Relaunch the app: the order screen opens again. Tap My Omi Arrived."
+    verify: true
     evidence:
       - screenshot: step-S2.webp
 
   - id: S3
-    name: Primary language
-    do: "Choose English and continue to pairing."
+    name: Connect
+    do: "Continue and pick the Omi (iOS 18+: Apple's window; otherwise the list)."
     evidence:
       - screenshot: step-S3.webp
 
   - id: S4
-    name: Continue without pairing
-    do: "Use the pairing screen's skip path. Verify the first-conversation screen opens."
+    name: Training
+    do: "Verify the button training opens right after the connection. Finish it."
     evidence:
       - screenshot: step-S4.webp
 
   - id: S5
-    name: First conversation
-    do: "Verify the first-conversation voice screen, then skip it to exercise the no-device path."
+    name: Name, language and first conversation
+    do: "If asked for a name, fill it. Choose English, then talk or skip on the first-conversation screen."
     evidence:
       - screenshot: step-S5.webp
 
   - id: S6
+    name: Permission screens
+    do: "Continue through the notifications and location screens. The app skips grants already held."
+    evidence:
+      - screenshot: step-S6.webp
+
+  - id: S7
     name: Survey and Home
-    do: "Skip or answer the acquisition survey. Verify the app opens Home."
+    do: "Skip or answer the acquisition survey and the AI tools step. Verify the app opens Home."
     verify: true
     expect:
       - kind: interactive_count
         min: 4
     evidence:
-      - screenshot: step-S6.webp
+      - screenshot: step-S7.webp
