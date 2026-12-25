@@ -209,21 +209,8 @@ def hive_rest_request(uid: str, method: str, endpoint: str, data: Optional[Dict]
         return {"errors": [{"message": type(e).__name__}]}
 
 
-def hive_api_request(uid: str, query: str, variables: Optional[Dict] = None) -> Dict[str, Any]:
-    """Make authenticated GraphQL request for a user."""
-    credentials = get_hive_credentials(uid)
-    if not credentials:
-        return {"errors": [{"message": "User not connected to Hive"}]}
-
-    api_key = credentials.get("api_key")
-    if not api_key:
-        return {"errors": [{"message": "No API key found"}]}
-
-    return hive_graphql_request(api_key, query, variables)
-
-
 # ============================================
-# GraphQL Queries and Mutations
+# GraphQL Queries
 # ============================================
 
 GET_USER_QUERY = """
@@ -231,69 +218,6 @@ query GetUser {
     user {
         _id
         email
-    }
-}
-"""
-
-GET_WORKSPACES_QUERY = """
-query GetWorkspaces {
-    userWorkspaces {
-        workspace {
-            _id
-            name
-        }
-    }
-}
-"""
-
-GET_PROJECTS_QUERY = """
-query GetProjects($workspaceId: ID!) {
-    projects(workspaceId: $workspaceId) {
-        _id
-        name
-        description
-    }
-}
-"""
-
-GET_ACTIONS_QUERY = """
-query GetActions($projectId: ID!, $limit: Int) {
-    actions(projectId: $projectId, limit: $limit) {
-        _id
-        title
-        description
-        status
-        assignees {
-            _id
-            email
-        }
-        deadline
-    }
-}
-"""
-
-CREATE_ACTION_MUTATION = """
-mutation CreateAction($input: CreateActionInput!) {
-    createAction(input: $input) {
-        _id
-        title
-        description
-        status
-    }
-}
-"""
-
-SEARCH_ACTIONS_QUERY = """
-query SearchActions($query: String!, $limit: Int) {
-    searchActions(query: $query, limit: $limit) {
-        _id
-        title
-        description
-        status
-        project {
-            _id
-            name
-        }
     }
 }
 """
@@ -352,33 +276,6 @@ def verify_api_key(api_key: str) -> Optional[Dict[str, Any]]:
         "email": data.get("email"),
         "workspace_id": workspace_id,
     }
-
-
-def get_user_workspaces(uid: str) -> List[Dict]:
-    """Get user's workspaces via REST API."""
-    credentials = get_hive_credentials(uid)
-    if not credentials:
-        return []
-
-    api_key = credentials.get("api_key")
-    hive_user_id = credentials.get("hive_user_id")
-
-    try:
-        headers = {"api_key": api_key}
-        if hive_user_id:
-            headers["user_id"] = hive_user_id
-
-        response = requests.get(
-            f"{HIVE_REST_API_BASE}/workspaces",
-            headers=headers,
-            timeout=10
-        )
-        if response.status_code == 200:
-            return response.json()
-    except Exception as e:
-        print(f"🐝 REST API error in get_user_workspaces: {e}")
-
-    return []
 
 
 def get_user_projects(uid: str, workspace_id: Optional[str] = None) -> List[HiveProject]:
@@ -1177,4 +1074,3 @@ async def health_check():
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8081)
-
