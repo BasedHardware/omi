@@ -663,6 +663,12 @@ overlay:
       backend:
         forbidden_env:
         # Cloud Run preserves omitted env entries. Remove the retired rollout keys.
+        # Agentic chat system prompt is managed locally in code; remove retired prompt-hub vars on deploy.
+        - LANGSMITH_API_KEY
+        - LANGSMITH_ENDPOINT
+        - LANGSMITH_PROJECT
+        - OMI_LANGSMITH_AGENTIC_PROMPT_NAME
+        - OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS
         # SCA-4102: named Home owners stay unused; TestFlight admission is OMI_HOME_VISIBILITY_INDEX_STAGE.
         - OMI_HOME_VISIBILITY_INDEX_OWNERS
         - BATCH_HELD_POLL_SKIP_ENABLED
@@ -852,8 +858,6 @@ overlay:
           FIRESTORE_MIGRATION_EPOCH: {value: "2026-12-05T23:37:00Z", category: rollout}
           BATCH_PRIVACY_LATE_SWEEP_EXECUTE_REASONS: {value: account_deleted, category: rollout}
           TYPESENSE_HOST_PORT: {value: '443', category: rollout}
-          OMI_LANGSMITH_PROMPT_CACHE_TTL_SECONDS: {value: '3600', category: rollout}
-          OMI_LANGSMITH_AGENTIC_PROMPT_NAME: {value: 'agentic-chat-main', category: rollout}
           NOTES_SHORT_CLIP_FLOOR: {value: 'false', category: rollout}
           LANGSMITH_TRACING: {value: 'false', category: rollout}
           LANGCHAIN_TRACING_V2: {value: 'false', category: rollout}
