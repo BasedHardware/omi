@@ -35,7 +35,7 @@ import database.redis_db as redis_db
 from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
-from database import conversation_tombstones, home_visibility_index
+from database import conversation_tombstones, home_visibility_index, speaker_assignment_access
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import disclose
 from database.conversation_markers import deleted_ids
@@ -51,8 +51,7 @@ from database.legal_holds import (
 from utils.other.account_gate_http import account_gate_busy_http_exception
 from utils.review_projection import retry_user_segment_vectors
 from database.firestore_read_metrics import FirestoreReadSite
-from utils.conversations import end_checkpoint
-from utils.conversations import speaker_budget
+from utils.conversations import end_checkpoint, speaker_budget
 from config import historical_tier
 from config.firestore_read_levers import lever_enabled
 from config import reliability_experiments
@@ -174,6 +173,8 @@ from utils.llm.conversation_processing import SummaryProviderError, generate_sum
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
+    RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
+    RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -249,7 +250,7 @@ from utils.conversations.v3 import service as v3_service
 from utils.conversations.v3 import triggers as v3_triggers
 from utils.conversations.v3.finish import finish_live_window
 from database import conversations_v3_live, conversations_v3_processing
-from utils.conversations import list_page_headers
+from utils.conversations import list_page_headers, list_telemetry
 
 router = APIRouter()
 
@@ -831,11 +832,19 @@ def process_in_progress_conversation(
     else:
         cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time, live_tail=live_tail)
     owner = (checkpoint or {}).get('conversation_id')
-    conversation = (
-        _get_valid_conversation_by_id(uid, owner, allow_recording=True)
-        if owner
-        else retrieve_in_progress_conversation(uid)
-    )
+    try:
+        conversation = (
+            _get_valid_conversation_by_id(uid, owner, allow_recording=True)
+            if owner
+            else retrieve_in_progress_conversation(uid)
+        )
+    except ConversationMarkersUnavailable as exc:
+        # The cut above is stored; the app sends the same End again on this answer.
+        raise HTTPException(
+            status_code=503,
+            detail=RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
+            headers={'Retry-After': RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS},
+        ) from exc
     # Experiment end_open_conversation: with the End's live words go the recording attributes a conversation is
     # built with, so the builder can write the ended conversation before any stored text lands
     # (utils/conversations/v3/end_record.py). Off, or with no live words, nothing is written.
@@ -1412,13 +1421,14 @@ def _validate_reprocess_app_selection(uid: str, app_id: str) -> App:
     # seam (backend/docs/test_isolation.md) loads this router bare to test pure request
     # validation. A module-level import would make those suites stub a graph they never call.
     from database.apps import get_app_by_id_db
-    from utils.apps import get_available_app_model_by_id, is_user_app_enabled
+    from utils.apps import get_available_app_model_by_id, is_app_creator_deletion_blocked, is_user_app_enabled
     from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 
     if app_id == DEFAULT_SUMMARY_APP_ID:
         return default_summary_app()
 
-    if get_app_by_id_db(app_id) is None:
+    raw_app = get_app_by_id_db(app_id)
+    if raw_app is None or is_app_creator_deletion_blocked(raw_app):
         raise HTTPException(status_code=404, detail='App not found')
 
     app = get_available_app_model_by_id(app_id, uid)
@@ -1525,7 +1535,6 @@ def get_conversations(
 ):
     if start_date is not None and end_date is not None and aware_datetime(start_date) > aware_datetime(end_date):
         raise HTTPException(status_code=400, detail="start_date must be earlier than or equal to end_date")
-    logger.info(f'get_conversations {uid} {limit} {offset} {statuses} {sources} {folder_id} {starred}')
     # force convos statuses to processing, completed on the empty filter
     if len(statuses) == 0:
         statuses = "processing,completed"
@@ -1630,21 +1639,14 @@ def get_conversations(
         )
         if home_cutoff_at is not None:
             read_mode = 'indexed'
+            index_read = dict(limit=limit, cutoff_at=home_cutoff_at, cursor_page=page, **options, **read_options)
             try:
-                raw = conversations_db.get_home_hybrid_conversations(
-                    uid,
-                    limit=limit,
-                    cutoff_at=home_cutoff_at,
-                    cursor=page_cursor,
-                    cursor_page=page,
-                    **options,
-                    **read_options,
-                )
-                return raw, page.copy(), show_held
+                raw = conversations_db.get_home_hybrid_conversations(uid, cursor=page_cursor, **index_read)
             except conversations_db.HomeCursorInvalid:
-                # Expired, tampered, or issued under another cutoff: restart at page one.
-                home_cutoff_at = None
-                page_offset, page_cursor = 0, None
+                # Expired, tampered, or issued under another cutoff: answer page one, still indexed. The app
+                # adds its rows and takes its cursor. Told `legacy`, released apps go on sending the refused one.
+                raw = conversations_db.get_home_hybrid_conversations(uid, cursor=None, **index_read)
+            return raw, page.copy(), show_held
         read_mode = 'legacy'
         if v3_home and home_visibility_index.audit_enabled(uid):
             audit_cutoff_at = home_visibility_index.cutoff(uid)
@@ -1666,24 +1668,47 @@ def get_conversations(
     def rewind_prepared(count):
         del prepared[-count:]
 
+    trace = list_telemetry.HomeReads(budget) if default_home and not cursor and not offset else None
+
+    def record_unavailable():
+        if trace is not None:
+            list_telemetry.record_slow_home_owner(
+                uid,
+                home=True,
+                paging='first',
+                total_ms=int((time.monotonic() - read_started) * 1000),
+                budget=budget,
+                hidden=page.get('hidden_rows'),
+                trace=trace,
+                status=503,
+            )
+
+    def unavailable():
+        record_unavailable()
+        return HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
+
+    run_read = trace.worker(read_page, 'read') if trace is not None else read_page
+
     compact_marker_prefix = False
     try:
         raw, page_result, show_held = (
-            _within_list_page_deadline(read_page, read_deadline, executor=conversation_list_executor)
+            _within_list_page_deadline(run_read, read_deadline, executor=conversation_list_executor)
             if wall_budget
-            else read_page()
+            else run_read()
         )
         scanned = prepared.copy()
         # The production reader publishes every accepted row. An empty scan
         # may still advance over hidden rows, represented by page_result.
         rows = [row for row, _ in scanned if row is not None] if scanned else raw
     except (ConversationMarkersUnavailable, ListReadBudgetExhausted) as error:
+        if trace is not None and isinstance(error, ListReadBudgetExhausted):
+            trace.stop_waiting('read')
         # The worker can still be running. Only on_prepared checkpoints have
         # passed visibility and preparation, including during a lean refill.
         scanned = [(row, checkpoint) for row, checkpoint in prepared.copy() if row is not None]
         if isinstance(error, ConversationMarkersUnavailable):
             if not scanned or not error.budget_or_timeout:
-                raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
+                raise unavailable() from error
             budget.mark_partial()
             compact_marker_prefix = (
                 limit == 50
@@ -1693,7 +1718,7 @@ def get_conversations(
                 and list_transcript.owner_certified(uid)
             )
         elif budget.visibility_pending and not scanned:
-            raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable') from error
+            raise unavailable() from error
         else:
             budget.mark_exhausted(error.reason)
         record_fallback(
@@ -1761,13 +1786,19 @@ def get_conversations(
         if not wall_budget:
             redact_conversations_for_list([row for row, _ in finished])
 
+    run_finish = trace.worker(finish_page, 'finish') if trace is not None else finish_page
     try:
         if wall_budget:
-            _within_list_page_deadline(finish_page, finish_deadline, executor=db_executor)
+            _within_list_page_deadline(run_finish, finish_deadline, executor=db_executor)
         else:
-            finish_page()
+            run_finish()
         conversations = [row for row, _ in finished]
+    except _PaidLockRecoveryUnavailable:
+        record_unavailable()
+        raise
     except ListReadBudgetExhausted as error:
+        if trace is not None:
+            trace.stop_waiting('finish')
         compact_marker_prefix = False
         budget.mark_exhausted(error.reason)
         record_fallback(
@@ -1792,7 +1823,7 @@ def get_conversations(
         (budget.truncated and (limit > 50 or (budget.used_deadline_queries and not compact_marker_prefix)))
         or (limit > 50 and len(conversations) < limit and page_result.get('has_more'))
     ):
-        raise HTTPException(status_code=503, detail='Conversation list temporarily unavailable')
+        raise unavailable()
 
     if default_home and not offset and cursor is None and not budget.truncated and _pending_audio_served(uid, request):
         # Experiment pending_audio_card: audio on the server that is not a conversation yet. The row is
@@ -1830,13 +1861,15 @@ def get_conversations(
     paging = 'cursor_requested' if cursor is not None else 'offset' if offset else 'first'
     OMI_CONVERSATION_LIST_PAGES_TOTAL.labels(paging, str(include_discarded).lower()).inc()
     # Read meter: what one list page cost. Counts and timings only, never the owner or the query.
+    total_ms = int((time.monotonic() - read_started) * 1000)
+    meter_page = 'cursor' if cursor else ('offset' if offset else 'first')
     logger.info(
         'conversation_list_read home=%s indexed_home=%s home_branch=%s paged=%s limit=%d docs=%s storage_rows=%s '
         'hidden=%s rows=%d truncated=%s read_ms=%d total_ms=%d compact_rows=%d',
         default_home,
         read_mode == 'indexed',
         page_result.get('home_branch') or '-',
-        'cursor' if cursor else ('offset' if offset else 'first'),
+        meter_page,
         limit,
         getattr(budget, 'docs_scanned', None),
         page_result.get('storage_rows'),
@@ -1844,8 +1877,17 @@ def get_conversations(
         len(conversations),
         budget.truncated,
         (read_done - read_started) * 1000,
-        (time.monotonic() - read_started) * 1000,
+        total_ms,
         sum('home_list_transcript_evidence' in row for row in conversations),
+    )
+    list_telemetry.record_slow_home_owner(
+        uid,
+        home=default_home,
+        paging=meter_page,
+        total_ms=total_ms,
+        budget=budget,
+        hidden=page_result.get('hidden_rows'),
+        trace=trace,
     )
     if preserve_unknown:
         # The generated SDK's default list response remains Conversation.
@@ -2979,6 +3021,7 @@ def _assign_manual_speaker(
     segment_index=None,
     use_for_speech_training=True,
     time_range=None,
+    live_capture=False,
 ):
     if assign_type not in {'is_user', 'person_id', 'not_a_person'}:
         raise HTTPException(status_code=400, detail='Invalid assign type')
@@ -3003,6 +3046,7 @@ def _assign_manual_speaker(
             ),
             background_tasks=background_tasks,
             **({"time_range": time_range} if time_range is not None else {}),
+            live_capture=live_capture,
         )
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
@@ -3010,7 +3054,7 @@ def _assign_manual_speaker(
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.') from error
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
-    conversation = deserialize_conversation(raw)
+    conversation = deserialize_conversation(speaker_assignment_access.response_row(raw))
     resolved_conversation_id = raw.get('id') or conversation_id
     if excluded:
         # Live-sheet exclusions write the same ignored-voice marker the reject
@@ -3096,6 +3140,7 @@ def set_assignee_conversation_speaker(
         segment_ids=data.segment_ids if data else None,
         use_for_speech_training=use_for_speech_training,
         time_range=(start, end) if start is not None else None,
+        live_capture=True,
     )
 
 
@@ -3115,6 +3160,7 @@ def assign_segments_bulk(
         uid,
         background_tasks,
         segment_ids=data.segment_ids,
+        live_capture=True,
     )
 
 

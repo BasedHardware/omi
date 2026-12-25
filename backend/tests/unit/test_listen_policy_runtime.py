@@ -120,7 +120,7 @@ async def test_alias_persists_once_without_overwriting_existing(monkeypatch, rec
 @pytest.mark.asyncio
 async def test_legacy_reconnect_uses_existing_conversation_before_selection(monkeypatch):
     from datetime import datetime, timezone
-    import utils.conversations.process_conversation as processing
+    from utils.conversations import live_continuation
     from utils.stt import streaming
 
     row = {
@@ -147,4 +147,4 @@ async def test_legacy_reconnect_uses_existing_conversation_before_selection(monk
     assert result is saved and host.state.policy_source == 'redis'
     assert load.call_args.args == ('owner', 'existing-conversation')
     assert host._policy_resume_candidate is row
-    read.assert_awaited_once_with(processing.retrieve_in_progress_conversation, 'owner')
+    read.assert_awaited_once_with(live_continuation.conversation_to_resume, 'owner')
