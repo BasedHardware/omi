@@ -8,6 +8,7 @@ from utils.conversations import quiet_finalization
 import asyncio
 import logging
 import os
+import random
 import time
 import uuid
 from dataclasses import replace
@@ -910,11 +911,11 @@ class ListenSessionRuntime:
             # Count down here first: a store that cannot be read must not leave an old balance in force.
             self.state.remaining_seconds_cache = max(0, balance - transcription_seconds)
         try:
-            await self._read_credits(admission, now, balance)
+            read = await self._read_credits(admission, now, balance)
         except Exception as error:
+            read = False
             logger.error('Live credit refresh failed type=%s', type(error).__name__)
-            # Read again on the next tick, even if this one consumed an invalidation.
-            self.state.remaining_seconds_cache_ts = 0.0
+        if not read:
             # The capped path debits its own balance per packet; the cache was counted down above.
             counted = self._credit_admission(admission)
             remaining = self.state.remaining_seconds_cache if counted is None else counted.remaining
@@ -928,10 +929,15 @@ class ListenSessionRuntime:
             return None
         return admission if admission.omi_selected or not customer_funded(self.stt_service) else None
 
-    async def _read_credits(self, admission: Any, now: float, balance: Optional[int]) -> None:
+    async def _read_credits(self, admission: Any, now: float, balance: Optional[int]) -> bool:
+        """Apply the stored balance; False while a read that is due waits out its earlier failures."""
+        invalidated = await self.persistence.call(check_credits_invalidation, self.request.uid)
+        if invalidated:
+            # Due until a read succeeds: the signal may expire first. A plan change never waits.
+            self.state.remaining_seconds_cache_ts = 0.0
+            self.state.allowance_read_failures, self.state.allowance_retry_at = 0, 0.0
         subscription = await self.persistence.call(user_db.get_user_valid_subscription, self.request.uid)
         ladder_session = False
-        invalidated = await self.persistence.call(check_credits_invalidation, self.request.uid)
         if admission is not None:
             await admission.refresh(force=bool(invalidated), subscription=subscription)
             if getattr(self.receiver, 'cap_paused', False) and admission.managed:
@@ -951,12 +957,20 @@ class ListenSessionRuntime:
             self.state.remaining_seconds_cache = credit_admission.remaining
             self.state.remaining_seconds_cache_ts = now
             self.state.remaining_seconds_cache_initialized = True
+        elif needs_refresh and now < self.state.allowance_retry_at:
+            if credit_admission is None:
+                return False
         elif needs_refresh:
+            # Counted as failed until it answers: 1, 2, 4 ... minutes up to the normal refresh, spread over sessions.
+            ceiling = min(self.limits.credits_refresh_seconds, 60 * 2**self.state.allowance_read_failures)
+            self.state.allowance_read_failures += 1
+            self.state.allowance_retry_at = now + random.uniform(ceiling / 2, ceiling)
             allowance = await self.persistence.call(
                 resolve_transcription_allowance, self.request.uid, source=self.request.source
             )
             if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
                 raise RuntimeError(allowance.reason)  # its 0 means unread, not used up
+            self.state.allowance_read_failures, self.state.allowance_retry_at = 0, 0.0
             stored = allowance.remaining_seconds
             self.state.remaining_seconds_cache = (
                 None if stored is None else max(0, stored - self.live_usage.owed_seconds)
@@ -994,6 +1008,7 @@ class ListenSessionRuntime:
                     await send_silent_user_notification(self.request.uid)
                 except Exception as error:
                     logger.error('Silent-user notification refresh failed type=%s', type(error).__name__)
+        return True
 
     async def _flush_usage(self, *, final: bool) -> int:
         scope = getattr(self, 'allowance_operation', None)

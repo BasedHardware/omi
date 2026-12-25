@@ -195,9 +195,60 @@ async def test_the_balance_is_read_again_as_soon_as_the_store_answers(session, m
     monkeypatch.setattr(listen_runtime, 'resolve_transcription_allowance', _allowance(5000))
     await session.runtime._refresh_credits(transcription_seconds=60)
     assert session.runtime.user_has_credits is False
+    session.now += 60
     await session.runtime._refresh_credits(transcription_seconds=60)
     assert session.runtime.user_has_credits is True
     assert session.runtime.state.remaining_seconds_cache == 5000
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize('cached,had_credits', [(7200, True), (None, True), (None, False)])
+async def test_failed_allowance_reads_wait_longer_until_one_succeeds(session, monkeypatch, cached, had_credits):
+    runtime, state = session.runtime, session.runtime.state
+    _balance(session, monkeypatch, cached=cached, read=lambda _uid: SimpleNamespace(plan=PlanType.unlimited))
+    state.remaining_seconds_cache_ts = 0.0
+    state.remaining_seconds_cache_initialized = cached is not None
+    runtime.user_has_credits = had_credits
+    spread = Mock(side_effect=lambda low, high: high)
+    monkeypatch.setattr(listen_runtime, 'random', SimpleNamespace(uniform=spread))
+    started, reads, purchases = session.now, [], set()
+    outcome = SimpleNamespace(remaining_seconds=0, reason='allowance_unavailable')
+
+    async def call(function, *args, **kwargs):
+        minute = (session.now - started) / 60
+        if function is listen_runtime.check_credits_invalidation:
+            return minute in purchases
+        if function is listen_runtime.resolve_transcription_allowance:
+            reads.append(minute)
+            return outcome
+        return function(*args, **kwargs)
+
+    runtime.persistence = SimpleNamespace(call=call)
+
+    async def minutes(count):
+        reads.clear()
+        for _ in range(count):
+            await runtime._refresh_credits(transcription_seconds=60)
+            session.now += 60
+
+    await minutes(47)
+    assert reads == [0, 1, 3, 7, 15, 30, 45]  # doubles, then stays at the normal 15 minutes
+    assert spread.call_args.args == (450, 900)  # sessions that failed together come back spread out
+    assert runtime.user_has_credits is had_credits
+    assert state.remaining_seconds_cache == (None if cached is None else cached - 47 * 60)
+
+    purchases.add(50)
+    await minutes(5)
+    assert reads == [50, 51]  # a purchase does not wait, and is still owed when its own read fails
+
+    outcome.remaining_seconds, outcome.reason = 6000, 'available'
+    await minutes(2)
+    assert reads == [53] and runtime.user_has_credits and state.remaining_seconds_cache == 6000
+
+    outcome.remaining_seconds, outcome.reason = 0, 'allowance_unavailable'
+    await minutes(18)
+    assert reads == [68, 69, 71]  # the next failure starts again from the short wait
+    assert runtime.user_has_credits
 
 
 @pytest.mark.anyio
