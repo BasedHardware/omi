@@ -1,78 +1,261 @@
+import {
+  DeletionMarks,
+  flagClear,
+  isPrePairing,
+  isRecord,
+  MAX_MERGE_HOPS,
+  micros,
+  type Row,
+} from "@/lib/deletion-marks";
 import { isSafeDocumentId } from "@/lib/firestore-doc-id.mjs";
 
 /**
  * What an owner deleted must not reach staff. Every admin route that returns
  * text from a conversation, a recording, or something derived from one decides
  * here, before it decodes any text. An unreadable mark counts as a deletion.
+ *
+ * The rules follow `backend/utils/conversations/media_disclosure.py`. Where the
+ * backend cuts a conversation down to its remaining lines, this hides it.
  */
 
-type Row = Record<string, unknown>;
 type UserRef = FirebaseFirestore.DocumentReference;
+type Interval = readonly [start: number, end: number];
 
-/** The fields that decide visibility, so a check never has to load text. */
-const DELETION_FIELDS = [
-  "deleted",
-  "is_deleted",
-  "v3_audio_erased",
-  "v3_audio_purge_pending",
-  "sync_merged_into",
-  "deleted_spans",
-  "v3_backfill_deleted_copies",
-  "claims",
-];
-
-const isRecord = (value: unknown): value is Row =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Only a missing, null or false flag is clear; a malformed one is not. */
-const flagClear = (value: unknown) => value == null || value === false;
+export interface VisibleConversation {
+  /** The conversation that holds the text now, after any merges. */
+  id: string;
+  row: Row;
+  /** Deleted parts of its recordings, all outside the conversation. */
+  deletedParts: Interval[];
+}
 
 const listClear = (value: unknown) =>
   value == null || (Array.isArray(value) && value.length === 0);
 
-/**
- * The conversations a row's text belongs to: itself, plus the cards that claim
- * parts of a recording. Null when the row carries, or may carry, a deletion.
- *
- * A row with a deleted part is not shown at all: its title, overview and any
- * segment crossing the cut may still hold the deleted words.
- */
-function conversationSources(id: string, row: unknown): string[] | null {
-  if (!isSafeDocumentId(id) || !isRecord(row)) return null;
-  if (
-    !flagClear(row.deleted) ||
-    !flagClear(row.is_deleted) ||
-    !flagClear(row.v3_audio_erased) ||
-    !flagClear(row.v3_audio_purge_pending) ||
-    // Absorbed by another conversation, which has its own deletion state.
-    row.sync_merged_into != null ||
-    !listClear(row.deleted_spans) ||
-    !listClear(row.v3_backfill_deleted_copies)
-  ) {
-    return null;
-  }
-
-  const sources = [id];
-  if (row.claims == null) return sources;
-  if (!Array.isArray(row.claims)) return null;
-  for (const claim of row.claims) {
-    if (!isRecord(claim) || !isSafeDocumentId(claim.conversation_id)) {
-      return null;
-    }
-    // Beside a claim without bounds the backend records no deleted span
-    // (release_claims), so the row cannot tell whether a part was deleted.
-    if (claim.start == null || claim.end == null) return null;
-    // A card's marker is written before its span reaches the recording.
-    sources.push(claim.conversation_id as string);
-  }
-  return sources;
+function interval(value: unknown): Interval | null {
+  if (!isRecord(value)) return null;
+  const start = micros(value.start);
+  const end = micros(value.end);
+  return start !== null && end !== null && start < end ? [start, end] : null;
 }
 
-/** The conversations a memory came from; null when it is deleted or unclear. */
+/** A claim may also be a single instant: one word added on its own. */
+function claimInterval(claim: Row): Interval | null {
+  const start = micros(claim.start);
+  if (start !== null && start === micros(claim.end)) return [start, start];
+  return interval(claim);
+}
+
+const overlaps = (a: Interval, b: Interval) => a[0] < b[1] && a[1] > b[0];
+
+/** The claims on a recording; null when one does not name a conversation. */
+function claimsOf(row: Row): Row[] | null {
+  if (row.claims == null) return [];
+  if (!Array.isArray(row.claims)) return null;
+  const valid = row.claims.every(
+    (claim) => isRecord(claim) && isSafeDocumentId(claim.conversation_id)
+  );
+  return valid ? row.claims : null;
+}
+
+/** The recordings a conversation was made from; null when malformed. */
+function recordingIds(id: string, row: Row): string[] | null {
+  const ids = row.v3_recording_ids;
+  if (ids == null) return [];
+  if (!Array.isArray(ids)) return null;
+  return ids.every((rid) => isSafeDocumentId(rid) && rid !== id)
+    ? Array.from(new Set(ids as string[]))
+    : null;
+}
+
+/**
+ * The living row an id leads to. A row merged into another one keeps its id but
+ * its text moved, so the target decides. Null when a step is deleted, missing
+ * or unreadable. For a recording that a conversation was made from (`source`)
+ * the target must also list the merged rows, as the backend requires.
+ */
+function resolve(
+  marks: DeletionMarks,
+  id: string,
+  source = false
+): { id: string; row: Row } | null {
+  const merged: string[] = [];
+  let current = id;
+  for (let hop = 0; hop <= MAX_MERGE_HOPS; hop++) {
+    const row = marks.rows.get(current);
+    if (
+      !row ||
+      marks.marked.get(current) !== false ||
+      (row.id ?? current) !== current ||
+      (row.owner_uid ?? marks.uid) !== marks.uid ||
+      !flagClear(row.is_deleted) ||
+      !flagClear(row.v3_audio_erased) ||
+      !flagClear(row.v3_audio_purge_pending) ||
+      !marks.pairingAllows(row)
+    ) {
+      return null;
+    }
+    const target = row.sync_merged_into;
+    if (target == null) {
+      if (!flagClear(row.deleted)) return null;
+      if (!source) return { id: current, row };
+      const lineage = row.sync_merged_from;
+      const listed =
+        merged.length === 0 ||
+        (Array.isArray(lineage) && merged.every((m) => lineage.includes(m)));
+      const usable =
+        listed && row.recording === true && !row.v3_claims_transferred_to;
+      return usable ? { id: current, row } : null;
+    }
+    if (
+      !isSafeDocumentId(target) ||
+      merged.includes(current) ||
+      !listClear(row.deleted_spans) ||
+      (row.deleted !== true && (source || !flagClear(row.deleted))) ||
+      (source && (row.v3_claims_transferred_to ?? target) !== target)
+    ) {
+      return null;
+    }
+    merged.push(current);
+    current = target as string;
+  }
+  return null;
+}
+
+/**
+ * The deleted parts of the recordings behind a conversation, when none of them
+ * touches it. Null when one does, or when that cannot be established: every
+ * recording must be readable, and claims of living conversations must cover the
+ * whole conversation, because a hole may be an unrecorded deletion.
+ */
+function partsDeletedElsewhere(
+  marks: DeletionMarks,
+  id: string,
+  row: Row
+): Interval[] | null {
+  const ids = recordingIds(id, row);
+  if (!ids) return null;
+  if (ids.length === 0) return [];
+  const card = interval({ start: row.started_at, end: row.finished_at });
+  if (!card) return null;
+
+  const deleted: Interval[] = [];
+  const living: Interval[] = [];
+  /** From the first to the last claim of this conversation, per recording. */
+  const reach: Interval[] = [];
+  let pausesProven = true;
+  for (const rid of ids) {
+    const source = resolve(marks, rid, true);
+    const claims = source && claimsOf(source.row);
+    if (!source || !claims) return null;
+    const spans = source.row.deleted_spans ?? [];
+    if (!Array.isArray(spans)) return null;
+    for (const span of spans) {
+      const part = interval(span);
+      if (!part) return null;
+      deleted.push(part);
+    }
+    const own: Interval[] = [];
+    for (const claim of claims) {
+      const window = claimInterval(claim);
+      if (claim.conversation_id === id) {
+        if (!window) return null;
+        own.push(window);
+        continue;
+      }
+      const marked = marks.marked.get(claim.conversation_id as string);
+      if (marked === undefined) return null;
+      if (marked) {
+        // The marker is written before the span reaches the recording.
+        if (!window) return null;
+        deleted.push(window);
+      } else if (window) {
+        living.push(window);
+      } else {
+        pausesProven = false;
+      }
+    }
+    if (own.length === 0) return null;
+    living.push(...own);
+    reach.push([
+      Math.min(...own.map(([start]) => start)),
+      Math.max(...own.map(([, end]) => end)),
+    ]);
+  }
+  if (deleted.some((part) => overlaps(part, card))) return null;
+
+  // Between two recordings there is nothing to claim.
+  const isPause = (gap: Interval) =>
+    pausesProven &&
+    reach.some(([, end]) => end <= gap[0]) &&
+    reach.some(([start]) => start >= gap[1]) &&
+    !reach.some((window) => overlaps(window, gap));
+  let covered: number | null = null;
+  for (const [start, end] of living.sort((a, b) => a[0] - b[0])) {
+    if (end <= card[0] || start >= card[1]) continue;
+    if (covered === null ? start > card[0] : start > covered) {
+      if (covered === null || !isPause([covered, start])) return null;
+    }
+    covered = Math.max(covered ?? end, end);
+  }
+  return covered !== null && covered >= card[1] ? deleted : null;
+}
+
+/** What staff may see for an id; null when deleted, missing or unclear. */
+function visibleConversation(
+  marks: DeletionMarks,
+  id: string
+): VisibleConversation | null {
+  const found = resolve(marks, id);
+  if (!found) return null;
+  const { row } = found;
+  // The title and overview may describe the deleted words, so a row with a
+  // deleted part is not shown at all.
+  if (!listClear(row.deleted_spans)) return null;
+  if (!listClear(row.v3_backfill_deleted_copies)) return null;
+  const claims = claimsOf(row);
+  const clear = claims?.every(
+    (claim) =>
+      // Beside a claim without bounds the backend records no deleted span
+      // (release_claims), so the row cannot tell whether a part was deleted.
+      claimInterval(claim) !== null &&
+      marks.marked.get(claim.conversation_id as string) === false
+  );
+  if (!clear) return null;
+  const deletedParts = partsDeletedElsewhere(marks, found.id, row);
+  return deletedParts && { id: found.id, row, deletedParts };
+}
+
+/** Load everything the verdict on these ids depends on. */
+async function loadMarks(
+  marks: DeletionMarks,
+  withText: Iterable<string>,
+  marksOnly: Iterable<string> = []
+) {
+  await marks.loadConversations(withText, true);
+  await marks.loadConversations(marksOnly);
+  const loaded = Array.from(marks.rows);
+  await marks.loadConversations(
+    loaded.flatMap(([id, row]) => (row && recordingIds(id, row)) || [])
+  );
+  await marks.loadMarkers(
+    Array.from(marks.rows.values()).flatMap((row) =>
+      ((row && claimsOf(row)) || []).map(
+        (claim) => claim.conversation_id as string
+      )
+    )
+  );
+  await marks.loadPairing();
+}
+
+/** The conversations a memory came from; null when it is hidden or unclear. */
 function memorySources(memory: Row): string[] | null {
   if (
     !flagClear(memory.deleted) ||
     !flagClear(memory.is_deleted) ||
+    !flagClear(memory.hidden) ||
+    !flagClear(memory.suppressed) ||
+    isPrePairing(memory) ||
     memory.deleted_at != null
   ) {
     return null;
@@ -100,121 +283,162 @@ function memorySources(memory: Row): string[] | null {
 }
 
 /**
- * The ids proven to have no `deleted_conversations` marker, in one batched
- * read. A failed or incomplete read proves nothing, so those ids are absent.
+ * The memories whose status the owner's newer memory store leaves active. It
+ * can tombstone or hide an old memory without touching the old row.
  */
-async function readUnmarkedIds(
+async function activeMemories(
   userRef: UserRef,
-  ids: Iterable<string>
+  marks: DeletionMarks,
+  ids: string[]
 ): Promise<Set<string>> {
-  const markers = userRef.collection("deleted_conversations");
-  const refs = Array.from(new Set(ids), (id) => markers.doc(id));
-  if (refs.length === 0) return new Set();
-  try {
-    const snapshots = await userRef.firestore.getAll(...refs);
-    return new Set(
-      snapshots.filter((snap) => snap.exists === false).map((snap) => snap.id)
-    );
-  } catch (error) {
-    console.error("Deletion markers unavailable; hiding content:", error);
-    return new Set();
-  }
+  const snapshots = await marks.getAll(
+    ids.flatMap((id) => [
+      userRef.collection("memory_items").doc(id),
+      userRef.collection("memory_historical_overrides").doc(id),
+    ]),
+    ["status", "suppression"]
+  );
+  const active = (snap: FirebaseFirestore.DocumentSnapshot | undefined) => {
+    if (!snap) return false;
+    if (snap.exists === false) return true;
+    const row = snap.data();
+    return (row?.status || row?.suppression) === "active";
+  };
+  return new Set(
+    ids.filter(
+      (_, i) => active(snapshots?.[2 * i]) && active(snapshots?.[2 * i + 1])
+    )
+  );
 }
 
 /**
- * Which of the loaded conversations and memories staff may see. Call it after
- * the rows are read, so a deletion that lands in between is still caught.
+ * What staff may see of the loaded rows, plus of the `linked` conversations,
+ * which are loaded here. Call it after the rows are read, so a deletion that
+ * lands in between is still caught.
  */
 export async function readVisibleContent(
   userRef: UserRef,
-  loaded: { conversations: Map<string, unknown>; memories: Map<string, Row> }
-): Promise<{ conversations: Set<string>; memories: Set<string> }> {
-  const conversations = Array.from(
-    loaded.conversations,
-    ([id, row]) => [id, conversationSources(id, row)] as const
-  );
-  const memories = Array.from(
-    loaded.memories,
-    ([id, row]) => [id, memorySources(row)] as const
-  );
-  const unmarked = await readUnmarkedIds(
-    userRef,
-    [...conversations, ...memories].flatMap(([, sources]) => sources ?? [])
-  );
-  const visible = (rows: (readonly [string, string[] | null])[]) =>
-    new Set(
-      rows
-        .filter(([, sources]) => sources?.every((id) => unmarked.has(id)))
-        .map(([id]) => id)
-    );
-  return { conversations: visible(conversations), memories: visible(memories) };
-}
-
-/** The ids that still name an existing conversation with nothing deleted. */
-async function readVisibleConversationIds(
-  userRef: UserRef,
-  ids: Set<string>
-): Promise<Set<string>> {
-  if (ids.size === 0) return new Set();
-  const collection = userRef.collection("conversations");
-  try {
-    const snapshots = await userRef.firestore.getAll(
-      ...Array.from(ids, (id) => collection.doc(id)),
-      { fieldMask: DELETION_FIELDS }
-    );
-    const rows = new Map(
-      snapshots
-        .filter((snap) => snap.exists)
-        .map((snap) => [snap.id, snap.data()] as const)
-    );
-    const visible = await readVisibleContent(userRef, {
-      conversations: rows,
-      memories: new Map(),
-    });
-    return visible.conversations;
-  } catch (error) {
-    console.error("Conversation marks unavailable; hiding content:", error);
-    return new Set();
+  loaded: {
+    conversations: Map<string, Row>;
+    linked: Iterable<string>;
+    memories: Map<string, Row>;
   }
+): Promise<{
+  conversations: Map<string, VisibleConversation>;
+  memories: Set<string>;
+}> {
+  const marks = new DeletionMarks(userRef, loaded.conversations);
+  const requested = [
+    ...Array.from(loaded.conversations.keys()),
+    ...Array.from(loaded.linked),
+  ];
+  const memories = Array.from(loaded.memories).flatMap(([id, row]) => {
+    const sources = memorySources(row);
+    return sources && isSafeDocumentId(id) ? [{ id, sources }] : [];
+  });
+  await loadMarks(
+    marks,
+    requested,
+    memories.flatMap(({ sources }) => sources)
+  );
+  const active = await activeMemories(
+    userRef,
+    marks,
+    memories.map(({ id }) => id)
+  );
+
+  const conversations = new Map<string, VisibleConversation>();
+  for (const id of requested) {
+    const conversation = visibleConversation(marks, id);
+    if (conversation) conversations.set(id, conversation);
+  }
+  const sourceClear = (id: string) =>
+    // An id without a row and without a marker names another kind of source, or
+    // a conversation nothing says was deleted.
+    marks.rows.get(id) === null
+      ? marks.marked.get(id) === false
+      : visibleConversation(marks, id) !== null;
+  return {
+    conversations,
+    memories: new Set(
+      memories
+        .filter(
+          ({ id, sources }) => active.has(id) && sources.every(sourceClear)
+        )
+        .map(({ id }) => id)
+    ),
+  };
 }
 
 /**
- * Fair-use events keep the classifier's evidence: titles of the owner's
- * conversations, copied when the check ran. Entries whose conversation is
- * deleted, gone or unverifiable are dropped, and so is the free-text
- * `reasoning` written from them. Scores and stages are untouched.
+ * Whether a decoded line reaches from the conversation into a deleted part of
+ * its recording. Such a line cannot be cut, so the conversation is not shown.
+ */
+export function linesReachDeletedPart(
+  { row, deletedParts }: VisibleConversation,
+  lines: unknown[]
+): boolean {
+  if (deletedParts.length === 0) return false;
+  const origin = micros(row.started_at) ?? NaN;
+  return !lines.every((line) => {
+    const start = isRecord(line) ? Number(line.start ?? NaN) : NaN;
+    const end = isRecord(line) ? Number(line.end ?? NaN) : NaN;
+    if (!(start <= end)) return false;
+    const spoken: Interval = [origin + start * 1e6, origin + end * 1e6];
+    return !deletedParts.some((part) => overlaps(part, spoken));
+  });
+}
+
+/** The classifier's own output that is not text about a conversation. */
+const CLASSIFIER_FIELDS = [
+  "misuse_score",
+  "usage_type",
+  "confidence",
+  "model",
+  "prompt_version",
+];
+
+/**
+ * Fair-use events keep what the classifier wrote about the owner's
+ * conversations. It reads more of them than it lists as evidence, and the event
+ * does not say which, so `reasoning` and each entry's `reason` can quote a
+ * deleted conversation and are never returned. An entry keeps its id and title
+ * only while its own conversation is visible.
  */
 export async function withoutDeletedEvidence<T extends Row>(
   userRef: UserRef,
   events: T[]
 ): Promise<T[]> {
-  const evidenceOf = (event: T): unknown =>
-    isRecord(event.classifier) ? event.classifier.evidence : undefined;
-  const idOf = (entry: unknown): string | null =>
-    isRecord(entry) && isSafeDocumentId(entry.conversation_id)
-      ? (entry.conversation_id as string)
-      : null;
-
-  const ids = new Set<string>();
-  for (const event of events) {
-    const evidence = evidenceOf(event);
-    for (const entry of Array.isArray(evidence) ? evidence : []) {
-      const id = idOf(entry);
-      if (id) ids.add(id);
-    }
-  }
-  const visible = await readVisibleConversationIds(userRef, ids);
+  const evidenceOf = (event: T): Row[] =>
+    isRecord(event.classifier) && Array.isArray(event.classifier.evidence)
+      ? event.classifier.evidence.filter(
+          (entry) => isRecord(entry) && isSafeDocumentId(entry.conversation_id)
+        )
+      : [];
+  const ids = events.flatMap((event) =>
+    evidenceOf(event).map((entry) => entry.conversation_id as string)
+  );
+  const marks = new DeletionMarks(userRef);
+  await loadMarks(marks, [], ids);
 
   return events.map((event) => {
-    const evidence = evidenceOf(event);
-    if (listClear(evidence)) return event;
-    const kept = Array.isArray(evidence)
-      ? evidence.filter((entry) => visible.has(idOf(entry) ?? ""))
-      : [];
-    if (Array.isArray(evidence) && kept.length === evidence.length) {
-      return event;
-    }
-    const { reasoning: _reasoning, ...classifier } = event.classifier as Row;
-    return { ...event, classifier: { ...classifier, evidence: kept } };
+    if (event.classifier == null) return event;
+    const classifier = isRecord(event.classifier) ? event.classifier : {};
+    const evidence = evidenceOf(event)
+      .filter((entry) =>
+        visibleConversation(marks, entry.conversation_id as string)
+      )
+      .map(({ conversation_id, title }) => ({ conversation_id, title }));
+    return {
+      ...event,
+      classifier: {
+        ...Object.fromEntries(
+          CLASSIFIER_FIELDS.filter((field) => field in classifier).map(
+            (field) => [field, classifier[field]]
+          )
+        ),
+        evidence,
+      },
+    };
   });
 }

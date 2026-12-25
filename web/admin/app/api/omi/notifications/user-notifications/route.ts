@@ -3,7 +3,11 @@ import { getDb, getAdminAuth } from "@/lib/firebase/admin";
 import { requireScope } from "@/lib/auth";
 import { isSafeDocumentId } from "@/lib/firestore-doc-id.mjs";
 import { auditUserDataRead } from "@/lib/audit-user-read";
-import { readVisibleContent } from "@/lib/deleted-content";
+import {
+  linesReachDeletedPart,
+  readVisibleContent,
+  type VisibleConversation,
+} from "@/lib/deleted-content";
 import zlib from "zlib";
 
 export const dynamic = "force-dynamic";
@@ -34,13 +38,19 @@ function extractTranscriptSegments(convo: any): any[] {
 
 /** Placeholder for enhanced-protection text, which stays encrypted. */
 const ENCRYPTED_PLACEHOLDER = "[encrypted]";
+/** Placeholder for text about a conversation the owner deleted. */
+const UNAVAILABLE_PLACEHOLDER = "[not available]";
 
-function buildConvoContext(convo: any, id: string) {
+/** Null when a line runs into a deleted part, which only decoding can tell. */
+function buildConvoContext(visible: VisibleConversation) {
+  const { id } = visible;
+  const convo: any = visible.row;
   const title = convo.structured?.title || convo.title || "";
   const overview = convo.structured?.overview || convo.overview || "";
 
   let transcript = "";
   const segments = extractTranscriptSegments(convo);
+  if (linesReachDeletedPart(visible, segments)) return null;
   if (segments.length > 0) {
     const sampled =
       segments.length > 50
@@ -57,6 +67,29 @@ function buildConvoContext(convo: any, id: string) {
   }
 
   return { id, title, overview, transcript };
+}
+
+type ConvoContext = NonNullable<ReturnType<typeof buildConvoContext>>;
+
+/** The conversations a message names; null when the list is malformed. */
+function linkedIdsOf(message: any): string[] | null {
+  const ids = message.memories_id ?? [];
+  return Array.isArray(ids) && ids.every(isSafeDocumentId) ? ids : null;
+}
+
+type Nearby = { id: string; conversation?: VisibleConversation };
+
+/** Whether `card` is a visible conversation made from `recording`. */
+function isMadeFrom(card: Nearby, recording: VisibleConversation): boolean {
+  if (!card.conversation) return false;
+  const { claims } = recording.row;
+  const recordings = card.conversation.row.v3_recording_ids;
+  const ids = [card.id, card.conversation.id];
+  return (
+    (Array.isArray(recordings) && recordings.includes(recording.id)) ||
+    (Array.isArray(claims) &&
+      claims.some((claim) => ids.includes(claim?.conversation_id)))
+  );
 }
 
 export async function GET(request: NextRequest) {
@@ -112,10 +145,9 @@ export async function GET(request: NextRequest) {
       if (data.sender && data.sender !== "ai") continue;
       // Must have an app/plugin source (skip desktop chat messages which have null plugin_id)
       if (!data.plugin_id && !data.app_id) continue;
-      for (const memId of data.memories_id || []) {
-        conversationIds.add(memId);
-      }
-      rawMessages.push({ id: doc.id, ...data });
+      const message = { id: doc.id, ...data };
+      for (const id of linkedIdsOf(message) ?? []) conversationIds.add(id);
+      rawMessages.push(message);
     }
 
     // 2. Fetch recent conversations (sorted by time) to match with notifications by timestamp
@@ -135,28 +167,14 @@ export async function GET(request: NextRequest) {
       allConversations.push({ id: doc.id, data, createdAt });
     }
 
-    // Also batch-fetch any explicitly linked conversations (in case memories_id is populated)
-    const conversations: Record<string, any> = {};
-    if (conversationIds.size > 0) {
-      const convoRef = userRef.collection("conversations");
-      const docRefs = Array.from(conversationIds).map((id) => convoRef.doc(id));
-      const docs = await db.getAll(...docRefs);
-      for (const doc of docs) {
-        if (doc.exists) {
-          conversations[doc.id] = doc.data()!;
-        }
-      }
-    }
-
     // 3. Fetch user memories (split into generated vs manually_added)
     const memoriesSnap = await userRef.collection("memories").limit(1000).get();
 
-    // What the owner deleted is never decoded or returned.
+    // What the owner deleted is never returned. This also loads the explicitly
+    // linked conversations (in case memories_id is populated).
     const visible = await readVisibleContent(userRef, {
-      conversations: new Map([
-        ...allConversations.map(({ id, data }) => [id, data] as const),
-        ...Object.entries(conversations),
-      ]),
+      conversations: new Map(allConversations.map((c) => [c.id, c.data])),
+      linked: conversationIds,
       memories: new Map(memoriesSnap.docs.map((doc) => [doc.id, doc.data()])),
     });
 
@@ -221,49 +239,67 @@ export async function GET(request: NextRequest) {
     }
     userFacts += "\n";
 
+    const contexts = new Map<string, ConvoContext | null>();
+    const contextOf = (
+      conversation: VisibleConversation | undefined
+    ): ConvoContext | null => {
+      if (!conversation) return null;
+      const known = contexts.get(conversation.id);
+      if (known !== undefined) return known;
+      const context = buildConvoContext(conversation);
+      contexts.set(conversation.id, context);
+      return context;
+    };
+
     // 7. Format notifications (enhanced-protection text stays encrypted)
     const notifications = rawMessages.map((msg: any) => {
       const createdAt =
         msg.created_at?.toDate?.() ??
         (msg.created_at ? new Date(msg.created_at) : new Date());
 
-      const text =
-        msg.data_protection_level === "enhanced"
-          ? ENCRYPTED_PLACEHOLDER
-          : msg.text || "";
-
       // Get linked conversation context with transcript
-      const linkedIds: string[] = (msg.memories_id || []).filter(
-        (id: string) => conversations[id]
+      const linkedIds = linkedIdsOf(msg);
+      const linked = (linkedIds ?? []).map((id) =>
+        contextOf(visible.conversations.get(id))
       );
-      let linkedConversations = linkedIds
-        .filter((id) => visible.conversations.has(id))
-        .map((id) => buildConvoContext(conversations[id], id));
+      const linkHidden = linkedIds === null || linked.includes(null);
+      let linkedConversations = linked.filter(
+        (context, i): context is ConvoContext =>
+          context !== null && linked.indexOf(context) === i
+      );
 
-      // If no linked conversations (memories_id empty), find by timestamp. A
-      // hidden match stays empty: the next closest one is not its source.
-      if (linkedIds.length === 0 && allConversations.length > 0) {
+      const text = linkHidden
+        ? UNAVAILABLE_PLACEHOLDER
+        : msg.data_protection_level === "enhanced"
+        ? ENCRYPTED_PLACEHOLDER
+        : msg.text || "";
+
+      // If the message names no conversation, find the closest one by timestamp
+      if (linkedIds?.length === 0) {
         const notifTime = createdAt.getTime();
-        // Find the conversation closest to (and before/around) the notification time
-        // A notification is sent during or shortly after a conversation
-        let bestMatch: { id: string; data: any } | null = null;
-        let bestDiff = Infinity;
-        for (const convo of allConversations) {
-          const diff = notifTime - convo.createdAt.getTime();
-          // Notification should be within 30 min after conversation start
-          if (
-            diff >= -60000 &&
-            diff < 30 * 60 * 1000 &&
-            Math.abs(diff) < bestDiff
-          ) {
-            bestDiff = Math.abs(diff);
-            bestMatch = convo;
+        // A notification is sent during or shortly after a conversation:
+        // within 30 min after conversation start
+        const nearby = allConversations
+          .map(({ id, createdAt: start }) => ({
+            id,
+            conversation: visible.conversations.get(id),
+            diff: notifTime - start.getTime(),
+          }))
+          .filter(({ diff }) => diff >= -60000 && diff < 30 * 60 * 1000)
+          .sort((a, b) => Math.abs(a.diff) - Math.abs(b.diff));
+        for (const { conversation } of nearby) {
+          // A recording does not compete with a conversation made from it.
+          const madeInto =
+            conversation?.row.recording === true &&
+            nearby.some(
+              (card) =>
+                isMadeFrom(card, conversation) && contextOf(card.conversation)
+            );
+          const context = madeInto ? null : contextOf(conversation);
+          if (context) {
+            linkedConversations = [context];
+            break;
           }
-        }
-        if (bestMatch && visible.conversations.has(bestMatch.id)) {
-          linkedConversations = [
-            buildConvoContext(bestMatch.data, bestMatch.id),
-          ];
         }
       }
 
