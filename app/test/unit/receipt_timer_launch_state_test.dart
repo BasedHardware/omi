@@ -9,7 +9,6 @@ import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/recording_transfer_coordinator.dart';
-import 'package:omi/services/wals/sync_job_poller.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/sync_reconciler.dart';
 import 'package:omi/services/wals/wal.dart';
@@ -29,15 +28,15 @@ void main() {
   late Directory dir;
   late List<String> work;
   late LocalWalSyncImpl phone;
+  late DateTime now;
 
   setUp(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     SyncRateLimiter.instance.clear();
-    // Every status read is due, so the reads below count the passes that ran.
-    var reads = 0;
-    SyncJobPoller.instance.resetForTesting(clock: () => DateTime(2026, 12, 25).add(Duration(hours: ++reads)));
+    now = DateTime(2026, 12, 25);
+    SyncRateLimiter.instance.clockForTesting = () => now;
     dir = await Directory.systemTemp.createTemp('receipt_timer_launch_');
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
@@ -47,6 +46,7 @@ void main() {
     work = [];
     phone = LocalWalSyncImpl(
       _Listener(),
+      now: () => now,
       persistWals: (_) async {},
       jobStatusFetcher: (id) async {
         work.add('receipt');
@@ -89,7 +89,7 @@ void main() {
     reconciler.dispose();
     coordinator.setForeground(true);
     coordinator.dispose();
-    SyncJobPoller.instance.resetForTesting();
+    SyncRateLimiter.instance.clockForTesting = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/path_provider'),
       null,
@@ -102,7 +102,11 @@ void main() {
     reconciler.attach(phone, (_) async {});
   }
 
+  /// Far enough on that every status read is due and the app admits another pass.
+  void later() => now = now.add(const Duration(hours: 1));
+
   Future<List<String>> passFor(WakeTrigger trigger) async {
+    later();
     work.clear();
     await coordinator.wake(trigger);
     return [...work];
@@ -130,6 +134,7 @@ void main() {
     await coordinator.wake(WakeTrigger.startup);
     expect(reconciler.timerArmed, isFalse);
 
+    later();
     work.clear();
     reconciler.onResumed();
     reconciler.onForeground();
