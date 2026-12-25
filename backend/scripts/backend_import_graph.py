@@ -33,8 +33,12 @@ modules, and a scheduled full run.
 from __future__ import annotations
 
 import ast
+import hashlib
+import json
 import os
 import re
+import sys
+import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -260,25 +264,84 @@ class ImportGraph:
         return selected
 
 
-def _scan_file(item: tuple[str, str, str, bool]) -> tuple[str, str, Optional[Set[str]], Optional[Set[str]]]:
+_ScanItem = tuple[str, str, str, bool]  # full path, backend-relative path, module, is_package
+_Imports = tuple[Set[str], Set[str]]  # module-level, lazy
+
+
+def _scan_file(item: _ScanItem) -> Optional[_Imports]:
     full_path, relative, module, is_package = item
     try:
         with open(full_path, 'rb') as handle:
             tree = ast.parse(handle.read(), filename=relative)
     except (SyntaxError, ValueError, OSError):
-        return relative, module, None, None
+        return None
     collector = _ImportCollector(module, is_package=is_package)
     collector.visit(tree)
-    return relative, module, collector.module_level, collector.lazy - collector.module_level
+    return collector.module_level, collector.lazy - collector.module_level
+
+
+class _ScanCache:
+    """Scan results on disk, shared by every process that builds the graph.
+
+    One unit-suite run builds it in dozens of processes, each parsing the same ~6,200
+    files. A result depends only on the bytes, the module name and this scanner, and the
+    key hashes all three, so an edited file is always parsed again. Unparseable files
+    are not stored. A missing, unreadable or read-only cache only costs the parse.
+    """
+
+    def __init__(self, backend_dir: Path) -> None:
+        self.path = backend_dir / '.pytest_cache' / 'backend-import-graph.json'
+        self._scanner = hashlib.sha256(Path(__file__).read_bytes() + sys.version.encode()).digest()
+        try:
+            stored = json.loads(self.path.read_text(encoding='utf-8'))
+            self._stored = stored if isinstance(stored, dict) else {}
+        except (OSError, ValueError):
+            self._stored = {}
+
+    def key(self, item: _ScanItem) -> Optional[str]:
+        full_path, _, module, is_package = item
+        try:
+            with open(full_path, 'rb') as handle:
+                content = handle.read()
+        except OSError:
+            return None
+        return hashlib.sha256(self._scanner + f'{module}\0{is_package}\0'.encode() + content).hexdigest()
+
+    def get(self, key: Optional[str]) -> Optional[_Imports]:
+        entry = self._stored.get(key) if key else None
+        return (set(entry[0]), set(entry[1])) if entry else None
+
+    def save(self, results: Dict[str, _Imports]) -> None:
+        temporary = None
+        try:
+            self.path.parent.mkdir(exist_ok=True)
+            handle, temporary = tempfile.mkstemp(dir=self.path.parent, prefix='.backend-import-graph-')
+            with os.fdopen(handle, 'w', encoding='utf-8') as stream:
+                json.dump({key: [sorted(level), sorted(lazy)] for key, (level, lazy) in results.items()}, stream)
+            os.replace(temporary, self.path)
+        except OSError:
+            if temporary is not None:
+                Path(temporary).unlink(missing_ok=True)
+
+
+def _scan_files(items: list[_ScanItem], workers: int, min_parallel_files: int) -> list[Optional[_Imports]]:
+    if workers > 1 and len(items) > min_parallel_files:
+        try:
+            with ProcessPoolExecutor(max_workers=workers) as pool:
+                return list(pool.map(_scan_file, items, chunksize=64))
+        except Exception:  # noqa: BLE001 - a broken pool (spawn without an importable __main__) must not fail selection
+            pass
+    return [_scan_file(item) for item in items]
 
 
 def build_import_graph(
     backend_dir: Path, *, workers: Optional[int] = None, min_parallel_files: int = 200
 ) -> ImportGraph:
-    """Parse every backend module once. Parsing ~6,200 files is CPU-bound, so
-    it fans out across processes (BACKEND_IMPORT_GRAPH_WORKERS overrides)."""
+    """Parse every backend module whose scan is not cached. Parsing ~6,200 files is CPU-bound,
+    so it fans out across processes (BACKEND_IMPORT_GRAPH_WORKERS overrides). A tree small
+    enough to parse in-process, such as a test's temporary one, is never cached."""
     graph = ImportGraph(backend_dir=backend_dir)
-    items: list[tuple[str, str, str, bool]] = []
+    items: list[_ScanItem] = []
     for root, dirs, files in os.walk(backend_dir):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIR_NAMES and not d.startswith('.'))
         for filename in sorted(files):
@@ -294,19 +357,19 @@ def build_import_graph(
             items.append((full_path, relative, module, filename == '__init__.py'))
     if workers is None:
         workers = int(os.environ.get('BACKEND_IMPORT_GRAPH_WORKERS', '0') or 0) or min(8, os.cpu_count() or 1)
-    results = None
-    if workers > 1 and len(items) > min_parallel_files:
-        try:
-            with ProcessPoolExecutor(max_workers=workers) as pool:
-                results = list(pool.map(_scan_file, items, chunksize=64))
-        except Exception:  # noqa: BLE001 - a broken pool (spawn without an importable __main__) must not fail selection
-            results = None
-    if results is None:
-        results = [_scan_file(item) for item in items]
-    for relative, module, module_level, lazy in results:
-        if module_level is None or lazy is None:
+    cache = _ScanCache(backend_dir) if len(items) > min_parallel_files else None
+    keys = [cache.key(item) if cache else None for item in items]
+    results = [cache.get(key) if cache else None for key in keys]
+    missing = [index for index, result in enumerate(results) if result is None]
+    for index, result in zip(missing, _scan_files([items[i] for i in missing], workers, min_parallel_files)):
+        results[index] = result
+    if cache and any(results[index] is not None for index in missing):
+        cache.save({key: result for key, result in zip(keys, results) if key and result is not None})
+    for (_, relative, module, _), result in zip(items, results):
+        if result is None:
             graph.unparseable.add(relative)
             continue
+        module_level, lazy = result
         for target in module_level:
             if target in graph.modules and target != module:
                 graph.importers.setdefault(target, set()).add(module)

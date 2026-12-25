@@ -1,6 +1,7 @@
 """Import-graph test selection: which tests can load a changed module or data file."""
 
 import importlib
+import os
 import sys
 import textwrap
 from pathlib import Path
@@ -322,3 +323,30 @@ def test_pr_is_a_subset_with_reachable_protected_filenames(selector_and_all_test
         "backend/scripts/select_backend_unit_tests.py",
     ):
         assert selector.tests_for_changed_paths([path], tests, max_hops=2)[0] == tests
+
+
+def test_the_import_graph_never_reuses_a_changed_file(tmp_path, monkeypatch):
+    def build():
+        return graph_module.build_import_graph(tmp_path, workers=1, min_parallel_files=0)
+
+    parsed = []
+    scan = graph_module._scan_file
+    monkeypatch.setattr(graph_module, '_scan_file', lambda item: parsed.append(item[1]) or scan(item))
+    for name, source in (('a', 'import b\n'), ('b', ''), ('c', ''), ('broken', 'def (')):
+        (tmp_path / f'{name}.py').write_text(source)
+    assert build().importers == {'b': {'a'}}
+    assert sorted(parsed) == ['a.py', 'b.py', 'broken.py', 'c.py']
+
+    parsed.clear()
+    again = build()
+    assert (again.importers, again.unparseable, parsed) == ({'b': {'a'}}, {'broken.py'}, ['broken.py'])
+
+    parsed.clear()
+    status = (tmp_path / 'a.py').stat()
+    (tmp_path / 'a.py').write_text('import c\n')  # same size and time: only the bytes tell
+    os.utime(tmp_path / 'a.py', ns=(status.st_atime_ns, status.st_mtime_ns))
+    assert build().importers == {'c': {'a'}}
+    assert parsed == ['a.py', 'broken.py']
+
+    (tmp_path / '.pytest_cache' / 'backend-import-graph.json').write_text('[')
+    assert build().importers == {'c': {'a'}}
