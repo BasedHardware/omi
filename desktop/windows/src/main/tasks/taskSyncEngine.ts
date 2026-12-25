@@ -391,6 +391,8 @@ async function fetchIdCensus(completed: boolean, external?: AbortSignal): Promis
   )
   roundServedBackendRead = true // a response arrived — its reads are billed
   if (!res.ok) throw new HttpError(res.status)
+  // Cut short by the server: the ids it leaves out are not deleted tasks.
+  if (res.headers.get('X-Omi-List-Truncated') === 'true') throw new Error('census incomplete')
   const json = (await res.json()) as { ids?: unknown }
   return Array.isArray(json.ids) ? (json.ids as string[]) : []
 }

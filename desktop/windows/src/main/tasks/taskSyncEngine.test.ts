@@ -10,9 +10,10 @@ import type { ActionItemRecord } from '../../shared/types'
 
 // --- Hoisted mocks -----------------------------------------------------------
 const h = vi.hoisted(() => {
-  const jsonResponse = (data: unknown, ok = true, status = 200): unknown => ({
+  const jsonResponse = (data: unknown, ok = true, status = 200, headers = {}): unknown => ({
     ok,
     status,
+    headers: new Headers(headers),
     json: async () => data
   })
   // Mutable app_meta store keyed by flag name. A holder object (not a reassigned
@@ -967,6 +968,21 @@ describe('census diff (the steady-state cut)', () => {
       backendId: string
     }[]
     expect(synced.map((i) => i.backendId).sort()).toEqual(['b', 'd'])
+  })
+
+  it('a census the server cut short deletes nothing', async () => {
+    h.getSyncedActionItemIds.mockReturnValue([
+      { backendId: 'b1', completed: false },
+      { backendId: 'b2', completed: false }
+    ])
+    h.netFetch.mockImplementation(async () =>
+      h.jsonResponse({ ids: ['b1'] }, true, 200, { 'x-omi-list-truncated': 'true' })
+    )
+    const { engine } = await freshEngine()
+    await engine.scheduleBackgroundSync()
+    expect(censusCalls().length).toBeGreaterThan(0)
+    expect(h.hardDeleteAbsentTasks).not.toHaveBeenCalled()
+    expect(h.hardDeleteAbsentCompletedTasks).not.toHaveBeenCalled()
   })
 
   it('a remotely toggled id (bucket move) is fetched, flipped, and kept by the UNION keep-set', async () => {
