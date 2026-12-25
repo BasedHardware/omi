@@ -10,8 +10,10 @@ Words, claims and boundaries stay as planned:
 
 - **Lend.** Where a conversation owns words of a device but plays none of its sound, it plays another recording of that
   device that it already names. A moment that belongs to another conversation, to words nobody placed yet or to a
-  deleted conversation on ANY loaded recording of the device is never lent. ``store.release_claims`` deletes what a
-  conversation plays with the conversation, lent sound included.
+  deleted conversation on ANY recording of the device is never lent, also when the pass did not load that recording
+  (``nearby``). ``store.release_claims`` deletes what a conversation plays with the conversation, lent sound included.
+- **Return.** Lent sound is not owned. Once a moment of it belongs to something else, the conversation stops playing it
+  there, and ``planner`` lets the new owner play it.
 - **Once.** Two recordings of one device that cover the same moment play once: the phone's copy first, as the live
   stream can lose packets, then the live recording where the copy has nothing.
 
@@ -19,6 +21,7 @@ Recordings whose clock is not their own (imported, untrusted) are left alone. Ov
 stay as they are: the two clocks do not agree better than that.
 """
 
+from datetime import datetime, timezone
 from functools import cached_property
 import logging
 from uuid import NAMESPACE_URL, uuid5
@@ -26,6 +29,7 @@ from uuid import NAMESPACE_URL, uuid5
 from config.conversations_v3 import card_sound_enabled
 from database.audio_timeline import chunk_span_bounds
 from database.batch_account_authority_schema import recording_policy_denies
+from database.conversations_v3_nearby import nearby
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from utils.conversations.v3 import planner
 from utils.conversations.v3.outline import playback_origin, utc
@@ -39,11 +43,11 @@ TOUCHING = 0.002  # lent and cut pieces are rounded to the millisecond
 _UNUSABLE = ('deleted', 'discarded', 'imported', 'sync_merged_into', 'v3_audio_erased', 'v3_audio_purge_pending')
 
 
-def settle(rows, recordings, lines=()):
+def settle(uid, rows, recordings, lines=()):
     """``rows`` with their sound settled. ``lines`` are the pass's planned lines, for speech no row claims yet."""
     if not card_sound_enabled():
         return rows
-    settled, taken = [], _Taken(rows, recordings, lines)
+    settled, taken = [], _Taken(uid, rows, recordings, lines)
     for row in rows:
         try:
             settled.append(_settled(row, recordings, taken) or row)
@@ -70,8 +74,9 @@ def _settled(row, recordings, taken):
     for rid in named:
         if device := _device(recordings[rid]):
             devices.setdefault(device, []).append(rid)
-    pieces, lent = planner.nonoverlapping_pieces(row.get('recording_pieces') or []), []
-    for (capturer, *_), rids in devices.items():
+    stored, lent = planner.nonoverlapping_pieces(row.get('recording_pieces') or []), []
+    pieces = [part for piece in stored for part in taken.kept(row, piece)]
+    for (device, *_), rids in devices.items():
         if len(rids) < 2:
             continue
         rids.sort(key=lambda rid: (recordings[rid].get('sync_live_target') is not False, rid))
@@ -81,7 +86,9 @@ def _settled(row, recordings, taken):
         known = {key: sound for key, sound in files.items() if sound.known}
         # A named recording that did not load may hold a deleted span, so nothing is lent without it.
         if len(named) == len(ids) and any(_common(holes, sound.saved) for sound in known.values()):
-            holes = _minus(holes, taken.from_others(row, capturer, holes[0][0], holes[-1][1]))
+            holes = _minus(holes, taken.from_others(row, device, holes[0][0], holes[-1][1]))
+            if any(_common(holes, sound.saved) for sound in known.values()):
+                holes = _minus(holes, taken.unloaded(device, holes[0][0], holes[-1][1]))
             for (rid, fid), sound in known.items():
                 for span in _common(holes, sound.saved):
                     lent.append(sound.piece(rid, fid, span))
@@ -97,8 +104,8 @@ def _settled(row, recordings, taken):
 class _Taken:
     """The moments of each device that belong to something: a conversation, words nobody placed yet, a deletion."""
 
-    def __init__(self, rows, recordings, lines):
-        self.rows, self.recordings, self.lines = rows, recordings, lines
+    def __init__(self, uid, rows, recordings, lines):
+        self.uid, self.rows, self.recordings, self.lines = uid, rows, recordings, lines
 
     @cached_property
     def moments(self):
@@ -106,15 +113,14 @@ class _Taken:
         moments = {}
 
         def add(owner, rid, span):
-            moments.setdefault(_capturer(self.recordings.get(rid) or {}), []).append((owner, rid, *_seconds(span)))
+            device = (self.recordings.get(rid) or {}).get('client_device_id')
+            moments.setdefault(device, []).append((owner, rid, *_seconds(span)))
 
         current = {row['id'] for row in self.rows}
         for rid, recording in self.recordings.items():
-            for span in recording.get('deleted_spans') or ():
-                add(None, rid, span)
-            for claim in recording.get('claims') or ():
-                if claim['conversation_id'] not in current:
-                    add(claim['conversation_id'], rid, claim)
+            for owner, span in _owned(recording):
+                if owner not in current:
+                    add(owner, rid, span)
         for row in self.rows:
             for rid in () if row.get('deleted') else row.get('v3_recording_ids') or ():
                 # A named recording without a claim is claimed for the whole conversation (``store.commit``).
@@ -125,11 +131,37 @@ class _Taken:
             add(_LINE, line['conversation_id'], line)
         return moments
 
-    def from_others(self, row, capturer, left, right):
-        """What of ``left`` to ``right`` is not this row's own."""
-        mine = {row['id'], *(row.get('_v3_absorbed') or ())}
-        others = []
-        for owner, rid, start, end in self.moments.get(capturer, ()):
+    def kept(self, row, piece):
+        """``piece`` without the moments that the row only borrowed and that belong to something else by now."""
+        rid = piece['recording_id']
+        recording = self.recordings.get(rid) or {}
+        file = next((af for af in _files(recording) if af['id'] == piece['audio_file_id']), None)
+        if file is None or not recording.get('client_device_id'):
+            return [piece]
+        sound = _Sound(file, recording)
+        claims = row['_v3_claims'].get(rid) or [span for owner, span in _owned(recording) if owner in _ids(row)]
+        borrowed = _minus([sound.span(piece)], [_seconds(claim) for claim in claims])
+        if not borrowed:
+            return [piece]
+        others = self.from_others(row, recording['client_device_id'], borrowed[0][0], borrowed[-1][1])
+        cuts = _common(borrowed, others)
+        parts = _minus([sound.span(piece)], cuts) if cuts else []
+        return [{**piece, **sound.piece(rid, file['id'], part)} for part in parts] if cuts else [piece]
+
+    def unloaded(self, device, left, right):
+        """What of ``left`` to ``right`` belongs to something on a recording that the pass did not load."""
+        found = nearby(self.uid, _utc(left), _utc(right), self.recordings.keys())
+        if found is None:
+            return [(left, right)]  # Too many to read them all, so nothing proves that a moment is free.
+        spans = [
+            _seconds(span) for row in found if row.get('client_device_id') in (None, device) for _, span in _owned(row)
+        ]
+        return [(start, end) for start, end in spans if end > left and start < right]
+
+    def from_others(self, row, device, left, right):
+        """What of ``left`` to ``right`` is not this row's own. A recording without a device may be of this one."""
+        mine, others = _ids(row), []
+        for owner, rid, start, end in (*self.moments.get(device, ()), *self.moments.get(None, ())):
             if end > left and start < right and owner not in mine:
                 own = map(_seconds, row['_v3_claims'].get(rid) or ()) if owner is _LINE else ()
                 if not any(a <= start and end <= b for a, b in own):
@@ -137,13 +169,19 @@ class _Taken:
         return others
 
 
-def _capturer(recording):
-    return recording.get('client_device_id'), recording.get('source')
+def _ids(row):
+    return {row['id'], *(row.get('_v3_absorbed') or ())}
+
+
+def _owned(recording):
+    """(owner, span) of every claim and deletion on the recording. A deletion belongs to nobody."""
+    yield from ((None, span) for span in recording.get('deleted_spans') or ())
+    yield from ((claim['conversation_id'], claim) for claim in recording.get('claims') or ())
 
 
 def _device(recording):
     """What two recordings share when one can stand in for the other; None when this one can't."""
-    capturer = _capturer(recording)
+    capturer = recording.get('client_device_id'), recording.get('source')
     if (
         not all(isinstance(part, str) and part for part in capturer)
         or any(recording.get(key) for key in _UNUSABLE)
@@ -153,7 +191,7 @@ def _device(recording):
         or recording_policy_denies(recording)
     ):
         return None
-    return capturer, bool(recording.get('is_locked')), recording.get('data_protection_level') or 'standard'
+    return *capturer, bool(recording.get('is_locked')), recording.get('data_protection_level') or 'standard'
 
 
 def _files(recording):
@@ -166,8 +204,9 @@ class _Sound:
     def __init__(self, af, recording):
         self.origin = playback_origin(af, recording).timestamp()
         self.length = float(af.get('duration') or 0)
-        spans = [chunk_span_bounds(span) for span in af.get('chunk_spans') or ()]
-        self.known = bool(spans) and None not in spans  # a file that can't say where its sound is is never lent
+        bounds = [chunk_span_bounds(span) for span in af.get('chunk_spans') or ()]
+        spans = [span for span in bounds if span is not None]
+        self.known = 0 < len(spans) == len(bounds)  # a file that can't say where its sound is is never lent
         if self.known:
             base = min(start for start, _ in spans)
             spans = _joined((max(0.0, start - base), min(self.length, end - base)) for start, end in spans)
@@ -247,6 +286,10 @@ def _listed(row, pieces, recordings):
             alias = str(uuid5(NAMESPACE_URL, f'{rid}:{fid}'))
             listed.append({**source, 'id': alias, 'recording_id': rid, 'recording_file_id': fid})
     return listed
+
+
+def _utc(seconds):
+    return datetime.fromtimestamp(seconds, timezone.utc)
 
 
 def _seconds(span):

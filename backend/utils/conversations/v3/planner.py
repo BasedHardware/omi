@@ -678,6 +678,20 @@ def nonoverlapping_pieces(pieces):
     return result
 
 
+def _kept_sound(piece, cid, recordings):
+    """The part of a finished card's piece that no new card may play. Sound that the card only borrowed
+    (``card_sound``) lies outside its claims on the recording, and goes to the conversation that owns the moment."""
+    recording = recordings.get(piece['recording_id']) or {}
+    claims = [claim for claim in recording.get('claims') or [] if claim['conversation_id'] == cid]
+    file = next((af for af in recording.get('audio_files') or [] if af['id'] == piece['audio_file_id']), None)
+    origin = playback_origin(file, recording) if file else None
+    if not claims or origin is None or any(claim.get(edge) is None for claim in claims for edge in ('start', 'end')):
+        return [(piece['start'], piece['end'])]
+    spans = [tuple((claim[edge] - origin).total_seconds() for edge in ('start', 'end')) for claim in claims]
+    kept = [(max(start, piece['start']), min(end, piece['end'])) for start, end in spans]
+    return [(start, end) for start, end in kept if start < end]
+
+
 def is_unlocked(row):
     return row.get('status') == 'in_progress' or bool(row.get('v3_unlocked'))
 
@@ -1480,7 +1494,7 @@ def preserve_finished_windows(
         for p in row.get('recording_pieces') or []:
             published_ids.add(row['id'])
             files = published.setdefault(p['recording_id'], {}).setdefault('files', {})
-            files.setdefault(p['audio_file_id'], []).append((p['start'], p['end']))
+            files.setdefault(p['audio_file_id'], []).extend(_kept_sound(p, row['id'], recordings or {}))
     ownership = ownership if ownership is not None else Ownership(existing, recordings)
     retained, fresh = {}, []
     published_partitions = set()

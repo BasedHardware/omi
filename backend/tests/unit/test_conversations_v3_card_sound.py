@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 import pytest
 
 from database import conversations_v3 as store
+from tests.unit.test_conversations_v3_backfill import committed_rows
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401
 from utils.conversations import media_disclosure
 from utils.conversations.v3 import card_sound, service
@@ -68,6 +69,14 @@ def stored(card):
     return {k: v for k, v in card.items() if k != '_v3_claims'} | {'status': 'completed', 'v3_unlocked': False}, claims
 
 
+@pytest.fixture(autouse=True)
+def unloaded(monkeypatch):
+    """The recordings of that time which the pass did not load. ``None``: too many to read."""
+    found = []
+    monkeypatch.setattr(card_sound, 'nearby', lambda *_a: None if None in found else found)
+    return found
+
+
 @pytest.fixture
 def project(builder, monkeypatch):  # noqa: F811
     committed, _ = builder
@@ -98,6 +107,13 @@ async def test_the_switch_keeps_the_sound_of_the_words_only(project, monkeypatch
     assert claimed(card, 'live') == [(20.0, 24.0)]
 
 
+async def test_a_backfill_keeps_the_sound_of_the_words_only(builder, monkeypatch):  # noqa: F811
+    """It rebuilds old conversations from their words, and its undo restores exactly those rows."""
+    sources = {row['id']: row for row in (phone(), live())}
+    [card] = await committed_rows(builder, monkeypatch, sources, derive=True)
+    assert played(card) == [('live', 20.0, 24.0)]
+
+
 async def test_a_card_that_plays_lent_sound_is_not_doubled_once_the_switch_is_off(project, monkeypatch):
     [card] = await project(phone(), live())
     finished, claims = stored(card)
@@ -106,6 +122,47 @@ async def test_a_card_that_plays_lent_sound_is_not_doubled_once_the_switch_is_of
         {**phone(), 'claims': claims['phone']}, {**live(), 'claims': claims['live']}, existing=[finished]
     )
     assert [sum(p['end'] - p['start'] for p in row['recording_pieces']) for row in again] == [60.0]
+
+
+OTHER_WORDS = 'someone else entirely said this about a completely different unrelated subject'
+
+
+async def grown(project, *recordings, cards):
+    """A later pass over ``recordings``, with ``cards`` stored as finished."""
+    rows, claims = [], {}
+    for card in cards:
+        row, own = stored(card)
+        rows.append({**row, 'v3_rewrites': 2})
+        for rid, spans in own.items():
+            claims.setdefault(rid, []).extend(spans)
+    return await project(*[{'claims': claims.get(r['id'], []), **r} for r in map(unclaimed, recordings)], existing=rows)
+
+
+def unclaimed(row):
+    return {key: value for key, value in row.items() if key != 'claims' or value}
+
+
+async def test_late_words_take_their_own_sound_back_from_a_card_that_borrowed_it(project):
+    first = await project(phone(), live())
+    assert played(first[0]) == [('live', 0.0, 60.0)]
+    late = live(words=((20, 24, LIVE_WORDS), (30, 40, OTHER_WORDS)))
+    for cards in range(2):  # and the next pass changes nothing
+        first = await grown(project, phone(), late, cards=first)
+        borrower, owner = sorted(first, key=lambda row: row['started_at'])
+        assert played(borrower) == [('live', 0.0, 30.0), ('live', 40.0, 60.0)]
+        assert played(owner) == [('live', 30.0, 40.0)]
+
+
+async def test_a_card_stops_playing_a_moment_that_another_recording_gave_to_a_deleted_conversation(project):
+    [borrower] = await project(phone(), live())
+    third = recording('third', ((30, 40, OTHER_WORDS),), sync_live_target=False)
+    rows = await grown(project, phone(), live(), third, cards=[borrower])
+    [borrower] = [row for row in rows if 'phone' in row['v3_recording_ids']]
+    assert played(borrower) == [('live', 0.0, 30.0), ('live', 40.0, 60.0)], 'another conversation lives there'
+    whole = {**borrower, 'recording_pieces': [{**borrower['recording_pieces'][0], 'end': 60.0}]}
+    gone = {**third, 'claims': [], 'deleted_spans': [{'conversation_id': 'gone', 'start': at(30), 'end': at(40)}]}
+    [settled] = settle([whole], phone(), live(), gone)
+    assert played(settled) == [('live', 0.0, 30.0), ('live', 40.0, 60.0)], 'and so it stays once that one is deleted'
 
 
 @pytest.mark.parametrize('owner', [True, False])
@@ -188,7 +245,7 @@ def card(cid='card', rids=('phone', 'live'), claims=None, pieces=(), **extra):
 
 
 def settle(rows, *recordings, lines=()):
-    return card_sound.settle(rows, {row['id']: row for row in recordings}, lines)
+    return card_sound.settle('u', rows, {row['id']: row for row in recordings}, lines)
 
 
 @pytest.mark.parametrize(
@@ -246,10 +303,49 @@ async def test_a_moment_taken_on_the_copy_is_not_lent_from_the_live_recording(ch
     assert played(settled) == [('live', 0.0, 10.0), ('live', 20.0, 60.0)]
 
 
-async def test_a_deleted_conversation_of_an_erased_copy_stays_silent():
-    gone = {'deleted_spans': [{'conversation_id': 'gone', 'start': at(10), 'end': at(20)}], 'v3_audio_erased': True}
-    [settled] = settle([card()], phone(), live(), {**phone(), 'id': 'erased', **gone})
+GONE = {'deleted_spans': [{'conversation_id': 'gone', 'start': at(10), 'end': at(20)}]}
+
+
+@pytest.mark.parametrize(
+    'change',
+    [{'v3_audio_erased': True}, {'client_device_id': None}, {'source': 'friend'}],
+    ids=lambda change: next(iter(change)),
+)
+async def test_a_deleted_conversation_of_another_copy_stays_silent(change):
+    [settled] = settle([card()], phone(), live(), {**phone(), 'id': 'other', **GONE, **change})
     assert played(settled) == [('live', 0.0, 10.0), ('live', 20.0, 60.0)]
+
+
+@pytest.mark.parametrize('device', ['pendant', None, 'mac'])
+async def test_a_moment_taken_on_a_recording_that_was_not_loaded_is_not_lent(unloaded, device):
+    taken = [{'conversation_id': 'living', 'start': at(40), 'end': at(50)}]
+    unloaded.append({'client_device_id': device, 'claims': taken, **GONE})
+    [settled] = settle([card()], phone(), live())
+    free = [('live', 0.0, 10.0), ('live', 20.0, 40.0), ('live', 50.0, 60.0)]
+    assert played(settled) == ([('live', 0.0, 60.0)] if device == 'mac' else free)
+
+
+async def test_nothing_is_lent_when_there_are_too_many_recordings_to_check(unloaded):
+    unloaded.append(None)
+    row = card()
+    [settled] = settle([row], phone(), live())
+    assert settled is row
+
+
+async def test_a_pass_that_lends_nothing_reads_nothing(monkeypatch):
+    monkeypatch.setattr(card_sound, 'nearby', lambda *_a: pytest.fail('an extra read'))
+    lent = [{'recording_id': 'live', 'audio_file_id': 'file', 'start': 0.0, 'end': 60.0}]
+    for row in (card(pieces=lent), card(rids=['phone'])):
+        assert settle([row], phone(), live()) == [row]
+
+
+async def test_a_card_keeps_the_sound_of_a_card_it_absorbed():
+    before = [{'conversation_id': 'before', 'start': at(0), 'end': at(60)}]
+    pieces = [{'recording_id': 'live', 'audio_file_id': 'file', 'start': 0.0, 'end': 60.0}]
+    [kept] = settle([card(pieces=pieces, _v3_absorbed=['before'])], phone(), {**live(), 'claims': before})
+    assert played(kept) == [('live', 0.0, 60.0)]
+    [foreign] = settle([card(pieces=pieces)], phone(), {**live(), 'claims': before})
+    assert played(foreign) == [('live', 20.0, 24.0)]
 
 
 async def test_an_unreadable_deletion_lends_nothing(caplog):

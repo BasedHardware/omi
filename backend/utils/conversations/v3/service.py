@@ -1743,7 +1743,8 @@ async def _plan_projection(
         if merge is not None:
             rows.append(merge[1])
         if not derive:
-            rows = card_sound.settle(rows, recordings, [line for group in groups for line in group['lines']])
+            lines = [line for group in groups for line in group['lines']]
+            rows = await run_blocking(db_executor, card_sound.settle, uid, rows, recordings, lines)
         if not (derive or on_open):
             rows.extend(silent_finish.rows_for_sources(uid, recordings, existing, rows))
         rows.extend(planner.unavailable_preview(row, recordings) for row in unavailable.values())
