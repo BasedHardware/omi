@@ -198,7 +198,7 @@ async def drain_partial(store, pending, current, client, artifacts, units_reader
     if current.get('discarded'):
         event('discarded_refused', late=late)
         return {'outcome': 'partial'}
-    if repair_hold.is_held(pending['owner_id'], pending['conversation_id']):
+    if await run_blocking(db_executor, repair_hold.is_held, pending['owner_id'], pending['conversation_id']):
         event('state_changed', late=late)
         return {'outcome': 'held'}
     _, policy = await run_blocking(db_executor, load_job_policy, store, pending['segment_id'])

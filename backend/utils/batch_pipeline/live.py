@@ -872,7 +872,7 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
 
     _admission_stage.set('barrier')
     current = await run_blocking(db_executor, read_current)
-    if RETAINED_AT in current or repair_hold.is_held(uid, conversation_id):
+    if RETAINED_AT in current or await run_blocking(db_executor, repair_hold.is_held, uid, conversation_id):
         return {'outcome': 'go_held'}
     try:
         record_barrier = require_record_audio_barrier(current)
