@@ -1634,7 +1634,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     updateConnectingStatus(false);
     await captureProvider?.streamDeviceRecording(device: normalizedDevice);
     if (!_isCurrent(generation)) return;
-    if (connectedDevice?.id == device.id) {
+    if (_isCurrentBatterySession(generation, batterySession, device.id) &&
+        (captureProvider?.isStreamingDevice ?? false)) {
       _capturedDeviceId = device.id;
       notifyListeners();
     }
@@ -2166,6 +2167,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
           // Invalidate immediately, before disconnect UI/capture work is debounced.
           _resetBatteryState();
           _resetOfflineStorageCapability();
+          _capturedDeviceId = null;
           notifyListeners();
           _disconnectDebouncer.run(() {
             if (!_isCurrent(generation)) return;
