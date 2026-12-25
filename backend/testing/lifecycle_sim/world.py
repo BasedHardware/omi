@@ -217,6 +217,7 @@ class World:
             'OMI_BENCH_GO_URL': self.go_url,
             'OMI_BENCH_ADMISSION_URL': f"http://127.0.0.1:{self.ports['admission']}",
             'SSL_CERT_FILE': str(self.state / 'cert.pem'),
+            'REQUESTS_CA_BUNDLE': str(self.state / 'cert.pem'),
         }
 
     def step(self, role: str, name: str, *args, fault: dict | None = None):

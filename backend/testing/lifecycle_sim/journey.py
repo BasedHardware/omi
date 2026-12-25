@@ -7,7 +7,7 @@ real code picks its own ids and timestamps, so a seed repeats the plan, not ever
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 import random
 import time
 
@@ -19,6 +19,7 @@ SCHEDULED = ('/v1/conversations-v3/sweep', '/v2/enrichment/sweep', '/v2/cap-hold
 PIECE = 30  # seconds of audio the pusher stores at once
 GO_PASSES = ('publish', 'summary', 'session_audio', 'promote', 'compute_expiry', 'reopen_hidden')
 WAITS = (61, 61, 130, 310, 310, 610, 1300, 1900, 3700, 3700, 7300)  # what the calm after the faults is made of
+MOST_TURNS = 600  # then the faults end, whatever a device still has to do
 GO_TROUBLE = ('before', 'after', 'error')
 PYTHON_TROUBLE = ('kill_before', 'kill_after', 'refused', 'lost')
 
@@ -28,13 +29,16 @@ class Plan:
     """What a scenario fixes in advance. A None is drawn from the seed."""
 
     seed: int
+    name: str = ''
     engine: str | None = None  # 'go' or 'python'
     kinds: tuple[str, ...] | None = None  # 'live', 'batch' or 'upload', one per recording
     trouble: float | None = None  # how often a step is broken
-    extras: tuple[str, ...] | None = None  # 'delete', 'storage_off', 'garbage', 'bad', 'big', 'late', 'copy', 'switch'
+    # 'delete', 'storage_off', 'garbage', 'bad', 'big', 'late', 'copy', 'switch', or 'misheard', which is never drawn
+    extras: tuple[str, ...] | None = None
     known: bool | None = None  # whether Go Batch already serves this person
     quiet_last: bool = False  # let every other recording finish before the late words arrive
     only: tuple[str, ...] = ()  # break only these steps
+    open: str = ''  # a bug nobody has fixed yet: how the one problem this journey must show begins
 
 
 @dataclass
@@ -48,6 +52,9 @@ class Part:
     tokens: list[str] = field(default_factory=list)  # pusher sessions that are still alive
     jobs: list[str] = field(default_factory=list)
     answers: list = field(default_factory=list)
+    started: bool = False
+    captioned: int = 0  # seconds whose live words were stored
+    refused: set[int] = field(default_factory=set)  # seconds the server would not take, so the phone keeps them
 
 
 class Journey:
@@ -90,6 +97,10 @@ class Journey:
         if 'switch' in extras:
             self.once.append(self.switch_engine)
 
+    def describe(self) -> str:
+        parts = ' '.join(f'{part.kind}:{len(part.said.voices)}s' for part in self.parts)
+        return f"{self.engine} trouble={self.trouble} {parts} {','.join(self.extras)}"
+
     def _voices(self) -> tuple[int, ...]:
         rng, voices = self.rng, []
         while len(voices) < 40:
@@ -98,7 +109,7 @@ class Journey:
 
     def _people(self, kinds) -> list[Part]:
         rng, parts = self.rng, []
-        at = int(time.time()) - rng.choice((900, 2400, 5000))
+        at = 0
         base = self.plan.seed % 200 * 10
         for index, kind in enumerate(kinds):
             voices = self._voices()
@@ -107,9 +118,13 @@ class Journey:
             if index == 0 and 'big' in self.extras:
                 voices = tuple(recordings.WORDY if voice else 0 for voice in voices * 3)
             said = Recording(base + index, at, voices)
-            at += len(voices) + rng.choice((2, 20, 200, 400))
-            parts.append(self._device(said, kind, index))
-        return parts
+            at += len(voices)
+            parts.append(said)
+            at += rng.choice((2, 20, 200, 400))
+        # Waiting moves what is stored, never when it was said, so the last word is already old enough to close a card.
+        first = int(time.time()) - at - rng.choice((700, 2400, 5000))
+        saids = [replace(said, start=first + said.start) for said in parts]
+        return [self._device(said, kind, index) for index, (said, kind) in enumerate(zip(saids, kinds))]
 
     def _device(self, said: Recording, kind: str, index: int) -> Part:
         part = Part(said, kind, conversation=f'c{self.plan.seed}x{index}')
@@ -141,17 +156,20 @@ class Journey:
         except StepFailed as failure:
             if fault is None and self.w.go.poll() is None:
                 self.surprises.append(str(failure))
-            return self._after(name, fault, False, None)
+            self._after(name, fault, False, None)
+            return False, None
         entry = self.w.log[-1]
         self.writes[name] = max(self.writes[name], entry.get('effects') or 0)
-        return self._after(name, fault, not entry.get('killed'), answer)
+        self._after(name, fault, not entry.get('killed'), answer)
+        return not entry.get('killed'), answer
 
-    def _after(self, name, fault, ok, answer):
+    def _after(self, name, fault, ok, answer) -> None:
         if self.w.go.poll() is not None:
             self.w.kill_go()
             self.w.start_go()
-        self.note(name, fault, ok, answer)
-        return ok, answer
+        if name == 'look' and answer:
+            answer = {'cards': [outcomes.brief(card) for card in answer['cards']], 'hidden': len(answer['hidden'])}
+        self.note(name, fault or '', ok, answer)
 
     def go(self, name: str, calm=False) -> None:
         trouble = None
@@ -172,6 +190,7 @@ class Journey:
 
     def start(self, part: Part) -> bool:
         ok, _ = self.step('listen', 'start_live', self.uid, part.conversation, part.said.start, part.kind == 'batch')
+        part.started = part.started or ok
         return ok
 
     def save(self, part: Part, start: int, end: int) -> bool:
@@ -186,7 +205,10 @@ class Journey:
         return ok
 
     def caption(self, part: Part, end: int) -> bool:
-        return self.step('listen', 'caption_live', self.uid, part.conversation, asdict(part.said), end)[0]
+        misheard = 'misheard' in self.extras
+        ok, _ = self.step('listen', 'caption_live', self.uid, part.conversation, asdict(part.said), end, misheard)
+        part.captioned = end if ok else part.captioned
+        return ok
 
     def end(self, part: Part) -> bool:
         ok, answer = self.step('home', 'end_live', self.uid, part.conversation)
@@ -208,8 +230,11 @@ class Journey:
         if status in (200, 202) and body.get('job_id'):
             part.jobs.append(body['job_id'])
         if status < 300:
+            part.refused -= set(range(start, end))
             part.todo.append((self.poll, start, end))
             return True
+        if status == 409:
+            part.refused |= set(range(start, end))
         return status < 500 and status != 429
 
     def poll(self, part: Part, start: int, end: int) -> bool:
@@ -233,11 +258,14 @@ class Journey:
     def delete_one(self) -> bool:
         ok, seen = self.step('home', 'look', self.uid, calm=True)
         cards = [card['card'] for card in seen['cards'] if card['status'] == 200] if ok else []
-        ids = [card['id'] for card in cards] or [part.conversation for part in self.parts if part.kind != 'upload']
+        started = {part.conversation: part for part in self.parts if part.started}
+        ids = [card['id'] for card in cards] or list(started)
         if not ids:
             return False
         target = self.rng.choice(ids)
         said = {second for card in cards if card['id'] == target for second in outcomes.said_on(card)}
+        if target in started:
+            said |= {(started[target].said.number, second) for second in started[target].said.spoken}
         ok, answer = self.step('home', 'delete', self.uid, target)
         if ok and answer[0] < 300:
             self.deleted |= said
@@ -345,8 +373,13 @@ class Journey:
             first = Recording(self.parts[0].said.number + 9, self.parts[0].said.start - 1200, (1,) * 12)
             part = Part(first, 'upload')
             self.parts.append(part)
-            self.step('intake', 'upload', self.uid, asdict(first), 0, 12, calm=True)
-        while any(part.todo for part in self.parts) or self.once:
+            trouble, self.trouble = self.trouble, 0
+            self.upload(part, 0, 12)
+            self.trouble = trouble
+        started_with = self.engine
+        for _ in range(MOST_TURNS):
+            if not self.once and not any(part.todo for part in self.parts):
+                break
             waiting = [part for part in self.parts if part.todo]
             choice = self.rng.random()
             if self.once and (choice < 0.08 or not waiting):
@@ -364,6 +397,9 @@ class Journey:
             else:
                 self.production()
             self.trouble *= 0.995  # an endless storm would only test patience
+        if started_with == 'go' and self.engine != 'go':
+            # A person Go serves waits while its intake is paused, so the pause has to end.
+            self.switch_engine()
         problems = self.settle(len(WAITS), self.check)
         if not problems:
             problems = self.afterwards()

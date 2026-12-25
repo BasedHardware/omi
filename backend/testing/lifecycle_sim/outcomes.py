@@ -29,9 +29,22 @@ def _spans(seconds) -> str:
     return '; '.join(text)
 
 
-def _refused(part) -> bool:
-    """The server never took it and said why, so the phone still has the file."""
-    return part.kind == 'upload' and not part.jobs and bool(part.answers)
+def brief(entry: dict) -> str:
+    """One card for a report: its state, its words and what plays."""
+    card = entry['card'] if isinstance(entry['card'], dict) else {}
+    plays = _spans(tuple(second) for second in entry['plays'])
+    return (
+        f"{card.get('id', '?')[:8]} {card.get('status')} says {_spans(said_on(card))} plays({entry['audio']}) {plays}"
+    )
+
+
+def _refused(journey, seen, part) -> set[tuple[int, int]]:
+    """Seconds with an explicit reason instead of text, once the person switched storage off or deleted something:
+    the server refused the file and said so (the phone keeps it), or closed the recording for privacy."""
+    if not journey.storage_off and not journey.deleted:
+        return set()
+    seconds = part.said.spoken if part.conversation in seen['refused'] else part.refused
+    return {(part.said.number, second) for second in seconds}
 
 
 def problems(journey, seen: dict) -> list[str]:
@@ -44,7 +57,7 @@ def problems(journey, seen: dict) -> list[str]:
         found.append(f"a card on Home does not open: {[card['status'] for card in seen['cards']]}")
     kept = cards + [card for _reason, card in seen['hidden'] if isinstance(card, dict)]
     count = Counter(second for card in kept for second in said_on(card))
-    found += _missing(journey, count)
+    found += _missing(journey, seen, count)
     if twice := [second for second, times in count.items() if times > 1]:
         found.append(f'said twice: {_spans(twice)}')
     if returned := journey.deleted & set(count):
@@ -58,16 +71,16 @@ def problems(journey, seen: dict) -> list[str]:
     return found
 
 
-def _missing(journey, count) -> list[str]:
+def _missing(journey, seen, count) -> list[str]:
     found = []
     for part in journey.parts:
         said = {(part.said.number, second) for second in part.said.spoken}
-        gone = said - set(count) - journey.deleted
-        if not gone or _refused(part):
+        gone = said - set(count) - journey.deleted - _refused(journey, seen, part)
+        if not gone:
             continue
         if any((part.said.number, second) in journey.deleted for second in part.said.spoken):
             continue  # the person deleted part of this recording; the rest may go with it
-        if recordings.POISON in part.said.voices and part.kind != 'live':
+        if recordings.POISON in part.said.voices and all(second >= part.captioned for _, second in gone):
             continue  # the recognizer fails on it every time; the bench only asks that the others go on
         why = ' with storage off' if journey.storage_off else ''
         found.append(f'no text{why} ({part.kind}, answers {part.answers[-3:]}): {_spans(gone)}')

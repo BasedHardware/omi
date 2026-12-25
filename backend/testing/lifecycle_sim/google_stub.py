@@ -26,9 +26,10 @@ from utils.other.local_storage import LocalStorageClient
 
 
 def _reads_a_clock(part: str) -> bool:
-    """Whether this part of a task name is the time in some unit, as in one wake a minute."""
-    return part.isdigit() and any(
-        abs(int(part) * unit - time.time()) < 86400 for unit in (0.001, 1, 5, 10, 15, 30, 60, 300)
+    """Whether this part of a task name is the time in some unit: one wake a minute, or ``d495000`` for an hour."""
+    number = part[1:] if part[:1].isalpha() else part
+    return number.isdigit() and any(
+        abs(int(number) * unit - time.time()) < 86400 for unit in (0.001, 1, 5, 10, 15, 30, 60, 300, 3600)
     )
 
 

@@ -1,6 +1,7 @@
-"""Run lifecycle pytest scenarios in the stack's allowlisted child environment."""
+"""The one command: the fixed scenarios, then random journeys from capture to Home."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -8,6 +9,7 @@ import subprocess
 import tempfile
 import time
 
+from testing.lifecycle_sim.journeys import run_journeys
 from testing.lifecycle_sim.preflight import preflight
 from testing.lifecycle_sim.pytest_entry import extra_test_module_path
 from testing.hermetic_network import block_outbound_network
@@ -20,12 +22,22 @@ def main():
     parser.add_argument('--runxfail', action='store_true', help='local red-reason proof; never used by CI')
     parser.add_argument('--state-dir', type=Path)
     parser.add_argument('--extra-test-module', action='append', type=extra_test_module_path, default=[])
+    parser.add_argument('--scenarios-only', action='store_true', help='the fixed scenarios, without Go or Postgres')
+    parser.add_argument('--journeys-only', action='store_true')
+    parser.add_argument('--minutes', type=float, default=4, help='how long to send random journeys')
+    parser.add_argument('--lanes', type=int, default=min(8, os.cpu_count() or 1))
+    parser.add_argument('--first-seed', type=int, default=1)
+    parser.add_argument('--plan', type=json.loads, action='append', help='only this journey, as in \'{"seed": 7}\'')
     args = parser.parse_args()
     root = (args.state_dir or Path(tempfile.mkdtemp(prefix='omi-lifecycle-sim-'))).resolve()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     started = time.monotonic()
     try:
-        return run_scenarios(root, args)
+        failed = 0 if args.journeys_only or args.plan else run_scenarios(root, args)
+        if not args.scenarios_only:
+            options = {'lanes': min(args.lanes, len(args.plan or range(args.lanes))), 'first': args.first_seed}
+            failed = run_journeys(root, minutes=args.minutes, plans=args.plan, **options) or failed
+        return failed
     finally:
         print(f'lifecycle_sim added_wall_seconds={time.monotonic() - started:.3f}', flush=True)
         # Only a fresh automatic root is ours to delete, including on refusal.

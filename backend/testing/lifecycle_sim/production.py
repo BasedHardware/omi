@@ -103,6 +103,7 @@ def role_settings(role: str) -> dict[str, str]:
         'BATCH_PIPELINE_WORKER_AUDIENCE': ORIGIN,
         'BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT': WORKER,
         'BATCH_PIPELINE_API_URL': ORIGIN,
+        'BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE': ORIGIN,
         'SYNC_TASKS_PROJECT': 'demo-bench',
         'SYNC_TASKS_LOCATION': 'local',
         'SYNC_TASKS_INVOKER_SA': WORKER,

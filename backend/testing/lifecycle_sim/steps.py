@@ -8,6 +8,7 @@ invented: storage is files, Cloud Tasks is a folder, and the speech, voice and n
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from functools import partial
 import json
@@ -39,7 +40,7 @@ from pydub import AudioSegment  # noqa: E402
 from prometheus_client import CollectorRegistry  # noqa: E402
 import uvicorn  # noqa: E402
 from config.batch_pipeline_providers import provider_config  # noqa: E402
-from google.api_core.exceptions import AlreadyExists, ServiceUnavailable  # noqa: E402
+from google.api_core.exceptions import AlreadyExists, NotFound, ServiceUnavailable  # noqa: E402
 from google.cloud.firestore_v1.field_path import FieldPath  # noqa: E402
 from google.cloud.firestore_v1.services.firestore import FirestoreClient  # noqa: E402
 from google.oauth2 import id_token  # noqa: E402
@@ -179,7 +180,10 @@ def install_models() -> None:
     processing._extract_memories_canonical = _no_memories
     processing.assign_conversation_to_folder = lambda *_args, **_kwargs: (None, 0.0, 'invented')
     processing.conversation_created_webhook = _nothing_async
-    AudioSegment.export = lambda self, out, **_kwargs: out.write(self.raw_data)  # an MP3 would blur the code in it
+    export = AudioSegment.export
+    AudioSegment.export = lambda self, out, format='mp3', **kwargs: (
+        out.write(self.raw_data) if format == 'mp3' else export(self, out, format=format, **kwargs)
+    )  # an MP3 would blur the code in it
     omi_storage.encode_pcm_to_opus = lambda pcm, **_kwargs: bytes(pcm)  # the same for Opus: the stored copy stays exact
     omi_storage.decode_opus_to_pcm = lambda data, **_kwargs: data
     for name in ('trigger_conversation_apps', 'save_structured_vector', '_save_action_items', 'update_goal_progress'):
@@ -322,15 +326,18 @@ def _conversation(uid, conversation_id):
     return users.document(uid).collection('conversations').document(conversation_id)
 
 
-def caption_live(uid: str, conversation_id: str, recording: dict, end: int) -> bool:
-    """The listen socket's write of the live words so far, one line per speaker turn."""
+def caption_live(uid: str, conversation_id: str, recording: dict, end: int, misheard: bool = False) -> bool:
+    """The listen socket's write of the live words so far, one line per speaker turn.
+
+    ``misheard``: the live recognizer gets every fifth word wrong, as another model than the batch one does.
+    """
     said = recordings.Recording(**{**recording, 'voices': tuple(recording['voices'])})
     lines: list[dict] = []
     for second in range(end):
         voice = said.voices[second]
         if not voice:
             continue
-        text = recordings.spoken(said.number, second, voice)
+        text = 'um' if misheard and second % 5 == 0 else recordings.spoken(said.number, second, voice)
         if lines and lines[-1]['speaker_id'] == voice - 1 and lines[-1]['end'] == second:
             lines[-1].update(end=second + 1, text=lines[-1]['text'] + ' ' + text)
         else:
@@ -353,7 +360,8 @@ def save_live_audio(
     )
     if server_batch:
         note_server_batch_audio(uid, conversation_id, float(said.start + start), float(said.start + end))
-    _conversation(uid, conversation_id).update({'finished_at': _at(said.start + end)})  # the listen socket's write
+    with suppress(NotFound):  # the listen socket's write; the person may have deleted the recording by now
+        _conversation(uid, conversation_id).update({'finished_at': _at(said.start + end)})
     PusherAudioProjection(uid, on_refresh=_nothing).refresh(conversation_id, paths, force=True)
 
 
@@ -566,7 +574,9 @@ def look(uid: str) -> dict:
         for row in rows(uid)
         if row['id'] not in shown and row.get('v3_derived') and row.get('home_hidden_reason') in EXPLAINED
     ]
-    return {'status': status, 'cards': seen, 'hidden': hidden, 'error': None if isinstance(home, list) else home}
+    refused = [row['id'] for row in rows(uid) if row.get('finalization_failure_code') == 'batch_privacy_blocked']
+    error = None if isinstance(home, list) else home
+    return {'status': status, 'cards': seen, 'hidden': hidden, 'refused': refused, 'error': error}
 
 
 def rows(uid: str) -> list[dict]:
@@ -608,6 +618,8 @@ FACTS = {
         'claims',
         'recording_pieces',
     ),
+    *('audio_start', 'audio_end', 'audio_start_seconds', 'audio_end_seconds', 'audio_capture_start'),
+    *('capture_start', 'capture_end', 'stored_capture_at', 'last_speech_at'),
 }
 
 
