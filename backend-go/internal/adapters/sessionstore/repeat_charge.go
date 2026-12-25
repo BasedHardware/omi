@@ -12,14 +12,21 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
 
+// errReadTaken means another caller has this owner's one lookup of the minute. Nothing was
+// read, so nothing may be decided: the caller that did read may be about to prove a repeat.
+var errReadTaken = errors.New("recordings already read this minute")
+
 // Like the claim clock, this receipt is excluded from reservation sums, even
 // on old pods. Commit before Firestore, so failures also spend the minute.
-func (s *Store) takeRecordingRead(ctx context.Context, uid string) (bool, error) {
+func (s *Store) takeRecordingRead(ctx context.Context, uid string) error {
 	tag, err := s.pool.Exec(ctx, `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
  VALUES($1,'claimat:recordings','','none',extract(epoch FROM statement_timestamp()))
  ON CONFLICT(uid,request_key) DO UPDATE SET seconds=excluded.seconds
  WHERE session_audio_reservations.seconds<=excluded.seconds-60`, uid)
-	return tag.RowsAffected() > 0, err
+	if err == nil && tag.RowsAffected() == 0 {
+		return errReadTaken
+	}
+	return err
 }
 
 type dueFile struct {
@@ -52,7 +59,12 @@ func (s *Store) resolveSpeech(ctx context.Context, uid string) error {
 		if err != nil || len(due) == 0 {
 			return err
 		}
-		return s.applyDue(ctx, uid, due, s.compareDue(ctx, sc.Admitting(), due))
+		recorded, err := s.compareDue(ctx, sc.Admitting(), due)
+		if errors.Is(err, errReadTaken) {
+			return nil
+		}
+		// After any other failure the 24-hour fallback still counts.
+		return s.applyDue(ctx, uid, due, recorded)
 	})
 }
 
@@ -106,17 +118,13 @@ func (s *Store) applyDue(ctx context.Context, uid string, due []dueFile, recorde
 }
 
 // Reserve part of the publication budget for the 24-hour fallback on read failure.
-func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile) map[session.IdempotencyKey]float64 {
+func (s *Store) compareDue(ctx context.Context, a queue.Admitting, due []dueFile) (map[session.IdempotencyKey]float64, error) {
 	if s.Plans == nil || s.Plans.Docs == nil {
-		return nil
+		return map[session.IdempotencyKey]float64{}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	recorded, err := s.recordedSeconds(ctx, a, nil, due...)
-	if err != nil {
-		return nil
-	}
-	return recorded
+	return s.recordedSeconds(ctx, a, nil, due...)
 }
 
 // While due, edge allowance minus Go reservations is exactly as for a file

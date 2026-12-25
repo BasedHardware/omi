@@ -131,7 +131,8 @@ fi
   { echo 'repeat check kill switch did not render' >&2; exit 1; }
 ! render "${intake[@]}" --set-string intake.repeatCheck=false >/dev/null 2>&1 || { echo 'intake accepted a repeat check value the binary would not read' >&2; exit 1; }
 
-if render "${intake[@]}" --set-string intake.saveSessionAudio=pull >/dev/null 2>&1; then
+[[ "$intake_render" == *'GO_BATCH_AUDIO_SAVER_KEY'*'name: "go-playback-saver"'* ]] || { echo 'prod must give workerd the saver key' >&2; exit 1; }
+if render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret= >/dev/null 2>&1; then
   echo 'pull accepted without saver key binding' >&2; exit 1
 fi
 pull=$(render "${intake[@]}" --set-string intake.saveSessionAudio=pull,intake.audioSaverSecret=saver)

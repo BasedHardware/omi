@@ -112,7 +112,7 @@ func (s *sessionConfig) read(lookup lookupEnv) error {
 		return err
 	}
 	s.parts = readParts(lookup)
-	if err := s.readSwitches(lookup); err != nil {
+	if err = s.readSwitches(lookup); err != nil {
 		return err
 	}
 	s.edgeKey, _ = lookup("GO_BATCH_SESSION_EDGE_KEY")

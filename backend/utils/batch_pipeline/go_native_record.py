@@ -1343,7 +1343,7 @@ def _allowance_grant(uid):
     period = datetime.now(timezone.utc).strftime('%Y-%m')  # before the usage read, as an upload's is
     allowance = resolve_transcription_allowance(uid, omi_funded=True, provision_subscription=False)
     if allowance.managed:
-        return 'funded', period
+        return 'recording', period
     return UNRESOLVED if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS else None
 
 

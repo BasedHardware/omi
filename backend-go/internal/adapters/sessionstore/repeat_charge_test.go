@@ -51,6 +51,11 @@ func TestFileBeforeSealKeepsItsReservationUntilProof(t *testing.T) {
 			t.Fatalf("limited check changed file: %v", got)
 		}
 	}
+	// Another caller has this minute's lookup and may be about to prove the repeat.
+	f.exec(`UPDATE session_chunks SET settled_at=statement_timestamp()-interval '24 hours'`)
+	if got := speechOf(t, f.Store, "owner"); got != 0 || f.one(dueCount) != 1 {
+		t.Fatalf("a check without a lookup charged %v", got)
+	}
 	f.exec(nextMinute)
 	publishTogether(t, f, 0)
 	if f.one(dueCount) != 0 || f.one(monthlyReserved) != 0 || f.one(`SELECT count(*) FROM session_chunks WHERE state='complete' AND result IS NOT NULL AND metadata->>'live_overlap_seconds'='40'`) != 1 {
@@ -114,6 +119,7 @@ func TestRecordingReadFailureOnlyCountsAfterADay(t *testing.T) {
 	if got := speechOf(t, f.Store, "owner"); got != 0 || f.one(dueCount) != 1 {
 		t.Fatalf("failed proof charged %v", got)
 	}
+	f.exec(nextMinute)
 	f.exec(`UPDATE session_chunks SET settled_at=statement_timestamp()-interval '24 hours'`)
 	if got := speechOf(t, f.Store, "owner"); got != 30 || f.one(dueCount) != 0 {
 		t.Fatalf("expired proof charged %v", got)

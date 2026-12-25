@@ -51,6 +51,7 @@ func TestSessionAllowanceIsSignedToTheRequestOwnerAndProof(t *testing.T) {
 		want    *session.AllowanceClaim
 	}{
 		"funded":         {build(sessionAdmissionPath, subject, signAllowance(subject, "funded:2026-12")), &session.AllowanceClaim{Funded: true, Period: "2026-12"}},
+		"recording":      {build(sessionAdmissionPath, subject, signAllowance(subject, "recording:2026-12")), &session.AllowanceClaim{Funded: true, Period: "2026-12"}},
 		"signed":         {build(sessionAdmissionPath, subject, good), &session.AllowanceClaim{Seconds: 600, Period: "2026-12"}},
 		"absent":         {build(sessionAdmissionPath, subject, ""), nil},
 		"other seconds":  {build(sessionAdmissionPath, subject, "6000:2026-12"+good[len("600:2026-12"):]), nil},

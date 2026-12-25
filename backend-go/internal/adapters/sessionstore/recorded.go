@@ -106,7 +106,7 @@ func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks
 		}
 	}
 	audio, through, err := s.readRecordings(ctx, a, around, copies == nil)
-	if err != nil || audio == nil {
+	if err != nil {
 		return nil, err
 	}
 	out := make(map[session.IdempotencyKey]float64, len(chunks))
@@ -125,14 +125,13 @@ func (s *Store) compareRecordings(ctx context.Context, a queue.Admitting, chunks
 }
 
 // Only automatic releases and usage share the limit. An explicit covered
-// release supplies its own checked copies, even when empty. Nil audio means
-// limited, distinct from a successful read with no matches.
+// release supplies its own checked copies, even when empty.
 func (s *Store) readRecordings(ctx context.Context, a queue.Admitting, around []span, automatic bool) (map[capture][]span, float64, error) {
 	if len(around) == 0 {
 		return map[capture][]span{}, 0, nil
 	}
 	if automatic {
-		if ok, err := s.takeRecordingRead(ctx, a.Tenant()); err != nil || !ok {
+		if err := s.takeRecordingRead(ctx, a.Tenant()); err != nil {
 			return nil, 0, err
 		}
 	}

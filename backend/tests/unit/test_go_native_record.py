@@ -349,7 +349,7 @@ def test_a_recording_of_an_owner_with_minutes_left_is_not_held(cohort, monkeypat
     )
     assert outcome and outcome['outcome'] == 'go'
     # Seconds would be charged to the month twice: Python debits recordings itself.
-    assert [grant and grant[0] for grant in grants] == ['funded' if signed else None]
+    assert [grant and grant[0] for grant in grants] == ['recording' if signed else None]
 
 
 def test_a_recording_stays_on_python_while_the_allowance_is_unknown(cohort, monkeypatch):
