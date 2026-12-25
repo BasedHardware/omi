@@ -36,6 +36,13 @@ func TestSharedIndexCannotKeepARevokedShareVisible(t *testing.T) {
 	if row, err := store.Shared(t.Context(), call, "note"); row.ID != "" || !errors.Is(err, conversations.ErrPrivate) {
 		t.Fatalf("revoked share returned an unexpected result: %+v, %v", row, err)
 	}
+	seedDetail(t, b, "note", map[string]any{"visibility": "public"})
+	if _, err := b.Raw.Doc("users/"+ownerID+"/deleted_conversations/note").Set(t.Context(), map[string]any{"reason": "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := store.Shared(t.Context(), call, "note"); row.ID != "" || !errors.Is(err, ErrMissing) {
+		t.Fatalf("marked share returned an unexpected result: %+v, %v", row, err)
+	}
 }
 
 func TestRecordingMetadataPath(t *testing.T) {

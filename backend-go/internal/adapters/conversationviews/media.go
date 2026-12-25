@@ -142,6 +142,14 @@ func (s *Store) Shared(ctx context.Context, call apix.Call, id string) (Detail, 
 	var detail Detail
 	err = s.docs.ReadTenant(ctx, sharedOwner{owner: owner, canceled: ctx.Err}, func(tx docstore.TenantReadTx) error {
 		detail = Detail{}
+		// A share reads the delete marker as well as the row, as Python's share route does.
+		deleted, readErr := tx.Get([]string{"deleted_conversations", id}, &struct{}{})
+		if readErr != nil {
+			return readErr
+		}
+		if deleted {
+			return ErrMissing
+		}
 		row, version, readErr := readOwnerRow(tx, owner, id)
 		if readErr != nil {
 			return readErr
