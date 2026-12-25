@@ -185,6 +185,14 @@ void main() {
       ('+1 415.555.0100', uk, '+14155550100'),
       ('+33142685300', us, '+33142685300'),
       ('911', us, null),
+      // Same country code, another territory: Guernsey and Jersey from the UK, Canada from the US.
+      ('07911 123456', uk, '+447911123456'),
+      ('07797 712345', uk, '+447797712345'),
+      ('1 (416) 555-0100', us, '+14165550100'),
+      ('8 701 234 56 78', '+79161234567', '+77012345678'),
+      // A range the metadata does not know yet.
+      ('07700 900123', uk, '+447700900123'),
+      ('07911 12345678', uk, null),
       ('*67', us, null),
       ('', us, null),
     ]) {

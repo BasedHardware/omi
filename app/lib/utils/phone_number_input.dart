@@ -79,7 +79,17 @@ String? dialableNumber(String raw, {required String callerE164}) {
       caller == null ? PhoneNumberInput.empty : parsePhoneNumberInput(raw: raw, isoCode: caller.isoCode.name);
   if (parsed.isValid) return parsed.e164;
   final number = _tryParse(() => PhoneNumber.parse(parsed.e164));
-  if (number != null && number.isValidLength()) return parsed.e164;
+  if (number != null) {
+    // The parser leaves the national prefix on a number the caller's own territory does not know,
+    // such as a Jersey mobile saved by someone in the UK.
+    final prefix = switch (number.countryCode) { '1' => '1', '7' => '8', _ => '0' };
+    final withoutPrefix = number.nsn.startsWith(prefix)
+        ? _tryParse(() => PhoneNumber.parse('+${number.countryCode}${number.nsn.substring(1)}'))
+        : null;
+    if (withoutPrefix != null && withoutPrefix.isValid()) return withoutPrefix.international;
+    if (number.isValidLength()) return parsed.e164;
+    if (withoutPrefix != null && withoutPrefix.isValidLength()) return withoutPrefix.international;
+  }
   final cleaned = raw.replaceAll(RegExp(r'[^0-9+]'), '');
   return cleaned.startsWith('+') && cleaned.length > 1 ? cleaned : null;
 }
