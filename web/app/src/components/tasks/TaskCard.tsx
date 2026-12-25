@@ -143,6 +143,8 @@ export function TaskCard({
   };
 
   const handleDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    // While a year is typed the browser reports 0002, 0020 and 0202 before 2026.
+    if (e.target.value && Number(e.target.value.split('-')[0]) < 2000) return;
     if (onSetDueDate) {
       const newDate = e.target.value ? new Date(e.target.value + 'T12:00:00') : null;
       onSetDueDate(task.id, newDate);
@@ -323,7 +325,8 @@ export function TaskCard({
                     <div className="flex flex-col gap-2">
                       <input
                         type="date"
-                        value={
+                        // Uncontrolled, so a half-typed year is not reset
+                        defaultValue={
                           task.due?.kind === 'date'
                             ? task.due.date ?? ''
                             : task.due_at
