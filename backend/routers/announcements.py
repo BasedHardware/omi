@@ -304,7 +304,7 @@ def update_announcement_endpoint(
     if not existing:
         raise HTTPException(status_code=404, detail="Announcement not found")
 
-    # Build updates dict with only non-None values
+    # Build updates dict with only provided values
     updates: Dict[str, Any] = {}
     if data.active is not None:
         updates["active"] = data.active
@@ -314,7 +314,7 @@ def update_announcement_endpoint(
         updates["firmware_version"] = data.firmware_version
     if data.device_models is not None:
         updates["device_models"] = data.device_models
-    if data.expires_at is not None:
+    if "expires_at" in data.model_fields_set:  # an explicit null clears it
         updates["expires_at"] = data.expires_at
     if data.targeting is not None:
         updates["targeting"] = data.targeting.to_dict()
