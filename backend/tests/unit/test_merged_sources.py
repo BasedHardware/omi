@@ -142,8 +142,8 @@ def world(monkeypatch):
         monkeypatch.setattr(
             conversations_db,
             'delete_conversation',
-            lambda uid, cid, merged_into=None, **_: go_conversation_purge.delete_document(
-                db, Ref(db, row_of(cid)), uid, cid, merged_into
+            lambda uid, cid, merged_into=None, erase_later=False, **_: go_conversation_purge.delete_document(
+                db, Ref(db, row_of(cid)), uid, cid, merged_into, erase_later=erase_later
             ),
         )
         for name in (
