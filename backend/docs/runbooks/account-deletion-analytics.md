@@ -20,7 +20,7 @@ python scripts/omi_flags.py --project <project> set account_analytics_erase --ac
 - Never pass `--mirror-posthog`: the lists hold account ids.
 - To stop, set the rule `--inactive`. Later requests stop within 15 seconds, or a minute without Redis. What
   PostHog has accepted cannot be taken back.
-- After 100%, remove the rule and its check. From then on a legal hold is what keeps an account.
+- The setting stays on after 100%.
 
 Only a deletion that first completes after this shipped is ever picked up. Older ones are left alone, also
 when the allow list names them, the rule is at 100%, or the T+7 check or a late VM makes their wipe run again.
