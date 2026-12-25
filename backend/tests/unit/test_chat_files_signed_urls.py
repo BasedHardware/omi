@@ -492,3 +492,22 @@ class TestRouterResponseSigning:
         assert r2.status_code == 200
         meta2 = json.loads(r2.json()['messages'][0]['metadata'])
         assert meta2['attachments'][0]['thumbnail'] == 'https://signed.example/desktop-v4'
+
+
+@pytest.mark.parametrize(
+    ('minutes', 'seconds_left', 'expected'),
+    [
+        (60, 15 * 60, 'https://cached'),
+        (60, 15 * 60 - 1, 'https://new'),
+        (15, 225, 'https://cached'),
+        (15, 30, 'https://new'),
+    ],
+)
+def test_audio_link_about_to_expire_is_signed_again(monkeypatch, minutes, seconds_left, expected):
+    blob, _, _, _, set_cache, _ = _setup_signing_mocks(
+        monkeypatch, cached_url='https://cached', cached_ttl=seconds_left, signed_url='https://new'
+    )
+    blob.name = 'audio/a.wav'
+
+    assert storage._get_signed_url(blob, minutes) == expected
+    assert set_cache.called is (expected == 'https://new')
