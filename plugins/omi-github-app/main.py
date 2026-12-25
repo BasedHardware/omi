@@ -1270,11 +1270,16 @@ async def root(request: Request, uid: str = Query(None), omi_token: str = Query(
                     }}
 
                     try {{
-                        await fetch('/save-agent-key?uid={safe_uid}&provider=' + encodeURIComponent(provider) + '&key=' + encodeURIComponent(apiKey), {{
+                        const response = await fetch('/save-agent-key?uid={safe_uid}&provider=' + encodeURIComponent(provider) + '&key=' + encodeURIComponent(apiKey), {{
                             method: 'POST'
                         }});
+                        const data = await response.json();
 
-                        alert('API key saved successfully!');
+                        if (data.success) {{
+                            alert('API key saved successfully!');
+                        }} else {{
+                            alert('Failed to save: ' + (data.error || data.detail));
+                        }}
                     }} catch (error) {{
                         alert('Error: ' + error.message);
                     }}
@@ -1285,12 +1290,18 @@ async def root(request: Request, uid: str = Query(None), omi_token: str = Query(
                     if (!confirm('Remove the API key for this provider?')) return;
 
                     try {{
-                        await fetch('/delete-agent-key?uid={safe_uid}&provider=' + encodeURIComponent(provider), {{
+                        const response = await fetch('/delete-agent-key?uid={safe_uid}&provider=' + encodeURIComponent(provider), {{
                             method: 'POST'
                         }});
+                        const data = await response.json();
 
-                        document.getElementById('agentKey').value = '';
-                        alert('API key removed successfully!');
+                        if (data.success) {{
+                            agentProviderKeys[provider] = '';
+                            updateAgentPlaceholder();
+                            alert('API key removed successfully!');
+                        }} else {{
+                            alert('Failed to remove: ' + (data.error || data.detail));
+                        }}
                     }} catch (error) {{
                         alert('Error: ' + error.message);
                     }}
