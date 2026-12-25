@@ -11,6 +11,9 @@ import pytest
 
 import routers.firmware as fw
 
+# Versions below 3.0.28: later CV1 releases also need the encrypted-link gates
+# (test_firmware_secure_link_gate.py), which are not what this file orders by.
+
 
 def release(version, published, url=None):
     return {
@@ -35,15 +38,15 @@ def _stable(releases):
 def test_higher_version_beats_later_published_backport(pick):
     releases = [
         release('3.0.20', '2026-11-10T00:00:00Z'),  # backport, published Tuesday
-        release('3.1.0', '2026-11-09T00:00:00Z'),  # newer line, published Monday
+        release('3.0.26', '2026-11-09T00:00:00Z'),  # newer line, published Monday
     ]
-    assert pick(releases)['version'] == '3.1.0'
+    assert pick(releases)['version'] == '3.0.26'
 
 
 @pytest.mark.parametrize('pick', [_latest, _stable])
 def test_equal_version_breaks_tie_by_published_at(pick):
     releases = [
-        release('3.1.0', '2026-11-09T00:00:00Z', url='https://example.com/old.zip'),
-        release('3.1.0', '2026-11-11T00:00:00Z', url='https://example.com/new.zip'),
+        release('3.0.26', '2026-11-09T00:00:00Z', url='https://example.com/old.zip'),
+        release('3.0.26', '2026-11-11T00:00:00Z', url='https://example.com/new.zip'),
     ]
     assert pick(releases)['zip_url'] == 'https://example.com/new.zip'

@@ -1732,6 +1732,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'firmwareFlashed',
     'firmwareFormatWarning',
     'firmwareNewestSupportedForDevice',
+    'firmwarePairPrompt',
+    'firmwarePostUpgradePairingGuidance',
+    'firmwareReconnectTitle',
     'firmwareStableConnection',
     'firmwareSyncRecordingsFirstMessage',
     'firmwareSyncRecordingsFirstTitle',
@@ -1801,6 +1804,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'forgetDevice',
     'forgetDeviceConfirmMessage',
     'forgetDeviceConfirmTitle',
+    'forgetOmiOfflineMessage',
+    'forgetPendantAndroid',
+    'forgetPendantIos',
     'free',
     'freeCapBody',
     'freeCapPhoneSubtitle',
@@ -2428,6 +2434,9 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'omiCloud',
     'omiDebugLog',
     'omiHas',
+    'omiPairingCancelledMessage',
+    'omiPairingResetMessage',
+    'omiPairingStaleMessage',
     'omiProPlanName',
     'omiSays',
     'omiSttProvider',
@@ -2436,6 +2445,8 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'omiTranscription',
     'omiTranscriptionOptimized',
     'omiUnlimited',
+    'omiUnpairFailedMessage',
+    'omiUnpairedMessage',
     'omiYourAiCompanion',
     'omisMemoryCleared',
     'omisStorage',
@@ -4185,6 +4196,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'unpairDeviceDialogTitle',
     'unpairDialogMessage',
     'unpairDialogTitle',
+    'unpairOmiConfirmMessage',
     'unpinAction',
     'unpinAsBaseline',
     'unresolvedQuestions',
@@ -12518,6 +12530,19 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('firmwareNewestSupportedForDevice', localeName) ?? super.firmwareNewestSupportedForDevice;
 
   @override
+  String get firmwarePairPrompt =>
+      RemoteCopy.active?.text('firmwarePairPrompt', localeName) ?? super.firmwarePairPrompt;
+
+  @override
+  String get firmwarePostUpgradePairingGuidance =>
+      RemoteCopy.active?.text('firmwarePostUpgradePairingGuidance', localeName) ??
+      super.firmwarePostUpgradePairingGuidance;
+
+  @override
+  String get firmwareReconnectTitle =>
+      RemoteCopy.active?.text('firmwareReconnectTitle', localeName) ?? super.firmwareReconnectTitle;
+
+  @override
   String get firmwareStableConnection =>
       RemoteCopy.active?.text('firmwareStableConnection', localeName) ?? super.firmwareStableConnection;
 
@@ -12793,6 +12818,17 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get forgetDeviceConfirmTitle =>
       RemoteCopy.active?.text('forgetDeviceConfirmTitle', localeName) ?? super.forgetDeviceConfirmTitle;
+
+  @override
+  String get forgetOmiOfflineMessage =>
+      RemoteCopy.active?.text('forgetOmiOfflineMessage', localeName) ?? super.forgetOmiOfflineMessage;
+
+  @override
+  String get forgetPendantAndroid =>
+      RemoteCopy.active?.text('forgetPendantAndroid', localeName) ?? super.forgetPendantAndroid;
+
+  @override
+  String get forgetPendantIos => RemoteCopy.active?.text('forgetPendantIos', localeName) ?? super.forgetPendantIos;
 
   @override
   String get free => RemoteCopy.active?.text('free', localeName) ?? super.free;
@@ -15313,6 +15349,18 @@ mixin RemoteCopyOverrides on AppLocalizations {
   String get omiHas => RemoteCopy.active?.text('omiHas', localeName) ?? super.omiHas;
 
   @override
+  String get omiPairingCancelledMessage =>
+      RemoteCopy.active?.text('omiPairingCancelledMessage', localeName) ?? super.omiPairingCancelledMessage;
+
+  @override
+  String get omiPairingResetMessage =>
+      RemoteCopy.active?.text('omiPairingResetMessage', localeName) ?? super.omiPairingResetMessage;
+
+  @override
+  String get omiPairingStaleMessage =>
+      RemoteCopy.active?.text('omiPairingStaleMessage', localeName) ?? super.omiPairingStaleMessage;
+
+  @override
   String get omiProPlanName => RemoteCopy.active?.text('omiProPlanName', localeName) ?? super.omiProPlanName;
 
   @override
@@ -15337,6 +15385,14 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get omiUnlimited => RemoteCopy.active?.text('omiUnlimited', localeName) ?? super.omiUnlimited;
+
+  @override
+  String get omiUnpairFailedMessage =>
+      RemoteCopy.active?.text('omiUnpairFailedMessage', localeName) ?? super.omiUnpairFailedMessage;
+
+  @override
+  String get omiUnpairedMessage =>
+      RemoteCopy.active?.text('omiUnpairedMessage', localeName) ?? super.omiUnpairedMessage;
 
   @override
   String get omiYourAiCompanion =>
@@ -22655,6 +22711,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get unpairDialogTitle => RemoteCopy.active?.text('unpairDialogTitle', localeName) ?? super.unpairDialogTitle;
+
+  @override
+  String get unpairOmiConfirmMessage =>
+      RemoteCopy.active?.text('unpairOmiConfirmMessage', localeName) ?? super.unpairOmiConfirmMessage;
 
   @override
   String get unpinAction => RemoteCopy.active?.text('unpinAction', localeName) ?? super.unpinAction;

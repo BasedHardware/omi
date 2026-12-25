@@ -5,6 +5,8 @@
 #include <zephyr/shell/shell.h>
 
 #include "battery.h"
+#include "lib/core/ble_open_mode.h"
+#include "lib/core/ble_pairing.h"
 #include "lib/core/button.h"
 #include "lib/core/codec.h"
 #include "lib/core/config.h"
@@ -85,6 +87,23 @@ void set_led_state()
 #ifdef CONFIG_OMI_ENABLE_BATTERY
     charging_light = battery_charging_active() || battery_charge_complete();
 #endif
+
+    if (is_connected && ble_open_mode_enabled()) {
+        set_led_green(false);
+        set_led_blue(blink_toggle);
+        set_led_red(blink_toggle);
+        blink_toggle = !blink_toggle;
+        return;
+    }
+
+    /* Red blinks when the pendant could not prove that its old pairing is gone. */
+    if (ble_pairing_clear_failed()) {
+        set_led_green(charging_light);
+        set_led_blue(false);
+        set_led_red(blink_toggle);
+        blink_toggle = !blink_toggle;
+        return;
+    }
 
 #ifdef CONFIG_OMI_ENABLE_OFFLINE_STORAGE
     // If RTC not synced, blink red to warn user to connect phone app

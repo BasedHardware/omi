@@ -1,18 +1,22 @@
 import 'package:flutter/material.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
+import 'package:omi/services/devices/secure_link.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
 import 'package:omi/utils/analytics/registry/typed_events.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
-String pairingFailureCopy(AppLocalizations l10n, DeviceConnectFailureShownFailureReason reason) => switch (reason) {
+String pairingFailureCopy(AppLocalizations l10n, DeviceConnectFailureShownFailureReason reason,
+        {PairingLoss? pendantLoss}) =>
+    switch (reason) {
       DeviceConnectFailureShownFailureReason.bluetoothOff => l10n.pairingBluetoothOff,
       DeviceConnectFailureShownFailureReason.bluetoothPermissionDenied => l10n.pairingBluetoothPermission,
       DeviceConnectFailureShownFailureReason.nearbyDevicesDenied => l10n.pairingNearbyPermission,
       DeviceConnectFailureShownFailureReason.locationPermissionMissing => l10n.pairingLocationPermission,
       DeviceConnectFailureShownFailureReason.notFoundOrDropped => l10n.pairingNotFoundOrDropped,
-      DeviceConnectFailureShownFailureReason.staleBond => l10n.pairingBondRecovery,
+      DeviceConnectFailureShownFailureReason.staleBond =>
+        pendantLoss == null ? l10n.pairingBondRecovery : pendantPairingMessage(l10n, pendantLoss),
       DeviceConnectFailureShownFailureReason.unknown => l10n.anErrorOccurredTryAgain,
     };
 
@@ -31,12 +35,16 @@ class PairingFailureCard extends StatefulWidget {
   const PairingFailureCard(
       {super.key,
       required this.reason,
+      this.pendantLoss,
       required this.onDismiss,
       required this.onGuide,
       this.onRetry,
       this.onOpenSettings,
       this.emit});
   final DeviceConnectFailureShownFailureReason reason;
+
+  /// A pendant that needs an encrypted link gets its own pairing guidance.
+  final PairingLoss? pendantLoss;
   final VoidCallback onDismiss;
   final VoidCallback onGuide;
   final Future<void> Function()? onRetry;
@@ -106,7 +114,8 @@ class _PairingFailureCardState extends State<PairingFailureCard> {
             Expanded(
               child: Semantics(
                 liveRegion: true,
-                child: Text(pairingFailureCopy(context.l10n, widget.reason), style: OmiType.body),
+                child: Text(pairingFailureCopy(context.l10n, widget.reason, pendantLoss: widget.pendantLoss),
+                    style: OmiType.body),
               ),
             ),
             OmiCloseButton(

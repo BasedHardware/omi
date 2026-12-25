@@ -14,19 +14,23 @@ below follow their owning value. Relative to fielded 3.0.21, which has no
 diagnostics service and registers storage last, existing attributes keep their
 relative order. Backlog settings additions follow the original charging CCC, and
 diagnostics registers once, after storage. That is a change from the unreleased
-07f3866 candidate, which placed diagnostics before storage. Absolute handles can
-change; discover by UUID.
+07f3866 candidate, which placed diagnostics before storage. From 3.0.28 the
+developer service registers last, and every service registers before
+`bt_enable()`, so the stored GATT hash covers the whole table and a bonded phone
+is not told on every boot that it changed. Absolute handles can change; discover
+by UUID.
 
 | Service | Characteristic / descriptor order |
 | --- | --- |
 | Button `23BA7924-0000-1000-7450-346EAC492E92` | `23BA7925` with same suffix, CCC |
 | Haptic `CAB1AB95-2EA5-4F4D-BB56-874B72CFC984` | `CAB1AB96` with same suffix |
 | Audio `19B10000` | Data `01`, CCC; codec `02`; optional speaker `03`, CCC |
-| Settings `19B10010` | Dim ratio `11`; mic gain `12`; charging `13`, CCC; capture mute `15`; power control `16`; device name `14` |
+| Settings `19B10010` | Dim ratio `11`; mic gain `12`; charging `13`, CCC; capture mute `15`; power control `16`; unpair `17`; device name `14` |
 | Features `19B10020` | Bitmask `21` |
 | Time sync `19B10030` | Write `31`; read `32` |
 | Storage `30295780-4301-EABD-2904-2849ADFEAE43` | `30295781`, CCC; `30295782`, CCC (same suffix) |
 | Diagnostics `19B10040` | Device telemetry `41`; recovery state `42`; loader identity `43`; all read-only, no CCC |
+| Developer `19B1D000` | Switch `D001`; codec `D002`; audio `D003`, CCC; button `D004`, CCC (see [owner firmware](cv1-owner-firmware.md)) |
 
 Append-only telemetry remains at `19B10041` (25-byte base plus the optional
 battery and connection tails described below), including its coherent
@@ -44,9 +48,45 @@ other application services, capture callbacks and workers are absent. A minimal
 connection callback invalidates only the recovery read cache. This avoids normal
 telemetry claiming initialized capture/battery/storage state. SAFE advertises the
 hardware-derived default `Omi XXXX` and publishes the full hardware ID in DIS.
-It skips loading application settings, identities and bonds. Normal mode uses
-the same default when no persisted name is present. Both advertise the existing
-audio-service UUID, which alone does not establish capture availability.
+It skips loading application settings; from 3.0.28 it loads the Bluetooth
+settings (identity and the owner's bond) so the owner's phone can reconnect, and
+its SMP service stays open to any phone (see [safe mode](safe-mode.md)). Normal
+mode uses the same default when no persisted name is present. Both advertise the
+existing audio-service UUID, which alone does not establish capture availability.
+
+## One owner over an encrypted link (3.0.28)
+
+In normal mode every characteristic and CCC that carries user content or changes
+the device needs an encrypted link to the owner's phone (`OMI_GATT_PERM_*` in
+`src/lib/core/ble_perm.h`): button, haptic, audio, settings, time sync, storage,
+the optional accelerometer and speaker, and MCUmgr SMP. DIS, BAS, features `21`
+and diagnostics `41` `42` `43` stay readable without pairing. Feature bit 12
+marks firmware that works this way; the app pairs only when it is set.
+Notifications also check the link in firmware, because a bonded phone's
+subscription survives a reconnect.
+
+Pairing is LE Secure Connections, Just Works (the pendant has no display or
+keypad), with one bond slot and no overwrite (`src/lib/core/pairing_policy.h`,
+`src/lib/core/ble_pairing.c`):
+
+- **No owner** (new, after Unpair, after the reset gesture, or after the first
+  boot of 3.0.28): the first phone that connects and pairs becomes the owner. The
+  phone shows its own pairing prompt; nothing is pressed on the pendant.
+- **Owned:** only the owner's phone gets the protected services. Any other phone
+  is refused until the owner is released.
+- **Unpair from the owner's phone:** write the single byte `01` with response to
+  `17` on the encrypted link. About 300 ms after the response the pendant drops
+  the link and removes the bond.
+- **Reset gesture, without the owner's phone:** double tap, then hold for 3
+  seconds, starting within 5 seconds. A short vibration means the bond is gone; a
+  long one, with a red blink, means it is not and is tried again at the next boot.
+
+Both ways remove the bond from flash and read the store back before the pendant
+accepts a new phone (`omibond/clear`: written pending before the deletion, done
+only after it is proven, repeated at boot until then). Recordings are kept, and
+developer access is turned off. The first boot of 3.0.28 does the same once,
+because firmware before it did not keep bonds, except 3.0.18. While a clear is
+not proven the pendant keeps recording to its card but serves no phone.
 
 ## Device telemetry (`19B10041`)
 
@@ -186,7 +226,7 @@ payload size. See [safe mode](safe-mode.md) for lifecycle, test plan and limits.
 ## Allocations and reserved claims
 
 Device name `14` uses feature bit 9; capture mute `15` uses bit 10; power control
-`16` uses bit 11. Device-name duplicates #14289, #23938 and #13704 must converge;
+`16` uses bit 11; the encrypted link uses bit 12. Device-name duplicates #14289, #23938 and #13704 must converge;
 #10604 cannot reuse these slots. #20483 contributes battery behavior, with no
 additional diagnostics characteristic.
 

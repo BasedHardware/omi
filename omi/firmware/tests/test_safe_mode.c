@@ -693,7 +693,27 @@ int main(void)
     telemetry_hang = false;
     boot(NRF_RESET_RESETREAS_DOG0_MASK, true);
     assert(active && telemetry_opens == 1 && disk.state == 0);
-    retained.telemetry_blocked = 4;
+    /* SAFE's settings guard: one mount and Bluetooth load per SAFE session. */
+    assert(safe_mode_bt_settings_begin() && (retained.telemetry_blocked & GUARD_BT_SETTINGS) && retained_valid());
+    assert(!safe_mode_bt_settings_begin());    /* armed: the next attempt uses RAM keys */
+    boot(NRF_RESET_RESETREAS_DOG0_MASK, true); /* a hang cut by the watchdog keeps SAFE and the guard */
+    assert(active && retained_valid() && !safe_mode_bt_settings_begin());
+    boot(NRF_RESET_RESETREAS_SREQ_MASK, true); /* so does a software reset after a failed mount */
+    assert(active && retained_valid() && !safe_mode_bt_settings_begin());
+    safe_mode_bt_settings_end();
+    assert(!(retained.telemetry_blocked & GUARD_BT_SETTINGS) && retained_valid() && safe_mode_bt_settings_begin());
+    safe_mode_bt_settings_end();
+    /* An update being resolved owns the settings budget: SAFE leaves the partition alone. */
+    retained.dfu_pending = DFU_PENDING;
+    retained_seal();
+    assert(!safe_mode_bt_settings_begin() && retained.dfu_pending == DFU_PENDING);
+    retained.dfu_pending = DFU_IDLE;
+    retained_seal();
+    assert(safe_mode_bt_settings_begin());
+    boot(0, true); /* a power cycle starts a fresh trial without the guard */
+    assert(!active && !(retained.telemetry_blocked & GUARD_BT_SETTINGS) && retained_valid());
+
+    retained.telemetry_blocked = 8;
     retained_seal();
     assert(!retained_valid());
     new_trial();

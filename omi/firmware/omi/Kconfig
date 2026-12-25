@@ -2,6 +2,37 @@ source "Kconfig.zephyr"
 
 menu "Omi Features Configuration"
 
+config OMI_REQUIRE_BLE_ENCRYPTION
+    bool "Require a bonded, encrypted BLE link for user data, control and firmware updates"
+    depends on BT_SMP
+    default y
+    help
+        "Encryption-required permissions on every characteristic that carries
+         user content (live and stored audio, button and motion events) or
+         changes device state (settings, time sync, haptics, speaker, power),
+         and on MCUmgr SMP. Device Information, Battery, the features bitmap
+         and the read-only diagnostics stay readable without pairing. SAFE
+         recovery opens MCUmgr SMP, so any phone can repair the pendant.
+
+         Pairing is Just Works (Security Level 2): Omi has no display or
+         keypad. The first phone to pair owns the pendant, and no other phone
+         can pair until that owner is released (pairing_policy.h).
+
+         Custom firmware builds may turn this off. The owner can install a
+         custom image over their own link: omi/firmware/docs/cv1-owner-firmware.md."
+
+config OMI_BLE_OPEN_MODE
+    bool "Developer open mode"
+    depends on OMI_REQUIRE_BLE_ENCRYPTION
+    default n
+    help
+        "A persistent owner switch that also serves live audio, the audio
+         codec and button events on a separate developer service without
+         pairing, for tools that cannot bond. Turned on only from a bonded
+         link plus a confirming tap on the pendant, and off from a bonded link
+         or by the reset gesture. Firmware update, the storage clear command,
+         bond changes and the switch itself stay protected while it is on."
+
 config OMI_CODEC_OPUS
     bool "Opus Audio Codec"
     help

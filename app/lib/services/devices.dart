@@ -5,6 +5,7 @@ import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/saved_pendant_reconnect.dart';
+import 'package:omi/services/devices/secure_link.dart';
 import 'package:omi/services/devices/transports/native_ble_transport.dart';
 
 import 'package:omi/backend/preferences.dart';
@@ -37,6 +38,10 @@ class OmiFeatures {
   static const int ledDimming = 1 << 7;
   static const int micGain = 1 << 8;
   static const int captureMute = 1 << 10;
+
+  /// Firmware rejects audio, storage, settings and controls until the phone
+  /// has bonded and the link is encrypted.
+  static const int encryptedLink = 1 << 12;
 }
 
 abstract class IDeviceServiceSubsciption {
@@ -63,7 +68,7 @@ class DeviceService {
         final device = SharedPreferencesUtil().btDevice;
         return device.id.isNotEmpty && device.locator?.kind == TransportKind.bluetooth ? device.id : null;
       },
-      blocked: (id) => _staleBondRecoveryRequired || reconnectPaused || _manuallyDisconnected(id),
+      blocked: (id) => staleBondRecoveryRequiredFor(id) || reconnectPaused || _manuallyDisconnected(id),
       connected: (id) => _connections[id]?.status == DeviceConnectionState.connected,
       configure: _configureSavedReconnect,
       connect: (id, legacy) async {
@@ -101,7 +106,7 @@ class DeviceService {
   bool _manuallyDisconnected(String id) =>
       !savedReconnect.killed && SharedPreferencesUtil().getStringList('manualBleDisconnects').contains(id);
 
-  bool canAutoReconnectDevice(String id) => !_staleBondRecoveryRequired && !_manuallyDisconnected(id);
+  bool canAutoReconnectDevice(String id) => !staleBondRecoveryRequiredFor(id) && !_manuallyDisconnected(id);
 
   void _setManualDisconnect(String id, bool disconnected) {
     if (savedReconnect.killed) return;
@@ -123,7 +128,7 @@ class DeviceService {
   Future<void> reconnectSavedDevice(String trigger, {bool userInitiated = false}) async {
     if (userInitiated) {
       final id = savedReconnect.target();
-      if (id != null && !_staleBondRecoveryRequired && !reconnectPaused) {
+      if (id != null && !staleBondRecoveryRequiredFor(id) && !reconnectPaused) {
         _clearManualDisconnect(id);
       }
     }
@@ -157,17 +162,26 @@ class DeviceService {
 
   DeviceServiceStatus get status => _status;
 
-  /// When iOS reports a stale bond (pairing_lost / CB error 14), automatic reconnect
-  /// loops are blocked until the user forgets the device in Settings and explicitly retries.
-  bool _staleBondRecoveryRequired = false;
-  bool get staleBondRecoveryRequired => _staleBondRecoveryRequired;
+  /// A device whose pairing failed (a stale key, or a pendant that refused or
+  /// cancelled pairing) keeps automatic reconnects blocked until the user
+  /// retries it explicitly. Scoped to that device: other devices reconnect.
+  final Map<String, PairingLoss> _pairingRecovery = {};
 
-  void requireStaleBondRecovery() {
-    _staleBondRecoveryRequired = true;
+  bool staleBondRecoveryRequiredFor(String deviceId) => pairingRecoveryFor(deviceId) == PairingLoss.staleKey;
+
+  /// Why [deviceId] needs recovery, or null.
+  PairingLoss? pairingRecoveryFor(String deviceId) => _pairingRecovery[deviceId.toUpperCase()];
+
+  /// Recovery state of the saved device.
+  bool get staleBondRecoveryRequired => staleBondRecoveryRequiredFor(SharedPreferencesUtil().btDevice.id);
+
+  void requireStaleBondRecovery(String deviceId, [PairingLoss loss = PairingLoss.staleKey]) {
+    _pairingRecovery[deviceId.toUpperCase()] = loss;
   }
 
-  void clearStaleBondRecoveryRequirement() {
-    _staleBondRecoveryRequired = false;
+  /// Clears [deviceId], or every device when null.
+  void clearStaleBondRecoveryRequirement([String? deviceId]) {
+    deviceId == null ? _pairingRecovery.clear() : _pairingRecovery.remove(deviceId.toUpperCase());
   }
 
   DateTime? _firstConnectedAt;
@@ -386,6 +400,7 @@ class DeviceService {
     String deviceId,
     DeviceConnectionState state,
   ) {
+    if (state == DeviceConnectionState.connected) clearStaleBondRecoveryRequirement(deviceId);
     if (state != DeviceConnectionState.connecting) {
       savedReconnect.stateChanged(deviceId, state == DeviceConnectionState.connected);
     }
@@ -432,8 +447,8 @@ class DeviceService {
         "ensureConnection $deviceId ${existing?.status} $force",
       );
 
-      if (_staleBondRecoveryRequired) {
-        Logger.debug('ensureConnection blocked: stale iOS BLE bond recovery required');
+      if (staleBondRecoveryRequiredFor(deviceId)) {
+        Logger.debug('ensureConnection blocked: pairing recovery required for $deviceId');
         return null;
       }
 
@@ -516,7 +531,7 @@ class DeviceService {
     if (requireNativeRelease ||
         userInitiated ||
         reconnectPaused ||
-        _staleBondRecoveryRequired ||
+        staleBondRecoveryRequiredFor(deviceId) ||
         _manuallyDisconnected(deviceId)) {
       // Explicit retirement precedes transport release. Capture recovery leaves
       // native saved intent armed even if its Dart continuation is cancelled.
@@ -601,7 +616,7 @@ class DeviceService {
     }
     _savedReconnectDevices.remove(deviceId);
     if (cancelled()) return;
-    clearStaleBondRecoveryRequirement();
+    clearStaleBondRecoveryRequirement(deviceId);
     if (_connections.containsKey(deviceId)) {
       await _teardownConnection(deviceId);
     } else {

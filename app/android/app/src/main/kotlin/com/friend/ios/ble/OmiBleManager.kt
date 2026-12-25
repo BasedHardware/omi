@@ -35,7 +35,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
  * Queue callbacks and CCCD operations run on mainHandler; audio callbacks stay on binder threads.
  */
 @SuppressLint("MissingPermission")
-class OmiBleManager private constructor(private val application: Application) {
+class OmiBleManager internal constructor(private val application: Application) {
 
     internal val savedReconnect = BleSavedReconnect()
     internal val ringReadDiagnostics = RingReadDiagnostics()
@@ -43,7 +43,7 @@ class OmiBleManager private constructor(private val application: Application) {
     companion object {
         private const val TAG = "OmiBle"
         private const val RSSI_HISTORY_LIMIT = 120
-        private const val BOND_TIMEOUT_MS = 15000L // 15s — bond request timeout
+        private const val BOND_TIMEOUT_MS = 30000L // 30s: time to answer the system pairing prompt
         private const val PREFS_BATTERY = "battery_history"
         private val BATTERY_LEVEL_CHAR_UUID = UUID.fromString("00002a19-0000-1000-8000-00805f9b34fb")
         private const val DIAGNOSTICS_SERVICE = "19b10040-e8f2-537e-4f6c-d104768a1214"
@@ -229,38 +229,82 @@ class OmiBleManager private constructor(private val application: Application) {
         }
     }
 
-    private var bondCompletionCallback: ((Boolean) -> Unit)? = null
-    private var bondTimeoutRunnable: Runnable? = null
-    private var bondingAddress: String? = null
+    /** Bond waiters per address and GATT generation (SecureLinkPolicy.kt). */
+    private val bondWaiters = BondWaiters()
+    private val bondTimeouts = HashMap<Pair<String, Int>, Runnable>()
 
     private val bondStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
-            val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
-            val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
-            val address = device.address.uppercase()
+            handleBondStateIntent(intent)
+        }
+    }
 
-            Log.i(TAG, "Bond state changed: $address → $bondState")
-            if (address != bondingAddress) return
-            when (bondState) {
-                BluetoothDevice.BOND_BONDED -> {
-                    Log.i(TAG, "Bonding complete for $address")
-                    bondingAddress = null
-                    bondTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-                    bondTimeoutRunnable = null
-                    bondCompletionCallback?.invoke(true)
-                    bondCompletionCallback = null
+    internal fun handleBondStateIntent(intent: Intent) {
+        if (intent.action != BluetoothDevice.ACTION_BOND_STATE_CHANGED) return
+        @Suppress("deprecation")
+        val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
+        val bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.BOND_NONE)
+        val address = device.address.uppercase()
+        val liveGatt = connectedGatts[address] ?: return
+        val liveState = liveGatt.device.bondState
+        val generation = liveGatt.hashCode()
+
+        Log.i(TAG, "Bond state changed: $address → $bondState (live=$liveState)")
+        when (bondState) {
+            BluetoothDevice.BOND_BONDING -> {
+                if (liveState == BluetoothDevice.BOND_BONDING) {
+                    bondWaiters.bondingStarted(address, generation)
                 }
-                BluetoothDevice.BOND_NONE -> {
-                    Log.w(TAG, "Bonding failed/removed for $address")
-                    bondingAddress = null
-                    bondTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-                    bondTimeoutRunnable = null
-                    bondCompletionCallback?.invoke(false)
-                    bondCompletionCallback = null
+            }
+            BluetoothDevice.BOND_BONDED -> {
+                if (liveState != BluetoothDevice.BOND_BONDED) {
+                    Log.i(TAG, "Ignoring stale BOND_BONDED for $address (live=$liveState)")
+                    return
+                }
+                Log.i(TAG, "Bonding complete for $address")
+                finishBond(address, BondOutcome.BONDED, generation)
+            }
+            BluetoothDevice.BOND_NONE -> {
+                if (liveState != BluetoothDevice.BOND_NONE) {
+                    Log.i(TAG, "Ignoring stale BOND_NONE for $address (live=$liveState)")
+                    return
+                }
+                val reason = intent.getIntExtra(SecureLinkPolicy.EXTRA_UNBOND_REASON, -1)
+                Log.w(TAG, "Bonding failed/removed for $address (reason=$reason)")
+                finishBond(address, SecureLinkPolicy.fromUnbondReason(reason), generation, requireBonding = true)
+            }
+        }
+    }
+
+    private fun cancelBondTimeoutsFor(address: String, exceptGeneration: Int? = null) {
+        synchronized(bondTimeouts) {
+            val iterator = bondTimeouts.entries.iterator()
+            while (iterator.hasNext()) {
+                val (key, runnable) = iterator.next()
+                if (key.first == address && (exceptGeneration == null || key.second != exceptGeneration)) {
+                    mainHandler.removeCallbacks(runnable)
+                    iterator.remove()
                 }
             }
         }
+    }
+
+    private fun finishBond(address: String, outcome: BondOutcome, generation: Int? = null, requireBonding: Boolean = false) {
+        val targetGen = generation ?: bondWaiters.currentGeneration(address)
+        if (bondWaiters.complete(address, outcome, generation, requireBonding)) {
+            if (targetGen != null) {
+                synchronized(bondTimeouts) {
+                    bondTimeouts.remove(address to targetGen)?.let { mainHandler.removeCallbacks(it) }
+                }
+            } else {
+                cancelBondTimeoutsFor(address)
+            }
+        }
+    }
+
+    internal fun unregisterReceivers() {
+        try { application.unregisterReceiver(bondStateReceiver) } catch (_: Exception) {}
+        try { application.unregisterReceiver(adapterStateReceiver) } catch (_: Exception) {}
     }
 
     private val adapterStateReceiver = object : BroadcastReceiver() {
@@ -441,38 +485,67 @@ class OmiBleManager private constructor(private val application: Application) {
 
     // ── Bonding ──
 
+    /** Dart's requestBond (Limitless, and CV1 links native has already secured). */
     fun requestBond(address: String, completion: (Result<Boolean>) -> Unit) {
+        secureBond(address) { outcome -> completion(Result.success(outcome == BondOutcome.BONDED)) }
+    }
+
+    /**
+     * Bonds the current GATT generation of [address]. Requests for the same
+     * generation share one attempt; a bond the peripheral already started is
+     * awaited, not restarted (a second createBond() can spawn another pair
+     * dialog or restart SMP).
+     */
+    internal fun secureBond(address: String, completion: (BondOutcome) -> Unit) {
         val addr = address.uppercase()
-        val device = connectedGatts[addr]?.device
-        if (device == null) {
-            completion(Result.failure(Exception("Device not connected")))
+        val gatt = connectedGatts[addr]
+        if (gatt == null) {
+            completion(BondOutcome.DISCONNECTED)
             return
         }
-        val state = device.bondState
-        if (state == BluetoothDevice.BOND_BONDED) {
-            Log.i(TAG, "requestBond: $addr already bonded")
-            completion(Result.success(true))
+        val device = gatt.device
+        if (device.bondState == BluetoothDevice.BOND_BONDED) {
+            Log.i(TAG, "secureBond: $addr already bonded")
+            completion(BondOutcome.BONDED)
             return
         }
-        bondingAddress = addr
-        bondCompletionCallback = { bonded -> completion(Result.success(bonded)) }
-        val timeoutRunnable = Runnable {
-            bondTimeoutRunnable = null
-            bondingAddress = null
-            Log.w(TAG, "requestBond: $addr bond timeout")
-            bondCompletionCallback?.invoke(false)
-            bondCompletionCallback = null
-        }
-        bondTimeoutRunnable = timeoutRunnable
-        mainHandler.postDelayed(timeoutRunnable, BOND_TIMEOUT_MS)
-        if (state == BluetoothDevice.BOND_BONDING) {
-            // Peripheral already initiated SMP (firmware's bt_conn_set_security).
-            // Don't call createBond() again — it can spawn a second pair dialog or restart SMP.
-            Log.i(TAG, "requestBond: $addr already bonding, awaiting completion")
+        val generation = gatt.hashCode()
+        val bonding = device.bondState == BluetoothDevice.BOND_BONDING
+        if (!bondWaiters.add(addr, generation, bonding, completion)) {
+            Log.i(TAG, "secureBond: $addr joins the bond in progress")
             return
         }
-        Log.i(TAG, "requestBond: $addr initiating bond")
-        device.createBond()
+        val timeout = Runnable {
+            Log.w(TAG, "secureBond: $addr bond timeout (gen=$generation)")
+            synchronized(bondTimeouts) { bondTimeouts.remove(addr to generation) }
+            bondWaiters.complete(addr, BondOutcome.TIMEOUT, generation)
+        }
+        cancelBondTimeoutsFor(addr, exceptGeneration = generation)
+        synchronized(bondTimeouts) {
+            bondTimeouts.put(addr to generation, timeout)?.let { mainHandler.removeCallbacks(it) }
+        }
+        mainHandler.postDelayed(timeout, BOND_TIMEOUT_MS)
+        if (bonding) {
+            Log.i(TAG, "secureBond: $addr already bonding, awaiting completion")
+            return
+        }
+        Log.i(TAG, "secureBond: $addr initiating bond")
+        val started = device.createBond()
+        val liveState = device.bondState
+        if (liveState == BluetoothDevice.BOND_BONDED) {
+            finishBond(addr, BondOutcome.BONDED, generation)
+            return
+        }
+        if (liveState == BluetoothDevice.BOND_BONDING) {
+            bondWaiters.bondingStarted(addr, generation)
+            return
+        }
+        if (!started) {
+            // The stack would not start pairing (adapter busy, or a bond in
+            // progress elsewhere): an ordinary failure, retried on reconnect.
+            Log.w(TAG, "secureBond: createBond() refused for $addr")
+            finishBond(addr, BondOutcome.FAILED, generation)
+        }
     }
 
     // ── Characteristic operations ──
@@ -547,6 +620,29 @@ class OmiBleManager private constructor(private val application: Application) {
             onTimeout = { Log.w(TAG, "readCharacteristic timed out for $key") },
             onSettle = completion,
         ))
+    }
+
+    /**
+     * [readCharacteristic] bounded by [timeoutMs] from now, queue wait included. The
+     * completion runs once, on the main thread, after the GATT queue moved on.
+     */
+    internal fun readCharacteristicWithin(
+        address: String,
+        serviceUuid: String,
+        characteristicUuid: String,
+        timeoutMs: Long,
+        completion: (Result<ByteArray>) -> Unit
+    ) {
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val timeout = Runnable {
+            if (finished.compareAndSet(false, true)) completion(Result.failure(Exception("Read timed out")))
+        }
+        mainHandler.postDelayed(timeout, timeoutMs)
+        readCharacteristic(address, serviceUuid, characteristicUuid) { result ->
+            if (!finished.compareAndSet(false, true)) return@readCharacteristic
+            mainHandler.removeCallbacks(timeout)
+            mainHandler.post { completion(result) }
+        }
     }
 
     fun writeCharacteristic(
@@ -1024,11 +1120,9 @@ class OmiBleManager private constructor(private val application: Application) {
         transferPriority.end(addr)
         servicesDiscoveredFor.remove(addr)
         synchronized(this) { stopRssiTimer(addr) }
-        bondingAddress = null
-        bondTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
-        bondTimeoutRunnable = null
-        bondCompletionCallback?.invoke(false)
-        bondCompletionCallback = null
+        // Only this peripheral's bond wait ends; another device's continues.
+        finishBond(addr, BondOutcome.DISCONNECTED)
+        cancelBondTimeoutsFor(addr)
 
         val disconnectError = Exception("Peripheral disconnected")
         QueuedCharacteristicCommand.failAddress(readCompletions, addr, disconnectError)
@@ -1140,7 +1234,7 @@ class OmiBleManager private constructor(private val application: Application) {
         }
     }
 
-    private fun createGattCallback() = object : BluetoothGattCallback() {
+    internal fun createGattCallback() = object : BluetoothGattCallback() {
 
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) = dispatchGattCallback(gatt) {
             val address = gatt.device.address.uppercase()

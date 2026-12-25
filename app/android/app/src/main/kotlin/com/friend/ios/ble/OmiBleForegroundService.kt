@@ -56,6 +56,9 @@ class OmiBleForegroundService : Service() {
         private const val PREFS_USER_DISCONNECTED = "user_disconnected"
         private const val DFU_SERVICE_UUID = "00001530-1212-efde-1523-785feabcd123"
         private const val PREFS_DIAGNOSTICS = "ble_diagnostics"
+        private const val PREFS_SECURE_LINK = "ble_secure_link"
+        private const val PREFS_SECURE_LINK_PENDANTS = "pendants"
+        private const val SECURE_READ_TIMEOUT_MS = 10_000L
         private const val KEY_DISCONNECT_HISTORY = "disconnect_history"
         private const val KEY_RECONNECT_COUNT = "reconnect_count"
         private const val KEY_FAIL_TO_CONNECT_COUNT = "fail_to_connect_count"
@@ -171,7 +174,13 @@ class OmiBleForegroundService : Service() {
          *  callback reports CONNECTED. Used to distinguish fail-to-connect from
          *  an established link dropping. Independent of hasEverConnected which
          *  tracks the full device lifetime. */
-        var currentAttemptEstablished: Boolean = false
+        var currentAttemptEstablished: Boolean = false,
+        /** GATT generation whose link security was classified (secured, or legacy firmware). */
+        var classifiedGattHash: Int? = null,
+        /** GATT generation whose security check is in flight; a replay joins it. */
+        var securingGattHash: Int? = null,
+        /** Set when pairing failed on this device: the disconnect reports it and no retry runs until Dart re-manages. */
+        var pairingFailure: String? = null,
     ) {
         internal val reconnectDiagnostics = BleReconnectDiagnostics()
     }
@@ -282,9 +291,11 @@ class OmiBleForegroundService : Service() {
                 Log.w(TAG, "No services discovered for $addr")
             }
             val readDiagnostics = { readFirmwareDiagnosticsIfDue(addr) }
+            managed.classifiedGattHash = null
+            managed.securingGattHash = null
 
-            if (managed.requiresBond) {
-                bleManager.requestBond(addr) { result ->
+            when {
+                managed.requiresBond -> bleManager.requestBond(addr) { result ->
                     if (bleManager.connectedGatts[addr] !== gatt) return@requestBond
                     val bonded = result.getOrDefault(false)
                     Log.i(TAG, "Bond result for $addr: $bonded")
@@ -294,13 +305,114 @@ class OmiBleForegroundService : Service() {
                     }
                     requestMtuThenNotifyReady(addr, gatt, services, readDiagnostics)
                 }
-            } else {
-                requestMtuThenNotifyReady(addr, gatt, services, readDiagnostics)
+                hasOmiFeatures(services) -> secureOmiLink(addr, gatt, services, readDiagnostics)
+                else -> requestMtuThenNotifyReady(addr, gatt, services, readDiagnostics)
             }
         }
     }
 
     // ── Post-discovery pipeline ──
+
+    private fun hasOmiFeatures(services: List<BleService>): Boolean = services.any { service ->
+        service.uuid.equals(SecureLinkPolicy.FEATURES_SERVICE, ignoreCase = true) &&
+            service.characteristicUuids.any { it.equals(SecureLinkPolicy.FEATURES_CHAR, ignoreCase = true) }
+    }
+
+    private fun isCurrentLink(addr: String, gatt: BluetoothGatt): Boolean =
+        managedDevices.containsKey(addr) && bleManager.connectedGatts[addr] === gatt
+
+    private fun isSecureLinkPendant(addr: String): Boolean =
+        getSharedPreferences(PREFS_SECURE_LINK, MODE_PRIVATE).getStringSet(PREFS_SECURE_LINK_PENDANTS, emptySet())
+            ?.contains(addr) == true
+
+    private fun rememberSecureLinkPendant(addr: String) {
+        val prefs = getSharedPreferences(PREFS_SECURE_LINK, MODE_PRIVATE)
+        val pendants = prefs.getStringSet(PREFS_SECURE_LINK_PENDANTS, emptySet()).orEmpty().toMutableSet()
+        if (pendants.add(addr)) prefs.edit().putStringSet(PREFS_SECURE_LINK_PENDANTS, pendants).apply()
+    }
+
+    /**
+     * Omi firmware with the encrypted-link feature (SecureLinkPolicy.kt) is
+     * reported ready, and gets its background audio subscription, only after
+     * this GATT generation is bonded and a protected read succeeded on it.
+     * Older firmware is reported ready as before. A features read that fails
+     * is not taken as legacy: the link reconnects instead.
+     */
+    private fun secureOmiLink(addr: String, gatt: BluetoothGatt, services: List<BleService>, afterReady: () -> Unit) {
+        managedDevices[addr]?.securingGattHash = gatt.hashCode()
+        bleManager.readCharacteristicWithin(
+            addr, SecureLinkPolicy.FEATURES_SERVICE, SecureLinkPolicy.FEATURES_CHAR, SECURE_READ_TIMEOUT_MS,
+        ) { result ->
+            if (!isCurrentLink(addr, gatt)) return@readCharacteristicWithin
+            val features = result.getOrNull()?.let { SecureLinkPolicy.featuresFrom(it) }
+            val secure = when {
+                features != null -> features and SecureLinkPolicy.ENCRYPTED_LINK_FEATURE != 0
+                isSecureLinkPendant(addr) -> true
+                else -> null
+            }
+            when (secure) {
+                null -> failSecureLink(addr, null, "features_unreadable")
+                false -> {
+                    managedDevices[addr]?.let { it.classifiedGattHash = gatt.hashCode(); it.securingGattHash = null }
+                    requestMtuThenNotifyReady(addr, gatt, services, afterReady)
+                }
+                true -> {
+                    rememberSecureLinkPendant(addr)
+                    bleManager.secureBond(addr) { outcome ->
+                        if (!isCurrentLink(addr, gatt)) return@secureBond
+                        if (outcome != BondOutcome.BONDED) {
+                            failSecureLink(addr, SecureLinkPolicy.pairingFailureReason(outcome), "bond_${outcome.name.lowercase()}")
+                            return@secureBond
+                        }
+                        verifySecureLink(addr, gatt, services, afterReady)
+                    }
+                }
+            }
+        }
+    }
+
+    /** A bond on the phone is not proof: read an encrypted characteristic on this link. */
+    private fun verifySecureLink(
+        addr: String,
+        gatt: BluetoothGatt,
+        services: List<BleService>,
+        afterReady: () -> Unit,
+        attempt: Int = 0,
+    ) {
+        bleManager.readCharacteristicWithin(
+            addr, SecureLinkPolicy.PROBE_SERVICE, SecureLinkPolicy.PROBE_CHAR, SECURE_READ_TIMEOUT_MS,
+        ) { probe ->
+            if (!isCurrentLink(addr, gatt)) return@readCharacteristicWithin
+            val liveBondState = gatt.device.bondState
+            val error = probe.exceptionOrNull()?.message
+            when (SecureLinkPolicy.decideProbeOutcome(error, attempt, liveBondState)) {
+                ProbeDecision.ADMIT -> {
+                    managedDevices[addr]?.let { it.classifiedGattHash = gatt.hashCode(); it.securingGattHash = null; it.retryCount = 0 }
+                    requestMtuThenNotifyReady(addr, gatt, services, afterReady)
+                }
+                ProbeDecision.RETRY -> {
+                    val delayMs = SecureLinkPolicy.PROBE_RETRY_DELAYS_MS.getOrElse(attempt) {
+                        SecureLinkPolicy.PROBE_RETRY_DELAYS_MS.last()
+                    }
+                    Log.w(TAG, "Secure link probe retry ${attempt + 1}/${SecureLinkPolicy.PROBE_MAX_ATTEMPTS} for $addr (bond=$liveBondState, err=$error)")
+                    handler.postDelayed({
+                        if (!isCurrentLink(addr, gatt)) return@postDelayed
+                        verifySecureLink(addr, gatt, services, afterReady, attempt + 1)
+                    }, delayMs)
+                }
+                ProbeDecision.FAIL_PAIRING_LOST -> failSecureLink(addr, "pairing_lost", "probe_rejected")
+                ProbeDecision.FAIL_ORDINARY -> failSecureLink(addr, null, "probe_failed")
+            }
+        }
+    }
+
+    /** [reason] null is an ordinary failure: the link reconnects and pairing is retried. */
+    private fun failSecureLink(addr: String, reason: String?, detail: String) {
+        Log.w(TAG, "Secure link not established for $addr: $detail")
+        logBle(addr, "secure_link_failed", detail)
+        managedDevices[addr]?.let { it.pairingFailure = reason; it.securingGattHash = null }
+        bleManager.disconnectGatt(addr)
+    }
 
     private fun readFirmwareDiagnosticsIfDue(address: String) {
         val epoch = DeviceHealthPersistence.epoch(this)
@@ -354,8 +466,20 @@ class OmiBleForegroundService : Service() {
         }, MTU_REQUEST_DELAY_MS)
     }
 
+    /**
+     * Reports [gatt] ready, and starts background audio on it, only while it is
+     * the current link and, for an Omi with the features characteristic, the link
+     * whose security was classified.
+     */
     private fun fireDeviceReady(addr: String, gatt: BluetoothGatt, services: List<BleService>): Boolean {
         if (bleManager.connectedGatts[addr] !== gatt || bleManager.connectionListener !== connectionListener) return false
+        val managed = managedDevices[addr]
+        val gated = managed != null && !managed.requiresBond && hasOmiFeatures(services)
+        if (gated && managed?.classifiedGattHash != gatt.hashCode()) {
+            Log.w(TAG, "Ready for $addr dropped: the link is not secured")
+            logBle(addr, "ready_dropped", "unsecured")
+            return false
+        }
 
         ensureBackgroundAudioSubscription(addr, services)
         reportSavedReconnect(addr, "connected")
@@ -402,8 +526,23 @@ class OmiBleForegroundService : Service() {
         val services = gatt.services
 
         if (!services.isNullOrEmpty()) {
+            val mapped = mapGattServices(services)
+            val managed = managedDevices[addr]
+            // A replayed ready is held to the same rule as a fresh one.
+            if (managed != null && !managed.requiresBond && hasOmiFeatures(mapped) &&
+                managed.classifiedGattHash != gatt.hashCode()
+            ) {
+                if (managed.securingGattHash == gatt.hashCode()) {
+                    // The in-flight check reports ready for this link when it finishes.
+                    Log.i(TAG, "notifyReadyForConnectedGatt: $addr already being secured")
+                    return true
+                }
+                Log.i(TAG, "notifyReadyForConnectedGatt: securing $addr before ready")
+                secureOmiLink(addr, gatt, mapped) { readFirmwareDiagnosticsIfDue(addr) }
+                return true
+            }
             Log.i(TAG, "notifyReadyForConnectedGatt: re-emitting ready for $addr (${services.size} services)")
-            return fireDeviceReady(addr, gatt, mapGattServices(services))
+            return fireDeviceReady(addr, gatt, mapped)
         }
 
         Log.i(TAG, "notifyReadyForConnectedGatt: rediscovering services for already-connected $addr")
@@ -430,6 +569,7 @@ class OmiBleForegroundService : Service() {
         val addr = address.uppercase()
         Log.i(TAG, "manageDevice: $addr (requiresBond=$requiresBond)")
         if (bleManager.savedReconnect.isBlocked(addr)) return
+        managedDevices[addr]?.pairingFailure = null
         if (!prepareManagedDevice(addr, requiresBond)) return
 
         if (bleManager.isPeripheralConnected(addr)) {
@@ -473,6 +613,7 @@ class OmiBleForegroundService : Service() {
             val addr = address.uppercase()
             val managed = managedDevices[addr] ?: return
             if ((managed.pairingLost && bleManager.savedReconnect.isEnabled(addr)) || bleManager.savedReconnect.isBlocked(addr)) return
+            if (managed.pairingFailure != null) return
             if (!isBluetoothEnabled || bleManager.isPeripheralConnected(addr)) return
 
             val current = bleManager.connectedGatts[addr]
@@ -536,6 +677,8 @@ class OmiBleForegroundService : Service() {
     fun onConnectRequest(address: String, requiresBond: Boolean, source: String) {
         val addr = address.uppercase()
         if (bleManager.savedReconnect.isBlocked(addr)) return
+        // Dart asks for a device whose pairing failed only once the user acted on the guidance.
+        if (source == "Dart") managedDevices[addr]?.pairingFailure = null
         if (source == "Dart" && bleManager.savedReconnect.isEnabled(addr)) {
             if (!prepareManagedDevice(addr, requiresBond)) return
         }
@@ -634,7 +777,9 @@ class OmiBleForegroundService : Service() {
         val retrying = handleRetryLogic(addr, status, discoveryBackoffMs)
         val userDisconnected = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
             .getBoolean(PREFS_USER_DISCONNECTED, false)
-        val error = BleDisconnectReason.connectionErrorFromStatus(status, retrying, isManual = userDisconnected)
+        val pairingFailure = managedDevices[addr]?.pairingFailure
+        val error = pairingFailure?.takeUnless { userDisconnected }
+            ?: BleDisconnectReason.connectionErrorFromStatus(status, retrying, isManual = userDisconnected)
 
 
         val managed = managedDevices[addr]
@@ -670,6 +815,10 @@ class OmiBleForegroundService : Service() {
         val addr = address.uppercase()
         val managed = managedDevices[addr] ?: return false
 
+        if (managed.pairingFailure != null) {
+            reportSavedReconnect(addr, "failed:pairing_lost")
+            return false
+        }
         if (status == 137) managed.pairingLost = true
         reportSavedReconnect(addr, if (status == 137) "failed:pairing_lost" else "failed:gatt")
         if (isDestroying || (managed.pairingLost && bleManager.savedReconnect.isEnabled(addr)) || status == -1 || status == 137 || !isBluetoothEnabled) return false
@@ -737,12 +886,15 @@ class OmiBleForegroundService : Service() {
 
             val managed = managedDevices[address] ?: return
 
+            val liveState = bleManager.connectedGatts[address]?.device?.bondState ?: device.bondState
             when (bondState) {
                 BluetoothDevice.BOND_BONDED -> {
+                    if (liveState != BluetoothDevice.BOND_BONDED) return
                     Log.i(TAG, "Bond completed for $address")
                     managed.retryCount = 0
                 }
                 BluetoothDevice.BOND_NONE -> {
+                    if (liveState != BluetoothDevice.BOND_NONE) return
                     Log.w(TAG, "Bond removed/failed for $address")
                 }
             }

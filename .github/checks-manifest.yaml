@@ -525,6 +525,18 @@ checks:
     triggers: ["scripts/pre-push", "scripts/pre-push-diff-base", "scripts/test-pre-push-diff-base.sh", ".github/checks-manifest.yaml"]
     lanes: ["local", "ci"]
     reason: "pre-push check selection must use the final PR diff rather than a stale remote feature tip"
+  - id: firmware-ble-link-security
+    command: ["python3", ".github/scripts/check_firmware_ble_permissions.py"]
+    triggers: ["omi/firmware/omi/src/**", "omi/firmware/omi/omi.conf", ".github/scripts/check_firmware_ble_permissions.py"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "CV1 link permissions, the one-owner bond settings and the SAFE update channel can each be undone by a merge or a one-line config change that no build or host test notices."
+  - id: firmware-ble-policy-tests
+    command: ["bash", "omi/firmware/omi/tests/run_ble_policy_tests.sh"]
+    triggers: ["omi/firmware/omi/src/**", "omi/firmware/omi/tests/**", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["linux", "macos"]
+    reason: "Who may pair, the reset gesture, a bond clear cut by a power loss, developer access and SAFE settings recovery; each decides whether an owner can still reach their pendant."
   - id: firmware-safe-mode-host
     command: ["make", "-C", "omi/firmware/tests", "test"]
     triggers: ["omi/firmware/omi/**", "omi/firmware/boards/omi/**", "omi/firmware/tests/**", "omi/firmware/tools/cv1/jig_gestures*", "omi/firmware/tools/cv1/test_jig_gestures.py"]
@@ -1279,6 +1291,12 @@ checks:
     lanes: ["local", "ci"]
     platforms: ["macos"]
     reason: "Debug-dev must keep watch signing disabled for account-free simulator builds while Profile-dev/Release-dev stay signed with the dev identity and per-flavor CocoaPods configuration"
+  - id: ios-ble-secure-link
+    command: ["ruby", "app/ios/test/omi_ble_secure_link_test.rb"]
+    triggers: ["app/ios/Runner/Ble/OmiBleSecureLink.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/test/omi_ble_secure_link_test.rb", ".github/checks-manifest.yaml"]
+    lanes: ["local", "ci"]
+    platforms: ["macos"]
+    reason: "Restored capture must wait for a protected read on the current link; without the test, a half-finished pairing after a relaunch looks connected and records nothing."
   - id: ios-ble-pairing-policy
     command: ["ruby", "app/ios/test/omi_ble_pairing_policy_test.rb"]
     triggers: ["app/ios/Runner/Ble/OmiBlePairingPolicy.swift", "app/ios/Runner/Ble/OmiBleManager.swift", "app/ios/test/omi_ble_pairing_policy_test.rb", "app/ios/Runner.xcodeproj/project.pbxproj", ".github/checks-manifest.yaml"]

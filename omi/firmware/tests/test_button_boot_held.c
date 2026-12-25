@@ -58,6 +58,12 @@ static int sim_btn_pin;
 static bool sim_charging;
 static bool btn_configured_input;
 static unsigned power_off_requests;
+static unsigned bond_resets;
+static unsigned single_taps;
+static int64_t single_tap_press_ms;
+static bool sim_link_secure = true;
+static bool sim_tap_consumed; /* the tap confirmed a developer-access request */
+static unsigned dev_notifies;
 static unsigned work_reschedules;
 static unsigned notify_count;
 static uint8_t last_notify_code;
@@ -227,6 +233,31 @@ void transport_request_power_off(void)
     power_off_requests++;
 }
 
+bool ble_link_secure(struct bt_conn *conn)
+{
+    return conn != NULL && sim_link_secure;
+}
+
+bool ble_pairing_single_tap(int64_t press_ms)
+{
+    single_taps++;
+    single_tap_press_ms = press_ms;
+    return sim_tap_consumed;
+}
+
+void ble_pairing_reset(void)
+{
+    bond_resets++;
+}
+
+void ble_dev_button(struct bt_conn *conn, const void *data, uint16_t len)
+{
+    ARG_UNUSED(conn);
+    ARG_UNUSED(data);
+    ARG_UNUSED(len);
+    dev_notifies++;
+}
+
 int transport_off(void)
 {
     return 0;
@@ -280,6 +311,7 @@ int app_sd_off(void)
 }
 
 /* Compile production button.c verbatim against the doubles above. */
+#define CONFIG_OMI_BLE_OPEN_MODE 1
 #include "../omi/src/lib/core/button.c"
 
 static void reset_env(int initial_pin, bool charging)
@@ -296,6 +328,13 @@ static void reset_env(int initial_pin, bool charging)
     sim_charging = charging;
     z_stub_now_ms = 0;
     power_off_requests = 0;
+    bond_resets = 0;
+    single_taps = 0;
+    single_tap_press_ms = 0;
+    sim_link_secure = true;
+    sim_tap_consumed = false;
+    dev_notifies = 0;
+    memset(&unpair_arm, 0, sizeof(unpair_arm));
     work_reschedules = 0;
     notify_count = 0;
     last_notify_code = 0;
@@ -434,12 +473,94 @@ static void test_released_at_boot_long_press_works_immediately(void)
     CHECK(test_conn.refs == 0);
 }
 
+static void hold_for(bool pressed, int ticks)
+{
+    sim_btn_pin = pressed ? 1 : 0;
+    for (int i = 0; i < ticks; i++) {
+        step_poll(BUTTON_CHECK_INTERVAL);
+    }
+}
+
+static void double_tap(void)
+{
+    hold_for(true, 2);
+    hold_for(false, 5);
+    hold_for(true, 2);
+    hold_for(false, 1);
+}
+
+/* A hold that starts within 5 s of a double tap releases the pendant from its
+ * owner and leaves the button live; the next plain hold powers off. */
+static void test_double_tap_then_hold_releases_owner(void)
+{
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+
+    double_tap();
+    CHECK(last_notify_code == DOUBLE_TAP);
+    hold_for(false, 20); /* 800 ms later */
+    hold_for(true, 76);  /* 3040 ms */
+    CHECK(bond_resets == 1);
+    CHECK(power_off_requests == 0);
+    CHECK(button_work.scheduled);
+
+    hold_for(false, 5);
+    hold_for(true, 76);
+    CHECK(bond_resets == 1);
+    CHECK(power_off_requests == 1);
+}
+
+static void test_double_tap_then_late_hold_powers_off(void)
+{
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+
+    double_tap();
+    hold_for(false, 130); /* 5200 ms */
+    hold_for(true, 76);
+    CHECK(bond_resets == 0);
+    CHECK(power_off_requests == 1);
+}
+
+/* Button events reach only a secure link, and a tap that confirmed a
+ * developer-access request is not also an app gesture. */
+static void test_single_tap_needs_secure_link_and_can_confirm(void)
+{
+    reset_env(0, false);
+    CHECK(button_init() == 0);
+    sim_link_secure = false;
+    int64_t pressed_at = z_stub_now_ms + BUTTON_CHECK_INTERVAL;
+    hold_for(true, 2);
+    hold_for(false, 16);
+    CHECK(single_taps == 1);
+    CHECK(single_tap_press_ms == pressed_at);
+    CHECK(notify_count == 0);
+    CHECK(dev_notifies == 1);
+
+    sim_link_secure = true;
+    hold_for(true, 2);
+    hold_for(false, 16);
+    CHECK(single_taps == 2);
+    CHECK(notify_count == 1);
+    CHECK(last_notify_code == SINGLE_TAP);
+
+    sim_tap_consumed = true;
+    hold_for(true, 2);
+    hold_for(false, 16);
+    CHECK(single_taps == 3);
+    CHECK(notify_count == 1);
+    CHECK(power_off_requests == 0 && bond_resets == 0);
+}
+
 int main(void)
 {
     test_init_states_pressed_vs_released();
     test_jammed_boot_hold_then_release_and_gestures(false);
     test_jammed_boot_hold_then_release_and_gestures(true);
     test_released_at_boot_long_press_works_immediately();
-    puts("button.c boot-held init, jammed hold (off/on charger), release and post-release gestures passed");
+    test_double_tap_then_hold_releases_owner();
+    test_double_tap_then_late_hold_powers_off();
+    test_single_tap_needs_secure_link_and_can_confirm();
+    puts("button.c boot-held init, jammed hold, post-release gestures, owner release and secure-link events passed");
     return 0;
 }

@@ -86,8 +86,10 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
 
     if (widget.isRollback) {
       final bootloaderSha256 = await readConnectedBootloaderSha256(device.id);
-      final answered = await _answered(
-          () => getStableVersion(deviceModelNumber: device.modelNumber, bootloaderSha256: bootloaderSha256));
+      final answered = await _answered(() => getStableVersion(
+          deviceModelNumber: device.modelNumber,
+          bootloaderSha256: bootloaderSha256,
+          serialNumber: device.serialNumber));
       if (!answered) return _failCheck();
       final stableVersion = DeviceUtils.normalizeFirmwareVersion(latestFirmwareDetails['version']);
       final current = DeviceUtils.normalizeFirmwareVersion(device.firmwareRevision);
@@ -132,6 +134,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
             hardwareRevision: device.hardwareRevision,
             manufacturerName: device.manufacturerName,
             serialNumber: device.serialNumber,
+            deviceId: device.id,
             bootloaderSha256: bootloaderSha256,
           ));
       if (!answered) return _failCheck();
@@ -242,8 +245,9 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
 
   /// "Do not close the app…" — shown before the update starts (in the pre-flight sheet) and while
   /// it runs.
-  Widget _warningCard(String text) {
+  Widget _warningCard(String text, {Key? key}) {
     return Container(
+      key: key,
       padding: const EdgeInsets.all(OmiSpacing.md),
       decoration: BoxDecoration(
         color: OmiColors.warning.withValues(alpha: 0.12),
@@ -308,7 +312,10 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
           ),
         ),
         const SizedBox(height: OmiSpacing.md),
-        _warningCard(context.l10n.firmwareUpdateWarning),
+        _warningCard(
+          awaitingPostUpgradePairing ? context.l10n.firmwarePairPrompt : context.l10n.firmwareUpdateWarning,
+          key: awaitingPostUpgradePairing ? const Key('firmware_post_upgrade_pairing_guidance') : null,
+        ),
       ],
     );
   }
@@ -358,13 +365,21 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
   /// A failed update says why, whether the device is safe, and what to do next (onboarding-home #16).
   Widget _buildFailedSection(FirmwareUpdateFailure failure) {
     final batteryWarning = _batteryWarning();
+    final needsPairing = needsPostUpgradePairingGuidance(
+      device: widget.device,
+      fromVersion: widget.device?.firmwareRevision,
+      targetVersion: latestFirmwareDetails['version']?.toString(),
+    );
+    // Pairing again after this update is a normal step, not a failure.
+    final repair = needsPairing && failure == FirmwareUpdateFailure.noReconnect;
     final message = switch (failure) {
       FirmwareUpdateFailure.download => context.l10n.firmwareDownloadFailedMessage,
       FirmwareUpdateFailure.bluetoothOff => context.l10n.pairingBluetoothOff,
       FirmwareUpdateFailure.install => context.l10n.firmwareUpdateFailedMessage,
       FirmwareUpdateFailure.notInstalled =>
         firmwareNotInstalledMessage(context.l10n, widget.device, observedFirmwareVersion ?? ''),
-      FirmwareUpdateFailure.noReconnect => context.l10n.firmwareUpdateUnconfirmedMessage,
+      FirmwareUpdateFailure.noReconnect =>
+        needsPairing ? context.l10n.firmwarePostUpgradePairingGuidance : context.l10n.firmwareUpdateUnconfirmedMessage,
     };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -384,9 +399,11 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
                       shape: BoxShape.circle),
                   child: Center(
                       child: FaIcon(
-                          failure == FirmwareUpdateFailure.noReconnect
-                              ? FontAwesomeIcons.circleQuestion
-                              : FontAwesomeIcons.xmark,
+                          repair
+                              ? FontAwesomeIcons.arrowRotateLeft
+                              : failure == FirmwareUpdateFailure.noReconnect
+                                  ? FontAwesomeIcons.circleQuestion
+                                  : FontAwesomeIcons.xmark,
                           color:
                               failure == FirmwareUpdateFailure.noReconnect ? OmiColors.textSecondary : OmiColors.danger,
                           size: 32)),
@@ -395,9 +412,11 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
                 Semantics(
                     header: true,
                     child: Text(
-                        failure == FirmwareUpdateFailure.noReconnect
-                            ? context.l10n.firmwareUpdateUnconfirmedTitle
-                            : context.l10n.firmwareUpdateFailedTitle,
+                        repair
+                            ? context.l10n.firmwareReconnectTitle
+                            : failure == FirmwareUpdateFailure.noReconnect
+                                ? context.l10n.firmwareUpdateUnconfirmedTitle
+                                : context.l10n.firmwareUpdateFailedTitle,
                         style: OmiType.title3)),
                 const SizedBox(height: OmiSpacing.xs),
                 Text(
@@ -416,15 +435,17 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
         ],
         OmiButton(
           key: const Key('firmware_update_try_again'),
-          label: context.l10n.tryAgain,
+          label: repair ? context.l10n.reconnect : context.l10n.tryAgain,
           leading: const FaIcon(FontAwesomeIcons.arrowRotateLeft),
           expand: true,
-          onPressed: batteryWarning != null
-              ? null
-              : () {
-                  clearFirmwareFailure();
-                  _startUpdate();
-                },
+          onPressed: repair
+              ? () => reconnectToVerify(widget.device!)
+              : batteryWarning != null
+                  ? null
+                  : () {
+                      clearFirmwareFailure();
+                      _startUpdate();
+                    },
         ),
         const SizedBox(height: OmiSpacing.xs),
         OmiButton.secondary(
@@ -684,7 +705,7 @@ class _FirmwareUpdateState extends State<FirmwareUpdate> with FirmwareMixin {
 
   @override
   Widget build(BuildContext context) {
-    final busy = isDownloading || isInstalling;
+    final busy = isDownloading || isInstalling || isVerifying;
     final failure = updateFailure;
     return PopScope(
       canPop: !busy,

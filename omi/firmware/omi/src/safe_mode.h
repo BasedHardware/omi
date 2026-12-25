@@ -16,6 +16,12 @@ void safe_mode_sd_bus_init(void);
 int safe_mode_settings_set(const char *name, size_t len, settings_read_cb read_cb, void *arg);
 void safe_mode_settings_ready(int status);
 bool safe_mode_active(void);
+/* SAFE loads the owner's stored bond, so the owner's phone reconnects as usual.
+ * begin() arms a retained guard before the settings mount and the Bluetooth
+ * load; it returns false, so the caller uses RAM settings, when an earlier SAFE
+ * boot armed it and never reached end(). */
+bool safe_mode_bt_settings_begin(void);
+void safe_mode_bt_settings_end(void);
 void safe_mode_main_loop_ready(bool advertising);
 void safe_mode_poll(void);
 void safe_mode_run(void);

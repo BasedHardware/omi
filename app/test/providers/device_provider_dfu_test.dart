@@ -147,7 +147,11 @@ void main() {
         messenger.setMockMessageHandler(channel, (message) async {
           final reply = <Object?>[];
           if (method == 'getBluetoothState') reply.add('on');
-          if (method == 'manageDevice') scheduleMicrotask(() => BleBridge.instance.onDeviceReady(id, []));
+          if (method == 'manageDevice') {
+            // A pendant without the features characteristic: nothing to secure.
+            final services = [BleService(uuid: '180a', characteristicUuids: [])];
+            scheduleMicrotask(() => BleBridge.instance.onDeviceReady(id, services));
+          }
           if (method == 'isPeripheralConnected') reply.add(true);
           if (method == 'readCharacteristic') reply.add(Uint8List(0));
           if (method == 'configureSavedReconnect' || method == 'unmanageDevice') {

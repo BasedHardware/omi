@@ -1,51 +1,30 @@
 #!/usr/bin/env python3
-"""Check the patch against the actual pinned pub dependency."""
+"""The vendored mcumgr_flutter iOS plugin keeps its first-attempt initialization fix."""
 
-import json
 from pathlib import Path
-import tempfile
 import unittest
-from urllib.parse import unquote, urlparse
 
-from patch_mcumgr_ios_init import patch, patch_file
+SOURCE = Path(__file__).resolve().parents[1] / "packages/mcumgr_flutter/ios/Classes/SwiftMcumgrFlutterPlugin.swift"
 
 
-class McumgrIosInitPatchTest(unittest.TestCase):
+class McumgrIosInitTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        config = Path(__file__).resolve().parents[1] / ".dart_tool/package_config.json"
-        packages = json.loads(config.read_text())["packages"]
-        uri = next(pkg["rootUri"] for pkg in packages if pkg["name"] == "mcumgr_flutter")
-        parsed = urlparse(uri)
-        root = Path(unquote(parsed.path)) if parsed.scheme == "file" else config.parent / unquote(uri)
-        cls.source = (root / "ios/Classes/SwiftMcumgrFlutterPlugin.swift").read_bytes()
+        cls.source = SOURCE.read_text()
 
-    def test_pinned_source_is_patched_idempotently(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "SwiftMcumgrFlutterPlugin.swift"
-            path.write_bytes(self.source)
-            patch_file(path)
-            patched = path.read_bytes()
-            pattern = (
-                b"initManagerResultQueue.enqueue((call: call, result: result))\n"
-                b"            centralManager = CBCentralManager(delegate: self, queue: nil)"
-            )
-            self.assertIn(pattern, patched)
-            self.assertIn(b'transports?.contains("Bluetooth") == true', patched)
-            self.assertIn(b"retryRetrieval: false", patched)
-            patch_file(path)
-            self.assertEqual(path.read_bytes(), patched)
+    def test_the_request_is_queued_before_the_central_can_report_its_state(self):
+        self.assertIn(
+            "initManagerResultQueue.enqueue((call: call, result: result))\n"
+            "            centralManager = CBCentralManager(delegate: self, queue: nil)",
+            self.source,
+        )
+        self.assertNotIn("centralManager = CBCentralManager()", self.source)
 
-    def test_drift_leaves_source_untouched(self):
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "SwiftMcumgrFlutterPlugin.swift"
-            drifted = patch(self.source).replace(b"milliseconds(250)", b"milliseconds(251)")
-            path.write_bytes(drifted)
-            with self.assertRaisesRegex(ValueError, "Swift source changed"):
-                patch_file(path)
-            self.assertEqual(path.read_bytes(), drifted)
-        with self.assertRaises(ValueError):
-            patch(self.source + b"\n")
+    def test_an_accessory_grant_counts_and_a_missing_peripheral_is_retried_once(self):
+        self.assertIn('transports?.contains("Bluetooth") == true', self.source)
+        self.assertIn("case .unauthorized where !supportsAccessoryBluetooth", self.source)
+        self.assertEqual(self.source.count(".milliseconds(250)"), 1)
+        self.assertIn("retryRetrieval: false", self.source)
 
 
 if __name__ == "__main__":

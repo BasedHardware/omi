@@ -32,6 +32,7 @@ import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/local_recordings_provider.dart';
 import 'package:omi/providers/native_link_reconciler.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
+import 'package:omi/services/devices/pendant_pairing_dialog.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
 import 'package:omi/services/devices/firmware_device_session.dart';
@@ -39,6 +40,8 @@ import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/devices/device_pairing_state.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
+import 'package:omi/services/devices/secure_link.dart';
+import 'package:omi/services/devices/pairing_repair.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/services/retention_tuning.dart';
@@ -428,19 +431,31 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     notifyListeners();
   }
 
-  void _handlePairingLost() {
+  void _handlePairingLost(String deviceId, PairingLoss loss) async {
     final generation = _sessionGeneration;
-    ServiceManager.instance().device.requireStaleBondRecovery();
+    ServiceManager.instance().device.requireStaleBondRecovery(deviceId, loss);
+    // Recovery belongs to the device that failed. A device still being set up
+    // reports through its own connect attempt.
+    final pairedDeviceId = SharedPreferencesUtil().btDevice.id;
+    if (pairedDeviceId.isEmpty || pairedDeviceId.toUpperCase() != deviceId.toUpperCase()) return;
     stopDiscoveryScanning();
     updateConnectingStatus(false);
-    final pairedDeviceId = SharedPreferencesUtil().btDevice.id;
-    if (pairedDeviceId.isNotEmpty) {
-      unawaited(ServiceManager.instance().device.disconnectDevice(pairedDeviceId));
-    }
-    _showPairingLostDialog(generation);
+    await ServiceManager.instance()
+        .device
+        .disconnectDevice(pairedDeviceId, userInitiated: loss != PairingLoss.staleKey);
+    if (!_isCurrent(generation) || SharedPreferencesUtil().btDevice.id != pairedDeviceId) return;
+    final saved = SharedPreferencesUtil().btDevice;
+    final isOmiCv1SavedDevice =
+        saved.type == DeviceType.omi && DeviceUtils.isOmiCv1(modelNumber: saved.modelNumber, deviceName: saved.name);
+    _showPairingLostDialog(generation,
+        deviceId: deviceId,
+        pendantLoss:
+            (BleBridge.instance.isBondedLinkPendant(deviceId) || (loss == PairingLoss.staleKey && isOmiCv1SavedDevice))
+                ? loss
+                : null);
   }
 
-  void _showPairingLostDialog(int generation) {
+  void _showPairingLostDialog(int generation, {required String deviceId, required PairingLoss? pendantLoss}) {
     if (_pairingLostDialogShowing) return;
 
     void present() {
@@ -455,18 +470,36 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       showDialog<void>(
         context: context,
         barrierDismissible: false,
-        // One answer only (acknowledge), so an alert, not a confirmation.
-        builder: (dialogContext) => OmiAlertDialog(
-          title: dialogContext.l10n.bluetooth,
-          message: dialogContext.l10n.deviceUnpairedMessage,
-          actions: [
-            OmiDialogAction(
-              label: dialogContext.l10n.gotIt,
-              isDefault: true,
-              onPressed: () => Navigator.of(dialogContext).pop(),
-            ),
-          ],
-        ),
+        builder: (_) => PendantRecoveryDialog(
+            loss: pendantLoss,
+            onRetry: () {
+              if (_isCurrent(generation) &&
+                  SharedPreferencesUtil().btDevice.id.toUpperCase() == deviceId.toUpperCase()) {
+                unawaited(scanAndConnectToDevice());
+              }
+            },
+            onRepair: () async {
+              final device = SharedPreferencesUtil().btDevice;
+              if (device.id.toUpperCase() != deviceId.toUpperCase()) return;
+              final repaired = await repairPendantPairing(device);
+              if (!_isCurrent(generation) || SharedPreferencesUtil().btDevice.id != device.id) return;
+              if (repaired == null) {
+                if (context.mounted) {
+                  await showPendantPrompt(
+                      context, Platform.isIOS ? PendantPrompt.forgetIos : PendantPrompt.forgetAndroid);
+                }
+                return;
+              }
+              final service = ServiceManager.instance().device;
+              service.clearStaleBondRecoveryRequirement(device.id);
+              service.addAuthorizedDevice(repaired);
+              final connection = await service.ensureConnection(repaired.id, force: true);
+              if (!_isCurrent(generation) || connection == null || SharedPreferencesUtil().btDevice.id != device.id) {
+                return;
+              }
+              await SharedPreferencesUtil().btDeviceSet(repaired);
+              await scanAndConnectToDevice();
+            }),
       ).whenComplete(() => _pairingLostDialogShowing = false);
     }
 
@@ -1301,7 +1334,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
     }
   }
 
-  Future scanAndConnectToDevice() async {
+  Future<void> scanAndConnectToDevice() async {
     final generation = _sessionGeneration;
     updateConnectingStatus(true);
     if (!_isCurrent(generation)) return;
@@ -1310,9 +1343,9 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
       return;
     }
 
-    ServiceManager.instance().device.clearStaleBondRecoveryRequirement();
-
     final pairedDeviceId = SharedPreferencesUtil().btDevice.id;
+    ServiceManager.instance().device.clearStaleBondRecoveryRequirement(pairedDeviceId);
+
     if (pairedDeviceId.isEmpty) {
       if (!_isCurrent(generation)) return;
       updateConnectingStatus(false);
@@ -1554,6 +1587,7 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
           hardwareRevision: device.hardwareRevision,
           manufacturerName: device.manufacturerName,
           serialNumber: device.serialNumber,
+          deviceId: device.id,
           bootloaderSha256: await readConnectedBootloaderSha256(device.id),
         ) ??
         {};
@@ -1939,7 +1973,8 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
         try {
           var stableDetails = await getStableFirmwareVersion(
                   deviceModelNumber: pairedDevice?.modelNumber ?? '',
-                  bootloaderSha256: await readConnectedBootloaderSha256(pairedDevice?.id ?? '')) ??
+                  bootloaderSha256: await readConnectedBootloaderSha256(pairedDevice?.id ?? ''),
+                  serialNumber: pairedDevice?.serialNumber) ??
               {};
           if (!_isCurrent(generation) || !_isCurrentFirmwareCheckSession(checkSession)) {
             Logger.debug('Discarding stable firmware result from a stale device session');

@@ -145,6 +145,11 @@ int transport_bulk_tx_acquire(k_timeout_t timeout)
     return 0;
 }
 void transport_bulk_tx_release(void) {}
+static bool z_link_insecure;
+bool ble_link_secure(struct bt_conn *conn)
+{
+    return conn && !z_link_insecure;
+}
 int transport_bulk_tx_acquire_gen(k_timeout_t timeout, uint32_t *out_gen)
 {
     (void) timeout;
@@ -285,6 +290,7 @@ static void z_reset_all(void)
     z_bulk_starts = 0;
     z_notify_count = 0;
     z_notify_err = 0;
+    z_link_insecure = false;
     z_advance_calls = 0;
     z_clear_calls = 0;
     z_info_flush_calls = 0;
@@ -666,6 +672,22 @@ static void test_read_error_ack_retries_on_nomem(void)
 }
 #endif
 
+static void test_unencrypted_link_gets_no_storage_notify(void)
+{
+    z_reset_all();
+    z_connect(&z_conn_a);
+    z_link_insecure = true;
+    uint8_t info_cmd = 0x10;
+    z_send_cmd(&z_conn_a, &info_cmd, 1);
+    z_run(3);
+    CHECK(z_notify_count == 0);
+    z_link_insecure = false;
+    z_send_cmd(&z_conn_a, &info_cmd, 1);
+    z_run(3);
+    CHECK(z_find_notify(0x02, &z_conn_a, 0) >= 0);
+    printf("unencrypted_link_no_notify ok\n");
+}
+
 int main(void)
 {
     test_epoch_command_survival();
@@ -680,6 +702,7 @@ int main(void)
 #ifndef OMI_CV1_BASELINE_STORAGE_SOURCE
     test_empty_read_and_stop_profile();
     test_idle_worker_waits_for_wake();
+    test_unencrypted_link_gets_no_storage_notify();
     test_read_error_ack_retries_on_nomem();
 #endif
     printf("storage harness: %d failures\n", failures);
