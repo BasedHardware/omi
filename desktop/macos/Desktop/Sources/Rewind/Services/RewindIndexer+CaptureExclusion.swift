@@ -55,7 +55,7 @@ extension RewindIndexer {
 
   private func removeExcludedVideoChunk(relativePath: String) async throws {
     _ = try await RewindDatabase.shared.abandonVideoChunk(relativePath: relativePath)
-    try await RewindStorage.shared.deleteVideoChunks(relativePaths: [relativePath])
+    try await RewindStorage.shared.deleteVideoChunk(relativePath: relativePath)
   }
 
   /// The encoder reports an immutable path when it abandons a writer

@@ -2803,6 +2803,23 @@ actor RewindDatabase {
     }
   }
 
+  /// Whether a chunk has rows with more than a rebuild from its video could restore.
+  func hasDescribedScreenshots(videoChunkPath: String) throws -> Bool {
+    guard let dbQueue = dbQueue else {
+      throw RewindError.databaseNotInitialized
+    }
+    return try dbQueue.read { db in
+      try Bool.fetchOne(
+        db,
+        sql: """
+          SELECT EXISTS(
+            SELECT 1 FROM screenshots
+            WHERE videoChunkPath = ? AND (appName <> 'Unknown' OR ocrText IS NOT NULL))
+          """,
+        arguments: [videoChunkPath]) ?? false
+    }
+  }
+
   /// Update OCR text for a screenshot (legacy - without bounding boxes)
   func updateOCRText(id: Int64, ocrText: String) throws {
     guard let dbQueue = dbQueue else {

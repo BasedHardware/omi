@@ -889,10 +889,15 @@ actor RewindStorage {
     }
   }
 
-  /// Delete multiple screenshots
-  func deleteScreenshots(relativePaths: [String]) async throws {
+  /// Delete multiple screenshots. Their rows are already gone, so one file that cannot be
+  /// deleted must not leave the rest on disk with nothing pointing at them.
+  func deleteScreenshots(relativePaths: [String]) async {
     for path in relativePaths {
-      try await deleteScreenshot(relativePath: path)
+      do {
+        try await deleteScreenshot(relativePath: path)
+      } catch {
+        logError("RewindStorage: Failed to delete screenshot \(path)", error: error)
+      }
     }
   }
 
@@ -922,10 +927,15 @@ actor RewindStorage {
     }
   }
 
-  /// Delete multiple video chunks
-  func deleteVideoChunks(relativePaths: [String]) async throws {
+  /// Delete multiple video chunks, carrying on past one that cannot be deleted. A caller that
+  /// has to know uses `deleteVideoChunk`.
+  func deleteVideoChunks(relativePaths: [String]) async {
     for path in relativePaths {
-      try await deleteVideoChunk(relativePath: path)
+      do {
+        try await deleteVideoChunk(relativePath: path)
+      } catch {
+        logError("RewindStorage: Failed to delete video chunk \(path)", error: error)
+      }
     }
   }
 

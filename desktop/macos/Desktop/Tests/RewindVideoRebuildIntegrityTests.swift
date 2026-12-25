@@ -109,6 +109,41 @@ final class RewindVideoRebuildIntegrityTests: XCTestCase {
     XCTAssertEqual(rows.compactMap(\.frameOffset), [0, 1])
   }
 
+  func testOnlyChunksWithoutAnAppNameOrTextAreRebuilt() async throws {
+    let baseDate = Date(timeIntervalSince1970: 1_776_200_000)
+    let rebuilt = "2026-04-11/chunk_100000.mp4"
+    let recorded = "2026-04-11/chunk_110000.mp4"
+    for (path, app) in [(rebuilt, "Unknown"), (recorded, "Safari")] {
+      _ = try await RewindDatabase.shared.replaceScreenshotsForVideoChunk(
+        path: path, screenshots: makeScreenshots(path: path, baseDate: baseDate, frameCount: 1, appName: app))
+    }
+    let hasRebuilt = try await RewindDatabase.shared.hasDescribedScreenshots(videoChunkPath: rebuilt)
+    let hasRecorded = try await RewindDatabase.shared.hasDescribedScreenshots(videoChunkPath: recorded)
+    let hasUnknown = try await RewindDatabase.shared.hasDescribedScreenshots(videoChunkPath: "none.mp4")
+    XCTAssertFalse(hasRebuilt)
+    XCTAssertTrue(hasRecorded)
+    XCTAssertFalse(hasUnknown)
+  }
+
+  func testCleanupCarriesOnPastAFileThatCannotBeDeleted() async throws {
+    try await RewindStorage.shared.initialize()
+    let userDir = try XCTUnwrap(fixture?.userDir)
+    let screenshots = userDir.appendingPathComponent("Screenshots", isDirectory: true)
+    let locked = screenshots.appendingPathComponent("locked", isDirectory: true)
+    let open = screenshots.appendingPathComponent("open", isDirectory: true)
+    for folder in [locked, open] {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      try Data([1]).write(to: folder.appendingPathComponent("a.jpg"))
+    }
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: locked.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path) }
+
+    await RewindStorage.shared.deleteScreenshots(relativePaths: ["locked/a.jpg", "open/a.jpg"])
+
+    XCTAssertTrue(FileManager.default.fileExists(atPath: locked.appendingPathComponent("a.jpg").path))
+    XCTAssertFalse(FileManager.default.fileExists(atPath: open.appendingPathComponent("a.jpg").path))
+  }
+
   func testFailureSummaryHasFixedCardinalityAndNoRawChunkDetails() {
     var summary = RewindRebuildFailureSummary(totalChunks: 10_005)
     for _ in 0..<10_000 {

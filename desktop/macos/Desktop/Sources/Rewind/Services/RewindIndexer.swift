@@ -597,12 +597,12 @@ actor RewindIndexer {
 
       // Delete legacy JPEG files
       if !deleteResult.imagePaths.isEmpty {
-        try await RewindStorage.shared.deleteScreenshots(relativePaths: deleteResult.imagePaths)
+        await RewindStorage.shared.deleteScreenshots(relativePaths: deleteResult.imagePaths)
       }
 
       // Delete orphaned video chunks (all frames deleted)
       if !deleteResult.orphanedVideoChunks.isEmpty {
-        try await RewindStorage.shared.deleteVideoChunks(relativePaths: deleteResult.orphanedVideoChunks)
+        await RewindStorage.shared.deleteVideoChunks(relativePaths: deleteResult.orphanedVideoChunks)
       }
 
       // Clean up empty directories
@@ -806,6 +806,11 @@ actor RewindIndexer {
         progressCallback(Double(processedChunks) / Double(totalChunks))
       }
 
+      // Recorded since the reset: its rows hold the app name and text a rebuild cannot restore.
+      if (try? await RewindDatabase.shared.hasDescribedScreenshots(videoChunkPath: chunkInfo.relativePath)) == true {
+        continue
+      }
+
       let screenshots: [Screenshot]
       do {
         screenshots = try await Self.reconstructedScreenshots(from: chunkInfo)
@@ -841,6 +846,10 @@ actor RewindIndexer {
       }
     }
 
+    if totalFrames > 0 {
+      Task(priority: .utility) { await self.backfillUnindexedScreenshots() }
+    }
+
     if failureSummary.hasFailures {
       let message = failureSummary.message
       logError("RewindIndexer: \(message)")
@@ -872,6 +881,8 @@ actor RewindIndexer {
         ocrText: nil,
         ocrDataJson: nil,
         isIndexed: false,
+        // The queue of frames whose text is still to be read.
+        skippedForBattery: true,
         // Historical video chunks do not carry authoritative device provenance.
         deviceName: nil,
         clientDeviceId: nil
