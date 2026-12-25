@@ -369,87 +369,9 @@ Supported `expect` kinds:
 | `text_visible` | `values: [string]` | Verify specific text appears |
 | `interactive_count` | `min: number` | Verify minimum interactive widgets |
 
-## Navigation Graph (flow-walker verified)
-
-Real navigation edges verified by flow-walker run11 on Pixel 7a (26 screens, 44 edges, depth 3). Screen names mapped from fingerprint IDs to semantic names.
-
-Note: run11 predates the current bottom nav — its tab labels below reflect the old layout (Conversations/Action Items/Memories/Apps as tabs). Today slot 0 is Home, Tasks is slot 2, Apps is slot 3, and Memories lives under Settings — see Screen Map above. The per-screen element counts and edges remain useful.
-
-```
-Home (24 elements: 17 gesture, 3 icon, 4 inkwell)
-├── [tab 0] Conversations (17 el: 1 FAB, 9 gesture, 3 icon, 4 inkwell)
-│   ├── Conversation Detail (27 el: 18 gesture, 4 icon, 4 inkwell, 1 textformfield)
-│   │   └── Notifications Settings (14 el: 10 gesture, 1 icon, 1 inkwell, 1 switch, 1 textbutton)
-│   ├── Settings Drawer (13 el: 13 gesture)
-│   │   ├── Language Settings (13 el: 10 gesture, 1 icon, 1 switch, 1 textbutton)
-│   │   │   ├── Sub-detail (5 el: 4 gesture, 1 icon)
-│   │   │   ├── Sub-settings (7 el: 1 elevated, 5 gesture, 1 icon)
-│   │   │   │   ├── Settings Confirmation (3 el: 1 gesture, 2 textbutton)
-│   │   │   │   └── Settings Form (16 el: 1 elevated, 9 gesture, 3 icon, 1 inkwell, 2 textfield)
-│   │   │   └── Filter Sheet (13 el: 6 gesture, 5 inkwell, 2 textbutton)
-│   │   └── Back → Home
-│   ├── Sub-detail (2 el: gesture, icon)
-│   ├── Sub-page (3 el: 2 gesture, 1 icon)
-│   └── Back → Home
-├── [tab 1] Action Items (17 el: 1 FAB, 9 gesture, 3 icon, 4 inkwell)
-│   └── Notifications Settings (same as above)
-├── [tab 2] Memories (25 el: 15 gesture, 4 icon, 5 inkwell, 1 textfield)
-│   ├── Notifications Settings
-│   ├── Memory Detail (9 el: 5 gesture, 2 icon, 2 inkwell)
-│   ├── Category Page (7 el: 4 gesture, 3 inkwell)
-│   └── Memory Search (18 el: 12 gesture, 4 icon, 1 inkwell, 1 textfield)
-├── [tab 3] Apps (19 el: 2 elevated, 1 FAB, 9 gesture, 1 icon, 5 inkwell, 1 textfield)
-│   ├── Notifications Settings
-│   ├── Confirmation Dialog (4 el: 1 elevated, 1 gesture, 2 icon)
-│   ├── Apps Sub-page (14 el: 3 elevated, 6 gesture, 1 icon, 4 inkwell)
-│   ├── App Form (5 el: 1 elevated, 2 gesture, 1 icon, 1 textfield)
-│   └── Back → Home
-├── [Ask Omi] Chat (22 el: 19 gesture, 1 textbutton, 2 textfield)
-│   ├── Delete Account (6 el: 1 checkbox, 4 gesture, 1 textfield)
-│   └── Back → Home
-├── [record] Capturing (19 el: 2 elevated, 1 FAB, 9 gesture, 1 icon, 5 inkwell, 1 textfield)
-├── [settings] Settings Drawer (13 el: 13 gesture)
-├── [gesture] Sign Up (5 el: 1 elevated, 1 gesture, 3 textfield)
-├── [gesture] Confirmation (2 el: gesture, textbutton)
-└── [gesture] Conversations Alt (17 el: 10 gesture, 2 icon, 4 inkwell, 1 textfield)
-```
-
-### Screen Fingerprint Mapping
-
-For flow-walker compatibility — maps auto-generated fingerprint names to semantic flow names.
-
-| Fingerprint ID | Element Count | Semantic Name | Flow File |
-|----------------|---------------|---------------|-----------|
-| `92a58e321064` | 24 | Home | home-navigation, tab-navigation |
-| `113cc0d4f097` | 17 | Conversations (FAB) | conversations |
-| `59c8c3dba1aa` | 17 | Conversations Alt | conversations |
-| `2108e83364c2` | 19 | Apps | apps |
-| `2b9f6e0d087b` | 25 | Memories | memories |
-| `13f37b3018c5` | 22 | Chat | chat |
-| `49f053d00b0f` | 27 | Conversation Detail | conversation-detail |
-| `011f78c61152` | 14 | Notifications Settings | settings-notifications |
-| `1b40a175a5fd` | 13 | Language Settings | language-change |
-| `4b666d4ec8e3` | 13 | Settings Drawer | home-navigation |
-| `0f852433acc6` | 6 | Delete Account | delete-account |
-| `a74411638a9c` | 5 | Sign Up Form | onboarding |
-| `0ba3aef7f00f` | 2 | Confirmation Dialog | — |
-| `8407c23c9698` | 2 | Sub-detail | — |
-| `9580b20fb6e0` | 3 | Sub-page | — |
-| `dacfbda46c10` | 5 | Sub-detail (settings) | — |
-| `e8ea54a72f46` | 7 | Sub-settings | — |
-| `0766ec584fb4` | 13 | Filter Sheet | apps |
-| `f94e0140ed7e` | 4 | Confirmation Dialog | — |
-| `88992c72a759` | 14 | Apps Sub-page | app-detail |
-| `f757010c13b3` | 5 | App Form | apps |
-| `485a8ce57ebc` | 9 | Memory Detail | memories |
-| `a6983264d893` | 7 | Category Page | memories |
-| `4450e0d3044e` | 18 | Memory Search | memories |
-| `35c0d8ed0daa` | 3 | Settings Confirmation | settings-profile |
-| `a864d8b70edf` | 16 | Settings Form | settings-profile |
-
 ## Verified Flows (v2 flow-walker)
 
-Only flows that have been executed, verified, and pushed through the v2 flow-walker pipeline are listed here. Each has a `.snapshot.json` for fast replay.
+Only flows that have been executed, verified, and pushed through the v2 flow-walker pipeline are listed here.
 
 | Flow | Steps | Prerequisites | What it tests | Reports |
 |------|-------|--------------|---------------|---------|

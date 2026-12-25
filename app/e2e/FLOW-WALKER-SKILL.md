@@ -286,7 +286,6 @@ node $(which flow-walker) walk --dry-run --json
 | `device-connect.yaml` | 10 | BLE scan, pair, device details, disconnect |
 
 All flow YAMLs: `app/e2e/flows/*.yaml`
-All snapshots: `app/e2e/flows/*.snapshot.json`
 
 ## Quick Reference — Full Run Script
 
