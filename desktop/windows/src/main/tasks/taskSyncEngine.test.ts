@@ -421,7 +421,7 @@ describe('local tasks missing from the census', () => {
     expect(deletedIds()).toEqual([])
   })
 
-  // A census that may not list every task aborts the round: no sync, no checks, no deletes.
+  // A census that may not list every task proves nothing missing: no checks, no deletes.
   it.each([
     ['failed', (): unknown => h.jsonResponse({}, false, 503)],
     [
@@ -447,10 +447,125 @@ describe('local tasks missing from the census', () => {
       local('b1', 'gone')
       const { engine } = await freshEngine()
       await engine[run]()
-      expect(censusCalls()).toHaveLength(1)
+      expect(censusCalls()).toHaveLength(2)
       expect(byIdCalls()).toHaveLength(0)
       expect(deletedIds()).toEqual([])
     }
+  })
+
+  // The backend answers 503 for a bucket it could not list completely.
+  const bucketDown = (completed: boolean): void =>
+    routeCensus((u) =>
+      u.includes(`completed=${completed}`)
+        ? h.jsonResponse({}, false, 503)
+        : h.censusResponse(u, completed ? h.censusIncomplete : h.censusCompleted)
+    )
+  const syncedIds = (): string[] =>
+    h.syncTaskActionItems.mock.calls.flatMap((c) =>
+      ((c as unknown[])[0] as { backendId: string }[]).map((i) => i.backendId)
+    )
+  const landed = { skipped: 0, adopted: 0, inserted: 1, updated: 0 }
+
+  it.each([false, true])(
+    'the first fill lands and is remembered while the completed=%s list answers 503',
+    async (completed) => {
+      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
+      h.appMeta.values = {}
+      h.syncTaskActionItems.mockReturnValue(landed)
+      bucketDown(completed)
+      const { engine } = await freshEngine()
+
+      await engine.scheduleBackgroundSync()
+
+      expect(syncedIds()).toContain('b1')
+      expect(h.send).toHaveBeenCalledWith('tasks:changed')
+      expect(h.setAppMeta).toHaveBeenCalledWith('tasksFullSyncCompleted_v2_u1', '1')
+
+      h.appMeta.values = { tasksFullSyncCompleted_v2_u1: '1' }
+      h.netFetch.mockClear()
+      nowSpy.mockReturnValue(1_700_000_000_000 + 5 * 60_000 + 1)
+      await engine.scheduleBackgroundSync()
+      expect(listingCalls()).toHaveLength(1) // the newest page, not another fill
+    }
+  )
+
+  it('an explicit refresh shows its content while the ID list answers 503', async () => {
+    h.syncTaskActionItems.mockReturnValue(landed)
+    routeCensus(() => h.jsonResponse({}, false, 503))
+    const { engine } = await freshEngine()
+    await engine.reconcile()
+    expect(syncedIds()).toContain('b1')
+    expect(h.send).toHaveBeenCalledWith('tasks:changed')
+  })
+
+  it('keeps the pages that arrived when a later page fails, and fills again later', async () => {
+    h.appMeta.values = {}
+    h.syncTaskActionItems.mockReturnValue(landed)
+    const usual = h.netFetch.getMockImplementation()!
+    h.netFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (!String(url).includes('/v1/action-items?')) return usual(url, init)
+      return String(url).includes('offset=0')
+        ? h.jsonResponse({ action_items: [backendItem()], has_more: true })
+        : h.jsonResponse({}, false, 500)
+    })
+    const { engine } = await freshEngine()
+    await engine.scheduleBackgroundSync()
+    expect(syncedIds()).toEqual(['b1'])
+    expect(h.send).toHaveBeenCalledWith('tasks:changed')
+    expect(h.setAppMeta).not.toHaveBeenCalled()
+  })
+
+  it('new and moved tasks arrive while the completed list answers 503; nothing is deleted', async () => {
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
+    h.censusIncomplete = ['new']
+    h.getSyncedActionItemIds.mockReturnValue([
+      { backendId: 'moved', completed: false },
+      { backendId: 'gone', completed: false },
+      { backendId: 'done', completed: true } // its bucket was not listed: not missing
+    ])
+    h.itemsById = {
+      new: backendItem({ id: 'new' }),
+      moved: backendItem({ id: 'moved', completed: true })
+    }
+    h.serverItems = [backendItem({ id: 'new-done', completed: true })]
+    h.syncTaskActionItems.mockReturnValue(landed)
+    bucketDown(true)
+    const { engine } = await freshEngine()
+
+    await engine.scheduleBackgroundSync()
+
+    expect(syncedIds()).toEqual(['new', 'moved', 'new-done'])
+    expect(h.send).toHaveBeenCalledWith('tasks:changed')
+    expect(byIdCalls().some((c) => urlOf(c).endsWith('/done'))).toBe(false)
+    expect(listingCalls()).toHaveLength(1)
+    expect(urlOf(listingCalls()[0])).toContain('completed=true')
+    expect(urlOf(listingCalls()[0])).toContain('start_date=')
+    expect(deletedIds()).toEqual([])
+
+    // A gone task is not looked up again until a complete round, which deletes it.
+    const goneChecks = (): number => byIdCalls().filter((c) => urlOf(c).endsWith('/gone')).length
+    nowSpy.mockReturnValue(1_700_000_000_000 + 5 * 60_000 + 1)
+    await engine.scheduleBackgroundSync()
+    expect(goneChecks()).toBe(1)
+
+    routeCensus((u) => h.censusResponse(u, u.includes('completed=true') ? ['done'] : ['new']))
+    nowSpy.mockReturnValue(1_700_000_000_000 + 10 * 60_000 + 2)
+    await engine.scheduleBackgroundSync()
+    expect(deletedIds()).toEqual(['gone'])
+  })
+
+  it.each([
+    ['answers 503', (): unknown => h.jsonResponse({}, false, 503)],
+    ['times out', (): unknown => Promise.reject(new DOMException('aborted', 'AbortError'))]
+  ])('new tasks arrive while the open list %s', async (_name, down) => {
+    h.serverItems = [backendItem({ id: 'new' })]
+    h.syncTaskActionItems.mockReturnValue(landed)
+    routeCensus((u) => (u.includes('completed=false') ? down() : h.censusResponse(u, [])))
+    const { engine } = await freshEngine()
+    await engine.scheduleBackgroundSync()
+    expect(syncedIds()).toEqual(['new'])
+    expect(urlOf(listingCalls()[0])).toContain('completed=false')
+    expect(h.send).toHaveBeenCalledWith('tasks:changed')
   })
 })
 

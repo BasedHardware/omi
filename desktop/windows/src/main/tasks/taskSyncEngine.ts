@@ -76,6 +76,7 @@ import { promoteIfNeeded } from '../assistants/tasks/create'
 // The 429-storm signal (backendDegraded.ts imports only electron/tracker/fallback —
 // never this engine). No missing task is checked or deleted during a storm.
 import { isBackendDegraded } from '../observability/backendDegraded'
+import { recordFallback } from '../observability/fallback'
 
 const REQUEST_TIMEOUT_MS = 15_000
 // Background sync cadence: ONE census-based reconcile per 5 minutes max, however
@@ -183,6 +184,7 @@ export function resetPendingDeletes(): void {
   pendingDeletes.clear()
   lockedItemSkips.clear()
   liveMissingSkips.clear()
+  goneUntilCensus.clear()
   lastSyncAt = 0
 }
 export function __resetTombstonesForTest(): void {
@@ -326,15 +328,18 @@ function rateLimitKey(method: string, path: string): string {
   return `${method} ${pathname}`
 }
 
-/** Page one listing. `completed` undefined = all; the envelope is
- *  `{ action_items, has_more }`. */
+/** Page one bucket's listing; the envelope is `{ action_items, has_more }`. The
+ *  backend picks the page by creation time, newest first, only when a start date is
+ *  given, so `newestFirst` sends one that every task passes. */
 async function fetchPage(
-  completed: boolean | undefined,
+  completed: boolean,
   offset: number,
-  external?: AbortSignal
+  external?: AbortSignal,
+  newestFirst = false
 ): Promise<{ items: BackendActionItem[]; hasMore: boolean }> {
   const q = new URLSearchParams({ limit: String(PAGE_LIMIT), offset: String(offset) })
-  if (completed !== undefined) q.set('completed', String(completed))
+  q.set('completed', String(completed))
+  if (newestFirst) q.set('start_date', '2000-01-01T00:00:00Z')
   // Stamp BEFORE the round-trip: aborting at REQUEST_TIMEOUT_MS leaves the
   // Cloud Run worker running until HTTP_GET_TIMEOUT (30s). Treating that as
   // "already billed" prevents a 30s retry of the same dual-bucket populate.
@@ -348,18 +353,30 @@ async function fetchPage(
   }
 }
 
+/** Merge backend rows into the local store. Returns whether anything changed. */
+function mergeItems(items: BackendActionItem[]): boolean {
+  if (items.length === 0) return false
+  const now = Date.now()
+  const res = syncTaskActionItems(
+    items.map((i) => mapBackendItem(i, now)),
+    { now, isTombstoned }
+  )
+  return res.inserted + res.updated + res.adopted > 0
+}
+
 /** Page an entire listing (until has_more is false). Bails if the session epoch
- *  moved mid-paging. NOT used on any hot path — only the one-time versioned full
- *  sync and the explicit user reconcile. NOTE: the backend hard-caps a listing at
- *  2000 docs and reports has_more=false AT the cap, so a "complete" fetchAll can
- *  silently be truncated on large accounts — which is exactly why runFullSync's
- *  removeMissingTasks starts from the (uncapped) census, not the listing. */
+ *  moved mid-paging. Pages read before a failure stay in `out`. NOT used on any
+ *  hot path — only the one-time versioned full sync and the explicit user
+ *  reconcile. NOTE: the backend hard-caps a listing at 2000 docs and reports
+ *  has_more=false AT the cap, so a "complete" fetchAll can silently be truncated on
+ *  large accounts — which is exactly why removeMissingTasks starts from the
+ *  (uncapped) census, not the listing. */
 async function fetchAll(
-  completed: boolean | undefined,
+  completed: boolean,
   epoch: number,
+  out: BackendActionItem[],
   external?: AbortSignal
-): Promise<BackendActionItem[]> {
-  const out: BackendActionItem[] = []
+): Promise<void> {
   let offset = 0
   for (let page = 0; page < MAX_PAGES; page++) {
     if (getSessionEpoch() !== epoch) break
@@ -368,7 +385,6 @@ async function fetchAll(
     if (!hasMore || items.length === 0) break
     offset += items.length
   }
-  return out
 }
 
 /** One bucket of the ID census: `GET /v1/action-items/ids?completed=<bucket>`.
@@ -376,8 +392,8 @@ async function fetchAll(
  *  select-projection stream: no document bodies cross the wire). COST: 1 Firestore
  *  Read Op per collection doc per call (projection trims payload, not Read Ops),
  *  so a round = 2 collection scans. Throws on any failed, partial, malformed or
- *  wrong-bucket answer, which aborts the whole sync: an id left out by mistake
- *  would make its local task look deleted. */
+ *  wrong-bucket answer: an id left out by mistake would make its local task look
+ *  deleted. */
 async function fetchIdCensus(completed: boolean, external?: AbortSignal): Promise<string[]> {
   const res = await apiFetch(
     'GET',
@@ -397,6 +413,36 @@ async function fetchIdCensus(completed: boolean, external?: AbortSignal): Promis
   return ids
 }
 
+/** The ID census: one list per bucket, or null for a bucket the backend could not
+ *  list completely. */
+interface Census {
+  incomplete: string[] | null
+  completed: string[] | null
+}
+
+async function fetchCensus(external?: AbortSignal): Promise<Census> {
+  const bucket = async (completed: boolean): Promise<string[] | null> => {
+    try {
+      return await fetchIdCensus(completed, external)
+    } catch (e) {
+      // A long list can outlast this client's own timeout before the backend's 503.
+      const timedOut = e instanceof Error && e.name === 'AbortError' && !external?.aborted
+      const serverError = e instanceof HttpError && e.status >= 500
+      // Offline, signed out or rate limited: more requests would fail too.
+      if (!timedOut && !serverError && !(e instanceof CensusError)) throw e
+      recordFallback({
+        component: 'backend_fetch',
+        from: 'id_census',
+        to: 'none',
+        reason: serverError ? 'http_5xx' : timedOut ? 'timeout' : 'other',
+        outcome: 'degraded'
+      })
+      return null
+    }
+  }
+  return { incomplete: await bucket(false), completed: await bucket(true) }
+}
+
 // Ids whose per-id GET returned 402 (backend: locked behind a paid plan — the
 // document is listed truncated but never readable by id). Re-fetching such an id
 // every round is a permanent zombie that also starves MAX_CENSUS_LOOKUPS, so
@@ -409,6 +455,8 @@ const lockedItemSkips = new Map<string, number>()
 // checked again every round.
 const LIVE_MISSING_SKIP_TTL_MS = 60 * 60_000
 const liveMissingSkips = new Map<string, number>()
+// Ids the backend says are gone, held until a round with a complete census deletes them.
+const goneUntilCensus = new Set<string>()
 
 /** Fetch one action item by id (authoritative doc for a census-new, bucket-moved
  *  or missing id). Returns 'gone' only when the backend says the task does not
@@ -495,19 +543,26 @@ function updateBody(fields: TaskUpdateFields): Record<string, unknown> {
  *  from the census is only a hint: the two buckets are read one after the other, so
  *  a task reopened in between is in neither. Each missing task is therefore looked
  *  up, and only one the backend says is gone is deleted. A task that still exists
- *  is updated from its current state; one that cannot be checked is kept. FIX (ii):
- *  evict the deleted ids. */
+ *  is updated from its current state; one that cannot be checked is kept. When one
+ *  bucket could not be listed, only the other bucket's tasks can be missing: they are
+ *  still updated, so a task that moved buckets arrives, but nothing is deleted.
+ *  FIX (ii): evict the deleted ids. */
 async function removeMissingTasks(
-  censusIds: string[],
+  census: Census,
   epoch: number,
   external?: AbortSignal
 ): Promise<void> {
   if (isBackendDegraded()) return
   const now = Date.now()
-  const listed = new Set(censusIds)
+  const complete = census.incomplete !== null && census.completed !== null
+  if (complete) goneUntilCensus.clear()
+  const listed = new Set([...(census.incomplete ?? []), ...(census.completed ?? [])])
   const skipped = (id: string): boolean =>
-    (liveMissingSkips.get(id) ?? 0) > now || (lockedItemSkips.get(id) ?? 0) > now
+    goneUntilCensus.has(id) ||
+    (liveMissingSkips.get(id) ?? 0) > now ||
+    (lockedItemSkips.get(id) ?? 0) > now
   const missing = getSyncedActionItemIds()
+    .filter((row) => (row.completed ? census.completed : census.incomplete) !== null)
     .map((row) => row.backendId)
     .filter((id) => !listed.has(id) && !skipped(id))
   let changed = false
@@ -521,14 +576,15 @@ async function removeMissingTasks(
       break // no connection: the other checks would fail too
     }
     if (getSessionEpoch() !== epoch) return
-    if (current === 'gone') {
+    if (current === 'gone' && !complete) {
+      goneUntilCensus.add(id)
+    } else if (current === 'gone') {
       const deleted = deleteActionItemByBackendId(id)
       emitDeletions(deleted)
       changed ||= deleted.length > 0
     } else if (current !== 'locked') {
       liveMissingSkips.set(id, now + LIVE_MISSING_SKIP_TTL_MS)
-      const res = syncTaskActionItems([mapBackendItem(current, now)], { now, isTombstoned })
-      changed ||= res.inserted + res.updated + res.adopted > 0
+      if (mergeItems([current])) changed = true
     }
   }
   if (changed) broadcastTasksChanged()
@@ -550,45 +606,28 @@ function uidFromToken(token: string): string | null {
   }
 }
 
-/** Page EVERYTHING (incomplete + completed) for CONTENT, sync it, then remove the
- *  local tasks missing from the CENSUS. Shared by the one-time versioned populate
- *  and the explicit user reconcile — the only two paths that still move full
- *  documents. Returns the changed-row count for the caller's broadcast decision.
- *  Epoch-guarded: fetchAll re-checks per page, and the post-fetch checks drop the
- *  whole result on a session change (never write one account's data into the next
- *  account's DB).
+/** Page EVERYTHING (incomplete + completed) for CONTENT and sync it. Shared by the
+ *  one-time versioned populate and the explicit user reconcile — the only two paths
+ *  that still move full documents. Pages that arrived are merged and shown even when
+ *  a later one fails; the failure is then rethrown. Epoch-guarded: nothing is written
+ *  after a session change (never write one account's data into the next account's DB).
  *
- *  The census is needed even though everything was just listed: the backend
- *  hard-caps a listing at 2000 docs and reports has_more=false AT the cap, so for a
- *  large account every task past it would look missing. Those tail rows simply stay
- *  "new" in the next background diff and backfill via per-id fetches. */
-async function runFullSync(epoch: number, external?: AbortSignal): Promise<number> {
-  const incomplete = await fetchAll(false, epoch, external)
-  const completed = await fetchAll(true, epoch, external)
-  if (getSessionEpoch() !== epoch) return 0
-  const now = Date.now()
-  const res = syncTaskActionItems(
-    [...incomplete, ...completed].map((i) => mapBackendItem(i, now)),
-    { now, isTombstoned }
-  )
-  const censusKeep = await fetchCensusKeep(external)
-  if (getSessionEpoch() !== epoch) return 0
-  await removeMissingTasks(censusKeep, epoch, external)
-  return res.inserted + res.updated + res.adopted
-}
-
-/** Both census buckets, deduped. */
-async function fetchCensusKeep(external?: AbortSignal): Promise<string[]> {
-  const incompleteIds = await fetchIdCensus(false, external)
-  const completedIds = await fetchIdCensus(true, external)
-  return [...new Set([...incompleteIds, ...completedIds])]
+ *  The backend hard-caps a listing at 2000 docs. Tail rows past it simply stay "new"
+ *  in the next background diff and backfill via per-id fetches. */
+async function syncAllContent(epoch: number, external?: AbortSignal): Promise<void> {
+  const items: BackendActionItem[] = []
+  try {
+    await fetchAll(false, epoch, items, external)
+    await fetchAll(true, epoch, items, external)
+  } finally {
+    if (getSessionEpoch() === epoch && mergeItems(items)) broadcastTasksChanged()
+  }
 }
 
 /** Once per (user, schema version): full-populate the local store, then reconcile.
  *  The flag lives in app_meta (survives sign-out, keyed per uid) so it runs exactly
- *  once per install per account. Returns true when the populate ran (the caller
- *  skips the census that round — the full sync is itself the authoritative
- *  reconcile). v2: the sync model changed from every-read full listings to the ID
+ *  once per install per account, whether or not the census that follows succeeds.
+ *  Returns true when the populate ran (it includes that round's census). v2: the sync model changed from every-read full listings to the ID
  *  census, and census buckets cannot see in-place content edits — so every
  *  existing install re-populates ONCE after updating (repairing drift accumulated
  *  under v1); content afterwards flows through mutations, the census, and the
@@ -602,10 +641,12 @@ async function maybeFullSync(
   if (!uid) return false
   const key = `tasksFullSyncCompleted_v2_${uid}`
   if (getAppMeta(key)) return false
-  const changed = await runFullSync(epoch, external)
+  await syncAllContent(epoch, external)
   if (getSessionEpoch() !== epoch) return false
   setAppMeta(key, '1')
-  if (changed > 0) broadcastTasksChanged()
+  const census = await fetchCensus(external)
+  if (getSessionEpoch() !== epoch) return false
+  await removeMissingTasks(census, epoch, external)
   return true
 }
 
@@ -636,23 +677,21 @@ async function doBackgroundSync(): Promise<void> {
     await retryUnsynced()
     if (getSessionEpoch() !== epoch) return
     // First run per (user, version) pages everything once. It already compares the
-    // local tasks with the census (see runFullSync), and its content pages cover
-    // everything the per-id path would fetch — no separate diff needed.
+    // local tasks with the census, and its content pages cover everything the per-id
+    // path would fetch — no separate diff needed.
     if (await maybeFullSync(session, epoch, external)) return
     if (getSessionEpoch() !== epoch) return
-    // ID census, one request per completion bucket. A failure throws and aborts
-    // the whole round (fail closed): with no complete census there is no
-    // way to tell which local tasks are missing.
-    const incompleteIds = await fetchIdCensus(false, external)
-    const completedIds = await fetchIdCensus(true, external)
+    // ID census, one request per completion bucket. A bucket that cannot be listed
+    // stops deletions this round, not the changes the other requests bring.
+    const census = await fetchCensus(external)
     if (getSessionEpoch() !== epoch) return
     // Diff the census against the local synced rows: fetch documents ONLY for
     // ids that are new locally or moved buckets (a remote toggle). Unchanged
     // ids cost nothing beyond the census itself — that is the steady-state cut.
     const local = new Map(getSyncedActionItemIds().map((r) => [r.backendId, r.completed]))
     const toFetch: string[] = []
-    for (const id of incompleteIds) if (local.get(id) !== false) toFetch.push(id)
-    for (const id of completedIds) if (local.get(id) !== true) toFetch.push(id)
+    for (const id of census.incomplete ?? []) if (local.get(id) !== false) toFetch.push(id)
+    for (const id of census.completed ?? []) if (local.get(id) !== true) toFetch.push(id)
     const items: BackendActionItem[] = []
     // Slice AFTER dropping TTL-active locked skips, so a locked id can never
     // occupy one of the MAX_CENSUS_LOOKUPS slots and starve genuine new ids.
@@ -676,24 +715,22 @@ async function doBackgroundSync(): Promise<void> {
       }
       if (getSessionEpoch() !== epoch) return
     }
-    let changed = false
-    if (items.length > 0) {
-      const now = Date.now()
-      const res = syncTaskActionItems(
-        items.map((i) => mapBackendItem(i, now)),
-        { now, isTombstoned }
-      )
-      changed = res.inserted + res.updated + res.adopted > 0
-    }
-    // Remove tasks deleted remotely, AFTER the per-id syncs. An id in EITHER bucket
-    // is live, so a bucket-moved row whose per-id GET failed (or was cut by
-    // MAX_CENSUS_LOOKUPS) is not missing and is retried next tick.
-    await removeMissingTasks([...incompleteIds, ...completedIds], epoch, external)
-    if (getSessionEpoch() !== epoch) return
     // A no-op sync MUST stay silent: the renderer re-reads on `tasks:changed`,
     // and before this throttle every read kicked another sync — an unconditional
     // broadcast recreates that polling loop even with the throttle in place.
-    if (changed) broadcastTasksChanged()
+    if (mergeItems(items)) broadcastTasksChanged()
+    // AFTER the per-id syncs. An id in EITHER bucket is live, so a bucket-moved row
+    // whose per-id GET failed (or was cut by MAX_CENSUS_LOOKUPS) is not missing and
+    // is retried next tick.
+    await removeMissingTasks(census, epoch, external)
+    // New tasks of a bucket without a census: its newest page.
+    for (const completed of [false, true]) {
+      if ((completed ? census.completed : census.incomplete) !== null) continue
+      if (getSessionEpoch() !== epoch) return
+      const newest = await fetchPage(completed, 0, external, true)
+      if (getSessionEpoch() !== epoch) return
+      if (mergeItems(newest.items)) broadcastTasksChanged()
+    }
   } catch (e) {
     console.warn('[tasks] background sync failed:', errName(e))
     // Failure retry floor: allow another attempt after SYNC_RETRY_MS, not the
@@ -1065,12 +1102,14 @@ async function doReconcile(): Promise<void> {
   try {
     await retryUnsynced()
     if (getSessionEpoch() !== epoch) return
-    const changed = await runFullSync(epoch, external)
+    await syncAllContent(epoch, external)
     if (getSessionEpoch() !== epoch) return
     // Fresh data just landed under the user's eyes: restart the background
     // window so the timer doesn't immediately census over it.
     lastSyncAt = Date.now()
-    if (changed > 0) broadcastTasksChanged()
+    const census = await fetchCensus(external)
+    if (getSessionEpoch() !== epoch) return
+    await removeMissingTasks(census, epoch, external)
   } catch (e) {
     console.warn('[tasks] reconcile failed:', errName(e))
   }
