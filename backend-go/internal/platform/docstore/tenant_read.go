@@ -135,6 +135,25 @@ func (t TenantReadTx) StreamChildren(q Stream, fn func(ScanRow) (bool, error)) e
 	return t.tx.each(query, fn)
 }
 
+// GetPaths reads tenant documents of any collections in one batch of the fenced
+// snapshot, each path as Get takes it. Results follow paths; a missing document
+// is a zero Snapshot.
+func (t TenantReadTx) GetPaths(paths ...[]string) ([]Snapshot, error) {
+	docs := make([]*firestore.DocumentRef, len(paths))
+	for i, path := range paths {
+		ref, err := Doc("users", t.tx.owner, path...)
+		if err != nil {
+			return nil, err
+		}
+		docs[i] = t.tx.store.client.Doc(ref.path)
+	}
+	batch, err := t.tx.tx.GetAll(docs)
+	if err != nil {
+		return nil, classifyMarkerRead(err)
+	}
+	return decodeSnapshots(batch, len(paths))
+}
+
 // GetMany reads a direct subcollection in the fenced snapshot. Accounting
 // meters one read per distinct ID (including misses) in the single batch.
 // Results follow ids, including duplicates. Missing documents are zero Snapshots.
