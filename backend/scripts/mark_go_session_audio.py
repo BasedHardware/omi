@@ -23,9 +23,10 @@ save knows neither legal holds nor --leave-out. ``names_unmatched`` counts the n
 recording. Replace that file in one move, never in place. A list or --leave-out file older than a day is refused:
 rebuild both and run again with the same journal.
 
-``list`` reads every piece in the ledger, so it asks one question at a time, none while the ledger's CPU is at 65% or
-above, and ends at 75% (``ended`` in its last line, no list yet). ``check`` and the start of ``mark`` ask the same way. What it has read is kept in ``<output>.part``, which
-is private too. Run it again with the same --output to go on. Parts older than 12 hours are read again.
+``list`` reads every piece in the ledger. So it, ``check`` and the start of ``mark`` ask one question at a time, rest as
+long as each answer took, ask nothing while the ledger's CPU is at 65% or above, and end at 75%. What ``list`` has read
+is kept in ``<output>.part``, which is private too. Run it again with the same --output to go on. It reads parts older
+than 12 hours again, and refuses parts made with another --leave-out file, other buckets or another version of itself.
 
 New recordings go first: workerd asks for one when it is published, without the retry list that marks wait in. But
 their saves and summaries share a queue with these. So marking is limited to --files-per-minute, at most 299 recordings
@@ -99,6 +100,7 @@ OPEN = 100
 FILES_PER_MINUTE = 500
 OTHERS = 500
 CPU_LIMIT = 0.75
+STATEMENT_SECONDS = 30  # The server ends a statement after 25, and a connection may take 5.
 CPU_PAUSE = 0.65  # From here on nothing is marked and ``list`` asks nothing. From CPU_LIMIT on ``list`` ends.
 QUEUE_SLOTS = 300  # What the enrichment queue runs at once (deploy/ops/prod.yaml).
 SUMMARY_PAUSE, SUMMARY_END = 1800, 3600
@@ -128,7 +130,8 @@ try:
     from psycopg.conninfo import conninfo_to_dict
     dsn = conninfo_to_dict(base64.b64decode(sys.stdin.buffer.readline()).decode())
     request = json.loads(sys.stdin.buffer.read())
-    options = '-c statement_timeout=25000 -c lock_timeout=500 -c timezone=UTC -c default_transaction_read_only='
+    options = '-c statement_timeout=25000 -c lock_timeout=500 -c timezone=UTC -c max_parallel_workers_per_gather=0'
+    options += ' -c default_transaction_read_only='
     dsn.update(connect_timeout=5, application_name='session_audio_marks', options=options + request['read_only'])
     with psycopg.connect(**dsn, autocommit=True) as db:
         rows = psycopg.RawCursor(db).execute(request['sql'], request['args']).fetchall()
@@ -138,12 +141,17 @@ except Exception as error:
 '''
 
 SAVING = 'GO_BATCH_SAVE_SESSION_AUDIO'
-CPU = 'max(cloudsql_googleapis_com:database_cpu_utilization{database_id=~".*prod-jobs.*"})'
+# A sample a minute, usually 1 to 2.5 minutes old when it can be read. An older one is no answer.
+CPU_SAMPLE = 'cloudsql_googleapis_com:database_cpu_utilization{database_id=~".*prod-jobs.*"}'
+CPU = f'max({CPU_SAMPLE} and timestamp({CPU_SAMPLE}) > time() - 180)'
 CPU_TEN_MINUTES = f'min_over_time({CPU}[10m:1m])'
 QUEUE = 'max(cloudtasks_googleapis_com:queue_depth{queue_id="enrichment"})'
 SUMMARY = 'histogram_quantile(0.9, sum by (le) (rate(omi_accept_to_summary_seconds_bucket[30m])))'
 PASSES = 'sum(increase(omi_go_session_audio_purge_passes_total[30m]))'
 OVERDUE = 'sum(increase(omi_go_session_audio_purge_passes_total{result=~"overdue|error"}[30m])) or vector(0)'
+
+
+TOO_LONG = 'QueryCanceled'  # The server itself ended the statement.
 
 
 class Unreadable(Exception):
@@ -212,26 +220,48 @@ class Gently:
         self.ledger, self.value, self.sleep = ledger, value, sleep
         self.lock, self.ended = threading.Lock(), None
 
+    def end(self, why: str) -> None:
+        """From here on nobody asks. The first reason stays."""
+        self.ended = self.ended or why
+
     def _wait(self) -> None:
         blind = 0
         while self.ended is None:
             try:
                 cpu = self.value(CPU)
-            except Exception:  # A check without an answer is no permission.
+            except Exception:
                 cpu = math.nan
             if cpu < CPU_PAUSE:
                 return
-            blind = blind + 1 if math.isnan(cpu) else 0
-            if cpu >= CPU_LIMIT or blind == BLIND_ROUNDS:
-                self.ended = 'blind' if blind else 'ledger_cpu'
+            blind = 0 if math.isfinite(cpu) else blind + 1  # No answer is no permission.
+            if cpu >= CPU_LIMIT:
+                self.end('ledger_cpu')
+            elif blind == BLIND_ROUNDS:
+                self.end('blind')
             else:
-                self.sleep(20)
+                self.sleep(30)
         raise Ended(self.ended)
 
     def run(self, name: str, *args) -> list:
         with self.lock:
-            self._wait()
-            return self.ledger.run(name, *args)
+            for _ in range(3):
+                self._wait()
+                start = time.monotonic()
+                try:
+                    return self.ledger.run(name, *args)
+                except BaseException as error:
+                    if str(error) == TOO_LONG:
+                        raise
+                    if not isinstance(error, Unreadable):
+                        self.end('interrupted')
+                    # The connection is gone, but the server may still work on the question.
+                    self.sleep(STATEMENT_SECONDS)
+                    if self.ended:
+                        raise
+                finally:
+                    self.sleep(time.monotonic() - start)
+            self.end('ledger_unreadable')
+            raise Ended(self.ended)
 
 
 def trouble(saving_on, value) -> tuple[str | None, str | None]:
@@ -404,16 +434,27 @@ def staged_state(pieces, staged, copies) -> tuple[str | None, int, float | None]
     return ('copy_elsewhere' if other_copy else None), files, min(times) if times else None
 
 
-def parts_read(path: Path, now: float) -> list[dict]:
+def rules(staging: str, copies: str, named: set[str]) -> dict:
+    """What decides who is listed. Parts of one list must agree in it."""
+    code = hashlib.sha256(Path(__file__).read_bytes() + SQL_FILE.read_bytes()).hexdigest()
+    names = hashlib.sha256('\n'.join(sorted(named)).encode()).hexdigest()
+    return {'staging': staging, 'copies': copies, 'leave_out': names, 'code': code}
+
+
+def parts_read(path: Path, now: float, made_with: dict) -> list[dict]:
     """What an earlier ``list`` read in the last 12 hours. A line that was cut off is read again."""
     parts = []
-    for line in path.read_text().splitlines() if path.exists() else ():
+    for line in path.read_text().splitlines():
         try:
             part = json.loads(line)
         except ValueError:
             continue
-        if part['at'] > now - PART_AGE:
-            parts.append(part)
+        if part['at'] <= now - PART_AGE:
+            continue
+        if part['rules'] != made_with:
+            changed = [name for name in made_with if part['rules'].get(name) != made_with[name]]
+            raise SystemExit(f'the .part file was made with another {", ".join(changed)}: delete it to start anew')
+        parts.append(part)
     return parts
 
 
@@ -426,7 +467,9 @@ def build(ledger, records, staging, copies, now, parts=(), keep=lambda part: Non
     def read(uids, counts):
         try:
             return ledger.run('list', uids)
-        except Unreadable:  # Usually too many pieces for one statement.
+        except Unreadable as error:
+            if str(error) != TOO_LONG:
+                raise
             if len(uids) == 1:
                 counts['owners_unread'] += 1
                 return []
@@ -469,14 +512,19 @@ def build(ledger, records, staging, copies, now, parts=(), keep=lambda part: Non
 
     def read_part(uids):
         kept, counts = group(uids)
-        with writing:
-            keep({'at': now, 'owners': uids, 'rows': kept, 'counts': counts})
+        if not counts['owners_unread']:  # Otherwise the next run asks for these owners again.
+            with writing:
+                keep({'at': now, 'owners': uids, 'rows': kept, 'counts': counts})
         return kept, counts
 
     with ThreadPoolExecutor(4) as pool:
-        for kept, counts in pool.map(read_part, batches([uid for uid in owners if uid not in done], 25)):
-            rows += kept
-            totals.update(counts)
+        try:
+            for kept, counts in pool.map(read_part, batches([uid for uid in owners if uid not in done], 25)):
+                rows += kept
+                totals.update(counts)
+        except BaseException:  # Also Ctrl-C: leaving the pool waits for its threads, and they must not ask on.
+            ledger.end('interrupted')
+            raise
     rows.sort(key=lambda row: (row['staged_at'] or float('inf'), row['uid'], row['session']))
     totals['people'] = len({row['uid'] for row in rows})
     return rows, totals
@@ -533,10 +581,10 @@ class Run:
         self.last_at = datetime.fromtimestamp(0, timezone.utc)
         self.progress = self.next_step = self.oldest_listing = 0.0
 
-    def resume(self, marks) -> None:
+    def resume(self, marks, states) -> None:
         """An earlier run's marks that workerd still holds. One that waits starts anew: workerd may have been off."""
         rows = {identity(row): row for row in marks}
-        for key, (state, _) in poll(self.ledger, marks).items():
+        for key, (state, _) in states.items():
             since = time.time() if state == 'waiting' else datetime.fromisoformat(rows[key]['at']).timestamp()
             if state in ('waiting', 'taken'):
                 self.open[key] = {**rows[key], 'since': since}
@@ -759,26 +807,31 @@ def main() -> int:
     records = Records(get_firestore_client(), named_people(args.leave_out))
     if args.command == 'list':
         staging, copies = buckets.bucket(os.environ['BUCKET_BATCH_PIPELINE']), buckets.bucket(args.copies_bucket)
-        if args.output.exists():
-            parser.error('--output exists')
         now, partial = time.time(), args.output.with_name(args.output.name + '.part')
-        parts = parts_read(partial, now)
-        with private(partial, 'a') as out:
+        made_with = rules(staging.name, copies.name, records.named)
+        with private(partial, 'a') as kept:
+            try:
+                fcntl.flock(kept, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise SystemExit('another run writes this list') from None
+            if args.output.exists():
+                parser.error('--output exists')
+            parts = parts_read(partial, now, made_with)
 
             def keep(part):
                 # A line cut off by a crash must not swallow this one.
-                out.write('\n' + json.dumps(part) + '\n')
-                out.flush()
+                kept.write('\n' + json.dumps({**part, 'rules': made_with}) + '\n')
+                kept.flush()
 
             try:
                 rows, counts = build(gently, records, staging, copies, now, parts, keep)
             except Ended as end:
-                read = sum(len(part['owners']) for part in parts_read(partial, now))
+                read = sum(len(part['owners']) for part in parts_read(partial, now, made_with))
                 print(json.dumps({'mode': 'list', 'ended': str(end), 'owners_read': read}))
                 return 1
-        with private(args.output, 'x') as out:
-            out.writelines(json.dumps(row) + '\n' for row in rows)
-        partial.unlink()
+            with private(args.output, 'x') as out:
+                out.writelines(json.dumps(row) + '\n' for row in rows)
+            partial.unlink()
         print(json.dumps({'mode': 'list', **dict(sorted(counts.items()))}))
         return int(counts['owners_unread'] > 0)
 
@@ -828,7 +881,8 @@ def main() -> int:
             others=args.others,
             files_per_minute=args.files_per_minute,
         )
-        run.resume(journaled(args.journal))
+        marks = journaled(args.journal)
+        run.resume(marks, poll(gently, marks))
         end = run.go(ahead)
     print(json.dumps({'mode': 'apply', 'ended': end}))
     return 0 if end in ('done', 'limit', 'stop_file') and not run.stuck else 1

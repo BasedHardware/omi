@@ -2,6 +2,7 @@
 
 from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
+import fcntl
 from itertools import chain, repeat
 import json
 from pathlib import Path
@@ -124,7 +125,7 @@ class World:
         options['say'] = lambda line, **_options: self.said.append(json.loads(line))
         with marker.private(self.path, 'a') as journal:
             self.run = marker.Run(self.ledger, self, journal, self.stop_file, **options)
-            self.run.resume(marks)
+            self.run.resume(marks, marker.poll(self.ledger, marks))
             return self.run.go(ahead, self.sleep)
 
 
@@ -541,9 +542,14 @@ def test_the_list_keeps_what_can_be_saved_and_leaves_out_files_with_another_copy
         marker.build(ledger, records, staging, Bucket('elsewhere/', objects), 5.0)
 
 
-def _asks(cpu, sleep=lambda _seconds: None):
-    """A list of 60 owners on a ledger that notes who is asked and when two questions overlap."""
+NO_ANSWER = marker.Unreadable('no metric')  # What the real check raises, also when the newest sample is too old.
+MADE_WITH = {'staging': 's'}
+
+
+def _asks(cpu=(), sleep=lambda _seconds: None, fail=lambda _uids: None):
+    """A list of 60 owners on a ledger that notes who is asked and fails when two questions overlap."""
     owners, asked, busy = [f'owner-{n:02}' for n in range(60)], [], threading.Lock()
+    values = chain(cpu, repeat(0.5))
 
     def answer(name, uids=None):
         assert busy.acquire(blocking=False), 'two questions at a time'
@@ -551,73 +557,182 @@ def _asks(cpu, sleep=lambda _seconds: None):
             if name == 'owners':
                 return [[uid] for uid in owners]
             time.sleep(0.01)
-            asked.extend(uids)
+            asked.append(tuple(uids))
+            if error := fail(uids):
+                raise error
             return [[uid, f's-{uid}', 'c', False, ['k#7']] for uid in uids]
         finally:
             busy.release()
 
-    values = iter(cpu)
+    def value(query):
+        assert query == marker.CPU
+        if isinstance(found := next(values), Exception):
+            raise found
+        return found
+
     staging = Bucket(marker.STAGED, [(uid, 'k', 'audio', 7, 1, False) for uid in owners])
     records = SimpleNamespace(left_out=lambda found: [None] * len(found), named=set())
-    ledger = marker.Gently(SimpleNamespace(run=answer), lambda query: next(values)[query], sleep)
-    return ledger, records, staging, Bucket(marker.COPIES, [('x', 'k', 'audio', 1, 0, False)]), asked
+    copies = Bucket(marker.COPIES, [('x', 'k', 'audio', 1, 0, False)])
+    return marker.Gently(SimpleNamespace(run=answer), value, sleep), records, staging, copies, asked
 
 
-def _cpu(*values):
-    return ({marker.CPU: value} for value in chain(values, repeat(0.5)))
+def _owners(asked):
+    return [uid for uids in asked for uid in uids]
 
 
-def test_the_list_asks_one_question_at_a_time_and_waits_while_the_ledger_is_busy():
+def test_the_list_asks_one_question_at_a_time_and_waits_while_the_ledger_is_busy_or_unread():
     slept = []
-    *world, asked = _asks(_cpu(0.5, 0.65, 0.74, float('nan'), 0.64), slept.append)
+    *world, asked = _asks((0.5, 0.65, 0.74, NO_ANSWER, float('nan'), 0.64), slept.append)
     listed, counts = marker.build(*world, 5.0)
-    assert len(slept) == 3 and len(listed) == len(asked) == len(set(asked)) == counts['people'] == 60
+    assert slept.count(30) == 4 and len(listed) == counts['people'] == 60
+    assert sorted(_owners(asked)) == sorted(set(_owners(asked))) and len(_owners(asked)) == 60
 
 
-@pytest.mark.parametrize('cpu, end', [((0.5, 0.5, 0.75), 'ledger_cpu'), ((0.5, 0.5, *[float('nan')] * 10), 'blind')])
+def test_it_rests_as_long_as_the_answer_took(monkeypatch):
+    now, slept = [0.0], []
+    monkeypatch.setattr(marker, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    ledger = SimpleNamespace(run=lambda _name: now.__setitem__(0, now[0] + 7))
+    marker.Gently(ledger, lambda _query: 0.5, slept.append).run('owners')
+    assert slept == [7]
+
+
+def test_a_lost_connection_is_waited_out_and_only_a_statement_that_was_too_long_is_split():
+    slept, lost = [], [marker.Unreadable('kubectl failed'), marker.Unreadable(marker.TOO_LONG)]
+    *world, asked = _asks((), slept.append, lambda _uids: lost.pop(0) if lost else None)
+    listed, counts = marker.build(*world, 5.0)
+    assert slept.count(marker.STATEMENT_SECONDS) == 1 and len(listed) == 60 and not counts['owners_unread']
+    assert [len(uids) for uids in asked].count(25) == 3  # The lost question again as it was, then in halves.
+    assert sorted(len(uids) for uids in asked) == [10, 12, 13, 25, 25, 25]
+
+
+@pytest.mark.parametrize(
+    'error, end, tries',
+    [(marker.Unreadable('kubectl failed'), 'ledger_unreadable', 3), (KeyboardInterrupt(), 'interrupted', 1)],
+)
+def test_after_the_last_failure_or_ctrl_c_no_thread_asks_again(error, end, tries):
+    slept = []
+    *world, asked = _asks((), slept.append, lambda _uids: error)
+    with pytest.raises((marker.Ended, KeyboardInterrupt)):
+        marker.build(*world, 5.0)
+    assert len(asked) == tries and world[0].ended == end and slept.count(marker.STATEMENT_SECONDS) == tries
+
+
+def test_ctrl_c_while_the_threads_work_ends_their_questions():
+    *world, asked = _asks()
+    world[1].left_out = lambda _found: (_ for _ in ()).throw(KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt):
+        marker.build(*world, 5.0)
+    assert world[0].ended == 'interrupted'
+    with pytest.raises(marker.Ended):
+        world[0].run('owners')
+
+
+@pytest.mark.parametrize('cpu, end', [((0.5, 0.5, 0.75), 'ledger_cpu'), ((0.5, 0.5, *[NO_ANSWER] * 10), 'blind')])
 def test_a_list_that_ends_goes_on_where_it_was_with_the_same_result(cpu, end, tmp_path):
-    part, whole = tmp_path / 'list.part', marker.build(*_asks(_cpu())[:4], 5.0)
+    part, whole = tmp_path / 'list.part', marker.build(*_asks()[:4], 5.0)
 
     def keep(line):
         with marker.private(part, 'a') as out:
-            out.write('\n' + json.dumps(line) + '\n')
+            out.write('\n' + json.dumps({**line, 'rules': MADE_WITH}) + '\n')
 
-    *world, first = _asks(_cpu(*cpu))
+    *world, first = _asks(cpu)
     with pytest.raises(marker.Ended, match=f'^{end}$'):
         marker.build(*world, 5.0, keep=keep)
-    assert len(first) == 25  # Nothing is asked after the end, by no thread.
+    assert len(_owners(first)) == 25  # Nothing is asked after the end, by no thread.
     with part.open('a') as out:
         out.write('{"at": 5.0, "own')  # The next line of a run that was killed.
-    *world, second = _asks(_cpu())
-    assert marker.build(*world, 5.0, marker.parts_read(part, 5.0), keep) == whole
-    assert sorted(first + second) == sorted(set(first + second)) and len(first + second) == 60
-    assert sum(len(line['owners']) for line in marker.parts_read(part, 5.0)) == 60
-    assert not marker.parts_read(part, 5.0 + marker.PART_AGE) and part.stat().st_mode & 0o777 == 0o600
+    *world, second = _asks()
+    assert marker.build(*world, 5.0, marker.parts_read(part, 5.0, MADE_WITH), keep) == whole
+    asked = _owners(first + second)
+    assert len(asked) == len(set(asked)) == 60
+    assert sum(len(line['owners']) for line in marker.parts_read(part, 5.0, MADE_WITH)) == 60
+    with pytest.raises(SystemExit, match='another staging'):
+        marker.parts_read(part, 5.0, {'staging': 'other'})
+    assert not marker.parts_read(part, 5.0 + marker.PART_AGE, {'staging': 'other'})
+    assert part.stat().st_mode & 0o777 == 0o600
 
 
-def test_the_list_command_keeps_its_parts_until_the_list_is_written(tmp_path, monkeypatch, capsys):
-    ledger, records, staging, copies, _asked = _asks(_cpu(0.5, 0.5, 0.8))
-    cpu = lambda _query: ledger.value(marker.CPU)  # noqa: E731
-    names, output = tmp_path / 'names', tmp_path / 'list'
-    names.write_text('a\n')
+def test_a_part_with_an_owner_that_could_not_be_read_is_not_kept():
+    kept = []
+    world = _asks(fail=lambda uids: marker.Unreadable(marker.TOO_LONG) if 'owner-03' in uids else None)[:4]
+    listed, counts = marker.build(*world, 5.0, keep=kept.append)
+    assert counts['owners_unread'] == 1 and len(listed) == 59
+    assert sorted(len(part['owners']) for part in kept) == [10, 25]
+
+
+def test_parts_depend_on_the_buckets_the_people_left_out_and_the_code(monkeypatch, tmp_path):
+    one = marker.rules('s', 'c', {'a', 'b'})
+    assert one == marker.rules('s', 'c', {'b', 'a'})
+    assert one != marker.rules('s2', 'c', {'a', 'b'}) and one != marker.rules('s', 'c2', {'a', 'b'})
+    assert one != marker.rules('s', 'c', {'a'})
+    (tmp_path / 'sql').write_text(marker.SQL_FILE.read_text() + ' ')
+    monkeypatch.setattr(marker, 'SQL_FILE', tmp_path / 'sql')
+    assert one != marker.rules('s', 'c', {'a', 'b'})
+
+
+@pytest.fixture
+def command(tmp_path, monkeypatch, capsys):
+    """Runs the script's own ``main`` on a ledger with the given CPU values. Returns its code and its last line."""
+    (tmp_path / 'names').write_text('a\n')
     for name in marker.ENVIRONMENT:
         monkeypatch.setenv(name, name)
-    buckets = {'BUCKET_BATCH_PIPELINE': staging, 'copies': copies, 'BUCKET_PRIVATE_CLOUD_SYNC': None}
-    monkeypatch.setattr(storage, 'Client', lambda: SimpleNamespace(bucket=buckets.get))
-    monkeypatch.setattr('database._client.get_firestore_client', lambda: None)
-    monkeypatch.setattr(marker, 'Records', lambda _client, _named: records)
-    monkeypatch.setattr(marker, 'Ledger', lambda: ledger.ledger)
     gently = marker.Gently
-    monkeypatch.setattr(marker, 'Gently', lambda asked: gently(asked, cpu, lambda _seconds: None))
-    command = ['x', 'list', '--leave-out', str(names), '--copies-bucket', 'copies', '--output', str(output)]
-    monkeypatch.setattr('sys.argv', command)
-    assert marker.main() == 1 and not output.exists()
-    assert json.loads(capsys.readouterr().out) == {'mode': 'list', 'ended': 'ledger_cpu', 'owners_read': 25}
-    assert marker.main() == 0 and len(output.read_text().splitlines()) == 60
-    assert json.loads(capsys.readouterr().out)['recordings'] == 60
-    assert not (tmp_path / 'list.part').exists()
+
+    def run(cpu, ledger, *arguments):
+        monkeypatch.setattr(marker, 'Gently', gently)
+        world, values = _asks(), _asks(cpu)[0].value
+        buckets = {'BUCKET_BATCH_PIPELINE': world[2], 'copies': world[3], 'BUCKET_PRIVATE_CLOUD_SYNC': None}
+        world[2].name, world[3].name = 'staging', 'copies'
+        monkeypatch.setattr(storage, 'Client', lambda: SimpleNamespace(bucket=buckets.get))
+        monkeypatch.setattr('database._client.get_firestore_client', lambda: None)
+        monkeypatch.setattr(marker, 'Records', lambda _client, _named: world[1])
+        monkeypatch.setattr(marker, 'Ledger', lambda: ledger or world[0].ledger)
+        monkeypatch.setattr(marker, 'Gently', lambda asked: gently(asked, values, lambda _seconds: None))
+        monkeypatch.setattr('sys.argv', ['x', *map(str, arguments)])
+        code = marker.quietly(marker.main)
+        out = capsys.readouterr().out.splitlines()
+        return code, json.loads(out[-1]) if out else None
+
+    return run
+
+
+def test_the_list_command_keeps_its_parts_until_the_list_is_written(tmp_path, command):
+    output, part = tmp_path / 'list', tmp_path / 'list.part'
+    arguments = 'list', '--leave-out', tmp_path / 'names', '--copies-bucket', 'copies', '--output', output
+    assert command((0.5, 0.5, 0.8), None, *arguments) == (
+        1,
+        {'mode': 'list', 'ended': 'ledger_cpu', 'owners_read': 25},
+    )
+    assert not output.exists()
+    with part.open('a') as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        with pytest.raises(SystemExit, match='another run'):
+            command((), None, *arguments)
+    code, said = command((), None, *arguments)
+    assert (code, said['recordings'], len(output.read_text().splitlines())) == (0, 60, 60) and not part.exists()
     with pytest.raises(SystemExit):
-        marker.main()
+        command((), None, *arguments)
+
+
+@pytest.mark.parametrize('cpu, end', [((0.75,), 'ledger_cpu'), ((NO_ANSWER,) * 10, 'blind')])
+@pytest.mark.parametrize('what', ['check', 'mark', 'mark --apply', 'restart'])
+def test_check_and_the_start_of_mark_ask_nothing_of_a_busy_ledger(tmp_path, command, cpu, end, what):
+    asked = []
+    ledger = SimpleNamespace(run=lambda name, *_args, **_options: asked.append(name) or [])
+    journal, listed = tmp_path / 'journal', tmp_path / 'listed'
+    row = {'uid': 'u', 'session': 's', 'at': DAY.isoformat(), 'listed_at': time.time(), 'files': 1, 'missing': 0}
+    journal.write_text(json.dumps(row) + '\n')
+    listed.write_text(json.dumps(row) + '\n')
+    arguments = ['check', '--journal', journal]
+    if what != 'check':
+        arguments = ['mark', '--leave-out', tmp_path / 'names', '--input', listed, '--journal', journal]
+        arguments += ['--stop-file', tmp_path / 'STOP', *(['--apply'] if what != 'mark' else [])]
+    if what == 'restart':  # Busy only once the list is polled and the owners are read: the journal's marks come next.
+        cpu = 0.5, 0.5, *cpu
+        states = [['u', 's', 'unmarked', {}]]
+        ledger.run = lambda name, *_args, **_options: asked.append(name) or (states if name == 'poll' else [['u']])
+    assert command(cpu, ledger, *arguments)[0] == end
+    assert asked == (['poll', 'owners'] if what == 'restart' else [])
 
 
 def test_private_files_are_new_and_the_named_people_recent(tmp_path, monkeypatch):
