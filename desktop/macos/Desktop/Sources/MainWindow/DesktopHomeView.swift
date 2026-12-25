@@ -252,6 +252,12 @@ struct DesktopHomeView: View {
         // after a runtime service stopped while the app was inactive.
         restorePersistedCaptureServices(reason: "app active")
       }
+      // An outage longer than the transcription reconnect budget ends the recording.
+      // Pick it up again without waiting for the user to open the window.
+      .onReceive(NotificationCenter.default.publisher(for: .networkDidBecomeAvailable)) { _ in
+        guard AccountCutoverControlManager.shared.isProductShellAdmitted else { return }
+        restorePersistedCaptureServices(reason: "network available")
+      }
       .onChange(of: apiKeyService.isLoaded) { _, loaded in
         guard loaded, AccountCutoverControlManager.shared.isProductShellAdmitted else { return }
         log("DesktopHomeView: API keys loaded — retrying deferred services")
