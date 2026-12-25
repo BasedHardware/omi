@@ -53,7 +53,8 @@ revoked at admission, so a client may need to sign in again before restoring.
   once a minute inside a slow one, the worker renews its run lock and heartbeat and
   checks the gate and legal holds again. A refusal ends the attempt: the one delete
   each worker is running finishes, and no other starts, not even for the next
-  version of the same file. The next attempt continues with the files that are left. A sweep counts as finished only when a new listing is empty.
+  version of the same file. The next attempt continues with the files that are
+  left. A sweep counts as finished only when a new listing is empty.
 - The Omi flag `account_purge_parallel` spreads a page over 16 workers shared by
   all wipes in a process. Without an active rule, or when the flag store cannot be
   read, files go one at a time. A running wipe follows a change from its next page.

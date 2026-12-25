@@ -394,28 +394,45 @@ def test_account_purge_leaves_nothing_behind_when_the_pool_stops_taking_work(pur
     assert settled == bucket.order == names(1)
 
 
+def telling_when_the_attempt_is_over(pool, over):
+    """Submit to ``pool``, and set ``over`` when the attempt has ended and cancels what is left."""
+
+    def submit(fn, *args):
+        future = pool.submit(fn, *args)
+        cancel = future.cancel
+
+        def cancelled():
+            over.set()
+            return cancel()
+
+        future.cancel = cancelled
+        return future
+
+    return submit
+
+
 @pytest.mark.parametrize('in_pool', [False, True])
 def test_account_purge_checks_again_inside_a_slow_page(purge, monkeypatch, in_pool):
     monkeypatch.setattr(holds, 'ACCOUNT_PURGE_PAGE_NAMES', 5)
     monkeypatch.setattr(holds, 'ACCOUNT_PURGE_CHECK_SECONDS', 0.01)
     bucket = AccountBucket(*names(5))
-    first, checks, lost = bucket.objects[names(1)[0]], [], threading.Event()
+    first, checks, over = bucket.objects[names(1)[0]], [], threading.Event()
     delete = first.delete
 
     def slow(**kwargs):
-        lost.wait(0.05 if not in_pool else 5)
+        over.wait(5 if in_pool else 0.05)
         delete(**kwargs)
 
     def before_page():
         checks.append(len(bucket.order))
         if len(checks) == 2:
-            lost.set()
             raise RuntimeError('run lock lost')
 
     first.delete = slow
     with ThreadPoolExecutor(1) as pool:
+        submit = telling_when_the_attempt_is_over(pool, over)
         with pytest.raises(RuntimeError, match='run lock lost'):
-            purge(bucket, before_page=before_page, purge_submit=lambda: pool.submit if in_pool else None)
+            purge(bucket, before_page=before_page, purge_submit=lambda: submit if in_pool else None)
         settled = list(bucket.order)
     assert settled == bucket.order == names(1)
     assert checks == [0, 0 if in_pool else 1]
@@ -425,26 +442,36 @@ def test_account_purge_checks_again_inside_a_slow_page(purge, monkeypatch, in_po
 def test_account_purge_checks_again_between_the_versions_of_one_name(purge, monkeypatch, in_pool):
     monkeypatch.setattr(holds, 'ACCOUNT_PURGE_CHECK_SECONDS', 0.0)
     bucket = AccountBucket(*((f'{UID}/a', version) for version in range(1, 6)))
-    second, asked, refused = bucket.objects[(f'{UID}/a', 2)], threading.Event(), threading.Event()
+    second, asked, over = bucket.objects[(f'{UID}/a', 2)], threading.Event(), threading.Event()
     delete = second.delete
 
     def slow(**kwargs):
         asked.set()
         if in_pool:
-            assert refused.wait(5)
+            assert over.wait(5)
         delete(**kwargs)
 
     def before_page():
         if asked.is_set():
-            refused.set()
             raise RuntimeError('run lock lost')
 
     second.delete = slow
     with ThreadPoolExecutor(1) as pool:
+        submit = telling_when_the_attempt_is_over(pool, over)
         with pytest.raises(RuntimeError, match='run lock lost'):
-            purge(bucket, before_page=before_page, purge_submit=lambda: pool.submit if in_pool else None)
+            purge(bucket, before_page=before_page, purge_submit=lambda: submit if in_pool else None)
         settled = list(bucket.order)
     assert settled == bucket.order == [(f'{UID}/a', 1), (f'{UID}/a', 2)]
+
+
+def test_account_purge_checks_once_a_minute_and_not_before_every_file(monkeypatch):
+    clock, checks = iter([0, 59, 60, 61, 119, 120]), []
+    monkeypatch.setattr(holds, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    now = [next(clock)]
+    may_go_on = holds._asked_again_every_minute(lambda: checks.append(now[0]))
+    for now[0] in clock:
+        assert may_go_on()
+    assert checks == [60, 120]
 
 
 def test_account_purge_waits_for_work_that_a_failed_submit_already_started(purge, monkeypatch):
