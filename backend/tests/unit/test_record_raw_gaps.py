@@ -274,9 +274,12 @@ async def test_without_the_partial_path_the_recording_is_refused_as_before(world
     assert (await world.pass_(NOW + 86400))['state'] == 'dead'
 
 
+@pytest.mark.parametrize('measured', [False, True])  # Known sample counts are checked before the download, too.
 @pytest.mark.parametrize('end, partial', [(106.0, False), (109.8, False), (109.95, True), (110.0, True)])
-async def test_an_unreadable_end_is_a_gap_but_a_missing_end_still_waits(world, end, partial, caplog):
+async def test_an_unreadable_end_is_a_gap_but_a_missing_end_still_waits(world, end, partial, measured, caplog):
     del world.chunks[1]
+    if measured:
+        world.chunks[0]['span'] = {'start': START, 'samples': 4 * 16000, 'sample_rate': 16000}
     world.bad = [(104.0, end, UNCOVERED_RAW_INVALID, 'frame_overlap')]
     await world.pass_(NOW)
     job = await world.pass_(READY)
