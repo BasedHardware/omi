@@ -24,6 +24,7 @@ from database.batch_pipeline_privacy import (
     privacy_owner_key,
 )
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
+from database.batch_shared_units import SharedUnits
 from database.batch_pipeline_staging import artifact_id
 from database.batch_pipeline_allowance_hold import STATE as ALLOWANCE_HELD
 from database.batch_pipeline_detach import detach_job as _detach_job
@@ -394,6 +395,7 @@ def purge_batch_owner(
     deleted = 0
     for namespace in namespaces:
         segments = set()
+        shared = SharedUnits(client, uid, namespace, [conversation_id] if conversation_id else [])
         for table in (
             'jobs',
             'results',
@@ -423,6 +425,14 @@ def purge_batch_owner(
                         {**data, 'projection': result.get('projection') or data.get('projection')}, conversation_id
                     )
                     scope = intake_purge_scope(data, segments) if table == 'intakes' else None
+                    if matched and conversation_id is not None and data.get('kind') not in INTAKE_RECORD_WAL_KINDS:
+                        units = {data.get('segment_id')}
+                        if table in {'jobs', 'results'}:
+                            units = {snapshot.id}
+                        elif table == 'intakes':
+                            units = set(data.get('segment_ids') or []) - segments
+                        if units and shared.keep([conversation_id], data, *units):
+                            matched = False  # Another conversation needs it.
                     if not matched and not (
                         (table in {'artifacts', 'projections'} and data.get('segment_id') in segments) or scope
                     ):
@@ -472,7 +482,10 @@ def purge_batch_owner(
                 data = snapshot.to_dict() or {}
                 if data.get('owner_key') == key:
                     continue  # Already handled above, including pending writes.
-                if not _belongs(data, conversation_id) and data.get('segment_id') not in segments:
+                if data.get('segment_id') not in segments and (
+                    not _belongs(data, conversation_id)
+                    or (conversation_id is not None and shared.keep([conversation_id], data, data.get('segment_id')))
+                ):
                     continue
                 _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                 deleted += 1

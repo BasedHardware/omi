@@ -50,10 +50,10 @@ from database.batch_pipeline_purge import erase_artifact as _erase_artifact
 from database.batch_pipeline_purge import erase_result as _erase_result
 from database.batch_pipeline_purge import INTAKE_RECORD_WAL_KINDS
 from database.batch_pipeline_purge import erase_intake_segments as _erase_intake_segments
-from database.batch_pipeline_purge import intake_purge_scope as _intake_scope
 from database.batch_pipeline_purge import row_belongs as _belongs
 from database.batch_pipeline_purge import row_references as _references
 from database.batch_pipeline_shadow_hook import mirror_refresh, purge_owner as purge_jobstore_owner
+from database.batch_shared_units import SharedUnits
 from database.legal_holds import settles_unknown_erasure
 from config.conversation_purge_switches import artifact_union_scan_enabled
 
@@ -252,6 +252,9 @@ def purge_conversations(
     def belongs(data: dict[str, Any]) -> bool:
         return any(_belongs(data, conversation_id) for conversation_id in members)
 
+    def kept(shared: SharedUnits, data: dict[str, Any], *segment_ids: str | None) -> bool:
+        return shared.keep([cid for cid in members if _belongs(data, cid)], data, *segment_ids)
+
     key = privacy_owner_key(uid)
     start = dict(progress.position or {})
     start_ns = int(start.get('ns') or 0)
@@ -290,17 +293,17 @@ def purge_conversations(
         progress.settle_stuck(resolve)
 
     def erase_dependent(
-        namespace: str, table: str, segments: AbstractSet[str] = frozenset()
+        namespace: str, table: str, shared: SharedUnits, segments: AbstractSet[str] = frozenset()
     ) -> Callable[[Any, Any], None]:
         def erase(item: Any, authority: Any) -> None:
             snapshot, data = item
+            others = set(data.get('segment_ids') or []) - segments if table == 'intakes' else set()
             if (
-                table == 'intakes'
-                and not belongs(data)
+                others
                 and data.get('kind') not in INTAKE_RECORD_WAL_KINDS
-                and _intake_scope(data, segments) == 'some'
+                and (not belongs(data) or kept(shared, data, *others))
             ):
-                # A shared capture_span intake reached through only some of its units: erase
+                # A shared capture_span intake of which only some units go: erase
                 # those units from it in one fenced transaction; other conversations keep it.
                 _erase_intake_segments(
                     client,
@@ -355,6 +358,7 @@ def purge_conversations(
         first_phase = PHASES.index(start['phase']) if resuming else 0
         # Whether this namespace's artifacts pass already covered owner_id rows (see module docstring).
         union = resuming and start.get('union') is True
+        shared = SharedUnits(client, uid, namespace, members)
         for phase_index in range(first_phase, len(PHASES)):
             phase = PHASES[phase_index]
             here = resuming and phase_index == first_phase
@@ -393,7 +397,9 @@ def purge_conversations(
                                     result = result_ref.get().to_dict() or {}
                                 projection = result.get('projection') or data.get('projection')
                                 for cid in members:
-                                    if _belongs({**data, 'projection': projection}, cid):
+                                    if _belongs({**data, 'projection': projection}, cid) and not shared.keep(
+                                        [cid], data, snapshot.id
+                                    ):
                                         found[cid].append(snapshot.id)
                             if len(members) == 1 and next(iter(members.values())) is progress:
                                 mark(position, add_segments=(namespace, next(iter(found.values()))))
@@ -410,13 +416,18 @@ def purge_conversations(
                         for snapshot in rows:
                             data = snapshot.to_dict() or {}
                             if (
-                                belongs(data)
+                                (
+                                    belongs(data)
+                                    and (table == 'intakes' or not kept(shared, data, data.get('segment_id')))
+                                )
                                 or (table in {'artifacts', 'projections'} and data.get('segment_id') in segments)
                                 or (table == 'intakes' and segments.intersection(data.get('segment_ids') or []))
                             ):
                                 matches.append((snapshot, data))
                         erased += count_firestore(
-                            _in_units(progress, matches, erase_dependent(namespace, table, segments), clock, settle)
+                            _in_units(
+                                progress, matches, erase_dependent(namespace, table, shared, segments), clock, settle
+                            )
                         )
                         mark(position)
                     mark(at({'ns': ns_index, 'phase': phase, 'table': table_index + 1, 'after': None}))
@@ -437,10 +448,12 @@ def purge_conversations(
                         data = snapshot.to_dict() or {}
                         if data.get('owner_key') == key and not data.get('erasure_requested'):
                             continue  # Already handled in ``dependents``.
-                        if belongs(data) or data.get('segment_id') in segments:
+                        if data.get('segment_id') in segments or (
+                            belongs(data) and not kept(shared, data, data.get('segment_id'))
+                        ):
                             matches.append((snapshot, data))
                     erased += count_firestore(
-                        _in_units(progress, matches, erase_dependent(namespace, 'artifacts'), clock, settle)
+                        _in_units(progress, matches, erase_dependent(namespace, 'artifacts', shared), clock, settle)
                     )
                     mark(at({'ns': ns_index, 'phase': phase, 'table': 0, 'after': cursor}))
             elif phase == 'segments':
