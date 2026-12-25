@@ -39,6 +39,7 @@ class OmiBackgroundAudioStreamerTest {
     private class Socket(private val request: Request, val listener: WebSocketListener) : WebSocket {
         val frames = mutableListOf<ByteString>()
         var closed = false
+        var opened = false
         var accept = true
         override fun request() = request
         override fun queueSize() = 0L
@@ -46,8 +47,9 @@ class OmiBackgroundAudioStreamerTest {
         override fun send(bytes: ByteString): Boolean { if (accept) frames.add(bytes); return accept }
         override fun close(code: Int, reason: String?): Boolean { closed = true; return true }
         override fun cancel() { closed = true }
-        fun open() = listener.onOpen(this, Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+        fun open() = opened().onOpen(this, Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
             .code(101).message("Switching Protocols").build())
+        private fun opened() = listener.also { opened = true }
         fun refuse(code: Int) = listener.onFailure(this, IllegalStateException("refused"),
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("refused").build())
         fun values() = frames.map { it[0].toInt() }
@@ -240,10 +242,10 @@ class OmiBackgroundAudioStreamerTest {
         assertEquals(listOf(7, 8), h.sockets.single().values())
     }
 
-    /** Frames every 100 ms for [ms]; returns how often the audio was reported as undeliverable. */
-    private fun Harness.speak(ms: Long, afterFrame: () -> Unit = {}): Int {
+    /** Speech: a frame every 100 ms. Returns how often the audio was reported as undeliverable. */
+    private fun Harness.speak(seconds: Int, afterFrame: () -> Unit = {}): Int {
         var reports = 0
-        repeat((ms / 100).toInt()) {
+        repeat(seconds * 10) {
             time += 100
             frame()
             afterFrame()
@@ -252,39 +254,78 @@ class OmiBackgroundAudioStreamerTest {
         return reports
     }
 
-    @Test fun `audio that no socket takes is reported once per 30 seconds`() {
+    @Test fun `audio that no socket takes is reported after every 30 seconds of it`() {
         val h = Harness()
         assertFalse("Nothing waits yet", h.streamer.undeliverable())
-        assertEquals(0, h.speak(30_000))
-        assertEquals(1, h.speak(100))
-        assertEquals(0, h.speak(29_900))
+        assertEquals(0, h.speak(28))
+        assertEquals(1, h.speak(3))
+        assertEquals(1, h.speak(30))
         h.sockets.single().open()
-        assertEquals("An open socket takes the audio", 0, h.speak(60_000))
+        assertEquals("An open socket takes the audio", 0, h.speak(60))
     }
 
-    @Test fun `a server that accepts the socket and closes it again counts as taking nothing`() {
+    @Test fun `short sentences in a quiet room add up`() {
+        // Firmware 3.0.23 and newer sends nothing while the room is quiet.
         val h = Harness()
-        val reports = h.speak(31_000) {
-            h.sockets.last().takeIf { !it.closed }?.run { open(); closeCleanly(1011); closed = true }
-        }
-        assertEquals(1, reports)
-        assertTrue("Refusals keep the 3 second backoff", h.sockets.size in 8..12)
+        val reports = (1..6).sumOf { h.speak(15).also { _ -> h.time += 30_000 } }
+        assertTrue("90 seconds of speech, got $reports reports", reports in 2..3)
     }
 
-    @Test fun `a pause in the audio or a settled socket starts the count again`() {
-        val pause = Harness()
-        pause.speak(20_000)
-        pause.time += 60_000 // the link was down, or the pendant muted
-        assertEquals(0, pause.speak(20_000))
+    @Test fun `a server that closes each socket again takes nothing`() {
+        for (closesAfterMs in listOf(0L, 12_000L)) {
+            val h = Harness()
+            var openedAt = 0L
+            val reports = h.speak(60) {
+                val socket = h.sockets.last()
+                if (socket.closed) return@speak
+                if (!socket.opened) { socket.open(); openedAt = h.time }
+                if (h.time - openedAt >= closesAfterMs) { socket.closeCleanly(1011); socket.closed = true }
+            }
+            assertTrue("closed after $closesAfterMs ms: $reports reports", reports in 1..2)
+            if (closesAfterMs == 0L) assertTrue("Refusals keep the 3 second backoff", h.sockets.size in 15..22)
+        }
+    }
 
-        val settled = Harness()
-        settled.speak(20_000)
-        settled.sockets.single().open()
-        settled.speak(15_000)
-        settled.sockets.single().closeCleanly(1000)
-        assertEquals(0, settled.speak(20_000))
-        settled.streamer.stop("disabled")
-        assertEquals("A new start counts from its own first frame", 0, settled.speak(20_000))
+    @Test fun `a socket that stayed open starts the count again and is replaced at once`() {
+        val h = Harness()
+        h.speak(25)
+        h.sockets.single().open()
+        h.speak(31)
+        // A frame between the server's close and its confirmation finds no taker.
+        h.sockets.single().accept = false
+        h.frame()
+        h.sockets.single().closeCleanly(1000)
+        h.frame()
+        assertEquals("No backoff after a socket that had stayed open", 2, h.sockets.size)
+        assertEquals(0, h.speak(25))
+        h.streamer.stop("disabled")
+        assertEquals("A new start counts from its own first frame", 0, h.speak(25))
+    }
+
+    @Test fun `quiet time after a socket opened counts as open time`() {
+        val h = Harness()
+        h.speak(25)
+        h.sockets.single().open()
+        h.time += 600_000
+        h.sockets.single().closeCleanly(1000)
+        assertEquals(0, h.speak(25))
+    }
+
+    @Test fun `a clock set back neither stops the report nor makes an old socket look new`() {
+        val refused = Harness().apply { time = 10_000_000 }
+        refused.speak(10)
+        refused.time -= 3_600_000
+        assertEquals(1, refused.speak(25))
+
+        val healthy = Harness().apply { time = 10_000_000 }
+        healthy.speak(1)
+        healthy.sockets.single().open()
+        healthy.speak(31)
+        healthy.time -= 3_600_000
+        healthy.speak(40)
+        healthy.sockets.single().closeCleanly(1000)
+        healthy.frame()
+        assertFalse(healthy.streamer.undeliverable())
     }
 
     @Test fun `policy revoked before onOpen cannot drain queued audio`() {

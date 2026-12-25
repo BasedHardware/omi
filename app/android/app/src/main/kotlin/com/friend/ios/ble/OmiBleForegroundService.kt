@@ -240,10 +240,10 @@ class OmiBleForegroundService : Service() {
     }
     private val retryServerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            // The phone may sleep again once this ends; the subscription is posted to this thread first.
-            val pending = goAsync()
+            // The phone may sleep again when this returns, before the subscription has been written.
+            getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Omi:RetryServer")?.acquire(5_000L)
             retryServer()
-            handler.post { pending.finish() }
         }
     }
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
