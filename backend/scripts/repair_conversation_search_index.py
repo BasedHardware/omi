@@ -14,9 +14,13 @@ PRIVATE INPUT: the input file must live only on the operator host. Never put it,
 repository, log, issue or pull request. Delete it (and the checkpoint) after the run. This script never prints an
 identifier; the checkpoint holds SHA-256 item hashes and outcomes only.
 
-Firestore reads are capped at two per item and stop before ``--max-firestore-reads``. With ``--apply``, reads already
-recorded in the checkpoint count against that cap, so a restart cannot spend it again. A dry-run never writes the
-checkpoint and never opens a Typesense connection.
+``--project`` and ``--database`` name the Firestore that holds the source documents. The run refuses to start unless
+the clients it resolved read exactly that database, because every item is missing from the wrong one. The backend
+client settings (FIRESTORE_DATABASE_ID and the active credentials) choose the clients; the flags only check them.
+
+Firestore reads are capped at two per item and stop before ``--max-firestore-reads``. With ``--apply``, each item's
+reads are recorded in the checkpoint before they happen and count against that cap on every resume, including those of
+an interrupted item. A dry-run never writes the checkpoint and never opens a Typesense connection.
 
 The run stops, and can be resumed with the same input and checkpoint, on: consecutive Typesense timeouts, the error
 rate, live search p95, live index-write timeouts, unreadable live metrics, or the read cap. Failed items are not
@@ -27,9 +31,10 @@ TYPESENSE_HOST and TYPESENSE_API_KEY must be set even for a dry-run, because the
 environments. TYPESENSE_HOST_PORT and TYPESENSE_PROTOCOL are read as in the backend.
 
 Example, from backend/:
-  python scripts/repair_conversation_search_index.py --input /private/items.jsonl
-  python scripts/repair_conversation_search_index.py --input /private/items.jsonl \\
-      --checkpoint /private/items.checkpoint --apply
+  python scripts/repair_conversation_search_index.py --project PROJECT --database DATABASE \\
+      --input /private/items.jsonl
+  python scripts/repair_conversation_search_index.py --project PROJECT --database DATABASE \\
+      --input /private/items.jsonl --checkpoint /private/items.checkpoint --apply
 
 Exit status: 0 complete with no errors, 1 complete with errors to retry, 2 refused to start, 3 stopped early.
 """
@@ -65,12 +70,17 @@ from utils.retrieval.lexical_recall import is_typesense_transient_error
 PHASES = ('priority', 'cleanup', 'refresh')
 READS_PER_ITEM = 2
 PROGRESS_EVERY_ITEMS = 1_000
-CHECKPOINT_VERSION = 1
+CHECKPOINT_VERSION = 2
 
 GMP_QUERY_URL = 'https://monitoring.googleapis.com/v1/projects/{project}/location/global/prometheus/api/v1/query'
+# The only latency histogram for index-backed search; the REST search route exports none.
 SEARCH_P95_QUERY = (
     'histogram_quantile(0.95, sum by (le) '
     '(increase(omi_mcp_tool_duration_seconds_bucket{tool="search_conversations"}[10m])))'
+)
+# Calls that reached the search handler, so each also has a latency observation.
+SEARCH_CALLS_QUERY = (
+    'sum(increase(omi_mcp_tool_calls_total{tool="search_conversations",error_category=~"none|internal"}[10m]))'
 )
 # A counter child exists only after its first event. Falling back to the parent metric makes "no timeouts yet" read
 # as 0 while missing telemetry still reads as no data.
@@ -93,6 +103,14 @@ class Item:
     @property
     def key(self) -> str:
         return hashlib.sha256(f'{self.uid}\0{self.conversation_id}'.encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class Target:
+    """The Firestore database that holds the source documents."""
+
+    project: str
+    database: str
 
 
 @dataclass(frozen=True)
@@ -130,15 +148,27 @@ class Totals:
     firestore_reads_before: int = 0
     stop_reason: str = ''
 
-    def report(self, *, apply: bool) -> dict[str, Any]:
+    def report(self, target: Target, *, apply: bool) -> dict[str, Any]:
         values = asdict(self)
         if not apply:
             values['would_delete'] = values.pop('deleted')
             values['would_upsert'] = values.pop('upserted')
-        return {'mode': 'apply' if apply else 'dry_run', **values}
+        return {'mode': 'apply' if apply else 'dry_run', **asdict(target), **values}
 
 
 HealthProbe = Callable[[], Health]
+
+
+def verify_target(target: Target, clients: Sequence[Any]) -> None:
+    """Refuse any client that reads another database: its documents would all look missing."""
+    if os.getenv('FIRESTORE_EMULATOR_HOST'):
+        raise ReplayRefused('the Firestore emulator is configured')
+    for client in clients:
+        resolved = Target(str(client.project), str(getattr(client, '_database')))
+        if resolved != target:
+            raise ReplayRefused(
+                f'resolved Firestore {resolved.project}/{resolved.database}, expected {target.project}/{target.database}'
+            )
 
 
 def load_items(path: Path) -> list[Item]:
@@ -185,13 +215,14 @@ def _is_document_id(value: object) -> bool:
 
 
 class Checkpoint:
-    """Append-only item hashes and outcomes; one line per attempt."""
+    """Append-only item hashes: one read reservation, then one outcome, per attempt."""
 
-    def __init__(self, path: Path, items: Sequence[Item], *, writable: bool) -> None:
+    def __init__(self, path: Path, items: Sequence[Item], target: Target, *, writable: bool) -> None:
         self.completed: set[str] = set()
         self.reads = 0
         self._file: Optional[TextIO] = None
         digest = hashlib.sha256('\n'.join(item.key for item in items).encode()).hexdigest()
+        self._header = {'version': CHECKPOINT_VERSION, 'input': digest, **asdict(target)}
         if writable:
             descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600)
             self._file = os.fdopen(descriptor, 'a+', encoding='utf-8')
@@ -201,12 +232,12 @@ class Checkpoint:
                 self.close()
                 raise ReplayRefused('checkpoint is in use by another run') from None
         try:
-            self._load(path, digest)
+            self._load(path)
         except ReplayRefused:
             self.close()
             raise
 
-    def _load(self, path: Path, digest: str) -> None:
+    def _load(self, path: Path) -> None:
         text = path.read_text(encoding='utf-8') if path.exists() else ''
         # A crash can tear only the last line; its item is simply synced again.
         body, _, torn = text.rpartition('\n')
@@ -214,19 +245,27 @@ class Checkpoint:
             self._file.truncate(len(text.encode()) - len(torn.encode()))
         lines = body.splitlines()
         if not lines:
-            self._append({'version': CHECKPOINT_VERSION, 'input': digest})
+            self._append(self._header)
             return
         try:
             header = json.loads(lines[0])
             records = [json.loads(line) for line in lines[1:]]
-            if header != {'version': CHECKPOINT_VERSION, 'input': digest}:
-                raise ReplayRefused('checkpoint belongs to a different input')
+            if header != self._header:
+                raise ReplayRefused('checkpoint belongs to a different input or database')
             for record in records:
-                self.reads += int(record['reads'])
+                if 'reserved' in record:
+                    self.reads += int(record['reserved'])
+                    continue
+                # The outcome settles its reservation; an interrupted attempt has none and stays charged in full.
+                self.reads += int(record['reads']) - READS_PER_ITEM
                 if record['outcome'] != 'error':
                     self.completed.add(str(record['item']))
         except (KeyError, TypeError, ValueError):
             raise ReplayRefused('checkpoint is not readable') from None
+
+    def reserve(self, item: Item) -> None:
+        """Durably charge one item's reads before any of them happens."""
+        self._append({'item': item.key, 'reserved': READS_PER_ITEM})
 
     def record(self, item: Item, outcome: str, reads: int) -> None:
         self._append({'item': item.key, 'outcome': outcome, 'reads': reads})
@@ -283,8 +322,10 @@ class MeteredFirestore:
 class ObservedIndex:
     """Records the index operation one sync chose, and performs it only when given a real client."""
 
-    def __init__(self, client: Any = None) -> None:
+    def __init__(self, client: Any = None, clock: Callable[[], float] = time.monotonic) -> None:
         self._client = client
+        self._clock = clock
+        self.sent_at: Optional[float] = None
         self.operation: Optional[str] = None
         self.error: Optional[Exception] = None
 
@@ -311,6 +352,7 @@ class ObservedIndex:
         if self._client is None:
             return {}
         documents = self._client.collections[typesense_index.CONVERSATION_TYPESENSE_COLLECTION].documents
+        self.sent_at = self._clock()
         try:
             return getattr(documents, operation)(argument)
         except Exception as exc:
@@ -378,11 +420,10 @@ def replay(
     reads_before = checkpoint.reads if checkpoint and apply else 0
     totals = Totals(items=len(items), firestore_reads_before=reads_before)
     meter = ReadMeter(max(0, limits.max_firestore_reads - reads_before))
-    index = ObservedIndex(typesense_client if apply else None)
+    index = ObservedIndex(typesense_client if apply else None, clock)
     firestore = MeteredFirestore(firestore_client, meter)
     policy = MeteredFirestore(policy_client, meter)
     consecutive_timeouts = 0
-    next_write_at = clock()
     next_health_at = clock()
     items_since_health = 0
 
@@ -402,11 +443,13 @@ def replay(
                         break
                     next_health_at = clock() + limits.health_every_sec
                     items_since_health = 0
-                if apply:
-                    wait = next_write_at - clock()
+                if index.sent_at is not None:
+                    # Spaced from the last write itself, and waited out before the reads so they stay fresh.
+                    wait = index.sent_at + 1 / limits.max_writes_per_sec - clock()
                     if wait > 0:
                         sleep(wait)
-                    next_write_at = clock() + 1 / limits.max_writes_per_sec
+                if checkpoint and apply:
+                    checkpoint.reserve(item)
 
                 index.reset()
                 meter.failed = False
@@ -484,7 +527,10 @@ def gmp_probe(project: str) -> Health:
     write_timeouts = _gmp_query(project, token, WRITE_TIMEOUTS_QUERY)
     if write_timeouts is None:
         raise ValueError('index write telemetry is missing')
-    return Health(search_p95_sec=_gmp_query(project, token, SEARCH_P95_QUERY), write_timeouts_10m=write_timeouts)
+    search_p95 = _gmp_query(project, token, SEARCH_P95_QUERY)
+    if search_p95 is None and (_gmp_query(project, token, SEARCH_CALLS_QUERY) or 0) > 0:
+        raise ValueError('search latency telemetry is missing')
+    return Health(search_p95_sec=search_p95, write_timeouts_10m=write_timeouts)
 
 
 def build_typesense_client(timeout_sec: float) -> Any:
@@ -524,6 +570,8 @@ def build_parser() -> argparse.ArgumentParser:
     defaults = Limits()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--input', type=Path, required=True, help='private JSONL file; keep on this host, then delete')
+    parser.add_argument('--project', required=True, help='Firestore project that must hold the source documents')
+    parser.add_argument('--database', required=True, help='Firestore database that must hold the source documents')
     parser.add_argument('--checkpoint', type=Path, help='resume file (hashes only); required with --apply')
     parser.add_argument('--apply', action='store_true', help='write to the index; without it nothing is written')
     parser.add_argument('--max-firestore-reads', type=_positive_int, default=defaults.max_firestore_reads)
@@ -561,17 +609,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         health_every_sec=args.health_every_sec,
     )
 
+    target = Target(args.project, args.database)
+
     def show(totals: Totals) -> None:
-        print(json.dumps(totals.report(apply=apply)), flush=True)
+        print(json.dumps(totals.report(target, apply=apply)), flush=True)
 
     checkpoint: Optional[Checkpoint] = None
     try:
         items = load_items(args.input)
+        firestore_client = get_firestore_client()
+        verify_target(target, (firestore_client, data_plane_db))
         if args.checkpoint is not None:
-            checkpoint = Checkpoint(args.checkpoint, items, writable=apply)
+            checkpoint = Checkpoint(args.checkpoint, items, target, writable=apply)
         totals = replay(
             items,
-            firestore_client=get_firestore_client(),
+            firestore_client=firestore_client,
             policy_client=data_plane_db,
             typesense_client=build_typesense_client(args.write_timeout_sec) if apply else None,
             apply=apply,

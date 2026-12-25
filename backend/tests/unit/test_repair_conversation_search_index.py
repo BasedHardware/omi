@@ -16,6 +16,8 @@ from utils.conversations import typesense_index
 
 NOW = datetime(2026, 9, 5, 12, 0, tzinfo=timezone.utc)
 LIVE = {'created_at': NOW, 'discarded': False, 'structured': {'title': 'Standup'}}
+TARGET = repair.Target('project-a', 'database-a')
+TARGET_ARGUMENTS = ['--project', 'project-a', '--database', 'database-a']
 HEALTHY = repair.Health(search_p95_sec=1.0, write_timeouts_10m=0.0)
 
 
@@ -25,6 +27,9 @@ class ReadTimeout(Exception):
 
 class Firestore:
     """Path-addressed documents; an exception as a value is raised on read."""
+
+    project = TARGET.project
+    _database = TARGET.database
 
     def __init__(self, docs: dict[str, Any], path: tuple[str, ...] = ()) -> None:
         self.docs = docs
@@ -42,7 +47,7 @@ class Firestore:
         path = '/'.join(self.path)
         self.reads.append(path)
         data = self.docs.get(path)
-        if isinstance(data, Exception):
+        if isinstance(data, BaseException):
             raise data
         return SimpleNamespace(exists=data is not None, to_dict=lambda: dict(data or {}))
 
@@ -88,6 +93,7 @@ class Clock:
 def index_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('TYPESENSE_HOST', 'typesense.invalid')
     monkeypatch.setenv('TYPESENSE_API_KEY', 'test')
+    monkeypatch.delenv('FIRESTORE_EMULATOR_HOST', raising=False)
     monkeypatch.delenv('TYPESENSE_CONVERSATION_INDEX_WRITES', raising=False)
 
 
@@ -101,7 +107,7 @@ def source(items: list[repair.Item], data: Any = LIVE) -> Firestore:
 
 def run(items: Any, firestore: Firestore, index: Any, tmp_path: Any, *, apply: bool = True, **options: Any) -> Any:
     clock = options.pop('clock', Clock())
-    checkpoint = repair.Checkpoint(tmp_path / 'checkpoint', items, writable=apply)
+    checkpoint = repair.Checkpoint(tmp_path / 'checkpoint', items, TARGET, writable=apply)
     options.setdefault('health_probe', lambda: HEALTHY)
     try:
         return repair.replay(
@@ -166,6 +172,19 @@ def test_unindexable_live_source_is_reported_not_removed(tmp_path):
     assert (totals.skipped_unindexable, totals.errors) == (1, 0)
 
 
+def wire_main(monkeypatch: Any, firestore: Any, build_index: Any, policy: Any = None) -> None:
+    """Replace the process boundary `main` resolves: both Firestore clients, the index client and live metrics."""
+    monkeypatch.setattr(repair, 'get_firestore_client', lambda: firestore)
+    monkeypatch.setattr(repair, 'data_plane_db', policy or firestore)
+    monkeypatch.setattr(repair, 'build_typesense_client', build_index)
+    monkeypatch.setattr(repair, 'gmp_probe', lambda project: HEALTHY)
+
+
+def answer_metrics(monkeypatch: Any, answers: dict[str, Any]) -> None:
+    monkeypatch.setattr(repair.subprocess, 'run', lambda *a, **k: SimpleNamespace(stdout='token\n'))
+    monkeypatch.setattr(repair, '_gmp_query', lambda project, token, query: answers[query])
+
+
 def write_input(tmp_path, rows):
     path = tmp_path / 'input.jsonl'
     path.write_text('\n'.join(json.dumps(dict(zip(('uid', 'conversation_id', 'phase'), row))) for row in rows) + '\n')
@@ -197,7 +216,7 @@ def test_phase_order_and_deduplication(tmp_path):
 @pytest.mark.parametrize('row', [('u1', 'secret/x', 'cleanup'), ('u1', 'secret`', 'cleanup'), ('u1', 'secret', 'x')])
 def test_invalid_input_is_refused_by_line_number_only(tmp_path, capsys, row):
     path = write_input(tmp_path, [('u1', 'c1', 'cleanup'), row])
-    assert repair.main(['--input', str(path)]) == 2
+    assert repair.main([*TARGET_ARGUMENTS, '--input', str(path)]) == 2
     output = capsys.readouterr()
     assert 'input line 2' in output.err and 'secret' not in output.out + output.err
 
@@ -232,30 +251,30 @@ def test_failed_item_is_retried_on_resume(tmp_path):
 
 def test_checkpoint_refuses_another_input_or_a_second_run(tmp_path):
     items = make_items(2)
-    held = repair.Checkpoint(tmp_path / 'checkpoint', items, writable=True)
+    held = repair.Checkpoint(tmp_path / 'checkpoint', items, TARGET, writable=True)
     with pytest.raises(repair.ReplayRefused, match='in use'):
-        repair.Checkpoint(tmp_path / 'checkpoint', items, writable=True)
+        repair.Checkpoint(tmp_path / 'checkpoint', items, TARGET, writable=True)
     held.close()
     with pytest.raises(repair.ReplayRefused, match='different input'):
-        repair.Checkpoint(tmp_path / 'checkpoint', items[:1], writable=True)
+        repair.Checkpoint(tmp_path / 'checkpoint', items[:1], TARGET, writable=True)
 
 
 def test_dry_run_is_the_default_and_writes_nothing(tmp_path, monkeypatch, capsys):
     path = write_input(tmp_path, [('user-a', 'conv-0', 'refresh'), ('user-a', 'gone', 'cleanup')])
     firestore = source(make_items(1))
-    monkeypatch.setattr(repair, 'get_firestore_client', lambda: firestore)
-    monkeypatch.setattr(repair, 'data_plane_db', firestore)
 
     def forbidden(*args: Any) -> Any:
         raise AssertionError('a dry-run must not build an index client')
 
-    monkeypatch.setattr(repair, 'build_typesense_client', forbidden)
+    wire_main(monkeypatch, firestore, forbidden)
     monkeypatch.setattr(typesense_index, '_typesense_client', forbidden)
     checkpoint = tmp_path / 'checkpoint'
-    assert repair.main(['--input', str(path), '--checkpoint', str(checkpoint)]) == 0
+    assert repair.main([*TARGET_ARGUMENTS, '--input', str(path), '--checkpoint', str(checkpoint)]) == 0
     totals = json.loads(capsys.readouterr().out)
     assert totals == {
         'mode': 'dry_run',
+        'project': 'project-a',
+        'database': 'database-a',
         'items': 2,
         'processed': 2,
         'skipped_checkpoint': 0,
@@ -274,7 +293,7 @@ def test_dry_run_is_the_default_and_writes_nothing(tmp_path, monkeypatch, capsys
 @pytest.mark.parametrize('extra', [[], ['--checkpoint', 'x', '--health-check', 'none']])
 def test_apply_requires_checkpoint_and_health_check(tmp_path, extra):
     with pytest.raises(SystemExit):
-        repair.main(['--input', str(tmp_path / 'missing'), '--apply', *extra])
+        repair.main([*TARGET_ARGUMENTS, '--input', str(tmp_path / 'missing'), '--apply', *extra])
 
 
 def test_disabled_index_writes_are_refused(tmp_path, monkeypatch):
@@ -360,6 +379,77 @@ def test_firestore_read_cap_is_never_exceeded(tmp_path, apply, cap):
         assert firestore.reads == [] and again.firestore_reads_before == totals.firestore_reads
 
 
+@pytest.mark.parametrize('stage', ['read', 'write'])
+def test_interrupted_items_stay_charged_against_the_read_cap(tmp_path, stage):
+    items = make_items(5)
+    limits = repair.Limits(max_firestore_reads=6)
+    interrupt = KeyboardInterrupt()
+    firestore = source(items, interrupt if stage == 'read' else LIVE)
+    index = Typesense(fail=lambda n: interrupt if stage == 'write' else None)
+    for attempt in range(3):
+        totals = run(items, firestore, index, tmp_path, limits=limits)
+        assert (totals.stop_reason, totals.firestore_reads_before) == ('interrupted', attempt * 2)
+    totals = run(items, firestore, index, tmp_path, limits=limits)
+    assert (totals.stop_reason, totals.firestore_reads_before) == ('firestore_read_cap', 6)
+    assert len(firestore.reads) == 6
+
+
+def test_reservation_is_durable_before_the_first_read(tmp_path):
+    items = make_items(1)
+    firestore = source(items)
+    path = tmp_path / 'checkpoint'
+    seen: list[str] = []
+    read = Firestore.get
+
+    class Watching(Firestore):
+        def _child(self, name: str) -> Any:
+            child = Watching(self.docs, (*self.path, *name.split('/')))
+            child.reads = self.reads
+            return child
+
+        collection = document = _child
+
+        def get(self, field_paths: Any = None) -> Any:
+            seen.append(path.read_text().splitlines()[-1])
+            return read(self, field_paths)
+
+    assert run(items, Watching(firestore.docs), Typesense(), tmp_path).upserted == 1
+    assert json.loads(seen[0]) == {'item': items[0].key, 'reserved': 2}
+
+
+def test_settled_reservation_charges_only_the_reads_made(tmp_path):
+    items = make_items(1)
+    firestore = source(items)
+    firestore.docs['users/user-a'] = {'data_protection_level': 'e2ee'}
+    run(items, firestore, Typesense(), tmp_path)
+    assert run(items, firestore, Typesense(), tmp_path).firestore_reads_before == len(firestore.reads) == 1
+
+
+@pytest.mark.parametrize('apply', [True, False])
+@pytest.mark.parametrize('wrong', ['source', 'policy', 'emulator'])
+@pytest.mark.parametrize('field', ['project', '_database'])
+def test_another_firestore_is_refused_before_any_read_or_write(tmp_path, monkeypatch, capsys, apply, wrong, field):
+    path = write_input(tmp_path, [('user-a', 'conv-0', 'refresh')])
+    good, other = source(make_items(1)), Firestore({})
+    setattr(other, field, 'elsewhere')
+    if wrong == 'emulator':
+        monkeypatch.setenv('FIRESTORE_EMULATOR_HOST', 'localhost:1')
+    index = Typesense(stored=('conv-0',))
+    clients = {'source': (other, good), 'policy': (good, other), 'emulator': (good, good)}[wrong]
+    wire_main(monkeypatch, clients[0], lambda timeout: index, policy=clients[1])
+    checkpoint = tmp_path / 'checkpoint'
+    arguments = [*TARGET_ARGUMENTS, '--input', str(path), '--checkpoint', str(checkpoint)]
+    assert repair.main(arguments + ['--apply'] * apply) == 2
+    assert capsys.readouterr().err.startswith('refused: ')
+    assert index.calls == good.reads == other.reads == []
+    assert not checkpoint.exists()
+
+
+def test_target_flags_are_required(tmp_path):
+    with pytest.raises(SystemExit):
+        repair.main(['--input', str(tmp_path / 'missing')])
+
+
 def test_writes_are_rate_limited(tmp_path):
     items = make_items(11)
     clock = Clock()
@@ -367,16 +457,30 @@ def test_writes_are_rate_limited(tmp_path):
     assert clock.now == pytest.approx(2.0)
 
 
+def test_slow_reads_do_not_let_writes_bunch_up(tmp_path, monkeypatch):
+    items = make_items(4)
+    clock = Clock()
+    delays = iter([0.3, 0.0])
+    read = Firestore.get
+
+    def slow(self: Firestore, field_paths: Any = None) -> Any:
+        clock.now += next(delays, 0.0)
+        return read(self, field_paths)
+
+    monkeypatch.setattr(Firestore, 'get', slow)
+    sent: list[float] = []
+    index = Typesense(fail=lambda n: sent.append(clock.now))
+    run(items, source(items), index, tmp_path, clock=clock)
+    assert sent == pytest.approx([0.3, 0.5, 0.7, 0.9])
+
+
 def test_no_identifier_reaches_output_logs_or_checkpoint(tmp_path, monkeypatch, capfd, caplog):
     uid, cid = 'uid-sentinel', 'cid-sentinel'
     rows = [(uid, f'{cid}-{n}', 'cleanup') for n in range(3)]
     path = write_input(tmp_path, rows)
     firestore = Firestore({f'users/{uid}/conversations/{rows[0][1]}': RuntimeError(f'failed at {uid}/{cid}')})
-    monkeypatch.setattr(repair, 'get_firestore_client', lambda: firestore)
-    monkeypatch.setattr(repair, 'data_plane_db', firestore)
     index = Typesense(fail=lambda n: ReadTimeout(f'timed out {uid} {cid}'))
-    monkeypatch.setattr(repair, 'build_typesense_client', lambda timeout: index)
-    monkeypatch.setattr(repair, 'gmp_probe', lambda project: HEALTHY)
+    wire_main(monkeypatch, firestore, lambda timeout: index)
     caplog.set_level(logging.DEBUG)
 
     # Control: the same failure does log the identifiers outside the script.
@@ -388,7 +492,16 @@ def test_no_identifier_reaches_output_logs_or_checkpoint(tmp_path, monkeypatch, 
     capfd.readouterr()
 
     checkpoint = tmp_path / 'checkpoint'
-    arguments = ['--input', str(path), '--checkpoint', str(checkpoint), '--apply', '--max-error-rate', '1']
+    arguments = [
+        *TARGET_ARGUMENTS,
+        '--input',
+        str(path),
+        '--checkpoint',
+        str(checkpoint),
+        '--apply',
+        '--max-error-rate',
+        '1',
+    ]
     assert repair.main(arguments) == 1
     output = capfd.readouterr()
     assert json.loads(output.out)['errors'] == 3
@@ -403,7 +516,7 @@ def test_unexpected_failure_reports_only_its_type(tmp_path, monkeypatch, capfd):
         raise RuntimeError('users/uid-sentinel')
 
     monkeypatch.setattr(repair, 'get_firestore_client', broken)
-    assert repair.main(['--input', str(path)]) == 2
+    assert repair.main([*TARGET_ARGUMENTS, '--input', str(path)]) == 2
     output = capfd.readouterr()
     assert 'RuntimeError' in output.err and 'sentinel' not in output.out + output.err
 
@@ -426,13 +539,27 @@ def test_metrics_parsing_separates_no_traffic_from_bad_data():
 
 
 def test_gmp_probe_requires_write_telemetry(monkeypatch):
-    monkeypatch.setattr(repair.subprocess, 'run', lambda *a, **k: SimpleNamespace(stdout='token\n'))
     answers: dict[str, Any] = {repair.SEARCH_P95_QUERY: 7.0, repair.WRITE_TIMEOUTS_QUERY: 2.0}
-    monkeypatch.setattr(repair, '_gmp_query', lambda project, token, query: answers[query])
+    answer_metrics(monkeypatch, answers)
     assert repair.gmp_probe('project') == repair.Health(7.0, 2.0)
     answers[repair.WRITE_TIMEOUTS_QUERY] = None
     with pytest.raises(ValueError):
         repair.gmp_probe('project')
+
+
+@pytest.mark.parametrize('calls', [3.0, 0.0, None])
+def test_missing_search_latency_is_idle_only_without_search_calls(monkeypatch, calls):
+    answers = {
+        repair.SEARCH_P95_QUERY: None,
+        repair.WRITE_TIMEOUTS_QUERY: 0.0,
+        repair.SEARCH_CALLS_QUERY: calls,
+    }
+    answer_metrics(monkeypatch, answers)
+    if calls:
+        with pytest.raises(ValueError):
+            repair.gmp_probe('project')
+    else:
+        assert repair.gmp_probe('project') == repair.Health(None, 0.0)
 
 
 def test_index_client_makes_one_attempt():
