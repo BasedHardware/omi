@@ -36,7 +36,7 @@ from database.account_deletion_marker import account_deletion_blocks_user_work
 import database.users as users_db
 from utils.ai_profile_refresh import forget_profile_after_deletion
 from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
-from database import conversation_tombstones, home_visibility_index
+from database import conversation_tombstones, home_visibility_index, speaker_assignment_access
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import disclose
 from database.conversation_markers import deleted_ids
@@ -3025,6 +3025,7 @@ def _assign_manual_speaker(
     segment_index=None,
     use_for_speech_training=True,
     time_range=None,
+    live_capture=False,
 ):
     if assign_type not in {'is_user', 'person_id', 'not_a_person'}:
         raise HTTPException(status_code=400, detail='Invalid assign type')
@@ -3049,6 +3050,7 @@ def _assign_manual_speaker(
             ),
             background_tasks=background_tasks,
             **({"time_range": time_range} if time_range is not None else {}),
+            live_capture=live_capture,
         )
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
@@ -3056,7 +3058,7 @@ def _assign_manual_speaker(
         raise HTTPException(status_code=402, detail='A paid plan is required to access this conversation.') from error
     except ValueError as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
-    conversation = deserialize_conversation(raw)
+    conversation = deserialize_conversation(speaker_assignment_access.response_row(raw))
     resolved_conversation_id = raw.get('id') or conversation_id
     if excluded:
         # Live-sheet exclusions write the same ignored-voice marker the reject
@@ -3142,6 +3144,7 @@ def set_assignee_conversation_speaker(
         segment_ids=data.segment_ids if data else None,
         use_for_speech_training=use_for_speech_training,
         time_range=(start, end) if start is not None else None,
+        live_capture=True,
     )
 
 
@@ -3161,6 +3164,7 @@ def assign_segments_bulk(
         uid,
         background_tasks,
         segment_ids=data.segment_ids,
+        live_capture=True,
     )
 
 
