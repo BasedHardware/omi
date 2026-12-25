@@ -333,8 +333,8 @@ BODY_DIGEST = {
     'database.firestore_query_types.FirestoreQuerySpec.build': '2c26a157a8e87be2bcfef668e3bd5cdc0a9c0d96e0b56bada98c30741c8be01a',
     # Re-reviewed: the post-commit task-list cache invalidation adds no query.
     'database.workstreams.FirestoreWorkstreams.import_links_documents': 'b8617ff18f7f89e8f9d0419e7fb30d4e3f6a3df98f49ba7aa138d318807482ea',
-    'database.server_batch_audio._other_socket_bounds': 'e666d38deb0e6b3dbc7870a1d096ffc36d52136ed86c382f71ca9a831c4f6be9',
-    'database.server_batch_audio._stretch_is_free': '8b1d39c3cd3113eef63e0e3ae53f36c8f83fb31a2143418f94b9712bed39d378',
+    'database.server_batch_audio._other_socket_bounds': 'ee2966dbe18dabb3f1f0f0ef4ece230a9a03a12077a376799be9caa114cdeda9',
+    'database.server_batch_audio._stretch_is_free': 'dacbcf3b6d65526e71487b0825451346de1315b527ca5ee4afdb07fbe22afd07',
     'database.server_batch_audio.note_server_batch_audio': '72c28070bcb7d4fc6c4dcfb01fbe2c299dd96a7c7f851c4c9c78cc2ce1439f6e',
     # Re-reviewed: public size guard rename and correction-parent rejection add
     # no query. Post-commit quiet retirement adds document reads only; terminal

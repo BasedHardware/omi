@@ -21,6 +21,7 @@ from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_wr
 from database.conversation_finalization_schema import FINALIZATION_JOBS_COLLECTION
 from database.conversation_epoch import EpochWriter, bump_conversation_epoch
 from database.conversation_tombstones import COLLECTION as DELETED_CONVERSATIONS
+from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.home_feed_writer import note_stored_conversation
 
 _NEIGHBOUR_LIMIT = 50
@@ -32,6 +33,8 @@ _NEIGHBOUR_FIELDS = (
     'finished_at',
     'server_batch_audio_start',
     'server_batch_audio_end',
+    'server_batch_audio_received',
+    'status',
 )
 
 
@@ -78,7 +81,7 @@ def _rows_ending_after(client, uid, moment) -> list[tuple[str, dict[str, Any]]]:
         .select(_NEIGHBOUR_FIELDS)
         .limit(_NEIGHBOUR_LIMIT)
     )
-    return [(snapshot.id, snapshot.to_dict() or {}) for snapshot in query.stream()]
+    return [(snapshot.id, snapshot.to_dict() or {}) for snapshot in query.stream(timeout=3, retry=FIRESTORE_NO_RETRY)]
 
 
 def _deletion_starts_between(client, uid, start, end) -> bool:
@@ -91,25 +94,35 @@ def _deletion_starts_between(client, uid, start, end) -> bool:
         .where(filter=FieldFilter('started_at', '<', datetime.fromtimestamp(end, timezone.utc)))
         .limit(1)
     )
-    return any(True for _ in query.stream())
+    return any(True for _ in query.stream(timeout=3, retry=FIRESTORE_NO_RETRY))
+
+
+def _maybe_same_device(row, other) -> bool:
+    ids = {row.get('client_device_id') or None, other.get('client_device_id') or None}
+    return other.get('source') == row.get('source') and (len(ids) == 1 or None in ids)
 
 
 def _stretch_is_free(client, uid, conversation_id, row, start, end) -> bool:
     """No other recording of this device, and nothing the person deleted, lies between two clocks."""
+    # A recording that is still going can be a pause and a window past the last end it stored.
+    neighbours = _rows_ending_after(client, uid, start - 2 * CONTINUE_GAP_SECONDS)
+    if len(neighbours) >= _NEIGHBOUR_LIMIT:
+        return False
     try:
         taken = [(span['start'].timestamp(), span['end'].timestamp()) for span in row.get('deleted_spans') or ()]
-        neighbours = _rows_ending_after(client, uid, start)
-        if len(neighbours) >= _NEIGHBOUR_LIMIT:
-            return False
         for other_id, other in neighbours:
             # A card repeats its recordings' time. Another device may record the same minutes.
-            same_device = all(other.get(key) == row.get(key) for key in ('source', 'client_device_id'))
-            if other_id == conversation_id or other.get('v3_derived') or not same_device:
+            if other_id == conversation_id or other.get('v3_derived') or not _maybe_same_device(row, other):
                 continue
+            going = {'in_progress'}
             if has_retained_audio(other):
-                taken.append((other['server_batch_audio_start'], other['server_batch_audio_end']))
+                left, right = other['server_batch_audio_start'], other['server_batch_audio_end']
             else:
-                taken.append((other['started_at'].timestamp(), other['finished_at'].timestamp()))
+                left, right = other['started_at'].timestamp(), other['finished_at'].timestamp()
+                going.add('processing')  # Finished before its first window was stored.
+            if other.get('status') in going and other.get('server_batch_audio_received') is True:
+                right = math.inf
+            taken.append((left, right))
     except (AttributeError, KeyError, TypeError):
         return False
     if any(left < right and left < end and right > start for left, right in taken):
@@ -120,9 +133,8 @@ def _stretch_is_free(client, uid, conversation_id, row, start, end) -> bool:
 def _other_socket_bounds(client, uid, conversation_id, row, start, end) -> tuple[float, float]:
     """Where another socket's window may put the clocks of a recording that already has audio.
 
-    Its sound and words keep their own time wherever the clocks stand, so a clock that may not move loses
-    nothing. It stays when the pause before the window is one that ends a recording, or when the stretch it
-    would cross is taken.
+    The sound is in the recording's files at its own time wherever the clocks stand. A clock stays when the
+    pause next to the window is one that ends a recording, or when the stretch it would cross is taken.
     """
     first, last = row['server_batch_audio_start'], row['server_batch_audio_end']
     left, right = min(start, first), max(end, last)
