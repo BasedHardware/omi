@@ -278,7 +278,6 @@ async def create_google_calendar_event(
         "POST",
         'https://www.googleapis.com/calendar/v3/calendars/primary/events',
         access_token,
-        params={'sendUpdates': 'all'} if attendees else None,
         body=event_body,
     )
     return event
@@ -383,7 +382,6 @@ async def update_google_calendar_event(
         "PATCH",
         event_path(event_id),
         access_token,
-        params={'sendUpdates': 'all'} if attendees is not None else None,
         body=event_body,
     )
     updated['id'] = event_id

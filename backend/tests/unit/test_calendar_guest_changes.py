@@ -1,4 +1,4 @@
-"""Changing one guest leaves everyone else's reply alone, and Google emails the guests.
+"""Changing one guest leaves everyone else's reply alone.
 
 Google replaces the whole guest list on an update. It used to receive bare addresses, which
 reset every accepted reply and every optional flag.
@@ -40,7 +40,6 @@ async def test_adding_a_guest_keeps_the_others_replies(google):
     sent = await _update(google, add_attendees='cat@example.com')
 
     assert sent['body'] == {'attendees': [ANN, BOB, {'email': 'cat@example.com'}]}
-    assert sent['params'] == {'sendUpdates': 'all'}
 
 
 @pytest.mark.asyncio
@@ -48,7 +47,6 @@ async def test_removing_a_guest_keeps_the_others_replies(google):
     sent = await _update(google, remove_attendees='ann@example.com')
 
     assert sent['body'] == {'attendees': [BOB]}
-    assert sent['params'] == {'sendUpdates': 'all'}
 
 
 @pytest.mark.asyncio
@@ -59,18 +57,19 @@ async def test_replacing_the_list_keeps_the_reply_of_a_guest_who_stays(google):
 
 
 @pytest.mark.asyncio
-async def test_other_edits_send_no_guest_email(google):
+async def test_other_edits_leave_the_guest_list_out(google):
     sent = await _update(google, location='Room 2')
 
     assert sent['body'] == {'location': 'Room 2'}
-    assert sent['params'] is None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(('guests', 'params'), [(['ann@example.com'], {'sendUpdates': 'all'}), (None, None)])
-async def test_a_new_event_invites_its_guests(google, guests, params):
+async def test_google_is_not_asked_to_email_guests(google):
+    """Whether chat may email a user's guests is a product decision that has not been made."""
     at = datetime(2026, 3, 5, 18, tzinfo=timezone.utc)
 
-    await calendar_tools.create_google_calendar_event('token', 'Sync', at, at, attendees=guests)
+    await calendar_tools.create_google_calendar_event('token', 'Sync', at, at, attendees=['ann@example.com'])
+    assert google.await_args.kwargs.get('params') is None
 
-    assert google.await_args.kwargs['params'] == params
+    sent = await _update(google, add_attendees='cat@example.com')
+    assert sent.get('params') is None
