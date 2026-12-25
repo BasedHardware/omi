@@ -304,19 +304,68 @@ async def _collect_foods_from_body(body: Dict[str, Any]) -> Dict[str, Any]:
     return {"products": products, "errors": errors}
 
 
+# Other names of an allergen, and the foods a general term covers, in the singular.
+# A gap here is safe: whatever is not found is reported as "could not confirm".
+_ALLERGEN_NAMES = (
+    ("milk", "dairy", "lactose", "whey", "casein", "caseinate"),
+    ("egg", "albumen"),
+    ("peanut", "groundnut"),
+    ("soy", "soya", "soybean", "soja"),
+    ("sesame", "tahini"),
+    ("lupin", "lupine"),
+    ("mollusc", "mollusk"),
+    ("sulphite", "sulfite", "sulphur dioxide", "sulfur dioxide"),
+)
+_CRUSTACEANS = ("crustacean", "shrimp", "prawn", "crab", "lobster", "crayfish")
+_MOLLUSCS = ("mollusc", "mollusk", "clam", "mussel", "oyster", "scallop", "squid", "octopus")
+_TREE_NUTS = ("nut", "almond", "hazelnut", "walnut", "cashew", "pecan", "pistachio", "macadamia")
+_ALLERGEN_KINDS = {
+    "gluten": ("wheat", "barley", "rye", "spelt", "kamut"),
+    "nut": _TREE_NUTS + ("peanut",),
+    "tree nut": _TREE_NUTS,
+    "crustacean": _CRUSTACEANS,
+    "mollusc": _MOLLUSCS,
+    "shellfish": _CRUSTACEANS + _MOLLUSCS,
+}
+
+
+def _singular(text: str) -> str:
+    """Lowercase text with each English plural reduced, so 'eggs' and 'egg' compare equal."""
+
+    def reduce(match: "re.Match[str]") -> str:
+        word = match.group()
+        if word.endswith("ies") and len(word) > 4:
+            return word[:-3] + "y"
+        if word.endswith(("shes", "ches", "xes", "oes")):
+            return word[:-2]
+        if word.endswith("s") and not word.endswith(("ss", "us")):
+            return word[:-1]
+        return word
+
+    return re.sub(r"[a-z]{3,}", reduce, str(text or "").lower())
+
+
+def _allergen_terms(term: str) -> set:
+    """Every singular name to look for when the user wants to avoid `term`."""
+    term = " ".join(_singular(term).replace("-", " ").split())
+    terms = {term, *_ALLERGEN_KINDS.get(term, ())}
+    for names in _ALLERGEN_NAMES:
+        if term in names:
+            terms.update(names)
+    return terms
+
+
 def _ingredient_mentions_term(ingredients: str, term: str) -> bool:
-    term = str(term or "").lower().strip()
+    term = _singular(term).strip()
     if not term:
         return False
 
-    normalized = str(ingredients or "").lower()
+    normalized = _singular(ingredients)
     pattern = re.compile(rf"(?<![a-z]){re.escape(term)}(?![a-z])")
     for match in pattern.finditer(normalized):
-        after = normalized[match.end() : match.end() + 8]
-        before = normalized[max(0, match.start() - 8) : match.start()]
-        if after.startswith("-free") or after.startswith(" free"):
+        if re.match(r"[- ]free(?![- ]range|[a-z])", normalized[match.end() :]):
             continue
-        if before.endswith("no ") or before.endswith("non-"):
+        if re.search(r"(?<![a-z])(?:no |non-)$", normalized[: match.start()]):
             continue
         return True
     return False
@@ -525,33 +574,38 @@ async def tool_check_allergens(request: Request):
         product = products[0]
 
     avoid_terms = {str(item).lower().strip() for item in avoid if str(item).strip()}
-    known_allergens = {item.lower() for item in (product.get("allergens") or []) if isinstance(item, str)}
-    traces = {item.lower() for item in (product.get("traces") or []) if isinstance(item, str)}
-    ingredients = str(product.get("ingredients") or "").lower()
+    declared = [
+        item
+        for item in (product.get("allergens") or []) + (product.get("traces") or [])
+        if isinstance(item, str)
+    ]
+    sources = declared + [str(product.get("ingredients") or "")]
 
     matches = sorted(
         term
         for term in avoid_terms
-        if term in known_allergens
-        or term in traces
-        or _ingredient_mentions_term(ingredients, term)
+        if any(_ingredient_mentions_term(source, name) for name in _allergen_terms(term) for source in sources)
     )
+    unconfirmed = sorted(avoid_terms - set(matches))
 
     data = {
         "product": product,
         "avoid": sorted(avoid_terms),
         "matches": matches,
+        "unconfirmed": unconfirmed,
         "checked_sources": ["allergens", "traces", "ingredients text"],
         "data_note": "Missing Open Food Facts allergen data does not prove the food is safe.",
     }
+    # Not finding a term never shows that it is absent: the data is incomplete and spelled freely.
+    parts = []
     if matches:
-        message = f"{product['name']} may include: {', '.join(matches)}."
-    else:
-        message = (
-            f"No listed match found for {product['name']}, but verify the package label."
-        )
+        parts.append(f"{product['name']} may include: {', '.join(matches)}.")
+    if unconfirmed:
+        parts.append(f"Could not confirm whether {product['name']} contains: {', '.join(unconfirmed)}.")
+        parts.append(f"Allergens and traces listed for it: {', '.join(declared) or 'none recorded'}.")
+        parts.append("Verify the package label.")
 
-    return ChatToolResponse(success=True, message=message, data=data)
+    return ChatToolResponse(success=True, message=" ".join(parts), data=data)
 
 
 if __name__ == "__main__":
