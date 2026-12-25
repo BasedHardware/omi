@@ -195,6 +195,7 @@ RECEIPT_PAYLOAD_BODY_DIGESTS = {
 
 BODY_DIGEST = {
     'database.action_item_refresh._membership': 'dec819c81c4d33403d2e63a699665a52d2f56d6df793b8b7ad05984279820fc0',
+    'database.sync_capture_clock._anchor_probe': '7c792e031505a86736b52aabb9e918326e269fd11d48d0a77e4981f5f3415108',
     'database.conversation_batch_purge_jobs.owner_batch': 'ea36dd77517de8410868747d1064cf99926e9bff7594125cdce2bc9868b64f38',
     'database.owner_data_registry.erase_owner_records': '236b524eee37c20f0dab0a00f18f2f6e58e0df7440ae94b53e1c40e9c02e8436',
     'database.owner_data_registry.remaining_owner_records': '88c6af0deefda572203ffe1ad5920abab2c1c8df0b7f9ec317835dbbb8eefa36',
@@ -1875,6 +1876,24 @@ _add(
         'Only calls _unbound_candidate_id when SyncDiscoveredTargetDenied triggers unbound fallback.',
         expect_observed=False,
         body_digest=BODY_DIGEST['database.conversations.assign_sync_conversation'],
+    )
+)
+_add(DriverEntry('database.sync_capture_clock.has_anchor', base={'uid': UID}))
+_add(
+    CoveredByEntry(
+        'database.sync_capture_clock._anchor_probe',
+        ('database.sync_capture_clock.has_anchor',),
+        'Builds the one keys-range probe that has_anchor and retained_offsets run themselves.',
+        expect_observed=False,
+        body_digest=BODY_DIGEST['database.sync_capture_clock._anchor_probe'],
+    )
+)
+_add(
+    DriverEntry(
+        'database.late_upload_receipts.has_deciding_receipt',
+        base={'uid': UID, 'record_content_id': 'a' * 64},
+        neutrals={'transaction': (None, 'transaction binding only')},
+        patchers=(_stub('database.sync_content_documents.collection_name', 'sync_content_ledger'),),
     )
 )
 _add(
