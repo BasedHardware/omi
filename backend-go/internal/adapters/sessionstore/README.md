@@ -38,6 +38,10 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 `session_chunks.audio_state`, never on capture time, so a piece that finishes late or moves to another session is
 included. NULL is a piece no save has settled.
 
+A recording published before saves existed owes nothing until something sets `audio_retry_at`; that is all it needs.
+`audio_marks.sql` holds the operator statements that do so, for `backend/scripts/mark_go_session_audio.py`. Tests:
+`session_audio_marks_test.go` in workerd.
+
 | `audio_state` | Meaning | Asked for again |
 | --- | --- | --- |
 | `saved` | Stored under the conversation, or already there with the same start, length and content | No |
