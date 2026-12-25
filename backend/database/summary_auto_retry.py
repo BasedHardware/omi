@@ -19,6 +19,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 from database import processing_attention as attention
 from database._client import get_firestore_client
 from database.summary_auto_retry_arm import DUE, QUEUE, TERMINAL_V3_REASONS, settle_delay
+from database.firestore_retry import within
 from models.finalization_owner import python_owns_finalization
 
 SUMMARY_AUTO_RETRY_OWNER_DAILY_CAP_ENV = 'SUMMARY_AUTO_RETRY_OWNER_DAILY_CAP'
@@ -72,7 +73,7 @@ def due_page(
         # The implicit order of a single inequality, made explicit for the cursor: no new index. A
         # collection-group cursor names the full document path.
         query = query.order_by('__name__').start_after({DUE: after[0], '__name__': client.document(after[1])})
-    return list(query.limit(limit).stream(timeout=30))
+    return list(query.limit(limit).stream(**within(30)))
 
 
 def _data(snapshot: Any) -> dict[str, Any]:

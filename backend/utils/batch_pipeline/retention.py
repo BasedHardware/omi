@@ -49,6 +49,7 @@ from database.batch_pipeline_staging import (
     cleanup_artifact_uri,
     result_uri_generation,
 )
+from database.firestore_retry import within
 
 from utils.batch_pipeline import cleanup_pace
 from utils.batch_pipeline.upload_policy import UPLOAD_PENDING_SECONDS
@@ -780,7 +781,7 @@ def _hold_for_legal_hold(artifact: Any, now: datetime) -> _Prepared:
                 'expires_at': firestore.DELETE_FIELD,
             },
             option=firestore.LastUpdateOption(artifact.update_time),
-            timeout=CLEANUP_COMMIT_TIMEOUT_SECONDS,
+            **within(CLEANUP_COMMIT_TIMEOUT_SECONDS, write=True),
         )
     except NotFound:
         return _Prepared('held')  # Already purged: nothing is recreated.
@@ -813,7 +814,7 @@ def _wait_for_owner_read(artifact: Any, data: dict, now: datetime) -> _Prepared:
         artifact.reference.update(
             {'cleanup_after': start + CLEANUP_LATE_OWNERS_WAIT},
             option=firestore.LastUpdateOption(artifact.update_time),
-            timeout=CLEANUP_COMMIT_TIMEOUT_SECONDS,
+            **within(CLEANUP_COMMIT_TIMEOUT_SECONDS, write=True),
         )
     except NotFound:
         return _Prepared('waiting')  # Purged meanwhile: nothing is recreated.
@@ -1155,7 +1156,7 @@ def _delete_rows(client: Any, artifacts: list, finish_by: float, clock: Callable
                 batch = client.batch()
                 for artifact in chunk:
                     batch.delete(artifact.reference)
-                batch.commit(timeout=CLEANUP_COMMIT_TIMEOUT_SECONDS)
+                batch.commit(**within(CLEANUP_COMMIT_TIMEOUT_SECONDS, write=True))
                 continue
             except Exception:
                 pass
@@ -1164,7 +1165,7 @@ def _delete_rows(client: Any, artifacts: list, finish_by: float, clock: Callable
                 failed[artifact.id] = 'TimeBudget'
                 continue
             try:
-                artifact.reference.delete(timeout=CLEANUP_COMMIT_TIMEOUT_SECONDS)
+                artifact.reference.delete(**within(CLEANUP_COMMIT_TIMEOUT_SECONDS, write=True))
             except Exception as error:
                 failed[artifact.id] = type(error).__name__
     return failed
@@ -1298,7 +1299,7 @@ def _keep_receipt(artifact: Any, now: datetime, gone: str | None) -> _Prepared:
                 'cleanup_hold': firestore.DELETE_FIELD,
                 'expires_at': now + RECEIPT_RETENTION,
             },
-            timeout=CLEANUP_COMMIT_TIMEOUT_SECONDS,
+            **within(CLEANUP_COMMIT_TIMEOUT_SECONDS, write=True),
         )
     except NotFound:
         return _Prepared('kept', object=gone)  # Purged meanwhile: nothing is recreated.

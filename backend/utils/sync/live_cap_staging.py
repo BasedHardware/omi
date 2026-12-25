@@ -20,6 +20,7 @@ from database._client import (
     is_retryable_firestore_transaction_error,
 )
 from database.legal_holds import external_write_fence
+from database.firestore_retry import within
 from utils.encryption import encrypt
 from utils.observability.held_content import record_publication_retry
 from utils.other.storage import owner_storage_write_gate
@@ -396,7 +397,7 @@ def _drop_unpublished_targets(
 
 
 def cleanup(uid: str, ref: Any) -> None:
-    row = ref.get(timeout=10).to_dict() or {}
+    row = ref.get(**within(10)).to_dict() or {}
     if not row.get('staging_cleanup') or row.get('state') in {'staging', 'sealing'}:
         return
     identity = _hold_identity(ref)
@@ -413,7 +414,7 @@ def cleanup(uid: str, ref: Any) -> None:
             continue
         if not legacy:
             try:
-                claim = _fragment_claim_ref(uid, part['id']).get(timeout=10).to_dict() or {}
+                claim = _fragment_claim_ref(uid, part['id']).get(**within(10)).to_dict() or {}
             except Exception as error:
                 logger.warning(
                     'event=stt_cap_live_held outcome=cleanup_claim_unreadable exception_type=%s',
@@ -435,7 +436,7 @@ def cleanup(uid: str, ref: Any) -> None:
     # A purged tombstone may have replaced the row while cleanup ran. Never
     # resurrect it or erase newer authority fields with a full document set.
     try:
-        ref.update({'staging_cleanup': False}, timeout=10)
+        ref.update({'staging_cleanup': False}, **within(10, write=True))
     except NotFound:
         pass
 

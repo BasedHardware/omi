@@ -368,7 +368,9 @@ def test_metadata_discovery_uses_existing_index_and_bounded_deadline():
     snapshot.to_dict.return_value = live_row()
     query.stream.return_value = iter([snapshot])
     assert db.find_sync_live_overlap_candidates(user, chunk('wal', 1000)) == ('live',)
-    query.stream.assert_called_once_with(timeout=10)
+    query.stream.assert_called_once()
+    options = query.stream.call_args.kwargs
+    assert options['timeout'] == options['retry'].timeout == 10
     fields = query.select.call_args.args[0]
     assert 'transcript_segments' not in fields and 'structured' not in fields
 

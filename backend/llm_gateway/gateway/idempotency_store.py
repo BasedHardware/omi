@@ -18,6 +18,7 @@ from google.cloud import firestore
 from database import _client as firestore_clients
 from database.account_deletion_marker import account_deletion_document
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
+from database.firestore_retry import within
 from llm_gateway.gateway.auth import ServiceCaller
 from llm_gateway.gateway.credentials import CredentialContext
 from llm_gateway.idempotency_request import canonical_request
@@ -127,7 +128,7 @@ class Store:
         self.marker = account_deletion_document(operation.owner, firestore_client=self.client)
 
     def _fence(self, transaction: Any) -> None:
-        snapshot = self.marker.get(transaction=transaction, timeout=5)
+        snapshot = self.marker.get(transaction=transaction, **within(5))
         status = normalize_account_deletion_status(
             marker_exists=snapshot.exists, raw_status=(snapshot.to_dict() or {}).get('wipe_status')
         )
@@ -155,7 +156,7 @@ class Store:
 
     def _read(self, transaction: Any, canonical: bytes | None) -> StoredResponse | None:
         self._fence(transaction)
-        snapshot = self.claim.get(transaction=transaction, timeout=5)
+        snapshot = self.claim.get(transaction=transaction, **within(5))
         now = datetime.now(timezone.utc)
         if not snapshot.exists:
             raise IdempotencyError(404, 'idempotency_not_found')
@@ -177,7 +178,7 @@ class Store:
         if now >= claim['result_expires_at']:
             raise IdempotencyError(410, 'idempotency_expired')
 
-        response = self.result.get(transaction=transaction, timeout=5).to_dict()
+        response = self.result.get(transaction=transaction, **within(5)).to_dict()
         if response is None or response.get('environment') != self.operation.environment:
             raise IdempotencyError(503, 'idempotency_store_unavailable')
         packed = response['sealed']
@@ -209,7 +210,7 @@ class Store:
         @firestore.transactional
         def settle(transaction: Any) -> None:
             self._fence(transaction)
-            claim = self.claim.get(transaction=transaction, timeout=5).to_dict()
+            claim = self.claim.get(transaction=transaction, **within(5)).to_dict()
             now = datetime.now(timezone.utc)
             if not claim or claim['state'] != 'pending' or claim['claim_token'] != self.claim_token:
                 raise IdempotencyError(409, 'idempotency_indeterminate')

@@ -444,7 +444,7 @@ def test_counts_for_a_rule_that_is_no_sequence_and_without_redis(monkeypatch: py
             assert name == LESSONS
             return self
 
-        def get(self, timeout: int) -> '_Roster':
+        def get(self, timeout: int, retry: Any = None) -> '_Roster':
             return self
 
         def to_dict(self) -> Dict[str, Any]:

@@ -250,7 +250,7 @@ class DreamFirestore(StrictFirestore):
     def batch(self):
         return Batch(self)
 
-    def get_all(self, references, *, transaction=None, timeout=None, field_paths=None):
+    def get_all(self, references, *, transaction=None, timeout=None, retry=None, field_paths=None):
         assert len(references) <= 100
         if field_paths is not None:
             return super().get_all(references, transaction=transaction, field_paths=field_paths)

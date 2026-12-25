@@ -305,7 +305,7 @@ BODY_DIGEST = {
     'database.batch_pipeline_store.FirestoreStore.ready_owners': 'b5d53e56900da07d2069cd1068218cb1515895a8dfd35f91dab9d06390cd02cf',
     'database.batch_pipeline_store.FirestoreStore.held_merge_owners': '55ac8d67e8e3e3fb689c9e9e086084a6acbcd7f5bb3b0b3f6186f5014cafc143',
     # Discovery schedules each unqueued eligible owner on the size-based cadence. Reads are unchanged.
-    'database.dream_scheduler.discover': '75ed5ca88b62580c1c80b0ea7774afc89955538cbc36349c1f396e6f6d436193',
+    'database.dream_scheduler.discover': 'de6d00a9669919130faa29f6d6b5bf3bb9da0715777da58f28d13cdaffaf8b97',
     'database.proactivity_producers.mentor_history_query': '716c4f332e0ff0cf6fda3bcea41f479ce3bb7eb2956c8bfe37c61e0baabbfdb3',
     'database.proactivity_producers.recent_mentor_query': 'dc28a1084121daa40a430764d1c638ec4fe090e66dff499e0bec152444035dee',
     'database.proactivity_producers.task_items_query': '9e98b929e35f9118cdb76076bb526e41a5383d94d0304f098d17a0a2a3bc3cb5',
@@ -344,7 +344,7 @@ BODY_DIGEST = {
     # Re-reviewed 2026-11-06: C2 preload runner and deleted-blob refusals; serving query shapes unchanged.
     # Re-reviewed 2026-12-23: the saved-phone-audio refusal (SCA-9435) reads only the two rows already loaded.
     'database.smart_merge.absorb_conversation': '8457edb6c73e9f303735944e18b3a798cf3bef50800fbecaba6ef72ad6140e17',
-    'database.omi_flags.read_all': '58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
+    'database.omi_flags.read_all': '131352ab1fa380542e33114477e116ba9f2681855d67606aae1cbb8ceadb5039',
     'database.omi_flags.read_audit': '12ee243338e5fc080b8e2f81223586837bb454f8d8e14d711f3805c74e258cfa',
     'database.client_telemetry.recent_owner_ids': '65fe8200d7ad9418b793ccb0fa53a172b2576a80bba644caa3b36cdb53b74510',
     'services.users.data_export_iterators.iter_user_child_collections': 'c133a6dde502864dbd469a117e3052f1e28230005133d49072040ae3af50f2d7',
@@ -4485,7 +4485,7 @@ _add(
         reason='Omi flag store lives in its own Firestore project (OMI_FLAGS_FIRESTORE_PROJECT), not the '
         'customer database this index contract covers; streams the ~30-doc omi_flags collection with no '
         'filters, once per process per version change.',
-        body_digest='58b65fc434cd3253a55aa54c6defc2a4cfc40dc33b565326b6c688eb8ed374d3',
+        body_digest='131352ab1fa380542e33114477e116ba9f2681855d67606aae1cbb8ceadb5039',
     )
 )
 

@@ -183,7 +183,7 @@ class FakeQuery:
 
         return _Aggregation()
 
-    def stream(self, timeout=None):
+    def stream(self, timeout=None, retry=None):
         self.store.calls.append(('stream', self.name, self.scope, self.filters, self.order, self.projection, timeout))
         error = self.store.clock_errors.get(self.name)
         if error is not None:
@@ -1489,8 +1489,8 @@ def test_hourly_range_counts_stock_predicates_and_clock_types():
         client = FakeClient()
         assert batch_census_export.sample_waiting_ages(client, entry, now=now, timeout=5) == {1: 0, 7: 0, 30: 0}
         assert len(client.calls) == 3
-        for day, (kind, _, scope, filters, budget) in zip((1, 7, 30), client.calls):
-            assert (kind, scope, budget) == ('count', entry.scope, 5)
+        for day, (kind, _, scope, filters, budget, retry) in zip((1, 7, 30), client.calls):
+            assert (kind, scope, budget, retry.timeout) == ('count', entry.scope, 5, 5)
             assert [(field, op) for field, op, _ in filters[:-2]] == [(field, op) for field, op, _ in entry.filters]
             cutoff = now - day * 86400
             epoch = datetime.fromtimestamp(0, timezone.utc) if timestamp else 0

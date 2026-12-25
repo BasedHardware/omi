@@ -53,6 +53,17 @@ class _DocumentIdAwareDict(dict):
         return super().get(key, default)
 
 
+def _single_attempt(kwargs):
+    # The in-memory client never retries. Only accept the policies of bounded
+    # calls, whose retries end with the timeout, so others still fail loudly.
+    from database.firestore_retry import FIRESTORE_NO_RETRY
+
+    retry = kwargs.pop('retry', None)
+    bounded = retry is not None and retry.timeout is not None and retry.timeout == kwargs.get('timeout')
+    if retry is not None and retry is not FIRESTORE_NO_RETRY and not bounded:
+        raise NotImplementedError('hermetic Firestore does not model RPC retry policies')
+
+
 def _patch_document_id_query_ordering():
     """Match Firestore ordering by the reserved document-ID field."""
     global _original_snapshot_to_dict
@@ -86,15 +97,6 @@ def _patch_document_id_query_ordering():
     original_query_stream = FakeQuery.stream
     original_get_all = MockFirestore.get_all
 
-    def _single_attempt(kwargs):
-        # The in-memory client never retries. Only accept the SDK policy
-        # used by bounded reads, so real retry policies still fail loudly.
-        from database.firestore_retry import FIRESTORE_NO_RETRY
-
-        retry = kwargs.pop('retry', None)
-        if retry is not None and retry is not FIRESTORE_NO_RETRY:
-            raise NotImplementedError('hermetic Firestore reads do not model RPC retry policies')
-
     def _get_all(self, *args, **kwargs):
         _single_attempt(kwargs)
         return original_get_all(self, *args, **kwargs)
@@ -124,10 +126,7 @@ def _patch_document_merge_preserves_subcollections():
     _original_document_set = FakeDocumentReference.set
 
     def _set(self, data: dict, merge: bool = False, timeout: Optional[float] = None, *, retry=None) -> None:
-        # Real bounded writers explicitly disable RPC retries. This in-memory
-        # adapter performs no RPC, and the third-party fake has no retry keyword.
-        if retry is not None:
-            raise NotImplementedError('hermetic Firestore set does not model RPC retry policies')
+        _single_attempt({'retry': retry, 'timeout': timeout})
         if not merge:
             return _original_document_set(self, data, merge=merge, timeout=timeout)
 
@@ -196,7 +195,8 @@ def _patch_document_updates():
 
     original_update = FakeDocumentReference.update
 
-    def _update(self, data, timeout=None, *, option=None):
+    def _update(self, data, timeout=None, *, option=None, retry=None):
+        _single_attempt({'retry': retry, 'timeout': timeout})
         if isinstance(option, LastUpdateOption):
             # The fake generates a new snapshot timestamp on each access, so
             # it cannot certify a revision. Exercise the transaction fallback.
@@ -218,7 +218,8 @@ def _patch_document_delete_missing_doc_noop():
 
     _original_document_delete = FakeDocumentReference.delete
 
-    def _delete(self, timeout: Optional[float] = None) -> None:
+    def _delete(self, timeout: Optional[float] = None, *, retry=None) -> None:
+        _single_attempt({'retry': retry, 'timeout': timeout})
         # fake-firestore nests children in the parent's data dict. Real
         # Firestore deletes only the document's fields, never subcollections.
         children = {

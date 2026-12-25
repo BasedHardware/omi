@@ -333,7 +333,7 @@ def test_probe_read_is_metadata_only_bounded_and_exactly_once():
             calls.append(('document', name))
             return self
 
-        def get(self, *, field_paths=None, timeout=None):
+        def get(self, *, field_paths=None, timeout=None, retry=None):
             calls.append(('get', tuple(field_paths), timeout))
             return SimpleNamespace(id=ORIGIN, to_dict=lambda: dict(generation(L)))
 

@@ -21,8 +21,8 @@ class _Document:
         self.db = db
         self.path = path
 
-    def get(self, timeout=None):
-        del timeout
+    def get(self, timeout=None, retry=None):
+        del timeout, retry
         self.db.reads.append(self.path)
         if self.path not in self.db.docs:
             return _Snapshot(None, exists=False)

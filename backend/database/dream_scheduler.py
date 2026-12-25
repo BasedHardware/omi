@@ -8,6 +8,7 @@ from google.cloud import firestore
 from database import firestore_transaction_retry
 from database._client import get_firestore_client
 from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.firestore_retry import within
 from config.dream_agent import allowlist_uids, eligibility, eligible, enabled, hunt_interval
 from utils.observability.fallback import record_fallback
 
@@ -53,7 +54,7 @@ def candidate_page(*, after=None, limit=499, transaction=None, firestore_client=
     return list(
         query.select(['subscription.plan', 'plan', 'dream_canary', 'deleted', 'deletion_requested_at'])
         .limit(max(1, min(limit, 499)))
-        .stream(transaction=transaction, timeout=3)
+        .stream(transaction=transaction, **within(3))
     )
 
 
@@ -94,7 +95,7 @@ def discover(database, now, *, pages=20, budget_seconds=DISCOVERY_BUDGET_SECONDS
     """
     cursor = database.collection('dream_scheduler').document('discovery')
     listed = allowlist_uids() if eligibility() == 'allowlist' else None
-    after = None if listed is not None else (cursor.get(timeout=3).to_dict() or {}).get('after')
+    after = None if listed is not None else (cursor.get(**within(3)).to_dict() or {}).get('after')
     deadline = time.monotonic() + budget_seconds
     for _ in range(1 if listed is not None else pages):
         if time.monotonic() >= deadline:
@@ -107,7 +108,7 @@ def discover(database, now, *, pages=20, budget_seconds=DISCOVERY_BUDGET_SECONDS
             users = database.collection('users')
             for start in range(0, min(len(listed), 499), DISCOVERY_TRANSACTION_ROWS):
                 refs = [users.document(uid) for uid in listed[start : start + DISCOVERY_TRANSACTION_ROWS]]
-                rows.extend(snapshot for snapshot in database.get_all(refs, timeout=3) if snapshot.exists)
+                rows.extend(snapshot for snapshot in database.get_all(refs, **within(3)) if snapshot.exists)
         else:
             rows = candidate_page(after=after, firestore_client=database)
         if not rows:
@@ -134,7 +135,7 @@ def discover(database, now, *, pages=20, budget_seconds=DISCOVERY_BUDGET_SECONDS
                     for snapshot in database.get_all(
                         [database.collection('dream_due').document(row.id) for row in chunk],
                         transaction=tx,
-                        timeout=3,
+                        **within(3),
                     )
                     if snapshot.exists
                 }
@@ -156,7 +157,7 @@ def discover(database, now, *, pages=20, budget_seconds=DISCOVERY_BUDGET_SECONDS
                 states = (
                     {
                         snapshot.id: snapshot.to_dict() or {}
-                        for snapshot in database.get_all(state_refs, transaction=tx, timeout=3)
+                        for snapshot in database.get_all(state_refs, transaction=tx, **within(3))
                     }
                     if state_refs
                     else {}
@@ -216,7 +217,7 @@ def payoff_order(rows, now, *, firestore_client=None):
             database.collection('dream_users').document(uid)
             for uid, _ in head[start : start + DISCOVERY_TRANSACTION_ROWS]
         ]
-        for snapshot in database.get_all(refs, timeout=3):
+        for snapshot in database.get_all(refs, **within(3)):
             states[snapshot.id] = snapshot.to_dict() or {}
 
     def key(row):
@@ -272,7 +273,7 @@ def candidates(*, limit=5000, now=None, firestore_client=None, with_due=False):
         .where(filter=firestore.FieldFilter('due_at', '<=', now))
         .order_by('due_at')
         .limit(min(limit, 5000))
-        .stream(timeout=3)
+        .stream(**within(3))
     )
     if with_due:
         selected = [(row.id, (row.to_dict() or {}).get('due_at')) for row in rows]
@@ -298,7 +299,7 @@ def required_retry_page(*, limit=4990, firestore_client=None):
     """
     database = firestore_client if firestore_client is not None else get_firestore_client()
     cursor = database.collection('dream_scheduler').document('required_intake')
-    before = (cursor.get(timeout=3).to_dict() or {}).get('after')
+    before = (cursor.get(**within(3)).to_dict() or {}).get('after')
     after = before
     owners = []
     budget = max(0, min(4990, limit))

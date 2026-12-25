@@ -273,7 +273,7 @@ def test_rollback_stamps_the_settle_time_only_when_missing(store, monkeypatch, s
 )
 def test_only_a_merge_that_deleted_the_source_counts_as_merged_away(monkeypatch, source, job, gone):
     stream = _CollectionRef.stream
-    monkeypatch.setattr(_CollectionRef, 'stream', lambda self, timeout=None: stream(self))
+    monkeypatch.setattr(_CollectionRef, 'stream', lambda self, timeout=None, retry=None: stream(self))
     docs = {'users/owner/conversations/a': source} if source else {}
     if job is not None:
         docs[f'{jobs.COLLECTION}/merge-1'] = {

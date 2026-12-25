@@ -8,6 +8,7 @@ import os
 
 from google.cloud import firestore
 from database._client import get_data_plane_firestore_client as get_firestore_client
+from database.firestore_retry import within
 
 PAGE = 5
 # The held population spans millions of rows; fleet aggregations need a budget
@@ -46,18 +47,18 @@ def page(kind: str, *, after: str | None = None, firestore_client=None, limit: i
     query = query.order_by('__name__')
     if after:
         query = query.start_after({'__name__': client.document(after)})
-    return list(query.limit(limit or PAGE).stream(timeout=10))
+    return list(query.limit(limit or PAGE).stream(**within(10)))
 
 
 def discover(kind: str, *, limit: int | None = None):
     size = limit or PAGE
     client = get_firestore_client()
     cursor = client.collection('cap_hold_redrive').document(kind)
-    after = (cursor.get(timeout=10).to_dict() or {}).get('after')
+    after = (cursor.get(**within(10)).to_dict() or {}).get('after')
     rows = page(kind, after=after, firestore_client=client, limit=size)
     # Advance BEFORE awaited work. A killed sweep may revisit this owner on the
     # next rotation; it cannot pin discovery forever on a poison first page.
-    cursor.set({'after': rows[-1].reference.path if len(rows) == size else None}, timeout=10)
+    cursor.set({'after': rows[-1].reference.path if len(rows) == size else None}, **within(10, write=True))
     return rows
 
 
@@ -65,7 +66,7 @@ def choices_cursor(firestore_client=None) -> str | None:
     """Where the paid-first choices probe resumes. Module-level so the read probe
     attributes the get to this function rather than to a comprehension."""
     client = firestore_client or get_firestore_client()
-    stored = client.collection('cap_hold_redrive').document('choices').get(timeout=10).to_dict() or {}
+    stored = client.collection('cap_hold_redrive').document('choices').get(**within(10)).to_dict() or {}
     after = stored.get('after')
     return after if isinstance(after, str) else None
 
@@ -75,7 +76,7 @@ def set_choices_cursor(after: str | None, firestore_client=None) -> None:
     before any awaited worker run, so a killed sweep cannot pin the probe on a
     poison page. ``None`` restarts at the first row."""
     client = firestore_client or get_firestore_client()
-    client.collection('cap_hold_redrive').document('choices').set({'after': after}, timeout=10)
+    client.collection('cap_hold_redrive').document('choices').set({'after': after}, **within(10, write=True))
 
 
 def _aggregation_map(results) -> dict:
@@ -121,7 +122,7 @@ def fleet_snapshot(firestore_client=None, timeout: float | None = None) -> dict:
         .where(filter=firestore.FieldFilter('state', 'in', pending))
         .where(filter=firestore.FieldFilter('listed_at', '>', 0))
     )
-    oldest_rows = list(dated.order_by('listed_at').limit(1).stream(timeout=budget))
+    oldest_rows = list(dated.order_by('listed_at').limit(1).stream(**within(budget)))
     oldest = None
     if oldest_rows:
         listed = (oldest_rows[0].to_dict() or {}).get('listed_at')
@@ -135,14 +136,14 @@ def fleet_snapshot(firestore_client=None, timeout: float | None = None) -> dict:
             client.collection_group('stt_cap_holds')
             .where(filter=firestore.FieldFilter('state', 'in', pending))
             .limit(1)
-            .stream(timeout=budget)
+            .stream(**within(budget))
         )
         has_pending = any(True for _ in probe)
     backlog = _aggregation_map(
         client.collection_group('processing_backlog')
         .where(filter=firestore.FieldFilter('state', '==', 'processing'))
         .sum('count', alias='items')
-        .get(timeout=budget)
+        .get(**within(budget))
     )
     return {
         'oldest_listed_at': oldest,

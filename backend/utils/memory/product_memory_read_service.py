@@ -20,6 +20,7 @@ from database.firestore_index_registry import (
     UNIVERSAL_CANONICAL_LIST_SCAN_QUERY,
 )
 from database.memory_collections import MemoryCollections
+from database.firestore_retry import within
 from models.product_memory import MemoryAccessPolicy, MemoryItem, MemoryItemStatus
 from utils.memory.memory_read_api import query_archive_product_memory_items
 from utils.other.list_budget import (
@@ -194,7 +195,7 @@ def iter_authoritative_product_memory_items_newest_first(
     else:
         timeout = budget.rpc_timeout()
         try:
-            snapshots = query.stream(timeout=timeout)
+            snapshots = query.stream(**within(timeout))
         except TypeError:
             # Test fakes predating the budget seam.
             snapshots = query.stream()
