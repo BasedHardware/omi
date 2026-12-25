@@ -59,6 +59,7 @@ def _build_fakes() -> dict[str, ModuleType]:
 
     refresh = ModuleType('utils.conversations.action_item_refresh')
     refresh.preserve = lambda *a, **k: False
+    refresh.count_left_alone = lambda *a, **k: None
     add('utils.conversations.action_item_refresh', refresh)
 
     database_pkg = ModuleType('database')

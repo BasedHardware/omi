@@ -3,6 +3,7 @@ package sessionstore
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -13,13 +14,44 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/session/rules"
 )
 
-const summaryBackoff = time.Minute
+const (
+	summaryBackoff = time.Minute
+	// Late words can rebuild one conversation's notes this often, and no closer together. The gap runs between late requests, not from the first notes; a run that waits for the daily limit does not move it.
+	lateSummaryLimit = 5
+	lateSummaryGap   = 30 * time.Minute
+)
+
+// Summarize counts the late requests that the outbox took in summary_attempts. A
+// conversation has one session, so the limit is per conversation. Past it the words stay
+// in the transcript only, and summary_disposition='late_capped' marks the session. While a
+// request waits, summary_at is null and summary_retry_at keeps the quiet period and the gap.
+const reopenSummarySQL = `UPDATE sessions s SET
+	summary_disposition=CASE WHEN o.capped THEN 'late_capped' ELSE 'reopened' END,
+	summary_retry_at=CASE WHEN NOT o.capped THEN
+		GREATEST($3::timestamptz,s.summary_retry_at,CASE WHEN o.made>0 THEN s.summary_at+$5::interval END) END,
+	summary_at=CASE WHEN o.capped THEN s.summary_at END
+FROM (SELECT COALESCE(summary_attempts,0) AS made,summary_at IS NOT NULL AND COALESCE(summary_attempts,0)>=$4 AS capped
+	FROM sessions WHERE uid=$1 AND session_id=$2) o
+WHERE s.uid=$1 AND s.session_id=$2 AND (s.summary_at IS NOT NULL OR s.summary_disposition='reopened')`
 
 const summaryEligible = `s.deleted_at IS NULL AND s.conversation_id IS NOT NULL AND s.summary_at IS NULL
  AND (s.summary_retry_at IS NULL OR s.summary_retry_at <= $2)
  AND s.revision=s.flushed AND s.revision>0 AND (s.last_chunk_at<=$1 OR s.finished_at IS NOT NULL)
  AND NOT EXISTS (SELECT 1 FROM session_chunks c WHERE c.uid=s.uid AND c.session_id=s.session_id
    AND c.state IN ('pending','reserved'))`
+
+// reopenSummary asks for new notes once the conversation holds words that its
+// requested notes never saw. It runs with the flush, not the settlement, so words
+// the conversation refused, silence and failures reopen nothing. Late audio can be
+// days old, so the retry time carries the quiet period and moves with every flush.
+func reopenSummary(ctx context.Context, tx pgx.Tx, row session.Session, chunks []rules.Captured[session.Chunk], now time.Time) error {
+	late := func(c rules.Captured[session.Chunk]) bool { return c.Value.ResultRevision > row.Flushed }
+	if row.Kind != session.ExternalUpload || !slices.ContainsFunc(chunks, late) {
+		return nil
+	}
+	_, err := tx.Exec(ctx, reopenSummarySQL, row.UID, row.ID, now.Add(rules.SummaryIdle), lateSummaryLimit, lateSummaryGap)
+	return err
+}
 
 // SummaryTarget binds a poll result to the revision and recording permission it saw.
 type SummaryTarget struct {
@@ -90,8 +122,9 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, target Summary
 		defer cancel()
 	}
 	if disposition.Terminal() {
-		_, err = tx.Exec(ctx, `UPDATE sessions SET summary_at=clock_timestamp(), summary_retry_at=NULL
-			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
+		_, err = tx.Exec(ctx, `UPDATE sessions SET summary_at=clock_timestamp(), summary_retry_at=NULL,
+			summary_attempts=CASE WHEN $3 THEN COALESCE(summary_attempts,0)+1 ELSE summary_attempts END
+			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id, row.SummaryReopened && disposition != session.SummaryParked)
 	} else {
 		_, err = tx.Exec(ctx, `UPDATE sessions SET summary_retry_at=$3
 			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id, now.Add(summaryBackoff))

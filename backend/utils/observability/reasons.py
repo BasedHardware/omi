@@ -450,6 +450,16 @@ class ConsumerReason(StrEnum):
     EMPTY_OUTPUT_BLOCKED = 'empty_output_blocked'
     V3_CUSTODY_CONFLICT = 'v3_custody_conflict'
     TRANSCRIPT_UNREADABLE = 'transcript_unreadable'
+    LATE_WORDS_OFF = 'late_words_off'
+
+
+class LateNotesSkipReason(StrEnum):
+    """Why an extra notes run for late words was not made."""
+
+    UNKNOWN = 'unknown'
+    LIMIT = 'limit'
+    UNREADABLE = 'unreadable'
+    EXPIRED = 'expired'
 
 
 class RampReason(StrEnum):

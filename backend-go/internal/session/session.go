@@ -128,6 +128,8 @@ type Session struct {
 	Flushed             int64
 	DeletedAt           time.Time
 	SummaryAt           time.Time
+	// SummaryReopened means words joined after the session's notes were first requested.
+	SummaryReopened     bool
 	Metadata            Metadata
 	Protection          string
 	FirstFlush          bool

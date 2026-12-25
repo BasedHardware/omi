@@ -10,6 +10,7 @@ import uuid
 from config import enrichment as enrichment_config
 from config.summary_guarantee import first_week_open
 from config import held_backlog
+from utils.enrichment import late_words
 
 logger = logging.getLogger(__name__)
 REASON = 'age_gate_72h'
@@ -152,8 +153,11 @@ def expiration_patch(
     return None
 
 
-def record_parked() -> None:
+def record_parked(row=None) -> None:
+    """``row`` is the obligation as it was before this park, when this call made it."""
     logger.info('event=enrichment_age_gate outcome=parked reason=%s', REASON)
+    if row and not parked(row):
+        late_words.record_expired(row)
 
 
 def park_if_expired(
@@ -170,7 +174,11 @@ def park_if_expired(
         return False
     from utils.enrichment import outbox
 
+    before = None
+
     def update(old):
+        nonlocal before
+        before = old
         if old is None:
             return old, False
         owns_wake = token is None or old.get('task_token') == token
@@ -186,5 +194,5 @@ def park_if_expired(
 
     result = outbox.mutate_row(row_id, update, client=client)
     if result:
-        record_parked()
+        record_parked(before)
     return result
