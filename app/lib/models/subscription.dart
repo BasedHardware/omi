@@ -497,6 +497,10 @@ class ProcessingBacklog {
   bool get isProcessing => state == 'processing';
   bool get isVisible => isCapped || isWaitingChoice || isProcessing;
 
+  /// Nothing more fits this month, so starting would process nothing.
+  bool get isLimitUsed =>
+      isCapped && budgetExhausted || isWaitingChoice && remainingUnits != null && remainingUnits! <= 0;
+
   factory ProcessingBacklog.fromJson(Map<String, dynamic> json) =>
       ProcessingBacklog.fromGenerated(wire.GeneratedProcessingBacklog.fromJson(json));
 

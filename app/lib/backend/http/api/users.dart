@@ -903,6 +903,8 @@ Future<ProcessingBacklog?> processProcessingBacklog({required String idempotency
     method: 'POST',
     body: '{}',
   );
+  // The server's own refusal: the limit was reached after the last subscription read.
+  if (response?.statusCode == 402) return const ProcessingBacklog(state: 'capped', budgetExhausted: true);
   if (response == null || response.statusCode != 200) return null;
   return ProcessingBacklog.fromGenerated(
     subscription_wire.GeneratedProcessingBacklog.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
