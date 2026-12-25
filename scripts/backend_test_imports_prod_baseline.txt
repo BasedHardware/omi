@@ -325,7 +325,6 @@ test_pipeline_sim_projection_drain.py
 test_pipeline_sim_revision.py
 test_pipeline_sim_scenarios.py
 test_pipeline_sim_stt_contract.py
-test_plan_prices_dry_run.py
 test_preflight_cloud_run_deploy.py
 test_prewarm_tiktoken_cache.py
 test_private_sync_call_metric_is_scraped.py
