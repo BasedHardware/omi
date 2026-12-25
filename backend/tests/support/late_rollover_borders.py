@@ -17,6 +17,8 @@ from types import SimpleNamespace
 import wave
 
 import fakeredis
+import google_crc32c
+from google_crc32c import _crc32c
 import numpy as np
 
 from config import go_batch, reliability_experiments, rollout_cohorts
@@ -329,6 +331,9 @@ def connect(world, client, monkeypatch, request):
     case.accounts = Keys(case.redis, 'sync:late_rollover:account:*')
     monkeypatch.setattr(go_session, '_call', case.go)
     monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=lambda name: case.bucket))
+    # The same checksum, compiled. The package falls back to Python without pkg_resources, which our lock lacks,
+    # and that took up to nine tenths of a test's CPU time.
+    monkeypatch.setattr(google_crc32c, 'value', _crc32c.value)
     monkeypatch.setattr(_client, '_firestore_client', database)
     monkeypatch.setattr(_client, '_data_plane_firestore_client', database)
     monkeypatch.setattr(sync_record_wait_cache, '_marker_redis', case.redis)
