@@ -392,6 +392,7 @@ overlay:
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_API_URL:
             value: ''
+          BUCKET_PRIVATE_CLOUD_SYNC: {value: omi-private-cloud-sync, category: storage_retention}
           BUCKET_BATCH_PIPELINE:
             value: ''
           BUCKET_TEMPORAL_SYNC_LOCAL:
@@ -487,6 +488,7 @@ overlay:
             value: ''
           BATCH_PIPELINE_WORKER_SERVICE_ACCOUNT:
             value: ''
+          BUCKET_PRIVATE_CLOUD_SYNC: {value: omi-private-cloud-sync, category: storage_retention}
           BUCKET_BATCH_PIPELINE:
             value: ''
           AUDIO_ARCHIVE_PERCENT:
@@ -581,6 +583,7 @@ overlay:
           PLAYBACK_ON_DEMAND_ENABLED: {value: 'true', category: rollout}
           BATCH_PIPELINE_API_URL:
             value: ''
+          BUCKET_PRIVATE_CLOUD_SYNC: {value: omi-private-cloud-sync, category: storage_retention}
           BUCKET_BATCH_PIPELINE:
             value: ''
           AUDIO_ARCHIVE_PERCENT:
@@ -672,6 +675,7 @@ overlay:
             value: 'false'
           BATCH_PIPELINE_API_URL:
             value: ''
+          BUCKET_PRIVATE_CLOUD_SYNC: {value: omi-private-cloud-sync, category: storage_retention}
           BUCKET_BATCH_PIPELINE:
             value: ''
           AUDIO_ARCHIVE_PERCENT:

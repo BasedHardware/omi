@@ -11,6 +11,7 @@ from typing import Optional
 from unittest.mock import ANY, Mock, call
 
 from fastapi import BackgroundTasks, Depends, HTTPException
+from database import speaker_assignment_access
 from models.conversation import BulkAssignSegmentsRequest
 from models.transcript_segment import TranscriptSegment
 from utils.manual_speaker_assignments import manual_assignment, apply_manual_assignments, manual_rejected_speakers
@@ -64,7 +65,7 @@ def test_bulk_not_a_person_is_resolved_persisted_reversible_and_never_teaches():
         run_authorized_owner_learning=learning,
     )
 
-    def assign(uid, conversation_id, **kwargs):
+    def assign(uid, conversation_id, *, live_capture, **kwargs):
         before = list(raw['transcript_segments'])
         segments, receipt, resolved, previous = manual_assignment(raw, **kwargs)
         raw.update(transcript_segments=segments, manual_speaker_assignments=receipt)
@@ -78,6 +79,7 @@ def test_bulk_not_a_person_is_resolved_persisted_reversible_and_never_teaches():
     )
     namespace.update(
         HTTPException=HTTPException,
+        speaker_assignment_access=speaker_assignment_access,
         BackgroundTasks=BackgroundTasks,
         BulkAssignSegmentsRequest=BulkAssignSegmentsRequest,
         TranscriptSegment=TranscriptSegment,
@@ -165,6 +167,7 @@ def test_not_me_assignment_retires_a_prior_media_exclusion_marker():
         timezone=__import__('datetime').timezone,
         Depends=Depends,
         HTTPException=HTTPException,
+        speaker_assignment_access=speaker_assignment_access,
         BackgroundTasks=BackgroundTasks,
         BulkAssignSegmentsRequest=BulkAssignSegmentsRequest,
         TranscriptSegment=TranscriptSegment,
@@ -189,7 +192,7 @@ def test_not_me_assignment_retires_a_prior_media_exclusion_marker():
         run_authorized_owner_learning=Mock(),
     )
 
-    def assign(uid, conversation_id, **kwargs):
+    def assign(uid, conversation_id, *, live_capture, **kwargs):
         before = list(raw['transcript_segments'])
         segments, receipt, resolved, _previous = manual_assignment(raw, **kwargs)
         raw.update(transcript_segments=segments, manual_speaker_assignments=receipt)
@@ -203,6 +206,7 @@ def test_not_me_assignment_retires_a_prior_media_exclusion_marker():
     )
     namespace.update(
         HTTPException=HTTPException,
+        speaker_assignment_access=speaker_assignment_access,
         BackgroundTasks=BackgroundTasks,
         BulkAssignSegmentsRequest=BulkAssignSegmentsRequest,
         TranscriptSegment=TranscriptSegment,
@@ -254,6 +258,7 @@ def test_range_reassignment_keeps_a_winning_whole_voice_rejection_restorable():
         timezone=__import__('datetime').timezone,
         Depends=Depends,
         HTTPException=HTTPException,
+        speaker_assignment_access=speaker_assignment_access,
         BackgroundTasks=BackgroundTasks,
         BulkAssignSegmentsRequest=BulkAssignSegmentsRequest,
         TranscriptSegment=TranscriptSegment,
@@ -278,7 +283,7 @@ def test_range_reassignment_keeps_a_winning_whole_voice_rejection_restorable():
         run_authorized_owner_learning=Mock(),
     )
 
-    def assign(uid, conversation_id, **kwargs):
+    def assign(uid, conversation_id, *, live_capture, **kwargs):
         before = list(raw['transcript_segments'])
         segments, receipt, resolved, previous = manual_assignment(raw, **kwargs)
         raw.update(transcript_segments=segments, manual_speaker_assignments=receipt)
@@ -339,7 +344,7 @@ def test_marker_store_failure_after_commit_still_reports_the_exclusion_saved():
             run_authorized_owner_learning=Mock(),
         )
 
-        def assign(uid, conversation_id, **kwargs):
+        def assign(uid, conversation_id, *, live_capture, **kwargs):
             before = list(raw['transcript_segments'])
             segments, receipt, resolved, previous = manual_assignment(raw, **kwargs)
             raw.update(transcript_segments=segments, manual_speaker_assignments=receipt)
@@ -353,6 +358,7 @@ def test_marker_store_failure_after_commit_still_reports_the_exclusion_saved():
         )
         namespace.update(
             HTTPException=HTTPException,
+            speaker_assignment_access=speaker_assignment_access,
             BackgroundTasks=BackgroundTasks,
             BulkAssignSegmentsRequest=BulkAssignSegmentsRequest,
             TranscriptSegment=TranscriptSegment,

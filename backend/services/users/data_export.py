@@ -15,6 +15,7 @@ from database.action_items import iter_all_action_items
 from database.plugin_user_state import export_plugin_user_state
 from utils.retrieval.frame_request_storage import download_frame_request_pixels
 from database.users import get_people, get_user_profile
+from services.users.data_export_sources import ExportSources
 from services.users.export_audio import ExportAudio
 from services.users import data_export_iterators as _export_iterators
 from services.users import data_export_registry as registry
@@ -151,7 +152,7 @@ def _yield_json_array(items: Iterable[Mapping[str, Any]]) -> Iterator[str]:
 
 
 def _spool_export_memories_json(uid: str) -> IO[str]:
-    """Materialize the memories JSON array before any bytes reach the client.
+    """Materialize the memories, one JSON object per line, before any bytes reach the client.
 
     Spools to a bounded in-memory buffer with automatic disk spillover so large
     exports stay scalable without emitting partial JSON when iteration fails.
@@ -160,14 +161,9 @@ def _spool_export_memories_json(uid: str) -> IO[str]:
     # bounding resident size for very large accounts.
     spool = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+", encoding="utf-8")
     try:
-        spool.write("[\n")
-        first = True
+        # One memory per line: each is checked against the conversations once those have been read.
         for memory in MemoryService().iter_portability_export_memories(uid, include_archive=True):
-            if not first:
-                spool.write(",\n")
-            first = False
-            spool.write("    " + _dumps_record(memory.model_dump(mode="python"), indent=4))
-        spool.write("\n  ]")
+            spool.write(_dumps_record(memory.model_dump(mode="python")) + "\n")
         spool.seek(0)
         return spool
     except BaseException:
@@ -256,13 +252,17 @@ def _filter_export_records(rows: Iterable[Mapping[str, Any]]) -> Generator[Mappi
             yield row
 
 
-def _section_rows(uid: str, path: str, whole: Collection[str]) -> Iterator[Mapping[str, Any]]:
+def _section_rows(uid: str, path: str, whole: Collection[str], sources: ExportSources) -> Iterator[Mapping[str, Any]]:
     """Every row of one declared collection, decoded as declared, without speech from outside ``whole``."""
     entry = cast(registry.Export, registry.USER_COLLECTIONS[path])
     parent, _, child = path.partition('/')
     rows = _iter_user_nested_subcollection(uid, parent, child) if child else _iter_user_subcollection(uid, path)
     decoded = (registry.decode_row(uid, entry, row) for row in rows)
-    return (row for item in decoded if (row := registry.without_cut_speech(entry, item, whole)) is not None)
+    if entry.deleted == 'prove':
+        return sources.proved(decoded, entry.speech)
+    kept = (row for item in decoded if (row := registry.without_cut_speech(entry, item, whole)) is not None)
+    readers = {'out': sources.kept, 'memory': sources.memory_states, 'unlink': sources.unlinked}
+    return readers[entry.deleted](kept) if entry.deleted else kept
 
 
 def _yield_section(name: str, sections: Mapping[str, Iterable[Mapping[str, Any]]]) -> Iterator[str]:
@@ -329,8 +329,10 @@ def _iter_user_data_export_from_spool(
     incomplete = False
     restricted = False
     quarantined_conv_ids: set[str] = set()
+    sources = ExportSources()
 
     def observe_export(row: Mapping[str, Any]) -> None:
+        sources.observe(row)
         cid = row.get('id')
         if isinstance(cid, str) and (row.get('deleted') or row.get('v3_audio_erased') or _is_hidden_export_record(row)):
             quarantined_conv_ids.add(cid)
@@ -438,6 +440,7 @@ def _iter_user_data_export_from_spool(
             if visible.row is not conv:
                 if isinstance(conv_id, str) and conv_id:
                     quarantined_conv_ids.add(conv_id)
+                    sources.shortened(conv)
             if visible.row is None or recheck:
                 continue
             if not first:
@@ -457,12 +460,15 @@ def _iter_user_data_export_from_spool(
         return
 
     whole = frozenset(whole_conv_ids)
+    # The app's own test for a deleted conversation. The marker outlives it, so its rows are still recognised.
+    markers = (str(row['id']) for row in _iter_user_subcollection(uid, 'deleted_conversations'))
+    sources.settle(markers, hidden=quarantined_conv_ids, whole=whole)
 
     # Durable JIT receipts are user data too. They contain no pixels, but the
     # bounded derived vision description and lifecycle metadata remain part of
     # an exhaustive portability export.
     for export_name, path in registry.section('top').items():
-        rows = iter(_section_rows(uid, path, whole))
+        rows = iter(_section_rows(uid, path, whole, sources))
         first_row = next(rows, None)
         if first_row is not None:
             yield f'  "{export_name}": '
@@ -475,19 +481,19 @@ def _iter_user_data_export_from_spool(
             MemoryService().iter_portability_export_memories(uid, include_archive=True)
         )
         try:
-            yield from _yield_json_array(memory.model_dump(mode="python") for memory in memory_items)
+            yield from _yield_json_array(sources.memories(memory.model_dump(mode="python") for memory in memory_items))
         finally:
             memory_items.close()
     else:
-        while chunk := memories_spool.read(64 * 1024):
-            yield chunk
+        yield from _yield_json_array(sources.memories(json.loads(line) for line in memories_spool))
     yield ',\n'
 
-    for section_name in ('memory_review_data', 'memory_ledger_data'):
+    # The ledger first: it names the deleted memories that review rows can still repeat.
+    for section_name in ('memory_ledger_data', 'memory_review_data'):
         yield from _yield_section(
             section_name,
             {
-                key: _filter_export_records(_section_rows(uid, path, whole))
+                key: _filter_export_records(_section_rows(uid, path, whole, sources))
                 for key, path in registry.section(section_name).items()
             },
         )
@@ -495,27 +501,28 @@ def _iter_user_data_export_from_spool(
     # JIT rows are content-free control/history records, but remain part of
     # the user's retained product history and therefore must be portable.
     yield from _yield_section(
-        'jit_data', {key: _section_rows(uid, path, whole) for key, path in registry.section('jit_data').items()}
+        'jit_data',
+        {key: _section_rows(uid, path, whole, sources) for key, path in registry.section('jit_data').items()},
     )
 
     # Soft-dismissed people stay in the user's portable archive even though
     # normal product and MCP reads hide them.
     people = cast(Sequence[Mapping[str, Any]], get_people(uid, include_dismissed=True))
-    yield '  "people": ' + _dumps_record(people, indent=2) + ",\n"
+    yield '  "people": ' + _dumps_record(list(sources.people(people)), indent=2) + ",\n"
 
     # Plugins-service connections (Notion CRM, Zapier, Multion) live outside users/{uid}.
     plugin_state = export_plugin_user_state(uid)
     yield '  "plugin_integrations": ' + _dumps(plugin_state, indent=2) + ",\n"
 
     yield '  "action_items": '
-    yield from _yield_json_array(iter_all_action_items(uid))
+    yield from _yield_json_array(sources.tasks(iter_all_action_items(uid)))
     yield ",\n"
 
     for section_name in ('task_data', 'other_data'):
         yield from _yield_section(
             section_name,
             {
-                key: _filter_export_records(_section_rows(uid, path, whole))
+                key: _filter_export_records(_section_rows(uid, path, whole, sources))
                 for key, path in registry.section(section_name).items()
             },
         )
@@ -524,7 +531,7 @@ def _iter_user_data_export_from_spool(
     first = True
     messages = iter_portability_guarded(chat_db.iter_all_messages(uid))
     try:
-        for msg in cast(Iterable[Mapping[str, Any]], messages):
+        for msg in sources.messages(cast(Iterable[Mapping[str, Any]], messages)):
             if not first:
                 yield ",\n"
             first = False

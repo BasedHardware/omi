@@ -14,7 +14,7 @@ first, now the longer one. `false` restores id order.
 ## `OWNER_SELF_CONTENTION_SHADOW_ENABLED`
 
 When arbitration leaves no owner because two voices both sound like the owner,
-`omi_owner_recognition_self_contention_shadow_total{phase,outcome}` counts what accepting only the closest voice
+`omi_speaker_evidence_owner_self_contention_shadow_total{phase,outcome}` counts what accepting only the closest voice
 (under 0.25, and at least 0.10 nearer than any other enrolled person) would have done. No label changes.
 `phase="live"` counts every re-arbitration of a listen session, so read `finished`. One conversation can be
 arbitrated more than once, so these are arbitrations, not conversations.

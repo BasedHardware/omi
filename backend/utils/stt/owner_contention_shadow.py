@@ -23,8 +23,8 @@ OWNER_SELF_CONTENTION_SHADOW_ENV = 'OWNER_SELF_CONTENTION_SHADOW_ENABLED'
 OWNER_SELF_CONTENTION_SHADOW_THRESHOLD = 0.25
 OUTCOMES = ('would_recover', 'rejected_threshold', 'rejected_person_margin')
 PHASES = ('live', 'finished')
-# Listed in the sync-family Cloud Run GMP keep regexes under owner_recognition_(...).
-_NAME = 'omi_owner_recognition_self_contention_shadow_total'
+# The omi_speaker_evidence_ prefix is already kept by all three sync-family Cloud Run GMP profiles (speaker_evidence_.*).
+_NAME = 'omi_speaker_evidence_owner_self_contention_shadow_total'
 
 
 def _counter() -> Counter:

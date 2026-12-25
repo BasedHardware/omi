@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from google.cloud import firestore
 from google.api_core.exceptions import FailedPrecondition, NotFound
 
+from database.go_conversation_purge import GO_SESSION_BINDING
 from database._client import get_firestore_client, run_transactional
 from utils.firestore_document_size import estimate_firestore_document_bytes, estimate_firestore_value_bytes
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, BatchPrivacyReason, assert_batch_write_allowed
@@ -156,7 +157,19 @@ def retire_stale(uid, cid, *, observed_update_time, raw_invalid=False, allow_leg
     return run_transactional(client, commit, transient=True)
 
 
-def apply_projection(uid, cid, payload, *, expected_audio_files, firestore_client=None, skip_unchanged=False):
+def go_only(conversation_id, row) -> bool:
+    """Whether Go created the row and nothing was merged or assigned into it.
+
+    Go names a row it creates after its session, and no Python path creates one under such a name: a live recording's
+    is a UUID and sync and merges make their own. Python and Go assignments and every merge store ``sync_merged_from``,
+    an assignment that merged nothing an empty one.
+    """
+    return row.get(GO_SESSION_BINDING) == conversation_id and row.get('sync_merged_from') is None
+
+
+def apply_projection(
+    uid, cid, payload, *, expected_audio_files, firestore_client=None, skip_unchanged=False, chunks_only=False
+):
     """Deletion intent and projection CAS share the commit. ``too_large`` wrote nothing: the row keeps the list it
     has, and pieces past it stay stored but unlisted."""
     from database.conversations import AudioFilesChanged, audio_files_revision, retain_aliases
@@ -182,6 +195,9 @@ def apply_projection(uid, cid, payload, *, expected_audio_files, firestore_clien
             }:
                 return False
             return None  # Migration, generation holds and unknown refusals retain debt without a write.
+        # A merge can add raw sources without changing audio_files while the saver lists chunks.
+        if chunks_only and (not go_only(cid, row) or row.get('status') == 'merging' or row.get('merge_job_id')):
+            return None
         if audio_files_revision(row.get('audio_files') or []) != audio_files_revision(expected_audio_files):
             raise AudioFilesChanged('audio projection changed')
         current = row.get('audio_files') or []
