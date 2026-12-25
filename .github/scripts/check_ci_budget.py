@@ -48,10 +48,12 @@ def runner_class(runs_on, uses) -> str:
 
 SLIM_RUNNER = "${{ vars.OMI_CI_SLIM_DISABLED == 'true' && 'ubuntu-latest' || 'ubuntu-slim' }}"
 
+PR_SLIM_RUNNER = "${{ github.event_name == 'pull_request' && vars.OMI_CI_SLIM_DISABLED != 'true' && 'ubuntu-slim' || 'ubuntu-latest' }}"
+
 
 def moved_to_slim(before, after) -> bool:
     """A standard job routed to the one-CPU ubuntu-slim label keeps its Linux forecast."""
-    return before == "ubuntu-latest" and after == SLIM_RUNNER
+    return before == "ubuntu-latest" and after in (SLIM_RUNNER, PR_SLIM_RUNNER)
 
 
 def matrix_size(strategy) -> int:
