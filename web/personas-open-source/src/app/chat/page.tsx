@@ -598,10 +598,17 @@ function ChatContent() {
               Reset Chat
             </Button>
             <Button
+              asChild
               variant="ghost"
               className="w-full rounded-full border border-red-500 text-red-500 hover:bg-red-500/10"
             >
-              Flag for Removal
+              <a
+                href={`mailto:team@basedhardware.com?subject=${encodeURIComponent(
+                  `Flag for removal: ${botName} (${botId})`,
+                )}`}
+              >
+                Flag for Removal
+              </a>
             </Button>
           </div>
         </div>
@@ -837,10 +844,17 @@ function ChatContent() {
             </div>
             <div className="flex gap-2">
               <Button
+                asChild
                 variant="link"
                 className="h-auto p-0 text-xs text-gray-500 hover:text-white"
               >
-                Terms & Conditions
+                <a
+                  href="https://www.omi.me/pages/terms-of-service"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Terms & Conditions
+                </a>
               </Button>
               <Link
                 href="https://www.omi.me/pages/privacy"
