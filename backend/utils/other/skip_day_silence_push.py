@@ -819,6 +819,7 @@ async def run_skip_day_silence_push(now: Optional[datetime] = None) -> Optional[
                 outcomes[refusal] += 1
         if in_hour:
             skip = await run_blocking(db_executor, mass_sends.skips)
+            complete = complete and skip is not mass_sends.everyone
             if left_out := sum(map(skip, in_hour)):
                 outcomes['mass_send_skipped'] = left_out
             in_hour = [uid for uid in in_hour if not skip(uid)]

@@ -1246,3 +1246,8 @@ def test_a_marked_account_gets_no_push_until_the_mark_is_cleared(world: World) -
 def test_no_push_goes_out_while_the_marks_cannot_be_read(world: World) -> None:
     world.marks.readable = False
     assert world.run()['mass_send_skipped'] == 1 and world.sent == []
+    # It reached nobody, so the 24 to 72 h push must not leave these accounts to it.
+    assert world.redis.get('skip_day_silence_push:heartbeat') is None
+    world.marks.readable = True
+    world.run()
+    assert world.redis.get('skip_day_silence_push:heartbeat') is not None

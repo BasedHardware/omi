@@ -564,14 +564,18 @@ def test_a_marked_candidate_gets_no_email_until_the_mark_is_cleared(_resend, _ma
     def mailed():
         return [call['json']['to'] for call in _resend.calls]
 
+    before = dict(db.docs)
     _marks.readable = False
-    assert run().sent == 0 and mailed() == []
+    with pytest.raises(RuntimeError, match='marks could not be read'):
+        run()  # The job is tried again, with everyone still to enroll.
+    assert mailed() == [] and db.docs == before
     _marks.readable, _marks.uids = True, {'uid-asked'}
     summary = run()
     assert (summary.sent, summary.considered) == (1, 2) and _marks.loads == 2
     assert 'uid-other@example.com' in str(mailed()) and 'uid-asked' not in str(mailed())
     # Not enrolled in the experiment either.
-    assert not [path for path in db.docs if path.startswith('users/uid-asked/')]
+    assert existing_assignment(day3_reengagement.EXPERIMENT_ID, 'uid-other', firestore_client=db)
+    assert not [path for path in db.docs if 'uid-asked' in path and path != 'users/uid-asked']
     _marks.uids = set()
     run()
     assert 'uid-asked@example.com' in str(mailed())

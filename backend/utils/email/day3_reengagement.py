@@ -439,6 +439,9 @@ def run_day3_reengagement(
         return summary
 
     skip = mass_sends.skips()
+    if skip is mass_sends.everyone:
+        # The next daily run no longer selects this cohort, so fail before any enrollment: the job is tried again.
+        raise RuntimeError('day3 re-engagement: the deletion-request marks could not be read')
     for facts in candidates:
         if account_deletion_blocks_user_work(facts.uid):
             continue

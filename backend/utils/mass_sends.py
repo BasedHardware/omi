@@ -9,6 +9,11 @@ from utils.observability.fallback import record_fallback
 logger = logging.getLogger(__name__)
 
 
+def everyone(_uid: str) -> bool:
+    """What ``skips`` returns when the marks could not be read."""
+    return True
+
+
 def skips() -> Callable[[str], bool]:
     """Whether to leave an account out of this run. Call it once per run, never per account."""
     try:
@@ -24,4 +29,4 @@ def skips() -> Callable[[str], bool]:
             outcome='degraded',
             log=logger,
         )
-        return lambda _uid: True
+        return everyone

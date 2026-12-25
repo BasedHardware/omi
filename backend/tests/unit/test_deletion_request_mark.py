@@ -14,7 +14,7 @@ from database.firestore_retry import FIRESTORE_NO_RETRY
 from database.support_actions import SupportActionError
 from scripts.support import ops
 from tests.unit.fixtures.generic_firestore_fake import FakeFirestore
-from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreDocument
 from utils import mass_sends
 from utils.support import deletion_requests as command
 
@@ -129,6 +129,21 @@ def test_clear_refuses_an_account_without_an_active_mark(operator: Operator) -> 
     operator.run('clear', '--apply')
     with pytest.raises(command.DeletionRequestCommandError, match='no active mark'):
         operator.run('clear', '--apply')
+
+
+def test_a_change_reads_only_inside_its_transaction(operator: Operator, monkeypatch: pytest.MonkeyPatch) -> None:
+    # So a deletion that starts at the same moment makes the change run again, instead of leaving a mark behind.
+    outside, get = [], StrictFirestoreDocument.get
+
+    def spy(self: StrictFirestoreDocument, transaction: Any = None, **options: Any) -> Any:
+        if transaction is None:
+            outside.append(self.path[0])
+        return get(self, transaction, **options)
+
+    monkeypatch.setattr(StrictFirestoreDocument, 'get', spy)
+    operator.run('set', '--apply')
+    operator.run('clear', '--apply')
+    assert operator.mark['active'] is False and outside == []
 
 
 def test_the_command_never_touches_a_legal_hold_or_the_deletion(operator: Operator) -> None:
