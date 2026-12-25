@@ -134,11 +134,6 @@ def test_s5_action_items_route_blackhole_falls_back_to_firestore(blackhole, monk
     monkeypatch.setattr(router.action_items_db, 'get_action_items', firestore)
     monkeypatch.setattr(router, 'enforce_stale_client_list_refusal', lambda *_: None)
     monkeypatch.setattr(router, 'enforce_hot_client_list_ceiling', lambda *_: None)
-    monkeypatch.setattr(
-        router,
-        'list_read_budget_for_request',
-        lambda *a, **kw: SimpleNamespace(truncated=False, observe=lambda *_: None),
-    )
     result = bounded(
         lambda: router.get_action_items(
             request=SimpleNamespace(headers={}),

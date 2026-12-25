@@ -112,8 +112,18 @@ def _default_to_no_legal_hold(monkeypatch):
     monkeypatch.setattr(account_deletion, 'destroy_owner_lake_keys', MagicMock())
     monkeypatch.setenv('ACCOUNT_DELETION_GRACE_ENABLED', 'false')
     monkeypatch.setattr(account_deletion.deletion_grace_db, 'promote_grace_to_immediate', lambda _uid: None)
+
+    class _PluginHoldbackReadError(RuntimeError):
+        pass
+
+    class _PluginHoldbackMarkerMissingError(_PluginHoldbackReadError):
+        pass
+
     monkeypatch.setattr(account_deletion, 'acquire_destructive_operation', MagicMock())
     monkeypatch.setattr(account_deletion, 'finish_destructive_operation', MagicMock())
+    monkeypatch.setattr(account_deletion, 'PluginHoldbackReadError', _PluginHoldbackReadError)
+    monkeypatch.setattr(account_deletion, 'PluginHoldbackMarkerMissingError', _PluginHoldbackMarkerMissingError)
+    monkeypatch.setattr(account_deletion, 'read_preserved_plugin_app_ids', MagicMock(return_value=frozenset()))
     # A previously collected test may have imported the real users module
     # before this suite installs its stub finder. Never let a default worker
     # path perform a real Firestore subscription read; billing-specific tests
@@ -1554,7 +1564,7 @@ def test_background_wipe_user_data_preserves_order(monkeypatch, routing_on):
     monkeypatch.setattr(
         account_deletion.users_db,
         'delete_user_data',
-        lambda uid: calls.append(('firestore', uid)) or {'status': 'ok'},
+        lambda uid, **_kw: calls.append(('firestore', uid)) or {'status': 'ok'},
     )
     monkeypatch.setattr(
         account_deletion,
@@ -1652,7 +1662,7 @@ def test_background_wipe_proceeds_when_subscription_is_already_canceled(monkeypa
     assert account_deletion.background_wipe_user_data('uid1') is True
 
     account_deletion.stripe_utils.cancel_subscription_for_account_deletion.assert_called_once_with('sub_123')
-    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1')
+    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset())
     account_deletion.users_db.mark_user_deletion_billing_failed.assert_not_called()
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
 
@@ -1672,14 +1682,16 @@ def test_background_wipe_purges_conversation_typesense_index_after_firestore_wip
 
     purge = MagicMock(return_value=7)
     calls = []
-    account_deletion.users_db.delete_user_data.side_effect = lambda uid: calls.append('firestore') or {'status': 'ok'}
+    account_deletion.users_db.delete_user_data.side_effect = lambda uid, **_kw: calls.append('firestore') or {
+        'status': 'ok'
+    }
     purge.side_effect = lambda uid: calls.append('typesense') or 7
     monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', purge)
     assert account_deletion.background_wipe_user_data('uid1') is True
 
     purge.assert_called_once_with('uid1')
     assert calls == ['firestore', 'typesense']
-    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1')
+    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset())
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_not_called()
 
 
@@ -1699,7 +1711,7 @@ def test_background_wipe_retries_after_conversation_typesense_purge_failure(monk
     monkeypatch.setattr(account_deletion, 'purge_user_conversation_index', purge)
     assert account_deletion.background_wipe_user_data('uid1') is False
 
-    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1')
+    account_deletion.users_db.delete_user_data.assert_called_once_with('uid1', preserved_plugin_app_ids=frozenset())
     purge.assert_called_once_with('uid1')
     account_deletion.users_db.mark_user_deletion_wipe_failed.assert_called_once_with('uid1')
     account_deletion.users_db.mark_user_deletion_wipe_completed.assert_not_called()
@@ -2626,7 +2638,7 @@ def test_worker_heartbeats_at_major_operation_boundaries(monkeypatch):
         monkeypatch.setattr(account_deletion, name, lambda uid, operation=operation: calls.append(operation) or {})
     monkeypatch.setattr(account_deletion.auth, 'delete_account', lambda uid: calls.append('auth'))
     monkeypatch.setattr(
-        account_deletion.users_db, 'delete_user_data', lambda uid: calls.append('firestore') or {'status': 'ok'}
+        account_deletion.users_db, 'delete_user_data', lambda uid, **_kw: calls.append('firestore') or {'status': 'ok'}
     )
     assert account_deletion.background_wipe_user_data('uid1') is True
     for operation in ('billing', 'agent_vm', 'credentials', 'auth', 'derived', 'firestore'):
@@ -2741,7 +2753,7 @@ def test_off_wipe_never_enters_cell_step(monkeypatch):
     )
     monkeypatch.setattr(account_deletion, 'purge_derived_user_data', lambda uid: events.append('derived') or {})
     monkeypatch.setattr(
-        account_deletion.users_db, 'delete_user_data', lambda uid: events.append('firestore') or {'status': 'ok'}
+        account_deletion.users_db, 'delete_user_data', lambda uid, **_kw: events.append('firestore') or {'status': 'ok'}
     )
     purge = MagicMock(side_effect=AssertionError('off-mode cell wipe'))
     monkeypatch.setattr(account_deletion, 'purge_owner_planes', purge)
@@ -2759,7 +2771,7 @@ def test_configured_purge_precedes_firestore_in_every_mode(monkeypatch, routing_
     events = []
     monkeypatch.setattr(account_deletion, 'purge_owner_planes', lambda uid: events.append('cell'))
     monkeypatch.setattr(
-        account_deletion.users_db, 'delete_user_data', lambda uid: events.append('firestore') or {'status': 'ok'}
+        account_deletion.users_db, 'delete_user_data', lambda uid, **_kw: events.append('firestore') or {'status': 'ok'}
     )
     assert account_deletion.background_wipe_user_data('uid1') is True
     assert events == ['cell', 'firestore']
