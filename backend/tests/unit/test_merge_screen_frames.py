@@ -3,6 +3,7 @@
 import contextlib
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -48,7 +49,12 @@ class _Collection(StrictFirestoreCollection):
 
 class _Document(StrictFirestoreDocument):
     def get(self, field_paths=None, transaction=None, **kwargs):
-        return super().get(transaction=transaction) if transaction else super().get()
+        snapshot = super().get(transaction=transaction)
+        if not field_paths or not snapshot.exists:
+            return snapshot
+        # As in Firestore: a live row that has none of the fields comes back as an empty one.
+        row = snapshot.to_dict()
+        return SimpleNamespace(exists=True, to_dict=lambda: {name: row[name] for name in field_paths if name in row})
 
     def collection(self, name):
         return _Collection(self._database, (*self.path, name))

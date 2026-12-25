@@ -92,7 +92,9 @@ def _settle(uid: str, donor_id: str, survivor_id: Optional[str], donor_kept: boo
 def _live_end(uid: str, conversation_id: str) -> Optional[str]:
     def read(cid: str) -> Dict[str, Any]:
         fields = ['deleted', 'sync_merged_into']
-        return conversations_db.get_conversation_raw_snapshot(uid, cid, field_paths=fields) or {}
+        row = conversations_db.get_conversation_raw_snapshot(uid, cid, field_paths=fields)
+        # A live row can lack both, and must not read as a missing one: its pictures would be deleted, not moved.
+        return {} if row is None else {'deleted': False, **row}
 
     return merge_end(conversation_id, read(conversation_id), read)
 
