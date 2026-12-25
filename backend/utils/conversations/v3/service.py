@@ -1727,6 +1727,9 @@ async def _plan_projection(
                 )
                 if ended and not waiting and not transcription_failed:
                     row.update(status='completed', tile_state='done')
+            elif policy.announces_old_speech(row, recordings):
+                # Notes, search and memories as usual; no app, webhook, task or push.
+                row.update(v3_quiet_repair=True, v3_created_pending=False)
             if quarantined_row:
                 pre_pairing_quarantine.stamp_quarantine(row, now=now, existing=prior)
                 for key_name in (

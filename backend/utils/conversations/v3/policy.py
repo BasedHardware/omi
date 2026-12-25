@@ -309,6 +309,21 @@ def created_eligible(row):
     )
 
 
+def announces_old_speech(row, recordings):
+    """Whether this card is news only because its speech arrived after the historical age.
+
+    A recording made from old speech is historical itself. Old speech that joins a recording made on time leaves
+    that recording ordinary, so its first announcement would present an old conversation as a new one.
+    """
+    if row.get('v3_created_delivered_at') or not historical_tier.tier_enabled():
+        return False
+    return any(
+        historical_tier.applies(row['finished_at'], None, landed)
+        for rid in row['v3_recording_ids']
+        if (landed := recordings[rid].get('v3_speech_landed_at')) is not None
+    )
+
+
 def builder_eligible(row):
     """A source recording the builder places into stretches (live and backfill passes alike)."""
     return bool(
