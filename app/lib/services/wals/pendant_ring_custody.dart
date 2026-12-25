@@ -3,6 +3,7 @@ import 'custody_index.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:path_provider/path_provider.dart';
 import 'package:crypto/crypto.dart';
@@ -415,11 +416,23 @@ class _DeviceCustody {
   /// A live mark named another ring: this checkpoint no longer describes the pendant's flash.
   bool ringMismatch = false;
 
+  /// Records were released that this phone never held, and not for lack of room:
+  /// another phone used the pendant since this one last did.
+  bool readElsewhere = false;
+
   Future<int?> Function(int seq)? advanceCallback;
 
   Future<void> markTask = Future.value();
 
   _DeviceCustody(this.checkpoint);
+
+  /// No release this phone asked for can lie past this.
+  int get furthestHeld => [
+        durableFrontier,
+        checkpoint.lastAdvancedSeq,
+        for (final range in checkpoint.ringRanges) range.endSeq,
+        for (final range in checkpoint.liveRanges) range.endSeq,
+      ].reduce(math.max);
 
   int get durableFrontier {
     var frontier = checkpoint.durableSeq;
@@ -680,6 +693,10 @@ class PendantRingCustody with RingCustodyProgress {
       await _saveQueue;
       final persisted = await _store.load(deviceId);
       if (!_isSession(state, deviceId, epoch, token)) return;
+      state.readElsewhere = persisted != null &&
+          persisted.ringId == ringId &&
+          info.unreadPackets < info.capacityPackets ~/ 2 &&
+          info.readSeq > (_DeviceCustody(persisted)).furthestHeld;
       state.hadPersistedCheckpoint = persisted != null &&
           (persisted.ringRanges.isNotEmpty ||
               persisted.liveRanges.isNotEmpty ||
@@ -1631,6 +1648,8 @@ class PendantRingCustody with RingCustodyProgress {
     }
     return next;
   }
+
+  bool readElsewhere(String deviceId, int epoch) => _state(deviceId, epoch)?.readElsewhere ?? false;
 
   int? durableFrontierFor(String deviceId, int epoch) {
     final state = _state(deviceId, epoch);

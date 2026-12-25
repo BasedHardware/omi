@@ -84,6 +84,15 @@ class RingProtocol {
   static bool isRingBufferFirmware(String? version) =>
       storageProtocolForFirmware(version) == DeviceStorageProtocol.ringBuffer;
 
+  /// Firmware after 3.0.26 dates audio recorded before the first time write of a
+  /// boot when it is read, from the latest write. A second write then moves it.
+  /// Earlier firmware never changes a date it has stored.
+  static bool clockWriteMovesStoredAudio(String? version) {
+    final match = _firmwarePattern.firstMatch(version ?? '');
+    if (match == null || !isRingBufferFirmware(version)) return false;
+    return int.parse(match[1]!) > 3 || int.parse(match[2]!) > 0 || int.parse(match[3]!) > 26;
+  }
+
   /// Parse the 16-byte status read into a RingStatus. Returns null if the
   /// payload is too short.
   static RingStatus? parseStatus(List<int> value) {
