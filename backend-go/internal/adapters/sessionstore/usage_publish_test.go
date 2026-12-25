@@ -287,3 +287,45 @@ func TestHeldAudioWaitsForACurrentDecision(t *testing.T) {
 		t.Fatalf("held %v with 480 left, want 0", got)
 	}
 }
+
+// A failed file gives its seconds back. When the phone sends it again and it is transcribed after all, its
+// speech is published as used, so it must be taken off what Go has left too.
+func TestAFileThatSucceedsOnlyWhenSentAgainIsCharged(t *testing.T) {
+	s := claimStore(t, map[string]map[string]any{"free": {}})
+	s.Plans.Clock, s.SecondTranscriber = clock.System{}, true
+	month := "monthly:" + thisMonth()
+	edge := &session.AllowanceClaim{Seconds: 600, Period: thisMonth()}
+	admitWithMetadata(t, s, "free", 1000, 100, `{}`, edge)
+	run := func(route session.Route, finish func(queue.Admitting, Lease) error) {
+		t.Helper()
+		leases, err := s.Claim(t.Context(), route, 1, 7200, time.Minute)
+		if err != nil || len(leases) != 1 {
+			t.Fatalf("claimed %d %s chunks: %v", len(leases), route, err)
+		}
+		if err := s.queue.Tenant(t.Context(), "free", func(sc *queue.Scope) error {
+			a, l := sc.Admitting(), leases[0]
+			if granted, err := s.Authorize(t.Context(), a, l.Chunk.Key, l.Reservation()); err != nil || !granted {
+				t.Fatalf("authorize = %t, %v", granted, err)
+			}
+			return finish(a, l)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(session.GPU, func(a queue.Admitting, l Lease) error {
+		_, err := s.FailGPU(t.Context(), a, l.Chunk.Key, l.Reservation(), 1, true)
+		return err
+	})
+	admitWithMetadata(t, s, "free", 3000, 1, `{}`, edge) // gives the 100 back
+	if got := reservedSeconds(t, s, "free", month); got != 1 {
+		t.Fatalf("reserved %v after the failure, want 1", got)
+	}
+	admitWithMetadata(t, s, "free", 1000, 100, `{}`, edge) // the phone's second try
+	run(session.Modulate, func(a queue.Admitting, l Lease) error {
+		_, err := s.Settle(t.Context(), a, l.Chunk.Key, l.Reservation(), session.Result{SpeechSeconds: 30, Payload: []byte(`{"speech_seconds":1}`)})
+		return err
+	})
+	if used, got := speechOf(t, s, "free"), reservedSeconds(t, s, "free", month); used != 30 || got != 31 {
+		t.Fatalf("published %v and reserved %v, want 30 and 31", used, got)
+	}
+}

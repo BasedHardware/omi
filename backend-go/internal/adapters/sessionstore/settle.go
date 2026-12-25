@@ -168,7 +168,8 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata ? 'free_period',false),
-		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false)`
+		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false),
+		COALESCE(c.metadata ? 'free_settled',false)`
 
 func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, metered *bool, audio *settledAudio) (bool, error) {
 	state := session.Complete
@@ -176,9 +177,9 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 		state = session.Failed
 	}
 	var sid string
-	var byok, ordinary, fresh, counted bool
+	var byok, ordinary, fresh, counted, givenBack bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, metered, &audio.route, &audio.seconds, &counted)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, metered, &audio.route, &audio.seconds, &counted, &givenBack)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
 		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
@@ -203,7 +204,7 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 			return false, writeErr
 		}
 		if ordinary && !result.Failed && result.SpeechSeconds > 0 {
-			if writeErr := recordSpeech(ctx, tx, uid, period, result.SpeechSeconds, fresh, *metered); writeErr != nil {
+			if writeErr := recordSpeech(ctx, tx, uid, period, result.SpeechSeconds, fresh, *metered, givenBack); writeErr != nil {
 				return false, writeErr
 			}
 		}
@@ -235,13 +236,19 @@ const byokChunk = "COALESCE(c.metadata->>'funding'='byok',false)"
 // adds back so those seconds are not taken off twice. Receipts only grow: the
 // usage publisher takes differences from its own cursor, so a repeated or
 // concurrent publish never charges twice.
-func recordSpeech(ctx context.Context, tx pgx.Tx, uid, period string, seconds float64, fresh, metered bool) error {
+//
+// givenBack is a chunk that failed, returned what it had reserved, and was sent
+// again. Its speech is charged to the month's reservations here instead.
+func recordSpeech(ctx context.Context, tx pgx.Tx, uid, period string, seconds float64, fresh, metered, givenBack bool) error {
 	keys := []string{speechKey}
 	if fresh {
 		keys = append(keys, freshKey)
 	}
 	if metered {
 		keys = append(keys, meteredKey)
+	}
+	if metered && givenBack {
+		keys = append(keys, grantKey)
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO session_audio_reservations(uid,request_key,period,state,seconds)
  SELECT $1,k||$2::text,$2,'none',$3 FROM unnest($4::text[]) AS k
