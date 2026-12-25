@@ -47,7 +47,9 @@ class PausedPendantReminder {
   /// Its own id: the low-battery alert uses the default one and would replace it.
   static const notificationId = 12012;
   static const notificationType = 'paused_pendant_reminder';
-  static const route = '/conversations';
+
+  /// The tap opens the Home tab.
+  static const payload = {'navigate_to': '/conversations', 'type': notificationType};
 
   static const _storeKey = 'pausedPendantReminder';
 
@@ -182,7 +184,7 @@ class PausedPendantReminder {
   static Future<bool> _postNotification() => NotificationService.instance.createNotification(
         title: globalNavigatorKey.currentContext?.l10n.omiStillPaused ?? 'Omi is still paused',
         notificationId: notificationId,
-        payload: const {'navigate_to': route, 'type': notificationType},
+        payload: payload,
       );
 
   static void _withdrawNotification() => NotificationService.instance.clearNotification(notificationId);
