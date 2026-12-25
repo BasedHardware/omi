@@ -328,7 +328,6 @@ def _common(left, right, least=MIN_SECONDS):
 
 def _minus(spans, cuts, least=MIN_SECONDS):
     """The parts of ``spans`` outside ``cuts``, at least ``least`` seconds long."""
-    parts = (
-        part for start, end in spans for part in planner._unowned_spans(start, end, cuts)
-    )  # pyright: ignore[reportPrivateUsage]
+    outside = planner._unowned_spans  # pyright: ignore[reportPrivateUsage]
+    parts = (part for start, end in spans for part in outside(start, end, cuts))
     return sorted((start, end) for start, end in parts if end > start and end - start >= least)
