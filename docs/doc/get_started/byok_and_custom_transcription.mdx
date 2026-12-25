@@ -10,7 +10,7 @@ Omi has two separate features for people who want to use their own providers:
 |---|---|---|
 | **App** | Omi for Mac | Omi phone app (iOS and Android) |
 | **What it changes** | Mac requests use your OpenAI, Anthropic, Gemini or OpenRouter key instead of Omi's | Live transcription runs on your phone, on your own server, or with your own provider key |
-| **Where** | Settings → AI & Automation → Advanced → Model Provider Keys | Settings → Developer Settings → Transcription |
+| **Where** | Settings → AI & Automation → Advanced → Model Provider Keys | Settings → Recording & Transcription → Transcription |
 
 Neither one makes Omi fully local. Summaries, titles, memories and chat are still produced by Omi's servers. The sections below cover what each feature does and does not change.
 
@@ -29,14 +29,14 @@ Your keys live on your Mac, so **requests from the phone app do not carry them**
 
 ## Custom transcription (phone)
 
-Open **Settings → Developer Settings → Transcription** and choose a provider:
+Open **Settings → Recording & Transcription → Transcription**. Choose **This phone** for on-device transcription, or **Cloud Provider** (under **Advanced**) and then a provider:
 
 | Provider | Where transcription runs |
 |---|---|
 | OpenAI Whisper, OpenAI GPT-4o Transcribe Diarize | OpenAI, with your API key |
 | Deepgram, Google Gemini | Deepgram or Google, with your API key (live) |
 | Local Whisper | Your own Whisper-compatible server |
-| On-Device | Whisper running on your phone (models from tiny to large-v2) |
+| This phone (on-device) | Whisper running on your phone (models from tiny to large-v2) |
 | Custom | Your own real-time transcription endpoint |
 
 **Send raw audio to Omi** controls whether the audio itself also goes to Omi. Turning it off stops raw audio uploads. Transcripts and the data that cloud features need are still sent so Omi can build your conversations.

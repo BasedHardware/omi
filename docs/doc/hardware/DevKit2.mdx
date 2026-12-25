@@ -5,7 +5,7 @@ description: "The second Omi dev kit: a Xiao nRF52840 necklace with a removable 
 ---
 
 <Warning>
-**Legacy device.** DevKit 2 is no longer the current development hardware. The consumer Omi (CV1) is. This page is kept for builders who already own a DevKit 2. It is not manufactured or supported as a product; hardware questions go to [Discord](https://discord.omi.me).
+**Legacy device.** DevKit 2 is no longer the current development hardware. The consumer Omi (CV1) is. This page is kept for builders who already own a DevKit 2. It is not manufactured or supported as a product; hardware questions go to [Discord](https://discord.gg/TdRNp5U7cy).
 </Warning>
 
 ## Overview
@@ -31,7 +31,7 @@ The firmware source is the authority for device behavior in this table (`omi/fir
 | Interaction | What happens |
 |-------------|--------------|
 | **Single tap** | Sends a BLE button event to the app. The app maps it to voice-question mode: tap to start asking, tap again to send. |
-| **Double tap** | Sends a BLE button event. The app's action is configurable in **Settings → Device Settings** (end & save conversation is the default). |
+| **Double tap** | Sends a BLE button event. The app's action is configurable in **Settings → Device → Double Tap** (end & save conversation is the default). |
 | **Hold 3 seconds** | Device powers off (short haptic pulse, LEDs off). |
 | **Any press while off** | Powers the device on. Don't hold it. A 3-second hold after waking turns the device straight back off. |
 
