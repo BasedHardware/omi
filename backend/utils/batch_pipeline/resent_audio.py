@@ -297,8 +297,9 @@ def receive(uid: str, window_id: str, paths: list[str]) -> Result:
         WINDOWS.labels('later').inc()
         return 'later'
     pieces = window['pieces']
-    if window.get('day') != _today():
-        audio_resend.begin(uid, int(page), name, _today())  # First, so that a try that crashes counts too.
+    # First, so that a try that crashes counts too.
+    today, size = _today(), sum(map(os.path.getsize, paths))
+    audio_resend.begin(uid, int(page), name, today, first=window.get('day') != today, size=size)
     wavs, counted = prove(uid, paths, pieces)
     counts: Tally[str] = Tally(unproven=len(pieces) - len(wavs))
     sessions: dict[tuple[str, str], list[dict]] = {}

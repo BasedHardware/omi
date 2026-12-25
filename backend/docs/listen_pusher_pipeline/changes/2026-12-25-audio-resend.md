@@ -17,7 +17,7 @@
   request, or with a legal hold. Read when the list is written, for every list and report, and twice for every upload.
   They get an empty list, and an upload is answered `later` with nothing stored.
 - **How much a phone still has:** `POST /v2/sync-local-files/audio-resend/{page}/held` takes a number of stretches and
-  their seconds, kept on the page. No names, no times.
+  their seconds, kept on the page. No names, no times. The page also adds up the uploads and bytes of each day.
 - **What it never does:** transcribe, create a conversation, use an allowance, or tell a phone to delete its copy.
 - **Answers:** `stored`, `not_needed`, `unproven` (asked for three times at most) and `later`. The first two remove the
   stretch from the list. A temporary failure is a 503 with `Retry-After`. Whatever the answer, one stretch is asked for

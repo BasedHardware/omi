@@ -1,9 +1,10 @@
 """Stretches of recorded time whose saved sound an owner's phone is asked to send again.
 
 ``users/{uid}/audio_resend/{page}``: ``{'windows': {id: {start, end, attempts, day, days, pieces}}, 'last': bool,
-'consent': int, 'phone': counts}``, pages numbered from 0. An operator script writes them. A finished window is removed from its
-page, and the account wipe erases the rest with the user subtree. Pages are read by number, so there is no query and
-no index. ``consent`` is what ``consent`` said when the page was written; ``phone`` is what a phone says it still has.
+'consent': int, 'phone': counts, 'sent': {dYYYYMMDD: {uploads, bytes}}}``, pages numbered from 0. An operator script writes
+them. A finished window is removed from its page, and the account wipe erases the rest with the user subtree. Pages are
+read by number, so there is no query and no index. ``consent`` is what ``consent`` said when the page was written;
+``phone`` is what a phone says it still has; ``sent`` is what phones sent for it.
 """
 
 from typing import Any
@@ -87,9 +88,12 @@ def missed(uid: str, page: int, window: str) -> None:
     _change(uid, page, window, {f'windows.{window}.attempts': firestore.Increment(1)})
 
 
-def begin(uid: str, page: int, window: str, day: str) -> None:
-    """Count a day on which a phone sent this stretch, before anything is done with it."""
-    _change(uid, page, window, {f'windows.{window}.day': day, f'windows.{window}.days': firestore.Increment(1)})
+def begin(uid: str, page: int, window: str, day: str, *, first: bool, size: int) -> None:
+    """Count an upload of this stretch before anything is done with it, and its day if it is the ``first`` that day."""
+    on = f"sent.d{day.replace('-', '')}"  # A field path takes neither a dash nor a leading digit.
+    sent = {f'{on}.uploads': firestore.Increment(1), f'{on}.bytes': firestore.Increment(size)}
+    days = {f'windows.{window}.day': day, f'windows.{window}.days': firestore.Increment(1)} if first else {}
+    _change(uid, page, window, {**days, **sent})
 
 
 def report(uid: str, page: int, counts: dict[str, float]) -> None:

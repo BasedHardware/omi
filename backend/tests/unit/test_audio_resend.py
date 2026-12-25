@@ -3,6 +3,7 @@
 from datetime import datetime, timedelta, timezone
 import io
 import json
+import os
 import struct
 from unittest.mock import Mock
 
@@ -141,7 +142,11 @@ class Phone:
     def _change(self, uid, page, window, fields):
         windows = self.lists()[uid][page]['windows']
         for path, value in fields.items():
-            _, name, *field = path.split('.')
+            group, name, *field = path.split('.')
+            if group == 'sent':
+                sent = self.lists()[uid][page].setdefault('sent', {}).setdefault(name, {})
+                sent[field[0]] = sent.get(field[0], 0) + value.value
+                continue
             assert name == window
             if value is firestore.DELETE_FIELD:
                 windows.pop(name)
@@ -512,7 +517,11 @@ def test_the_list_is_paged_in_time_order_and_empty_without_cloud_sync(phone):
 
 def test_a_change_never_brings_back_a_page_or_a_stretch_that_is_gone(world):  # noqa: F811
     page = ('users', UID, 'audio_resend', '0')
-    changes = (audio_resend.finish, audio_resend.missed, lambda *at: audio_resend.begin(*at, '2026-12-28'))
+    changes = (
+        audio_resend.finish,
+        audio_resend.missed,
+        lambda *at: audio_resend.begin(*at, '2026-12-28', first=True, size=7),
+    )
     for left in (None, {'windows': {}, 'last': True}):
         if left:
             world.client.rows[page] = left
@@ -524,7 +533,22 @@ def test_a_change_never_brings_back_a_page_or_a_stretch_that_is_gone(world):  # 
         change(UID, 0, 'wa')
     begun, missed, done = [patch for transaction in world.client.transactions for _, patch in transaction.updates]
     assert begun['windows.wa.day'] == '2026-12-28' and begun['windows.wa.days'].value == 1
+    assert (begun['sent.d20261228.uploads'].value, begun['sent.d20261228.bytes'].value) == (1, 7)
     assert missed['windows.wa.attempts'].value == 1 and done == {'windows.wa': firestore.DELETE_FIELD}
+
+
+def test_what_a_phone_sent_is_added_up_by_day_on_the_page(phone):
+    size = sum(map(os.path.getsize, _files(phone.folder / 'again')))
+    assert phone.send(FILES[1:]) == 'unproven' and phone.send(FILES[1:]) == 'unproven'
+    first = phone.pages[0]['sent'].pop('d20261228')
+    assert first['uploads'] == 2 and 0 < first['bytes'] < 2 * size
+    ((_, window),) = phone.pages[0]['windows'].items()
+    assert window['days'] == 1
+    phone.day = '2026-12-29'
+    assert phone.send() == 'stored' and phone.asked == 0
+    assert phone.pages[0]['sent'] == {'d20261229': {'uploads': 1, 'bytes': size}}
+    phone.send(window='0.w' + '0' * 15)  # Not asked for: nothing is written.
+    assert phone.pages[0]['sent'] == {'d20261229': {'uploads': 1, 'bytes': size}}
 
 
 def test_a_report_never_recreates_a_page_the_account_wipe_removed(monkeypatch):
