@@ -170,8 +170,16 @@ final class LocalAgentAPIServer: @unchecked Sendable {
       listener.newConnectionHandler = { [weak self] connection in
         self?.handleConnection(connection)
       }
-      listener.stateUpdateHandler = { state in
+      listener.stateUpdateHandler = { [weak self, weak listener] state in
         log("LocalAgentAPIServer: listener state changed to \(String(describing: state))")
+        // A listener that failed, as when the port is taken, never recovers. Drop it so the
+        // next start tries again.
+        guard case .failed = state else { return }
+        DispatchQueue.main.async {
+          guard let self, let listener, self.listener === listener else { return }
+          listener.cancel()
+          self.listener = nil
+        }
       }
       listener.start(queue: queue)
       self.listener = listener
