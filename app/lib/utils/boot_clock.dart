@@ -1,3 +1,5 @@
+// How long the phone has been on, for ages that must hold when somebody changes the phone's date
+// or the phone sleeps. DateTime.now() moves with the date; Stopwatch stands still in sleep.
 import 'dart:ffi';
 import 'dart:io';
 
