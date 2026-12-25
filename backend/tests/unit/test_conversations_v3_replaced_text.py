@@ -995,17 +995,22 @@ def test_a_line_of_the_same_id_at_another_time_is_not_a_part_of_it():
     assert told([segment('n1', 0, 4, FLAT), other], [line, segment('n2', 20, 23, VISIT)]) == {'n1': whole, 'n2': None}
 
 
-@pytest.mark.parametrize('heard', [PILLS, 'plis remembr to tak the bleu pils'], ids=['same-words', 'another-wording'])
+@pytest.mark.parametrize('heard', [PILLS, 'plis remembr tow tak thee bleu pils'], ids=['same-words', 'another-wording'])
 def test_devices_a_little_apart_each_do_not_share_a_line_across_five_seconds(heard):
     """The first and the last are too far apart to have heard one saying, whatever a device between them heard."""
-    before = ' '.join(speech(24))
-    card = [segment('o0', 4, 13.6, before), segment('o1', 14.2, 17, PILLS)]
-    devices = [
-        [segment(f'{name}0', 4 + late, 13.6 + late, before), segment(f'{name}1', 14.2 + late, 17 + late, heard)]
-        for name, late in (('a', -2.6), ('b', 0.0), ('c', 2.6))
-    ]
-    added = told(card, *devices)
-    assert (added['a1'], added['b1'], added['c1']) == (None, None, heard)
+    before, after, other = (' '.join(speech(24, seed=seed)) for seed in (1, 2, 3))
+    card = [segment('o0', 1, 10.6, before), segment('o1', 14.2, 17, PILLS), segment('o2', 20.6, 30.2, after)]
+
+    def device(name, late, first, *more):
+        rest = [segment(name + '2', 20.6 + late, 30.2 + late, text) for text in more]
+        return [
+            segment(name + '0', 1 + late, 10.6 + late, first),
+            segment(name + '1', 14.2 + late, 17 + late, heard),
+            *rest,
+        ]
+
+    added = told(card, device('a', -2.6, before), device('b', 0.0, before, after), device('c', 2.6, other, after))
+    assert added == {'a0': None, 'a1': None, 'b0': None, 'b1': None, 'b2': None, 'c0': other, 'c1': heard, 'c2': None}
 
 
 def row_of(cid, lines, **fields):
