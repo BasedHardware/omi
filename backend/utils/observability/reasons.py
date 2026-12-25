@@ -497,6 +497,7 @@ class HeldCopyKeptReason(StrEnum):
     UNKNOWN = 'unknown'
     # A living conversation can still need the audio.
     SHARED = 'shared'
+    SHARED_BEFORE_CUTOFF = 'shared_before_cutoff'  # The date limit excludes the deletion too.
     CLAIMED = 'claimed'
     MERGED = 'merged'
     COALESCED = 'coalesced'

@@ -156,6 +156,15 @@ class Owner:
         self.user.collection('conversations').document(conversation_id).delete()
         self.drain_purge()
 
+    def purge_recording(self, recording_id):
+        """What the recording's own purge does once its last card is gone, until its batch records are erased."""
+        claim = lambda: conversations_v3.claim_audio_purge(  # noqa: E731
+            self.uid, recording_id, defer_intake_purge=True, firestore_client=self.client
+        )
+        first = claim()
+        self.drain_purge()
+        return first.intakes, claim().intakes
+
     def tombstone(self, conversation_id, **fields):
         """What a merge leaves of a conversation that it removed."""
         fields = {'conversation_id': conversation_id, 'deleted_at': purge_jobs._now(), 'merged_into': None, **fields}
@@ -803,11 +812,90 @@ def shared_upload_whose_live_part_has_no_words(owner):
     """The live part holds speech that recognition could not read. Only the copy can still give its words."""
     owner.conversation('gone')
     owner.assert_kept(shared_upload(owner, speech=False))
+    assert owner.kept_reason() == 'shared', owner.kept_reason()
 
 
 def shared_upload_whose_live_part_is_recovered(owner):
     owner.conversation('gone')
-    owner.assert_kept(shared_upload(owner, recovery='held'))
+    path = shared_upload(owner, recovery='held')
+    owner.assert_kept(path)
+    assert owner.kept_reason() == 'shared', owner.kept_reason()
+    owner.client.collection(f'{NS}_jobs').document('bp_two-1').update({'recovery_state': firestore.DELETE_FIELD})
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_erased(path)
+
+
+def shared_upload_whose_live_part_waits(owner, **tombstone):
+    owner.conversation('gone')
+    owner.conversation('live')
+    owner.python_upload('bp_two', ['gone', 'live'])
+    path = owner.held('h', job='bp_two')
+    owner.delete('gone', **tombstone)
+    for _ in range(2):
+        owner.later()
+        owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+    return path
+
+
+def shared_upload_whose_live_part_gets_its_words_later(owner):
+    """The upload lost a part without a result, so it never completes. The words of the other part free the copy."""
+    before = waiting('shared')
+    path = shared_upload_whose_live_part_waits(owner)
+    assert (owner.kept_reason(), waiting('shared') - before) == ('shared', 1), owner.kept_reason()
+    owner.transcribed('bp_two-1')
+    owner.sweep(slow_pass_arrived=True)
+    owner.assert_erased(path)
+    assert waiting('shared') == before and not owner.reserved()
+
+
+def shared_upload_whose_live_part_gets_its_words_after_an_earlier_deletion(owner):
+    before = waiting('shared_before_cutoff')
+    path = shared_upload_whose_live_part_waits(owner, deleted_at=long_ago())
+    with patch.dict(os.environ, {HELD_COPIES_SINCE: 'all'}):
+        owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+    owner.transcribed('bp_two-1')
+    assert_waits_for_the_limit(owner, path, 'shared_before_cutoff', before)
+
+
+def shared_upload_whose_live_part_is_deleted_too(owner):
+    path = shared_upload_whose_live_part_waits(owner)
+    owner.delete('live')
+    owner.sweep()
+    owner.assert_erased(path)
+
+
+def shared_upload_whose_record_expires(owner):
+    """Without the record nothing says that the live part has its words."""
+    path = shared_upload_whose_live_part_waits(owner)
+    owner.transcribed('bp_two-1')
+    owner.client.collection(f'{NS}_intakes').document('bp_two').delete()
+    with patch.dict(os.environ, {HELD_COPIES_SINCE: 'all'}):
+        owner.sweep(slow_pass_arrived=True)
+    owner.assert_kept(path)
+
+
+def last_card_of_a_recording(owner):
+    """The person deletes the only card. The upload names the recording, so the recording's own purge must reach it."""
+    end = purge_jobs._now()
+    span = {'started_at': end - timedelta(minutes=1), 'finished_at': end}
+    claims = [{'conversation_id': 'card', 'start': span['started_at'], 'end': end}]
+    for copy_waits in (True, False):
+        name = f'recording-{copy_waits}'
+        owner.conversation(name, recording=True, status='completed', claims=claims)
+        owner.conversation('card', v3_derived=True, status='completed', v3_recording_ids=[name], **span)
+        if copy_waits:
+            owner.python_upload('bp_one', [name])
+            path = owner.held('h', job='bp_one')
+        owner.delete('card')
+        # Only an owner whose copy waits for words pays for the extra purge.
+        assert owner.purge_recording(name) == (('pending', 'done') if copy_waits else ('none', 'none')), copy_waits
+        owner.sweep()
+        owner.assert_erased(path)
+        assert not owner.reserved()
+        for row in owner.user.collection('deleted_conversations').stream():
+            row.reference.delete()
 
 
 def go_copy_whose_live_part_has_no_words(owner):
@@ -905,7 +993,7 @@ def card_deleted_while_a_manual_merge_takes_its_recording(owner):
             owner.sweep(slow_pass_arrived=True)
             owner.assert_kept(path)
         assert not (recording.get().to_dict() or {})['claims'], order
-        owner.delete('recording')
+        assert owner.purge_recording('recording') == ('pending', 'done')
         owner.sweep()
         owner.assert_erased(path)
         for row in owner.user.collection('deleted_conversations').stream():
@@ -1359,6 +1447,11 @@ CASES = (
     recording_with_many_claims_of_one_deleted_card,
     shared_upload_whose_live_part_has_no_words,
     shared_upload_whose_live_part_is_recovered,
+    shared_upload_whose_live_part_gets_its_words_later,
+    shared_upload_whose_live_part_gets_its_words_after_an_earlier_deletion,
+    shared_upload_whose_live_part_is_deleted_too,
+    shared_upload_whose_record_expires,
+    last_card_of_a_recording,
     go_copy_whose_live_part_has_no_words,
     go_copies_that_no_delete_touched,
     source_that_a_merge_removed,

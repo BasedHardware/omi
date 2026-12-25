@@ -59,6 +59,12 @@ def owns_copies(client: Any, uid: str) -> bool:
     return bool(list(_holds(client, uid).limit(1).stream()))
 
 
+def awaits_words(client: Any, uid: str, tx: Any = None) -> bool:
+    """Whether an upload that is not finished yet has one of the owner's copies behind it."""
+    admitted = _holds(client, uid).where(filter=firestore.FieldFilter('state', '==', 'batch_admitted'))
+    return bool(list(admitted.select([]).limit(1).stream(transaction=tx)))
+
+
 def reference(client: Any, uid: str, upload_job: str = '') -> Any:
     """One row per owner for their deleted conversations, and one per cancelled upload."""
     key = hashlib.sha256(f'held-copy\x00{uid}\x00{upload_job}'.encode()).hexdigest()
@@ -249,9 +255,21 @@ def go_copy_kept(client: Any, uid: str, receipt: dict[str, Any]) -> Kept | None:
     return _why_kept(None, client, uid, names)
 
 
-def limit_lifted(row: dict[str, Any]) -> bool:
-    """Only the date limit kept this copy, and the limit is gone. Its upload record was erased with the mark."""
-    return row.get(KEPT) in UNDATED and held_copies_deleted_since() is None
+def reason_gone(client: Any, namespace: str, row: dict[str, Any]) -> bool:
+    """Whether the reason that a purge gave for keeping this copy no longer holds.
+
+    An upload never completes once it has lost a part without a result, so nothing but this check sees that its other
+    parts have their words by now.
+    """
+    why, lifted = row.get(KEPT), held_copies_deleted_since() is None
+    if why in UNDATED:
+        return lifted  # Nothing else kept it.
+    if why != Kept.SHARED and not (why == Kept.SHARED_BEFORE_CUTOFF and lifted):
+        return False
+    intake = client.collection(f'{namespace}_intakes').document(row['batch_job_id']).get().to_dict() or {}
+    parts = intake.get('segment_ids') or []
+    # A record that has expired proves nothing about the parts it named.
+    return bool(parts) and _have_words(None, client, namespace, parts)
 
 
 def _named(job: dict[str, Any]) -> set[str]:
@@ -467,9 +485,8 @@ def release_transcribed(
 ) -> None:
     """Before a shared upload loses its deleted parts: release the copy if every other part has its words.
 
-    An upload completes when its last part is transcribed. Once the only part still waiting is deleted, nothing would
-    complete it, and the slow rotation would keep the copy for good. If another part still waits, the upload completes
-    the usual way.
+    An upload that loses a part without a result never completes, and the slow rotation would keep the copy for good.
+    If another part still needs the audio, the copy is marked, and ``reason_gone`` asks again on each round.
     """
     holds = _waiting(client, uid, intake_ref.id)
     if not holds:
@@ -477,10 +494,12 @@ def release_transcribed(
 
     def body(tx: Any) -> list[tuple[Kept | None, Kept | None]]:
         fence(tx)
+        intake = intake_ref.get(transaction=tx).to_dict() or {}
+        parts = intake.get('segment_ids') or []
+        if not parts:
+            return []  # Another purge has erased the record, and settled the copy.
 
         def needed() -> Kept | None:
-            intake = intake_ref.get(transaction=tx).to_dict() or {}
-            parts = intake.get('segment_ids') or []
             others = [part for part in parts if part not in purged]
             lost = [part for part in parts if part in purged]
             names = _parts(tx, client, namespace, lost)
@@ -489,12 +508,13 @@ def release_transcribed(
                     return used
             if intake.get('coalesce_group') or intake.get('coalesce_target'):
                 return Kept.COALESCED
-            if not others or not _have_words(tx, client, namespace, others):
-                return Kept.SHARED
-            return _too_early(client, uid, _deleted(tx, client, uid, set().union(*names)) or gone, tx)
+            early = _too_early(client, uid, _deleted(tx, client, uid, set().union(*names)) or gone, tx)
+            if not _have_words(tx, client, namespace, others):
+                return Kept.SHARED_BEFORE_CUTOFF if early else Kept.SHARED
+            return early
 
         why, rows = _settle_holds(tx, holds, intake_ref.id, needed)
-        return [] if why in (Kept.SHARED, Kept.RETAINED) else _write(tx, rows, why)
+        return _write(tx, rows, why)
 
     _count(in_transaction(body))
 

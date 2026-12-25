@@ -532,6 +532,14 @@ async def _handoff_paced(uid: str, snapshot: Any, row: dict) -> bool:
     return True
 
 
+def _namespace() -> str:
+    return f'batch_pipeline_{current_stage()}'
+
+
+def _reason_gone(row: dict[str, Any]) -> bool:
+    return held_copy_deletions.reason_gone(cap_hold.get_firestore_client(), _namespace(), row)
+
+
 def _release_deleted(
     uid: str, snapshot: Any, row: dict[str, Any], receipt: dict[str, Any] | None = None
 ) -> dict[str, Any]:
@@ -544,7 +552,7 @@ def _release_deleted(
         if receipt.get('cancelled') is not True:
             return row
         why = held_copy_deletions.go_copy_kept(cap_hold.get_firestore_client(), uid, receipt)
-    elif job_id and held_copy_deletions.limit_lifted(row):
+    elif job_id and row.get(held_copy_deletions.KEPT) and _reason_gone(row):
         why = None
     else:
         return row
@@ -555,8 +563,7 @@ def _release_deleted(
 
 
 def _dropped_words_owed(uid: str, job_id: str) -> bool:
-    namespace = f'batch_pipeline_{current_stage()}'
-    return held_copy_deletions.owed_after_projection(cap_hold.get_firestore_client(), namespace, uid, job_id)
+    return held_copy_deletions.owed_after_projection(cap_hold.get_firestore_client(), _namespace(), uid, job_id)
 
 
 async def finish_handoff(
@@ -587,6 +594,7 @@ async def finish_handoff(
         return await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current)
     if current.get('state') != 'batch_admitted' or not job_id:
         return False
+    owes_words = False
     try:
         if job_id.startswith('bp_go_'):
             if current.get('go_retain_audio') and current.get('go_usage_job') == job_id:
@@ -630,8 +638,8 @@ async def finish_handoff(
         return False
     if not job_id.startswith('bp_go_'):
         await run_blocking(db_executor, cap_hold_reservations.release_projected, uid, snapshot.id, job_id)
-        if owes_words:
-            return False
+    if owes_words:
+        return False
     if await run_blocking(storage_executor, _erase_after_processing, uid, snapshot, current):
         return True
     # The receipt that proves this can be deleted or expire before the next attempt. The row keeps the obligation.

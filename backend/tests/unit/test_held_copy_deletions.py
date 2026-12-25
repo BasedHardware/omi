@@ -142,6 +142,32 @@ def test_a_finished_upload_says_who_needs_its_dropped_words(parts, reasons):
     assert held_copy_deletions.dropped_words(owner, 'ns', 'u', {'segment_ids': [*jobs, 'words']}) == reasons
 
 
+@pytest.mark.parametrize(
+    ('kept', 'words', 'lifted', 'gone'),
+    [
+        ('before_cutoff', None, False, False),
+        ('before_cutoff', None, True, True),
+        ('no_date', None, True, True),
+        ('shared', {}, True, False),
+        ('shared', {'projection': {'state': 'ready'}}, False, True),
+        ('shared', {'projection': {'state': 'ready'}, 'result': {'outcome': 'no_recoverable_speech'}}, True, False),
+        ('shared', None, True, False),
+        ('shared_before_cutoff', {'projection': {'state': 'ready'}}, False, False),
+        ('shared_before_cutoff', {'projection': {'state': 'ready'}}, True, True),
+        ('shared_before_cutoff', {}, True, False),
+        ('merged', {'projection': {'state': 'ready'}}, True, False),
+        (None, {'projection': {'state': 'ready'}}, True, False),
+    ],
+)
+def test_a_shared_copy_waits_for_the_words_of_the_other_part(monkeypatch, kept, words, lifted, gone):
+    """``words`` is the result of the part that the upload still lists; None when the upload's record is gone too."""
+    monkeypatch.setenv(switches.HELD_COPIES_SINCE, 'all' if lifted else LIMIT.isoformat())
+    upload = {'ns_intakes': {'bp_x': {'segment_ids': ['p']}} if words is not None else {}}
+    owner = Owner({}, {**upload, 'ns_results': {'p': words or {}}, 'ns_jobs': {'p': {}}})
+    row = {'batch_job_id': 'bp_x', 'held_copy_kept': kept}
+    assert held_copy_deletions.reason_gone(owner, 'ns', row) is gone
+
+
 def test_a_tombstone_names_who_can_still_need_the_audio():
     claims = [{'conversation_id': name, 'start': 1, 'end': 2} for name in ('card-b', 'card-a', 'card-b')]
     row = {'sync_merged_into': 'joined', 'claims': [*claims, 'odd']}

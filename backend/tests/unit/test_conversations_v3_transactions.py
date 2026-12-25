@@ -290,6 +290,16 @@ def test_purge_closes_recording_owner_before_storage_delete(strict):
     assert strict.rows[_tombstone('r')]['started_at'] == AT
 
 
+@pytest.mark.parametrize(('state', 'intakes'), [('batch_admitted', 'pending'), ('held', 'none'), (None, 'none')])
+def test_purge_owes_the_uploads_of_an_owner_whose_held_copy_waits_for_words(strict, state, intakes):
+    """An upload that waits for its words names the recording, and only the batch purge can release its copy."""
+    strict.rows[R] = {'recording': True, 'status': 'completed', 'claims': [], 'v3_audio_purge_pending': True}
+    if state:
+        strict.rows[('users', 'synthetic', 'stt_cap_holds', 'h')] = {'state': state}
+    claim = store.claim_audio_purge('synthetic', 'r', defer_intake_purge=True, firestore_client=strict)
+    assert (claim.intakes, claim.custody_invalidated) == (intakes, False)
+
+
 def test_delete_subtracts_surviving_claim_from_merged_window(strict):
     row = {
         'id': 'c',
