@@ -16,7 +16,7 @@ import 'package:omi/startup/launch_shell.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
 class AccountCutoverBlockingGate extends StatefulWidget {
-  const AccountCutoverBlockingGate({super.key, this.productBuilder, this.child})
+  const AccountCutoverBlockingGate({super.key, this.productBuilder, this.child, this.savedOwner})
       : assert(productBuilder != null || child != null, 'productBuilder or child is required');
 
   /// Preferred: built only while product traffic is allowed.
@@ -24,6 +24,9 @@ class AccountCutoverBlockingGate extends StatefulWidget {
 
   /// Legacy child slot; still only mounted while product traffic is allowed.
   final Widget? child;
+
+  /// See [LaunchWaiting.savedOwner].
+  final String? savedOwner;
 
   static final Uri _appStoreUrl = Uri.parse('https://apps.apple.com/app/id6502156163');
   static final Uri _playStoreUrl = Uri.parse('https://play.google.com/store/apps/details?id=com.friend.ios');
@@ -99,7 +102,7 @@ class _AccountCutoverBlockingGateState extends State<AccountCutoverBlockingGate>
         }
 
         if (runtime.blockingReason == AccountCutoverBlockingReason.checkingStatus) {
-          return LaunchWaiting(onRetry: () => unawaited(_refreshFence()));
+          return LaunchWaiting(onRetry: () => unawaited(_refreshFence()), savedOwner: widget.savedOwner);
         }
 
         return AccountCutoverBlockingView(

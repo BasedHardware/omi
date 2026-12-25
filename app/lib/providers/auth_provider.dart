@@ -142,16 +142,23 @@ class AuthenticationProvider extends BaseProvider {
 
   /// Whether [user] is the onboarded account this phone was last signed in to, with no deletion the
   /// server has reported. Never a permission: only its checks let the account in.
-  static bool isKnownAccount(User? user) {
+  static bool isKnownAccount(User? user, {String? startupUid}) {
     final prefs = SharedPreferencesUtil();
     return user != null &&
         !user.isAnonymous &&
         canUseCachedAccountOffline(
           uid: user.uid,
-          startupUid: prefs.uid,
+          startupUid: startupUid ?? prefs.uid,
           pendingUid: prefs.getStringList(_pendingDeletionUidsKey).contains(user.uid) ? user.uid : '',
           onboardingCompleted: prefs.onboardingCompleted,
         );
+  }
+
+  /// The account whose saved conversations may be read while its checks run: the one this phone was
+  /// signed in to at launch, until another signs in. Null otherwise.
+  String? get savedOwnerWhileChecking {
+    final user = _auth.currentUser;
+    return isKnownAccount(user, startupUid: _startupUid) && SharedPreferencesUtil().uid == user!.uid ? user.uid : null;
   }
 
   Future<ApiResult<AccountDeletionStatus>> _readDeletionStatusForOwner(String? uid) async {

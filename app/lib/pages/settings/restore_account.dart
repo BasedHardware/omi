@@ -159,7 +159,11 @@ class AccountDeletionGate extends StatefulWidget {
       required this.onFinished,
       required this.onRestored,
       this.onAdmitted,
-      this.onErrorShown});
+      this.onErrorShown,
+      this.savedOwner});
+
+  /// See [LaunchWaiting.savedOwner].
+  final String? savedOwner;
 
   /// Without `refresh`, answers with the account's latest check: the same future until a newer one starts.
   final Future<ApiResult<AccountDeletionStatus>> Function({bool refresh}) check;
@@ -254,7 +258,9 @@ class _AccountDeletionGateState extends State<AccountDeletionGate> {
               onFinished: widget.onFinished,
             );
           }
-          if (snapshot.connectionState != ConnectionState.done) return LaunchWaiting(onRetry: _retry);
+          if (snapshot.connectionState != ConnectionState.done) {
+            return LaunchWaiting(onRetry: _retry, savedOwner: widget.savedOwner);
+          }
           return Scaffold(
             backgroundColor: OmiColors.surface0,
             body: OmiErrorState(

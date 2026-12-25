@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-launch-saved-list.png",
+      "platform": "mobile-ios",
+      "description": "Widget render of the launch screen with the saved conversations, invented data. Waiting on the left, no answer after ten seconds on the right. The render font has no emoji.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

@@ -374,6 +374,7 @@ Future _init() async {
     OmiColors.active = OmiColors.forBrightness(brightness, fresh: appearance.fresh);
     runApp(LaunchShell(
       onRetry: launch.askAgain,
+      savedOwner: SharedPreferencesUtil().uid,
       themeMode: appearance.shown,
       fresh: appearance.fresh,
       locale: LocaleProvider.savedIn(await SharedPreferences.getInstance()),
