@@ -17,7 +17,8 @@ class UnattendedCaptureTest {
             *changes,
         )
         var engine = false
-        val capture = UnattendedCapture(this, { engine }) { values[SWITCH] = it }
+        var firmware: String? = "3.0.23"
+        val capture = UnattendedCapture(this, { engine }, { firmware }) { values[SWITCH] = it }
         val streaming get() = boolean(SWITCH)
         override fun contains(key: String) = key in values
         override fun string(key: String, defaultValue: String) = values[key] as? String ?: defaultValue
@@ -50,6 +51,19 @@ class UnattendedCaptureTest {
         assertFalse(phone.streaming)
         phone.capture.reconcile(Network.VALIDATED)
         assertTrue(phone.streaming)
+    }
+
+    @Test fun `without a network a pendant that would not store its audio stays subscribed`() {
+        for (old in listOf(null, "", "3.0.21", "2.0.12", "unknown")) {
+            val phone = Phone(SWITCH to true).apply { firmware = old }
+            assertNull(old, phone.capture.reconcile(Network.NONE))
+            assertTrue(old, phone.streaming)
+        }
+        for (storing in listOf("3.0.23", "3.0.26", "3.1.0", "4.0.0")) {
+            val phone = Phone(SWITCH to true).apply { firmware = storing }
+            assertEquals(storing, "device", phone.capture.reconcile(Network.NONE)?.deviceId)
+            assertFalse(storing, phone.streaming)
+        }
     }
 
     @Test fun `a network without proven internet changes nothing`() {

@@ -8,12 +8,14 @@ package com.friend.ios.batch
  * stays silent until the app is opened. Here native sets the switch itself, so the streamer and
  * its handover back to Dart work as after any other app close.
  *
- * A pendant that nobody listens to stores its own audio and a subscribed one does not, so without
- * a network the switch goes off again.
+ * Without a network a subscribed pendant sends its audio to a phone that cannot pass it on. Firmware
+ * that stores unheard audio is therefore left alone until the network is back; any other pendant
+ * would lose that audio either way and stays subscribed (INV-CAP-1).
  */
 internal class UnattendedCapture(
     private val prefs: NativeBlePreferences,
     private val flutterAlive: () -> Boolean,
+    private val firmware: (deviceId: String) -> String?,
     private val setStreaming: (Boolean) -> Unit,
 ) {
     /** UNPROVEN: there is a network, but Android has not confirmed that it reaches the internet. */
@@ -23,15 +25,11 @@ internal class UnattendedCapture(
 
     /** Returns the device whose streaming switch changed, or null. The new value is in the prefs. */
     fun reconcile(network: Network): NativeBleStreamConfig? {
-        if (flutterAlive() || !prefs.boolean("backgroundModeEnabled")) return null
-        val streaming = when (network) {
-            Network.NONE -> false
-            Network.UNPROVEN -> return null
-            Network.VALIDATED -> true
-        }
+        if (flutterAlive() || !prefs.boolean("backgroundModeEnabled") || network == Network.UNPROVEN) return null
+        val streaming = network == Network.VALIDATED
         if (prefs.boolean("nativeBleStreamingEnabled") == streaming) return null
         val config = settingsReader.forwardableConfig() ?: return null
-        if (!wanted(config)) return null
+        if (!wanted(config) || (!streaming && !storesUnheardAudio(firmware(config.deviceId)))) return null
         setStreaming(streaming)
         return config
     }
@@ -50,4 +48,15 @@ internal class UnattendedCapture(
     private fun mutedBeforePhoneRecording(uid: String): Boolean =
         prefs.string("captureMicrophonePriorPolicy:$uid") == "muted" ||
             (prefs.boolean("capturePhoneRestorePending") && prefs.boolean("capturePhoneRestoreMuted"))
+}
+
+/**
+ * CV1 firmware 3.0.23 is the first release that stores audio while a phone is connected but not
+ * subscribed. 3.0.21 and older store only while disconnected. An unknown version counts as old.
+ */
+internal fun storesUnheardAudio(firmware: String?): Boolean {
+    val parts = firmware.orEmpty().trim().split(".").map { it.toIntOrNull() ?: return false }
+    if (parts.size != 3) return false
+    val (major, minor, patch) = parts
+    return major > 3 || (major == 3 && (minor > 0 || patch >= 23))
 }

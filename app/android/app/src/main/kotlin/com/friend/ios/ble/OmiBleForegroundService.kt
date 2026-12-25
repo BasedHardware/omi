@@ -218,7 +218,12 @@ class OmiBleForegroundService : Service() {
     private val batchAudioWriter get() = bleManager.batchAudioWriter
     private val unattendedCapture by lazy {
         val prefs = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
-        UnattendedCapture(SharedPreferencesValues(prefs), { OmiBleManager.isFlutterAlive }) { streaming ->
+        val diagnostics = getSharedPreferences(PREFS_DIAGNOSTICS, MODE_PRIVATE)
+        UnattendedCapture(
+            SharedPreferencesValues(prefs),
+            { OmiBleManager.isFlutterAlive },
+            { diagnostics.getString("observed_firmware_${it.uppercase()}", null) },
+        ) { streaming ->
             prefs.edit().putBoolean("flutter.nativeBleStreamingEnabled", streaming).apply()
         }
     }
