@@ -65,14 +65,14 @@ class Transaction:
 
 class Batch:
     def __init__(self):
-        self.refs = []
+        self.writes = []
 
-    def delete(self, ref):
-        self.refs.append(ref)
+    def __getattr__(self, write):  # delete, create, update or set
+        return lambda ref, *data: self.writes.append((getattr(ref, write), data))
 
     def commit(self):
-        for ref in self.refs:
-            ref.delete()
+        for write, data in self.writes:
+            write(*data)
 
 
 class Ref:
@@ -96,6 +96,9 @@ class Ref:
 
     def update(self, data):
         self.store.rows[self.path].update(data)
+
+    def set(self, data):
+        self.store.rows[self.path] = data
 
     def delete(self):
         self.store.rows.pop(self.path, None)
@@ -229,6 +232,8 @@ def test_only_a_delete_that_a_person_started_covers_the_voice_samples_and_a_retr
     assert not tombstones.erases_voice_samples('u', 'gone') and not tombstones.erases_voice_samples('other-user', 'c')
     assert not tombstones.left_voice_samples('u', 'c') and not tombstones.left_voice_samples('u', 'gone')
     assert tombstones.erases_voice_samples('u', 'gone') is None
+    store.rows['users/u/deleted_conversations/left'] = {'erases_voice_samples': False}
+    assert tombstones.erases_voice_samples('u', 'left', 'c') and tombstones.erases_voice_samples('u', 'c', 'left')
     marker['erases_voice_samples'] = 'yes'
     assert tombstones.erases_voice_samples('u', 'c') is None
 
@@ -239,13 +244,15 @@ def test_the_marker_of_a_merged_source_says_nothing_about_voice_samples(store):
     assert not tombstones.left_voice_samples('u', 'c') and not tombstones.erases_voice_samples('u', 'c')
 
 
-@pytest.mark.parametrize('in_transaction', [True, False])
+@pytest.mark.parametrize('in_transaction, go', [(True, False), (False, False), (False, True)])
 @pytest.mark.parametrize('voices_too', [True, False])
 def test_a_delete_of_a_source_that_a_merge_took_over_says_nothing_about_voice_samples(
-    store, in_transaction, voices_too
+    store, in_transaction, go, voices_too
 ):
     """The developer API and scripts write this marker without asking the merge."""
-    store.rows['users/u/conversations/c']['transcript_corrections_moved_to'] = 'merged'
+    store.rows['users/u/conversations/c'].update(
+        transcript_corrections_moved_to='merged', sync_batch_session_id='session' if go else None
+    )
     for _ in range(2):  # The first writes the marker, a repeat finds it.
         tombstones.record_deletion('u', 'c', expected_exists=in_transaction, voice_samples_too=voices_too)
         assert 'erases_voice_samples' not in store.rows['users/u/deleted_conversations/c']
