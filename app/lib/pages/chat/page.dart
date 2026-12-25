@@ -612,10 +612,13 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
                         padding: const EdgeInsets.only(right: 10, top: 4),
                         child: VoiceRecorderWidget(
                           onTranscriptReady: (transcript, autoSend) {
-                            textController.text = transcript;
+                            // Home's mic opens chat with the saved draft already in the box: keep it, and
+                            // never send words the person has not seen beside the dictation.
+                            final typed = textController.text;
+                            textController.text = VoiceRecorderProvider.appendDictation(typed, transcript);
                             voiceRecorderProvider.close();
                             context.read<MessageProvider>().setNextMessageOriginIsVoice(true);
-                            if (autoSend && transcript.trim().isNotEmpty) {
+                            if (autoSend && typed.trim().isEmpty && transcript.trim().isNotEmpty) {
                               _sendMessageUtil(transcript.trim());
                             }
                           },
@@ -1222,9 +1225,7 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
 
     // Get the selected app and send initial message if needed
     var app = appProvider.getSelectedApp();
-    if (messageProvider.messages.isEmpty) {
-      messageProvider.sendInitialAppMessage(app);
-    }
+    messageProvider.greetIfEmpty(app);
   }
 }
 

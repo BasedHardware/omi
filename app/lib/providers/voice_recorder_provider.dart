@@ -400,9 +400,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
           _state = VoiceRecorderState.transcribeSuccess;
           _isProcessing = false;
           notifyListeners();
-          final autoSend = _autoSendRequested;
-          _autoSendRequested = false;
-          _onTranscriptReady?.call(transcript, autoSend);
+          _deliverTranscript(transcript);
           close();
         } else {
           _markTranscriptionFailed(
@@ -460,9 +458,7 @@ class VoiceRecorderProvider extends ChangeNotifier {
           _state = VoiceRecorderState.transcribeSuccess;
           _isProcessing = false;
           notifyListeners();
-          final autoSend = _autoSendRequested;
-          _autoSendRequested = false;
-          _onTranscriptReady?.call(transcript, autoSend);
+          _deliverTranscript(transcript);
           close();
         } else {
           _markTranscriptionFailed(
@@ -482,6 +478,24 @@ class VoiceRecorderProvider extends ChangeNotifier {
       _showTranscriptionFailedSnackbar(e);
     }
   }
+
+  /// Chat takes the transcript while it is open. If it closed meanwhile, the words join the saved
+  /// draft chat restores, since [close] is about to delete the audio.
+  void _deliverTranscript(String transcript) {
+    final autoSend = _autoSendRequested;
+    _autoSendRequested = false;
+    final onTranscriptReady = _onTranscriptReady;
+    if (onTranscriptReady != null) {
+      onTranscriptReady(transcript, autoSend);
+      return;
+    }
+    final prefs = SharedPreferencesUtil();
+    prefs.chatMessageDraft = appendDictation(prefs.chatMessageDraft, transcript);
+  }
+
+  /// [transcript] after whatever is already [typed].
+  static String appendDictation(String typed, String transcript) =>
+      typed.trim().isEmpty ? transcript : '${typed.trimRight()} $transcript';
 
   static Future<Directory> _recordingsDirectory() async {
     final supportDir = await getApplicationSupportDirectory();
