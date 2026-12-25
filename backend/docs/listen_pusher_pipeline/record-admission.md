@@ -495,6 +495,9 @@ outputs only counts, closed dispositions and `plan_sha256`. Apply requires a sep
 `--apply --approve-plan-sha256 DIGEST`; the fresh plan must match the approved digest, including source generation/digest proofs and
 conversation/job state. Firestore emulator use is refused for both.
 
+Dry-run-only `--diagnostics` adds aggregate proof reasons, read failures and decode outcomes outside the digest.
+See the [three-job operator procedure](changes/2026-12-25-seal-proof-diagnostics.md) for private inputs and read limits.
+
 The tool requires `record_pending`, a completed batch-owned retained conversation, no failed upload marker, no live/unknown producer, and
 generation-pinned retained units whose last durable end covers both current and frozen `finished_at` (the same 100 ms tolerance as record
 admission). Missing finishes, privacy refusals, conflicting overlaps, read errors and missing tails stay pending. The final write

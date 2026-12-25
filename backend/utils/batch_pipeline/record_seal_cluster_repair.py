@@ -916,7 +916,7 @@ def coordinate(
                             **output.profile,
                             **(
                                 record_seal_profile.read_failure_fields(output.result)
-                                if disposition == 'read_error'
+                                if disposition in ('read_error', 'proof_refused')
                                 else {}
                             ),
                             'count': 1,
@@ -996,8 +996,9 @@ def row_main(payload, *, progress=lambda _: None):
         result = 'budget_exhausted'
     except Exception:
         pass
-    if result == 'read_error':
+    if result in ('read_error', 'proof_refused'):
         reason.update(profile.read_failure)
+        reason['decode_status'] = profile.decode_status
     return {'disposition': result, **reason, **profile.snapshot()}
 
 
