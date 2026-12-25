@@ -120,12 +120,14 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
     if (playBuild) {
       message = inGrace ? planName : l10n.playStripePlanPaused(planName);
     } else if (test != null && test.announcesMove) {
-      message = l10n.paymentDeclinedAutoMonthlyMessage(
+      final notice = l10n.paymentDeclinedAutoMonthlyMessage(
         formatBillingPrice(test.yearlyAmount!, test.currency!),
         shortLocalDate(test.moveNotBefore!, l10n.localeName),
         formatBillingPrice(test.monthlyAmount!, test.currency!),
         declinedPlanCancelPath(l10n),
       );
+      // Keep the scheduled charge visible on Home, even when there is no switch offer to tap.
+      message = inGrace ? '${l10n.paymentDeclinedKeepPlanMessage(planName)}\n$notice' : notice;
     } else if (inGrace) {
       message = l10n.paymentDeclinedKeepPlanMessage(planName);
     } else if (offer != null) {

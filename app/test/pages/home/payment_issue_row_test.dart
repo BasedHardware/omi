@@ -963,6 +963,30 @@ void main() {
       expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
     });
 
+    testWidgets('grace leads with keep and preserves the announced move and both actions', (tester) async {
+      const renewal = PaymentIssue(
+        status: 'past_due',
+        plan: PlanType.unlimitedV2,
+        monthlySwitch: offer,
+        autoMonthly: announced,
+      );
+      final usage = await _pump(tester, _response(plan: PlanType.unlimitedV2, issue: renewal));
+      final message = 'Update it to keep Omi Pro\n${noticeLine()}';
+      expect(find.text(message), findsOneWidget);
+      await openActions(tester);
+      expect(find.text(message), findsNWidgets(2));
+      expect(find.byKey(const ValueKey('payment_issue_update')), findsOneWidget);
+      expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
+
+      Navigator.of(tester.element(find.byKey(const ValueKey('payment_issue_update')))).pop();
+      await tester.pumpAndSettle();
+      usage.backend.current = _response(issue: renewal);
+      await usage.fetchSubscription(fresh: true);
+      await tester.pump();
+      expect(find.text(noticeLine()), findsOneWidget);
+      expect(find.textContaining('Update it to keep'), findsNothing);
+    });
+
     testWidgets('auto_monthly: the notice wraps in full at the largest text', (tester) async {
       tester.view.physicalSize = const Size(402, 874);
       tester.view.devicePixelRatio = 1;
