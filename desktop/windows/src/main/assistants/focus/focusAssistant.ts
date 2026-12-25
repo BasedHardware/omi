@@ -20,6 +20,7 @@ import { mayAnalyzeFrame } from '../core/privacy'
 import { readFrameImageBase64 } from '../core/frameImage'
 import { notifyProactive } from '../core/notify'
 import { getBackendSession, getSessionEpoch } from '../core/session'
+import { screenAiRefusedByPlan } from '../core/screenAiPlan'
 import type { AssistantResult, ProactiveAssistant } from '../core/coordinator'
 import type { FocusSessionStatus, RewindFrame } from '../../../shared/types'
 import { analyzeScreenshot } from './gemini'
@@ -169,6 +170,8 @@ export class FocusAssistant implements ProactiveAssistant {
     // before the write, so a verdict formed under this session is discarded (not
     // written into the next user's data) if the user signs out mid-analysis.
     const sessionEpoch = getSessionEpoch()
+    if (await screenAiRefusedByPlan()) return
+    if (getSessionEpoch() !== sessionEpoch) return
 
     const imageBase64 = await readFrameImageBase64(frame)
     if (!imageBase64) {

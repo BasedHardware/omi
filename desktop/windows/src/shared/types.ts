@@ -1015,13 +1015,13 @@ export type OmiBridgeApi = {
   rewindSearch: (query: string) => Promise<RewindSearchGroup[]>
   /** Phase 2: the same result list with semantic hits merged in, delivered if and
    *  when the embedding round-trip lands. Never fires when semantic search is
-   *  unavailable (signed out, backend down, nothing indexed) — the keyword results
+   *  unavailable (signed out, backend down, no stored vectors) — the keyword results
    *  from `rewindSearch` simply stand. Callers must ignore a payload whose `query`
    *  is not the one they are currently showing. */
   onRewindSearchResults: (
     cb: (r: { query: string; groups: RewindSearchGroup[] }) => void
   ) => () => void
-  /** Relay the Firebase session to the main-process Rewind embedding indexer
+  /** Relay the Firebase session to the main-process Rewind query embedder
    *  (Track 4); null on sign-out. Without it, semantic search stays inert and
    *  `rewindSearch` returns keyword-only results. */
   rewindSetEmbedSession: (
@@ -1054,7 +1054,8 @@ export type OmiBridgeApi = {
   rewindGetCaptureDirective: () => Promise<RewindCaptureDirective>
   onRewindCaptureDirective: (cb: (d: RewindCaptureDirective) => void) => () => void
   /** Capture the primary screen once and OCR it, returning the recognized text
-   *  (or '' on failure/timeout). Used by the chat to read the screen at send time. */
+   *  (or '' on failure/timeout, or when Screen Sharing in Chat is off). Used by the
+   *  chat to read the screen at send time. */
   screenReadText: () => Promise<string>
   /** What happened to omi.db at startup — whether it was found corrupt and had to
    *  be repaired or reset. Read once on mount to tell the user. */

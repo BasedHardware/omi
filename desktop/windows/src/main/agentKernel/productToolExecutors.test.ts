@@ -77,21 +77,18 @@ function action(over: Partial<ActionItemRecord>): ActionItemRecord {
 // --- semantic_search ---------------------------------------------------------
 
 describe('semantic_search', () => {
+  const invoice = (over: Partial<RewindFrame> = {}): RewindFrame =>
+    frame({
+      id: 1,
+      app: 'Safari',
+      windowTitle: 'Gmail',
+      ocrText: 'invoice line\nnext',
+      ts: Date.now(),
+      ...over
+    })
   const deps = (over?: Partial<Parameters<typeof createSemanticSearchExecutor>[0]>) => ({
-    embedQuery: vi.fn(async () => new Float32Array([1, 0, 0])),
-    search: vi.fn(async () => [
-      { frameId: 1, similarity: 0.82 },
-      { frameId: 2, similarity: 0.2 } // below 0.3 → dropped
-    ]),
-    framesByIds: vi.fn(async () => [
-      frame({
-        id: 1,
-        app: 'Safari',
-        windowTitle: 'Gmail',
-        ocrText: 'invoice line\nnext',
-        ts: Date.now()
-      })
-    ]),
+    wordSearch: vi.fn(async () => [invoice()]),
+    vectorSearch: vi.fn(async () => [] as { frame: RewindFrame; similarity: number }[]),
     ...over
   })
 
@@ -100,32 +97,37 @@ describe('semantic_search', () => {
     expect(await exec({}, ctx())).toBe('Error: query is required')
   })
 
-  it('formats the Mac prose block and drops sub-0.3 hits', async () => {
+  it('finds a screen by its words, with no stored vector', async () => {
     const d = deps()
-    const exec = createSemanticSearchExecutor(d)
-    const out = await exec({ query: 'invoice' }, ctx())
+    const out = await createSemanticSearchExecutor(d)({ query: 'invoice' }, ctx())
     expect(out).toContain('Found 1 screenshot(s) matching "invoice":')
-    expect(out).toContain('Safari - Gmail (screenshot_id: 1, similarity: 0.82)')
+    expect(out).toContain('Safari - Gmail (screenshot_id: 1, word match)')
     expect(out).toContain('Content: invoice line next') // newline collapsed to space
-    expect(d.embedQuery).toHaveBeenCalledWith('invoice')
+  })
+
+  it('adds older frames that match by meaning, once each, and drops sub-0.3 hits', async () => {
+    const d = deps({
+      vectorSearch: vi.fn(async () => [
+        { frame: invoice(), similarity: 0.9 }, // already a word match
+        { frame: invoice({ id: 2, app: 'Excel', windowTitle: '' }), similarity: 0.82 },
+        { frame: invoice({ id: 3 }), similarity: 0.2 }
+      ])
+    })
+    const out = await createSemanticSearchExecutor(d)({ query: 'invoice' }, ctx())
+    expect(out).toContain('Found 2 screenshot(s)')
+    expect(out).toContain('Excel (screenshot_id: 2, similarity: 0.82)')
+    expect(out).not.toContain('screenshot_id: 3')
   })
 
   it('filters by app_filter (case-insensitive) and days window', async () => {
-    const old = frame({ id: 9, app: 'Safari', ts: Date.now() - 40 * 24 * 60 * 60 * 1000 })
-    const d = deps({
-      search: vi.fn(async () => [{ frameId: 9, similarity: 0.9 }]),
-      framesByIds: vi.fn(async () => [old])
-    })
-    const exec = createSemanticSearchExecutor(d)
+    const old = invoice({ ts: Date.now() - 40 * 24 * 60 * 60 * 1000 })
+    const exec = createSemanticSearchExecutor(deps({ wordSearch: vi.fn(async () => [old]) }))
     // 7-day default window excludes the 40-day-old frame → empty message.
     expect(await exec({ query: 'x' }, ctx())).toContain('No matching screen-history results')
-  })
 
-  it('returns the empty message when the query cannot be embedded (signed out)', async () => {
-    const exec = createSemanticSearchExecutor(deps({ embedQuery: vi.fn(async () => null) }))
-    expect(await exec({ query: 'x' }, ctx())).toContain(
-      'No matching screen-history results for "x"'
-    )
+    const recent = createSemanticSearchExecutor(deps())
+    expect(await recent({ query: 'x', app_filter: 'safari' }, ctx())).toContain('Found 1')
+    expect(await recent({ query: 'x', app_filter: 'word' }, ctx())).toContain('No matching')
   })
 
   it('short-circuits to the empty message when the signal is already aborted', async () => {
@@ -136,7 +138,8 @@ describe('semantic_search', () => {
     expect(await exec({ query: 'x' }, ctx(controller.signal))).toContain(
       'No matching screen-history results'
     )
-    expect(d.framesByIds).not.toHaveBeenCalled()
+    expect(d.wordSearch).not.toHaveBeenCalled()
+    expect(d.vectorSearch).not.toHaveBeenCalled()
   })
 })
 

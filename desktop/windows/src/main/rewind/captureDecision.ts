@@ -54,16 +54,25 @@ function isSensitiveTitle(windowTitle: string): boolean {
   return SENSITIVE_WINDOW_MARKERS.some((m) => t.includes(m))
 }
 
+/** Why a window must not be captured, or null when it may be. The one rule for every
+ *  picture of the screen Omi takes on its own: Rewind frames and the one-off chat
+ *  screenshot (ipc/screen.ts). */
+export function windowExclusion(w: {
+  appName: string
+  processName?: string
+  windowTitle?: string
+  excludedApps: string[]
+}): 'excluded' | 'sensitive' | null {
+  if (isExcluded(w.appName, w.processName ?? '', w.excludedApps)) return 'excluded'
+  return isSensitiveTitle(w.windowTitle ?? '') ? 'sensitive' : null
+}
+
 export function shouldCaptureFrame(s: CaptureState): CaptureDecision {
   if (s.locked) return { capture: false, reason: 'locked' }
   if (s.busy) return { capture: false, reason: 'busy' }
   if (s.idleSeconds >= s.idleThresholdSeconds) return { capture: false, reason: 'idle' }
-  if (isExcluded(s.appName, s.processName ?? '', s.excludedApps)) {
-    return { capture: false, reason: 'excluded' }
-  }
-  if (isSensitiveTitle(s.windowTitle ?? '')) {
-    return { capture: false, reason: 'sensitive' }
-  }
+  const exclusion = windowExclusion(s)
+  if (exclusion) return { capture: false, reason: exclusion }
   if (s.lastHash && hammingDistance(s.hash, s.lastHash) <= DUP_HAMMING_THRESHOLD) {
     // Skip as a duplicate only within the keyframe window of the last stored
     // frame. Past that window (or if nothing has been stored yet) force-capture

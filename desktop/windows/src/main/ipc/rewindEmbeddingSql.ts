@@ -1,31 +1,16 @@
-// The load-bearing SQL for the Rewind embedding store — the privacy-critical
-// deletes, the backfill work-query, and the paged similarity scan — as ONE
-// importable source that both `db.ts` and the SQL tests execute.
+// The load-bearing SQL for the Rewind embedding store (the privacy-critical deletes
+// and the paged similarity scan) as ONE importable source that both `db.ts` and the
+// SQL tests execute.
 //
-// This module exists for the same reason `rewindEmbeddingSchema.ts` does, and it
-// closes the same hole one level deeper. `db.ts` pulls in better-sqlite3 (Electron
-// ABI) and cannot load under plain-node vitest, so `rewindEmbeddingSql.test.ts`
-// used to RE-DECLARE these statements "verbatim" and drive them through
-// node:sqlite. A re-declared copy is not the code — it drifts, silently, and the
-// drift already happened twice:
-//   * the work-query test filtered `ocr_text != ''` while production had moved to
-//     `LENGTH(TRIM(ocr_text)) >= MIN_EMBED_TEXT_LEN` — so the min-length floor that
-//     keeps the backfill from stalling was never actually exercised;
-//   * the paged-scan test lacked the `LENGTH(v.vec) = <blob bytes>` guard that
-//     production added to stop a partial write truncating the scan.
-// Neither divergence turned a test red. Both are impossible now: the statement
-// lives in exactly one place, and the test runs THAT.
+// `db.ts` pulls in better-sqlite3 (Electron ABI) and cannot load under plain-node
+// vitest, so a test would otherwise have to re-declare these statements, and a
+// re-declared copy drifts silently. The statement lives in exactly one place, and
+// the test runs THAT.
 //
-// Pure by construction — no electron / better-sqlite3 import — so the test can
-// load it. It depends only on the pure policy constants (`MIN_EMBED_TEXT_LEN`,
-// `EMBED_BLOB_BYTES`).
-import { MIN_EMBED_TEXT_LEN } from '../rewind/embedQueue'
+// Pure by construction: no electron / better-sqlite3 import, so the test can load it.
 import { EMBED_BLOB_BYTES } from '../rewind/embedVector'
 
-// Qualified `rewind_frames` projection. It lives here — not in db.ts — because the
-// backfill work-query below hydrates full frames with it, and the SQL test must be
-// able to import the IDENTICAL projection production runs (it cannot import db.ts).
-// db.ts imports this back for its FTS keyword search, which projects the same set.
+// Qualified `rewind_frames` projection for db.ts's FTS keyword search.
 export const REWIND_COLUMNS_QUALIFIED =
   'rewind_frames.id, rewind_frames.ts, rewind_frames.app, rewind_frames.window_title AS windowTitle, ' +
   'rewind_frames.process_name AS processName, rewind_frames.ocr_text AS ocrText, ' +
@@ -52,31 +37,6 @@ export const DROP_ORPHANED_EMBEDDING_MAPPINGS_SQL =
  */
 export const DROP_ORPHANED_EMBEDDING_VECTORS_SQL = `DELETE FROM rewind_embedding_vectors
       WHERE hash NOT IN (SELECT hash FROM rewind_embeddings WHERE hash IS NOT NULL)`
-
-/**
- * The backfill work-query: frames that have embeddable OCR text but no vector yet,
- * newest first. `excludeCount` is the number of `?` placeholders for ids the
- * caller has given up on this launch (bind them, then `limit`, in that order).
- *
- * The `LENGTH(TRIM(ocr_text)) >= MIN_EMBED_TEXT_LEN` floor MUST match the queue's
- * accept guard: without it, too-short frames (lock screen, video, blank desktop)
- * are returned here, refused by the queue, never earn an embedding row, and so are
- * returned forever — stalling the backfill at the head of the newest-first page.
- */
-export function rewindFramesNeedingEmbeddingSql(excludeCount: number): string {
-  const notIn = excludeCount
-    ? `AND rewind_frames.id NOT IN (${Array.from({ length: excludeCount }, () => '?').join(',')})`
-    : ''
-  return `SELECT ${REWIND_COLUMNS_QUALIFIED} FROM rewind_frames
-           LEFT JOIN rewind_embeddings ON rewind_embeddings.frame_id = rewind_frames.id
-          WHERE rewind_frames.indexed = 1
-            AND rewind_frames.ocr_text IS NOT NULL
-            AND LENGTH(TRIM(rewind_frames.ocr_text)) >= ${MIN_EMBED_TEXT_LEN}
-            AND rewind_embeddings.frame_id IS NULL
-            ${notIn}
-          ORDER BY rewind_frames.ts DESC
-          LIMIT ?`
-}
 
 /**
  * One page of the disk-based similarity scan: unique content vectors that some

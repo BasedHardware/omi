@@ -14,29 +14,20 @@
 // to enable the setting — the only platform-specific difference is the Settings
 // location (Windows: Privacy; Mac: Floating Bar).
 
-import { getAppSettings } from '../appSettings'
 import { captureScreenToFile } from './screenCapture'
+import { isScreenSharingEnabled, screenSharingDeniedMessage } from './screenSharingPolicy'
 import type { ProductToolExecutor } from './toolRelayBridge'
 
 export const CAPTURE_SCREEN_TOOL = 'capture_screen'
 export const SCREENSHOT_IMAGE_CAPABILITY = 'desktop.context.screenshot_image'
 
-/**
- * The refusal returned when Screen Sharing in Chat is off. Mirrors macOS'
- * ChatToolExecutor.policyDeniedMessage — a `POLICY_DENIED:` prefix followed by
- * sorted-key JSON, so the model can parse the same fields on both platforms.
- */
+/** The refusal returned when Screen Sharing in Chat is off. */
 export function screenshotSharingDeniedMessage(): string {
-  // Keys are emitted in sorted order to match Swift's JSONSerialization .sortedKeys.
-  const payload = {
-    capability: SCREENSHOT_IMAGE_CAPABILITY,
-    code: 'disabled_by_user_setting',
-    message:
-      'Screenshot sharing is turned off. The user can enable "Screen Sharing in Chat" in Settings → Privacy to let Omi see the screen.',
-    ok: false,
-    tool: CAPTURE_SCREEN_TOOL
-  }
-  return `POLICY_DENIED: ${JSON.stringify(payload)}`
+  return screenSharingDeniedMessage(
+    CAPTURE_SCREEN_TOOL,
+    SCREENSHOT_IMAGE_CAPABILITY,
+    'Screenshot sharing'
+  )
 }
 
 export interface CaptureScreenExecutorDeps {
@@ -54,8 +45,7 @@ export interface CaptureScreenExecutorDeps {
 export function createCaptureScreenExecutor(
   deps?: Partial<CaptureScreenExecutorDeps>
 ): ProductToolExecutor {
-  const isSharingEnabled =
-    deps?.isSharingEnabled ?? (() => getAppSettings().chatScreenshotSharingEnabled)
+  const isSharingEnabled = deps?.isSharingEnabled ?? isScreenSharingEnabled
   const capture = deps?.capture ?? captureScreenToFile
   return async () => {
     if (!isSharingEnabled()) return screenshotSharingDeniedMessage()

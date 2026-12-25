@@ -175,7 +175,10 @@ describe('batchTranscribe', () => {
     // Collection is kicked off at hold-start; batchTranscribe consumes the cache
     // instead of running OCR on the release/transcribe path.
     ;(globalThis as Record<string, unknown>).window = {
-      omi: { screenReadText: async () => 'Photoshop Illustrator' }
+      omi: {
+        getChatScreenshotSharing: async () => true,
+        screenReadText: async () => 'Photoshop Illustrator'
+      }
     }
     startPttKeywordCollection(1000)
     h.post.mockResolvedValueOnce({ data: { transcript: 'x' } })

@@ -9,10 +9,14 @@ import { pickTarget } from './foregroundTargetLogic'
 // snapshot. Without this the chat path can only ever see Omi's own UI.
 
 let lastTargetHandle: string | null = null
+let lastTargetExePath: string | null = null
 
 function record(): void {
   try {
-    lastTargetHandle = pickTarget(getForegroundWindowInfo(), app.getPath('exe'), lastTargetHandle)
+    const current = getForegroundWindowInfo()
+    const next = pickTarget(current, app.getPath('exe'), lastTargetHandle)
+    if (next !== null && next === current.handle) lastTargetExePath = current.exePath
+    lastTargetHandle = next
   } catch {
     /* never let tracking throw */
   }
@@ -42,4 +46,9 @@ export function stopAutomationTargetTracker(): void {
 // to the live foreground window.
 export function getAutomationTargetHandle(): string | null {
   return lastTargetHandle
+}
+
+/** Exe path of that window: the app the user was in before they turned to Omi. */
+export function getAutomationTargetExePath(): string | null {
+  return lastTargetExePath
 }

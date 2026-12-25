@@ -132,7 +132,6 @@ import {
   stopRewindForegroundCaptureTrigger
 } from './rewind/foregroundCaptureTrigger'
 import { startRewindOcr, stopRewindOcr } from './rewind/ocrService'
-import { startRewindEmbedding } from './rewind/embeddingService'
 import { startRewindRetention } from './rewind/retentionRunner'
 import { startOrphanSweep } from './rewind/orphanSweep'
 import { prewarmPrimarySourceId } from './rewind/sourceId'
@@ -1209,10 +1208,6 @@ app.whenReady().then(async () => {
           run: () => startRewindForegroundCaptureTrigger()
         },
         { name: 'rewindOcr', run: () => startRewindOcr() },
-        // Semantic-search indexer (Track 4). Starts its flush timer here; the queue
-        // and the launch backfill only move once the renderer relays a Firebase
-        // session (see rewind/embeddingService.ts).
-        { name: 'rewindEmbedding', run: () => startRewindEmbedding() },
         // Embeddings are derived from screen content, so any that outlived their frame
         // are data the user asked us to forget. Retention deletes them inline now; this
         // sweeps up anything an earlier build left behind. No-op on a healthy database.

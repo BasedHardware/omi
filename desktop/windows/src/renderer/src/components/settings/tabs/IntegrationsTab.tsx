@@ -140,7 +140,7 @@ export function IntegrationsTab(): React.JSX.Element {
       <SettingRow
         icon={StickyNote}
         title="Windows Sticky Notes"
-        subtitle="Reads your Sticky Notes locally and saves durable facts as memories. Your notes are never uploaded — only the synthesized facts."
+        subtitle="Turns your Sticky Notes into memories. Sends the note text to Omi and its AI providers to find the facts. You review them before they are saved."
         keywords="sticky notes import integration"
         control={
           <div className="flex items-center gap-2">

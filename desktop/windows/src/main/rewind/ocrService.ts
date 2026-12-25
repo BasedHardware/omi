@@ -1,6 +1,5 @@
 import { helperProcess } from '../ocr/helperProcess'
-import { unindexedRewindFrames } from '../ipc/db'
-import { persistFrameOcr } from './ocrPersist'
+import { setRewindFrameOcr, unindexedRewindFrames } from '../ipc/db'
 import { rewindRoot } from './paths'
 import { readRewindFrame } from './frameFile'
 
@@ -13,8 +12,8 @@ let running = false
 // frame inline (marking it indexed=1); a frame only reaches this backlog sweep
 // when the hot path skipped or failed it (see captureService.refreshCurrentScreen,
 // which calls signalRewindOcrPending in exactly those cases). While this is false
-// there is demonstrably nothing to do, so the 4s tick skips the DB read entirely —
-// the mirror of embeddingService's queue-empty tick gate. Starts true so a
+// there is demonstrably nothing to do, so the 4s tick skips the DB read entirely.
+// Starts true so a
 // pre-existing backlog from a previous session is drained on launch.
 let pending = true
 
@@ -37,25 +36,18 @@ async function backfill(): Promise<void> {
     if (frames.length === BATCH) pending = true
     for (const f of frames) {
       if (f.id == null) continue
-      // The app context stored on the frame at capture time; it is embedded with
-      // the OCR text (see ocrPersist.FrameContext), so this sweep and the capture
-      // hot path produce byte-identical content for the same screen.
-      const context = { app: f.app, windowTitle: f.windowTitle }
       let jpeg: Buffer
       try {
         jpeg = await readRewindFrame(rewindRoot(), f.imagePath)
       } catch {
-        persistFrameOcr(f.id, '', context) // image gone; mark indexed so we stop retrying
+        setRewindFrameOcr(f.id, '') // image gone; mark indexed so we stop retrying
         continue
       }
       const result = await helperProcess.ocr(jpeg)
-      // Persists the text + per-line boxes AND queues it for semantic indexing —
-      // see ocrPersist.ts for why those two are deliberately fused.
-      persistFrameOcr(
+      setRewindFrameOcr(
         f.id,
         result.ok ? result.fullText : '',
-        context,
-        result.ok ? result.lines : null
+        result.ok ? JSON.stringify(result.lines) : null
       )
     }
   } finally {

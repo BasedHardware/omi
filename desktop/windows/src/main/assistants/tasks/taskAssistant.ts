@@ -28,6 +28,7 @@ import { mayAnalyzeFrame } from '../core/privacy'
 import { readFrameImageBase64 } from '../core/frameImage'
 import { getBackendSession, getSessionEpoch } from '../core/session'
 import { intervalElapsed } from '../core/cadence'
+import { screenAiRefusedByPlan } from '../core/screenAiPlan'
 import type { AssistantResult, ProactiveAssistant } from '../core/coordinator'
 import type { RewindFrame } from '../../../shared/types'
 import { isAppAllowed, isMessagingApp, isWindowAllowed } from './appLists'
@@ -224,6 +225,8 @@ export class TaskAssistant implements ProactiveAssistant {
           !shouldExtractForApp(frame.app, frame.windowTitle ?? '', getAppSettings().taskExcludedApps)
         ) throw new DOMException('screen task work is no longer authorized', 'AbortError')
       }
+      // Before the OCR text goes to the gate, not only before the picture.
+      if (await screenAiRefusedByPlan()) return
       validateWork()
 
       const imageBase64 = await readFrameImageBase64(frame)

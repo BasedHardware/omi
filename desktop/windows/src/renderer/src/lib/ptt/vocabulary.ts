@@ -16,6 +16,8 @@
 //      contributes nothing, degrading to sources 2+3.
 //   2. the active screen's OCR text (window.omi.screenReadText).
 //   3. recent-activity OCR from the last 120s of rewind frames.
+// Sources 2 and 3 are screen text, so they obey "Screen Sharing in Chat": with the
+// setting off (or unreadable) only the user's own vocabulary is sent.
 //
 // Collection is capped at PTT_VOCAB_MAX_COLLECTED (100); the wire pass
 // (pttKeywordsParam) prepends the brand terms, hard-caps at PTT_VOCAB_MAX_WIRE
@@ -34,9 +36,10 @@ import {
   PTT_VOCAB_REWIND_TIMEOUT_MS
 } from './constants'
 
-// The two preload calls this module reaches for, typed loosely so a bridge that
+// The preload calls this module reaches for, typed loosely so a bridge that
 // predates them (or a test fake) is a clean no-op rather than a crash.
 type ContextBridge = {
+  getChatScreenshotSharing?: () => Promise<boolean>
   screenReadText?: () => Promise<string>
   rewindFrames?: (from: number, to: number) => Promise<RewindFrame[]>
 }
@@ -48,6 +51,14 @@ function contextBridge(): ContextBridge | null {
 
 function withTimeout<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
   return Promise.race([work, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))])
+}
+
+async function screenSharingOn(): Promise<boolean> {
+  try {
+    return (await contextBridge()?.getChatScreenshotSharing?.()) === true
+  } catch {
+    return false
+  }
 }
 
 async function immediateScreenText(): Promise<string | null> {
@@ -92,6 +103,8 @@ export async function collectPttKeywords(now: number = Date.now()): Promise<stri
     for (const term of getUserVocabulary()) {
       collector.add(term)
     }
+
+    if (!(await screenSharingOn())) return collector.values
 
     // Sources 2 + 3 run in parallel (macOS `async let` shape).
     const [immediate, frames] = await Promise.all([

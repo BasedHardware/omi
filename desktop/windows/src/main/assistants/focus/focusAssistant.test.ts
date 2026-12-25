@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
+  refused: vi.fn(async () => false),
   settings: {
     focusEnabled: true,
     focusNotificationsEnabled: true,
@@ -34,6 +35,7 @@ const h = vi.hoisted(() => ({
 }))
 
 vi.mock('../../appSettings', () => ({ getAppSettings: () => h.settings }))
+vi.mock('../core/screenAiPlan', () => ({ screenAiRefusedByPlan: h.refused }))
 vi.mock('../../glow/glowWindow', () => ({ showGlow: h.showGlow }))
 vi.mock('../core/notify', () => ({ notifyProactive: h.notifyProactive }))
 vi.mock('./persist', () => ({ persistFocusSession: h.persistFocusSession }))
@@ -85,6 +87,20 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.restoreAllMocks())
+
+describe('a plan the server refuses', () => {
+  it('sends no picture, and works again as soon as the plan allows it', async () => {
+    h.analyzeScreenshot.mockResolvedValue(verdict())
+    const a = new FocusAssistant()
+    h.refused.mockResolvedValueOnce(true)
+    await a.analyze(frame())
+    expect(h.readFrameImageBase64).not.toHaveBeenCalled()
+    expect(h.analyzeScreenshot).not.toHaveBeenCalled()
+
+    await a.analyze(frame({ id: 2 }))
+    expect(h.analyzeScreenshot).toHaveBeenCalledTimes(1)
+  })
+})
 
 describe('isEnabled — the master AND-gate', () => {
   it('is true only when BOTH focusEnabled and focusNotificationsEnabled are on', () => {

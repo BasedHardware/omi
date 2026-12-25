@@ -12,12 +12,10 @@ import {
   rewindDayBounds,
   rewindFrameCount,
   getRewindFrameOcrLines,
-  searchRewindEmbeddings,
-  rewindFramesByIds,
 } from './db'
 import { groupFrames } from '../rewind/rewindGrouping'
-import { configureRewindEmbedSession, embedRewindQuery } from '../rewind/embeddingService'
-import { mergeRewindSearchResults, type VectorHit } from '../rewind/vectorSearchMerge'
+import { configureRewindEmbedSession, rewindVectorHits } from '../rewind/embeddingService'
+import { mergeRewindSearchResults } from '../rewind/vectorSearchMerge'
 import {
   getRewindSettings,
   updateRewindSettings,
@@ -33,30 +31,6 @@ import type { RewindSettings } from '../../shared/types'
 /** How many semantic neighbours to pull before the similarity floor + the
  *  already-in-FTS filter thin them out. */
 const VECTOR_TOP_K = 50
-
-/**
- * Semantic hits for a query, or [] when semantic search is unavailable (signed
- * out, embedding backend down, nothing indexed yet). Never throws: on macOS the
- * whole vector leg is a `try?`, and keyword results must render regardless.
- */
-async function vectorHits(query: string): Promise<VectorHit[]> {
-  try {
-    const vec = await embedRewindQuery(query)
-    if (!vec) return []
-    const scored = await searchRewindEmbeddings(vec, VECTOR_TOP_K)
-    const frames = rewindFramesByIds(scored.map((s) => s.frameId))
-    const byId = new Map(frames.map((f) => [f.id, f]))
-    return scored
-      .map((s) => {
-        const frame = byId.get(s.frameId)
-        return frame ? { frame, similarity: s.similarity } : null
-      })
-      .filter((h): h is VectorHit => h !== null)
-  } catch (e) {
-    console.warn(`[rewind-embed] vector search failed, keyword-only: ${(e as Error).message}`)
-    return []
-  }
-}
 
 // Monotonic id for the newest search. The vector leg is slow and its result is
 // delivered out-of-band, so a stale one must never overwrite a newer query's
@@ -97,7 +71,7 @@ export function registerRewindHandlers(): void {
     // Fire-and-forget: nothing about the reply below depends on this resolving,
     // and it must never reject into the handler.
     void (async () => {
-      const hits = await vectorHits(q)
+      const hits = await rewindVectorHits(q, VECTOR_TOP_K)
       if (hits.length === 0) return // keyword-only; the phase-1 reply already stands
       if (seq !== searchSeq) return // a newer query has since been issued
       if (e.sender.isDestroyed()) return
@@ -112,8 +86,8 @@ export function registerRewindHandlers(): void {
 
     return groupFrames(fts, q)
   })
-  // Relay of the renderer's Firebase session — the embedding indexer and the
-  // query embedder are inert without it (the token only exists in the renderer).
+  // Relay of the renderer's Firebase session — the search-query
+  // embedder is inert without it (the token only exists in the renderer).
   ipcMain.handle(
     'rewind:setEmbedSession',
     async (_e, s: { desktopApiBase: string; token: string } | null) =>

@@ -9,14 +9,14 @@ import { join } from 'path'
 import { MAX_REWIND_FRAME_BYTES } from './frameFile'
 
 const unindexedRewindFrames = vi.fn<(limit: number) => unknown[]>(() => [])
-const persistFrameOcr = vi.fn()
+const setRewindFrameOcr = vi.fn()
 
-vi.mock('../ipc/db', () => ({ unindexedRewindFrames: (n: number) => unindexedRewindFrames(n) }))
+vi.mock('../ipc/db', () => ({
+  unindexedRewindFrames: (n: number) => unindexedRewindFrames(n),
+  setRewindFrameOcr: (...args: unknown[]) => setRewindFrameOcr(...args)
+}))
 vi.mock('../ocr/helperProcess', () => ({
   helperProcess: { ocr: vi.fn(async () => ({ ok: true, fullText: 'x', lines: [] })) }
-}))
-vi.mock('./ocrPersist', () => ({
-  persistFrameOcr: (...args: unknown[]) => persistFrameOcr(...args)
 }))
 vi.mock('./paths', () => ({ rewindRoot: () => boundaryState.root }))
 
@@ -47,7 +47,7 @@ function frames(n: number): { id: number; imagePath: string; app: string; window
 
 beforeEach(() => {
   unindexedRewindFrames.mockReset().mockReturnValue([])
-  persistFrameOcr.mockReset()
+  setRewindFrameOcr.mockReset()
   setPending(false)
 })
 
@@ -130,7 +130,7 @@ describe('Rewind OCR backfill boundary', () => {
   beforeEach(() => {
     boundaryState.frames = []
     boundaryState.ocr.mockReset()
-    persistFrameOcr.mockReset()
+    setRewindFrameOcr.mockReset()
     vi.mocked(helperProcess.ocr).mockImplementation((jpeg: Buffer) => boundaryState.ocr(jpeg))
     unindexedRewindFrames.mockImplementation(() => boundaryState.frames)
   })
@@ -159,7 +159,7 @@ describe('Rewind OCR backfill boundary', () => {
     await backfill()
 
     expect(boundaryState.ocr).toHaveBeenCalledWith(Buffer.from('jpeg'))
-    expect(persistFrameOcr).toHaveBeenCalledWith(1, 'text', { app: 'App', windowTitle: 'w' }, [])
+    expect(setRewindFrameOcr).toHaveBeenCalledWith(1, 'text', '[]')
   })
 
   it('does not OCR a frame that escapes through a reparse link', async () => {
@@ -177,7 +177,7 @@ describe('Rewind OCR backfill boundary', () => {
     await backfill()
 
     expect(boundaryState.ocr).not.toHaveBeenCalled()
-    expect(persistFrameOcr).toHaveBeenCalledWith(2, '', { app: 'App', windowTitle: 'w' })
+    expect(setRewindFrameOcr).toHaveBeenCalledWith(2, '')
   })
 
   it('does not OCR an oversized persisted frame', async () => {
@@ -192,6 +192,6 @@ describe('Rewind OCR backfill boundary', () => {
     await backfill()
 
     expect(boundaryState.ocr).not.toHaveBeenCalled()
-    expect(persistFrameOcr).toHaveBeenCalledWith(3, '', { app: 'App', windowTitle: 'w' })
+    expect(setRewindFrameOcr).toHaveBeenCalledWith(3, '')
   })
 })

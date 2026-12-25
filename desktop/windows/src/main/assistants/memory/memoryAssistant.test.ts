@@ -7,6 +7,7 @@ import type { MemoryExtractionResult } from './models'
 import type { MemoryToPersist } from './persist'
 
 const h = vi.hoisted(() => ({
+  refused: vi.fn(async () => false),
   settings: {
     memoryEnabled: true,
     memoryExtractionIntervalMin: 30,
@@ -28,6 +29,7 @@ const h = vi.hoisted(() => ({
 }))
 
 vi.mock('../../appSettings', () => ({ getAppSettings: () => h.settings }))
+vi.mock('../core/screenAiPlan', () => ({ screenAiRefusedByPlan: h.refused }))
 vi.mock('../core/notify', () => ({ notificationsActive: h.notificationsActive }))
 vi.mock('../core/frameImage', () => ({ readFrameImageBase64: h.readFrameImageBase64 }))
 vi.mock('../core/session', () => ({
@@ -83,6 +85,15 @@ beforeEach(() => {
 })
 
 afterEach(() => vi.restoreAllMocks())
+
+describe('a plan the server refuses', () => {
+  it('sends no picture', async () => {
+    h.refused.mockResolvedValueOnce(true)
+    await new MemoryAssistant().analyze(frame())
+    expect(h.readFrameImageBase64).not.toHaveBeenCalled()
+    expect(h.extractMemory).not.toHaveBeenCalled()
+  })
+})
 
 describe('isEnabled — gated solely by memoryEnabled', () => {
   it('tracks memoryEnabled and is decoupled from notifications', () => {
