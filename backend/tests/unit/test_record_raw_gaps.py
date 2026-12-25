@@ -204,6 +204,19 @@ async def test_audio_that_does_not_match_its_checksum_refuses_the_recording(worl
     assert 'record_audio_partial' not in world.rows[ROW]
 
 
+def just_before_admission(monkeypatch, change):
+    """Run ``change`` after the audio was read and before the real admission. The list gets its answers."""
+    real, results = live.admit_with_gaps, []
+
+    def admission(*args, **kwargs):
+        change()
+        results.append(real(*args, **kwargs))
+        return results[-1]
+
+    monkeypatch.setattr(live, 'admit_with_gaps', admission)
+    return results
+
+
 @pytest.mark.parametrize(
     'change',
     [
@@ -225,13 +238,7 @@ async def test_audio_that_does_not_match_its_checksum_refuses_the_recording(worl
 async def test_a_recording_that_changed_under_the_attempt_is_not_admitted(world, monkeypatch, change):
     """The last check reads the row again, after the audio was read."""
     await world.pass_(NOW)
-    real = live.admit_with_gaps
-
-    def changed(*args, **kwargs):
-        world.rows[ROW].update(change)
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(live, 'admit_with_gaps', changed)
+    just_before_admission(monkeypatch, lambda: world.rows[ROW].update(change))
     try:
         await world.pass_(READY)
     except BatchPrivacyBlocked:  # The store itself also refuses to write the job of such a recording.
@@ -254,14 +261,8 @@ async def test_a_recording_that_changed_under_the_attempt_is_not_admitted(world,
 )
 async def test_a_job_that_changed_under_the_attempt_is_not_admitted(world, monkeypatch, change, code):
     await world.pass_(NOW)
-    real, results = live.admit_with_gaps, []
-
-    def changed(*args, **kwargs):
-        world.rows[('batch_pipeline_dev_jobs', SEGMENT)].update(change)
-        results.append(real(*args, **kwargs))
-        return results[-1]
-
-    monkeypatch.setattr(live, 'admit_with_gaps', changed)
+    job = ('batch_pipeline_dev_jobs', SEGMENT)
+    results = just_before_admission(monkeypatch, lambda: world.rows[job].update(change))
     await world.pass_(READY)
     assert results == [code or 'state_changed']
     assert 'record_audio_partial' not in world.rows[ROW] and not admitted(world)
@@ -269,14 +270,7 @@ async def test_a_job_that_changed_under_the_attempt_is_not_admitted(world, monke
 
 async def test_audio_kept_without_transcription_is_not_admitted(world, monkeypatch):
     await world.pass_(NOW)
-    real, results = live.admit_with_gaps, []
-
-    def kept(*args, **kwargs):
-        world.rows[ROW][RETAINED_AT] = None
-        results.append(real(*args, **kwargs))
-        return results[-1]
-
-    monkeypatch.setattr(live, 'admit_with_gaps', kept)
+    results = just_before_admission(monkeypatch, lambda: world.rows[ROW].update({RETAINED_AT: None}))
     await world.pass_(READY)
     assert results == ['state_changed'] and 'record_audio_partial' not in world.rows[ROW]
 
