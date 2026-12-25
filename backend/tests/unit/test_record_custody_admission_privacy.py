@@ -161,6 +161,7 @@ def sync_router(monkeypatch):
         monkeypatch.setattr(module, 'custody_lease', request)
         module.prepare_sync_uploads = lambda files, uid: files
         module.memoized_record_wait = AsyncMock(return_value=None)
+        module.early_session_conflict = SimpleNamespace(refusal=AsyncMock(return_value=None))  # Full route.
         module.get_sync_ledger_fence_mode = lambda: module.SyncLedgerFenceMode.ACTIVE
         module.resolve_client_device = lambda **kw: SimpleNamespace(
             client_device_id='synthetic-device', platform='synthetic', device_hash='synthetic', app_version='synthetic'
