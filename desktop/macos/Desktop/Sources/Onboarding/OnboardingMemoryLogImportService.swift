@@ -104,12 +104,20 @@ actor OnboardingMemoryLogImportService {
       extracted = ExtractedMemoryLog(memories: taggedMemories, profileSummary: "")
     } else {
       do {
-        let response = try await APIClient.shared.extractMemoryLog(
-          text: String(trimmed.prefix(40_000)),
-          textSource: source.rawValue)
-        extracted = ExtractedMemoryLog(
-          memories: response.memories,
-          profileSummary: response.profile)
+        // Every part has to succeed before anything is saved, so "failed" never hides a
+        // half-imported paste and trying again starts from the same place.
+        let authorization = RuntimeOwnerIdentity.captureAuthorizationSnapshot()
+        var memories: [String] = []
+        var profile = ""
+        for part in Self.extractionParts(of: trimmed) {
+          let response = try await APIClient.shared.extractMemoryLog(
+            text: part,
+            textSource: source.rawValue,
+            authorizationSnapshot: authorization)
+          memories += response.memories
+          if profile.isEmpty { profile = response.profile }
+        }
+        extracted = ExtractedMemoryLog(memories: memories, profileSummary: profile)
       } catch {
         let failure = Self.failure(for: error)
         log(
@@ -164,6 +172,22 @@ actor OnboardingMemoryLogImportService {
       profileSummary: extracted.profileSummary)
   }
 
+  /// Splits a paste into parts the extraction route accepts, at line breaks where it can.
+  static func extractionParts(of text: String, limit: Int = 40_000) -> [String] {
+    var parts: [String] = []
+    var rest = Substring(text).unicodeScalars
+    while !rest.isEmpty {
+      var part = rest.prefix(limit)
+      if part.endIndex != rest.endIndex, let lineBreak = part.lastIndex(of: "\n"), lineBreak != part.startIndex {
+        part = part[..<lineBreak]
+      }
+      rest = rest[part.endIndex...]
+      let trimmed = String(part).trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmed.isEmpty { parts.append(trimmed) }
+    }
+    return parts
+  }
+
   /// Parses the explicit one-memory-per-line format requested by Omi's own
   /// ChatGPT/Claude export prompt. Returns nil when the paste is unstructured so
   /// the managed extractor remains the fallback; an empty tagged item is ignored.
@@ -203,7 +227,6 @@ actor OnboardingMemoryLogImportService {
         separator: " ")
       guard seen.insert(dedupeKey).inserted else { continue }
       memories.append(memory)
-      if memories.count == 200 { break }
     }
 
     return memories.isEmpty ? nil : memories
