@@ -3,7 +3,7 @@ Simple storage with file persistence - survives server restarts!
 Stores user OAuth tokens, selected workspaces/lists, and session state.
 """
 from typing import Dict, Optional
-from datetime import datetime, timezone
+from datetime import datetime, timezone as dt_timezone
 import json
 import os
 
@@ -81,12 +81,12 @@ class SimpleUserStorage:
         if uid not in users:
             users[uid] = {
                 "uid": uid,
-                "created_at": datetime.now(timezone.utc).isoformat()
+                "created_at": datetime.now(dt_timezone.utc).isoformat()
             }
 
         users[uid].update({
             "access_token": access_token,
-            "updated_at": datetime.now(timezone.utc).isoformat()
+            "updated_at": datetime.now(dt_timezone.utc).isoformat()
         })
 
         if team_id:
@@ -114,7 +114,7 @@ class SimpleUserStorage:
         """Update user's selected default list"""
         if uid in users:
             users[uid]["selected_list"] = selected_list
-            users[uid]["updated_at"] = datetime.now(timezone.utc).isoformat()
+            users[uid]["updated_at"] = datetime.now(dt_timezone.utc).isoformat()
             save_users()
             print(f"📝 Updated list for {uid[:10]}... to {selected_list}", flush=True)
             return True
@@ -125,7 +125,7 @@ class SimpleUserStorage:
         """Update user's timezone preference"""
         if uid in users:
             users[uid]["timezone"] = tz_name
-            users[uid]["updated_at"] = datetime.now(timezone.utc).isoformat()
+            users[uid]["updated_at"] = datetime.now(dt_timezone.utc).isoformat()
             save_users()
             print(f"🌍 Updated timezone for {uid[:10]}... to {tz_name}", flush=True)
             return True
@@ -163,7 +163,7 @@ class SimpleSessionStorage:
                 "segments_count": 0,
                 "accumulated_text": "",
                 "target_list": None,
-                "created_at": datetime.now(timezone.utc).isoformat()
+                "created_at": datetime.now(dt_timezone.utc).isoformat()
             }
             print(f"🆕 Created new session: {session_id}", flush=True)
         return sessions[session_id]
@@ -173,7 +173,7 @@ class SimpleSessionStorage:
         """Update session fields"""
         if session_id in sessions:
             # Always update the last activity timestamp
-            kwargs["last_segment_at"] = datetime.now(timezone.utc).isoformat()
+            kwargs["last_segment_at"] = datetime.now(dt_timezone.utc).isoformat()
             sessions[session_id].update(kwargs)
             print(f"💾 Updated session {session_id}: {sorted(kwargs.keys())}", flush=True)
         else:
@@ -192,8 +192,8 @@ class SimpleSessionStorage:
         try:
             last_time = datetime.fromisoformat(last_segment)
             if last_time.tzinfo is None:
-                last_time = last_time.replace(tzinfo=timezone.utc)
-            now = datetime.now(timezone.utc)
+                last_time = last_time.replace(tzinfo=dt_timezone.utc)
+            now = datetime.now(dt_timezone.utc)
             return max(0.0, (now - last_time).total_seconds())
         except Exception:
             return None
@@ -222,7 +222,7 @@ class SimpleSessionStorage:
     @staticmethod
     def cleanup_old_sessions(max_age_seconds: int = 3600) -> int:
         """Evict expired sessions older than max_age_seconds to prevent memory leaks."""
-        now = datetime.now(timezone.utc)
+        now = datetime.now(dt_timezone.utc)
         evicted = 0
         for sid, session in list(sessions.items()):
             timestamp_str = session.get("last_segment_at") or session.get("created_at")
@@ -233,7 +233,7 @@ class SimpleSessionStorage:
             try:
                 dt = datetime.fromisoformat(timestamp_str)
                 if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=timezone.utc)
+                    dt = dt.replace(tzinfo=dt_timezone.utc)
                 if (now - dt).total_seconds() > max_age_seconds:
                     del sessions[sid]
                     evicted += 1
