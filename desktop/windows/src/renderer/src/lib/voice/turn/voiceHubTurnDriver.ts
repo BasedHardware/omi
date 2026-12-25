@@ -451,7 +451,7 @@ export class VoiceHubTurnDriver {
     this.flightRecord('driver_begin', { route: route.kind, superseding })
     this.dispatch({ type: 'selectRoute', turnID, route })
 
-    // A4: duck other apps' audio for this main-owned capture (pref-gated inside).
+    // A4: duck other apps' audio for this main-owned capture.
     this.muteForCapture()
 
     if (isHubRoute(route)) {

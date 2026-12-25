@@ -9,7 +9,6 @@ import {
   type LockState,
   type LockEvent
 } from '../lib/ptt/machine'
-import { getPreferences } from '../lib/preferences'
 import { voicedStats } from '../lib/ptt/gate'
 import {
   startPttCapture,
@@ -271,7 +270,7 @@ export function usePushToTalk(opts: Options): PushToTalk {
       // System-audio mute (A4, macOS SystemAudioMuteController): mute other apps
       // at capture-START (startCapture) and restore at EVERY capture-END path —
       // release (startDrain), cancel / watchdog / unmount (stopCapture). See
-      // lib/ptt/systemAudioMute.ts for the pref gate and the mapping. Foreground
+      // lib/ptt/systemAudioMute.ts for the mapping. Foreground
       // only: a superseded background job's late teardown must never unmute the
       // hold that replaced it. Fire-and-forget — never delays PTT.
       if (isForeground(job)) applyPttSystemAudio(eff.kind)
@@ -662,11 +661,7 @@ export function usePushToTalk(opts: Options): PushToTalk {
     const holdMs = keyDownAtRef.current > 0 ? Date.now() - keyDownAtRef.current : 0
     if (gestureUp() === 'tap') {
       lastTapUpRef.current = Date.now()
-      dispatchLock({
-        type: 'TAP_RELEASED',
-        holdMs,
-        doubleTapForLock: getPreferences().doubleTapForLock !== false
-      })
+      dispatchLock({ type: 'TAP_RELEASED', holdMs })
     }
   }
 

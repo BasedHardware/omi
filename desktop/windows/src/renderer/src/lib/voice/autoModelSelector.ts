@@ -1,9 +1,8 @@
 // Auto realtime-model selection ("Auto") — Windows port of macOS
 // AutoModelSelector.swift + RealtimeOmniSettings.effectiveProvider.
 //
-// When the user leaves the voice provider on "Auto" (the default), we connect
-// with the realtime provider whose underlying model currently scores best on a
-// quality/speed formula, refreshed once a day from the omi backend
+// We connect with the realtime provider whose underlying model currently scores
+// best on a quality/speed formula, refreshed once a day from the omi backend
 // (GET /v1/auto/model-pick, which runs the Artificial Analysis scoring
 // server-side so the AA key stays off the client). It degrades gracefully: no
 // network / junk shape / unknown provider → keep the last good pick, or fall
@@ -12,7 +11,6 @@
 
 import type { AxiosRequestConfig } from 'axios'
 import { omiApi } from '../apiClient'
-import { getPreferences } from '../preferences'
 import type { VoiceProvider } from './sessionMachine'
 
 // Backend provider ids — the PROXY keys in routers/auto_model.py, identical to
@@ -113,20 +111,9 @@ export async function refresh(): Promise<void> {
   }
 }
 
-/** The concrete provider to actually connect with right now — mirrors macOS
- *  RealtimeOmniSettings.effectiveProvider. A concrete setting ('openai'/'gemini')
- *  returns itself, bypassing the selector; 'auto' (the default) resolves via the
- *  cached daily pick, falling back to Gemini when no pick exists. Always returns a
- *  concrete VoiceProvider — never 'auto'. */
+/** The provider to actually connect with right now: the cached daily pick, or
+ *  Gemini when no pick exists. */
 export function resolveEffectiveVoiceProvider(): VoiceProvider {
-  const setting = getPreferences().voiceProvider
-  // Validate rather than trust: preferences are a hand-editable localStorage blob
-  // and `load()` does no per-field checking, so an unknown value (a corrupt blob, a
-  // provider a newer build wrote) would otherwise be handed to the session machine
-  // as a bogus lane and fail at mint. Mac gets this for free — it decodes the
-  // stored string through RealtimeOmniProvider(rawValue:), and an unknown case is
-  // nil → Auto. Anything we don't recognize means Auto.
-  if (setting === 'openai' || setting === 'gemini') return setting
   const pick = currentPick()
   return pick ? mapProviderIdToVoiceProvider(pick) : 'gemini'
 }

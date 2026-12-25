@@ -120,7 +120,7 @@ export type HubSessionSpec = {
 
 export type HubControllerOptions = {
   events?: HubControllerEvents
-  /** A8 — collapse the 'auto' voice-provider setting to a concrete lane. */
+  /** A8 — pick the realtime provider to connect with. */
   resolveProvider?: () => VoiceProvider
   /** A9 — assemble the per-session system instruction (persona + about_user). */
   buildInstructions?: () => string
@@ -345,7 +345,7 @@ export class HubController {
   }
 
   /** The realtime provider to actually warm: the failover pick if we've switched to
-   *  it, otherwise the user/Auto-resolved one (Mac `effectiveProvider`). */
+   *  it, otherwise the Auto-resolved one (Mac `effectiveProvider`). */
   private effectiveProvider(): VoiceProvider {
     return this.fallbackProvider ?? this.resolveProvider()
   }

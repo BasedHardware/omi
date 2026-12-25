@@ -2,14 +2,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { applyPttSystemAudio, restoreSystemAudio, systemAudioActionFor } from './systemAudioMute'
 import { reduce, initialState, type PttEvent, type PttState } from './machine'
-import { setPreferences } from '../preferences'
 import type { AudioStats } from './gate'
 
 // PTT system-audio muting (Track 2 A4). The contract these tests lock in:
-//   * MUTE fires at capture-START and only when the pttMuteSystemAudio pref
-//     resolves true (undefined ⇒ true, the macOS-faithful default).
+//   * MUTE fires at capture-START.
 //   * RESTORE fires on EVERY capture-END path — release, cancel, watchdog/error,
-//     unmount — and is NEVER pref-gated. A mute is always undone.
+//     unmount. A mute is always undone.
 // The "is audio actually playing / did the user already mute it themselves /
 // idempotence" half of the contract is enforced inside the native helper
 // (src/main/audio/helper/Program.cs), which can't run headlessly — see the PR
@@ -22,7 +20,6 @@ beforeEach(() => {
   mute.mockClear()
   restore.mockClear()
   localStorage.clear()
-  setPreferences({ pttMuteSystemAudio: undefined })
   ;(window as unknown as { omi: unknown }).omi = {
     muteSystemAudio: mute,
     restoreSystemAudio: restore
@@ -70,29 +67,10 @@ describe('systemAudioActionFor', () => {
   })
 })
 
-describe('applyPttSystemAudio — the pref gate', () => {
-  it('mutes at capture-start by default (pref unset)', () => {
+describe('applyPttSystemAudio — capture start', () => {
+  it('mutes at capture-start', () => {
     run([{ type: 'HOLD_START' }])
     expect(mute).toHaveBeenCalledTimes(1)
-  })
-
-  it('mutes when the pref is explicitly on', () => {
-    setPreferences({ pttMuteSystemAudio: true })
-    run([{ type: 'HOLD_START' }])
-    expect(mute).toHaveBeenCalledTimes(1)
-  })
-
-  it('does NOT mute when the pref is off', () => {
-    setPreferences({ pttMuteSystemAudio: false })
-    run([{ type: 'HOLD_START' }])
-    expect(mute).not.toHaveBeenCalled()
-  })
-
-  it('still restores when the pref is off — restore is unconditional', () => {
-    setPreferences({ pttMuteSystemAudio: false })
-    run([{ type: 'HOLD_START' }, { type: 'CANCEL' }])
-    expect(mute).not.toHaveBeenCalled()
-    expect(restore).toHaveBeenCalledTimes(1)
   })
 })
 
@@ -181,7 +159,6 @@ describe('applyPttSystemAudio — no bridge', () => {
 
 describe('restoreSystemAudio', () => {
   it('is unconditional and repeatable (the unmount backstop)', () => {
-    setPreferences({ pttMuteSystemAudio: false })
     restoreSystemAudio()
     restoreSystemAudio()
     expect(restore).toHaveBeenCalledTimes(2)
