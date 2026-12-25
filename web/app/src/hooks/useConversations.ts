@@ -17,7 +17,7 @@ import {
 // Cache entry structure
 interface CacheEntry {
   conversations: Conversation[];
-  offset: number;
+  offset: number; // where the next page starts
   hasMore: boolean;
 }
 
@@ -158,7 +158,9 @@ export function useConversations(
         }
         setError(null);
 
+        let serverPage: { storageRows: number; hasMore: boolean } | undefined;
         const data = await getConversations({
+          onPage: (page) => (serverPage = page),
           limit,
           offset: currentOffset,
           statuses: params.statuses,
@@ -181,14 +183,18 @@ export function useConversations(
         });
 
         // Use functional update to avoid conversations in dependency array
-        const hasMoreData = data.length === limit;
+        // A page that moved past nothing cannot be continued, whatever it says.
+        const hasMoreData = serverPage
+          ? serverPage.hasMore && serverPage.storageRows > 0
+          : data.length === limit;
+        const nextOffset = currentOffset + (serverPage?.storageRows ?? limit);
         setHasMore(hasMoreData);
-        setOffset(currentOffset);
+        setOffset(nextOffset);
 
         setConversations((prev) => {
           const newConversations = append ? [...prev, ...sorted] : sorted;
           // Save to cache
-          setToCache(key, newConversations, currentOffset, hasMoreData);
+          setToCache(key, newConversations, nextOffset, hasMoreData);
           return newConversations;
         });
       } catch (err) {
@@ -326,8 +332,8 @@ export function useConversations(
   const loadMore = useCallback(async () => {
     if (loading || !hasMore) return;
 
-    await fetchConversations(offset + limit, true);
-  }, [loading, hasMore, offset, limit, fetchConversations]);
+    await fetchConversations(offset, true);
+  }, [loading, hasMore, offset, fetchConversations]);
 
   // Refresh conversations (reset and reload)
   const refresh = useCallback(async () => {

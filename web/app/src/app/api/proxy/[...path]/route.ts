@@ -8,6 +8,8 @@ const FORWARDED_RESPONSE_HEADERS = [
   'X-Omi-Memory-Device-Scope-Supported',
   'X-Omi-Memory-Next-Cursor',
   'X-Omi-List-Truncated',
+  'X-Omi-Conversation-Page-Size',
+  'X-Omi-Has-More',
 ];
 
 function forwardedResponseHeaders(response: Response, initial?: HeadersInit): Headers {

@@ -77,3 +77,20 @@ def test_unsafe_continuation(scan, resume):
 def test_scan_cap(scan):
     lookup, offsets = scan
     lookup([(OTHER, {})] * len(offsets), offsets, 3)
+
+
+@pytest.mark.parametrize("command,path", [("memory", "memories"), ("conversation", "conversations")])
+@pytest.mark.parametrize("headers,code", [(TRUNCATED, 3), ({}, 0)])
+def test_list_does_not_print_an_unfinished_read_as_no_results(
+    authed_profile, respx_mock, monkeypatch, capsys, command, path, headers, code
+):
+    monkeypatch.setattr("sys.argv", ["omi", "--json", command, "list"])
+    respx_mock.get(f"/v1/dev/user/{path}").mock(return_value=httpx.Response(200, json=[], headers=headers))
+    if code:
+        with pytest.raises(SystemExit) as exc:
+            main()
+        assert exc.value.code == code
+        assert not capsys.readouterr().out
+    else:
+        main()
+        assert json.loads(capsys.readouterr().out) == []

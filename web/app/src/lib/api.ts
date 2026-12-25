@@ -198,6 +198,11 @@ export interface GetConversationsParams {
   endDate?: Date;
   folderId?: string;
   starred?: boolean;
+  /**
+   * How far the server moved through stored rows, and whether more follow. It skips
+   * hidden rows, so the number of conversations returned says neither.
+   */
+  onPage?: (page: { storageRows: number; hasMore: boolean }) => void;
 }
 
 /** Flags owned by Omi's flag store for this account; unlisted keys keep reading PostHog. */
@@ -242,6 +247,7 @@ export async function getConversations(
     endDate,
     folderId,
     starred,
+    onPage,
   } = params;
 
   const queryParams = new URLSearchParams({
@@ -267,7 +273,14 @@ export async function getConversations(
     queryParams.set('starred', starred.toString());
   }
 
-  return fetchWithAuth<Conversation[]>(`/v1/conversations?${queryParams}`);
+  const { data, response } = await fetchWithAuthResponse<Conversation[]>(
+    `/v1/conversations?${queryParams}`,
+  );
+  const storageRows = response.headers.get('X-Omi-Conversation-Page-Size');
+  const hasMore = response.headers.get('X-Omi-Has-More');
+  if (storageRows !== null && hasMore !== null)
+    onPage?.({ storageRows: Number(storageRows), hasMore: hasMore === 'true' });
+  return data;
 }
 
 /**

@@ -249,6 +249,27 @@ describe('useConversations', () => {
     expect(ids(result.current.conversations)).toContain('c50');
   });
 
+  it('follows the server past hidden rows instead of counting what it can see', async () => {
+    vi.mocked(getConversations)
+      .mockImplementationOnce(async (params) => {
+        params?.onPage?.({ storageRows: 200, hasMore: true });
+        return page(0, 3) as never;
+      })
+      .mockImplementationOnce(async (params) => {
+        params?.onPage?.({ storageRows: 7, hasMore: false });
+        return page(200, 5) as never;
+      });
+    const { result } = renderHook(() => useConversations({ limit: 50 }));
+    await waitFor(() => expect(result.current.conversations).toHaveLength(3));
+    expect(result.current.hasMore).toBe(true);
+    await act(async () => {
+      await result.current.loadMore();
+    });
+    expect(vi.mocked(getConversations).mock.calls.at(-1)![0]?.offset).toBe(200);
+    expect(result.current.conversations).toHaveLength(8);
+    expect(result.current.hasMore).toBe(false);
+  });
+
   it.each([undefined, null, 'processing'])(
     'keeps legacy processing visible and polling for home_step=%s',
     async (home_step) => {

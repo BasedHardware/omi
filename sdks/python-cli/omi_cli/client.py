@@ -122,7 +122,11 @@ class OmiClient:
     # ------------------------------------------------------------------
 
     def get(self, path: str, *, params: Optional[Mapping[str, Any]] = None) -> Any:
-        return self._request("GET", path, params=params)
+        body, headers = self._request("GET", path, params=params, with_headers=True)
+        # The server ran out of time before the first row; an empty list would be a wrong answer.
+        if body == [] and headers.get("X-Omi-List-Truncated", "").strip().lower() == "true":
+            raise ServerError(message="The Omi API could not finish this read. Retry, or ask for a smaller range.")
+        return body
 
     def find_by_id(self, path: str, item_id: str, label: str, *, page_size: int, max_pages: int) -> dict[str, Any]:
         """Scan developer lists without treating a budget stop as proof of absence."""

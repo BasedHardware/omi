@@ -142,7 +142,14 @@ def _response_json(response: requests.Response):
             f"Omi API request failed (HTTP {response.status_code})",
             response=response,
         ) from None
-    return response.json()
+    data = response.json()
+    # The server ran out of time before the first row. "No results" would be a wrong answer.
+    if data == [] and response.headers.get("X-Omi-List-Truncated") == "true":
+        raise requests.HTTPError(
+            "Omi API could not finish this read in time. Retry, or ask for a smaller range.",
+            response=response,
+        )
+    return data
 
 
 def _parse_categories(categories, category_cls: type, logger: logging.Logger) -> list:

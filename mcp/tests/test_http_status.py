@@ -42,3 +42,18 @@ def test_successful_json_is_preserved(monkeypatch, method, operation):
     response._content = b'{"id":"fixture-id"}'
     monkeypatch.setattr(server.requests, method, lambda *args, **kwargs: response)
     assert operation() == {"id": "fixture-id"}
+
+
+@pytest.mark.parametrize("truncated", [True, False])
+def test_an_unfinished_read_is_not_an_empty_answer(monkeypatch, truncated):
+    response = requests.Response()
+    response.status_code = 200
+    response._content = b"[]"
+    if truncated:
+        response.headers["x-omi-list-truncated"] = "true"
+    monkeypatch.setattr(server.requests, "get", lambda *args, **kwargs: response)
+    if truncated:
+        with pytest.raises(requests.HTTPError, match="could not finish"):
+            server.get_conversations(LOGGER, "synthetic-key")
+    else:
+        assert server.get_conversations(LOGGER, "synthetic-key") == []
