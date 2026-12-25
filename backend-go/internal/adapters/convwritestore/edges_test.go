@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"cloud.google.com/go/firestore"
-
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/apix/apixtest"
 )
@@ -225,9 +223,11 @@ func TestDelete(t *testing.T) {
 // A row at the document limit has no room for one more field.
 func TestDeleteOfAFullRow(t *testing.T) {
 	f := open(t, nil)
+	f.seed(t, "full", row{"right": strings.Repeat("x", 500<<10)})
+	m := f.read(t, "full")
 	fill := func(size int) error {
-		f.seed(t, "full", nil)
-		_, err := f.bench.Raw.Doc("users/owner/conversations/full").Set(t.Context(), row{"left": strings.Repeat("x", size), "right": strings.Repeat("x", 500<<10)}, firestore.MergeAll)
+		m["left"] = strings.Repeat("x", size)
+		_, err := f.bench.Raw.Doc("users/owner/conversations/full").Set(t.Context(), m)
 		return err
 	}
 	low, high := 500<<10, 600<<10
@@ -243,12 +243,12 @@ func TestDeleteOfAFullRow(t *testing.T) {
 	}
 	f.ports.outcome = "held_deferred"
 	f.send(t, "DELETE", "full", "", 503)
-	if m := f.read(t, "full"); m["structured"] == nil || m["transcript_segments"] == nil {
+	if m = f.read(t, "full"); m["structured"] == nil || m["transcript_segments"] == nil {
 		t.Fatal("a held delete dropped content")
 	}
 	f.ports.outcome = "tombstoned"
 	f.send(t, "DELETE", "full", "", 204)
-	m := f.read(t, "full")
+	m = f.read(t, "full")
 	if m["deleted"] != true || m["structured"] != nil || m["transcript_segments"] != nil || !f.bench.Exists(t, "users/owner/deleted_conversations/full") {
 		t.Fatal("the row is not hidden with its marker")
 	}

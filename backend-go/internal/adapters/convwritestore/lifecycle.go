@@ -36,15 +36,14 @@ func (s Store) remove(ctx context.Context, c apix.Call, r request) (apix.Output,
 	}); err != nil {
 		return apix.Output{}, err
 	}
-	commit := func(drop bool) error {
-		return s.DB.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
+	for _, drop := range []bool{false, true} {
+		err = s.DB.Fenced(ctx, c, uid, func(tx *docstore.Tx) error {
 			return s.arm(tx, uid, r, path, marker, observed, drop, now, &outcome)
 		})
-	}
-	err = commit(false)
-	if _, full := errors.AsType[*docstore.DocumentSizeError](err); full && outcome == "tombstoned" {
 		// A row at the size limit has no room for the flag. The purge erases its content next anyway.
-		err = commit(true)
+		if _, full := errors.AsType[*docstore.DocumentSizeError](err); !full || outcome != "tombstoned" {
+			break
+		}
 	}
 	if err != nil {
 		return apix.Output{}, err
