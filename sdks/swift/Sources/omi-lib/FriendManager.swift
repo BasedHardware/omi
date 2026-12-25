@@ -273,12 +273,15 @@ extension FriendManager: BluetoothScannerDelegate {
     func connectToDevice(device: Friend) {
         let deviceUUID = device.id
         bleManager!.reconnect(to: deviceUUID)
-        self.connectionCompletion?(true)
         self.startRecordingWhenReady(device: device)
     }
 }
 
 extension FriendManager: BLEManagerDelegate {
+    func connected() {
+        connectionCompletion?(true)
+    }
+
     func lostConnection() {
         connectionCompletion?(false)
     }

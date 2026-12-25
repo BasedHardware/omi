@@ -21,6 +21,7 @@ enum BLEStatus {
 }
 
 protocol BLEManagerDelegate: AnyObject {
+    func connected()
     func lostConnection()
 }
 
@@ -108,6 +109,13 @@ extension BLEManager : CBCentralManagerDelegate {
         log.info("Did connect to peripheral with identifier: \(peripheral.identifier)")
         peripheral.delegate = self
         peripheral.discoverServices(nil)
+        self.delegate?.connected()
+    }
+
+    func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: (any Error)?) {
+        log.info("Failed to connect to \(peripheral)")
+        status = .disconnected
+        self.delegate?.lostConnection()
     }
     
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, timestamp: CFAbsoluteTime, isReconnecting: Bool, error: (any Error)?) {
