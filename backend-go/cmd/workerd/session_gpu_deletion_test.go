@@ -36,10 +36,12 @@ func TestGPUResultAfterDeletion(t *testing.T) {
 		"broken merge": {"conversations/bound", map[string]any{"deleted": true, "sync_merged_into": "absent"}, "invalid_binding", session.Complete},
 		"read again":   {"", nil, "allow", session.Complete},
 		"unreadable":   {"", nil, "unavailable", session.Pending},
+		"audio waits":  {"", nil, "unavailable", session.Pending},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			k := newKeptAudio(t, name != "audio")
+			keep := name != "audio" && name != "audio waits"
+			k := newKeptAudio(t, keep)
 			reg := prometheus.NewRegistry()
 			k.gpu.store.ObserveDeletion = newDeletionMetrics(reg)
 			k.exec("UPDATE sessions SET conversation_id='bound'")
@@ -80,7 +82,7 @@ func TestGPUResultAfterDeletion(t *testing.T) {
 			if got := deletionTimes(t, reg); !maps.Equal(got, map[string]float64{"gpu_result/find": total, "gpu_result/read": total}) {
 				t.Fatalf("times %v, want %v each", got, total)
 			}
-			if got := k.bucket.names(); got != map[bool]string{true: k.prefix + "audio"}[name != "audio"] {
+			if got := k.bucket.names(); got != map[bool]string{true: k.prefix + "audio"}[keep || tc.state == session.Pending] {
 				t.Fatalf("a spent result object stays, or the source is gone: %q", got)
 			}
 			k.wantUsage(tc.state == session.Complete)
