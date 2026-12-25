@@ -21,6 +21,7 @@ import type {
 } from '@/types/apps';
 import { AppCard } from './AppCard';
 import { connectorTabFromParam, type ConnectorTab } from '@/lib/connectors';
+import { onCacheClear } from '@/lib/cache';
 import { AppGridSection } from './AppGridSection';
 import { ConnectedServices } from './ConnectedServices';
 import { PageToolbar } from '@/components/layout/PageToolbar';
@@ -38,6 +39,10 @@ interface AppsCache {
 
 const appsCache: Partial<AppsCache> = {};
 const CACHE_TTL = 5 * 60 * 1000; // 5 minutes
+
+onCacheClear(() => {
+  for (const key of Object.keys(appsCache) as (keyof AppsCache)[]) delete appsCache[key];
+});
 
 function isCacheValid(key: keyof AppsCache): boolean {
   if (!appsCache.timestamp) return false;

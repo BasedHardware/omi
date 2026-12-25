@@ -26,6 +26,7 @@ import {
   generateAppDescriptionAndEmoji,
   getInstalledApps,
 } from '@/lib/api';
+import { cacheSession } from '@/lib/cache';
 import { auth } from '@/lib/firebase';
 import type { App } from '@/types/apps';
 import type { Conversation, AppResponse } from '@/types/conversation';
@@ -239,6 +240,7 @@ export function GenerateSummaryButton({
 
     setCreatingTemplate(true);
     setError(null);
+    const isCurrentSession = cacheSession();
 
     try {
       // Generate description and emoji using AI (matches mobile app behavior)
@@ -249,6 +251,7 @@ export function GenerateSummaryButton({
 
       // Generate icon from emoji using canvas
       const iconFile = await generateEmojiIcon(emoji);
+      if (!isCurrentSession()) return;
 
       // Create the template app (matching mobile app's payload structure)
       const appData = {
@@ -266,6 +269,7 @@ export function GenerateSummaryButton({
       };
 
       const { app_id } = await createApp(appData, iconFile);
+      if (!isCurrentSession()) return;
 
       // Try to auto-enable the newly created template (non-critical)
       // The app is already owned by the user, so it should work even if enable fails
@@ -275,6 +279,7 @@ export function GenerateSummaryButton({
         console.warn('Failed to auto-enable template (non-critical):', enableErr);
         // Continue anyway - the app was created successfully
       }
+      if (!isCurrentSession()) return;
 
       // Close dropdown and notify parent to refresh
       handleClose();

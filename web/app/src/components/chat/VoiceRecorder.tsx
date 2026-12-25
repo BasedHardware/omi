@@ -4,6 +4,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { Mic, Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { transcribeVoiceMessage } from '@/lib/api';
+import { cacheSession } from '@/lib/cache';
 
 type RecordingState = 'idle' | 'recording' | 'transcribing';
 
@@ -56,9 +57,14 @@ export function InlineVoiceRecorder({
 
   const startRecording = async () => {
     setError(null);
+    const isCurrentSession = cacheSession();
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!isCurrentSession()) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
 
       // Start recording
@@ -81,12 +87,13 @@ export function InlineVoiceRecorder({
         // Stop all tracks
         stream.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
+        if (!isCurrentSession()) return;
 
         // Process audio
         const audioBlob = new Blob(audioChunksRef.current, {
           type: mediaRecorder.mimeType || mimeType || 'audio/webm',
         });
-        await processAudio(audioBlob);
+        await processAudio(audioBlob, isCurrentSession);
       };
 
       mediaRecorder.start(100); // Collect data every 100ms
@@ -118,11 +125,12 @@ export function InlineVoiceRecorder({
     }
   };
 
-  const processAudio = async (audioBlob: Blob) => {
+  const processAudio = async (audioBlob: Blob, isCurrentSession: () => boolean) => {
     setState('transcribing');
 
     try {
       const transcript = await transcribeVoiceMessage(audioBlob);
+      if (!isCurrentSession()) return;
       if (transcript) {
         onTranscript(transcript);
       } else {
