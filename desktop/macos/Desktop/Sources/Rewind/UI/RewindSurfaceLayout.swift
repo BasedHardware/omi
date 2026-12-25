@@ -66,11 +66,6 @@ enum RewindSurfaceLayout {
   static func playerWidth(for availableWidth: CGFloat) -> CGFloat {
     headerWidth(for: availableWidth)
   }
-
-  /// Whether the two panels share a leading edge at this window width.
-  static func edgesCoincide(availableWidth: CGFloat) -> Bool {
-    abs(playerWidth(for: availableWidth) - headerWidth(for: availableWidth)) < 0.5
-  }
 }
 
 // MARK: - Where the photograph actually lands

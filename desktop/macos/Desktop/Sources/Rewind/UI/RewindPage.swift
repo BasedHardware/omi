@@ -43,18 +43,8 @@ struct RewindPage: View {
   /// Settings → Rewind.
   @AppStorage("rewindRetentionDays") private var retentionDays = 7
 
-  // Recording animation state
-  @State private var isRecordingPulsing = false
-  @State private var isSavingPulsing = false
-
   // Expanded transcript state
   @State private var isTranscriptExpanded = false
-
-  // Finish conversation button state
-  @State private var isFinishing = false
-  @State private var showSavedSuccess = false
-  @State private var showDiscarded = false
-  @State private var showError = false
 
   // Speaker naming state
   @State private var selectedSpeakerSegment: SpeakerSegment? = nil
@@ -67,28 +57,6 @@ struct RewindPage: View {
   /// Whether we're in search mode (has query or active search)
   private var isInSearchMode: Bool {
     viewModel.activeSearchQuery != nil || !viewModel.searchQuery.isEmpty
-  }
-
-  private var finishButtonText: String {
-    if isFinishing { return "Saving…" }
-    if showSavedSuccess { return "Saved!" }
-    if showDiscarded { return "Too Short" }
-    if showError { return "Failed" }
-    return "Finish Conversation"
-  }
-
-  private var finishButtonForeground: Color {
-    if showSavedSuccess { return Ink.surface }
-    if showDiscarded { return Ink.surface }
-    if showError { return Ink.surface }
-    return Ink.surface
-  }
-
-  private var finishButtonBackground: Color {
-    if showSavedSuccess { return Ink.listeningGreen }
-    if showDiscarded { return PageGlass.warning }
-    if showError { return Ink.errorRed }
-    return Ink.primary
   }
 
   /// Compute speaker names from the live speaker-person map
@@ -1534,170 +1502,6 @@ struct RewindPage: View {
             selectedSpeakerSegment = nil
           }
         )
-      }
-    }
-  }
-
-  // MARK: - Recording Bar
-
-  private func rewindRecordingBar(appState: AppState) -> some View {
-    HStack(spacing: OmiSpacing.md) {
-      // Content depends on state
-      if appState.isTranscribing {
-        // Transcript text + chevron (clickable to expand/collapse)
-        Button {
-          OmiMotion.withGated(.easeInOut(duration: 0.2)) {
-            isTranscriptExpanded.toggle()
-            if !isTranscriptExpanded {
-              LiveTranscriptMonitor.shared.clearSaved()
-            }
-          }
-        } label: {
-          HStack(spacing: OmiSpacing.xs) {
-            RecordingBarTranscriptText()
-            Image(systemName: isTranscriptExpanded ? "chevron.up" : "chevron.down")
-              .scaledFont(size: OmiType.micro, weight: .semibold)
-              .foregroundColor(Ink.secondary)
-          }
-          .padding(.horizontal, OmiSpacing.sm)
-          .padding(.vertical, OmiSpacing.xxs)
-          .background(
-            RoundedRectangle(cornerRadius: OmiChrome.badgeRadius)
-              .fill(Ink.rowFillHover.opacity(0.5))
-          )
-        }
-        .buttonStyle(.plain)
-
-        // Audio level waveforms (self-observing, won't re-render parent)
-        RecordingBarAudioLevels()
-
-        // Duration (self-observing, won't re-render parent)
-        RecordingBarDuration()
-      } else if appState.isSavingConversation {
-        // Saving indicator
-        ZStack {
-          Circle()
-            .fill(Ink.primary.opacity(0.3))
-            .frame(width: 24, height: 24)
-            .scaleEffect(isSavingPulsing ? 1.5 : 1.0)
-            .opacity(isSavingPulsing ? 0.0 : 0.6)
-
-          Image(systemName: "arrow.up.circle.fill")
-            .scaledFont(size: OmiType.subheading)
-            .foregroundColor(Ink.primary)
-            .scaleEffect(isSavingPulsing ? 1.1 : 1.0)
-        }
-        .omiAnimation(
-          .easeInOut(duration: 0.8)
-            .repeatForever(autoreverses: true),
-          value: isSavingPulsing
-        )
-        .onAppear { isSavingPulsing = true }
-        .onDisappear { isSavingPulsing = false }
-
-        Text("Saving conversation…")
-          .scaledFont(size: OmiType.body, weight: .medium)
-          .foregroundColor(Ink.primary)
-
-        ProgressView()
-          .controlSize(.small)
-      }
-
-      Spacer()
-
-      // Right: Finish Conversation button (when recording)
-      if appState.isTranscribing {
-        Button(action: {
-          handleFinish(appState: appState)
-        }) {
-          HStack(spacing: OmiSpacing.xs) {
-            if isFinishing {
-              ProgressView()
-                .controlSize(.small)
-            } else if showSavedSuccess {
-              Image(systemName: "checkmark")
-                .scaledFont(size: OmiType.caption, weight: .bold)
-            } else if showDiscarded {
-              Image(systemName: "xmark")
-                .scaledFont(size: OmiType.caption, weight: .bold)
-            } else if showError {
-              Image(systemName: "exclamationmark.triangle.fill")
-                .scaledFont(size: OmiType.caption)
-            }
-            Text(finishButtonText)
-              .scaledFont(size: OmiType.body, weight: .medium)
-          }
-          .foregroundColor(finishButtonForeground)
-          .padding(.horizontal, OmiSpacing.md)
-          .padding(.vertical, OmiSpacing.xs)
-          .background(Capsule().fill(finishButtonBackground))
-          .overlay(Capsule().stroke(Ink.separator, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .disabled(isFinishing || showSavedSuccess || showDiscarded || showError)
-        .help("Saves current conversation and starts a new one")
-      }
-
-    }
-    .padding(.horizontal, OmiSpacing.lg)
-    .padding(.vertical, OmiSpacing.sm)
-    .background(Ink.rowFillHover.opacity(0.8))
-  }
-
-  // MARK: - Audio Toggle
-
-  private func audioToggle(appState: AppState) -> some View {
-    ZStack {
-      Capsule()
-        .fill(appState.isTranscribing ? Ink.listeningGreen : Ink.errorRed)
-        .frame(width: 36, height: 20)
-
-      Circle()
-        .fill(Ink.surface)
-        .frame(width: 16, height: 16)
-        .shadow(color: .black.opacity(0.08), radius: 1, x: 0, y: 1)
-        .offset(x: appState.isTranscribing ? 8 : -8)
-        .omiAnimation(.easeInOut(duration: 0.15), value: appState.isTranscribing)
-    }
-    .onTapGesture {
-      appState.toggleTranscription()
-    }
-    .help(appState.isTranscribing ? "Audio is on - click to stop" : "Audio is off - click to start")
-  }
-
-  // MARK: - Finish Conversation
-
-  private func handleFinish(appState: AppState) {
-    guard !isFinishing else { return }
-    isFinishing = true
-    Task {
-      let result = await appState.finishConversation()
-      isFinishing = false
-      switch result {
-      case .saved, .busy:  // .busy: an in-flight rotation already owns the finish
-        OmiMotion.withGated(.easeInOut(duration: 0.3)) {
-          showSavedSuccess = true
-        }
-        try? await Task.sleep(for: .seconds(2.5))
-        OmiMotion.withGated(.easeInOut(duration: 0.3)) {
-          showSavedSuccess = false
-        }
-      case .discarded:
-        OmiMotion.withGated(.easeInOut(duration: 0.3)) {
-          showDiscarded = true
-        }
-        try? await Task.sleep(for: .seconds(2.5))
-        OmiMotion.withGated(.easeInOut(duration: 0.3)) {
-          showDiscarded = false
-        }
-      case .error:
-        OmiMotion.withGated(.easeInOut(duration: 0.3)) {
-          showError = true
-        }
-        try? await Task.sleep(for: .seconds(2.5))
-        OmiMotion.withGated(.easeInOut(duration: 0.3)) {
-          showError = false
-        }
       }
     }
   }
