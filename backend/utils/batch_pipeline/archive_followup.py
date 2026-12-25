@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import time
+from datetime import datetime, timezone
 
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
@@ -20,14 +21,21 @@ from utils.other.private_sync_get_metrics import Reader, object_get_reader
 
 logger = logging.getLogger(__name__)
 _next_counts = 0.0
+# Only new originals participate. A create-only upload can reuse a much older generation.
+_FIRST_CREATION = datetime(2026, 12, 25, 18, 51, tzinfo=timezone.utc)
 
 
-def patch(blob, uid, ids, uncertain, *, completed_empty=False, incomplete=False, legacy=False):
+def _load_original(blob, uid):
     if not blob.name.startswith((f'raw-mobile-batch/{uid}/', f'raw-sync/{uid}/')) or any(
         part in ('', '.', '..') for part in blob.name.split('/')
     ):
         raise ValueError('archive owner mismatch')
     blob.reload(timeout=5, retry=None)
+    return blob.time_created is not None and blob.time_created >= _FIRST_CREATION
+
+
+def patch(blob, uid, ids, uncertain, *, completed_empty=False, incomplete=False, legacy=False):
+    """Patch only the generation loaded and checked by deliver."""
     metadata = dict(blob.metadata or {})
     previous = links.final_ids(metadata)
     combined = sorted(previous | set(ids))
@@ -138,6 +146,22 @@ def deliver(client, bucket, snapshot):
         else:
             ref.delete(option=option)
         return
+    name = row['paths'][row.get('offset', 0)]
+    blob = bucket.blob(name, generation=row.get('generation'))
+    try:
+        eligible = _load_original(blob, uid)
+    except NotFound:
+        if time.time() - row.get('registered', row['since']) < 600:
+            raise
+        settle(client, snapshot, blob, set(), {}, False, False, row.get('partial', False))
+        return
+    if not eligible:
+        remaining = [path for path in row['paths'] if path != name]
+        if remaining:
+            ref.update({'paths': remaining, 'offset': 0, 'due': time.time()}, option=option)
+        else:
+            ref.delete(option=option)
+        return
     ids = set(row.get('ids', []))
     suppressed = row.get('suppressed', False)
     uncertain = row.get('uncertain', False)
@@ -169,12 +193,7 @@ def deliver(client, bucket, snapshot):
         if ledger.get('status') != 'completed' or proof == 'unknown' or (not authoritative and proof == 'empty'):
             attempts = row.get('attempts', 0) + 1
             delay = min(86400, 60 * 2 ** min(attempts, 11))
-            if time.time() - row.get('registered', row['since']) > 600 and not any(
-                bucket.blob(name).exists(timeout=5, retry=None) for name in row['paths']
-            ):
-                ref.delete(option=option)
-            else:
-                ref.update({'attempts': attempts, 'due': time.time() + delay}, option=option)
+            ref.update({'attempts': attempts, 'due': time.time() + delay}, option=option)
             return
         expiry = ledger.get('expires_at')
         ids.update(links.destinations(result))
@@ -197,13 +216,6 @@ def deliver(client, bucket, snapshot):
         return
     if not ids and not suppressed and (partial or not row.get('empty')) and row['state'] != 'unresolved':
         ref.update({**links.transition(row, 'waiting'), 'due': time.time() + 300}, option=option)
-        return
-    name = row['paths'][row.get('offset', 0)]
-    blob = bucket.blob(name, generation=row.get('generation'))
-    if row['state'] == 'unresolved' and not blob.exists(timeout=5, retry=None):
-        if time.time() - row.get('registered', row['since']) < 600:
-            raise NotFound('archive registration in progress')
-        settle(client, snapshot, blob, set(), {}, False, uncertain, partial)
         return
     edges = dict(row.get('edges', {}))
     for cid in ids:

@@ -1,5 +1,6 @@
 import asyncio
 from types import SimpleNamespace
+from datetime import timedelta
 from unittest.mock import Mock
 
 import pytest
@@ -51,6 +52,7 @@ def snapshot(ref):
 def bucket():
     blob = Mock(generation=4, metageneration=7, metadata={'conversation_id': 'hint'})
     blob.name = PATH
+    blob.time_created = follow._FIRST_CREATION
     return Mock(blob=Mock(return_value=blob)), blob
 
 
@@ -521,3 +523,40 @@ def test_joined_silence_uses_job_counts_for_member_replay():
         assert receipt['total_segments'] == 1
         assert links.evidence(receipt) == 'empty'
         assert links.evidence({**receipt, 'silent_segments': 0}) == 'unknown'
+
+
+@pytest.mark.parametrize('state', ['waiting', 'ready', 'unresolved'])
+@pytest.mark.parametrize('created', [None, follow._FIRST_CREATION - timedelta(microseconds=1)])
+def test_replayed_old_original_retires_before_ledger_or_patch(store, state, created):
+    ref = waiting(store, state=state, ids=['source'], waiting_expiry=1, partial=True)
+    b, blob = bucket()
+    blob.time_created = created
+    snap = snapshot(ref)
+    snap.reference = Mock()
+    follow.deliver(store, b, snap)
+    snap.reference.delete.assert_called_once_with(option=None)
+    snap.reference.update.assert_not_called()
+    blob.patch.assert_not_called()
+    blob.delete.assert_not_called()
+
+
+def test_new_original_replayed_after_delivery_keeps_label(store):
+    b, blob = bucket()
+    for _ in range(2):
+        ref = waiting(store, state='ready', ids=['source'], since=follow._FIRST_CREATION.timestamp() + 3600)
+        follow.deliver(store, b, snapshot(ref))
+        assert ref.path not in store.rows
+        assert links.final_ids(blob.metadata) == {'source'}
+    blob.patch.assert_called_once()
+
+
+def test_old_original_does_not_drop_new_sibling(store):
+    ref = waiting(store, paths=[PATH, PATH + '-new'], state='ready', ids=['source'])
+    b, blob = bucket()
+    blob.time_created = None
+    snap = snapshot(ref)
+    snap.reference = Mock()
+    follow.deliver(store, b, snap)
+    assert snap.reference.update.call_args.args[0]['paths'] == [PATH + '-new']
+    snap.reference.delete.assert_not_called()
+    blob.patch.assert_not_called()
