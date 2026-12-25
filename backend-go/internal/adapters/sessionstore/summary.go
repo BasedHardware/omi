@@ -21,13 +21,12 @@ const (
 	lateSummaryGap   = 30 * time.Minute
 )
 
-// reopenSummarySQL counts late rebuilds in summary_attempts. A conversation has one
-// session, so the limit is per conversation. Past it the words stay in the transcript
-// only, and summary_disposition='late_capped' marks the session. While a request waits,
-// summary_at is null and summary_retry_at keeps both the quiet period and the gap.
+// Summarize counts the late requests that the outbox took in summary_attempts. A
+// conversation has one session, so the limit is per conversation. Past it the words stay
+// in the transcript only, and summary_disposition='late_capped' marks the session. While a
+// request waits, summary_at is null and summary_retry_at keeps the quiet period and the gap.
 const reopenSummarySQL = `UPDATE sessions s SET
 	summary_disposition=CASE WHEN o.capped THEN 'late_capped' ELSE 'reopened' END,
-	summary_attempts=o.made+(s.summary_at IS NOT NULL AND NOT o.capped)::int,
 	summary_retry_at=CASE WHEN NOT o.capped THEN
 		GREATEST($3::timestamptz,s.summary_retry_at,CASE WHEN o.made>0 THEN s.summary_at+$5::interval END) END,
 	summary_at=CASE WHEN o.capped THEN s.summary_at END
@@ -123,8 +122,9 @@ func (s *Store) Summarize(ctx context.Context, a queue.Admitting, target Summary
 		defer cancel()
 	}
 	if disposition.Terminal() {
-		_, err = tx.Exec(ctx, `UPDATE sessions SET summary_at=clock_timestamp(), summary_retry_at=NULL
-			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id)
+		_, err = tx.Exec(ctx, `UPDATE sessions SET summary_at=clock_timestamp(), summary_retry_at=NULL,
+			summary_attempts=CASE WHEN $3 THEN COALESCE(summary_attempts,0)+1 ELSE summary_attempts END
+			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id, row.SummaryReopened && disposition != session.SummaryParked)
 	} else {
 		_, err = tx.Exec(ctx, `UPDATE sessions SET summary_retry_at=$3
 			WHERE uid=$1 AND session_id=$2`, a.Tenant(), id, now.Add(summaryBackoff))

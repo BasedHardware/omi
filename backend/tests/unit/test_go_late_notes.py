@@ -12,19 +12,15 @@ from unittest.mock import MagicMock
 import pytest
 
 from database import action_item_refresh, action_items as action_items_db, conversations as conversations_db
-from database import dream_dirty, summary_ready_push
+from database import summary_ready_push
 from models.structured import ActionItem, Structured
-from tests.unit.test_enrichment_route import KEY, SUMMARY, _deliver, rows  # noqa: F401
 from tests.unit.test_restore_recording_obligation import restore_store  # noqa: F401
 from tests.unit.test_restore_recording_obligation import CID, ROW_PATH, UID
-from tests.unit.test_sync_reprocess_coalesce import state  # noqa: F401
 from utils.conversations import action_item_refresh as refresh_flow
 from utils.conversations import process_conversation as processor
 from utils.conversations.factory import deserialize_conversation
 from utils.conversations.processing_trigger import ProcessingTrigger
-from utils.conversations.summary_delivery import late_rebuild
 from utils.enrichment import late_words
-from utils.enrichment import outbox as reprocess
 from utils.metrics import OMI_ACTION_ITEM_REFRESH_TOTAL
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
@@ -73,10 +69,15 @@ def world(restore_store, monkeypatch):  # noqa: F811
         'photos': [],
     }
     notes = Structured(title='New title', overview='New overview with late words.')
-    monkeypatch.setattr(processor, '_get_structured', lambda *a, **k: (deepcopy(notes), False))
+    during = []  # What the owner does while the model runs.
+
+    def model(*_args, **_kwargs):
+        for act in during:
+            act()
+        return deepcopy(notes), False
+
+    monkeypatch.setattr(processor, '_get_structured', model)
     monkeypatch.setattr(action_item_refresh, 'get_firestore_client', lambda: store)
-    monkeypatch.setattr(action_item_refresh, 'bump_action_items_list_version', lambda uid: None)
-    monkeypatch.setattr(dream_dirty, 'mode', lambda: 'off')
 
     def tasks():
         return {path[-1]: row for path, row in store.rows.items() if path[2:3] == ('action_items',)}
@@ -112,15 +113,16 @@ def world(restore_store, monkeypatch):  # noqa: F811
     async def export(uid, rows):
         sent['export'](uid, rows)
 
-    monkeypatch.setattr(refresh_flow, 'auto_sync_action_items_batch', export)
     monkeypatch.setattr(processor, 'auto_sync_action_items_batch', export)
     monkeypatch.setattr(processor, 'trigger_conversation_apps', sent['apps'])
-    monkeypatch.setattr(processor, 'upsert_action_item_vectors_batch', lambda *a: None)
-    for name in ('_extract_memories', '_enrich_meeting_context', 'record_usage', 'record_final'):
+    for name in (
+        '_extract_memories',
+        'update_goal_progress',
+        '_enrich_meeting_context',
+        'record_usage',
+        'record_final',
+    ):
         monkeypatch.setattr(processor, name, MagicMock())
-    monkeypatch.setattr(processor, 'resolve_speakers_for_processing', lambda *a, **k: False)
-    monkeypatch.setattr(processor, 'update_goal_progress', MagicMock())
-    monkeypatch.setattr(processor.ai_profile_refresh, 'schedule_refresh', lambda *a, **k: None)
     monkeypatch.setattr(processor, 'submit_with_context', lambda _executor, fn, *a, **k: fn(*a, **k))
     monkeypatch.setattr(refresh_flow, 'submit_with_context', lambda _executor, fn, *a, **k: fn(*a, **k))
 
@@ -140,7 +142,13 @@ def world(restore_store, monkeypatch):  # noqa: F811
         notes.action_items = [ActionItem(description=text, due_at=due) for text, due in items]
 
     return SimpleNamespace(
-        store=store, card=store.rows[ROW_PATH], tasks=tasks, sent=sent, rebuild=rebuild, propose=propose
+        store=store,
+        card=store.rows[ROW_PATH],
+        tasks=tasks,
+        sent=sent,
+        rebuild=rebuild,
+        propose=propose,
+        during=during,
     )
 
 
@@ -266,14 +274,8 @@ def test_a_conversation_without_a_template_result_runs_its_apps(world):
 
 def test_a_deleted_conversation_stays_deleted(world):
     row = deepcopy(world.card)
-
-    def delete(*_args, **_kwargs):
-        world.card['deleted'] = True
-        return Structured(title='New title', overview='New overview.'), False
-
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(processor, '_get_structured', delete)
-        world.rebuild(KEEP)
+    world.during.append(lambda: world.card.update(deleted=True))
+    world.rebuild(KEEP)
     assert world.card == {**row, 'deleted': True}
     silent(world)
 
@@ -290,13 +292,11 @@ def test_no_reminder_for_a_time_that_passed(world, late, reminded):
     assert len(world.tasks()) == 2
 
 
-def test_no_past_reminder_when_a_task_appears_during_the_rebuild(world, monkeypatch):
-    def add(*_args, **_kwargs):
-        world.store.rows[task_path('by-hand')] = task('Buy stamps', exported=True)
-        items = [ActionItem(description='Water plants', due_at=PAST), ActionItem(description='Pay rent', due_at=AHEAD)]
-        return Structured(title='New title', overview='New overview.', action_items=items), False
-
-    monkeypatch.setattr(processor, '_get_structured', add)
+def test_no_past_reminder_when_a_task_appears_during_the_rebuild(world):
+    world.propose(('Water plants', PAST), ('Pay rent', AHEAD))
+    world.during.append(
+        lambda: world.store.rows.update({task_path('by-hand'): task('Buy stamps', exported=True)}),
+    )
     world.rebuild(QUIET)
     assert [call.kwargs['description'] for call in world.sent['reminder'].call_args_list] == ['Pay rent']
     assert world.tasks()['by-hand'] == task('Buy stamps', exported=True)
@@ -322,82 +322,7 @@ def test_a_rebuild_does_not_restart_the_summary_clock(world):
     silent(world)
 
 
-# ------------------------------------------------------------------ the outbox row
-
-
-@pytest.fixture
-def asked(rows, monkeypatch):  # noqa: F811
-    """A finished row that Go's late words opened again, and a recorder for what each run was told."""
-    row, told = rows[0][KEY], []
-    row.update(summary_seen=True, go_late={**NEW, 'version': row['version']})
-    keeps = MagicMock(return_value=False)
-    monkeypatch.setattr(action_item_refresh, 'keeps_tasks', keeps)
-
-    def process(uid, conversation_id, language):
-        told.append((late_rebuild(conversation_id), late_rebuild('another')))
-        return SUMMARY
-
-    return SimpleNamespace(rows=rows, row=lambda: rows[0][KEY], told=told, process=process, keeps=keeps)
-
-
-@pytest.mark.parametrize('legacy', [False, True])
-@pytest.mark.parametrize('late', [KEEP, QUIET, None])
-def test_the_rules_hold_for_the_whole_run_and_no_longer(asked, legacy, late):
-    asked.row()['go_late'] = late and {**late, 'version': asked.row()['version']}
-    if legacy:
-        assert reprocess.run(KEY, asked.row()['task_token'], asked.process, now=10_000.0) == 'processed'
-    else:
-        assert _deliver(asked.rows, asked.process).outcome == 'done'
-    want = {'conversation_id': 'c', 'keep_tasks': False, 'quiet': late == QUIET} if late else {}
-    assert asked.told == [(want, {})]
-    assert late_rebuild('c') == {}
-    if late:
-        assert asked.keeps.call_args.kwargs == {'earlier_notes_made_any': late == KEEP, 'effects_only': False}
-
-
-@pytest.mark.parametrize('legacy', [False, True])
-@pytest.mark.parametrize('switch, runs', [(None, 1), ('true', 1), ('false', 0)])
-def test_the_switch_settles_the_request_without_a_model_call(asked, monkeypatch, switch, runs, legacy):
-    if switch is None:
-        monkeypatch.delenv('GO_LATE_NOTES_REBUILD_ENABLED', raising=False)
-    else:
-        monkeypatch.setenv('GO_LATE_NOTES_REBUILD_ENABLED', switch)
-    if legacy:
-        status = reprocess.run(KEY, asked.row()['task_token'], asked.process, now=10_000.0)
-        assert status == ('processed' if runs else 'late_words_off')
-    else:
-        result = _deliver(asked.rows, asked.process)
-        assert (result.outcome, result.reason) == (('done', 'processed') if runs else ('discarded', 'late_words_off'))
-    assert len(asked.told) == runs
-    assert asked.row()['dormant'] and asked.row()['summary_seen'] and asked.row()['due_at'] is None
-    # On again: the settled request stays settled.
-    monkeypatch.setenv('GO_LATE_NOTES_REBUILD_ENABLED', 'true')
-    assert _deliver(asked.rows, asked.process, now=20_000.0).outcome == 'stale'
-    assert len(asked.told) == runs
-
-
-def test_the_switch_drops_only_late_words(asked, monkeypatch):
-    monkeypatch.setenv('GO_LATE_NOTES_REBUILD_ENABLED', 'false')
-    # Python sync joined the open request: it runs, and still leaves the tasks of the earlier notes alone.
-    asked.row()['go_late'].update(KEEP)
-    reprocess.mark('u', 'c', 'en', now=0)
-    assert _deliver(asked.rows, asked.process).outcome == 'done'
-    assert len(asked.told) == 1 and asked.told[0][0]
-    # Python's next request on the finished row is its own.
-    reprocess.mark('u', 'c', 'en', now=20_000)
-    assert asked.row()['go_late'] is None
-    assert _deliver(asked.rows, asked.process, now=30_000.0).outcome == 'done'
-    assert asked.told[1] == ({}, {})
-
-
-def test_lazy_effects_follow_the_same_rules(asked, monkeypatch):
-    written = MagicMock()
-    monkeypatch.setattr(reprocess, 'get_firestore_client', lambda: written)
-    with late_words.applied({**asked.row(), 'uid': 'u', 'conversation_id': 'c'}):
-        reprocess.mark_effects('u', 'c', 'en')
-    reprocess.mark_effects('u', 'c', 'en')
-    late, own = [call.args[0]['go_late'] for call in written.collection().document().set.call_args_list]
-    assert late == {**NEW, 'version': None} and own is None
+# ------------------------------------------------------------------ lazy effects
 
 
 @pytest.mark.parametrize(

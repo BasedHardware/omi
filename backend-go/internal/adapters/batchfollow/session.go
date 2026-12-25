@@ -142,6 +142,11 @@ func summaryDisposition(kind session.Kind, current, old document, replay bool) (
 	if kind == session.NativeRecord && (session.RetainedCapture(current) || current["record_lane_owner"] != session.RecordLaneOwner) {
 		return session.SummaryDeferred, true // Go still owes this revision after handback.
 	}
+	if waits := field[document](old, "go_late"); !replay && old["dormant"] != true && waits["waiting"] == true && waits["version"] == old["version"] {
+		// Python holds the last late request for the next day (its daily limit). That run
+		// reads the whole conversation, so these words need no request of their own.
+		return session.SummaryParked, true
+	}
 	// Only the same session or the finalization owner keeps dormancy
 	// closed. A new session can reopen an ordinary Python settlement.
 	if outboxParked(old) || (old["dormant"] == true && (replay || old["finalization_owner_parked"] == true)) {
@@ -303,12 +308,17 @@ func reopenParked(old, current document, row session.Session) document {
 //
 // quiet: the words landed over a day after the conversation ended, too late to announce.
 //
-// version: set when late words alone made the request. Python's off switch drops only that
-// version, never an open request that the late words joined.
+// extra: the notes were finished once already, so Python's shared daily limit applies.
+//
+// version: set when late words alone made the request. Python's off switch and daily limit
+// apply only to that version, never to an open request that the late words joined.
 func lateRequest(current, old document, row session.Session, version any) document {
 	request := document{"tasks": "new", "version": nil,
 		"quiet": row.LastResultAt.Sub(field[time.Time](current, "finished_at")) > lateQuietAfter}
-	made := field[[]any](field[document](current, "structured"), "action_items")
+	notes := field[document](current, "structured")
+	request["extra"] = current["summary_completed_at"] != nil || current["summary_output_present"] == true ||
+		strings.TrimSpace(field[string](notes, "overview")) != ""
+	made := field[[]any](notes, "action_items")
 	if len(made) > 0 || current["action_item_refresh"] != nil || current["user_action_items_revision"] != nil {
 		request["tasks"] = "keep"
 	}

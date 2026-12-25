@@ -140,7 +140,7 @@ func TestLateWordsAskForNotesOnceAfterTheQuietPeriod(t *testing.T) {
 	// A later piece moves the quiet period, although every chunk arrived days ago.
 	b.words("third", 3)
 	b.publish(b.now.Add(5*time.Minute), nil)
-	if got := b.state(); got.asked || got.mark != "reopened" || got.late != 1 {
+	if got := b.state(); got.asked || got.mark != "reopened" || got.late != 0 {
 		t.Fatalf("reopened: %+v", got)
 	}
 	if b.sealed() {
@@ -155,7 +155,7 @@ func TestLateWordsAskForNotesOnceAfterTheQuietPeriod(t *testing.T) {
 	if row := b.out.rows[0]; !row.SummaryReopened || row.Revision != 3 || row.Flushed != 3 {
 		t.Fatalf("request: %+v", row)
 	}
-	if n := b.poll(b.now.Add(24 * time.Hour)); n != 0 || !b.state().asked || !b.sealed() {
+	if n := b.poll(b.now.Add(24 * time.Hour)); n != 0 || !b.state().asked || b.state().late != 1 || !b.sealed() {
 		t.Fatalf("asked %d more times, or the seal never closes", n)
 	}
 }
@@ -203,7 +203,7 @@ func TestOnlyNewWordsReopenNotes(t *testing.T) {
 		}
 		// The writer had stored the words, so the retry flushes nothing new but still owes the notes.
 		b.publish(b.now, nil)
-		if got := b.state(); got.asked || got.late != 1 {
+		if got := b.state(); got.asked || got.mark != "reopened" {
 			t.Fatalf("retry: %+v", got)
 		}
 	})
@@ -218,6 +218,31 @@ func TestOnlyNewWordsReopenNotes(t *testing.T) {
 	})
 }
 
+func TestWordsThatMakeNoLateRequestAreNotCounted(t *testing.T) {
+	b := newLateBench(t)
+	for i, tc := range []struct {
+		disposition session.SummaryDisposition
+		late        int64
+	}{
+		{session.SummaryParked, 0},          // Refused, or it joined a run that waits for the daily limit.
+		{session.SummaryAlreadyAccepted, 1}, // The outbox took it, and SQL lost the receipt.
+		{session.SummaryAccepted, 2},
+	} {
+		b.words(string(rune('a'+i)), int64(i)+2)
+		at := b.now.Add(time.Duration(i) * time.Hour)
+		b.publish(at, nil)
+		b.out.disposition = tc.disposition
+		if n := b.poll(at.Add(lateSummaryGap + time.Minute)); n != 1 || !b.state().asked || b.state().late != tc.late {
+			t.Fatalf("%v: asked %d times, %+v", tc.disposition, n, b.state())
+		}
+	}
+	// The first notes of a session are never late.
+	b.exec(`UPDATE sessions SET summary_at=NULL,summary_disposition=NULL,summary_attempts=NULL`)
+	if n := b.poll(b.now.Add(24 * time.Hour)); n != 1 || b.state().late != 0 {
+		t.Fatalf("first request: %+v", b.state())
+	}
+}
+
 func TestLateNotesAreSpacedAndLimitedPerConversation(t *testing.T) {
 	b := newLateBench(t)
 	at := b.now
@@ -229,7 +254,7 @@ func TestLateNotesAreSpacedAndLimitedPerConversation(t *testing.T) {
 		if i > 0 {
 			wait = lateSummaryGap // The last request was made at this same moment.
 		}
-		if got.asked || got.late != i+1 || got.retry == nil || got.retry.Sub(at).Round(time.Minute) != wait {
+		if got.asked || got.late != i || got.retry == nil || got.retry.Sub(at).Round(time.Minute) != wait {
 			t.Fatalf("rebuild %d: %+v, want a wait of %v", i+1, got, wait)
 		}
 		at = at.Add(wait + time.Second)

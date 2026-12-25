@@ -15,6 +15,7 @@ Mirrors ``utils.enrichment.outbox.run`` outcome for outcome, with every settleme
 | empty first summary | DEFERRED not_due (``empty_output``) | ``defer`` at +``ENRICHMENT_EMPTY_OUTPUT_BACKOFF_SECONDS`` (120s) |
 | unreadable transcript | DISCARDED transcript_unreadable | ``ack`` parks dormant; ciphertext untouched |
 | late words, switch off | DISCARDED late_words_off | ``ack``: retire, or keep the earlier summary's receipt |
+| late words, over the day's limit | DEFERRED | the claim: due the next day, no lease or attempt (``late_words.admit``) |
 | callback pending | RETRY callback_pending | ``release``: 409, the queue retry claims again |
 | transient Firestore / gateway fault | RETRY dependency_warming | ``release``: 409, the queue retry claims again |
 

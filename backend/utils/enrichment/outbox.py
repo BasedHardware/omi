@@ -611,6 +611,8 @@ def mark_update(
             if sync_hold and not merge_hold:
                 row['sync_hold_requested'] = True
             return row, ({**row, '_wake': False}, True)
+        if old:
+            old = late_words.joined(old, now=current)
         row = dict(old or {})
         row.pop('_wake', None)  # Dispatch intent belongs to this CAS result, not its persisted replay.
         row.update(
@@ -753,6 +755,7 @@ def expedite_update(now: float) -> Callable[[Row | None], tuple[Row | None, Row 
             not old
             or old.get('dormant')
             or parked(old)
+            or (old.get('go_late') or {}).get('waiting')  # The daily limit owns this row's next wake.
             or old.get('summary_blocked_reason') in summary_delivery.EMPTY_BLOCKED_REASONS
             or float(old.get('lease_until') or 0) > now
             or float(old.get('due_at') or 0) <= now
@@ -869,7 +872,10 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
     expired_sources = []
     claim_owner = []
 
+    late_skip: list[str | None] = [None]  # The final attempt's answer.
+
     def claim(old: Row | None) -> tuple[Row | None, tuple[str, Row | None]]:
+        late_skip[0] = None
         stamps.clear()
         expired_sources.clear()
         claim_owner.clear()
@@ -907,6 +913,9 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
             # Settle it as the enrichment consumer does.
             receipt = {**row, **summary_receipt_fields(row, current)} if row.get('summary_seen') else None
             return receipt, ('late_words_off', None)
+        row, late_skip[0] = late_words.admit(row, get_firestore_client(), None, now=current)
+        if late_skip[0]:
+            return row, ('deferred', row)
         first_summary = first_summary_pending(row)
         lease_seconds = FIRST_SUMMARY_LEASE_SECONDS if first_summary else LEASE_SECONDS
         row.update(lease_until=current + lease_seconds, owner=owner)
@@ -914,6 +923,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
 
     status, row = _mutate(document_id, claim)
     record_summary_stamps(stamps)
+    late_words.record_skipped(late_skip[0])
     if expired_sources:
         record_notes_hold.record_timeout(get_firestore_client(), claim_owner[0], expired_sources, now=current)
     if status in {'deferred', 'busy'}:
@@ -1459,7 +1469,7 @@ def sweep(
             else:
                 status, row = mutate(snapshot.id, prepare_repair)
             if status == 'parked':
-                age_gate.record_parked()
+                age_gate.record_parked(candidate)
             if status == 'expired' and 'expired' in counts:
                 counts['expired'] += 1
             if status == 'check' and row is not None:

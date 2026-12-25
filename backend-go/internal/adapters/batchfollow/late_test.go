@@ -3,6 +3,7 @@ package batchfollow
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -174,6 +175,59 @@ func TestLateRequestRemembersTheEarlierNotes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOnlyFinishedNotesMakeAnExtraRun(t *testing.T) {
+	for name, tc := range map[string]struct {
+		card  document
+		extra bool
+	}{
+		"title only":      {card: document{"structured": document{"title": "Clip", "overview": " "}, "summary_output_present": false}},
+		"overview":        {card: document{"structured": document{"overview": "Notes."}}, extra: true},
+		"output recorded": {card: document{"summary_output_present": true}, extra: true},
+		"finished once":   {card: document{"summary_completed_at": 5.0}, extra: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newLateBench(t)
+			b.merge(b.card, tc.card)
+			b.words()
+			b.enqueue(session.SummaryAccepted)
+			if late := field[document](b.get(b.outbox), "go_late"); late["extra"] != tc.extra {
+				t.Fatalf("marks: %v", late)
+			}
+		})
+	}
+}
+
+// Python holds a run past its daily limit until the next day. Later words change nothing.
+func TestWordsJoinARunThatWaitsForTheNextDay(t *testing.T) {
+	b := newLateBench(t)
+	b.words()
+	b.enqueue(session.SummaryAccepted)
+	wait := func() document {
+		row := b.get(b.outbox)
+		late := maps.Clone(field[document](row, "go_late"))
+		late["waiting"] = true
+		b.merge(b.outbox, document{"go_late": late, "due_at": epochSeconds(b.now.Add(24 * time.Hour)), "task_token": strings.Repeat("a", 32)})
+		return b.get(b.outbox)
+	}
+	waiting := wait()
+	b.enqueue(session.SummaryAlreadyAccepted) // SQL lost the receipt of the request that waits.
+	b.words()
+	wakes := len(b.wakes)
+	for range 2 {
+		b.enqueue(session.SummaryParked)
+	}
+	if row := b.get(b.outbox); !maps.EqualFunc(row, waiting, func(x, y any) bool { return fmt.Sprint(x) == fmt.Sprint(y) }) || len(b.wakes) != wakes {
+		t.Fatalf("the waiting run changed: %v", row)
+	}
+	// It ran, or Python joined it: the words need a request of their own again.
+	b.finish(nil)
+	b.enqueue(session.SummaryAccepted)
+	wait()
+	b.merge(b.outbox, document{"version": number(b.get(b.outbox)["version"]) + 1})
+	b.words()
+	b.enqueue(session.SummaryAccepted)
 }
 
 func TestLateRequestThatJoinsAnOpenOneIsNotAlone(t *testing.T) {

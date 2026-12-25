@@ -453,6 +453,15 @@ class ConsumerReason(StrEnum):
     LATE_WORDS_OFF = 'late_words_off'
 
 
+class LateNotesSkipReason(StrEnum):
+    """Why an extra notes run for late words was not made."""
+
+    UNKNOWN = 'unknown'
+    LIMIT = 'limit'
+    UNREADABLE = 'unreadable'
+    EXPIRED = 'expired'
+
+
 class RampReason(StrEnum):
     UNKNOWN = 'unknown'
     GATE_PASS = 'gate_pass'
