@@ -167,7 +167,9 @@ Then, each step only if the one before is clean:
 
 1. `list`, then `mark` without `--apply`. `list` asks the ledger one question at a time, waits while its CPU is at
    65% or above and ends at 75% or after an hour of waiting; run it again with the same `--output` to go on. It
-   writes no list while an owner could not be read (`owners_unread`). Read the `left_out_*` counts.
+   writes no list while an owner could not be read (`owners_unread`). If the same owner is always too slow, only naming
+   them in `--leave-out` lets the list end: owners named there are not asked about (`owners_left_out`). Read the
+   `left_out_*` counts.
    `copy_elsewhere` are recordings with a file that is gone from staging while the copies bucket still has it. A save
    would settle that file as `staged_missing`, which is final, so they wait until a save can read that bucket.
    `erasure` are recordings with a file that is due for erasure or erased. Usually storage was off once. A result
@@ -175,10 +177,26 @@ Then, each step only if the one before is clean:
    owner wanted. `names_unmatched` are names in `--leave-out` that fit nobody with a recording: a few may be right,
    all of them means a wrong file.
 2. `mark --apply --limit 10`, then `check`. `--limit` takes the top of the list, so give `--input` a file with ten
-   lines of the list that you chose. Compare count, size, checksum and length of the stored files with the ledger.
+   lines of the list that you chose and `{"recordings": 10}` as its last line. Compare count, size, checksum and length of the stored files with the ledger.
    Play only a recording of our own test account. Repeat `check` 24 hours later: `files_after_delete` must be 0.
-3. `--limit 100`, then `--limit 1000`, then no limit. Rebuild the list every day; the script refuses an older one.
-   `--limit` counts the recordings of one run, so the next run goes on with the rest of the list.
+3. `--limit 100`, then `--limit 1000`, then no limit. `--limit` counts the recordings of one run, so the next run goes
+   on with the rest of the list.
+
+**Nothing beside `mark --apply`.** The ledger answers one question of this script at a time. `list`, `check` or a second
+`mark` would take turns with the run, and it ends as `blind` after 10 minutes without an answer. Create the stop file
+and wait for the last line first. Only `undo` waits for nobody.
+
+**The next list.** A long run outlives its list: the script refuses one that is older than a day, counted from the start
+of `list`, and ends as `list_old`. Tens of thousands of recordings take about 20 hours by a model, not by a measurement.
+So plan for a second list from the start:
+
+1. Create the stop file, or wait for `list_old`, and wait until the run has ended.
+2. Rebuild the `--leave-out` file.
+3. Run `list` with a new `--output`. What is marked or saved already is not in it.
+4. Remove the stop file, look at the dry run, and run `mark` with the new list and the same journal.
+
+Delete the old list. Lists of an older version of the script are refused, because they do not end with the number of
+their recordings: delete those too.
 
 **How long.** The dry run prints `files` and `hours_at_least`, the time at `--files-per-minute` without a pause. New
 recordings use the same capacity, so measure first how much they leave. The staging bucket's delete rule sets the
