@@ -280,6 +280,8 @@ struct SettingsContentView: View {
   @State var savedDailySummaryEnabled: Bool?
   @State var dailySummaryEnabledError: String?
   @State var dailySummaryHour: Int = 22
+  /// The hour the account last confirmed; a failed save puts it back.
+  @State var savedDailySummaryHour: Int?
   @State var dailySummaryDepth: DailySummaryDepth = .brief
   @State var savedDailySummaryDepth: DailySummaryDepth = .brief
   @State var dailySummaryDepthSaving = false
