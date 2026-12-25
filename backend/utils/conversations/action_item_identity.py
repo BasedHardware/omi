@@ -25,10 +25,11 @@ compatibility symbols (e.g. exponents) and case in code-bearing descriptions are
 Nothing fuzzy: no embeddings, no similarity threshold, no cross-conversation lookup. Equal keys
 pair one-to-one, so two identical tasks in one conversation keep two ids; a prior row
 with the same due instant is preferred, then an exported row, then the oldest. A kept
-row lends the new row its document id and its export marker (``CARRIED_FIELDS``);
-every other field is the new extraction, exactly as before. A reworded task does not
-match and is delivered as new. A prior row nothing matches is deleted, as before, and
-its copy in the task app is left alone, as before.
+row lends the new row its document id, its export marker (``CARRIED_FIELDS``) and what
+the user did to it (``_user_state``); every other field is the new extraction. An
+Apple-linked row that pairs the same way lends only what the user did, never its id. A
+reworded task does not match and is delivered as new. A prior row nothing matches is
+deleted, as before, and its copy in the task app is left alone, as before.
 
 Ordering. When prior rows exist, delivery is queued only after the task vectors are
 written, so an attempt that fails there queues nothing for its retry to repeat.
@@ -54,8 +55,8 @@ from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
 
-# The cloud export marker written by task delivery (utils/task_sync.py). Nothing else
-# on the prior row is carried forward; Apple-linked rows are never matched (_apple_linked).
+# The cloud export marker written by task delivery (utils/task_sync.py). Never carried from
+# an Apple-linked row (_apple_linked).
 CARRIED_FIELDS = ('exported', 'export_platform', 'export_date')
 
 REUSED = 'reused_identity'
@@ -106,8 +107,13 @@ class ReplacementPlan:
         return {} if self.document_ids is None else {'document_ids': self.document_ids}
 
     def deliverable(self, created_items: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Created rows minus those the user's task app already holds."""
-        return [item for item, outcome in zip(created_items, self.outcomes) if outcome != SKIPPED_EXPORTED]
+        """Created rows minus those the user's task app already holds and, on a replace, those already finished."""
+        return [
+            item
+            for item, outcome in zip(created_items, self.outcomes)
+            if outcome != SKIPPED_EXPORTED
+            and not (self.deliver_after_persist and (item.get('status') or 'active') != 'active')
+        ]
 
     def reconcile_kept_reminder(
         self, uid: str, task_id: str, action_item: Mapping[str, Any], reconcile: Callable[..., Any]
@@ -157,6 +163,29 @@ def _apple_linked(row: Mapping[str, Any]) -> bool:
     )
 
 
+def _user_state(row: Mapping[str, Any]) -> Dict[str, Any]:
+    """The fields of a prior row that a new extraction must not undo.
+
+    Every update stamps ``updated_at``, so a row changed after its creation keeps its open or
+    finished state and its due date (an export also stamps it; that row is kept too). The
+    timestamps go along, or the next replace would take the row for an untouched one.
+    """
+    edited = _instant(row.get('updated_at')) != _instant(row.get('created_at'))
+    completed = bool(row.get('completed'))
+    status = row.get('status')
+    if not status or (status == 'completed') != completed:
+        status = 'completed' if completed else 'active'
+    if not edited and status == 'active':
+        return {}
+    state = {'completed': completed, 'status': status, 'completed_at': row.get('completed_at')}
+    if row.get('superseded_by') is not None:
+        state['superseded_by'] = row['superseded_by']
+    if edited:
+        state.update({name: row.get(name) for name in ('due_at', 'due_confidence')})
+        state.update({name: row[name] for name in ('created_at', 'updated_at') if row.get(name) is not None})
+    return state
+
+
 def _unchanged(items: Sequence[Dict[str, Any]]) -> ReplacementPlan:
     """The kill-switch plan: today's replace, fresh ids, every row delivered before the vectors."""
     return ReplacementPlan(list(items), None, [DISABLED] * len(items), {}, False)
@@ -194,6 +223,7 @@ def _plan(
 ) -> ReplacementPlan:
     new_items = list(items)
     pools: Dict[str, List[Mapping[str, Any]]] = {}
+    apple_pools: Dict[str, List[Mapping[str, Any]]] = {}
     for row in prior_rows:
         key = identity_key(row.get('description'))
         # Apple-linked rows keep today's fresh id + second push: the Reminders sync is
@@ -201,7 +231,9 @@ def _plan(
         # kept link would let this extraction overwrite the user's edit made in Reminders.
         if key and _eligible(row, conversation_id):
             pools.setdefault(key, []).append(row)
-    for pool in pools.values():
+        elif key and row.get('conversation_id') == conversation_id:
+            apple_pools.setdefault(key, []).append(row)
+    for pool in (*pools.values(), *apple_pools.values()):
         pool.sort(key=_preference)
 
     keys = [identity_key(item.get('description')) for item in new_items]
@@ -220,14 +252,16 @@ def _plan(
     document_ids: List[Optional[str]] = []
     outcomes: List[str] = []
     kept: Dict[str, bool] = {}
-    for item, row in zip(new_items, matches):
+    for item, key, row in zip(new_items, keys, matches):
         if row is None:
-            planned.append(item)
+            apple_pool = apple_pools.get(key)
+            planned.append({**item, **_user_state(apple_pool.pop(0))} if apple_pool else item)
             document_ids.append(None)
             outcomes.append(NEW)
             continue
         row_id = str(row['id'])
-        planned.append({**item, **{name: row[name] for name in CARRIED_FIELDS if row.get(name) is not None}})
+        exported = {name: row[name] for name in CARRIED_FIELDS if row.get(name) is not None}
+        planned.append({**item, **_user_state(row), **exported})
         document_ids.append(row_id)
         kept[row_id] = bool(row.get('due_at')) and not row.get('completed')
         outcomes.append(SKIPPED_EXPORTED if row.get('exported') else REUSED)

@@ -2310,14 +2310,16 @@ def _write_action_items(
     old_items = action_items_db.get_action_items_by_conversation(uid, conversation.id)
     # A task that survives re-extraction keeps its id and export marker (no re-send).
     identity = plan_replacement(conversation.id, action_items_data, old_items, trigger)
-    old_ids = [item['id'] for item in old_items]
-    if old_ids:
-        delete_action_item_vectors_batch(uid, old_ids)
-    action_items_db.delete_action_items_for_conversation(uid, conversation.id)
+    # Write before deleting: a failed create leaves the conversation the tasks it had.
+    action_item_ids = action_items_db.create_action_items_batch(uid, identity.items, **identity.create_kwargs())
+    replaced_ids = [item['id'] for item in old_items if item['id'] not in identity.reused_ids]
+    if replaced_ids:
+        delete_action_item_vectors_batch(uid, replaced_ids)
+        action_items_db.delete_action_items_batch(uid, replaced_ids)
     try:
         for item in old_items:
             # Replaced rows may own client reminders, cancelled only by the deletion data
-            # message (#5085); a kept id is rescheduled in one message after the create.
+            # message (#5085); a kept id is rescheduled in one message on delivery.
             if item.get('due_at') and not item.get('completed') and item['id'] not in identity.reused_ids:
                 sync_action_item_reminder(
                     user_id=uid,
@@ -2331,7 +2333,13 @@ def _write_action_items(
         # conversation its new extraction.
         logger.error(f"Error cancelling replaced task reminders for {conversation.id}: {e}")
 
-    action_item_ids = action_items_db.create_action_items_batch(uid, identity.items, **identity.create_kwargs())
+    if old_items:
+        # The conversation's own copy was just rewritten from the extraction, all of it open.
+        for task_id, item in zip(action_item_ids, identity.items):
+            if item.get('completed'):
+                action_items_db.mirror_completion_to_conversation(
+                    uid, task_id, True, {**item, 'conversation_id': conversation.id}
+                )
     _deliver_written_action_items(uid, conversation, identity, action_item_ids)
 
 

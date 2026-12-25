@@ -72,7 +72,7 @@ def writer(monkeypatch):
         return ['t1']
 
     monkeypatch.setattr(w.action_items_db, 'create_action_items_batch', create)
-    monkeypatch.setattr(w.action_items_db, 'delete_action_items_for_conversation', MagicMock())
+    monkeypatch.setattr(w.action_items_db, 'delete_action_items_batch', MagicMock())
     monkeypatch.setattr(w.action_items_db, 'get_action_items_by_conversation', lambda uid, cid, **kw: [])
     monkeypatch.setattr(
         w.action_items_db,
@@ -162,7 +162,12 @@ def test_automatic_processing_creates_no_tasks_for_conversations_that_ended_over
 ):
     monkeypatch.delenv(CREATION_AGE_GUARD_ENV, raising=False)
     monkeypatch.setattr(process_conversation, 'preserve_refresh_tasks', lambda *a, **k: False)
-    deleted = process_conversation.action_items_db.delete_action_items_for_conversation
+    deleted = process_conversation.action_items_db.delete_action_items_batch
+    monkeypatch.setattr(
+        process_conversation.action_items_db,
+        'get_action_items_by_conversation',
+        lambda uid, cid, **kw: [{'id': 'old', 'description': 'Something else'}],
+    )
     before = created_skips(trigger)
     process_conversation._write_action_items('uid-1', conversation(**times), trigger)
     assert writer.created == ([1] if created else [])

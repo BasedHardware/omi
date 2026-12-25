@@ -1,6 +1,6 @@
 """Reprocessing a conversation replaces its tasks; the replaced rows' reminders must go.
 
-`_write_action_items` deletes every task the conversation wrote before, creates the
+`_write_action_items` replaces every task the conversation wrote before with the
 new extraction (under fresh ids, scheduling a reminder for each dated one), but never
 cancelled the replaced rows. The mobile client only cancels a scheduled reminder on
 the backend's deletion data message, so after a reprocess the user kept the old
@@ -62,7 +62,7 @@ def writer(monkeypatch):
         "create_action_items_batch",
         lambda uid, data, document_ids=None: [(document_ids or [None])[0] or "new-task"][: len(data)],
     )
-    monkeypatch.setattr(process_conversation.action_items_db, "delete_action_items_for_conversation", MagicMock())
+    monkeypatch.setattr(process_conversation.action_items_db, "delete_action_items_batch", MagicMock())
     monkeypatch.setattr(
         process_conversation.action_items_db,
         "get_action_items_by_ids",
@@ -133,7 +133,7 @@ def test_a_first_processing_with_no_previous_tasks_cancels_nothing(monkeypatch, 
 
 
 def test_a_failing_reminder_cancel_does_not_skip_the_new_tasks(monkeypatch, writer):
-    """The old rows are already deleted at this point; the new extraction must still be written."""
+    """The old rows are already gone at this point; the new tasks must still be delivered."""
     writer.sync_action_item_reminder.side_effect = RuntimeError("fcm unavailable")
     create = MagicMock(return_value=["new-task"])
     monkeypatch.setattr(writer.action_items_db, "create_action_items_batch", create)

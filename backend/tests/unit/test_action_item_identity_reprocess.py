@@ -231,6 +231,14 @@ class World:
         monkeypatch.setattr(action_items_db, 'get_firestore_client', _no_real_firestore)
         monkeypatch.setattr(action_items_db.firestore, 'transactional', lambda fn: fn)
         monkeypatch.setattr(action_items_db, 'bump_action_items_list_version', lambda uid: None)
+        self.mirrored: List[tuple] = []  # (conversation id, task id, completed) sent to the conversation's own copy
+        monkeypatch.setattr(
+            action_items_db,
+            'mirror_completion_to_conversation',
+            lambda uid, task_id, completed, task=None: self.mirrored.append(
+                ((task or {}).get('conversation_id'), task_id, completed)
+            ),
+        )
 
         def create(uid, data, **kwargs):
             self.creates.append(kwargs)
@@ -621,8 +629,8 @@ def test_apple_states_recreate_without_carrying_stale_markers(world, marker):
     assert new_id != old_id and old_id not in world.store.tasks()
     row = world.store.tasks()[new_id]
     assert not {'exported', 'export_platform', 'apple_reminder_id'} & row.keys()
-    assert row['completed'] is False  # main also resets completion to the extraction
-    assert world.apple_pushes == [[old_id], [new_id]]
+    assert row['completed'] is True and row['status'] == 'completed'
+    assert world.apple_pushes == [[old_id]]  # a finished task never becomes a new open reminder
 
 
 @pytest.mark.parametrize('platform', [None, '', 'apple_reminders_backup', 'apple', 'asana'])
@@ -679,10 +687,14 @@ def test_task_write_failure_after_planning_still_escapes(world, monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError('synthetic create failure')
 
+    world.default_app = None
+    world.process('conv-1', [_item(BUDGET), _item(VENUE)])
+    before = deepcopy(world.store.tasks())
     monkeypatch.setattr(action_items_db, 'create_action_items_batch', broken)
     with pytest.raises(RuntimeError, match='synthetic create failure'):
         world.process('conv-1', [_item(BUDGET)])
     assert not world.external
+    assert world.store.tasks() == before  # the conversation keeps the tasks it had
 
 
 @pytest.mark.parametrize(
@@ -708,6 +720,7 @@ def test_apple_linked_rows_never_lend_identity_while_cloud_exports_do(apple_mark
 
 
 def test_a_kept_task_reschedules_its_reminder_in_one_message_and_dropped_ones_cancel(world):
+    world.default_app = None  # an export would mark the row as changed after its creation
     world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE, DUE)])
     ids = world.ids()
     world.reminders.clear()
@@ -722,6 +735,48 @@ def test_a_kept_task_reschedules_its_reminder_in_one_message_and_dropped_ones_ca
     # Dropped id: cancelled as before. New id: scheduled as before.
     assert reconciles[ids[VENUE]]['completed'] is True
     assert schedules == [world.ids()[NOTES]]
+
+
+def test_what_the_user_did_to_a_task_survives_every_reprocess(world):
+    """Finished stays finished, and an edited due date stays, however often the notes are regenerated."""
+    world.default_app = None
+    world.process('conv-1', [_item(BUDGET, DUE), _item(VENUE, DUE), _item(NOTES, DUE)])
+    ids, moved = world.ids(), DUE + timedelta(days=5)
+    action_items_db.mark_action_item_completed(UID, ids[BUDGET])
+    action_items_db.update_action_item(UID, ids[VENUE], {'due_at': moved})
+    finished_at = world.store.tasks()[ids[BUDGET]]['completed_at']
+    world.reminders.clear()
+    world.mirrored.clear()
+    later = DUE + timedelta(days=1)
+
+    for _ in range(2):
+        world.process('conv-1', [_item(BUDGET, later), _item(VENUE, later), _item(NOTES, later)])
+
+    assert world.ids() == ids
+    rows = world.store.tasks()
+    done = rows[ids[BUDGET]]
+    assert (done['completed'], done['status'], done['completed_at']) == (True, 'completed', finished_at)
+    assert rows[ids[VENUE]]['due_at'] == moved and rows[ids[VENUE]]['completed'] is False
+    assert rows[ids[NOTES]]['due_at'] == later  # untouched by the user: the new extraction applies
+    assert set(world.mirrored) == {('conv-1', ids[BUDGET], True)}
+    assert all(k['completed'] for kind, k in world.reminders if k['action_item_id'] == ids[BUDGET])
+
+
+def test_a_task_finished_before_it_was_exported_is_not_sent_by_a_reprocess(world):
+    world.default_app = None
+    world.process('conv-1', [_item(BUDGET)])
+    action_items_db.mark_action_item_completed(UID, world.ids()[BUDGET])
+    world.default_app = 'todoist'
+
+    world.process('conv-1', [_item(BUDGET), _item(NOTES)])
+
+    assert world.external == [NOTES]
+
+
+def test_an_inconsistent_stored_status_never_blocks_the_replace():
+    prior = [_row('t', 'Call mom', completed=True, status='active')]
+    plan = plan_replacement('c', [{'description': 'Call mom', 'completed': False}], prior)
+    assert plan.items[0]['completed'] is True and plan.items[0]['status'] == 'completed'
 
 
 # --------------------------------------------------------------------------- the identity rule
@@ -833,7 +888,7 @@ def test_rows_from_another_conversation_are_never_matched():
     assert plan.document_ids is None and plan.outcomes == ['new']
 
 
-def test_only_the_export_marker_is_carried_forward():
+def test_only_the_export_marker_and_the_users_changes_are_carried_forward():
     prior = [
         _row(
             't',
@@ -852,7 +907,12 @@ def test_only_the_export_marker_is_carried_forward():
     assert plan.items == [
         {
             'description': 'Call mom',
-            'completed': False,
+            'completed': True,
+            'status': 'completed',
+            'completed_at': None,
+            'due_at': None,
+            'due_confidence': None,
+            'created_at': DUE,
             'exported': True,
             'export_platform': 'asana',
             'export_date': DUE,
