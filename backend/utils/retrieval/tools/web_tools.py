@@ -19,7 +19,8 @@ from utils.model_text import UNTRUSTED_LEGEND, truncation_note, untrusted_block
 
 logger = logging.getLogger(__name__)
 
-_SKIP_TAGS = {'script', 'style', 'noscript', 'head', 'meta', 'link', 'svg', 'iframe', 'nav', 'footer'}
+# Containers only: a void tag such as <meta> has no end tag, so skipping on it would drop the rest of the page.
+_SKIP_TAGS = {'script', 'style', 'noscript', 'head', 'svg', 'iframe', 'nav', 'footer'}
 _BLOCK_TAGS = {'p', 'div', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'br', 'tr', 'blockquote', 'section', 'article'}
 _MAX_CONTENT_CHARS = 8000
 _MAX_BODY_BYTES = 512 * 1024  # cap before HTML parsing
