@@ -18051,12 +18051,6 @@ class AppLocalizationsLv extends AppLocalizations {
   String get freshDataDeleteDetail => 'Jebkuru sarunu vai visus savus datus';
 
   @override
-  String get freshDataTraining => 'Netiek izmantots apmācībai';
-
-  @override
-  String get freshDataTrainingDetail => 'Mūsu AI partneri ar to neapmāca modeļus';
-
-  @override
   String get freshKickerImportant => 'Svarīgi';
 
   @override
@@ -18234,4 +18228,7 @@ class AppLocalizationsLv extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Kamēr gaidāt';
+
+  @override
+  String get freshTrialReminder => 'Mēs atgādināsim, pirms beigsies izmēģinājuma periods.';
 }

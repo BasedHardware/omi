@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Kuka tahansa voi tarkistaa, mitä se tekee",
     "freshDataDelete": "Poista milloin vain",
     "freshDataDeleteDetail": "Yksittäinen keskustelu tai kaikki tietosi",
-    "freshDataTraining": "Ei koskaan tekoälyn koulutukseen",
-    "freshDataTrainingDetail": "Tekoälykumppanimme eivät kouluta mallejaan tiedoillasi",
     "freshKickerImportant": "Tärkeää",
     "freshPermissionsTitle": "Ota ilmoitukset ja sijainti käyttöön",
     "freshPermissionsNoteIphone": "iPhonesi kysyy kummastakin erikseen.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Yhdistä {app}",
     "freshKickerAlmostThere": "Melkein valmista",
     "freshUseOnMac": "Käytä Omia Macilla",
-    "freshWhileYouWait": "Odottaessasi"
+    "freshWhileYouWait": "Odottaessasi",
+    "freshTrialReminder": "Muistutamme sinua ennen kokeilujakson päättymistä."
 }

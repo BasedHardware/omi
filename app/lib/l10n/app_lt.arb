@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Kiekvienas gali patikrinti, kaip veikia",
     "freshDataDelete": "Ištrinkite bet kada",
     "freshDataDeleteDetail": "Bet kurį pokalbį arba visus duomenis",
-    "freshDataTraining": "Nenaudojama DI mokymui",
-    "freshDataTrainingDetail": "Mūsų DI partneriai iš jų nemoko modelių",
     "freshKickerImportant": "Svarbu",
     "freshPermissionsTitle": "Įjunkite pranešimus ir vietą",
     "freshPermissionsNoteIphone": "Jūsų iPhone paprašys kiekvieno leidimo atskirai.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Prijungti {app}",
     "freshKickerAlmostThere": "Beveik baigta",
     "freshUseOnMac": "Naudokite Omi savo Mac",
-    "freshWhileYouWait": "Kol laukiate"
+    "freshWhileYouWait": "Kol laukiate",
+    "freshTrialReminder": "Priminsime prieš baigiantis bandomajam laikotarpiui."
 }

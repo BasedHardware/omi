@@ -12847,8 +12847,6 @@
     "freshDataOpenSourceDetail": "כל אחד יכול לבדוק מה הוא עושה",
     "freshDataDelete": "מחיקה בכל עת",
     "freshDataDeleteDetail": "כל שיחה, או את כל הנתונים שלכם",
-    "freshDataTraining": "לעולם לא משמש לאימון",
-    "freshDataTrainingDetail": "שותפי ה-AI שלנו לא מאמנים עליו מודלים",
     "freshKickerImportant": "חשוב",
     "freshPermissionsTitle": "הפעילו התראות ומיקום",
     "freshPermissionsNoteIphone": "ה-iPhone שלכם יבקש אישור לכל אחד מהם.",
@@ -12907,5 +12905,6 @@
     "freshAiToolsConnect": "חיבור {app}",
     "freshKickerAlmostThere": "כמעט סיימנו",
     "freshUseOnMac": "שימוש ב-Omi ב-Mac",
-    "freshWhileYouWait": "בזמן ההמתנה"
+    "freshWhileYouWait": "בזמן ההמתנה",
+    "freshTrialReminder": "נזכיר לך לפני שתקופת הניסיון תסתיים."
 }

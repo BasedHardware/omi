@@ -18082,12 +18082,6 @@ class AppLocalizationsHu extends AppLocalizations {
   String get freshDataDeleteDetail => 'Bármelyik beszélgetés vagy az összes adatod';
 
   @override
-  String get freshDataTraining => 'Sosem használjuk tanításra';
-
-  @override
-  String get freshDataTrainingDetail => 'AI-partnereink nem tanítanak vele modelleket';
-
-  @override
   String get freshKickerImportant => 'Fontos';
 
   @override
@@ -18265,4 +18259,7 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Amíg vársz';
+
+  @override
+  String get freshTrialReminder => 'Emlékeztetünk, mielőtt lejár a próbaidőszakod.';
 }

@@ -17926,12 +17926,6 @@ class AppLocalizationsTh extends AppLocalizations {
   String get freshDataDeleteDetail => 'การสนทนาใดก็ได้ หรือข้อมูลทั้งหมด';
 
   @override
-  String get freshDataTraining => 'ไม่ใช้ฝึก AI';
-
-  @override
-  String get freshDataTrainingDetail => 'พาร์ตเนอร์ AI ของเราไม่นำข้อมูลไปฝึก';
-
-  @override
   String get freshKickerImportant => 'สำคัญ';
 
   @override
@@ -18109,4 +18103,7 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'ระหว่างรอ';
+
+  @override
+  String get freshTrialReminder => 'เราจะเตือนคุณก่อนช่วงทดลองใช้จะสิ้นสุด';
 }

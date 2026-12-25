@@ -15,6 +15,8 @@ import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/capture/connect.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate_menu.dart';
 import 'package:omi/pages/onboarding/device_gate/device_gate.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_state.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_step.dart';
 import 'package:omi/pages/onboarding/device_gate/device_waiting_room.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_wake_step.dart';
@@ -23,6 +25,7 @@ import 'package:omi/providers/home_provider.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/services/devices/accessory_setup.dart';
 import 'package:omi/services/devices/discovery/device_locator.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -111,6 +114,11 @@ final _screens = <String, ({Widget Function(BuildContext context) build, List<St
   ),
 };
 
+class _NoOmi extends AuditDeviceProvider {
+  @override
+  bool get isConnectedForAccount => false;
+}
+
 Future<void> _pump(
   WidgetTester tester,
   Widget Function(BuildContext context) build, {
@@ -148,7 +156,7 @@ Future<void> _pump(
     includeDefaultProviders: false,
     providers: [
       ChangeNotifierProvider<OnboardingProvider>(create: (_) => PairingProvider()),
-      ChangeNotifierProvider<DeviceProvider>(create: (_) => AuditDeviceProvider()),
+      ChangeNotifierProvider<DeviceProvider>(create: (_) => _NoOmi()),
       ChangeNotifierProvider<HomeProvider>(create: (_) => PairingHomeProvider()),
     ],
   );
@@ -190,6 +198,33 @@ void main() {
         await tester.pump(const Duration(seconds: 1));
       });
     }
+
+    testWidgets('no answer from the server on $phone: asking again fits, at the largest text too', (tester) async {
+      SharedPreferencesUtil().uid = 'newcomer';
+      RetentionTuning.apply({'onboarding_connect_first': 100});
+      addTearDown(RetentionTuning.resetForTesting);
+      for (final (scale, locale) in const [(1.0, Locale('en')), (53 / 17, Locale('de'))]) {
+        await _pump(
+          tester,
+          (context) => DeviceGateStep(
+            onDone: (_) {},
+            onUseDifferentAccount: () async {},
+            onAlreadyFinished: () {},
+            readStanding: () async => DeviceGateStanding.unknown,
+            refreshTuning: () async {},
+          ),
+          phone: phone,
+          textScale: scale,
+          locale: locale,
+        );
+        expect(tester.takeException(), isNull);
+        for (final key in ['device_gate_ask_again', 'device_gate_menu']) {
+          expect(find.byKey(Key(key)).hitTestable(), findsOneWidget, reason: key);
+        }
+        await captureRenderFrame(tester, 'no-answer-$phone-${locale.languageCode}');
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
 
     testWidgets("Android's list on $phone: the way out is under the search", (tester) async {
       await _pump(

@@ -12847,8 +12847,6 @@
     "freshDataOpenSourceDetail": "Секој може да провери што прави",
     "freshDataDelete": "Избришете кога сакате",
     "freshDataDeleteDetail": "Кој било разговор или сите податоци",
-    "freshDataTraining": "Не се користи за обука",
-    "freshDataTrainingDetail": "Нашите AI партнери не обучуваат модели со нив",
     "freshKickerImportant": "Важно",
     "freshPermissionsTitle": "Вклучете известувања и локација",
     "freshPermissionsNoteIphone": "Вашиот iPhone ќе праша за секое посебно.",
@@ -12907,5 +12905,6 @@
     "freshAiToolsConnect": "Поврзи {app}",
     "freshKickerAlmostThere": "Уште малку",
     "freshUseOnMac": "Користете Omi на вашиот Mac",
-    "freshWhileYouWait": "Додека чекате"
+    "freshWhileYouWait": "Додека чекате",
+    "freshTrialReminder": "Ќе ве потсетиме пред да заврши пробниот период."
 }

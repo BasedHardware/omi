@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Ikviens var pārbaudīt, ko tas dara",
     "freshDataDelete": "Dzēsiet jebkurā laikā",
     "freshDataDeleteDetail": "Jebkuru sarunu vai visus savus datus",
-    "freshDataTraining": "Netiek izmantots apmācībai",
-    "freshDataTrainingDetail": "Mūsu AI partneri ar to neapmāca modeļus",
     "freshKickerImportant": "Svarīgi",
     "freshPermissionsTitle": "Ieslēdziet paziņojumus un atrašanās vietu",
     "freshPermissionsNoteIphone": "Jūsu iPhone jautās par katru atsevišķi.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Savienot {app}",
     "freshKickerAlmostThere": "Gandrīz gatavs",
     "freshUseOnMac": "Lietojiet Omi savā Mac",
-    "freshWhileYouWait": "Kamēr gaidāt"
+    "freshWhileYouWait": "Kamēr gaidāt",
+    "freshTrialReminder": "Mēs atgādināsim, pirms beigsies izmēģinājuma periods."
 }

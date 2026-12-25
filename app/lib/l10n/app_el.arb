@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Όλοι μπορούν να ελέγξουν τι κάνει",
     "freshDataDelete": "Διαγραφή όποτε θέλετε",
     "freshDataDeleteDetail": "Μία συνομιλία ή όλα τα δεδομένα σας",
-    "freshDataTraining": "Ποτέ για εκπαίδευση AI",
-    "freshDataTrainingDetail": "Οι συνεργάτες AI μας δεν εκπαιδεύουν μοντέλα με αυτά",
     "freshKickerImportant": "Σημαντικό",
     "freshPermissionsTitle": "Ενεργοποιήστε ειδοποιήσεις και τοποθεσία",
     "freshPermissionsNoteIphone": "Το iPhone σας θα ρωτήσει για το καθένα.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Σύνδεση με {app}",
     "freshKickerAlmostThere": "Σχεδόν έτοιμοι",
     "freshUseOnMac": "Χρησιμοποιήστε το Omi στο Mac σας",
-    "freshWhileYouWait": "Όσο περιμένετε"
+    "freshWhileYouWait": "Όσο περιμένετε",
+    "freshTrialReminder": "Θα σας υπενθυμίσουμε πριν λήξει η δοκιμαστική περίοδος."
 }

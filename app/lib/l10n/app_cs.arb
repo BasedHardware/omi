@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Každý si může ověřit, co dělá",
     "freshDataDelete": "Smažte kdykoli",
     "freshDataDeleteDetail": "Jakoukoli konverzaci nebo všechna data",
-    "freshDataTraining": "Nikdy se nepoužívá k trénování",
-    "freshDataTrainingDetail": "Naši AI partneři na tom netrénují modely",
     "freshKickerImportant": "Důležité",
     "freshPermissionsTitle": "Zapněte oznámení a polohu",
     "freshPermissionsNoteIphone": "iPhone se vás zeptá na každé zvlášť.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Připojit {app}",
     "freshKickerAlmostThere": "Už to skoro je",
     "freshUseOnMac": "Používejte Omi na Macu",
-    "freshWhileYouWait": "Zatímco čekáte"
+    "freshWhileYouWait": "Zatímco čekáte",
+    "freshTrialReminder": "Než zkušební období skončí, připomeneme vám to."
 }

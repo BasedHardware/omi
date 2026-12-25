@@ -18014,12 +18014,6 @@ class AppLocalizationsEt extends AppLocalizations {
   String get freshDataDeleteDetail => 'Üksik vestlus või kõik sinu andmed';
 
   @override
-  String get freshDataTraining => 'Ei kasutata kunagi treenimiseks';
-
-  @override
-  String get freshDataTrainingDetail => 'Meie AI-partnerid ei treeni sellega mudeleid';
-
-  @override
   String get freshKickerImportant => 'Oluline';
 
   @override
@@ -18197,4 +18191,7 @@ class AppLocalizationsEt extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Kuni ootad';
+
+  @override
+  String get freshTrialReminder => 'Tuletame sulle meelde enne prooviperioodi lõppu.';
 }

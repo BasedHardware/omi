@@ -18068,12 +18068,6 @@ class AppLocalizationsRu extends AppLocalizations {
   String get freshDataDeleteDetail => 'Любой разговор или все ваши данные';
 
   @override
-  String get freshDataTraining => 'Не используется для обучения ИИ';
-
-  @override
-  String get freshDataTrainingDetail => 'Наши ИИ-партнёры не обучают на них модели';
-
-  @override
   String get freshKickerImportant => 'Важно';
 
   @override
@@ -18251,4 +18245,7 @@ class AppLocalizationsRu extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Пока вы ждёте';
+
+  @override
+  String get freshTrialReminder => 'Мы напомним вам до окончания пробного периода.';
 }

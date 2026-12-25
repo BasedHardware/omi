@@ -189,6 +189,7 @@ class _ConnectDevicePageState extends State<ConnectDevicePage> {
           progress: connected ? 0.6 : around?.progress,
           onBack: connected ? null : around?.onBack,
           trailing: connected ? null : around?.trailing,
+          notice: connected ? null : around?.notice,
           child: page,
         );
       },

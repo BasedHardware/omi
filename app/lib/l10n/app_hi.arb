@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "कोई भी देख सकता है कि यह क्या करता है",
     "freshDataDelete": "कभी भी डिलीट करें",
     "freshDataDeleteDetail": "कोई भी बातचीत या अपना सारा डेटा",
-    "freshDataTraining": "ट्रेनिंग में कभी इस्तेमाल नहीं",
-    "freshDataTrainingDetail": "हमारे AI पार्टनर इससे मॉडल ट्रेन नहीं करते",
     "freshKickerImportant": "ज़रूरी",
     "freshPermissionsTitle": "सूचनाएं और लोकेशन चालू करें",
     "freshPermissionsNoteIphone": "आपका iPhone हर एक के लिए अनुमति मांगेगा।",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "{app} कनेक्ट करें",
     "freshKickerAlmostThere": "बस थोड़ा और",
     "freshUseOnMac": "अपने Mac पर Omi इस्तेमाल करें",
-    "freshWhileYouWait": "इंतज़ार के दौरान"
+    "freshWhileYouWait": "इंतज़ार के दौरान",
+    "freshTrialReminder": "आपका ट्रायल खत्म होने से पहले हम आपको याद दिलाएँगे।"
 }

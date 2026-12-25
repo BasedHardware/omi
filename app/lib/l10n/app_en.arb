@@ -22459,14 +22459,6 @@
     "@freshDataDeleteDetail": {
         "description": "Connect-first onboarding"
     },
-    "freshDataTraining": "Never used for training",
-    "@freshDataTraining": {
-        "description": "Connect-first onboarding"
-    },
-    "freshDataTrainingDetail": "Our AI partners don't train on it",
-    "@freshDataTrainingDetail": {
-        "description": "Connect-first onboarding"
-    },
     "freshKickerImportant": "Important",
     "@freshKickerImportant": {
         "description": "Connect-first onboarding"
@@ -22707,5 +22699,9 @@
     "freshWhileYouWait": "While you wait",
     "@freshWhileYouWait": {
         "description": "Connect-first onboarding"
+    },
+    "freshTrialReminder": "We'll remind you before your trial ends.",
+    "@freshTrialReminder": {
+        "description": "Connect-first onboarding, notifications page, for a reader who just started a free trial"
     }
 }

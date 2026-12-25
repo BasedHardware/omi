@@ -12847,8 +12847,6 @@
     "freshDataOpenSourceDetail": "ಅದು ಏನು ಮಾಡುತ್ತದೆ ಎಂದು ಯಾರಾದರೂ ಪರಿಶೀಲಿಸಬಹುದು",
     "freshDataDelete": "ಯಾವಾಗ ಬೇಕಾದರೂ ಅಳಿಸಿ",
     "freshDataDeleteDetail": "ಯಾವುದೇ ಸಂಭಾಷಣೆ ಅಥವಾ ನಿಮ್ಮ ಎಲ್ಲಾ ಡೇಟಾ",
-    "freshDataTraining": "ತರಬೇತಿಗೆ ಎಂದಿಗೂ ಬಳಸುವುದಿಲ್ಲ",
-    "freshDataTrainingDetail": "ನಮ್ಮ AI ಪಾಲುದಾರರು ಇದರಿಂದ ಮಾದರಿಗಳಿಗೆ ತರಬೇತಿ ನೀಡುವುದಿಲ್ಲ",
     "freshKickerImportant": "ಮುಖ್ಯ",
     "freshPermissionsTitle": "ಅಧಿಸೂಚನೆಗಳು ಮತ್ತು ಸ್ಥಳವನ್ನು ಆನ್ ಮಾಡಿ",
     "freshPermissionsNoteIphone": "ನಿಮ್ಮ iPhone ಪ್ರತಿಯೊಂದಕ್ಕೂ ಅನುಮತಿ ಕೇಳುತ್ತದೆ.",
@@ -12907,5 +12905,6 @@
     "freshAiToolsConnect": "{app} ಸಂಪರ್ಕಿಸಿ",
     "freshKickerAlmostThere": "ಇನ್ನೇನು ಮುಗಿಯಿತು",
     "freshUseOnMac": "ನಿಮ್ಮ Mac ನಲ್ಲಿ Omi ಬಳಸಿ",
-    "freshWhileYouWait": "ನೀವು ಕಾಯುತ್ತಿರುವಾಗ"
+    "freshWhileYouWait": "ನೀವು ಕಾಯುತ್ತಿರುವಾಗ",
+    "freshTrialReminder": "ನಿಮ್ಮ ಟ್ರಯಲ್ ಮುಗಿಯುವ ಮೊದಲು ನಾವು ನಿಮಗೆ ನೆನಪಿಸುತ್ತೇವೆ."
 }

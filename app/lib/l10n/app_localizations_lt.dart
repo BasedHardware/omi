@@ -18044,12 +18044,6 @@ class AppLocalizationsLt extends AppLocalizations {
   String get freshDataDeleteDetail => 'Bet kurį pokalbį arba visus duomenis';
 
   @override
-  String get freshDataTraining => 'Nenaudojama DI mokymui';
-
-  @override
-  String get freshDataTrainingDetail => 'Mūsų DI partneriai iš jų nemoko modelių';
-
-  @override
   String get freshKickerImportant => 'Svarbu';
 
   @override
@@ -18227,4 +18221,7 @@ class AppLocalizationsLt extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Kol laukiate';
+
+  @override
+  String get freshTrialReminder => 'Priminsime prieš baigiantis bandomajam laikotarpiui.';
 }

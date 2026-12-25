@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Oricine poate verifica ce face",
     "freshDataDelete": "Șterge oricând",
     "freshDataDeleteDetail": "Orice conversație sau toate datele tale",
-    "freshDataTraining": "Nu se folosește pentru antrenare",
-    "freshDataTrainingDetail": "Partenerii noștri AI nu își antrenează modelele cu ele",
     "freshKickerImportant": "Important",
     "freshPermissionsTitle": "Activează notificările și locația",
     "freshPermissionsNoteIphone": "iPhone-ul te va întreba despre fiecare.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Conectează {app}",
     "freshKickerAlmostThere": "Aproape gata",
     "freshUseOnMac": "Folosește Omi pe Mac",
-    "freshWhileYouWait": "Cât timp aștepți"
+    "freshWhileYouWait": "Cât timp aștepți",
+    "freshTrialReminder": "Îți vom aminti înainte să se încheie perioada de probă."
 }

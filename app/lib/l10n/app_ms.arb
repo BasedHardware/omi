@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Sesiapa boleh menyemak fungsinya",
     "freshDataDelete": "Padam bila-bila masa",
     "freshDataDeleteDetail": "Mana-mana perbualan atau semua data anda",
-    "freshDataTraining": "Tidak digunakan untuk latihan AI",
-    "freshDataTrainingDetail": "Rakan AI kami tidak melatih model dengannya",
     "freshKickerImportant": "Penting",
     "freshPermissionsTitle": "Hidupkan pemberitahuan dan lokasi",
     "freshPermissionsNoteIphone": "iPhone anda akan bertanya tentang setiap satu.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Sambungkan {app}",
     "freshKickerAlmostThere": "Hampir siap",
     "freshUseOnMac": "Gunakan Omi di Mac anda",
-    "freshWhileYouWait": "Sementara menunggu"
+    "freshWhileYouWait": "Sementara menunggu",
+    "freshTrialReminder": "Kami akan mengingatkan anda sebelum percubaan anda tamat."
 }

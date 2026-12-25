@@ -18166,12 +18166,6 @@ class AppLocalizationsTl extends AppLocalizations {
   String get freshDataDeleteDetail => 'Kahit aling usapan, o lahat ng data mo';
 
   @override
-  String get freshDataTraining => 'Hindi ginagamit sa pag-train';
-
-  @override
-  String get freshDataTrainingDetail => 'Hindi ito ginagamit ng mga AI partner namin sa pag-train';
-
-  @override
   String get freshKickerImportant => 'Mahalaga';
 
   @override
@@ -18349,4 +18343,7 @@ class AppLocalizationsTl extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Habang naghihintay ka';
+
+  @override
+  String get freshTrialReminder => 'Paaalalahanan ka namin bago matapos ang trial mo.';
 }

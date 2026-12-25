@@ -18040,12 +18040,6 @@ class AppLocalizationsSl extends AppLocalizations {
   String get freshDataDeleteDetail => 'Posamezen pogovor ali vsi podatki';
 
   @override
-  String get freshDataTraining => 'Nikoli za učenje modelov';
-
-  @override
-  String get freshDataTrainingDetail => 'Naši partnerji za UI ne učijo modelov na vaših podatkih';
-
-  @override
   String get freshKickerImportant => 'Pomembno';
 
   @override
@@ -18223,4 +18217,7 @@ class AppLocalizationsSl extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Medtem ko čakate';
+
+  @override
+  String get freshTrialReminder => 'Opomnili vas bomo, preden se preizkusno obdobje konča.';
 }

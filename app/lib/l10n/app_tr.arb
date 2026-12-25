@@ -5408,8 +5408,6 @@
     "freshDataOpenSourceDetail": "Ne yaptığını herkes inceleyebilir",
     "freshDataDelete": "İstediğiniz zaman silin",
     "freshDataDeleteDetail": "Tek bir konuşmayı veya tüm verilerinizi",
-    "freshDataTraining": "Asla eğitimde kullanılmaz",
-    "freshDataTrainingDetail": "Yapay zeka ortaklarımız verilerinizle eğitim yapmaz",
     "freshKickerImportant": "Önemli",
     "freshPermissionsTitle": "Bildirimleri ve konumu açın",
     "freshPermissionsNoteIphone": "iPhone'unuz her biri için izin isteyecek.",
@@ -5468,5 +5466,6 @@
     "freshAiToolsConnect": "{app} uygulamasını bağla",
     "freshKickerAlmostThere": "Neredeyse bitti",
     "freshUseOnMac": "Omi'yi Mac'inizde kullanın",
-    "freshWhileYouWait": "Beklerken"
+    "freshWhileYouWait": "Beklerken",
+    "freshTrialReminder": "Deneme süren bitmeden sana hatırlatacağız."
 }

@@ -5466,8 +5466,6 @@
     "freshDataOpenSourceDetail": "Bárki ellenőrizheti, mit csinál",
     "freshDataDelete": "Bármikor törölhető",
     "freshDataDeleteDetail": "Bármelyik beszélgetés vagy az összes adatod",
-    "freshDataTraining": "Sosem használjuk tanításra",
-    "freshDataTrainingDetail": "AI-partnereink nem tanítanak vele modelleket",
     "freshKickerImportant": "Fontos",
     "freshPermissionsTitle": "Kapcsold be az értesítéseket és a helymeghatározást",
     "freshPermissionsNoteIphone": "Az iPhone-od mindkettőre külön rákérdez.",
@@ -5526,5 +5524,6 @@
     "freshAiToolsConnect": "{app} csatlakoztatása",
     "freshKickerAlmostThere": "Mindjárt kész",
     "freshUseOnMac": "Használd az Omit a Maceden",
-    "freshWhileYouWait": "Amíg vársz"
+    "freshWhileYouWait": "Amíg vársz",
+    "freshTrialReminder": "Emlékeztetünk, mielőtt lejár a próbaidőszakod."
 }

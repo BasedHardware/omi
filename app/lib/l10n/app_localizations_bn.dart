@@ -17999,12 +17999,6 @@ class AppLocalizationsBn extends AppLocalizations {
   String get freshDataDeleteDetail => 'যেকোনো কথোপকথন, বা আপনার সব ডেটা';
 
   @override
-  String get freshDataTraining => 'প্রশিক্ষণে কখনও ব্যবহার হয় না';
-
-  @override
-  String get freshDataTrainingDetail => 'আমাদের AI অংশীদাররা এটি দিয়ে মডেল প্রশিক্ষণ দেয় না';
-
-  @override
   String get freshKickerImportant => 'গুরুত্বপূর্ণ';
 
   @override
@@ -18182,4 +18176,7 @@ class AppLocalizationsBn extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'অপেক্ষার ফাঁকে';
+
+  @override
+  String get freshTrialReminder => 'আপনার ট্রায়াল শেষ হওয়ার আগে আমরা আপনাকে মনে করিয়ে দেব।';
 }

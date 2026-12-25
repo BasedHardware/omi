@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Кожен може перевірити, що він робить",
     "freshDataDelete": "Видалення будь-коли",
     "freshDataDeleteDetail": "Будь-яка бесіда або всі ваші дані",
-    "freshDataTraining": "Ніколи не для навчання ШІ",
-    "freshDataTrainingDetail": "Наші ШІ-партнери не навчають моделі на ваших даних",
     "freshKickerImportant": "Важливо",
     "freshPermissionsTitle": "Увімкніть сповіщення та геолокацію",
     "freshPermissionsNoteIphone": "iPhone запитає про кожен дозвіл окремо.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Підключити {app}",
     "freshKickerAlmostThere": "Майже готово",
     "freshUseOnMac": "Користуйтеся Omi на Mac",
-    "freshWhileYouWait": "Поки ви чекаєте"
+    "freshWhileYouWait": "Поки ви чекаєте",
+    "freshTrialReminder": "Ми нагадаємо вам до завершення пробного періоду."
 }

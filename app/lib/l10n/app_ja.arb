@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "誰でも動作を確認できます",
     "freshDataDelete": "いつでも削除可能",
     "freshDataDeleteDetail": "個別の会話も、すべてのデータも",
-    "freshDataTraining": "学習には一切使用しません",
-    "freshDataTrainingDetail": "提携先のAI企業も学習に使用しません",
     "freshKickerImportant": "重要",
     "freshPermissionsTitle": "通知と位置情報をオンにしましょう",
     "freshPermissionsNoteIphone": "iPhoneでそれぞれ許可を求められます。",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "{app}を接続",
     "freshKickerAlmostThere": "あと少しです",
     "freshUseOnMac": "MacでOmiを使う",
-    "freshWhileYouWait": "お待ちの間に"
+    "freshWhileYouWait": "お待ちの間に",
+    "freshTrialReminder": "トライアルが終わる前にお知らせします。"
 }

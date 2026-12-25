@@ -1835,8 +1835,6 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'freshDataEncryptedDetail',
     'freshDataOpenSource',
     'freshDataOpenSourceDetail',
-    'freshDataTraining',
-    'freshDataTrainingDetail',
     'freshDoubleTapTitle',
     'freshEndDetail',
     'freshHoldButton',
@@ -1872,6 +1870,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'freshSamplePlaceDetail',
     'freshStarDetail',
     'freshTourBody',
+    'freshTrialReminder',
     'freshTurnOffDetail',
     'freshTurnOffTitle',
     'freshTurnOnDetail',
@@ -12996,13 +12995,6 @@ mixin RemoteCopyOverrides on AppLocalizations {
       RemoteCopy.active?.text('freshDataOpenSourceDetail', localeName) ?? super.freshDataOpenSourceDetail;
 
   @override
-  String get freshDataTraining => RemoteCopy.active?.text('freshDataTraining', localeName) ?? super.freshDataTraining;
-
-  @override
-  String get freshDataTrainingDetail =>
-      RemoteCopy.active?.text('freshDataTrainingDetail', localeName) ?? super.freshDataTrainingDetail;
-
-  @override
   String get freshDoubleTapTitle =>
       RemoteCopy.active?.text('freshDoubleTapTitle', localeName) ?? super.freshDoubleTapTitle;
 
@@ -13125,6 +13117,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
 
   @override
   String get freshTourBody => RemoteCopy.active?.text('freshTourBody', localeName) ?? super.freshTourBody;
+
+  @override
+  String get freshTrialReminder =>
+      RemoteCopy.active?.text('freshTrialReminder', localeName) ?? super.freshTrialReminder;
 
   @override
   String get freshTurnOffDetail =>

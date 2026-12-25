@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Cualquiera puede comprobar lo que hace",
     "freshDataDelete": "Borra cuando quieras",
     "freshDataDeleteDetail": "Cualquier conversación o todos tus datos",
-    "freshDataTraining": "Nunca se usa para entrenar",
-    "freshDataTrainingDetail": "Nuestros socios de IA no entrenan con ello",
     "freshKickerImportant": "Importante",
     "freshPermissionsTitle": "Activa las notificaciones y la ubicación",
     "freshPermissionsNoteIphone": "Tu iPhone te pedirá permiso para cada una.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Conectar {app}",
     "freshKickerAlmostThere": "Ya casi está",
     "freshUseOnMac": "Usa Omi en tu Mac",
-    "freshWhileYouWait": "Mientras esperas"
+    "freshWhileYouWait": "Mientras esperas",
+    "freshTrialReminder": "Te avisaremos antes de que termine tu prueba."
 }

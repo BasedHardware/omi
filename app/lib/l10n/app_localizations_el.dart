@@ -18154,12 +18154,6 @@ class AppLocalizationsEl extends AppLocalizations {
   String get freshDataDeleteDetail => 'Μία συνομιλία ή όλα τα δεδομένα σας';
 
   @override
-  String get freshDataTraining => 'Ποτέ για εκπαίδευση AI';
-
-  @override
-  String get freshDataTrainingDetail => 'Οι συνεργάτες AI μας δεν εκπαιδεύουν μοντέλα με αυτά';
-
-  @override
   String get freshKickerImportant => 'Σημαντικό';
 
   @override
@@ -18337,4 +18331,7 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Όσο περιμένετε';
+
+  @override
+  String get freshTrialReminder => 'Θα σας υπενθυμίσουμε πριν λήξει η δοκιμαστική περίοδος.';
 }

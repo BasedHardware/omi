@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/providers/usage_provider.dart';
+import 'package:omi/models/subscription.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/pages/capture/connect.dart';
@@ -214,6 +216,34 @@ void main() {
       await _tap(tester, 'onboarding_permissions_continue');
       expect(source.asked, [OnboardingPermission.notifications, OnboardingPermission.location]);
       expect(next, 1);
+    });
+
+    testWidgets('a reader on a trial is told the reminder comes here, others are not', (tester) async {
+      const line = "We'll remind you before your trial ends.";
+      Widget page() => FreshPermissionsStep(goNext: () {}, source: _Permissions(OmiPermissionStatus.askable));
+      await _pump(tester, page());
+      expect(find.text(line), findsNothing);
+
+      final usage = UsageProvider();
+      addTearDown(usage.dispose);
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      usage.debugSetSubscription(UserSubscriptionResponse(
+        trialEligible: false,
+        subscription: Subscription(
+          plan: PlanType.unlimited,
+          status: SubscriptionStatus.active,
+          trialStart: now,
+          trialEnd: now + const Duration(days: 7).inSeconds,
+          stripeSubscriptionId: 'sub_1',
+        ),
+        transcriptionSecondsUsed: 0,
+        transcriptionSecondsLimit: 0,
+        wordsTranscribedUsed: 0,
+        insightsGainedUsed: 0,
+        showSubscriptionUi: true,
+      ));
+      await _pump(tester, ChangeNotifierProvider<UsageProvider>.value(value: usage, child: page()));
+      expect(find.text(line), findsOneWidget);
     });
 
     testWidgets('refused for good before: the way to Settings and the way on, and nothing is asked', (tester) async {

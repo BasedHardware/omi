@@ -18031,12 +18031,6 @@ class AppLocalizationsFi extends AppLocalizations {
   String get freshDataDeleteDetail => 'Yksittäinen keskustelu tai kaikki tietosi';
 
   @override
-  String get freshDataTraining => 'Ei koskaan tekoälyn koulutukseen';
-
-  @override
-  String get freshDataTrainingDetail => 'Tekoälykumppanimme eivät kouluta mallejaan tiedoillasi';
-
-  @override
   String get freshKickerImportant => 'Tärkeää';
 
   @override
@@ -18214,4 +18208,7 @@ class AppLocalizationsFi extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Odottaessasi';
+
+  @override
+  String get freshTrialReminder => 'Muistutamme sinua ennen kokeilujakson päättymistä.';
 }

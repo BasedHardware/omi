@@ -12847,8 +12847,6 @@
     "freshDataOpenSourceDetail": "Puwedeng suriin ng kahit sino ang ginagawa nito",
     "freshDataDelete": "Burahin kahit kailan",
     "freshDataDeleteDetail": "Kahit aling usapan, o lahat ng data mo",
-    "freshDataTraining": "Hindi ginagamit sa pag-train",
-    "freshDataTrainingDetail": "Hindi ito ginagamit ng mga AI partner namin sa pag-train",
     "freshKickerImportant": "Mahalaga",
     "freshPermissionsTitle": "I-on ang mga notipikasyon at lokasyon",
     "freshPermissionsNoteIphone": "Itatanong ng iPhone mo ang bawat isa.",
@@ -12907,5 +12905,6 @@
     "freshAiToolsConnect": "Ikonekta ang {app}",
     "freshKickerAlmostThere": "Malapit nang matapos",
     "freshUseOnMac": "Gamitin ang Omi sa Mac mo",
-    "freshWhileYouWait": "Habang naghihintay ka"
+    "freshWhileYouWait": "Habang naghihintay ka",
+    "freshTrialReminder": "Paaalalahanan ka namin bago matapos ang trial mo."
 }

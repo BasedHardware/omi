@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Igaüks saab kontrollida, mida see teeb",
     "freshDataDelete": "Kustuta igal ajal",
     "freshDataDeleteDetail": "Üksik vestlus või kõik sinu andmed",
-    "freshDataTraining": "Ei kasutata kunagi treenimiseks",
-    "freshDataTrainingDetail": "Meie AI-partnerid ei treeni sellega mudeleid",
     "freshKickerImportant": "Oluline",
     "freshPermissionsTitle": "Lülita teavitused ja asukoht sisse",
     "freshPermissionsNoteIphone": "Sinu iPhone küsib kummagi jaoks luba.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Ühenda {app}",
     "freshKickerAlmostThere": "Peaaegu valmis",
     "freshUseOnMac": "Kasuta Omit oma Macis",
-    "freshWhileYouWait": "Kuni ootad"
+    "freshWhileYouWait": "Kuni ootad",
+    "freshTrialReminder": "Tuletame sulle meelde enne prooviperioodi lõppu."
 }

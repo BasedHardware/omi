@@ -31428,18 +31428,6 @@ abstract class AppLocalizations {
   /// Connect-first onboarding
   ///
   /// In en, this message translates to:
-  /// **'Never used for training'**
-  String get freshDataTraining;
-
-  /// Connect-first onboarding
-  ///
-  /// In en, this message translates to:
-  /// **'Our AI partners don\'t train on it'**
-  String get freshDataTrainingDetail;
-
-  /// Connect-first onboarding
-  ///
-  /// In en, this message translates to:
   /// **'Important'**
   String get freshKickerImportant;
 
@@ -31790,6 +31778,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'While you wait'**
   String get freshWhileYouWait;
+
+  /// Connect-first onboarding, notifications page, for a reader who just started a free trial
+  ///
+  /// In en, this message translates to:
+  /// **'We\'ll remind you before your trial ends.'**
+  String get freshTrialReminder;
 }
 
 class _AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {

@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Iedereen kan nagaan wat het doet",
     "freshDataDelete": "Altijd te verwijderen",
     "freshDataDeleteDetail": "Elk gesprek, of al je gegevens",
-    "freshDataTraining": "Nooit gebruikt voor training",
-    "freshDataTrainingDetail": "Onze AI-partners trainen er niet mee",
     "freshKickerImportant": "Belangrijk",
     "freshPermissionsTitle": "Zet meldingen en locatie aan",
     "freshPermissionsNoteIphone": "Je iPhone vraagt voor beide apart toestemming.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Verbind {app}",
     "freshKickerAlmostThere": "Bijna klaar",
     "freshUseOnMac": "Gebruik Omi op je Mac",
-    "freshWhileYouWait": "Terwijl je wacht"
+    "freshWhileYouWait": "Terwijl je wacht",
+    "freshTrialReminder": "We herinneren je eraan voordat je proefperiode afloopt."
 }

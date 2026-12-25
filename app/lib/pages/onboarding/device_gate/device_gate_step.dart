@@ -88,6 +88,9 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
   int _unansweredReads = 0;
   Timer? _readAgain;
 
+  /// The server did not say who the reader is: they see that, and can ask again themselves.
+  bool _unanswered = false;
+
   /// The reader is through, and the step only stays drawn under what comes next (an offer, the training).
   bool _done = false;
 
@@ -134,9 +137,11 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
     if (_standing != DeviceGateStanding.unknown || _reading || _done) return;
     _readAgain?.cancel();
     _reading = true;
+    if (_unanswered) setState(() {}); // the retry shows it is asking
     final standing = await widget.readStanding();
     _reading = false;
     if (!mounted || _done) return;
+    setState(() => _unanswered = standing == DeviceGateStanding.unknown);
     switch (standing) {
       case DeviceGateStanding.unknown:
         final wait = Duration(seconds: 5 << min(_unansweredReads++, 6));
@@ -288,6 +293,17 @@ class _DeviceGateStepState extends State<DeviceGateStep> with WidgetsBindingObse
                 },
                 onBack: _view == _GateView.wake && widget.onBack == null ? null : _back,
                 trailing: DeviceGateMenu(onUseDifferentAccount: widget.onUseDifferentAccount),
+                notice: _unanswered && !_mayLeave
+                    ? OmiButton.tertiary(
+                        key: const Key('device_gate_ask_again'),
+                        icon: Icons.refresh,
+                        label: context.l10n.checkConnectionTryAgain,
+                        size: OmiButtonSize.compact,
+                        maxLines: null,
+                        isLoading: _reading,
+                        onPressed: () => unawaited(_readStanding()),
+                      )
+                    : null,
                 child: KeyedSubtree(key: ValueKey(_view), child: _screen(context)),
               );
             },

@@ -17699,12 +17699,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get freshDataDeleteDetail => '任意对话，或你的全部数据';
 
   @override
-  String get freshDataTraining => '绝不用于训练';
-
-  @override
-  String get freshDataTrainingDetail => '我们的 AI 合作伙伴不会用它训练模型';
-
-  @override
   String get freshKickerImportant => '重要';
 
   @override
@@ -17882,4 +17876,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => '等待期间';
+
+  @override
+  String get freshTrialReminder => '我们会在试用结束前提醒您。';
 }

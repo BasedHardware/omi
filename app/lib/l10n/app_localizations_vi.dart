@@ -18013,12 +18013,6 @@ class AppLocalizationsVi extends AppLocalizations {
   String get freshDataDeleteDetail => 'Từng cuộc trò chuyện hoặc toàn bộ dữ liệu';
 
   @override
-  String get freshDataTraining => 'Không bao giờ dùng để huấn luyện';
-
-  @override
-  String get freshDataTrainingDetail => 'Đối tác AI của chúng tôi không dùng dữ liệu để huấn luyện';
-
-  @override
   String get freshKickerImportant => 'Quan trọng';
 
   @override
@@ -18196,4 +18190,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Trong lúc chờ đợi';
+
+  @override
+  String get freshTrialReminder => 'Chúng tôi sẽ nhắc bạn trước khi thời gian dùng thử kết thúc.';
 }

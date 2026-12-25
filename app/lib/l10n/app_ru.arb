@@ -5408,8 +5408,6 @@
     "freshDataOpenSourceDetail": "Любой может проверить, что он делает",
     "freshDataDelete": "Удаление в любой момент",
     "freshDataDeleteDetail": "Любой разговор или все ваши данные",
-    "freshDataTraining": "Не используется для обучения ИИ",
-    "freshDataTrainingDetail": "Наши ИИ-партнёры не обучают на них модели",
     "freshKickerImportant": "Важно",
     "freshPermissionsTitle": "Включите уведомления и геолокацию",
     "freshPermissionsNoteIphone": "iPhone спросит о каждом разрешении.",
@@ -5468,5 +5466,6 @@
     "freshAiToolsConnect": "Подключить {app}",
     "freshKickerAlmostThere": "Почти готово",
     "freshUseOnMac": "Omi на вашем Mac",
-    "freshWhileYouWait": "Пока вы ждёте"
+    "freshWhileYouWait": "Пока вы ждёте",
+    "freshTrialReminder": "Мы напомним вам до окончания пробного периода."
 }

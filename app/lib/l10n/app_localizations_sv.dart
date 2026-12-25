@@ -18033,12 +18033,6 @@ class AppLocalizationsSv extends AppLocalizations {
   String get freshDataDeleteDetail => 'En enskild konversation eller all din data';
 
   @override
-  String get freshDataTraining => 'Används aldrig för träning';
-
-  @override
-  String get freshDataTrainingDetail => 'Våra AI-partner tränar inte på din data';
-
-  @override
   String get freshKickerImportant => 'Viktigt';
 
   @override
@@ -18216,4 +18210,7 @@ class AppLocalizationsSv extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Medan du väntar';
+
+  @override
+  String get freshTrialReminder => 'Vi påminner dig innan provperioden tar slut.';
 }

@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Vem som helst kan granska vad den gör",
     "freshDataDelete": "Radera när som helst",
     "freshDataDeleteDetail": "En enskild konversation eller all din data",
-    "freshDataTraining": "Används aldrig för träning",
-    "freshDataTrainingDetail": "Våra AI-partner tränar inte på din data",
     "freshKickerImportant": "Viktigt",
     "freshPermissionsTitle": "Slå på aviseringar och plats",
     "freshPermissionsNoteIphone": "Din iPhone frågar om var och en.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Anslut {app}",
     "freshKickerAlmostThere": "Nästan klart",
     "freshUseOnMac": "Använd Omi på din Mac",
-    "freshWhileYouWait": "Medan du väntar"
+    "freshWhileYouWait": "Medan du väntar",
+    "freshTrialReminder": "Vi påminner dig innan provperioden tar slut."
 }

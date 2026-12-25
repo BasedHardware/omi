@@ -18031,12 +18031,6 @@ class AppLocalizationsTr extends AppLocalizations {
   String get freshDataDeleteDetail => 'Tek bir konuşmayı veya tüm verilerinizi';
 
   @override
-  String get freshDataTraining => 'Asla eğitimde kullanılmaz';
-
-  @override
-  String get freshDataTrainingDetail => 'Yapay zeka ortaklarımız verilerinizle eğitim yapmaz';
-
-  @override
   String get freshKickerImportant => 'Önemli';
 
   @override
@@ -18214,4 +18208,7 @@ class AppLocalizationsTr extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Beklerken';
+
+  @override
+  String get freshTrialReminder => 'Deneme süren bitmeden sana hatırlatacağız.';
 }

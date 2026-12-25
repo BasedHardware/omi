@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "任何人都可以查看它的运作方式",
     "freshDataDelete": "随时删除",
     "freshDataDeleteDetail": "任意对话，或你的全部数据",
-    "freshDataTraining": "绝不用于训练",
-    "freshDataTrainingDetail": "我们的 AI 合作伙伴不会用它训练模型",
     "freshKickerImportant": "重要",
     "freshPermissionsTitle": "开启通知和位置",
     "freshPermissionsNoteIphone": "iPhone 会逐一征求你的许可。",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "连接 {app}",
     "freshKickerAlmostThere": "即将完成",
     "freshUseOnMac": "在 Mac 上使用 Omi",
-    "freshWhileYouWait": "等待期间"
+    "freshWhileYouWait": "等待期间",
+    "freshTrialReminder": "我们会在试用结束前提醒您。"
 }

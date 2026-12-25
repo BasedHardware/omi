@@ -24,12 +24,16 @@ class OmiFreshScope extends InheritedWidget {
 /// What a flow puts around each of its pages: where the reader is, the way back, and the control in
 /// the top corner. A page draws it through [OmiFreshPage].
 class OmiFreshChrome extends InheritedWidget {
-  const OmiFreshChrome({super.key, this.progress, this.onBack, this.trailing, this.top, required super.child});
+  const OmiFreshChrome(
+      {super.key, this.progress, this.onBack, this.trailing, this.notice, this.top, required super.child});
 
   /// 0 to 1; null draws no bar.
   final double? progress;
   final VoidCallback? onBack;
   final Widget? trailing;
+
+  /// One line under the row, about something the page cannot do right now.
+  final Widget? notice;
 
   /// Replaces the whole row.
   final Widget? top;
@@ -41,6 +45,7 @@ class OmiFreshChrome extends InheritedWidget {
       progress != oldWidget.progress ||
       onBack != oldWidget.onBack ||
       trailing != oldWidget.trailing ||
+      notice != oldWidget.notice ||
       top != oldWidget.top;
 }
 
@@ -232,8 +237,8 @@ class _TopRow extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(OmiFreshPage.gutter, 6, OmiFreshPage.gutter, 6),
           child: progress == null ? const SizedBox(height: 3) : OmiFreshProgress(value: progress),
         ),
-        SizedBox(
-          height: 48,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Row(
@@ -246,6 +251,15 @@ class _TopRow extends StatelessWidget {
             ),
           ),
         ),
+        if (chrome?.notice != null)
+          // It does not scroll with the page, so at the largest text it must not take the page's room.
+          MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.6,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: OmiFreshPage.gutter),
+              child: chrome!.notice,
+            ),
+          ),
       ],
     );
   }

@@ -567,6 +567,30 @@ void main() {
       expect(_label(tester, _exit('pairing_wake')), _l10n.notNow);
     });
 
+    testWidgets('without an answer the reader sees it and can ask again, also in the waiting room, with Help beside it',
+        (tester) async {
+      phone(tester);
+      final again = find.byKey(const Key('device_gate_ask_again'));
+      gate.standing = () async => DeviceGateStanding.unknown;
+      await gate.open(tester);
+      for (final next in ['pairing_wake_exit', null]) {
+        expect(again, findsOneWidget);
+        expect(_label(tester, again), _l10n.checkConnectionTryAgain);
+        expect(find.byKey(const Key('device_gate_menu')), findsOneWidget);
+        if (next != null) await gate.tap(tester, next);
+      }
+      final reads = gate.standingReads;
+      final answer = Completer<DeviceGateStanding>();
+      gate.standing = () => answer.future;
+      await gate.tap(tester, 'device_gate_ask_again');
+      expect(gate.standingReads, reads + 1);
+      expect(tester.widget<OmiButton>(again).isLoading, isTrue);
+      answer.complete(DeviceGateStanding.finished);
+      await _Gate.settle(tester);
+      expect(again, findsNothing);
+      expect(gate.finishedBefore, 1);
+    });
+
     testWidgets('coming back to the app asks at once, and never twice at the same time', (tester) async {
       phone(tester);
       gate.standing = () async => DeviceGateStanding.unknown;

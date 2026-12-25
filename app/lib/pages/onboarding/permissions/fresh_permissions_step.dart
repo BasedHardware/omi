@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:permission_handler/permission_handler.dart' show openAppSettings;
+import 'package:provider/provider.dart';
 
 import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
+import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 
@@ -122,10 +124,16 @@ class _FreshPermissionsStepState extends State<FreshPermissionsStep> with Widget
   Widget _ask(BuildContext context) {
     final l10n = context.l10n;
     final iPhone = Theme.of(context).platform == TargetPlatform.iOS;
+    // The reminder is a notification, so it is promised where notifications are asked for.
+    final trialReminder = context.watch<UsageProvider?>()?.subscription?.subscription.trialReminderComes() ?? false;
     return OmiFreshPage(
       aura: OmiAura.top,
       content: [
-        OmiFreshHead(kicker: l10n.freshKickerImportant, title: l10n.freshPermissionsTitle),
+        OmiFreshHead(
+          kicker: l10n.freshKickerImportant,
+          title: l10n.freshPermissionsTitle,
+          body: trialReminder ? l10n.freshTrialReminder : null,
+        ),
         const SizedBox(height: OmiSpacing.xl),
         _PermissionCard(
           icon: 'bell',

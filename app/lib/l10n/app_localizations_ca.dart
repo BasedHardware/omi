@@ -18117,12 +18117,6 @@ class AppLocalizationsCa extends AppLocalizations {
   String get freshDataDeleteDetail => 'Qualsevol conversa o totes les teves dades';
 
   @override
-  String get freshDataTraining => 'Mai s\'utilitza per entrenar';
-
-  @override
-  String get freshDataTrainingDetail => 'Els nostres socis d\'IA no hi entrenen models';
-
-  @override
   String get freshKickerImportant => 'Important';
 
   @override
@@ -18300,4 +18294,7 @@ class AppLocalizationsCa extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Mentre esperes';
+
+  @override
+  String get freshTrialReminder => 'T\'ho recordarem abans que acabi la prova.';
 }

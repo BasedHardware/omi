@@ -18168,12 +18168,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get freshDataDeleteDetail => 'Einzelne Gespräche oder alle deine Daten';
 
   @override
-  String get freshDataTraining => 'Nie fürs Training verwendet';
-
-  @override
-  String get freshDataTrainingDetail => 'Unsere KI-Partner trainieren nicht damit';
-
-  @override
   String get freshKickerImportant => 'Wichtig';
 
   @override
@@ -18351,4 +18345,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Während du wartest';
+
+  @override
+  String get freshTrialReminder => 'Wir erinnern dich, bevor deine Testphase endet.';
 }

@@ -2,9 +2,9 @@
   "version": 1,
   "images": [
     {
-      "file": "001-mobile-android-data-notice.png",
-      "platform": "mobile-android",
-      "description": "Samsung A15, real Omi: Data notice in the new look, shown to everyone in this version",
+      "file": "001-mobile-ios-data-notice.png",
+      "platform": "mobile-ios",
+      "description": "Rendered by a widget test, not a phone: the data notice in the new look, shown to everyone in this version",
       "captured_by": "agent",
       "source": "visual-audit"
     },
@@ -201,6 +201,13 @@
       "file": "029-mobile-ios-switch-off.png",
       "platform": "mobile-ios",
       "description": "iPhone 16 Pro. Both switches off: the previous onboarding",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "030-mobile-ios-no-answer.png",
+      "platform": "mobile-ios",
+      "description": "Rendered by a widget test, not a phone: Connect when the server did not answer; the line asks again",
       "captured_by": "agent",
       "source": "visual-audit"
     }

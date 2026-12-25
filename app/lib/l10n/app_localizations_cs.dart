@@ -18008,12 +18008,6 @@ class AppLocalizationsCs extends AppLocalizations {
   String get freshDataDeleteDetail => 'Jakoukoli konverzaci nebo všechna data';
 
   @override
-  String get freshDataTraining => 'Nikdy se nepoužívá k trénování';
-
-  @override
-  String get freshDataTrainingDetail => 'Naši AI partneři na tom netrénují modely';
-
-  @override
   String get freshKickerImportant => 'Důležité';
 
   @override
@@ -18191,4 +18185,7 @@ class AppLocalizationsCs extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Zatímco čekáte';
+
+  @override
+  String get freshTrialReminder => 'Než zkušební období skončí, připomeneme vám to.';
 }

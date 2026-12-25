@@ -5408,8 +5408,6 @@
     "freshDataOpenSourceDetail": "Każdy może sprawdzić, co robi",
     "freshDataDelete": "Usuń w dowolnej chwili",
     "freshDataDeleteDetail": "Dowolną rozmowę lub wszystkie dane",
-    "freshDataTraining": "Nigdy nie służą do trenowania AI",
-    "freshDataTrainingDetail": "Nasi partnerzy AI nie trenują na nich modeli",
     "freshKickerImportant": "Ważne",
     "freshPermissionsTitle": "Włącz powiadomienia i lokalizację",
     "freshPermissionsNoteIphone": "iPhone zapyta o każde z nich osobno.",
@@ -5468,5 +5466,6 @@
     "freshAiToolsConnect": "Połącz {app}",
     "freshKickerAlmostThere": "Już prawie",
     "freshUseOnMac": "Używaj Omi na Macu",
-    "freshWhileYouWait": "W czasie oczekiwania"
+    "freshWhileYouWait": "W czasie oczekiwania",
+    "freshTrialReminder": "Przypomnimy Ci przed końcem okresu próbnego."
 }

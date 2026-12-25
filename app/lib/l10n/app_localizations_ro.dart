@@ -18093,12 +18093,6 @@ class AppLocalizationsRo extends AppLocalizations {
   String get freshDataDeleteDetail => 'Orice conversație sau toate datele tale';
 
   @override
-  String get freshDataTraining => 'Nu se folosește pentru antrenare';
-
-  @override
-  String get freshDataTrainingDetail => 'Partenerii noștri AI nu își antrenează modelele cu ele';
-
-  @override
   String get freshKickerImportant => 'Important';
 
   @override
@@ -18276,4 +18270,7 @@ class AppLocalizationsRo extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Cât timp aștepți';
+
+  @override
+  String get freshTrialReminder => 'Îți vom aminti înainte să se încheie perioada de probă.';
 }

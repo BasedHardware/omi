@@ -5373,8 +5373,6 @@
     "freshDataOpenSourceDetail": "Ai cũng có thể kiểm tra cách hoạt động",
     "freshDataDelete": "Xóa bất cứ lúc nào",
     "freshDataDeleteDetail": "Từng cuộc trò chuyện hoặc toàn bộ dữ liệu",
-    "freshDataTraining": "Không bao giờ dùng để huấn luyện",
-    "freshDataTrainingDetail": "Đối tác AI của chúng tôi không dùng dữ liệu để huấn luyện",
     "freshKickerImportant": "Quan trọng",
     "freshPermissionsTitle": "Bật thông báo và vị trí",
     "freshPermissionsNoteIphone": "iPhone sẽ hỏi bạn về từng quyền.",
@@ -5433,5 +5431,6 @@
     "freshAiToolsConnect": "Kết nối {app}",
     "freshKickerAlmostThere": "Sắp xong rồi",
     "freshUseOnMac": "Dùng Omi trên máy Mac",
-    "freshWhileYouWait": "Trong lúc chờ đợi"
+    "freshWhileYouWait": "Trong lúc chờ đợi",
+    "freshTrialReminder": "Chúng tôi sẽ nhắc bạn trước khi thời gian dùng thử kết thúc."
 }

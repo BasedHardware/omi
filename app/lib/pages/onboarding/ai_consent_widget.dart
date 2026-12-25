@@ -67,7 +67,6 @@ class _AiConsentWidgetState extends State<AiConsentWidget> {
             _promise('lock', context.l10n.freshDataEncrypted, context.l10n.freshDataEncryptedDetail),
             _promise('code', context.l10n.freshDataOpenSource, context.l10n.freshDataOpenSourceDetail),
             _promise('trash-2', context.l10n.freshDataDelete, context.l10n.freshDataDeleteDetail),
-            _promise('shield-check', context.l10n.freshDataTraining, context.l10n.freshDataTrainingDetail),
           ],
         ),
         const SizedBox(height: OmiSpacing.lg),

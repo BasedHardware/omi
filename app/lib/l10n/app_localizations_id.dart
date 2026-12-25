@@ -18038,12 +18038,6 @@ class AppLocalizationsId extends AppLocalizations {
   String get freshDataDeleteDetail => 'Percakapan mana pun, atau semua data Anda';
 
   @override
-  String get freshDataTraining => 'Tidak pernah dipakai untuk pelatihan';
-
-  @override
-  String get freshDataTrainingDetail => 'Mitra AI kami tidak melatih model dengannya';
-
-  @override
   String get freshKickerImportant => 'Penting';
 
   @override
@@ -18221,4 +18215,7 @@ class AppLocalizationsId extends AppLocalizations {
 
   @override
   String get freshWhileYouWait => 'Sambil menunggu';
+
+  @override
+  String get freshTrialReminder => 'Kami akan mengingatkan Anda sebelum uji coba berakhir.';
 }
