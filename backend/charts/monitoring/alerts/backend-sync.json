@@ -2054,7 +2054,7 @@
             "type": "prometheus",
             "uid": "gmp-cloud-run"
           },
-          "expr": "sum(increase(omi_conversations_v3_owner_deletions_total{age=\"overdue\"}[6h])) or vector(0)",
+          "expr": "sum(increase(omi_conversations_v3_owner_deletions_total{cluster=\"__run__\",age=\"overdue\"}[6h])) or vector(0)",
           "instant": true,
           "intervalMs": 1000,
           "maxDataPoints": 43200,

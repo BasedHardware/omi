@@ -186,24 +186,29 @@ def owes_transcription(uid: str, namespace: str) -> bool:
     return False
 
 
+@redis_db.try_catch_decorator
+def _turn() -> bytes | None:
+    return redis_db.r.get(TURN_KEY)
+
+
 def next_waits(limit: int, *, firestore_client) -> list:
     """The waits whose turn it is, over all owners: by name, on from where the last sweep stopped.
 
     The turn passes on before the first look, so a look that never ends cannot take every turn.
     """
-    after = redis_db.r.get(TURN_KEY)
+    after = _turn()
     query = firestore_client.collection_group(WAITS).order_by('__name__')
     if after:
-        path = after.decode() if isinstance(after, bytes) else after
-        query = query.start_after({'__name__': firestore_client.document(path)})
+        query = query.start_after({'__name__': firestore_client.document(after.decode())})
     waits = list(query.limit(limit).stream())
     # A short page was the last one: the next sweep starts at the top again.
     save_turn(waits[-1].reference.path if len(waits) == limit else '')
     return waits
 
 
+@redis_db.try_catch_decorator
 def save_turn(after: str) -> None:
-    """The next sweep goes on behind this wait. A lost turn only starts it at the top."""
+    """The next sweep goes on behind this wait. Without Redis every sweep starts at the top."""
     redis_db.r.set(TURN_KEY, after, ex=TURN_KEPT_SECONDS)
 
 
@@ -223,7 +228,9 @@ def settle(uid: str, rid: str, judge: Callable, *, firestore_client) -> Any:
 
     @track_queue_transaction(firestore.transactional)
     def settle_recording_deletion(tx):
-        legal_holds.assert_no_hold_transaction(tx, client, uid)
+        hold = client.collection(legal_holds.LEGAL_HOLDS_COLLECTION).document(uid).get(transaction=tx)
+        if (legal_holds.validate_legal_hold_snapshot(hold) or {}).get('active'):
+            raise legal_holds.LegalHoldActive('the owner is under a legal hold')
         wait = wait_ref.get(transaction=tx)
         if not wait.exists:
             return None

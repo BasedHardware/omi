@@ -674,12 +674,6 @@ def assert_destructive_operation_transaction(
         raise LegalHoldAuthorityUnavailable("destructive operation transaction lacks gate authority")
 
 
-def assert_no_hold_transaction(transaction: Any, client: Any, uid: str) -> None:
-    """The hold alone, inside a transaction that decides whether something may be erased later."""
-
-    _assert_hold_inactive(_document(client, f"{LEGAL_HOLDS_COLLECTION}/{uid}").get(transaction=transaction))
-
-
 def assert_no_destructive_operation_transaction(
     transaction: Any,
     client: Any,
@@ -1632,7 +1626,6 @@ __all__ = [
     "assert_destructive_operation_transaction",
     "assert_destructive_gate_still_ours",
     "assert_no_destructive_operation_transaction",
-    "assert_no_hold_transaction",
     "current_destructive_operation_token",
     "destructive_operation_gate",
     "external_write_fence",

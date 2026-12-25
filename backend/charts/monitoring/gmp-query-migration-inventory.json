@@ -184,7 +184,7 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
-      "expression": "sum(increase(omi_conversations_v3_owner_deletions_total{age=\"overdue\"}[6h])) or vector(0)",
+      "expression": "sum(increase(omi_conversations_v3_owner_deletions_total{cluster=\"__run__\",age=\"overdue\"}[6h])) or vector(0)",
       "file": "alerts/backend-sync.json",
       "issues": [],
       "metrics": [

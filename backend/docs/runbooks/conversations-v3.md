@@ -881,7 +881,7 @@ the answer changed. Only deletes the owner asked for count (`deleted_by_owner` o
 behind by older deletes, merges and backfills have no wait.
 `omi_conversations_v3_owner_deletions_total{reason,age}` counts each look. `overdue` means that something fails
 (`waiting`, `unreadable`) more than 48 hours after the delete, and alerts (`omi-v3-owner-deletion-overdue`); every
-other reason keeps the recording on purpose. After 30 days a wait is counted once more and removed; the noted
+other reason keeps the recording on purpose. After 30 days a wait is counted once more and removed, except under a legal hold; the noted
 deletion stays, so a later delete on the recording can still finish it.
 `CONVERSATIONS_V3_FINISH_OWNER_DELETIONS=off` stops the step; waits are still written, so turning it on again
 catches up. A recording it already armed is still erased by the purge.

@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 
-from database import conversations_v3 as store
+from database import conversations_v3 as store, recording_deletions
 from routers import conversations_v3_tasks as route
 from utils.conversations.v3 import backfill, handoff, memory, metrics, service
 
@@ -17,10 +17,10 @@ WAKE_ERROR = RuntimeError('synthetic queue error')
 
 
 class Scans:
-    """The sweep's collection-group scans, answered by the first filtered field. The unfiltered one has no rows."""
+    """The sweep's collection-group scans, answered by the first filtered field."""
 
     def __init__(self):
-        self.rows = {None: [], 'v3_pending': [], 'v3_process_pending': [], 'v3_audio_purge_pending': []}
+        self.rows = {'v3_pending': [], 'v3_process_pending': [], 'v3_audio_purge_pending': []}
         self.broken = set()
 
     def add(self, field, uid, cid, **row):
@@ -70,6 +70,7 @@ def sweep(monkeypatch):
 
     monkeypatch.setattr(service, 'run_blocking', inline)
     monkeypatch.setattr(store, 'get_firestore_client', lambda: scans)
+    monkeypatch.setattr(recording_deletions, 'next_waits', lambda *_args, **_kwargs: [])
     monkeypatch.setattr(service, 'size_quarantine_filters', lambda: False)
     monkeypatch.setattr(service, 'multipart_transcript_reclamation_enabled', lambda: False)
     monkeypatch.setattr(handoff, 'step', lambda *_: None)
