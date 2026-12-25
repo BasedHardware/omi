@@ -18,6 +18,7 @@ interface TaskGroupProps {
   onDelete: (id: string) => void;
   onUpdateDescription?: (id: string, description: string) => void;
   onSetDueDate?: (id: string, date: Date | null) => void;
+  editingId?: string | null;
   selectedIds?: Set<string>;
   onSelect?: (id: string, selected: boolean) => void;
   // Double-click to enter selection mode
@@ -36,6 +37,7 @@ export function TaskGroup({
   onDelete,
   onUpdateDescription,
   onSetDueDate,
+  editingId,
   selectedIds,
   onSelect,
   onEnterSelectionMode,
@@ -86,6 +88,7 @@ export function TaskGroup({
               onDelete={onDelete}
               onUpdateDescription={onUpdateDescription}
               onSetDueDate={onSetDueDate}
+              startEditing={editingId === task.id}
               isSelected={selectedIds?.has(task.id)}
               onSelect={onSelect}
               onEnterSelectionMode={onEnterSelectionMode}

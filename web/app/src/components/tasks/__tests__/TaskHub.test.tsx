@@ -137,6 +137,20 @@ describe('TaskHub list view shortcuts under a search', () => {
     expect(mocks.bulkComplete).toHaveBeenCalledWith(['task-email']);
   });
 
+  it('opens the selected task for editing with e, more than once', async () => {
+    const user = userEvent.setup();
+    render(<TaskHub />);
+
+    await user.keyboard('{ArrowDown}');
+    await user.keyboard(' ');
+    await user.keyboard('e');
+    expect(screen.getByDisplayValue('Buy milk')).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByDisplayValue('Buy milk')).toBeNull();
+    await user.keyboard('e');
+    expect(screen.getByDisplayValue('Buy milk')).toHaveFocus();
+  });
+
   it('ignores shortcuts in Hub, where no selection is shown', async () => {
     vi.stubGlobal('innerWidth', 1400);
     const user = userEvent.setup();
