@@ -103,7 +103,10 @@ export function useConversations(
 
   // Track if a fetch is in progress to prevent concurrent fetches
   const fetchingRef = useRef(false);
-  const replacementGeneration = useRef(0);
+  // The list changed on the server while a fetch was in flight: read it once more.
+  const refetchQueuedRef = useRef(false);
+  // Rows replaced while a fetch is in flight. Its answer may predate them.
+  const replacedRowsRef = useRef(new Map<string, Conversation>());
   // Cache key of the filters the list belongs to. A fetch that returns after the
   // filters changed was for another list, so its response is dropped.
   const activeKeyRef = useRef(cacheKey);
@@ -150,7 +153,7 @@ export function useConversations(
         return;
       }
 
-      const generation = replacementGeneration.current;
+      replacedRowsRef.current.clear();
       try {
         // Only show loading spinner if not a background refresh and no cached data
         if (!backgroundRefresh) {
@@ -170,11 +173,13 @@ export function useConversations(
         });
 
         // The filters changed while this fetch was in flight
-        if (key !== activeKeyRef.current || generation !== replacementGeneration.current)
-          return;
+        if (key !== activeKeyRef.current) return;
+        // Changed since this fetch started. Keep what is shown until the next read.
+        if (refetchQueuedRef.current) return;
 
         // Sort by date descending
-        const sorted = data.sort((a, b) => {
+        const current = data.map((row) => replacedRowsRef.current.get(row.id) ?? row);
+        const sorted = current.sort((a, b) => {
           const dateA = new Date(a.started_at || a.created_at);
           const dateB = new Date(b.started_at || b.created_at);
           return dateB.getTime() - dateA.getTime();
@@ -200,6 +205,10 @@ export function useConversations(
         if (key === activeKeyRef.current) {
           setLoading(false);
           fetchingRef.current = false;
+          if (refetchQueuedRef.current) {
+            refetchQueuedRef.current = false;
+            void fetchConversations(0, false, backgroundRefresh);
+          }
         }
       }
     },
@@ -242,6 +251,7 @@ export function useConversations(
     if (key !== activeKeyRef.current) {
       activeKeyRef.current = key;
       fetchingRef.current = false;
+      refetchQueuedRef.current = false;
     }
 
     // If filter params changed, check cache for new filter
@@ -288,7 +298,8 @@ export function useConversations(
     const unsubscribe = onCacheInvalidation((pattern) => {
       if (pattern === invalidationPatterns.conversations) {
         // Cache was invalidated, do a fresh fetch
-        fetchConversations(0, false, false);
+        if (fetchingRef.current) refetchQueuedRef.current = true;
+        else fetchConversations(0, false, false);
       }
     });
     return unsubscribe;
@@ -341,7 +352,7 @@ export function useConversations(
   const replaceConversation = useCallback(
     (updated: Conversation) => {
       if (activeKeyRef.current !== cacheKey) return;
-      replacementGeneration.current += 1;
+      replacedRowsRef.current.set(updated.id, updated);
       setConversations((rows) =>
         rows.map((row) => (row.id === updated.id ? updated : row)),
       );
@@ -360,7 +371,8 @@ export function useConversations(
   return {
     conversations,
     groupedConversations,
-    loading,
+    // Until the effect above has run, the rows still belong to the previous filters.
+    loading: loading || activeKeyRef.current !== cacheKey,
     error,
     hasMore,
     loadMore,

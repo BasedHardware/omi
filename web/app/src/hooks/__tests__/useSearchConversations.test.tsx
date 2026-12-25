@@ -147,4 +147,19 @@ describe('search ownership', () => {
     await act(async () => second.finish(page('new')));
     expect(result.current.results).toEqual([]);
   });
+
+  it('finishes a running search when a row of the last one is replaced', async () => {
+    const { result } = renderHook(useSearchConversations);
+    vi.mocked(searchConversations).mockResolvedValueOnce(page('old'));
+    await act(async () => result.current.search('old'));
+    const second = pending();
+    act(() => {
+      void result.current.search('new');
+    });
+    act(() => result.current.replaceConversation({ id: 'old' } as Conversation));
+    expect(result.current.loading).toBe(true);
+    await act(async () => second.finish(page('new')));
+    expect(result.current.results).toEqual([{ id: 'new' }]);
+    expect(result.current.loading).toBe(false);
+  });
 });

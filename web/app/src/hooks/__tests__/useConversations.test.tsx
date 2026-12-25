@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import {
   conversationsForSurface,
@@ -422,5 +423,81 @@ describe('useConversations', () => {
 
     expect(result.current.error).toBe('Network error');
     expect(result.current.conversations).toEqual([]);
+  });
+
+  it('reads the list again when a change lands while an older read is in flight', async () => {
+    const { result } = renderConversations({});
+    await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+
+    let answerOld!: (rows: never) => void;
+    vi.mocked(getConversations)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          answerOld = resolve;
+        }) as never,
+      )
+      .mockResolvedValueOnce(page(1, 49) as never);
+    act(() => {
+      void result.current.refresh();
+    });
+    // Another tab removed c0; this page's change lands while the read is on its way.
+    act(() => invalidateCache(invalidationPatterns.conversations));
+    await act(async () => answerOld(page(0, 50) as never));
+
+    await waitFor(() => expect(ids(result.current.conversations)).not.toContain('c0'));
+    expect(result.current.conversations).toHaveLength(49);
+    expect(getConversations).toHaveBeenCalledTimes(3);
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('keeps the answer of a read during which one row was replaced', async () => {
+    const { result } = renderConversations({});
+    await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+
+    let answerOld!: (rows: never) => void;
+    vi.mocked(getConversations).mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerOld = resolve;
+      }) as never,
+    );
+    act(() => {
+      void result.current.refresh();
+    });
+    const renamed = { ...result.current.conversations[0], status: 'renamed' } as never;
+    act(() => result.current.replaceConversation(renamed));
+    await act(async () =>
+      answerOld([{ ...page(0, 1)[0], id: 'new' }, ...page(0, 49)] as never),
+    );
+
+    expect(ids(result.current.conversations)).toContain('new');
+    expect(result.current.conversations.find((c) => c.id === 'c0')).toEqual(renamed);
+  });
+
+  it('never reports the previous filter as loaded under the new one', async () => {
+    const seen: { folderId?: string; loading: boolean; first?: string }[] = [];
+    vi.mocked(getConversations).mockImplementation(
+      async (params) => (params?.folderId === 'work' ? WORK : page(0, 50)) as never,
+    );
+    const { result, rerender } = renderHook(
+      ({ folderId }: Filters) => {
+        const list = useConversations({ limit: 50, folderId });
+        // What an effect of the page sees in this commit.
+        useEffect(() => {
+          seen.push({
+            folderId,
+            loading: list.loading,
+            first: list.conversations[0]?.id,
+          });
+        });
+        return list;
+      },
+      { initialProps: {} as Filters },
+    );
+    await waitFor(() => expect(result.current.conversations).toHaveLength(50));
+    rerender({ folderId: 'work' });
+    await waitFor(() => expect(ids(result.current.conversations)).toEqual(['w1']));
+    expect(
+      seen.filter((s) => s.folderId === 'work' && !s.loading && s.first !== 'w1'),
+    ).toEqual([]);
   });
 });

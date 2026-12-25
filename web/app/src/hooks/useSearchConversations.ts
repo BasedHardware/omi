@@ -24,6 +24,10 @@ export function useSearchConversations(): UseSearchConversationsReturn {
   const [totalPages, setTotalPages] = useState(0);
   const currentQueryRef = useRef<string>('');
   const requestId = useRef(0);
+  // Rows replaced while a request is in flight. Its answer may predate them.
+  const replacedRows = useRef(new Map<string, Conversation>());
+  const withReplacedRows = (rows: Conversation[]) =>
+    rows.map((row) => replacedRows.current.get(row.id) ?? row);
 
   const search = useCallback(async (query: string) => {
     const id = ++requestId.current;
@@ -38,6 +42,7 @@ export function useSearchConversations(): UseSearchConversationsReturn {
     }
 
     currentQueryRef.current = '';
+    replacedRows.current.clear();
     setLoading(true);
     try {
       const response = await searchConversationsApi({
@@ -48,7 +53,7 @@ export function useSearchConversations(): UseSearchConversationsReturn {
 
       if (id !== requestId.current) return;
       currentQueryRef.current = query;
-      setResults(response.items);
+      setResults(withReplacedRows(response.items));
       setCurrentPage(response.current_page);
       setTotalPages(response.total_pages);
     } catch (err) {
@@ -69,6 +74,7 @@ export function useSearchConversations(): UseSearchConversationsReturn {
     setError(null);
 
     const id = ++requestId.current;
+    replacedRows.current.clear();
     try {
       const response = await searchConversationsApi({
         query: currentQueryRef.current,
@@ -77,7 +83,7 @@ export function useSearchConversations(): UseSearchConversationsReturn {
       });
 
       if (id !== requestId.current) return;
-      setResults((prev) => [...prev, ...response.items]);
+      setResults((prev) => [...prev, ...withReplacedRows(response.items)]);
       setCurrentPage(response.current_page);
       setTotalPages(response.total_pages);
     } catch (err) {
@@ -100,8 +106,7 @@ export function useSearchConversations(): UseSearchConversationsReturn {
   }, []);
 
   const replaceConversation = useCallback((updated: Conversation) => {
-    requestId.current += 1;
-    setLoading(false);
+    replacedRows.current.set(updated.id, updated);
     setResults((rows) => rows.map((row) => (row.id === updated.id ? updated : row)));
   }, []);
 
