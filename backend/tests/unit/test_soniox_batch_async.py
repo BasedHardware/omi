@@ -271,3 +271,59 @@ async def test_polling_continues_past_sixty_reads_until_the_deadline():
         words, _ = await module.transcribe_async(b'synthetic', 5, client=client, clock=lambda: now[0], sleep=sleep)
     assert [word['text'] for word in words] == ['Synthetic', 'fixture.']
     assert polls[0] == 71 and now[0] < module.DEADLINE_SECONDS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('block', ['upload', 'retry', 'submit'])
+async def test_dispatch_denial_precedes_each_audio_post_and_preserves_cleanup(block):
+    from utils.batch_pipeline import vendor_admission
+
+    calls, billable_checks = [], []
+
+    def check(billable):
+        billable_checks.append(billable)
+        if block == 'upload' or calls:
+            raise TimeoutError()
+
+    async def handler(request):
+        calls.append((request.method, request.url.path))
+        if request.method == 'DELETE':
+            return httpx.Response(204)
+        if block == 'retry':
+            return httpx.Response(429)
+        return httpx.Response(201, json={'id': FILE})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with vendor_admission.attempt('t', dispatch_check=check), pytest.raises(module.SonioxBatchError) as error:
+            await module.transcribe_async(b'synthetic', 5, client=client, sleep=AsyncMock())
+    assert error.value.kind == 'admission_refused' and not error.value.submitted
+    assert (
+        calls
+        == {
+            'upload': [],
+            'retry': [('POST', '/v1/files')],
+            'submit': [('POST', '/v1/files'), ('DELETE', f'/v1/files/{FILE}')],
+        }[block]
+    )
+    # The upload carries audio but only the submission is paid.
+    assert billable_checks == {'upload': [False], 'retry': [False, False], 'submit': [False, True]}[block]
+
+
+@pytest.mark.asyncio
+async def test_timeout_inside_dispatch_is_not_a_submission(monkeypatch):
+    from utils.batch_pipeline import vendor_admission
+
+    async def slow_check(self, request):
+        await asyncio.Event().wait()  # Never answers: only the timeout path is exercised.
+        yield request
+
+    monkeypatch.setattr(module, 'DEADLINE_SECONDS', 0.5)
+    monkeypatch.setattr(vendor_admission.AudioDispatch, 'async_auth_flow', slow_check)
+    handler = AsyncMock()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with vendor_admission.attempt('t', dispatch_check=lambda billable: None), pytest.raises(
+            module.SonioxBatchError
+        ) as error:
+            await module.transcribe_async(b'synthetic', 5, client=client)
+    assert error.value.kind == 'admission_refused' and not error.value.submitted
+    handler.assert_not_called()
