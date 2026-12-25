@@ -1134,6 +1134,23 @@ final class ConversationRepositoryTests: XCTestCase {
     }
   }
 
+  func testASearchThatBeganBeforeADeleteDoesNotBringTheRowBack() async throws {
+    let deleted = makeConversation(id: "deleted", revision: 1)
+    let kept = makeConversation(id: "kept", revision: 1)
+    let suspendedSearches = SuspendedConversationLists()
+    let remote = FakeConversationRemote(deleteResult: .success(()))
+    remote.searchHandler = { text in await suspendedSearches.result(for: text) }
+    let repository = ConversationRepository(remote: remote, local: FakeConversationLocal())
+
+    let search = Task { try await repository.search(text: "synthetic") }
+    await suspendedSearches.waitUntilRequested("synthetic")
+    _ = try await repository.delete(id: deleted.id)
+    await suspendedSearches.resume("synthetic", with: [deleted, kept])
+
+    let results = try await search.value
+    XCTAssertEqual(results.map(\.id), ["kept"])
+  }
+
   func testRuntimeOwnerChangeClearsThePreviousAccountsConversations() async {
     // Regression: an in-place account switch posts only .runtimeOwnerDidChange
     // (never .userDidSignOut). Without the repository's own owner fence, the
