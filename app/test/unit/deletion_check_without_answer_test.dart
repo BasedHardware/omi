@@ -17,6 +17,7 @@ import 'package:omi/services/account_cutover/account_cutover_control.dart';
 import 'package:omi/services/account_cutover/account_cutover_control_client.dart';
 import 'package:omi/services/account_cutover/account_cutover_gate.dart';
 import 'package:omi/services/account_cutover/account_cutover_runtime.dart';
+import 'package:omi/services/account_deletion_data.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/startup_auth.dart';
@@ -138,6 +139,17 @@ void main() {
     expect(await start(auth), isNull);
   });
 
+  test('a "no" from the server counts, also when the sign-in cannot be renewed after it', () async {
+    for (final (status, opens) in [(401, false), (null, true)]) {
+      final result = await readAccountDeletionForSignIn(
+        api: _FailingApi(ApiProblem(ApiProblemKind.authTransient, statusCode: status)),
+        fallback: (_) {},
+        allowCachedOfflineAccount: true,
+      );
+      expect(result is ApiSuccess<AccountDeletionStatus>, opens, reason: 'server status $status');
+    }
+  });
+
   testWidgets('it asks on, and closes the whole app once the server says "being deleted"', (tester) async {
     final auth = await openWithoutAnswer(tester);
     final (navigator, generation) = (globalNavigatorKey, auth.accountGeneration!);
@@ -240,4 +252,11 @@ void main() {
     expect(cutover.decision, AccountCutoverGateDecision.allowProductTraffic);
     auth.dispose();
   });
+}
+
+class _FailingApi extends AccountDeletionApi {
+  const _FailingApi(this.problem);
+  final ApiProblem problem;
+  @override
+  Future<ApiResult<AccountDeletionStatus>> status() async => ApiFailure(problem);
 }

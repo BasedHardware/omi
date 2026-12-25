@@ -36,8 +36,10 @@ Future<ApiResult<AccountDeletionStatus>> readAccountDeletionForSignIn({
           const ApiFallbackEvent(reason: ApiFallbackReason.error, outcome: ApiFallbackOutcome.degraded));
       return const ApiSuccess(AccountDeletionStatus());
     }
-    // A session the server or Firebase refuses is an answer: that account signs in again.
-    if (allowCachedOfflineAccount && problem.kind != ApiProblemKind.authTerminal) {
+    // A session the server or Firebase refuses is an answer, also when it could not be renewed after that.
+    final refused = problem.kind == ApiProblemKind.authTerminal ||
+        (problem.kind == ApiProblemKind.authTransient && problem.statusCode != null);
+    if (allowCachedOfflineAccount && !refused) {
       final reason = switch (problem.kind) {
         _ when identical(result, _tooSlow) => ApiFallbackReason.timeout,
         ApiProblemKind.transport || ApiProblemKind.authTransient => ApiFallbackReason.offline,
