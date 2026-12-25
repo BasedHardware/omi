@@ -1842,7 +1842,7 @@ jobs:
                    (.name == "GO_BATCH_SESSION_NATIVE_RECORD" or .name == "GO_BATCH_ROUTE_METRICS_ENABLED" or
                     .name == "GO_BATCH_VENDOR_CONCURRENCY" or .name == "GO_BATCH_GPU_SECOND_TRANSCRIBER" or
                     .name == "GO_BATCH_KEEP_STAGED_AUDIO" or .name == "GO_BATCH_SAVE_SESSION_AUDIO" or .name == "GO_BATCH_CHUNK_RECOVERY") or
-                   # SCA-10741: opens the four audio saver routes, and only from the saver's own Secret.
+                   # SCA-10741: opens the four audio saver routes, and only from the go-playback-saver Secret.
                    . == {name:"GO_BATCH_AUDIO_SAVER_KEY",valueFrom:{secretKeyRef:{name:"go-playback-saver",key:"GO_BATCH_AUDIO_SAVER_KEY"}}} or
                    ($enable_erase and (.name | startswith("ERASE_"))) or
                    ($enable_intake and (.name | test("^(INTAKE_|GO_BATCH_|MODULATE_API_KEY$|SONIOX_API_KEY$)")))

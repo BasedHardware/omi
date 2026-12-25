@@ -1042,6 +1042,18 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(container["image"], repository + "@" + target)
             self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)
             self.assertNotEqual(run(preflight, WAIT="1").returncode, 0)
+            # SCA-10741: the audio saver's key may appear on a running worker, but only from its own Secret.
+            key = "GO_BATCH_AUDIO_SAVER_KEY"
+            for source, ok in (
+                ({"valueFrom": {"secretKeyRef": {"name": "go-playback-saver", "key": key}}}, True),
+                ({"valueFrom": {"secretKeyRef": {"name": "prod-omi-backend-secrets", "key": key}}}, False),
+                ({"value": "plain"}, False),
+            ):
+                changed = json.loads(json.dumps(live).replace(digest, target))
+                changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": key, **source})
+                (root / "target").write_text(json.dumps(changed))
+                result = run(preflight)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
             for port in ("ERASE_PORT", "INTAKE_PORT"):
                 changed = json.loads(json.dumps(live).replace(digest, target))
                 changed["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": port, "value": "9443"})
