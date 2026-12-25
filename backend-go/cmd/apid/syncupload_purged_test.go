@@ -315,6 +315,29 @@ func TestPurgedAudioIsNotForwarded(t *testing.T) {
 	}
 }
 
+// A closed session is fenced half a second short on each side, so its first file starts outside the fence.
+func TestStartOfAClosedPurgedSessionIsNotForwarded(t *testing.T) {
+	f, item, _, sessions := twoPartUpload(t)
+	if _, err := f.b.audioPool.Exec(t.Context(), "UPDATE sessions SET closed_at=clock_timestamp(),capture_end_s=capture_start_s+60"); err != nil {
+		t.Fatal(err)
+	}
+	for _, conversation := range sessions {
+		f.purge(t, conversation, 2)
+	}
+	f.python(t)
+	forwarded := 0
+	f.wave(t, func(*http.Request) (*http.Response, error) {
+		forwarded++
+		return incumbentReply(202, "{}"), nil
+	})
+	for name := range item.Files {
+		alone := uploadFixture{Files: map[string][]byte{name: item.Files[name]}}
+		if out := f.post(t, alone, ""); out.Code != 409 || forwarded != 0 {
+			t.Errorf("%s: %d %s, %d forwarded", name, out.Code, out.Body, forwarded)
+		}
+	}
+}
+
 // A purge that only fenced the parts has not cancelled the receipt yet.
 func TestFencedUploadAnswersForWhatIsLeft(t *testing.T) {
 	f, item, handle, sessions := twoPartUpload(t)

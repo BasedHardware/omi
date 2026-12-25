@@ -52,7 +52,8 @@ func (r *DeletionReader) Deleted(ctx context.Context, live Live, groups []Deleti
 		}
 		paths, err := r.loadBindings(ctx, live.Tenant(), groups, docs)
 		if err != nil {
-			return false, errors.Join(pending, err)
+			// Nothing is known about the parts still open, so a lasting error of another part must not stand for them.
+			return false, err
 		}
 		var next []DeletionBinding
 		for i, group := range paths {

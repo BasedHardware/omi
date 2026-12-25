@@ -95,7 +95,8 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 	var status api.Status
 	spans := make([]pg.SessionCapture, len(b.Files))
 	for i, f := range b.Files {
-		spans[i] = pg.SessionCapture{Start: f.Timestamp, End: f.Timestamp, Target: b.Conversation}
+		// A purged session that was closed is fenced from half a second after its start, where its first file begins.
+		spans[i] = pg.SessionCapture{Start: f.Timestamp, End: f.Timestamp + 0.6, Target: b.Conversation}
 	}
 	uid := c.Tenant()
 	objects, ok := s.Intake.Objects.(Originals)
