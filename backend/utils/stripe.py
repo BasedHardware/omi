@@ -694,10 +694,11 @@ def find_app_subscription_ids(app_id: str, uid: str) -> list[str]:
     """Every billing subscription for this uid+app_id (payment links create one customer per purchase)."""
     if not stripe.api_key:
         return []
-    query = f"metadata['uid']:'{_search_escape(uid)}' AND metadata['app_id']:'{_search_escape(app_id)}'"
     return [
         subscription.id
-        for subscription in stripe.Subscription.search(query=query, limit=100).auto_paging_iter()
+        for subscription in stripe.Subscription.search(
+            query=_app_subscription_query(app_id, uid), limit=100
+        ).auto_paging_iter()
         if subscription.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
     ]
 
@@ -711,6 +712,10 @@ def app_subscription_is_cancelable(subscription_id: str) -> bool:
             return False
         raise
     return subscription.get('status') in CANCELABLE_SUBSCRIPTION_STATUSES
+
+
+def _app_subscription_query(app_id: str, uid: str) -> str:
+    return f"metadata['uid']:'{_search_escape(uid)}' AND metadata['app_id']:'{_search_escape(app_id)}'"
 
 
 def _search_escape(value: str) -> str:
@@ -740,14 +745,15 @@ def find_app_subscription_by_customer_id(
 def find_app_subscription_by_metadata(app_id: str, uid: str, status_filter: str = 'all') -> Optional[Dict[str, Any]]:
     """Find app subscription by searching metadata (slow path)."""
     try:
-        subscriptions = stripe.Subscription.list(limit=100, status=cast(Any, status_filter))
+        query = _app_subscription_query(app_id, uid)
+        if status_filter != 'all':
+            query += f" AND status:'{_search_escape(status_filter)}'"
         latest_subscription = None
 
-        for sub in subscriptions.data:
+        for sub in stripe.Subscription.search(query=query, limit=100).auto_paging_iter():
             sub_dict = sub.to_dict()  # type: ignore[reportDeprecated, reportUnknownVariableType]  # legacy stripe to_dict
-            if sub_dict.get('metadata', {}).get('app_id') == app_id and sub_dict.get('metadata', {}).get('uid') == uid:
-                if latest_subscription is None or sub_dict.get('created', 0) > latest_subscription.get('created', 0):
-                    latest_subscription = sub_dict
+            if latest_subscription is None or sub_dict.get('created', 0) > latest_subscription.get('created', 0):
+                latest_subscription = sub_dict
 
         return latest_subscription
     except Exception as e:
