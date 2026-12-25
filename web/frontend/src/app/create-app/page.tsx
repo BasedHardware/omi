@@ -122,10 +122,10 @@ export default function CreateAppPage() {
   };
 
   const processImageFile = (file: File) => {
-    // Validate file size (10MB limit)
-    const maxSize = 10 * 1024 * 1024; // 10MB in bytes
+    // Images are sent as base64, a third larger, and a request can carry 10MB.
+    const maxSize = 7 * 1024 * 1024; // 7MB in bytes
     if (file.size > maxSize) {
-      alert('File size must be less than 10MB');
+      alert('File size must be less than 7MB');
       return;
     }
 
@@ -400,8 +400,10 @@ export default function CreateAppPage() {
       }
       console.log('📝 [handleSubmit] App data constructed:', appData);
 
-      const thumbnailIds = await uploadThumbnails(thumbnailUrls, token);
-      appData.thumbnails = thumbnailIds;
+      // One request per image: together they can exceed the request size limit.
+      for (const thumbnailUrl of thumbnailUrls) {
+        appData.thumbnails.push(...(await uploadThumbnails([thumbnailUrl], token)));
+      }
 
       // Create FormData for the submission
       const submissionFormData = new FormData();
@@ -997,7 +999,7 @@ export default function CreateAppPage() {
                       <div className="text-center">
                         <span className="text-sm font-medium">Add Image</span>
                         <p className="mt-1 text-xs">Click or drag & drop</p>
-                        <p className="text-xs text-gray-500">PNG, JPG up to 10MB</p>
+                        <p className="text-xs text-gray-500">PNG, JPG up to 7MB</p>
                       </div>
                     </div>
                   )}
