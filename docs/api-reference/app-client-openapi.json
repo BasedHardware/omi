@@ -88353,6 +88353,24 @@
             }
           },
           {
+            "description": "File name of the sample in its signed URL. Refused with 409 when another sample holds the index.",
+            "in": "query",
+            "name": "sample_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "File name of the sample in its signed URL. Refused with 409 when another sample holds the index.",
+              "title": "Sample Id"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

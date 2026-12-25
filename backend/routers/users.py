@@ -842,6 +842,10 @@ def delete_person_endpoint(person_id: str, uid: str = Depends(auth.get_current_u
 def delete_person_speech_sample_endpoint(
     person_id: str,
     sample_index: int,
+    sample_id: Optional[str] = Query(
+        None,
+        description='File name of the sample in its signed URL. Refused with 409 when another sample holds the index.',
+    ),
     uid: str = Depends(auth.get_current_user_uid),
 ):
     """Delete a specific speech sample for a person by index."""
@@ -857,6 +861,8 @@ def delete_person_speech_sample_endpoint(
 
     # Extract filename from path for GCS deletion
     filename = path_to_delete.split('/')[-1]
+    if sample_id is not None and sample_id != filename:
+        raise HTTPException(status_code=409, detail="Sample list changed")
 
     # Delete from GCS
     delete_user_person_speech_sample(uid, person_id, filename)
