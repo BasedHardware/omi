@@ -98,8 +98,8 @@ any PostHog filter. No filtering, client changes or reader cutovers ship here.
   refusals. `started` is request entry, `accepted` is HTTP 202 custody admission,
   `completed` is synchronous HTTP 2xx other than 202/207, and `failed` is rejection, partial HTTP 207, or
   exception. It does not count client-only network failures or prove async job
-  completion. Existing `omi_sync_lane_jobs_total` and conversation-shape
-  histograms describe backend work after admission; `omi_sync_intake_total`
+  completion. Existing conversation-shape histograms describe
+  backend work after admission; `omi_sync_intake_total`
   counts created/merged conversations, not upload attempts, so it is not reused.
   Platform comes from bounded `X-App-Platform`, channel from optional bounded
   `X-Build-Channel`. Missing/unsupported headers map to `unknown`; existing

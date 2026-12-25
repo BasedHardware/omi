@@ -454,7 +454,7 @@ The application exporter is separate to prevent Cloud Monitoring API read cost f
 
 ### Deployment verification: scrape Cloud Run `backend-sync`
 
-The sync exporter release imports `omi_sync_*` and `omi_conversation_relevance_decision_total` from the sync services (not `omi_conversation_duration_seconds`, `omi_conversation_{speech_seconds,segments}` or `omi_fallback_total`: their readers query `gmp-cloud-run`, SCA-3881). Until the values deploy, sync-service series for `omi_sync_intake_total`, `omi_sync_lane_jobs_total`, and `omi_conversation_relevance_decision_total` are absent in Prometheus. The Core Features dashboard keeps its Cloud Logging sync-intake panel and adds a rolling one-hour relevance discard-share table; its service/trigger rows appear after the metrics-egress workflow applies the sync exporter values.
+The sync exporter release imports `omi_sync_*` and `omi_conversation_relevance_decision_total` from the sync services (not `omi_conversation_duration_seconds`, `omi_conversation_{speech_seconds,segments}` or `omi_fallback_total`: their readers query `gmp-cloud-run`, SCA-3881). Until the values deploy, sync-service series for `omi_sync_intake_total` and `omi_conversation_relevance_decision_total` are absent in Prometheus. The Core Features dashboard keeps its Cloud Logging sync-intake panel and adds a rolling one-hour relevance discard-share table; its service/trigger rows appear after the metrics-egress workflow applies the sync exporter values.
 
 Concrete change, cost, verify:
 

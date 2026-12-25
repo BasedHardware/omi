@@ -17,7 +17,6 @@ Cross-platform view of backend Prometheus fallbacks, desktop PostHog heals, and 
 | Panel | PromQL / source | Alert tier |
 |-------|-----------------|------------|
 | Fallback rate by component & outcome | `sum by (component, outcome) (rate(omi_fallback_total[5m]))` | Dashboard only (`recovered` is expected) |
-| Sync enqueue uncertainty share | `sum(rate(omi_sync_dispatch_attempts_total{mode="enqueue_uncertain"}[10m])) / clamp_min(sum(rate(omi_sync_dispatch_attempts_total[10m])), 1e-9)` | Dashboard only until Cloud Run scrape — see [sync-dispatch-fallback.md](./sync-dispatch-fallback.md) |
 | Pusher degraded sessions & ratio | `pusher_sessions_degraded`, `pusher_active_ws_connections`, ratio | **PAGE** — see [pusher-degraded.md](./pusher-degraded.md) |
 | Real-traffic journey outcomes | `omi_journey_*`, `omi_capture_finalization_reconciliations_total`, `listen_finalization_durable_jobs`, `listen_finalization_oldest_nonterminal_age_seconds`, `listen_finalization_archive_waits`, `listen_finalization_oldest_archive_wait_age_seconds` | Traffic-gated product alerts plus separate scrape-source health — see [real-traffic-journeys.md](./real-traffic-journeys.md) |
 | LLM gateway actual fallback rate | `sum(rate(llm_gateway_requests_total{route_serving_class="actual_fallback",fallback_used="true",fallback_reason!="none",outcome="success"}[30m])) / clamp_min(sum(rate(llm_gateway_requests_total{outcome=~"success|error"}[30m])), 1e-9)` | **Ticket** — see [llm-gateway-fallback.md](./llm-gateway-fallback.md) |
@@ -27,7 +26,7 @@ Cross-platform view of backend Prometheus fallbacks, desktop PostHog heals, and 
 | 17 — Sync intake created share | `omi_sync_intake_total` created / (created+merged) | **WARN** via Cloud Logging until backend-sync is scraped |
 | 18 — Live STT provider stream closes | `omi_stt_stream_close_total` by provider, reason | **PAGE** at ≥5 `provider_budget_exhausted` closes in 5m |
 
-The dashboard text panel repeats paging policy: page only on exhausted outcomes, sync enqueue uncertainty, and pusher degraded ratio. Successful `outcome=recovered` heals are dashboard-only.
+The dashboard text panel repeats paging policy: page only on exhausted outcomes and pusher degraded ratio. Successful `outcome=recovered` heals are dashboard-only.
 
 ## Live STT chain exhaustion (2026-09-19)
 
@@ -155,7 +154,6 @@ After Phase 1 deploy, cap **new PAGE alerts** at **≤2** for the first two week
 | Pusher degraded session ratio | PAGE | [pusher-degraded.md](./pusher-degraded.md) |
 | Live STT provider chain exhaustion | PAGE at 0.60 (warn at 0.35) | this runbook, panel 15 |
 | Live STT provider budget exhausted | PAGE at ≥5 closes / 5m | this runbook, panel 18 |
-| Sync dispatch enqueue uncertainty share | Paused (Cloud Run scrape gap) — use Cloud Logging | [sync-dispatch-fallback.md](./sync-dispatch-fallback.md) |
 | LLM gateway fallback rate | Ticket (Slack / Linear) | [llm-gateway-fallback.md](./llm-gateway-fallback.md) |
 
 Before adding a third PAGE alert:
