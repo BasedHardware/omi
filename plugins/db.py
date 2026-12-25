@@ -620,7 +620,8 @@ def claim_notion_page(uid: str, page_id: str) -> bool:
 # moved back) or a hiccup at Notion, and stopping then would lose saves until the person
 # reconnects; many more would only delay telling them.
 NOTION_REFUSALS_BEFORE_STOP = 5
-# An account that records nothing for this long is tried afresh.
+# This long after the last refusal, saving is tried afresh. Skips do not renew it, so a stop also ends
+# by itself when a reconnect could not clear it.
 NOTION_REFUSALS_TTL = 30 * 24 * 60 * 60
 
 
@@ -642,7 +643,6 @@ def count_notion_refusal(uid: str, conversation_id: str) -> int:
 @try_catch_decorator
 def record_notion_skip(uid: str, conversation_id: str) -> int:
     """Conversations not sent since the plugin stopped, this one included."""
-    r.expire(f'notion_crm_refused:{uid}', NOTION_REFUSALS_TTL)
     return _add_notion_conversation(f'notion_crm_skipped:{uid}', conversation_id)
 
 

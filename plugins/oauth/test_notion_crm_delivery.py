@@ -308,6 +308,21 @@ class StopTests(DeliveryTestCase):
         self.deliver("f")
         self.assertEqual(self.status(), "Needs attention")
 
+    def test_a_stop_that_a_reconnect_could_not_clear_ends_by_itself(self):
+        self.lose_database("abcde")
+        self.redis.expire(f"notion_crm_refused:{UID}", 60)
+        self.notion.fail = {}
+        with mock.patch.object(self.redis, "delete", side_effect=db.redis.exceptions.ConnectionError()):
+            self.reconnect()
+        self.deliver("skipped")
+        self.assertEqual(self.notion.pages, [])
+        self.assertLessEqual(self.redis.ttl(f"notion_crm_refused:{UID}"), 60)
+
+        self.redis.delete(f"notion_crm_refused:{UID}")  # its time is over
+        self.deliver("after")
+        self.assertEqual(len(self.notion.pages), 1)
+        self.assertEqual(self.status(), "Connected")
+
     def test_every_refusal_that_needs_the_person_counts(self):
         self.lose_database(["a", "b"], 401)
         self.lose_database(["c", "d"], 403)
