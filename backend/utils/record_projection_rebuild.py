@@ -2,6 +2,7 @@
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 import json
 import logging
@@ -33,7 +34,6 @@ SETTLE = timedelta(minutes=15)  # Pusher's own retries finish first.
 RECENT = timedelta(days=14)
 OLD_LAP_EVERY = timedelta(days=1)
 GONE_AFTER = timedelta(days=1)
-RAW_INVALID_AFTER = timedelta(days=7)
 ROW_FIELDS = [
     'deleted',
     'discarded',
@@ -111,6 +111,7 @@ class _Pass:
     def __init__(self, client, budget, *, apply, now, counts):
         self.client, self.budget, self.apply, self.now, self.counts = client, budget, apply, now, counts
         self.lock, self.listings, self.sync = threading.Lock(), 0, {}
+        self.unreadable = Counter()
 
     def _listed(self, amount=1):
         with self.lock:
@@ -168,8 +169,18 @@ class _Pass:
             return 'recording'
         if not jobs.preflight_projection(uid, cid, firestore_client=self.client):
             return 'held'  # A deletion or a privacy hold forbids even listing. The marker stays for a later pass.
-        state = classify(uid, cid)
+        unreadable: set[str] = set()
+        state = classify(uid, cid, unreadable=unreadable)
         self._listed(LISTINGS_PER_CHECK)
+        if unreadable:
+            with self.lock:
+                self.unreadable.update(unreadable)
+            # The marker is the only record of stored audio that cannot be played, so it stays. What can be listed is.
+            if state == 'incomplete' and self.apply:
+                self._listed(LISTINGS_PER_CHECK)
+                with suppress(RawProjectionInvalid):
+                    rebuild(uid, cid, repair=True)
+            return 'unreadable_piece'
         if state == 'complete':
             if self.apply and row.get('recording'):
                 # An earlier repair may have written the list and stopped before the finished cards got it.
@@ -186,20 +197,17 @@ class _Pass:
         try:
             result = rebuild(uid, cid, repair=True)
         except RawProjectionInvalid:
-            if self.now - doc.create_time < RAW_INVALID_AFTER:
-                return 'raw_invalid'
-            return self._retire(doc, uid, cid, raw_invalid=True)
+            return 'raw_invalid'  # Its marker stays too: a stored piece was refused.
         if result in SETTLED:
             return self._settle(doc, SETTLED[result])
         return result or 'deferred'
 
-    def _retire(self, doc, uid, cid, *, raw_invalid=False):
+    def _retire(self, doc, uid, cid):
         """Drop a marker with nothing to list, unless an upload has started since: then its marker must survive."""
         return jobs.retire_stale(
             uid,
             cid,
             observed_update_time=doc.update_time,
-            raw_invalid=raw_invalid,
             allow_legacy=True,
             firestore_client=self.client,
         )
@@ -320,7 +328,7 @@ def run(*, mode, budget, firestore_client=None, report=None, marker_limit=0):
         raise
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
-        report['listings'] = work.listings
+        report['listings'], report['unreadable'] = work.listings, dict(work.unreadable)
         # Settle the charge to what the pass used, also after its deadline. Only a killed pod stays charged in full.
         _charge(state, billed_reads() - started_reads - PASS_READS, work.listings - PASS_LISTINGS)
         ref.set(state, timeout=5, retry=None)

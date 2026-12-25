@@ -10,6 +10,7 @@ from prometheus_client import Counter
 from config import audio_archive, sync_playback_audio_files
 from database import conversations as conversations_db, conversation_tombstones, record_projection_rebuild as jobs
 from database._client import get_firestore_client
+from utils.conversations.merge_skipped_audio import unreadable_reasons
 from utils.other import storage, raw_audio_read
 from utils.other.relay_archive_recovery import validated_uncovered_packs
 from utils.other.relay_recovery_metrics import SAMPLES
@@ -44,7 +45,9 @@ class RawProjectionInvalid(ValueError):
     """Strict validation refused retained raw audio for playback projection."""
 
 
-def projected_chunks(uid, cid, chunks, *, validate_raw=False, diagnostics=None, reuse_manifest_bodies=False):
+def projected_chunks(
+    uid, cid, chunks, *, validate_raw=False, diagnostics=None, reuse_manifest_bodies=False, skipped=None
+):
     if not audio_archive.admitted(uid, 'READ'):
         return chunks
     if validate_raw:
@@ -57,7 +60,11 @@ def projected_chunks(uid, cid, chunks, *, validate_raw=False, diagnostics=None, 
             diagnostics['samples'] = sum(item['span']['samples'] for item in raw)
         return sorted([*chunks, *raw], key=lambda chunk: chunk['timestamp'])
     packs = storage.list_packs(
-        storage.get_private_cloud_sync_bucket(), uid, cid, reuse_manifest_bodies=reuse_manifest_bodies
+        storage.get_private_cloud_sync_bucket(),
+        uid,
+        cid,
+        reuse_manifest_bodies=reuse_manifest_bodies,
+        **({'skipped': skipped} if skipped is not None else {}),
     )
     return sorted([*chunks, *raw_audio_read.uncovered_raw_packs(packs, chunks)], key=lambda chunk: chunk['timestamp'])
 
@@ -72,8 +79,12 @@ def discover(
     diagnostics=None,
     reuse_manifest_bodies=False,
     on_listing=None,
+    unreadable: set | None = None,
 ):
-    """Snapshot before LIST; share the full rebuild with pusher's live cache."""
+    """Snapshot before LIST; share the full rebuild with pusher's live cache.
+
+    ``unreadable`` receives why stored pieces were left out whose time nothing listed covers.
+    """
     owner = conversations_db.get_conversation_raw_snapshot(uid, cid, field_paths=['audio_files', 'deleted'])
     if owner is None or owner.get('deleted'):
         return None
@@ -84,11 +95,18 @@ def discover(
             on_listing()  # The raw packs are a listing of their own.
     chunks = storage.list_audio_chunks(uid, cid, source_identity=True, include_archive=False)
     raw_complete = True
+    skipped = [] if unreadable is not None else None
     try:
         listed = (
             projected_chunks(uid, cid, chunks, validate_raw=True, diagnostics=diagnostics)
             if validate_raw
-            else projected_chunks(uid, cid, chunks, reuse_manifest_bodies=reuse_manifest_bodies and not strict_raw)
+            else projected_chunks(
+                uid,
+                cid,
+                chunks,
+                reuse_manifest_bodies=reuse_manifest_bodies and not strict_raw,
+                **({'skipped': skipped} if skipped is not None else {}),
+            )
         )
     except Exception:
         if strict_raw:
@@ -102,6 +120,8 @@ def discover(
                 reason='other',
                 outcome='degraded',
             )
+    if unreadable is not None and skipped:
+        unreadable.update(unreadable_reasons(listed, skipped))
     files = conversations_db.create_audio_files_from_chunks(uid, cid, listed_chunks=listed)
     return expected, chunks, files, raw_complete
 
@@ -133,9 +153,16 @@ def missing_seconds(parts, listed) -> float:
     return missing
 
 
-def classify(uid: str, cid: str) -> Literal['gone', 'empty', 'complete', 'incomplete', 'deferred']:
-    """Compare the saved list with stored audio, from object metadata only. The caller checked consent."""
-    discovery = discover(uid, cid)
+def classify(
+    uid: str, cid: str, *, unreadable: set | None = None
+) -> Literal['gone', 'empty', 'complete', 'incomplete', 'deferred']:
+    """Compare the saved list with stored audio, from object metadata only. The caller checked consent.
+
+    ``unreadable`` receives why a stored piece is in neither the list nor the comparison.
+    """
+    if not audio_archive.admitted(uid, 'READ'):
+        return 'deferred'  # Raw pieces would be invisible, not absent.
+    discovery = discover(uid, cid, unreadable=unreadable)
     if discovery is None:
         return 'gone'
     expected, chunks, files, raw_complete = discovery

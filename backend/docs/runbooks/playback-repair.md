@@ -50,6 +50,8 @@ The job logs one line per run: `event=record_projection_rebuild` with `mode`, `o
 | `recording`, `gone_recently`, `sync_off` | kept | Not listed; looked at again tomorrow |
 | `held` | kept | A deletion under way or a privacy hold forbids listing |
 | `marked_off` | kept | Cloud audio is on for the account but off on this row. The job never changes that mark |
-| `would_shorten`, `deferred`, `raw_invalid`, `error` | kept | Not proven safe to repair |
+| `unreadable_piece` | kept | Stored audio cannot be read, and nothing listed covers its time. `unreadable` counts the reasons |
+| `raw_invalid` | kept | The strict check refused a stored piece |
+| `would_shorten`, `deferred`, `error` | kept | Not proven safe to repair |
 
 `limit_reached` and `budget_stopped` are deliberate stops.

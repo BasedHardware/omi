@@ -241,7 +241,7 @@ than a day keep their marker without a listing. A marker whose conversation has 
 For the rest it compares stored audio with the saved list, from object metadata. A complete list settles the marker. A finished row with no
 stored audio retires it (`retired_no_objects`) in a transaction that rereads the marker version and `record_upload_sessions`: a producer mint
 or marker replacement before commit conflicts with deletion. Only a list that misses audio, or whose times are unusable, is rebuilt. Strict
-raw-validation refusals retire after seven days (`retired_raw_invalid`). `count` mode classifies and writes only the job's own position.
+raw-validation refusals keep their marker (`raw_invalid`). So does a stored piece that no listing can use and whose time nothing else covers (`unreadable_piece`). `count` mode classifies and writes only the job's own position.
 
 A rebuild refuses a tombstone or absent conversation before discovery, then transactionally rechecks privacy, deletion and the prior
 `audio_files` revision. It refuses a list that would lose audio the saved one has (`would_shorten`). For a v3 recording the same commit updates

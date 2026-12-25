@@ -66,6 +66,18 @@ def _uncovered(start: float, end: float, chunks: list[dict[str, Any]]) -> tuple[
     return seconds, hole or seconds > min(EDGE_TOLERANCE_SECONDS, EDGE_TOLERANCE_SHARE * (end - start))
 
 
+def unreadable_reasons(chunks: list[dict[str, Any]], skipped: list[dict[str, Any]]) -> set[str]:
+    """Why stored audio was left out of a listing that covers its time with nothing else. Metadata only."""
+    found = set()
+    for item in skipped:
+        bounds = _bounds(item)
+        # As below: an estimated clock proves no overlap, and neither do missing or impossible times.
+        if bounds and span_valid(*bounds) and item['reason'] != 'arrival_clock' and not _uncovered(*bounds, chunks)[1]:
+            continue
+        found.add(item['reason'])
+    return found
+
+
 def _held_in_projections(
     packs: list[dict[str, Any]], chunks: list[dict[str, Any]], read_chunk: Callable[[dict[str, Any]], bytes | None]
 ) -> set[int]:
