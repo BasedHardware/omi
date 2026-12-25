@@ -250,10 +250,6 @@ overlay:
           secret:
             name: dev-omi-backend-secrets
             key: ENCRYPTION_SECRET
-        DD_API_KEY:
-          secret:
-            name: dev-omi-backend-secrets
-            key: DD_API_KEY
         LANGCHAIN_API_KEY:
           secret:
             name: dev-omi-backend-secrets
