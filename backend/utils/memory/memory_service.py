@@ -156,6 +156,7 @@ from utils.memory.read_resilience import (
     resilient_memory_read,
 )
 from utils.memory.rejected_memory_feedback import clear_rejected_memory_feedback_cache
+from utils.memory_search_coverage import mark_search_incomplete
 from utils.memory.required_promotion import required_processing_payload
 from utils.memory.required_intake import capture_budget as required_intake_capture_budget
 from config.memory_rollout import MemoryRolloutMode, rollout_mode_env_value
@@ -3806,7 +3807,10 @@ class MemoryService:
         )
         matcher = _memory_word_matcher(query) if history_eligible and not vector_history else None
         budget = budget or mcp_keyword_budget.get()
-        if matcher is None or (budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS):
+        if matcher is None:
+            return results
+        if budget is not None and budget.remaining_seconds <= 4 * LIST_READ_MIN_RPC_SECONDS:
+            mark_search_incomplete()
             return results
         budget = budget or ListReadBudget.for_request(None, route='historical-search')
         outcome, window = HistoricalKeywordSearchOutcome.ERROR, 'unknown'
@@ -3819,6 +3823,8 @@ class MemoryService:
             )
             if len(rows) < source_allowance or source_allowance >= memories_db.HISTORICAL_SEARCH_WINDOW:
                 window = str(len(rows) == memories_db.HISTORICAL_SEARCH_WINDOW).lower()
+            if len(rows) >= source_allowance:
+                mark_search_incomplete()
             candidates = []
             phrase = query.strip().lower()
             for raw in rows:
@@ -3853,6 +3859,7 @@ class MemoryService:
             return results[:canonical_count] + returned
         except Exception:
             # Keep the canonical page. A failed scan cannot authorize historical hits.
+            mark_search_incomplete()
             record_fallback(
                 component='firestore_read',
                 from_mode='historical_keyword_search',

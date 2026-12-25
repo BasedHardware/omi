@@ -1012,11 +1012,7 @@ class TestKeywordSearchAndHybrid:
         assert matches[0].memory.id == item.memory_id
 
 
-def _scan_slots(items):
-    return [(canonical_adapter_mod.memory_item_to_memorydb(item), (item.updated_at, item.memory_id)) for item in items]
-
-
-class TestRecentExactWordCandidates:
+class TestRecentWordCandidates:
     """A memory saved before any index has it stays findable by its own words."""
 
     def _search(self, monkeypatch, query, *, listed, stored=None, vector_ids=(), **kwargs):
@@ -1024,7 +1020,12 @@ class TestRecentExactWordCandidates:
 
         def _scan(uid, **scan_kwargs):
             scans.append(scan_kwargs)
-            return listed, True
+            slots = []
+            for item in listed:
+                kept = scan_kwargs["item_filter"](item)
+                memory = canonical_adapter_mod.memory_item_to_memorydb(item) if kept else None
+                slots.append((memory, (item.updated_at, item.memory_id)))
+            return slots, True
 
         def _vector(*_args, **_kwargs):
             hits = [types.SimpleNamespace(memory_id=memory_id, score=0.4) for memory_id in vector_ids]
@@ -1048,21 +1049,21 @@ class TestRecentExactWordCandidates:
         indexed = _long_term_item(memory_id="mem-indexed", content="Shipping partner handles hardware logistics")
 
         ids, scans = self._search(
-            monkeypatch, "floship", listed=_scan_slots([saved]), stored=[saved, indexed], vector_ids=[indexed.memory_id]
+            monkeypatch, "floship", listed=[saved], stored=[saved, indexed], vector_ids=[indexed.memory_id]
         )
 
         assert ids == [saved.memory_id, indexed.memory_id]
         assert len(scans) == 1 and scans[0]["limit"] == 100
 
-    def test_candidate_needs_every_query_word_as_a_whole_word(self, mock_typesense, monkeypatch):
+    def test_whole_words_only_and_most_words_first(self, mock_typesense, monkeypatch):
         both = _long_term_item(memory_id="mem-both", content="Call link only for deals above 1000 units")
-        one = _long_term_item(memory_id="mem-one", content="A call with the distributor")
-        substring = _long_term_item(memory_id="mem-substring", content="Recalled the linked item for some deals")
-        stored = [both, one, substring]
+        two = _long_term_item(memory_id="mem-two", content="Send a link about new deals")
+        substring = _long_term_item(memory_id="mem-substring", content="Recalled the blinking light")
+        stored = [substring, two, both]
 
-        ids, _ = self._search(monkeypatch, "Call LINK deals", listed=_scan_slots(stored), stored=stored)
+        ids, _ = self._search(monkeypatch, "LINK deals units", listed=stored, stored=stored)
 
-        assert ids == [both.memory_id]
+        assert ids == [both.memory_id, two.memory_id]
 
     def test_listed_row_that_is_deleted_restricted_or_rejected_is_not_returned(self, mock_typesense, monkeypatch):
         listed = [
@@ -1078,17 +1079,17 @@ class TestRecentExactWordCandidates:
             listed[3],
         ]
 
-        ids, _ = self._search(monkeypatch, "tea", listed=_scan_slots(listed) + [(None, (None, "x"))], stored=stored)
+        ids, _ = self._search(monkeypatch, "tea", listed=listed, stored=stored)
 
         assert ids == ["mem-kept"]
 
     def test_no_scan_without_a_usable_word_or_outside_default_search(self, mock_typesense, monkeypatch):
         item = _long_term_item(memory_id="mem-any", content="to be or no")
 
-        ids, scans = self._search(monkeypatch, "to be", listed=_scan_slots([item]), stored=[item])
+        ids, scans = self._search(monkeypatch, "to be", listed=[item], stored=[item])
         assert (ids, scans) == ([], [])
 
-        _, scans = self._search(monkeypatch, "anything", listed=_scan_slots([item]), stored=[item], vector_only=True)
+        _, scans = self._search(monkeypatch, "anything", listed=[item], stored=[item], vector_only=True)
         assert scans == []
 
 

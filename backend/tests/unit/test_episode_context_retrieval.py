@@ -74,7 +74,7 @@ def test_mixed_and_legacy_only_search_query_counts(monkeypatch, restore):
     monkeypatch.setattr(vector_db, 'owner_index', Mock(return_value=owner))
     monkeypatch.setattr(vector_db, 'embeddings', Mock())
     monkeypatch.setattr(atom_keyword_index, 'keyword_search_memory_ids', Mock(return_value=['old']))
-    monkeypatch.setattr(recent_word_candidates, 'recent_exact_word_memory_ids', Mock(return_value=[]))
+    monkeypatch.setattr(recent_word_candidates, 'recent_word_memory_ids', Mock(return_value=[]))
     monkeypatch.setattr(
         memory_service.memories_db, 'get_memories_by_ids', Mock(return_value=[_sample_memory_dict('old')])
     )

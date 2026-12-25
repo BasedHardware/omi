@@ -37,6 +37,7 @@ from utils.memory.memory_system import (
     ensure_canonical_apply_control_state,
     resolve_memory_system as resolve_memory_system,  # compatibility export; user policy is not a UID gate
 )
+from utils.memory_search_coverage import mark_search_incomplete
 from utils.observability.fallback import record_fallback
 from utils.retrieval.lexical_recall import (
     Document,
@@ -59,7 +60,7 @@ TYPESENSE_PROJECTION_READINESS_DOCUMENT_ID = "memory_projection_readiness"
 TYPESENSE_PROJECTION_READINESS_SCHEMA_VERSION = "omi.memory.typesense.readiness.v1"
 _DEFAULT_CATEGORY = "interesting"
 # Memories are written as "The user ...", so the word says nothing about which one is meant.
-_OWNER_WORDS = ('user', 'users')
+OWNER_WORDS = ('user', 'users')
 _REQUIRED_SCHEMA_FIELDS = {
     "memory_id",
     "userId",
@@ -491,13 +492,13 @@ def score_candidates_by_words(query: str, candidates: List[Dict[str, Any]]) -> N
     if not lexical_recall_enabled():
         return
     documents = [Document(str(index), "", candidate["content"]) for index, candidate in enumerate(candidates)]
-    for candidate, score in zip(candidates, score_documents(plan_query(query, ignore=_OWNER_WORDS), documents)):
+    for candidate, score in zip(candidates, score_documents(plan_query(query, ignore=OWNER_WORDS), documents)):
         candidate["vector_score"] = round(min(1.0, score), 6)
 
 
 def _recall_memory_ids(query: str, *, filter_by: str, limit: int) -> Optional[List[str]]:
     """Relevance-ranked memory ids, or None when the query has no searchable word."""
-    plan = plan_query(query, ignore=_OWNER_WORDS)
+    plan = plan_query(query, ignore=OWNER_WORDS)
     if not plan:
         return None
     rows = recall_documents(
@@ -532,7 +533,8 @@ def keyword_search_memory_ids(
 ) -> List[str]:
     """Typesense keyword search returning memory ids for hybrid retrieval.
 
-    Fail-open: any search error returns [] so callers can fall back to vector-only results.
+    Fail-open: any search error returns [] so callers can fall back to vector-only results,
+    and is reported to ``search_coverage`` so that nobody reads it as "no such memory".
     """
     if not user_allows_atom_keyword_index(uid, db_client=db_client):
         return []
@@ -557,6 +559,7 @@ def keyword_search_memory_ids(
                 logger.warning("ranked memory keyword search failed uid=%s error_type=%s", uid, type(exc).__name__)
                 if is_typesense_transient_error(exc):
                     # The index is down, so a second search would only double the wait.
+                    mark_search_incomplete()
                     return []
                 record_fallback(
                     component="other", from_mode="none", to_mode="none", reason="other", outcome="degraded", log=logger
@@ -582,6 +585,7 @@ def keyword_search_memory_ids(
         return memory_ids
     except Exception as exc:
         logger.warning("keyword_search_memory_ids failed uid=%s, falling back to vector-only: %s", uid, exc)
+        mark_search_incomplete()
         return []
 
 

@@ -274,7 +274,7 @@ def _readers(typesense_client: Any) -> Iterator[Dict[str, Callable[[Case], Outco
         patch.object(conversation_tools.users_db, 'get_people_by_ids', lambda *a, **k: []),
         patch.object(conversation_tools, 'get_user_name', lambda *a, **k: 'User'),
         patch.object(canonical_memory_adapter, '_hydrate_bounded_ledger_search_items', hydrate_memories),
-        patch.object(recent_word_candidates, 'recent_exact_word_memory_ids', lambda *a, **k: []),
+        patch.object(recent_word_candidates, 'recent_word_memory_ids', lambda *a, **k: []),
         # One process runs every case at once; the production per-second burst cap is not under test.
         patch.object(read_resilience._retry_allowance, 'take', lambda: True),
         # The old-format store is a separate Firestore scan; it is empty in this corpus.
