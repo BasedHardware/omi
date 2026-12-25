@@ -6,7 +6,13 @@ const { getWebDeviceIdHash } = vi.hoisted(() => ({ getWebDeviceIdHash: vi.fn() }
 vi.mock('@/lib/firebase', () => ({ getIdToken }));
 vi.mock('@/lib/clientDevice', () => ({ getWebDeviceIdHash }));
 
-import { createMemory, findMemoriesByIds, getMemories, getMemoriesPage } from '@/lib/api';
+import {
+  createMemory,
+  findMemoriesByIds,
+  getMemories,
+  getMemoriesPage,
+  updateMemoryContent,
+} from '@/lib/api';
 
 describe('getMemories ledger boundary', () => {
   beforeEach(() => {
@@ -220,4 +226,20 @@ describe('memories only their owner can see', () => {
     await findMemoriesByIds(['memory-1']);
     expect(byId().toString()).toBe('limit=500&offset=0');
   });
+});
+
+it('sends an edited memory in the body, never in the address', async () => {
+  const fetchMock = vi.fn().mockResolvedValue(
+    new Response(JSON.stringify({ status: 'ok' }), {
+      headers: { 'content-type': 'application/json' },
+    }),
+  );
+  vi.stubGlobal('fetch', fetchMock);
+
+  await updateMemoryContent('memory-1', 'Allergic to penicillin & latex');
+
+  const [url, init] = fetchMock.mock.calls[0];
+  expect(String(url)).toMatch(/\/v3\/memories\/memory-1$/);
+  expect(init.method).toBe('PATCH');
+  expect(JSON.parse(init.body)).toEqual({ value: 'Allergic to penicillin & latex' });
 });
