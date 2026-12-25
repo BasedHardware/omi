@@ -19,7 +19,6 @@ from __future__ import annotations
 from models.finalization_owner import python_owns_finalization
 from database import transcript_pointer
 from database.conversation_epoch import EpochWriter, bump_conversation_epochs
-from database.conversation_tombstones import COLLECTION as TOMBSTONES
 
 import logging
 from dataclasses import dataclass, replace
@@ -32,6 +31,7 @@ from google.api_core.exceptions import FailedPrecondition
 
 from database import conversations as conversations_db
 from database import smart_merge_audit as audit_db
+from database.conversation_effect_fence import ConversationEffectSourceChanged, require_conversation_not_tombstoned
 from database.quiet_check_retirement import stop_quiet_check_for_conversation
 from database._client import get_firestore_client
 from database.transcript_pointer import run_preloaded_transactional as run_transactional
@@ -405,12 +405,12 @@ def absorb_conversation(
             return AbsorbResult('rejected', 'conversation_not_eligible')
         if not survivor_raw or survivor_raw.get('deleted'):
             return AbsorbResult('rejected', 'survivor_changed')
-        # Either row's deletion record settles it, whatever its flag says (Go: verifyAbsorbSidecars).
-        tombstones = client.collection('users').document(uid).collection(TOMBSTONES)
-        if tombstones.document(donor_id).get(transaction=transaction).exists:
-            return AbsorbResult('rejected', 'conversation_not_eligible')
-        if tombstones.document(survivor_id).get(transaction=transaction).exists:
-            return AbsorbResult('rejected', 'survivor_changed')
+        # The user's deletion can precede the row's own ``deleted``: neither side of a deleted pair moves.
+        for cid, reason in ((donor_id, 'conversation_not_eligible'), (survivor_id, 'survivor_changed')):
+            try:
+                require_conversation_not_tombstoned(transaction, client, uid, cid)
+            except ConversationEffectSourceChanged:
+                return AbsorbResult('rejected', reason)
         if any(has_retained_custody(row) or has_device_original(row) for row in (donor_raw, survivor_raw)):
             return AbsorbResult('rejected', 'conversation_not_eligible')
         # Corrections own captured segment anchors. Intake must not absorb or

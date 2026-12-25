@@ -10,9 +10,6 @@ A row at Firestore's size ceiling has no room for the flag. Its delete drops `st
 the same commit; the delete erases both next anyway. The Go delete does this too, except when a hold or a deferred
 erasure keeps the content.
 
-The smart merge (`database/smart_merge.py`) reads the tombstones of both rows inside its write transaction and keeps
-the rows separate when either exists, as the Go merge does. That is two document reads per merge attempt.
-
 ## Scripts
 
 `scripts/hide_deleted_conversations.py` sets the flag on rows that have a tombstone and no flag. It counts only by
