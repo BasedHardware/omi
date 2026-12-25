@@ -7,6 +7,7 @@ from config.batch_pipeline_record_wal_handoff import handoff_enabled
 from config.refactor_modes import default_on
 from config.record_wal_sample import ATTEMPT_SECONDS, SLOT_SECONDS
 
+# The one bucket whose retained-source fence was verified: a comparison only, never a storage target.
 ARCHIVE_BUCKET = 'omi-private-cloud-sync'
 MAX_JOBS = 4
 SOURCE_FIELD = 'wal_duplicate_source_v1'

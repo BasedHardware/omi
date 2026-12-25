@@ -35,7 +35,7 @@ from utils.batch_pipeline.source_audio import (
     materialize,
     read_reference,
 )
-from config.record_wal_storage import canonical_regional_bucket
+from config.record_wal_storage import canonical_regional_bucket, required_private_archive_bucket
 from database.storage_transport_errors import TIMEOUT_ERRORS as STORAGE_TIMEOUT_ERRORS
 from config.refactor_modes import default_on
 from database.batch_pipeline_staging import (
@@ -544,7 +544,7 @@ class ArtifactStore:
             if not conversation_id:
                 raise ValueError('retained audio requires a registered conversation')
             allowed = {
-                os.getenv('BUCKET_PRIVATE_CLOUD_SYNC', 'omi-private-cloud-sync'),
+                required_private_archive_bucket(),
                 os.getenv('BUCKET_AUDIO_DERIVED', '').strip(),
                 canonical_regional_bucket(),
             }

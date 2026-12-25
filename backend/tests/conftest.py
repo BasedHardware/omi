@@ -20,6 +20,8 @@ os.environ.setdefault(
     'ENCRYPTION_SECRET',
     'omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv',
 )
+# Unit tests run a server with private audio storage; the name has no code default.
+os.environ.setdefault('BUCKET_PRIVATE_CLOUD_SYNC', 'omi-private-cloud-sync')
 # Product tests exercise the normal universal write-enabled deployment. Tests
 # for the global incident fence override this explicitly to ``off``.
 os.environ.setdefault('MEMORY_ENABLED', 'on')

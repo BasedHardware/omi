@@ -153,7 +153,7 @@ def test_incident_hold_prefix_in_syncing_local_deletes_unheld_and_fails_closed_i
             return [blob for name, blob in sorted(self.blobs.items()) if name.startswith(prefix)]
 
     monkeypatch.setattr(storage_mod, 'speech_profiles_bucket', None)
-    monkeypatch.setattr(storage_mod, 'private_cloud_sync_bucket', None)
+    monkeypatch.setattr(storage_mod, 'private_cloud_sync_bucket', 'private')
     monkeypatch.setattr(storage_mod, 'chat_files_bucket', None)
     monkeypatch.setattr(storage_mod, 'screen_frames_bucket', None)
     monkeypatch.setattr(storage_mod, 'omiglass_bucket', None)
@@ -171,13 +171,17 @@ def test_incident_hold_prefix_in_syncing_local_deletes_unheld_and_fails_closed_i
             '_incident-hold-1022/syncing/other/keep.bin': False,
         }
     )
-    monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client({'syncing-local': unheld_bucket}))
+    monkeypatch.setattr(
+        storage_mod, '_get_storage_client', lambda: _Client({'syncing-local': unheld_bucket, 'private': _Bucket(())})
+    )
     assert storage_mod.delete_all_user_storage_objects(uid) == 1
     assert set(unheld_bucket.blobs) == {'_incident-hold-1022/syncing/other/keep.bin'}
 
     # If a temporary hold were ever placed under _incident-hold-1022/syncing/{uid}/, purge fails closed.
     held_bucket = _SyncingLocalBucket({f'_incident-hold-1022/syncing/{uid}/held.bin': True})
-    monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client({'syncing-local': held_bucket}))
+    monkeypatch.setattr(
+        storage_mod, '_get_storage_client', lambda: _Client({'syncing-local': held_bucket, 'private': _Bucket(())})
+    )
     with pytest.raises(OperationalStorageHoldBlocked):
         storage_mod.delete_all_user_storage_objects(uid)
 
@@ -320,9 +324,9 @@ def test_account_purge_covers_chat_voice_layouts_in_both_temporary_buckets(monke
     uid = 'user'
     owned = {f'syncing/{uid}/job/input.wav', f'/tmp/{uid}_request.wav'}
     other = {'syncing/user_admin/job/input.wav', '/tmp/user_admin_request.wav', '/tmp/other_request.wav'}
-    buckets = {'sync': _Bucket(owned | other), 'derived': _Bucket(owned | other)}
+    buckets = {'sync': _Bucket(owned | other), 'derived': _Bucket(owned | other), 'private': _Bucket(())}
     monkeypatch.setattr(storage_mod, 'speech_profiles_bucket', None)
-    monkeypatch.setattr(storage_mod, 'private_cloud_sync_bucket', None)
+    monkeypatch.setattr(storage_mod, 'private_cloud_sync_bucket', 'private')
     monkeypatch.setattr(storage_mod, 'syncing_local_bucket', 'sync')
     monkeypatch.setattr(storage_mod, 'chat_files_bucket', None)
     monkeypatch.setenv('BUCKET_AUDIO_DERIVED', 'derived')

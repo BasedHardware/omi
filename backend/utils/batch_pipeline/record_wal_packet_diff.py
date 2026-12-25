@@ -308,7 +308,7 @@ def _derive_slices(
     row: Mapping,
     jobs,
     artifacts: Any,
-    archive_bucket: str,
+    archive_bucket: str | None,
     budget,
     *,
     allow_chunk_windows: bool = True,

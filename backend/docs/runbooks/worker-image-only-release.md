@@ -18,6 +18,23 @@ admission/approval controls remain external. Do not dispatch while held or
 approve your own run. SCA-2149 repairs the preservation mechanism; SCA-1841
 separately owns lever activation. No lever map is installed by this mode.
 
+## Check the private audio bucket first
+
+An image-only release changes the image, never the env. This holds for the primary worker, for
+`worker-t4-repin` and for `record-seal-image-only`. Worker and record-seal images that require
+`BUCKET_PRIVATE_CLOUD_SYNC` refuse to start without it, so every target must show it live before
+the image moves. Each line must end in a bucket name:
+
+```bash
+kubectl -n prod-omi-backend get deploy,cronjob -o json | jq -r '.items[]
+  | select(.metadata.name | test("batch-pipeline-worker|record-seal-(worker|repair|sweeper)"))
+  | .metadata.name + " " + ([(.spec.template // .spec.jobTemplate.spec.template).spec.containers[].env[]?
+      | select(.name == "BUCKET_PRIVATE_CLOUD_SYNC").value] | join(","))'
+```
+
+If a name is missing, stop. Only a chart release adds the variable. Do not take it out of the chart
+or the runtime env again while images that require it are live.
+
 ## Prepare the existing release packet
 
 After the tooling PR is independently reviewed at its final head, passes CI and
@@ -183,6 +200,10 @@ provider backlog gate from #25469 and verifies that digest's source tree.
 It refuses if T4 has autoscaling, nonzero desired or observed replicas, or
 any matching Pods, including terminating ones. Both worker Deployments must
 use Recreate or a rolling update with explicit `maxSurge: 0`.
+
+A dormant T4 would show a missing `BUCKET_PRIVATE_CLOUD_SYNC` only when it is scaled up during a
+stockout. Run the read in [the private audio bucket check](#check-the-private-audio-bucket-first)
+before any repin.
 
 Before dispatch, keep the provider release gate closed. Record the primary
 digest and source and review the complete committer inventory, including

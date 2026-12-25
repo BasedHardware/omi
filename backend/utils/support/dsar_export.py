@@ -43,7 +43,10 @@ import google.auth
 from google.auth.transport import requests as google_auth_requests
 from google.cloud import storage
 
-from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
+from config.record_wal_storage import (
+    canonical_regional_bucket,
+    required_private_archive_bucket as private_archive_bucket,
+)
 from database import support_actions
 from database._client import get_customer_firestore_client, get_data_plane_firestore_client, get_firestore_client
 from database.audio_timeline import get_extension_for_path

@@ -34,6 +34,7 @@ from google.cloud import firestore, storage
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from config.record_wal_storage import required_private_archive_bucket
 from database.operator_firestore import operator_firestore_database
 from utils.conversations.empty_capture_recovery import (
     Changed,
@@ -55,7 +56,6 @@ from utils.conversations.empty_capture_recovery import (
 from scripts.capture_empty_recovery_privacy import Privacy, MaskedClient, atomic_write, marker_blocks
 
 PROJECT = 'based-hardware'
-CUSTODY_BUCKET = 'omi-private-cloud-sync'
 LEDGER_ROOT = Path('/Volumes/Ephemeral/scratch/capturereprocess')
 JOB_FIELDS = ('created_at', 'processing_trigger', 'uid', 'conversation_id', 'requires_byok')
 BUCKETS = ('zero', 'under_1s', '1_to_3s', '3_to_10s', 'over_10s')
@@ -272,7 +272,8 @@ class Audio:
 
     def pcm(self, observed):
         self.authorize(observed)
-        bucket = self.client.bucket(CUSTODY_BUCKET)
+        custody_bucket = required_private_archive_bucket()
+        bucket = self.client.bucket(custody_bucket)
         prefix = f'chunks/{observed.uid}/{observed.conversation_id}/'
         chunks, listed_clocks = [], set()
         self.counts['object_lists'] += 1
@@ -307,7 +308,7 @@ class Audio:
         for timestamp, blob, span in chunks:
             ref = {
                 'path': blob.name,
-                'bucket': CUSTODY_BUCKET,
+                'bucket': custody_bucket,
                 'generation': blob.generation,
                 'metadata': blob.metadata or {},
                 'sample_rate': int(
@@ -318,7 +319,7 @@ class Audio:
             # then authenticates enhanced encryption before codec decoding.
             self.counts['object_reads'] += 1
             pcm = self.modules.source.read_reference(
-                self.client, ref, observed.uid, observed.conversation_id, {CUSTODY_BUCKET}, key
+                self.client, ref, observed.uid, observed.conversation_id, {custody_bucket}, key
             )
             require(pcm and len(pcm) % 2 == 0, 'audio_decode_unproven')
             start = round((timestamp - origin) * 16000)

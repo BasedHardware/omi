@@ -3,6 +3,8 @@
 import os
 import math
 
+from config.record_wal_storage import required_private_archive_bucket
+
 
 def budget_seconds() -> float:
     value = float(os.getenv('RECORD_SEAL_SWEEPER_BUDGET_SECONDS', '150'))
@@ -33,3 +35,5 @@ def mode() -> str:
 def require_production_runtime() -> None:
     if os.getenv('FIRESTORE_EMULATOR_HOST') or os.getenv('OMI_ENV_STAGE') != 'prod':
         raise ValueError('production in-cluster runtime required')
+    # Without it every recording would be filed as refused proof and the run would still end 'ok'.
+    required_private_archive_bucket()

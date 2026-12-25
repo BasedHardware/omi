@@ -90,6 +90,8 @@ def _check_storage(uid: str, *, include_expiring: bool) -> tuple[list[str], list
     checked: set[str] = set()
     nonempty: set[str] = set()
     unreadable: set[str] = set()
+    if not storage_util.private_cloud_sync_bucket:
+        unreadable.add('gcs:private_audio:not_configured')
     for name, prefixes in _storage_targets(uid, include_expiring=include_expiring):
         checked.add(name)
         try:

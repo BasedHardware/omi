@@ -407,6 +407,12 @@ def test_soft_deleted_copies_report_pending_expiry_with_deletion_times():
     assert empty['soft_deleted_status'] is None
 
 
+def test_storage_prefixes_refuse_without_the_private_bucket(monkeypatch):
+    monkeypatch.delenv('BUCKET_PRIVATE_CLOUD_SYNC', raising=False)
+    with pytest.raises(RuntimeError, match='BUCKET_PRIVATE_CLOUD_SYNC is not configured'):
+        retention._storage_prefixes('u', 'c')
+
+
 def test_storage_prefixes_include_the_derived_bucket_when_configured(monkeypatch):
     from utils.support import retention
 

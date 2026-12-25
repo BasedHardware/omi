@@ -48,7 +48,7 @@ PROD_DATA_PLANE_HASHES: frozenset[str] = frozenset(
         '5a3876404fd446627a18288e59b5b413af051b6fd706597199e89dbc74a534ec',
         # dev BUCKET_BATCH_PIPELINE (based-hardware-dev-batch-pipeline-staging)
         hashlib.sha256(b'based-hardware-dev-batch-pipeline-staging').hexdigest(),
-        # prod BUCKET_PRIVATE_CLOUD_SYNC (also its code default in utils/other/storage.py)
+        # prod BUCKET_PRIVATE_CLOUD_SYNC
         hashlib.sha256(b'omi-private-cloud-sync').hexdigest(),
         # prod BUCKET_AUDIO_DERIVED
         hashlib.sha256(b'omi-audio-derived-uc1').hexdigest(),
@@ -86,10 +86,10 @@ _IPV4 = re.compile(r'(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9.])')
 _PROJECT_ENV = ('OMI_CUSTOMER_DATA_PROJECT', 'GOOGLE_CLOUD_PROJECT')
 _OPTIONAL_PROJECT_ENV = ('OMI_FIRESTORE_DATA_PLANE_PROJECT', 'GCLOUD_PROJECT', 'GCP_PROJECT', 'FIREBASE_PROJECT_ID')
 _KEY_CREDENTIAL_ENV = ('SERVICE_ACCOUNT_JSON', 'FIREBASE_AUTH_CREDENTIALS_PATH')
-# Keys whose in-code default is a production resource: an unset key is a prod reference the
-# value scan cannot see (2026-10-21: BUCKET_PRIVATE_CLOUD_SYNC fell back to the prod bucket).
+# Keys a staging process must set itself: an in-code production default is a prod reference the
+# value scan cannot see, and an unset recordings bucket leaves saving and erasure failing.
 _REQUIRED_EXPLICIT_ENV = (
-    'BUCKET_PRIVATE_CLOUD_SYNC',  # prod private-cloud-sync bucket
+    'BUCKET_PRIVATE_CLOUD_SYNC',  # recordings bucket, no code default
     'MCP_AUTHORIZATION_SERVER_URL',  # https://api.omi.me
     'LIFECYCLE_EMAIL_FROM_ADDRESS',  # mail.omi.me sender
     'SHARE_EMAIL_FROM_ADDRESS',  # mail.omi.me sender

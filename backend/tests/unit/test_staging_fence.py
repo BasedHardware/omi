@@ -458,7 +458,7 @@ def test_jobstore_shadow_admits_other_namespaces():
 
 
 def test_unset_key_with_a_prod_code_default_is_refused():
-    # utils/other/storage.py falls back to the prod private-cloud-sync bucket when this is unset.
+    # Unset leaves a staging process unable to save or erase recordings.
     env = _clean_env()
     del env['BUCKET_PRIVATE_CLOUD_SYNC']
     assert ('prod_default', 'BUCKET_PRIVATE_CLOUD_SYNC') in staging_violations(env)
