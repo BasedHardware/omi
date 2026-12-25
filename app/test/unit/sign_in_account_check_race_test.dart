@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -43,7 +44,12 @@ void main() {
     GoogleSignInPlatform.instance = _Google();
     firebase = _Firebase();
     server = _Server();
-    auth = AuthService.forTesting(tokenGateway: _Gateway(firebase), firebaseAuth: firebase, refreshDelay: (_) async {});
+    auth = AuthService.forTesting(
+      tokenGateway: _Gateway(firebase),
+      firebaseAuth: firebase,
+      refreshDelay: (_) async {},
+      signInWithGoogle: () => GoogleSignIn().signIn(),
+    );
   });
 
   tearDown(() =>

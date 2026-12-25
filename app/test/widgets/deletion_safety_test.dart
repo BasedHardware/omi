@@ -242,26 +242,34 @@ void main() {
     late Future<ApiResult<AccountDeletionStatus>> latest;
     late List<ApiProblemKind> errors;
     late int restarts;
+    late int setups;
     setUp(() {
       errors = [];
       restarts = 0;
+      setups = 0;
     });
     const down = ApiFailure<AccountDeletionStatus>(ApiProblem(ApiProblemKind.server));
     const turnedAway = ApiFailure<AccountDeletionStatus>(ApiProblem(ApiProblemKind.authTerminal));
     const active = ApiSuccess(AccountDeletionStatus());
     const deleting = ApiSuccess(AccountDeletionStatus(pendingDeletion: true));
 
-    Future<void> build(WidgetTester tester, ApiResult<AccountDeletionStatus> answer) async {
-      latest = Future.value(answer);
+    Future<void> show(WidgetTester tester, Future<ApiResult<AccountDeletionStatus>> check) async {
+      latest = check;
       await tester.pumpWidget(deletionTestHost(AccountDeletionGate(
         check: ({bool refresh = false}) => latest,
-        productBuilder: (_) => const Text('Product'),
+        productBuilder: (_) => _Product(onSetup: () => setups++),
         onFinished: () {},
         onRestored: () => restarts++,
         onErrorShown: errors.add,
       )));
-      await tester.pumpAndSettle();
+      // The loading page never settles, so advance by hand.
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+      }
     }
+
+    Future<void> build(WidgetTester tester, ApiResult<AccountDeletionStatus> answer) =>
+        show(tester, Future.value(answer));
 
     final errorPage = find.byKey(const Key('deletion_status_retry'));
 
@@ -300,5 +308,75 @@ void main() {
       expect(find.text('Product'), findsNothing);
       expect(errors, isEmpty);
     });
+
+    testWidgets('that answers first waits for the running one, which then opens the app once', (tester) async {
+      final running = Completer<ApiResult<AccountDeletionStatus>>();
+      await show(tester, running.future);
+      await build(tester, active);
+      expect(find.text('Product'), findsNothing);
+      expect(restarts, 0);
+      running.complete(active);
+      await build(tester, active);
+      await tester.tap(find.text('Product'));
+      await tester.pump();
+      expect(find.text('Opened'), findsOneWidget);
+      // Later rebuilds, as after any sign-in change, leave the opened screen alone.
+      await build(tester, active);
+      await build(tester, turnedAway);
+      expect(find.text('Opened'), findsOneWidget);
+      expect((restarts, setups), (0, 1));
+      expect(errors, isEmpty);
+    });
+
+    testWidgets('that answers first replaces the running one if it fails, with one restart', (tester) async {
+      final running = Completer<ApiResult<AccountDeletionStatus>>();
+      await show(tester, running.future);
+      final newer = Future.value(active);
+      await show(tester, newer);
+      await show(tester, newer);
+      expect(restarts, 0);
+      running.complete(turnedAway);
+      await show(tester, newer);
+      expect(find.text('Product'), findsOneWidget);
+      expect((restarts, setups), (1, 1));
+      expect(errors, isEmpty, reason: 'the error page was never drawn');
+    });
+
+    testWidgets('that says "being deleted" does not wait, and an older "active" cannot undo it', (tester) async {
+      final running = Completer<ApiResult<AccountDeletionStatus>>();
+      await show(tester, running.future);
+      await build(tester, deleting);
+      expect(find.text('Restore my account'), findsOneWidget);
+      running.complete(active);
+      await build(tester, deleting);
+      expect(find.text('Restore my account'), findsOneWidget);
+      expect(find.text('Product'), findsNothing);
+      expect(restarts, 0);
+    });
   });
+}
+
+/// Stands for the app behind the gate: counts its setup and has one screen to open.
+class _Product extends StatefulWidget {
+  const _Product({required this.onSetup});
+  final VoidCallback onSetup;
+
+  @override
+  State<_Product> createState() => _ProductState();
+}
+
+class _ProductState extends State<_Product> {
+  bool _opened = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.onSetup();
+  }
+
+  @override
+  Widget build(BuildContext context) => GestureDetector(
+        onTap: () => setState(() => _opened = true),
+        child: Text(_opened ? 'Opened' : 'Product'),
+      );
 }
