@@ -15,6 +15,7 @@ class RolloutCohortUnavailable(RuntimeError):
 # Owners returned to legacy v3 intake at any stage (SCA-2918). Unknown membership raises
 # RolloutCohortUnavailable at runtime; config.conversations_v3 then admits and records the fallback.
 V3_HOLDOUT_COHORT = 'conversations-v3-holdout'
+PREPAID_TRIAL_OVERLAP_FLAG_KEY = 'prepaid-trial-overlap'
 
 # Literal env reads keep the migration fallbacks visible to the flag registry.
 COHORT_ENVS = {
@@ -32,12 +33,12 @@ COHORT_ENVS = {
     'batch-pipeline-recovery': lambda: '',
     'audio-archive': lambda: '',
     'dream-agent': lambda: os.getenv('DREAM_AGENT_UID_ALLOWLIST', ''),
-    'speaker-grouping-shadow': lambda: os.getenv('SPEAKER_GROUPING_SHADOW_UID_ALLOWLIST', ''),
     'stt-live-demand': lambda: os.getenv('STT_LIVE_DEMAND_UID_ALLOWLIST', ''),
     'sync-lineage-resolve': lambda: os.getenv('SYNC_LINEAGE_RESOLVE_UID_ALLOWLIST', ''),
     'transcription-final-pass': lambda: os.getenv('TRANSCRIPTION_FINAL_PASS_UID_ALLOWLIST', ''),
     'android-play-billing': lambda: '',
     'prepaid-code-redeem': lambda: '',
+    PREPAID_TRIAL_OVERLAP_FLAG_KEY: lambda: '',
     'messaging-telegram': lambda: os.getenv('OMI_MESSAGING_CHANNELS_UIDS', ''),
     'messaging-imessage': lambda: os.getenv('OMI_MESSAGING_CHANNELS_UIDS', ''),
 }

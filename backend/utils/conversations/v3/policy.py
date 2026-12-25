@@ -304,6 +304,7 @@ def created_eligible(row):
         and row.get('data_protection_level') != 'private'
         and not row.get('v3_process_failed')
         and row.get('status') == 'completed'
+        and not row.get('v3_quiet_repair')
         and not row.get('v3_created_delivered_at')
     )
 
@@ -435,6 +436,7 @@ def memory_eligible(row):
     return bool(
         row
         and row.get('v3_derived')
+        and not row.get('v3_quiet_repair')
         and not row.get('deleted')
         and not row.get('is_locked')
         and not row.get('discarded')

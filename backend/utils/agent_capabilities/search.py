@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+from config.lexical_recall import lexical_recall_enabled
 from config.llm_spend import pinecone_enabled
 from database import dream_history, vector_db
 from models.agent_refs import base_ref, canonical_collection
@@ -13,6 +14,7 @@ from utils.executors import db_executor, llm_executor, run_blocking
 from utils.memory.memory_service import MemoryService
 from utils.observability.fallback import record_fallback
 from utils.retrieval.action_item_lexical_search import lexical_search_action_item_ids
+from utils.retrieval.lexical_recall import MAX_POOL, plan_query
 
 # One dead row must not walk the collection. Four id pages is enough to fill a
 # readable history page; past that the page may be short.
@@ -180,7 +182,9 @@ class OwnerSearch:
                         end_date=int(request.end.timestamp()) if request.end else None,
                     )
                     refs = ['conversations/' + key for key in ids]
-                    if len(ids) >= request.limit:
+                    # Ranked recall orders one pool of MAX_POOL per search; no page exists past it.
+                    ranked = lexical_recall_enabled() and bool(plan_query(query))
+                    if len(ids) >= request.limit and not (ranked and page * request.limit >= MAX_POOL):
                         next_page = 'lexical:' + str(page + 1)
                 elif collection == 'conversations' and query and request.mode == 'semantic':
                     counts['embedding_token_upper_bound'] += len(query.encode()) * 3

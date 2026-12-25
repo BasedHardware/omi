@@ -1,159 +1,137 @@
-"""Release a newly paid owner's parked Go chunks through workerd's ProcessHeld (F6).
+"""Release Go-held audio of owners whose cloud transcription is covered.
 
-workerd parks a free owner's chunks at admission and re-checks the plan only for new
-chunks, so paying never released the parked ones. Once a paid plan is saved, this asks
-workerd to release them. workerd reads the plan itself, releases only when it sees the
-owner as paid (a trial included), paces the release, and keys it so a retry releases
-nothing twice.
+workerd holds a chunk at admission when the owner is not covered, and fails it six days
+later; its stored copy lives on until the bucket deletes it by age.
+``resolve_transcription_allowance`` is the one answer to who is covered. This signs that
+answer as an upload's is signed, and workerd obeys it: everything when there is no limit,
+otherwise the oldest audio that fits. The Free plan's monthly minutes are not cover: that
+audio waits for the owner's own Process choice.
 
-Billing never fails on it and waits at most one bounded Firestore write: ``after_paid_save``
-records a durable intent, never raises, and tries workerd in the background with a short
-timeout. A failed or lost attempt leaves the intent to the backend's Go notice reconciler
-(``reconcile``).
+``reconcile`` runs every minute under one lease and does two things:
+- answers each release owed by a saved plan or grant (``database.go_paid_release``);
+- reviews, at least four times a day, the owners whose held audio expires within a day or already
+  expired and is still stored, so a writer that never asked cannot lose it.
 """
 
-from concurrent.futures import Future
-import hashlib
+from collections import Counter
+from collections.abc import Callable
+from datetime import datetime, timezone
+from functools import partial
+import json
 import logging
 import time
+from typing import Any
 
 from config.go_batch import session_log_configured
+from config.policy.kill_switches import kill_switch
 from database import go_paid_release as store
-from database import users as users_db
+from database import redis_db
+from models.users import PlanType
+from utils import support_credit
 from utils.batch_pipeline import go_session
+from utils.batch_pipeline.go_session_intake import signed_allowance
 from utils.batch_pipeline.go_transport import GoAdmissionUnavailable
-from utils.executors import db_executor, submit_with_context
 from utils.observability.fallback import record_fallback
-from utils.subscription import is_paid_plan
+from utils.subscription import resolve_transcription_allowance, transcription_allowance_seconds
 
 logger = logging.getLogger(__name__)
 
-INLINE_TIMEOUT_SECONDS = 5
-# The inline attempt gets the first try; the reconciler only picks a row up after this.
+SWITCH = 'BATCH_GO_COVER_RELEASE_ENABLED'
+CALL_TIMEOUT_SECONDS = 5
 RETRY_AFTER_SECONDS = 120
 MAX_RETRY_WAIT_SECONDS = 3600
 RECONCILE_INTERVAL_SECONDS = 60
-# workerd fails a parked chunk 6 days after staging, so a release owed longer finds nothing.
+# workerd's PaidReleaseRate: seconds of released audio it makes claimable per second.
+RELEASE_RATE = 4
+# workerd's CoverReleaseSeconds: the most audio one call releases.
+CALL_SECONDS = 8 * 3600
+# workerd fails a held chunk 6 days after staging. The review recovers what an intent could not.
 GIVE_UP_SECONDS = 6 * 24 * 3600
-_MAX_KEY = 256
+
+REVIEW_STATE = 'go_cover_review'
+REVIEW_EVERY_SECONDS = 6 * 3600
+REVIEW_PAGE = 25
+# workerd reads every chunk of the owners it looks at, so it looks at few at a time.
+REVIEW_LIST_OWNERS = 50
+REVIEW_LIST_CALLS = 4
+REVIEW_TRIES = 5
+# Audio released per UTC day by plan saves and the review together. One workerd call releases at
+# most 8 h, so a day stays under 108 h: $13 if every hour went to the dearest vendor at $0.12.
+# Past it, or while Redis cannot say, releases wait; the audio stays held or stored meanwhile.
+DAILY_SECONDS = 100 * 3600
+# The review stops here, so its backlog cannot make someone who has just paid wait for the next day.
+REVIEW_DAILY_SECONDS = 70 * 3600
 
 
-def paid_for_workerd(subscription, now: float) -> bool:
-    """workerd's PlanReader rule: a paid plan whose stored period has not ended, whatever its status."""
-    return subscription is not None and is_paid_plan(subscription.plan) and (subscription.current_period_end or 0) > now
+def cover(uid: str) -> tuple | None:
+    """The claim to sign for a covered owner, or None. Raises GoAdmissionUnavailable on an unresolved answer."""
+    period = datetime.now(timezone.utc).strftime('%Y-%m')  # before the usage read, as an upload's is
+    allowance = resolve_transcription_allowance(uid, omi_funded=True, provision_subscription=False)
+    finite = allowance.managed and allowance.remaining_seconds is not None
+    if finite and allowance.reason != support_credit.REASON:
+        if allowance.limit_seconds == transcription_allowance_seconds(PlanType.basic):
+            return None  # the Free plan's own minutes
+    claim = signed_allowance(allowance, period)
+    return claim if claim[0] else None
 
 
-def became_paid(previous, current, now: float) -> bool:
-    return paid_for_workerd(current, now) and not paid_for_workerd(previous, now)
+def _release(uid: str, key: str, claim: tuple | None, *, dry_run: bool = False) -> dict | None:
+    reply = go_session.release_paid_held(uid, key, timeout=CALL_TIMEOUT_SECONDS, dry_run=dry_run, grant=claim)
+    if claim is not None and reply is not None and reply['state'] == 'unpaid':
+        # The month turned, or this workerd does not read the claim yet.
+        raise GoAdmissionUnavailable('allowance claim not accepted')
+    return reply
 
 
-def stored_plan(uid: str):
-    """The plan workerd reads, users/{uid}.subscription with no promotion; None when unreadable. Never raises.
+def _released_key(now: float) -> str:
+    return f'go_cover_released:{int(now // 86400)}'
 
-    None reads as unpaid, so a failed read can only add a keyed, idempotent release call.
+
+def _day_open(now: float, bound: int) -> bool:
+    return int(redis_db.r.get(_released_key(now)) or 0) < bound
+
+
+def _repeated(reply: dict) -> bool:
+    """A key whose first answer was lost gets that answer's state again, without its counts."""
+    return reply['state'] == 'processing' and reply['chunks'] == 0
+
+
+def _released_seconds(reply: dict | None) -> float:
+    if not reply:
+        return 0
+    return CALL_SECONDS if _repeated(reply) else reply['seconds']
+
+
+def _booked(now: float, release: Callable[[], dict | None]) -> dict | None:
+    """Count the most one call can release before asking, then give back what it did not.
+
+    Nothing is released while Redis cannot count it. A lost answer is given back here and
+    counted in full when its key is asked again.
     """
+    booked = _released_key(now)
+    redis_db.r.incrby(booked, CALL_SECONDS)
+    redis_db.r.expire(booked, 2 * 86400)
+    released: float = 0
     try:
-        return users_db.get_existing_user_subscription(uid)
-    except Exception as error:  # noqa: BLE001 - billing must never fail on a release
-        logger.warning('event=go_paid_release outcome=plan_unread uid=%s exception_type=%s', uid, type(error).__name__)
-        record_fallback(
-            component='audio_custody',
-            from_mode='stored_plan',
-            to_mode='assume_unpaid',
-            reason='unavailable',
-            outcome='degraded',
-            log=logger,
-        )
-        return None
-
-
-def release_key(source: str) -> str:
-    key = f'paid-release:{source}'
-    if len(key) > _MAX_KEY:
-        key = 'paid-release:' + hashlib.sha256(source.encode()).hexdigest()
-    return key
-
-
-def after_paid_save(uid: str, source: str, previous, current) -> Future | None:
-    """Call after a subscription write; never raises.
-
-    When the write made the owner paid, record the owed release (one Firestore create, 3 s
-    timeout) and start the first attempt in the background. Returns that attempt, or None
-    when nothing is owed. The webhooks drop it; the backfill waits on it.
-    """
-    armed = False
-    try:
-        now = time.time()
-        if not uid or not became_paid(previous, current, now) or not session_log_configured():
-            return None
-        key = release_key(source)
+        reply = release()
+        released = _released_seconds(reply)
+        return reply
+    finally:
         try:
-            store.arm(uid, key, now=now, due_at=now + RETRY_AFTER_SECONDS)
-            armed = True
-        except Exception as error:  # noqa: BLE001 - the attempt still runs without the intent
-            logger.warning(
-                'event=go_paid_release outcome=arm_failed uid=%s exception_type=%s', uid, type(error).__name__
-            )
-        return submit_with_context(db_executor, first_attempt, uid, key, armed)
-    except Exception as error:  # noqa: BLE001 - billing must never fail on a release
-        logger.warning('event=go_paid_release outcome=not_queued uid=%s exception_type=%s', uid, type(error).__name__)
-        record_fallback(
-            component='audio_custody',
-            from_mode='inline',
-            to_mode='reconcile' if armed else 'none',
-            reason='enqueue_failed',
-            outcome='degraded' if armed else 'exhausted',
-            log=logger,
-        )
-        return None
+            redis_db.r.incrby(booked, int(released) - CALL_SECONDS)
+        except Exception as error:  # noqa: BLE001 - the day then closes early, never late
+            logger.warning('event=go_paid_release outcome=booking_kept error=%s', type(error).__name__)
 
 
-def _attempt(uid: str, key: str, timeout: float) -> tuple[str | None, dict | None]:
-    """(None, workerd's reply, None once erased) when workerd answered for good; else (bounded reason, None)."""
-    try:
-        reply = go_session.release_paid_held(uid, key, timeout=timeout)
-    except GoAdmissionUnavailable as error:
-        reason = getattr(error, 'reason', None)
-        logger.warning('event=go_paid_release outcome=unavailable uid=%s reason=%s', uid, reason)
-        return ('timeout' if reason == 'timeout' else 'unavailable'), None
-    if reply is None:
-        logger.info('event=go_paid_release outcome=erased uid=%s', uid)
-    else:
-        logger.info(
-            'event=go_paid_release outcome=%s uid=%s chunks=%d seconds=%.0f',
-            reply['state'],
-            uid,
-            reply['chunks'],
-            reply['seconds'],
-        )
-    return None, reply
-
-
-def first_attempt(uid: str, key: str, armed: bool) -> tuple[str | None, dict | None]:
-    """Background: try workerd once and settle the intent on an answer. Returns _attempt's result."""
-    failure, reply = _attempt(uid, key, INLINE_TIMEOUT_SECONDS)
-    if failure is not None:
-        record_fallback(
-            component='audio_custody',
-            from_mode='inline',
-            to_mode='reconcile' if armed else 'none',
-            reason=failure,
-            outcome='degraded' if armed else 'exhausted',
-            log=logger,
-        )
-        return failure, None
-    if armed:
-        try:
-            store.settle(uid, key)
-        except Exception as error:  # noqa: BLE001 - a leftover row only repeats an idempotent call
-            logger.warning(
-                'event=go_paid_release outcome=settle_failed uid=%s exception_type=%s', uid, type(error).__name__
-            )
-    return None, reply
+def _answer_intent(uid: str, key: str) -> dict | None:
+    if not kill_switch(SWITCH, log=False):
+        return _release(uid, key, None)
+    claim = cover(uid)
+    return None if claim is None else _release(uid, key, claim)
 
 
 def reconcile(limit: int = 4) -> int:
-    """Retry owed releases that are due. Returns how many workerd answered."""
+    """Answer owed releases that are due, then review one page of owners. Returns how many intents were answered."""
     if not session_log_configured():
         return 0
     now = time.time()
@@ -164,29 +142,109 @@ def reconcile(limit: int = 4) -> int:
         attempts = int(row.get('attempts') or 0) + 1
         if not uid or not key or armed_at is None or now - armed_at.timestamp() > GIVE_UP_SECONDS:
             logger.error('event=go_paid_release outcome=gave_up uid=%s attempts=%d', uid, attempts - 1)
-            record_fallback(
-                component='audio_custody',
-                from_mode='reconcile',
-                to_mode='none',
-                reason='delivery_expired',
-                outcome='exhausted',
-                log=logger,
-            )
+            _fallback('none', 'delivery_expired', 'exhausted')
             store.finish(snapshot)
             continue
-        failure, _ = _attempt(uid, key, INLINE_TIMEOUT_SECONDS)
-        if failure is None:
-            answered += 1
-            record_fallback(
-                component='audio_custody',
-                from_mode='inline',
-                to_mode='reconcile',
-                reason='unavailable',
-                outcome='recovered',
-                log=logger,
-            )
-            store.finish(snapshot)
-        else:
+        try:
+            if not _day_open(now, DAILY_SECONDS):
+                store.defer(snapshot, due_at=now + MAX_RETRY_WAIT_SECONDS, attempts=attempts - 1)
+                continue
+            reply = _booked(now, partial(_answer_intent, uid, key))
+        except Exception as error:  # noqa: BLE001 - one owner must not stop the rest; the intent stays
+            logger.warning('event=go_paid_release outcome=unavailable uid=%s error=%s', uid, type(error).__name__)
+            if attempts == 1:
+                _fallback('reconcile', 'unavailable', 'degraded')
             wait = min(RETRY_AFTER_SECONDS * 2**attempts, MAX_RETRY_WAIT_SECONDS)
             store.defer(snapshot, due_at=now + wait, attempts=attempts)
+            continue
+        answered += 1
+        state = reply['state'] if reply else 'nothing_owed'
+        logger.info('event=go_paid_release outcome=%s uid=%s chunks=%d', state, uid, reply['chunks'] if reply else 0)
+        seconds = _released_seconds(reply)
+        if reply and seconds > 0 and (reply.get('over_limit') or _repeated(reply)):
+            # One call releases 8 h at most. Ask for the rest when workerd has worked through these.
+            store.defer(snapshot, due_at=now + seconds / RELEASE_RATE, attempts=0, key=store.new_key())
+        else:
+            store.finish(snapshot)
+    try:
+        review(now)
+    except Exception as error:  # noqa: BLE001 - the next tick resumes at the same owner
+        logger.warning('event=go_cover_review outcome=unavailable error=%s', type(error).__name__)
     return answered
+
+
+def _fallback(to_mode: str, reason: str, outcome: str) -> None:
+    record_fallback(
+        component='audio_custody', from_mode='reconcile', to_mode=to_mode, reason=reason, outcome=outcome, log=logger
+    )
+
+
+def review(now: float) -> None:
+    """Resolve one page of owners at risk and release what is covered. A dry run while the switch is off.
+
+    workerd first walks every owner in pages; those at risk are then answered oldest audio first.
+    Redis keeps the place in both. An owner that fails is asked again first on the next ticks: the
+    list is oldest first, so nobody behind it is more urgent. After that it goes round again at the end.
+    """
+    state: dict[str, Any] = json.loads(redis_db.r.get(REVIEW_STATE) or '{}')
+    if now < state.get('next_at', 0):
+        return
+    if 'started' not in state:
+        state = {'started': int(now), 'after': '', 'found': [], 'failed': [], 'tries': 0, 'totals': {}}
+    if 'owners' not in state:
+        for _ in range(REVIEW_LIST_CALLS):
+            found, state['after'] = go_session.cover_due(state['after'], REVIEW_LIST_OWNERS)
+            state['found'] += found
+            if not state['after']:
+                state['owners'] = [uid for _oldest, uid in sorted(state.pop('found'))]
+                break
+            _save_review(state)
+        else:
+            return
+    enabled = kill_switch(SWITCH, log=False)
+    totals: Counter[str] = Counter(state['totals'])
+    page = 0
+    while state['owners'] and page < REVIEW_PAGE and (not enabled or _day_open(now, REVIEW_DAILY_SECONDS)):
+        page += 1
+        uid = state['owners'].pop(0)
+        totals['owners'] += 1
+        try:
+            claim = cover(uid)
+            reply = None
+            if claim is not None:
+                release = partial(_release, uid, f'cover-review:{state["started"]}', claim, dry_run=not enabled)
+                reply = _booked(now, release) if enabled else release()
+        except Exception as error:  # noqa: BLE001 - one owner must not stop the rest for long
+            logger.warning('event=go_cover_review outcome=owner_failed uid=%s error=%s', uid, type(error).__name__)
+            totals['failed'] += 1
+            state['in_a_row'] = state.get('in_a_row', 0) + 1
+            if state['tries'] == 0 and state['in_a_row'] < REVIEW_TRIES:
+                state['owners'].insert(0, uid)
+                break
+            state['in_a_row'] = 0
+            state['failed'].append(uid)
+            continue
+        state['in_a_row'] = 0
+        if not reply:
+            continue
+        totals['covered'] += 1
+        for unit in ('chunks', 'seconds', 'reopened', 'over_limit'):
+            totals[unit] += int(reply.get(unit, 0))
+        if enabled and reply['chunks'] and reply.get('over_limit'):
+            state['partial'] = True
+    state['totals'] = totals
+    if not state['owners'] and state['failed'] and state['tries'] < REVIEW_TRIES:
+        state.update(owners=state['failed'], failed=[], tries=state['tries'] + 1)
+    elif not state['owners']:
+        mode = 'release' if enabled else 'dry_run'
+        logger.info(
+            'event=go_cover_review outcome=complete mode=%s totals=%s', mode, json.dumps(totals, sort_keys=True)
+        )
+        # One call releases 8 h at most. Look again once workerd has worked through those.
+        wait = CALL_SECONDS / RELEASE_RATE if state.get('partial') else REVIEW_EVERY_SECONDS
+        state = {'next_at': now + wait}
+    _save_review(state)
+
+
+def _save_review(state: dict[str, Any]) -> None:
+    redis_db.r.set(REVIEW_STATE, json.dumps(state), ex=2 * 86400)

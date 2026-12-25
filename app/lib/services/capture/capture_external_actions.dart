@@ -17,6 +17,7 @@ abstract interface class CaptureExternalActions {
     required Future<void> Function() onNoSpeech,
     required BleAudioCodec codec,
     required bool playResponseAudio,
+    String? source,
   });
 
   void addProcessingConversation(ServerConversation conversation);
@@ -98,6 +99,7 @@ class NoopCaptureExternalActions implements CaptureExternalActions {
     required Future<void> Function() onNoSpeech,
     required BleAudioCodec codec,
     required bool playResponseAudio,
+    String? source,
   }) async =>
       const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
 

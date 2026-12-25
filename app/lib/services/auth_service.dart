@@ -422,7 +422,7 @@ class AuthService {
 
     // Extract name from Apple credential (only available on first sign-in)
     if (appleCredential.givenName != null && appleCredential.givenName!.isNotEmpty) {
-      Logger.debug('Apple provided name: ${appleCredential.givenName} ${appleCredential.familyName ?? ""}');
+      Logger.debug('Apple provided a name');
       SharedPreferencesUtil().givenName = appleCredential.givenName!;
       if (appleCredential.familyName != null && appleCredential.familyName!.isNotEmpty) {
         SharedPreferencesUtil().familyName = appleCredential.familyName!;
@@ -1084,9 +1084,6 @@ class AuthService {
       }
 
       Logger.debug('Updated user preferences:');
-      Logger.debug('Email: ${SharedPreferencesUtil().email}');
-      Logger.debug('Given Name: ${SharedPreferencesUtil().givenName}');
-      Logger.debug('Family Name: ${SharedPreferencesUtil().familyName}');
       Logger.debug('UID: ${SharedPreferencesUtil().uid}');
 
       // Restore onboarding state from server

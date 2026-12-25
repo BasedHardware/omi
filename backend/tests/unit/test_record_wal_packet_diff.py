@@ -1281,8 +1281,8 @@ async def test_shadow_counts_matched_partial_unmatched_separately_and_exports_sc
         } <= matched_names
 
 
-def test_shadow_expiry_extended_and_defaults_stay_shadow_at_10_percent(monkeypatch):
-    assert packet_diff_config.SHADOW_EXPIRES[packet_diff_config.PACKET_DIFF_MODE_ENV] == '2027-01-06'
+def test_shadow_expires_after_seven_days_and_defaults_to_shadow_at_10_percent(monkeypatch):
+    assert packet_diff_config.SHADOW_EXPIRES[packet_diff_config.PACKET_DIFF_MODE_ENV] == '2026-12-16'
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.delenv('RECORD_WAL_PACKET_DIFF_MODE', raising=False)
@@ -1291,7 +1291,7 @@ def test_shadow_expiry_extended_and_defaults_stay_shadow_at_10_percent(monkeypat
     class _ClockBefore(datetime):
         @classmethod
         def now(cls, tz=None):
-            return datetime(2026, 12, 31, 12, 0, tzinfo=tz or timezone.utc)
+            return datetime(2026, 12, 15, 12, 0, tzinfo=tz or timezone.utc)
 
     monkeypatch.setattr(packet_diff_config, 'datetime', _ClockBefore)
     modes = [packet_diff_config.packet_diff_mode(f'user-{i}') for i in range(200)]
@@ -1302,7 +1302,7 @@ def test_shadow_expiry_extended_and_defaults_stay_shadow_at_10_percent(monkeypat
     class _ClockExpired(datetime):
         @classmethod
         def now(cls, tz=None):
-            return datetime(2027, 1, 6, 0, 0, tzinfo=tz or timezone.utc)
+            return datetime(2026, 12, 16, 0, 0, tzinfo=tz or timezone.utc)
 
     monkeypatch.setattr(packet_diff_config, 'datetime', _ClockExpired)
     assert all(packet_diff_config.packet_diff_mode(f'user-{i}') == 'off' for i in range(50))
@@ -1898,6 +1898,29 @@ def test_chunk_window_rejects_invalid_capture_at_buckets_traversal_and_geometry(
     for bad_ref in bad_refs:
         job = _stage_record_job(artifacts, uid, cid, 's-bad', 1000.0, 0.2, [bad_ref])
         assert pd._derive_slices(uid, cid, 7, _closed_row(), [job], artifacts, archive.name, budget) is None
+
+
+@pytest.mark.parametrize('overlap_ms', [2, 200])
+async def test_overlapping_manifest_is_repeatably_unproven_only_on_strict_upload(strict, monkeypatch, overlap_ms):
+    archive = _MemoryBucket('omi-private-cloud-sync')
+    monkeypatch.setattr(record_wal_sample, 'get_private_cloud_sync_bucket', lambda: archive)
+    monkeypatch.setattr(pd.authority_reads, 'authority', lambda *_args, **_kwargs: (7, _closed_row()))
+    entries = [(bytes((0xF8, i + 1)), 320, 1000 + i * 0.02 - (overlap_ms / 1000 if i else 0)) for i in range(4)]
+    pack = _add_custom_opus_pack(archive, 'u1', 'c1', 'overlap', entries, frame_schema=FRAME_SCHEMA)
+    args = dict(
+        uid='u1',
+        cid='c1',
+        source='omi',
+        device='d1',
+        paths=[str(strict.wal_path)],
+        store=strict.store,
+        attestation=_attestation((pack.name, pack.generation, 0, 4)),
+    )
+    original = strict.wal_path.read_bytes()
+    for _ in range(2):
+        assert await pd.evaluate(mode='enforce', **args) == 'frame_overlap'
+    assert await pd.evaluate(mode='shadow', **args) == 'check_failed'
+    assert strict.wal_path.read_bytes() == original
 
 
 def test_unframed_zero_sample_diagnostic_rows_and_empty_run_and_reason_logs(monkeypatch, tmp_path, caplog):

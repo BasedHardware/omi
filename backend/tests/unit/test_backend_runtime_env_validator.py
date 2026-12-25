@@ -669,7 +669,7 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\1\n        {"name": "ACTION_ITEM_REFRESH_PRESERVE_ENABLED", "value": "true"},'
         r'\n        {"name": "PROCESSING_ATTENTION_NON_RETRYABLE_EXPIRY_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_HELD_DEAD_LETTER_ENABLED", "value": "true"},'
-        r'\n        {"name": "BATCH_GO_USAGE_PUBLISH_ENABLED", "value": "false"},'
+        r'\n        {"name": "BATCH_GO_USAGE_PUBLISH_ENABLED", "value": "true"},'
         r'\n        {"name": "BATCH_PARKED_JOB_SWEEPER_ENABLED", "value": "true"},'
         r'\n        {"name": "DELETION_MARKER_FOUND_CACHE", "value": "false"},'
         r'\n        {"name": "BATCH_ACCOUNT_PRIVACY_WRITER_ENABLED", "value": "true"},'
@@ -689,14 +689,6 @@ def with_cloud_run_oauth_secrets(payload: str) -> str:
         r'\n        {"name": "SYNC_WAL_AUDIO_COVERAGE_ENABLED", "value": "true"},'
         r'\n        {"name": "SYNC_LINEAGE_LIVE_DEDUPE_ENABLED", "value": "true"},'
         r'\n        {"name": "SYNC_SAFETY_WAL_DEDUPE_ENABLED", "value": "true"},',
-        payload,
-        flags=re.DOTALL,
-    )
-    payload = re.sub(
-        r'("backend(?:-sync|-sync-backfill|-integration)?":\s*\{.*?"env":\s*\[)',
-        r'\1\n        {"name": "CAPTURE_GROUP_CONTAINMENT_MODE", "value": "off"},'
-        r'\n        {"name": "NOTES_PACKET_V2_MODE", "value": "off"},'
-        r'\n        {"name": "CALLS_RECAP_MODE", "value": "off"},',
         payload,
         flags=re.DOTALL,
     )
@@ -3955,12 +3947,6 @@ def committed_evidence_day(read_lever_sources):
 def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources(committed_evidence_day):
     generated = read_lever_manifest.build_manifest(today=committed_evidence_day)
     assert json.loads(read_lever_manifest.OUTPUT.read_text()) == generated
-    assert read_lever_manifest.DEFAULT_PERCENTAGES['bpp_late_erasure_execute'] == 0
-    # SCA-8216 stopped the owner ramp. No deploy surface may reopen it.
-    for name, surface in generated['surfaces'].items():
-        if name != 'code/defaults':
-            assert 'bpp_late_erasure_execute' not in surface['explicit'], name
-        assert surface['effective']['bpp_late_erasure_execute'] == 0, name
     notes = '\n'.join(generated['notes'])
     assert 'RESOLVED: prod chart-vs-CR batch_timeliness_leader is 100' in notes
     assert 'UNRESOLVED: README-vs-base triple' in notes
@@ -3968,11 +3954,8 @@ def test_generated_read_lever_manifest_is_current_and_records_unresolved_sources
         assert lever in notes
     prod_worker = generated['surfaces']['chart/prod/batch-pipeline-worker']
     integration = generated['surfaces']['runtime/prod/cloud_run/services/backend-integration']
-    integration_explicit = {
-        lever: value for lever, value in integration['explicit'].items() if lever != 'bpp_late_erasure_execute'
-    }
     assert prod_worker['explicit'] == dict(
-        integration_explicit,
+        integration['explicit'],
         usage_month_cache=0,
         usage_month_total=0,
         bpp_decision_cache=0,

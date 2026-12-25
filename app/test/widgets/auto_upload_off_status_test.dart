@@ -390,7 +390,7 @@ void main() {
           await tester.pumpWidget(const SizedBox.shrink());
         }
         expect(labels[1], labels[0], reason: 'custom mode words these rows as default mode does: $page');
-        expect(labels[0], contains('Failed — tap Retry'), reason: '$page');
+        expect(labels[0], contains('Upload failed'), reason: '$page');
       }
     });
 

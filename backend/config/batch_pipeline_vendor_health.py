@@ -130,6 +130,7 @@ class HealthSettings:
     default: Thresholds
     vendors: Mapping[str, Thresholds]
     runway: Mapping[str, Runway]
+    admission_epoch: str = ''
 
     def for_vendor(self, service: str) -> Thresholds:
         return self.vendors.get(service, self.default)
@@ -193,7 +194,10 @@ def _runway(raw: Any) -> Runway:
 def parse_settings(raw: Any) -> HealthSettings:
     if not isinstance(raw, Mapping):
         raise ThresholdsInvalid('thresholds must be an object')
-    top = {key: value for key, value in raw.items() if key not in ('vendors', 'runway')}
+    epoch = raw.get('admission_epoch', '')
+    if not isinstance(epoch, str) or epoch.strip() != epoch or len(epoch) > 64:
+        raise ThresholdsInvalid('admission_epoch must be a bounded policy revision')
+    top = {key: value for key, value in raw.items() if key not in ('vendors', 'runway', 'admission_epoch')}
     default = _overrides(Thresholds(), top)
     vendors_raw = raw.get('vendors', {})
     runway_raw = raw.get('runway', {})
@@ -203,7 +207,7 @@ def parse_settings(raw: Any) -> HealthSettings:
         raise ThresholdsInvalid('runway must map vendor services')
     vendors = {service: _overrides(default, override) for service, override in vendors_raw.items()}
     runway = {service: _runway(entry) for service, entry in runway_raw.items()}
-    return HealthSettings(default, vendors, runway)
+    return HealthSettings(default, vendors, runway, epoch)
 
 
 class _Ladder:

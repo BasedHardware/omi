@@ -456,7 +456,7 @@ def test_smart_merge_refuses_to_repoint_a_settled_wal_donor(world):
     assert not world.retracted
 
 
-@pytest.mark.parametrize('held', ['p', 'n'])
+@pytest.mark.parametrize('held', ['p', 'n', 'g1'])
 def test_smart_merge_leaves_a_conversation_with_saved_phone_audio(world, held):
     _setup_pair(world)
     world.raw(held)[DEVICE_ORIGINAL_FIELD] = 1

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "worker-uncommitted-lease",
+  "tier": "S",
+  "scrub": "synthetic-structure-only",
+  "seed_blob_sha256": [
+    "9d8aff7d01d9bb3f31a8104e450e7604a228f49c89f7a8bbe59387b404b75787"
+  ],
+  "created": "2026-12-22T00:00:00Z",
+  "prod_evidence": {},
+  "notes": "The worker vanished. Maintenance recovered the lease, but nothing has retried it yet.",
+  "stages": {
+    "worker": {
+      "expect_stop_stage": "worker",
+      "expect_reason": "^worker:uncommitted:retry$"
+    }
+  }
+}

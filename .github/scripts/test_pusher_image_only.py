@@ -2295,9 +2295,10 @@ class CanaryOnlyWorkflowTest(unittest.TestCase):
         offsets = [self.job.index(name) for name in order]
         self.assertEqual(offsets, sorted(offsets))
 
-    def test_canary_inverse_runs_only_on_the_canary_only_producer(self):
+    def test_canary_inverse_runs_only_on_the_canary_only_producer_or_protected_rollback(self):
         # A regular deploy can redeploy the serving image (baseline == candidate);
-        # the inverse must not run, fail or gate that path.
+        # the inverse must not run, fail or gate an ordinary full deploy. Protected
+        # rollback is the only other admitted producer and is explicitly gated.
         for name in (
             "Stage the canary inverse helper from workflow controls",
             "Snapshot canary dependency versions before the canary starts",
@@ -2307,7 +2308,18 @@ class CanaryOnlyWorkflowTest(unittest.TestCase):
         ):
             with self.subTest(step=name):
                 condition = re.search(r"(?m)^        if: (.*)$", self.blocks[name]).group(1)
-                self.assertTrue(condition.endswith("&& inputs.pusher_canary_only"), condition)
+                self.assertTrue(
+                    condition.endswith("&& inputs.pusher_canary_only")
+                    or condition.endswith("&& (inputs.pusher_canary_only || env.PUSHER_ROLLBACK == 'true')"),
+                    condition,
+                )
+                self.assertNotIn("|| true", condition)
+                self.assertNotIn("always()", condition)
+        # A normal full deploy has both producer flags false, so it cannot enter the inverse steps.
+        self.assertIn("PUSHER_ROLLBACK: ${{ github.event.inputs.pusher_rollback_packet != '' }}", self.job)
+        self.assertIn("CANARY_ONLY: ${{ inputs.pusher_canary_only }}", self.job)
+        # Rollback explicitly copies the preserved live ConfigMap into its isolated canary.
+        self.assertIn('|| "${PUSHER_ROLLBACK:-false}" == \'true\'', self.job)
         inverse = self.blocks["Prove the canary inverse admission at one replica"]
         self.assertIn('python3 "$PUSHER_CANARY_INVERSE"', inverse)
         self.assertNotIn("python3 .github/scripts/pusher_canary_inverse.py", self.job)

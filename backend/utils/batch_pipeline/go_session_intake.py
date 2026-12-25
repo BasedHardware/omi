@@ -34,6 +34,7 @@ from database.batch_engine_pin import (
     GoCustodyConflict,
     begin_go_handoff,
     finish_external_go_handback,
+    settle_parked_go_owner,
 )
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, read_batch_owner_snapshot
 from utils.batch_pipeline import go_session
@@ -51,6 +52,7 @@ from utils.capture.batch_coverage import covered_response
 from utils.rollout.runtime_percent import warm_go_intake
 from utils.executors import db_executor, run_blocking, sync_executor
 from utils.observability import batch_rollout
+from utils.sync import designed_refusal
 from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.sync.record_token_lease import receipt_replayed
@@ -65,6 +67,7 @@ GO_HANDBACK = Counter(
     ['outcome'],
 )
 GO_HANDBACK.labels('complete')
+GO_HANDBACK.labels('returned_to_go')
 GO_HANDBACK.labels('pending')
 # Only these labels may reach logs. Never forward exception text or owner identifiers.
 _CUSTODY_CONFLICT_CAUSES = {
@@ -210,7 +213,7 @@ async def admission_pin(uid, store=None, *, record_owner=None):
 
 
 async def _finish_handback(uid, store, pin, record_owner):
-    """The Python pin, or for a ``batch_live_v1`` upload the parked pin when the handback cannot finish yet.
+    """The pin the owner moved on to, or for a ``batch_live_v1`` upload the parked pin when it cannot move yet.
 
     That recording settles in Python under its own per-recording Go fence, so it need not wait for the
     rest of the owner's Go work. The caller must pass a parked pin on as ``replay_pin``. Any other
@@ -302,8 +305,21 @@ def check_replay_target(store, uid, cid, receipt):
     (store or _default_pin_store()).run_read_only(read)
 
 
-async def prior_go_response(uid, previous, cid, *, store=None):
-    """Preserve the original Go handle after crossing the Python custody fence."""
+# Go's reason_code for an upload whose every chunk lapsed unfunded (6-day allowance deadline).
+ALLOWANCE_EXPIRED = 'allowance_expired'
+
+
+async def prior_go_response(uid, previous, cid, *, store=None, pin=None, readmit_expired=False):
+    """Preserve the original Go handle after crossing the Python custody fence.
+
+    With the ``pin`` of an owner back in Go, None when Go would transcribe this failed file again: the ledger
+    row would repeat the old failure for good, so the retry goes to admission at the owner's current epoch.
+
+    With ``readmit_expired`` an upload that has no conversation or Record target and whose
+    every chunk lapsed unfunded answers None: the phone still has the audio, so the caller
+    takes the re-upload as a new attempt. An owner the given ``pin`` puts in Go keeps the old
+    receipt. Any other status, or none, replays as before.
+    """
     if previous.get('status') != 'go_session_receipt':
         return sync_content_in_progress_response(previous.get('job_id'))
     if cid:
@@ -316,15 +332,30 @@ async def prior_go_response(uid, previous, cid, *, store=None):
     handle = previous.get('job_id')
     if not isinstance(handle, str) or not go_session.is_handle(handle):
         return sync_unavailable_response('go_status_missing')
-    status = await run_blocking(sync_executor, go_session.status, uid, handle)
+    try:
+        status = await run_blocking(sync_executor, go_session.status, uid, handle, replay=True)
+    except go_session.AdmissionPrivacyBlocked:
+        return privacy_blocked_response()
     if not status or status.get('job_id') != handle:
         return sync_unavailable_response('go_status_missing')
+    if pin and pin.admits_go and status.get('reopenable') is True and pin.follows_receipt(previous):
+        return None
+    if (
+        readmit_expired
+        and not (pin and pin.admits_go)
+        and not cid
+        and status.get('status') == 'failed'
+        and status.get('reason_code') == ALLOWANCE_EXPIRED
+    ):
+        return None
     response = start_response(status)
     receipt_replayed()
     return response
 
 
-async def enroll_external_owner(uid, store, content_id, pin, previous, mode, policy, *, exclusions):
+async def enroll_external_owner(
+    uid, store, content_id, pin, previous, mode, policy, *, exclusions, mobile_wal_ids: tuple[str, ...] = ()
+):
     if (
         pin.engine != 'python'
         or previous
@@ -337,7 +368,8 @@ async def enroll_external_owner(uid, store, content_id, pin, previous, mode, pol
     ):
         return pin, None
     try:
-        return await run_blocking(db_executor, begin_go_handoff, store, uid, content_id=content_id), None
+        extra = {'mobile_wal_ids': mobile_wal_ids} if mobile_wal_ids else {}
+        return await run_blocking(db_executor, begin_go_handoff, store, uid, content_id=content_id, **extra), None
     except GoCohortRefused as error:
         # Keep attribution local to this attempt. The transaction fence still decides custody.
         return pin, error.cause
@@ -367,18 +399,25 @@ def python_intake_reason(uid, pin, mode, batch_enabled, **exclusions: bool) -> s
 
 
 async def resume_external_handback(uid, store, pin) -> EnginePin:
-    """Finish a handback an operator already started. Serving never starts one: a percent change parks nobody."""
+    """Move on an owner an operator already parked. Serving never starts this: a percent change parks nobody.
+
+    While intake is open an owner Go would take now returns to Go at the next epoch, without waiting for
+    the old one to drain. Otherwise the owner is handed back to Python once Go has drained.
+    """
     if step0_session_cohort_contains(uid):
         raise GoAdmissionUnavailable('Protected Go Batch owner')
     if pin.engine != 'to_python':
         raise GoAdmissionUnavailable('Go Batch owner is not parked')
+    advance = partial(
+        settle_parked_go_owner if external_intake_open() else finish_external_go_handback, store, uid, pin.epoch
+    )
     try:
         # Allow a receipt page and its empty-page proof in one upload. Each
         # call independently checks the parked epoch and persisted cursor.
         for _ in range(2):
-            current = await run_blocking(sync_executor, finish_external_go_handback, store, uid, pin.epoch)
-            if current.engine == 'python':
-                GO_HANDBACK.labels('complete').inc()
+            current = await run_blocking(sync_executor, advance)
+            if current.engine != 'to_python':
+                GO_HANDBACK.labels('complete' if current.engine == 'python' else 'returned_to_go').inc()
                 return current
     except go_session.GoEpochDraining:
         GO_HANDBACK.labels('pending').inc()
@@ -460,6 +499,11 @@ def allowance_claim(allowance, period):
         return None
     if not kill_switch('BATCH_FREE_MONTHLY_GRANT_ENABLED', log=False):
         return None
+    return signed_allowance(allowance, period)
+
+
+def signed_allowance(allowance, period):
+    """The claim itself, for an upload or for the release of audio Go holds."""
     if not allowance.managed:
         if allowance.reason in TRANSCRIPTION_ALLOWANCE_TRANSIENT_REASONS:
             raise GoAdmissionUnavailable('allowance unresolved; retry')
@@ -522,7 +566,10 @@ async def admit_session_upload(
         and not seed.conversation_id
         and not step0_session_cohort_contains(uid)
     ):
-        previous = await run_blocking(sync_executor, go_session.committed_receipt, uid, pin.epoch, content_id)
+        try:
+            previous = await run_blocking(sync_executor, go_session.committed_receipt, uid, pin.epoch, content_id)
+        except go_session.AdmissionPrivacyBlocked:
+            return privacy_blocked_response()
         if previous is not None:
             return start_response(previous)
     route, provider, _ = select_intake_route(
@@ -574,6 +621,7 @@ async def admit_session_upload(
                         'vendor_spans': spans,
                         'vendor_skip': not spans or seconds < min_speech_seconds(),
                     }
+                recovery_id = getattr(unit, 'recovery_id', None)
                 await run_blocking(
                     sync_executor,
                     upload.add,
@@ -589,7 +637,8 @@ async def admit_session_upload(
                         'conversation_id': seed.conversation_id or '',
                         'is_locked': locked,
                         'fresh': seed.priority == Priority.FRESH,
-                        'untrusted_capture': bool(getattr(unit, 'recovery_id', None)),
+                        'untrusted_capture': bool(recovery_id),
+                        # SCA-10804: hold this field until serving workerd includes 14ce0baf68.
                         **evidence_fields,
                         **(backfill.metadata() if backfill else {}),
                     },
@@ -646,6 +695,10 @@ async def admit_session_upload(
             )
         except BatchPrivacyBlocked:
             raise
+        except go_session.AdmissionPrivacyPending:
+            # A designed wait: neither an intake failure nor the final answer a settled deletion gets.
+            designed_refusal.mark_designed_refusal('go_privacy_pending')
+            return sync_unavailable_response('go_privacy_pending')
         except Exception as error:
             reason = error.reason if isinstance(error, GoAdmissionUnavailable) else 'unexpected'
             batch_rollout.go_intake_error(reason).inc()

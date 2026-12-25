@@ -13,7 +13,8 @@ window cannot hop twice. Scoped Android submissions require a matching TRAIN_PIN
 review checks Play publication before starting each observation window. If Play requires a held
 edit, a fresh 10% submission can fall back to held mode and any blocked hop parks.
 TRAIN_ANDROID_AUTO_SUBMIT=false restores the legacy held train, including its guarded
-same-fraction supersede for a strictly newer gate-pinned candidate.
+same-fraction supersede for a strictly newer gate-pinned candidate. A health breach still
+halts the rollout immediately in that mode.
 
 The operator release gate audits the candidate before dispatching; its audited
 platform/version/build identifiers travel as TRAIN_PIN_IOS / TRAIN_PIN_ANDROID and the train
@@ -1657,6 +1658,9 @@ def run_ios(
             hold = ios_visibility_hold(pending.version, pending_build, evidence)
             if hold:
                 return hold
+            approved = f"{pending.version}/{pending_build}"
+            if os.environ.get("IOS_PENDING_RELEASE_HOLD", "").strip() == approved:
+                return f"ios=hold (operator hold on approved {approved})"
             if dry_run:
                 return (
                     f"ios=dry-run:release-approved {pending.version} "
@@ -2016,6 +2020,7 @@ def _observe_android_publication(
     except (promote.PromotionError, TrainError) as exc:
         # The submission already committed. Leave its pending observation marker
         # for the next run instead of attempting another exposure change.
+        print(f"::warning::Android publication observation deferred for build {codes[0]}. Check Play Console.", flush=True)
         log(f"Android publication observation deferred for build {codes[0]}: {exc}")
 
 
@@ -2027,7 +2032,8 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
         and os.environ.get("TRAIN_ANDROID_AUTO_SUBMIT", "true").strip().lower() == "true"
     )
     try:
-        client, edit_id = promote.play_edit(release_lifecycle=automatic_review)
+        # Google's bundled schema lacks changesInReviewBehavior, which the brake needs even while parked.
+        client, edit_id = promote.play_edit(release_lifecycle=True)
         tracks = {name: promote.play_track(client, edit_id, name) for name in PLAY_SOURCE_TRACKS}
         production = promote.play_track(client, edit_id, "production")
     except promote.PromotionError as exc:
@@ -2111,24 +2117,30 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 f"a human decides halt or resume in Play Console"
             )
             return f"android=staged-halted {staged_version} {codes[0]}"
-        if automatic_review:
-            if not staged_name.endswith((ANDROID_AUTO_REVIEW, ANDROID_AUTO_ROLLOUT)):
-                promote.discard_play_edit(client, edit_id)
-                return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked (operator-owned rollout)"
-            try:
-                lifecycle = promote.play_release_lifecycle(client, staged_name, codes)
-            except promote.PromotionError as exc:
-                promote.discard_play_edit(client, edit_id)
-                raise TrainError(str(exc)) from exc
-            if lifecycle != PLAY_PUBLISHED:
-                promote.discard_play_edit(client, edit_id)
-                return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked ({lifecycle or 'unverified review state'})"
+        if automatic_review and not staged_name.endswith((ANDROID_AUTO_REVIEW, ANDROID_AUTO_ROLLOUT)):
+            promote.discard_play_edit(client, edit_id)
+            return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked (operator-owned rollout)"
         # Brake immediately on a confirmed health breach, including before receipt stamping.
         # Existing sub-10% releases get the same thin-sample gate as new
         # admissions to 10%. Subsequent hops require the full sample floors.
         hop = next((step for step in STAGED_ROLLOUT_LADDER if step > current + 1e-9), None)
         stage = "admit" if hop == STAGED_ROLLOUT_FRACTION else "hop"
         hop_verdict = evaluate_rollout_health("android", build=codes[0], stage=stage)
+        if automatic_review:
+            try:
+                lifecycle = promote.play_release_lifecycle(client, staged_name, codes)
+            except promote.PromotionError as exc:
+                # A failed read must block every exposure change except a guarded halt.
+                # ERROR_IF_IN_REVIEW still protects any review that Play has in flight.
+                print(f"::error::Android {codes[0]} Play release lifecycle lookup failed. "
+                      f"Health: {hop_verdict.action}. Verify rollout in Play Console.", flush=True)
+                if not hop_verdict.should_halt:
+                    promote.discard_play_edit(client, edit_id)
+                    raise TrainError(str(exc)) from exc
+            else:
+                if lifecycle != PLAY_PUBLISHED:
+                    promote.discard_play_edit(client, edit_id)
+                    return f"android=staged {staged_version} {codes[0]} @{current:.0%} parked ({lifecycle or 'unverified review state'})"
         if hop_verdict.should_halt:
             try:
                 notes = _staged_release_notes(staged) or promote.require_notes(
@@ -2144,6 +2156,8 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     f"({hop_verdict.summary})"
                 )
             try:
+                # TRAIN_ANDROID_AUTO_SUBMIT=false parks increases, never the brake: a halt always
+                # tries to go live and is held only when Play demands it (2026-12-24, build 1927).
                 halt_held = promote.submit_android(
                     client,
                     edit_id,
@@ -2155,8 +2169,10 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     extra_codes=codes[1:],
                     base_release=staged,
                     release_name=staged_name,
-                    automatic_review=automatic_review,
-                    retained_releases=retained_base,
+                    automatic_review=True,
+                    hold_if_required=True,
+                    # tracks.update replaces the whole list, so keep the public base release.
+                    retained_releases=tuple(r for r in _releases(production, "production") if r is not staged),
                 )
             except promote.PromotionError as exc:
                 # A rejected automatic brake is an unresolved health breach,

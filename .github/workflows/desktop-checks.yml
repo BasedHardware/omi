@@ -71,7 +71,9 @@ jobs:
         timeout-minutes: 10
         with:
           ref: ${{ inputs.nightly_main_sha || github.sha }}
-          fetch-depth: 0
+          # A pull request needs only its merge commit and parents here;
+          # detect-changes fetches the merge base it diffs against (SCA-9202).
+          fetch-depth: ${{ github.event_name == 'pull_request' && '2' || '0' }}
           filter: blob:none
           # Detection reads the commit graph, the scripts below, and changed files from HEAD.
           # A sparse blobless checkout skips hydrating the ~1 GB tree (SCA-6656).

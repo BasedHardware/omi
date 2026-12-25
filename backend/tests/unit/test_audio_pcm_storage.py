@@ -4,12 +4,15 @@ import hashlib
 import json
 import math
 import random
+import runpy
 import struct
 import subprocess
 import sys
 import time
+from functools import partial
 from types import SimpleNamespace
 
+import prometheus_client
 import pytest
 
 from utils.other import audio_outbox, audio_pcm_storage, raw_audio_read
@@ -38,10 +41,10 @@ def real_codec_budget(monkeypatch):
     monkeypatch.setattr(audio_pcm_storage, '_TIMEOUT_SECONDS', 60.0)
 
 
-def _live_stage_children():
+def _live_stage_children(storage=audio_pcm_storage):
     """Pre-created stage children with their per-process observation counts."""
     counts = {}
-    for metric in (audio_pcm_storage.STAGE_SECONDS, audio_pcm_storage.STAGE_TIMEOUT_OVERSHOOT_SECONDS):
+    for metric in (storage.STAGE_SECONDS, storage.STAGE_TIMEOUT_OVERSHOOT_SECONDS):
         for family in metric.collect():
             for sample in family.samples:
                 if sample.name.endswith('_count'):
@@ -49,11 +52,15 @@ def _live_stage_children():
     return counts
 
 
-def test_stage_children_exist_before_any_observation():
-    # Ran first in this module: the eight children are pre-created with zero
-    # observations. A lazy child would not exist yet, and observe(0) would
-    # fabricate a sample here.
-    children = _live_stage_children()
+def test_stage_children_exist_before_any_observation(monkeypatch):
+    # Earlier tests in the same worker may have already encoded audio. Check
+    # initialization against a fresh registry without resetting live metrics.
+    registry = prometheus_client.CollectorRegistry()
+    with monkeypatch.context() as patch:
+        patch.setattr(prometheus_client, 'Counter', partial(prometheus_client.Counter, registry=registry))
+        patch.setattr(prometheus_client, 'Histogram', partial(prometheus_client.Histogram, registry=registry))
+        storage = SimpleNamespace(**runpy.run_path(audio_pcm_storage.__file__))
+    children = _live_stage_children(storage)
     assert len(children) == 8
     assert set(children.values()) == {0}
 

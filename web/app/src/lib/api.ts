@@ -42,6 +42,7 @@ import type {
   StoreRecordingPermissionResponse,
   ClientFlagsResponse,
   ConnectorAccess,
+  PersonaSources,
 } from './omiApi.generated';
 import {
   normalizeKnowledgeLedgerMemories,
@@ -1458,6 +1459,10 @@ export async function getApp(appId: string): Promise<App> {
   return fetchWithAuth<App>(`/v1/apps/${appId}`);
 }
 
+export function getPersonaSources(signal: AbortSignal): Promise<PersonaSources[]> {
+  return fetchWithAuth<PersonaSources[]>('/v1/apps/persona-sources', { signal });
+}
+
 /**
  * Get app categories
  */
@@ -1604,7 +1609,19 @@ export async function updateApp(
   if (!response.ok) {
     const errorText = await response.text().catch(() => 'No error body');
     console.error('Update app error:', response.status, errorText);
-    throw new Error(`Failed to update app: ${response.status}`);
+    let detail: unknown = null;
+    if (response.status === 409) {
+      try {
+        detail = JSON.parse(errorText)?.detail;
+      } catch {
+        // Not JSON: the status below is all there is to show.
+      }
+    }
+    throw new Error(
+      typeof detail === 'string' && detail
+        ? detail
+        : `Failed to update app: ${response.status}`,
+    );
   }
 }
 

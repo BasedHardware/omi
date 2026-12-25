@@ -173,7 +173,7 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
     response = await send(request);
   }
   if (response == null) return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
-  Logger.debug('createConversationServer: ${response.body}');
+  Logger.debug('createConversationServer: ${response.statusCode}');
   if (response.statusCode == 200) {
     if (endAcceptedWithNoConversationYet(response)) {
       Logger.debug('processInProgressConversation: End stored; its conversation has not landed yet');
@@ -595,7 +595,7 @@ Future<CalendarEventLink?> linkCalendarEvent(String conversationId, String event
       wire.GeneratedCalendarEventLink.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
     );
   }
-  debugPrint('linkCalendarEvent error: ${response.statusCode} - ${response.body}');
+  debugPrint('linkCalendarEvent error: ${response.statusCode}');
   return null;
 }
 
@@ -619,7 +619,7 @@ Future<CalendarEventLink?> autoLinkCalendarEvent(String conversationId) async {
     debugPrint('autoLinkCalendarEvent: No overlapping calendar event found');
     return null;
   }
-  debugPrint('autoLinkCalendarEvent error: ${response.statusCode} - ${response.body}');
+  debugPrint('autoLinkCalendarEvent error: ${response.statusCode}');
   return null;
 }
 
@@ -663,7 +663,7 @@ Future<List<CalendarEventLink>> listGoogleCalendarEvents({
     }
     return events;
   }
-  debugPrint('listGoogleCalendarEvents error: ${response.statusCode} - ${response.body}');
+  debugPrint('listGoogleCalendarEvents error: ${response.statusCode}');
   return [];
 }
 
@@ -1020,7 +1020,7 @@ Future<TranscriptsResponse> getConversationTranscripts(String conversationId) as
     body: '',
   );
   if (response == null) return TranscriptsResponse();
-  Logger.debug('getConversationTranscripts: ${response.body}');
+  Logger.debug('getConversationTranscripts: ${response.statusCode}');
   if (response.statusCode == 200) {
     return TranscriptsResponse.fromGeneratedWireJson(jsonDecode(response.body) as Map<String, dynamic>);
   }
@@ -1168,7 +1168,8 @@ class UploadFilesResult {
 }
 
 /// Unclassified 429s default to edge throttling. Fair-use and capacity require distinct explicit codes.
-enum SyncRateLimitKind { fairUse, backendCapacity, edgeThrottle }
+/// [planRefused]: this plan has no cloud transcription, so only a plan change or a phone that can transcribe helps.
+enum SyncRateLimitKind { fairUse, backendCapacity, edgeThrottle, planRefused }
 
 @visibleForTesting
 bool shouldRequestSyncCaptureManifest(String? conversationId, bool claimLiveCapture) =>
@@ -1444,8 +1445,17 @@ SyncLocalFilesResponse requireCompleteSyncUpload(SyncLocalFilesResponse response
   return response;
 }
 
-/// Only the application reason header classifies a sync 429.
+/// The server took no audio: a free plan without cloud transcription, on a phone that did not offer to
+/// keep the recording itself (`X-Omi-Phone-First`).
+bool isCloudAdmissionRefusedResponse(http.Response response) {
+  if (response.statusCode != 429) return false;
+  final refusal = decodeSyncUploadRefusal(response);
+  return refusal is ApiSuccess<SyncUploadRefusalBody> && refusal.data.code == 'cloud_admission_refused';
+}
+
+/// The application reason header classifies a sync 429; a plan refusal names itself in the body.
 SyncRateLimitKind syncRateLimitKindForResponse(http.Response response) {
+  if (isCloudAdmissionRefusedResponse(response)) return SyncRateLimitKind.planRefused;
   final reason = syncRateLimitReasonCode(response);
   if (reason == 'fair_use') return SyncRateLimitKind.fairUse;
   if (reason == 'backfill_capacity' || reason == 'backfill_paced' || reason == 'dispatch_hold') {

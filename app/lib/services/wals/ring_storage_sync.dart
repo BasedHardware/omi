@@ -32,6 +32,7 @@ import 'package:omi/services/wals/ring_drain_policy.dart' show waitForRingRead, 
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/device_capture_clock.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
+import 'package:omi/services/wals/undecodable_ring_records.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 
 /// Ring-buffer storage sync for firmware 3.0.20+ (omi PR #7216).
@@ -280,6 +281,7 @@ class RingStorageSyncImpl implements RingStorageSync {
     ({DeviceConnection connection, int epoch, int generation, String device, int? ring, int start}) read,
     DateTime retryAfter
   })? _formatFailure;
+  final _undecodable = UndecodableRingRecords();
 
   IWalSyncListener listener;
   LocalWalSync? _localSync;
@@ -450,7 +452,11 @@ class RingStorageSyncImpl implements RingStorageSync {
 
   PendantRingCustody _custody = PendantRingCustody.shared;
 
-  bool get liveTailOnly => _device != null && _wals.isEmpty && _custody.liveTailOnly(_device!.id);
+  bool get liveTailOnly =>
+      _device != null && (_nativeOwnsLive || (_wals.isEmpty && _custody.liveTailOnly(_device!.id)));
+
+  /// The native locked park is writing this pendant's live audio, or its files are still being taken in.
+  bool get _nativeOwnsLive => _device != null && _custody.nativeOwnsLive(_device!.id);
 
   @visibleForTesting
   set testCustody(PendantRingCustody custody) => _custody = custody;
@@ -469,6 +475,7 @@ class RingStorageSyncImpl implements RingStorageSync {
       _discoveryCodec = null;
       _lastUploadWake = null;
       _formatFailure = null;
+      _undecodable.forget();
     }
     _device = device;
   }
@@ -537,7 +544,7 @@ class RingStorageSyncImpl implements RingStorageSync {
   /// Returns false for devices on older firmware (status read returns null).
   @override
   Future<bool> hasFilesToSync() async {
-    if (_device == null) return false;
+    if (_device == null || _nativeOwnsLive) return false;
     try {
       final connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(_device!.id);
       if (connection == null) return false;
@@ -564,7 +571,7 @@ class RingStorageSyncImpl implements RingStorageSync {
   /// a single logical stream, not a list of files).
   @override
   Future<void> refreshWalsFromDevice() async {
-    if (_device == null) return;
+    if (_device == null || _nativeOwnsLive) return;
     if (_isSyncing) {
       Logger.debug('RingStorageSync.refreshWalsFromDevice: skipping — sync in progress');
       return;
@@ -637,8 +644,11 @@ class RingStorageSyncImpl implements RingStorageSync {
       final estimatedFrames = framesPerRecord * unread;
       final estimatedSecs = fps > 0 ? estimatedFrames ~/ fps : 0;
 
-      // Skip very small rings (<10s of audio) — same threshold as the file-based path.
-      if (estimatedSecs < minimumDownloadSeconds) {
+      // Skip very small rings (<10s of audio) — same threshold as the file-based path. Not when they lie
+      // before the live run: nothing after them can be released until they are read.
+      final liveFrom = _custody.liveProofStartSeq(device.id, epoch);
+      final blocksLiveProof = info != null && liveFrom != null && info.readSeq < liveFrom;
+      if (estimatedSecs < minimumDownloadSeconds && !blocksLiveProof) {
         Logger.debug('RingStorageSync.refreshWalsFromDevice: ring too small ($estimatedSecs s), skipping');
         if (_rtcValidAtConnectOf(connection) != false) {
           await _markPairedIfNewEmptyRing(connection, info: info, stillValid: current);
@@ -776,6 +786,7 @@ class RingStorageSyncImpl implements RingStorageSync {
       Logger.debug('RingStorageSync.syncAll: _device is null');
       return null;
     }
+    if (!manual && _nativeOwnsLive) return null;
 
     final wals = _wals.where((w) => w.status == WalStatus.miss && w.storage == WalStorage.sdcard).toList();
     if (wals.isEmpty || !await _legacyBackoffAdmits(manual)) return null;
@@ -1157,6 +1168,8 @@ class RingStorageSyncImpl implements RingStorageSync {
           }
           readEnd = math.min(readEnd, liveFrom);
         }
+        // Read a hole up to the audio the phone already holds behind it, not through it.
+        readEnd = math.min(readEnd, _custody.nextProvenStart(custodyDeviceId, epoch, next) ?? readEnd);
         if (!stillEpoch()) break;
         // Held records are read again together with the one behind them.
         final held = pass.held;
@@ -1352,6 +1365,8 @@ class RingStorageSyncImpl implements RingStorageSync {
     bool skippedProofGap = false;
     int recordsConsumed = 0;
     int? malformedSeq;
+    final rawRecords = <int, Uint8List>{}; // Undecodable twice; kept as they are until their marker is stored.
+    final keepRaw = legacyFramed != null && UndecodableRingRecords.enabled;
     int? firstRecordTs = pass.firstRecordTs;
     int elapsedTotal = pass.elapsedFrames;
     int bufferBaseElapsed = pass.elapsedFrames;
@@ -1474,7 +1489,11 @@ class RingStorageSyncImpl implements RingStorageSync {
                     ringId: ringId!,
                     start: chunkSeqs.first,
                     end: chunkSeqs.last + 1,
-                    admittedGeneration: admittedGeneration)
+                    admittedGeneration: admittedGeneration,
+                    raw: {
+                        for (final s in chunkSeqs)
+                          if (rawRecords[s] case final record?) s: record
+                      })
                 : await localSync.persistDeviceChunk(
                     source: wal,
                     frames: chunk,
@@ -1503,6 +1522,8 @@ class RingStorageSyncImpl implements RingStorageSync {
             }
             await legacyRead?.recordChunk(
                 localWal, file.path.split('/').last, fileBytes, chunkSeqs, recordFps.sublist(0, recordsToTake));
+            final keptRaw = chunkSeqs.where(rawRecords.containsKey).length;
+            if (keptRaw > 0) _undecodable.noteKept(keptRaw, _device?.firmwareRevision);
             for (final s in chunkSeqs) {
               if (s == provenSeq) provenSeq = s + 1;
             }
@@ -1697,6 +1718,7 @@ class RingStorageSyncImpl implements RingStorageSync {
         }
         final audio = record.sublist(RingProtocol.timestampBytes);
         List<List<int>> frames;
+        var undecodable = false;
         var old = legacyFramed == null;
         try {
           if (legacyFramed != null) {
@@ -1714,13 +1736,45 @@ class RingStorageSyncImpl implements RingStorageSync {
                 : decodeCustodyRingAudio(audio, reservedLastByte: true);
           }
         } on FormatException {
-          malformedSeq = seq;
-          if (stillEpoch()) {
-            _formatFailure = (read: readIdentity, retryAfter: _clock().add(const Duration(minutes: 1)));
+          undecodable = keepRaw &&
+              beginStartSeq == readStart && // Only bytes this READ asked for.
+              _undecodable.confirms(
+                  read: completer,
+                  connection: (connection, epoch),
+                  device: custodyDeviceId,
+                  ringId: ringId!,
+                  seq: seq,
+                  record: record,
+                  firmware: _device?.firmwareRevision);
+          if (!undecodable) {
+            malformedSeq = seq;
+            if (stillEpoch()) {
+              _formatFailure = (read: readIdentity, retryAfter: _clock().add(const Duration(minutes: 1)));
+            }
+            rethrow;
           }
-          rethrow;
+          frames = const [];
         }
         recordsConsumed += 1;
+        if (undecodable) {
+          if (durableNow.any((r) => r.$1 <= seq && seq < r.$2)) {
+            if (seq == provenSeq) provenSeq = seq + 1;
+            skippedProofGap = true;
+            continue;
+          }
+          // Like a paused record below: a marker of its own releases it, and
+          // audio never shares a chunk across it. This marker holds the bytes.
+          rawRecords[seq] = Uint8List.fromList(record);
+          recordSeqs.add(seq);
+          recordFps.add(null);
+          recordTimestamps.add(0);
+          recordFrameCounts.add(0);
+          recordBreaks.add(true);
+          recordRuns.add(currentRun);
+          skippedProofGap = false;
+          skippedPauseGap = true;
+          continue;
+        }
         if (legacyGuard != null) {
           final admitted = legacyGuard.admit(legacyRecords![i], frames);
           if (admitted == null) continue; // Nothing here is an encoder frame; persist none of it.

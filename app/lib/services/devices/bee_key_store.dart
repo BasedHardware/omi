@@ -59,6 +59,10 @@ class BeeKeyStore {
   static BeeSecureBackend _backend = _FlutterSecureBackend();
   static final Map<String, bool> _hasKeyCached = {};
 
+  // Forget invalidates pending fetches even if the same bracelet is paired again.
+  static final _generations = <String, int>{};
+  static int generation(String deviceId) => _generations[deviceId] ?? 0;
+
   static String storageKeyFor(String deviceId) => '$storageKeyPrefix$deviceId';
 
   /// Sync view for UI gates (the firmware warning), per bracelet. Kept fresh by
@@ -87,11 +91,13 @@ class BeeKeyStore {
   }
 
   static Future<void> save(String deviceId, BeeKeyMaterial material) async {
+    final start = generation(deviceId);
     await _backend.write(storageKeyFor(deviceId), material.hex);
-    _hasKeyCached[deviceId] = true;
+    if (generation(deviceId) == start) _hasKeyCached[deviceId] = true;
   }
 
   static Future<void> clear(String deviceId) async {
+    _generations[deviceId] = generation(deviceId) + 1;
     await _backend.delete(storageKeyFor(deviceId));
     _hasKeyCached[deviceId] = false;
   }

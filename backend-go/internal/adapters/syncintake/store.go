@@ -141,6 +141,8 @@ func (s *Store) Submit(ctx context.Context, c apix.Call, b api.Batch, raw [][]by
 		return api.Status{}, s.resume(ctx, c, h)
 	case errors.As(err, &refused):
 		return api.Status{}, refused
+	case errors.Is(err, session.ErrPrivacyPending):
+		return api.Status{}, api.ErrUnavailable
 	case errors.Is(err, session.ErrDeleted), errors.Is(err, queue.ErrErased), errors.Is(err, api.ErrPrivacyBlocked):
 		return api.Status{}, api.ErrPrivacyBlocked
 	case errors.Is(err, api.ErrDecodeFailed):
