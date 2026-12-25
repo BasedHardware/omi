@@ -202,9 +202,10 @@ def build_payload(
     if capture_health_override.strip():
         # One-shot: lets this run's rollout hops past a health HOLD.
         variables["TRAIN_CAPTURE_HEALTH_OVERRIDE"] = capture_health_override.strip()
-    weekly_exception = os.environ.get("ANDROID_WEEKLY_EXCEPTION", "").strip()
-    if weekly_exception and mode == "train" and platform != "ios":
-        variables["ANDROID_WEEKLY_EXCEPTION"] = weekly_exception
+    if mode == "train" and platform != "ios":
+        for key in ("ANDROID_WEEKLY_EXCEPTION", "ANDROID_RELEASE_STARTED"):
+            if os.environ.get(key, "").strip():
+                variables[key] = os.environ[key].strip()
     return {
         "appId": app_id,
         "workflowId": WORKFLOW_ID,

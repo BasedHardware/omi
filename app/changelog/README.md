@@ -97,9 +97,10 @@ candidate binary's source commit time. Publication observation and all
 rollout hops preserve `n` and the exact notes, while refreshing `g`. Legacy
 `(gate …)` names still control rollout waiting, but cannot prove a notes
 boundary: they use generic notes until a new train release records one.
-From the second rollout step on, a third field `,<hh>` holds the hours in hex
-between the first step and `g` (`ff` means 255 or more), so the weekly release
-limit can read when the rollout began.
+Two more hex digits directly after `n` mean that the train saw the release live
+above a 5% share: they hold the hours from then to `g` (`ff` means 255 or more).
+The weekly release limit reads its start from them. Names stay within Play's 50
+characters for versions of up to 8 characters.
 The receipts precede the existing automatic-review/rollout suffixes.
 
 The direct GitHub Actions writer checks out full history and tags. The Codemagic

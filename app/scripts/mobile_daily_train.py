@@ -116,9 +116,9 @@ ROLLOUT_HOP_MIN_HOURS = 4.0
 # PRODUCTION_NAME_VERSION_RE already tolerates the "(...)" suffix on names.
 # Compact paired receipts keep automatic release names short. The gate changes
 # at each exposure step; the notes source stays fixed for the entire rollout.
-# From the second step on, a third field holds the hours (hex, at most ff) between
-# the first step and the gate, so the weekly limit can still read the start.
-PAIRED_RECEIPT_RE = re.compile(r"\(g:([0-9a-f]{8}),n:([0-9a-f]{8}|-)(?:,([0-9a-f]{2}))?\)")
+# Two more hex digits after `n` prove that this train saw the release live above a
+# 5% share: the hours (at most ff) from that observation to the gate.
+PAIRED_RECEIPT_RE = re.compile(r"\(g:([0-9a-f]{8}),n:([0-9a-f]{8}|-)([0-9a-f]{2})?\)")
 GATE_RECEIPT_RE = re.compile(r"\(gate (\d{4}-\d{2}-\d{2})-(\d{4})(\d{2})?\)")
 ANDROID_AUTO_REVIEW = " (daily review)"
 ANDROID_AUTO_ROLLOUT = " (daily rollout)"
@@ -128,8 +128,12 @@ PLAY_PUBLISH_POLL_SECONDS = 5
 PLAY_WINDOW_WAIT_SECONDS = 30
 GATE_RECEIPT_LEGACY_RE = re.compile(r"\(gate (\d{4}-\d{2}-\d{2})\)")
 ANDROID_RELEASE_INTERVAL = timedelta(days=7)
+ANDROID_WIDE_SHARE = 0.05
+# 1877 finished its rollout before names kept this time. Its 10% step is from the Play log.
+ANDROID_KNOWN_STARTS = {1877: datetime(2026, 12, 20, 20, 35, tzinfo=timezone.utc)}
 ANDROID_WEEKLY_EXCEPTION_ENV = "ANDROID_WEEKLY_EXCEPTION"
 ANDROID_WEEKLY_EXCEPTION_RE = re.compile(r"([0-9.]+)/([0-9]+)>(?:crash|lost-recordings|sign-in|payment): *\S.*")
+ANDROID_RELEASE_STARTED_ENV = "ANDROID_RELEASE_STARTED"
 
 
 def _gate_receipt_dt(name: str) -> datetime | None:
@@ -1931,55 +1935,112 @@ def plan_held_supersede(
     )
 
 
-def _carried_start_dt(name: str) -> datetime | None:
-    """First-step time kept through later steps (None while the first step is running)."""
+def _wide_start_dt(name: str) -> datetime | None:
+    """When this train saw the release live above a 5% share. A plain receipt is only a commit time."""
     match = PAIRED_RECEIPT_RE.search(name)
     if match is None or match.group(3) is None:
         return None
     return _gate_receipt_dt(name) - timedelta(hours=int(match.group(3), 16))
 
 
-def _rollout_start_dt(name: str) -> datetime | None:
-    # Without the carried field the gate is the latest known step, which can only hold longer.
-    return _carried_start_dt(name) or _gate_receipt_dt(name)
+def _seen_live_start(name: str, share: float) -> datetime | None:
+    """Keep the known start, or start now that Play shows this share as published."""
+    return _wide_start_dt(name) or (datetime.now(timezone.utc) if share > ANDROID_WIDE_SHARE else None)
 
 
-def android_weekly_hold(production: object, candidate: PlayCandidate) -> str | None:
-    """Why a new production version must wait: one Google Play release per seven days.
+def _android_installs() -> tuple[dict[int, int], int]:
+    """Phones that ran each build in the last 28 days, and all phones, from Firebase sessions."""
+    env = os.environ
+    project = env.get("CRASHLYTICS_BQ_PROJECT") or "based-hardware"
+    if not re.fullmatch(r"[a-zA-Z0-9_-]+", project):
+        raise release_health.ReleaseHealthError("invalid CRASHLYTICS_BQ_PROJECT")
+    rows = release_health._query_crashlytics(project, f"""
+        WITH sessions AS (
+          SELECT application.build_version AS build, instance_id, received_timestamp
+          FROM `{project}.firebase_sessions.com_friend_ios_ANDROID_REALTIME`
+          WHERE event_timestamp >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 28 DAY)
+        )
+        SELECT build, COUNT(DISTINCT instance_id) AS installs,
+               (SELECT COUNT(DISTINCT instance_id) FROM sessions) AS total,
+               (SELECT TIMESTAMP_DIFF(CURRENT_TIMESTAMP(), MAX(received_timestamp), MINUTE) FROM sessions) AS age_minutes
+        FROM sessions GROUP BY build
+    """, env)
+    if not rows or not 0 <= int(rows[0]["age_minutes"]) <= release_health.ANDROID_FIREBASE_MAX_AGE_MINUTES:
+        raise release_health.ReleaseHealthError("Firebase sessions are missing or stale")
+    return {int(r["build"]): int(r["installs"]) for r in rows if str(r["build"]).isdigit()}, int(rows[0]["total"])
 
-    The Play API returns no dates, so the start comes from the receipt this train
-    writes into the release name. Halted releases count; drafts reached nobody.
-    An unreadable start holds. The exception names one exact candidate and a reason.
+
+def _recorded_start(code: int, version: str | None, name: str) -> tuple[datetime | None, str]:
+    """Start that a person recorded for exactly this release, or why there is none."""
+    raw = os.environ.get(ANDROID_RELEASE_STARTED_ENV, "").strip()
+    if raw in ("", "unset"):
+        return None, f"record it in {ANDROID_RELEASE_STARTED_ENV} as {version or 'X.Y.Z'}/{code}@YYYY-MM-DDTHH:MMZ"
+    pair, _, moment = raw.partition("@")
+    pin = PIN_RE.fullmatch(pair)
+    try:
+        start = datetime.strptime(moment, "%Y-%m-%dT%H:%MZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        start = None
+    if pin is None or start is None:
+        return None, f"{ANDROID_RELEASE_STARTED_ENV} {raw!r} is not X.Y.Z/build@YYYY-MM-DDTHH:MMZ"
+    if pin.group(2) != str(code) or version not in (None, pin.group(1)):
+        return None, f"{ANDROID_RELEASE_STARTED_ENV} {raw!r} is for another release"
+    committed = _gate_receipt_dt(name)
+    if start > datetime.now(timezone.utc) or (committed is not None and start < committed):
+        return None, f"{ANDROID_RELEASE_STARTED_ENV} {raw!r} is in the future or before the release was committed"
+    return start, ""
+
+
+def _android_weekly_wait(production: object) -> str | None:
+    """Why the last wide release blocks a new version, or None after seven days.
+
+    A release counts once its share passed 5%. A halted one, or one that a later
+    release replaced on the track, counts only if more than 5% of phones ran it.
     """
     try:
-        released = [
-            (max(int(code) for code in promote.release_codes(release)), release)
+        installs, total = _android_installs()
+        releases = [
+            ([int(code) for code in promote.release_codes(release)], release)
             for release in _releases(production, "production")
             if release.get("status") != "draft"
         ]
-    except promote.PromotionError as exc:
-        return f"weekly limit: {exc}"
-    if not released:
+    except Exception as exc:
+        return f"cannot read how many phones each release reached ({type(exc).__name__})"
+    wide = {code: ("", None) for code, count in installs.items() if count > total * ANDROID_WIDE_SHARE}
+    for codes, release in releases:
+        share = release.get("userFraction")
+        reached = sum(installs.get(code, 0) for code in codes) > total * ANDROID_WIDE_SHARE
+        small_share = release.get("status") != "completed" and isinstance(share, (int, float)) and share <= ANDROID_WIDE_SHARE
+        if reached or not (release.get("status") == "halted" or small_share):
+            name = str(release.get("name") or "")
+            wide[max(codes)] = (name, promote.production_release_version(name, release.get("versionCodes")))
+    if not wide:
         return None
-    code, previous = max(released, key=lambda item: item[0])
-    name = previous.get("name")
-    try:
-        start = _rollout_start_dt(name) if isinstance(name, str) else None
-    except ValueError:
-        start = None
+    code = max(wide)
+    name, version = wide[code]
+    start, problem = ANDROID_KNOWN_STARTS.get(code) or _wide_start_dt(name), ""
     if start is None:
-        why = f"cannot read when production release {code} ({name!r}) began"
-    else:
-        opens = start + ANDROID_RELEASE_INTERVAL
-        if datetime.now(timezone.utc) >= opens:
-            return None
-        why = f"production release {code} began {start:%Y-%m-%d %H:%MZ}; the next may start {opens:%Y-%m-%d %H:%MZ}"
+        start, problem = _recorded_start(code, version, name)
+    label = f"{version} ({code})" if version else str(code)
+    if start is None:
+        return f"unknown when {label} passed a 5% share; {problem}"
+    opens = start + ANDROID_RELEASE_INTERVAL
+    if datetime.now(timezone.utc) >= opens:
+        return None
+    return f"{label} passed a 5% share {start:%Y-%m-%d %H:%MZ}; the next version may start {opens:%Y-%m-%d %H:%MZ}"
+
+
+def android_weekly_hold(production: object, candidate: PlayCandidate) -> str | None:
+    """Why a new production version must wait: one wide Google Play release per seven days."""
+    why = _android_weekly_wait(production)
+    if why is None:
+        return None
     raw = os.environ.get(ANDROID_WEEKLY_EXCEPTION_ENV, "").strip()
     exception = ANDROID_WEEKLY_EXCEPTION_RE.fullmatch(raw)
     if exception and exception.groups() == (candidate.version, candidate.version_code):
         log(f"Android weekly limit lifted by {ANDROID_WEEKLY_EXCEPTION_ENV} {raw!r}; {why}")
         return None
-    if raw:
+    if raw not in ("", "unset"):
         why += f"; {ANDROID_WEEKLY_EXCEPTION_ENV} {raw!r} does not match {candidate.version}/{candidate.version_code}>reason: text"
     return f"weekly limit: {why}"
 
@@ -2006,7 +2067,7 @@ def _staged_release_notes(staged: dict[str, object]) -> str | None:
 def _staged_name_with_receipt(
     version: str, *, observed: bool = False, notes_source: datetime | None = None, started: datetime | None = None
 ) -> str:
-    """Refresh the gate while preserving the supplied immutable notes origin and rollout start.
+    """Refresh the gate while preserving the supplied immutable notes origin and wide start.
 
     Hex UTC epoch seconds keep both receipts plus the automatic lifecycle marker
     within the existing short release-name envelope. Legacy gate-only names
@@ -2024,7 +2085,7 @@ def _staged_name_with_receipt(
             origin = f"{seconds:08x}"
     if started is not None:
         # Whole hours round the start up, and ff (10.6 days) is already past the weekly limit.
-        origin += f",{min(max(int((now - started) / timedelta(hours=1)), 0), 0xff):02x}"
+        origin += f"{min(max(int((now - started) / timedelta(hours=1)), 0), 0xff):02x}"
     return f"{version} (g:{int(now.timestamp()):08x},n:{origin})" + (ANDROID_AUTO_ROLLOUT if observed else "")
 
 
@@ -2073,7 +2134,7 @@ def _observe_android_publication(
             base_release=staged,
             release_name=_staged_name_with_receipt(
                 version, observed=True, notes_source=_notes_receipt_dt(release_name),
-                started=_carried_start_dt(release_name),
+                started=_seen_live_start(release_name, fraction),
             ),
             retained_releases=retained,
             automatic_review=True,
@@ -2396,7 +2457,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     release_name=_staged_name_with_receipt(
                         staged_version, observed=automatic_review,
                         notes_source=_notes_receipt_dt(str(staged.get("name", ""))),
-                        started=_carried_start_dt(str(staged.get("name", ""))),
+                        started=_seen_live_start(staged_name, current) if automatic_review else None,
                     ),
                     automatic_review=automatic_review,
                     retained_releases=retained_base,
@@ -2482,7 +2543,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                     release_name=_staged_name_with_receipt(
                         staged_version,
                         notes_source=_notes_receipt_dt(staged_name),
-                        started=_rollout_start_dt(staged_name),
+                        started=_wide_start_dt(staged_name),
                     )
                     + (ANDROID_AUTO_ROLLOUT if automatic_review else ""),
                     automatic_review=automatic_review,
@@ -2491,7 +2552,7 @@ def run_android(*, dry_run: bool, release_date: str, advance_only: bool = False,
                 next_name = _staged_name_with_receipt(
                     staged_version,
                     notes_source=_notes_receipt_dt(staged_name),
-                    started=_rollout_start_dt(staged_name),
+                    started=_wide_start_dt(staged_name),
                 ) + (ANDROID_AUTO_REVIEW if automatic_review else "")
                 promote.submit_android(
                     client,
