@@ -44,6 +44,13 @@ import {
   getFilteredActionItemsOn,
   updateCompletionStatusOn,
   updateActionItemFieldsOn,
+  savePendingEditsOn,
+  getPendingEditsOn,
+  markEditSentOn,
+  answerEditOn,
+  dropPendingEditOn,
+  type PendingEdit,
+  type TaskEdit,
   deleteActionItemByBackendIdOn,
   markSyncedActionItemOn,
   syncTaskActionItemsOn,
@@ -2111,6 +2118,30 @@ export function updateActionItemFields(
   now: number = Date.now()
 ): void {
   updateActionItemFieldsOn(taskStoreDb(), backendId, fields, now)
+}
+
+export function savePendingEdits(uid: string, backendId: string, edits: TaskEdit): void {
+  savePendingEditsOn(taskStoreDb(), uid, backendId, edits)
+}
+
+export function getPendingEdits(uid: string, backendId?: string): PendingEdit[] {
+  return getPendingEditsOn(taskStoreDb(), uid, backendId)
+}
+
+export function markEditSent(
+  edit: PendingEdit,
+  base: string | number | null,
+  serverUpdatedAt: number
+): void {
+  markEditSentOn(taskStoreDb(), edit, base, serverUpdatedAt)
+}
+
+export function answerEdit(edit: PendingEdit, accepted: boolean): void {
+  answerEditOn(taskStoreDb(), edit, accepted)
+}
+
+export function dropPendingEdit(edit: PendingEdit): void {
+  dropPendingEditOn(taskStoreDb(), edit)
 }
 
 export function deleteActionItemByBackendId(

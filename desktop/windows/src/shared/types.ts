@@ -2520,7 +2520,7 @@ export type TaskRerank = { backendId: string; newPosition: number }
 
 /** main → renderer signal that a task mutation the user saw did NOT stick. Carries
  *  the op and a ready-to-display message (`onTasksOpFailed`). */
-export type TaskOpFailure = { op: 'delete'; message: string }
+export type TaskOpFailure = { op: 'delete' | 'update'; message: string }
 
 /** Fields the renderer supplies to create a task (`tasks:create`). Only
  *  description/completed/dueAt/conversationId reach the backend; priority/category/

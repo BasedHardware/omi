@@ -37,6 +37,7 @@ const h = vi.hoisted(() => {
     insertLocalActionItem: vi.fn(),
     updateCompletionStatus: vi.fn(),
     updateActionItemFields: vi.fn(),
+    pending: [] as unknown[],
     deleteActionItemByBackendId: vi.fn((): number[] => []),
     markSyncedActionItem: vi.fn(() => ({ merged: false, keptId: 0 })),
     syncTaskActionItems: vi.fn(() => ({ skipped: 0, adopted: 0, inserted: 0, updated: 0 })),
@@ -70,6 +71,21 @@ vi.mock('../ipc/db', () => ({
   insertLocalActionItem: h.insertLocalActionItem,
   updateCompletionStatus: h.updateCompletionStatus,
   updateActionItemFields: h.updateActionItemFields,
+  // Waiting edits run against the real store in taskPendingEdits.test.ts; here one edit
+  // waits from the save until the server takes it.
+  savePendingEdits: (_uid: string, backendId: string, edit: Record<string, unknown>) => {
+    h.pending = Object.entries(edit).map(([field, value]) => ({
+      backendId,
+      field,
+      value,
+      base: null,
+      inDoubt: null
+    }))
+  },
+  getPendingEdits: () => h.pending,
+  markEditSent: () => {},
+  answerEdit: () => (h.pending = []),
+  dropPendingEdit: () => (h.pending = []),
   deleteActionItemByBackendId: h.deleteActionItemByBackendId,
   markSyncedActionItem: h.markSyncedActionItem,
   syncTaskActionItems: h.syncTaskActionItems,
@@ -172,6 +188,7 @@ beforeEach(() => {
   h.censusIncomplete = []
   h.censusCompleted = []
   h.itemsById = {}
+  h.pending = []
   h.appMeta.values = { tasksFullSyncCompleted_v2_u1: '1' } // full-sync flag set by default
   h.getLocalActionItems.mockReturnValue([])
   h.getSyncedActionItemIds.mockReturnValue([])
@@ -1175,6 +1192,7 @@ describe('steady-state cost guard (scripted 5-min UI session)', () => {
       ...Array.from({ length: 10 }, (_, i) => ({ backendId: `c${i}`, completed: true }))
     ]
     h.getSyncedActionItemIds.mockReturnValue(local)
+    h.itemsById = { i1: backendItem({ id: 'i1' }) }
     h.censusIncomplete = local.filter((r) => !r.completed).map((r) => r.backendId)
     h.censusCompleted = local.filter((r) => r.completed).map((r) => r.backendId)
     const { engine } = await freshEngine()
@@ -1222,12 +1240,13 @@ describe('steady-state cost guard (scripted 5-min UI session)', () => {
     expect(listingCalls()).toHaveLength(0)
     // …exactly one census round (2 requests, one per bucket)…
     expect(censusCalls()).toHaveLength(2)
-    // …zero per-id document fetches (the census matched the local store)…
-    expect(byIdCalls()).toHaveLength(0)
+    // …no per-id document fetch by the sync (the census matched the local store), just the
+    // one the rename makes to see what the server holds…
+    expect(byIdCalls().map(urlOf)).toEqual(['https://api.example/v1/action-items/i1'])
     // …and the only other backend traffic is the three mutation writes
     // (toggle PATCH + create POST + rename PATCH), which are user-caused.
     const methods = h.netFetch.mock.calls.map((c) => c[1]?.method ?? 'GET')
-    expect(methods.filter((m) => m === 'GET')).toHaveLength(2) // the census
+    expect(methods.filter((m) => m === 'GET')).toHaveLength(3) // the census + the rename
     expect(methods.filter((m) => m === 'PATCH')).toHaveLength(2) // toggle + rename
     expect(methods.filter((m) => m === 'POST')).toHaveLength(1) // create
 

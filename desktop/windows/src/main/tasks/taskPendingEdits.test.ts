@@ -1,0 +1,288 @@
+// Task edits the server did not take, run against the REAL task store (node:sqlite) and a
+// small fake server that can be down, lose its answer, or refuse.
+import { DatabaseSync } from 'node:sqlite'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as store from '../ipc/taskStore'
+import type { TaskStoreDb } from '../ipc/taskStore'
+
+const h = vi.hoisted(() => ({
+  db: null as unknown,
+  meta: {} as Record<string, string>,
+  netFetch: vi.fn(),
+  send: vi.fn()
+}))
+
+vi.mock('electron', () => ({
+  net: { fetch: h.netFetch },
+  BrowserWindow: {
+    getAllWindows: () => [{ isDestroyed: () => false, webContents: { send: h.send } }]
+  }
+}))
+vi.mock('../assistants/tasks/create', () => ({ promoteIfNeeded: async () => {} }))
+vi.mock('../observability/backendDegraded', () => ({
+  isBackendDegraded: () => false,
+  noteBackendStatus: () => {}
+}))
+// The same thin wrappers as db.ts: every storage function bound to the open database.
+vi.mock('../ipc/db', async () => {
+  const real = (await vi.importActual('../ipc/taskStore')) as Record<string, unknown>
+  const bound = Object.entries(real)
+    .filter(([name]) => name.endsWith('On'))
+    .map(([name, fn]) => [
+      name.slice(0, -2),
+      (...args: unknown[]) => (fn as (...a: unknown[]) => unknown)(h.db, ...args)
+    ])
+  return {
+    ...Object.fromEntries(bound),
+    getUnsyncedActionItems: () => [], // needs a clock; no test here creates a task
+    getAppMeta: (key: string) => h.meta[key] ?? null,
+    setAppMeta: (key: string, value: string) => void (h.meta[key] = value)
+  }
+})
+
+const A = 'buy oat milk'
+const B = 'buy soy milk'
+const C = 'buy rice milk'
+const DUE = 1_900_000_000_000
+
+type Json = Record<string, unknown>
+type Mode = 'up' | 'offline' | 'loses the answer' | number
+let remote: Json | null
+let mode: Mode
+let clock: number
+let requests: { method: string; body?: Json }[]
+
+const sessionFor = (uid: string): never =>
+  ({
+    apiBase: 'https://api.example',
+    desktopApiBase: 'https://desktop.example',
+    token: `x.${Buffer.from(JSON.stringify({ user_id: uid })).toString('base64')}.y`
+  }) as never
+const db = (): TaskStoreDb => h.db as TaskStoreDb
+const local = (): { description: string; dueAt: number | null } | undefined =>
+  store.getLocalActionItemsOn(db())[0]
+const waiting = (): unknown[] => store.getPendingEditsOn(db(), 'u1').map((e) => e.value)
+const writes = (): unknown[] => requests.filter((r) => r.method === 'PATCH').map((r) => r.body)
+const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0))
+/** A change on the server, by this app or by the phone; the server stamps it. */
+const change = (fields: Json): void => {
+  remote = { ...remote, ...fields, updated_at: new Date((clock += 1000)).toISOString() }
+}
+
+async function start(uid: string | null = 'u1') {
+  vi.resetModules()
+  const session = await import('../assistants/core/session')
+  const engine = await import('./taskSyncEngine')
+  if (uid) session.setBackendSession(sessionFor(uid))
+  return { engine, session }
+}
+
+beforeEach(() => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  h.send.mockClear()
+  h.db = new DatabaseSync(':memory:')
+  db().exec(store.TASK_TABLES_SCHEMA)
+  h.meta = { tasksFullSyncCompleted_v2_u1: '1', tasksFullSyncCompleted_v2_u2: '1' }
+  clock = Date.parse('2026-01-01T00:00:00Z')
+  remote = { id: 'b1', completed: false, created_at: new Date(clock).toISOString() }
+  change({ description: A, due_at: null })
+  store.syncTaskActionItemsOn(
+    db(),
+    [
+      {
+        backendId: 'b1',
+        description: A,
+        completed: false,
+        dueAt: null,
+        createdAt: clock,
+        updatedAt: clock
+      }
+    ],
+    { now: clock }
+  )
+  mode = 'up'
+  requests = []
+  h.netFetch.mockReset()
+  h.netFetch.mockImplementation(async (url: string, init: { method: string; body?: string }) => {
+    const answer = (status: number, data: unknown = {}): unknown => ({
+      ok: status < 300,
+      status,
+      json: async () => data
+    })
+    const isTask = String(url).endsWith('/v1/action-items/b1')
+    if (!isTask) {
+      if (mode === 'offline') throw new TypeError('offline')
+      if (String(url).includes('/ids'))
+        return answer(200, { ids: remote && url.endsWith('false') ? ['b1'] : [] })
+      const rows = remote && url.includes('completed=false') ? [remote] : []
+      return answer(200, { action_items: rows, has_more: false })
+    }
+    const body = init.body ? (JSON.parse(init.body) as Json) : undefined
+    requests.push({ method: init.method, body })
+    if (mode === 'offline') throw new TypeError('offline')
+    if (typeof mode === 'number') return answer(mode)
+    if (!remote) return answer(404)
+    if (init.method === 'DELETE') {
+      remote = null
+      return answer(204)
+    }
+    if (init.method === 'PATCH') {
+      change(body!)
+      if (mode === 'loses the answer') throw new TypeError('connection lost')
+    }
+    return answer(200, remote)
+  })
+})
+
+describe('an edit whose answer was lost', () => {
+  it('never writes over a value another device set back', async () => {
+    const { engine } = await start()
+    mode = 'loses the answer'
+    engine.updateTask('b1', { description: B })
+    await flush()
+    expect(remote!.description).toBe(B) // it did arrive
+    mode = 'offline'
+    engine.updateTask('b1', { description: C })
+    await flush()
+
+    mode = 'up'
+    change({ description: A }) // the phone sets it back to what this PC first showed
+    await engine.scheduleBackgroundSync()
+
+    expect(remote!.description).toBe(A)
+    expect(local()!.description).toBe(A)
+    expect(writes()).toEqual([{ description: B }])
+    expect(waiting()).toEqual([])
+    expect(h.send).toHaveBeenCalledWith(
+      'tasks:opFailed',
+      expect.objectContaining({ op: 'update', message: expect.stringContaining('another device') })
+    )
+  })
+
+  it('sends the later text when nobody else changed the task', async () => {
+    const { engine } = await start()
+    mode = 'loses the answer'
+    engine.updateTask('b1', { description: B })
+    await flush()
+    mode = 'offline'
+    engine.updateTask('b1', { description: C })
+    await flush()
+    mode = 'up'
+    await engine.scheduleBackgroundSync()
+    expect(remote!.description).toBe(C)
+    expect(waiting()).toEqual([])
+  })
+
+  it('is sent again when it never arrived, also after a restart', async () => {
+    const first = await start()
+    const route = h.netFetch.getMockImplementation()!
+    h.netFetch.mockImplementation(async (url: string, init: { method: string }) => {
+      if (init.method === 'PATCH') throw new TypeError('timed out')
+      return route(url, init)
+    })
+    first.engine.updateTask('b1', { description: B })
+    await flush()
+    expect(remote!.description).toBe(A)
+
+    h.netFetch.mockImplementation(route)
+    const { engine } = await start()
+    await engine.scheduleBackgroundSync()
+    expect(remote!.description).toBe(B)
+    const sent = writes().length
+    await (await start()).engine.scheduleBackgroundSync()
+    expect(writes()).toHaveLength(sent) // delivered once
+  })
+
+  it('is not sent again when the server already has it', async () => {
+    const { engine } = await start()
+    mode = 'loses the answer'
+    engine.updateTask('b1', { description: B })
+    await flush()
+    mode = 'up'
+    await engine.scheduleBackgroundSync()
+    expect(writes()).toHaveLength(1)
+    expect(waiting()).toEqual([])
+  })
+
+  it('is settled before a tick of the same task moves updated_at', async () => {
+    const { engine } = await start()
+    h.netFetch.mockImplementationOnce(h.netFetch.getMockImplementation()!)
+    h.netFetch.mockImplementationOnce(async () => {
+      throw new TypeError('timed out')
+    })
+    engine.updateTask('b1', { description: B })
+    await flush()
+    expect(remote!.description).toBe(A)
+    engine.toggleTask('b1', true)
+    await flush()
+    expect(remote).toMatchObject({ description: B, completed: true })
+  })
+})
+
+describe('an edit made while the server could not be reached', () => {
+  it('leaves a field another device changed, and still sends the other one', async () => {
+    const { engine } = await start()
+    mode = 'offline'
+    engine.updateTask('b1', { description: B, dueAt: DUE })
+    await flush()
+    mode = 'up'
+    change({ description: 'phone' })
+    await engine.scheduleBackgroundSync()
+    expect(writes()).toEqual([{ due_at: new Date(DUE).toISOString() }])
+    expect(remote!.description).toBe('phone')
+    expect(local()).toMatchObject({ description: 'phone', dueAt: DUE })
+  })
+
+  it('is not hidden by a full refresh that shows the older server text', async () => {
+    const { engine } = await start()
+    mode = 402
+    engine.updateTask('b1', { description: B })
+    await flush()
+    db().prepare('UPDATE action_items SET updated_at = 0').run() // past the 60s shield
+    await engine.reconcile()
+    expect(local()!.description).toBe(B)
+    expect(waiting()).toEqual([B])
+  })
+
+  it('costs one request per pass however many tasks wait', async () => {
+    const { engine } = await start()
+    for (const id of ['b2', 'b3', 'b4']) {
+      store.syncTaskActionItemsOn(
+        db(),
+        [{ backendId: id, description: id, completed: false, createdAt: 1, updatedAt: 1 }],
+        { now: 1 }
+      )
+      store.savePendingEditsOn(db(), 'u1', id, { description: `${id} edited` })
+    }
+    h.netFetch.mockClear()
+    h.netFetch.mockImplementation(async () => ({ ok: false, status: 503, json: async () => ({}) }))
+    await engine.scheduleBackgroundSync()
+    expect(h.netFetch.mock.calls.filter((c) => /\/b\d$/.test(c[0]))).toHaveLength(1)
+  })
+})
+
+describe('an edit made now', () => {
+  it('is the newest change, so it wins over a server value this PC had not seen', async () => {
+    const { engine } = await start()
+    change({ description: 'phone, yesterday' })
+    engine.updateTask('b1', { description: B })
+    await flush()
+    expect(remote!.description).toBe(B)
+    expect(h.send).not.toHaveBeenCalledWith('tasks:opFailed', expect.anything())
+  })
+
+  it('that the server refuses for good goes back to the server text, and says so', async () => {
+    const route = h.netFetch.getMockImplementation()!
+    h.netFetch.mockImplementation(async (url: string, init: { method: string }) =>
+      init.method === 'PATCH'
+        ? { ok: false, status: 422, json: async () => ({}) }
+        : route(url, init)
+    )
+    const { engine } = await start()
+    engine.updateTask('b1', { description: B })
+    await flush()
+    expect(local()!.description).toBe(A)
+    expect(waiting()).toEqual([])
+    expect(h.send).toHaveBeenCalledWith('tasks:opFailed', expect.objectContaining({ op: 'update' }))
+  })
+})

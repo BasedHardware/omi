@@ -22,7 +22,8 @@
 //              stays unsynced (retried at next sync). NEVER reverted.
 //   - toggle : flip local → PATCH; on success absorb the server echo; on failure
 //              REVERT the local completion.
-//   - update : edit local → PATCH; on failure keep-local (next sync reconciles).
+//   - update : edit local → PATCH; on failure keep-local and send again at the next
+//              sync, unless another device changed the field since (its value wins).
 //   - delete : HARD-delete local → DELETE; on failure keep-local-deleted.
 //
 // SYNC MODEL (the Firestore-read fix): local reads NEVER trigger a backend
@@ -41,16 +42,21 @@
 // returned deleted ids. App startup wires the embedding index's evictor to it.
 import { BrowserWindow, net } from 'electron'
 import {
+  answerEdit,
   deleteActionItemByBackendId,
+  dropPendingEdit,
   getAppMeta,
   getFilteredActionItems,
   getLocalActionItems,
+  getPendingEdits,
   getSyncedActionItemIds,
   getUnsyncedActionItems,
   hardDeleteAbsentTasks,
   hardDeleteAbsentCompletedTasks,
   insertLocalActionItem,
+  markEditSent,
   markSyncedActionItem,
+  savePendingEdits,
   setAppMeta,
   syncTaskActionItems,
   updateActionItemFields,
@@ -63,6 +69,7 @@ import {
   getSessionEpoch,
   type BackendSession
 } from '../assistants/core/session'
+import type { PendingEdit, TaskEdit } from '../ipc/taskStore'
 import type {
   ActionItemRecord,
   SyncActionItem,
@@ -462,16 +469,13 @@ function createBody(fields: {
   return body
 }
 
-/** PATCH body for an update (backend `UpdateActionItemRequest`). Only the mappable
- *  fields are sent; `clearDueAt` sends an explicit null (backend clears on it).
- *  Returns `{}` when only Windows-local-only fields changed → skip the request. */
-function updateBody(fields: TaskUpdateFields): Record<string, unknown> {
+/** PATCH body for an edit (backend `UpdateActionItemRequest`). An explicit null
+ *  due_at clears it. */
+function updateBody(edit: TaskEdit): Record<string, unknown> {
   const body: Record<string, unknown> = {}
-  if (fields.description !== undefined) body.description = fields.description
-  if (fields.completed !== undefined) body.completed = fields.completed
-  if (fields.clearDueAt) body.due_at = null
-  else if (fields.dueAt !== undefined)
-    body.due_at = fields.dueAt != null ? new Date(fields.dueAt).toISOString() : null
+  if (edit.description !== undefined) body.description = edit.description
+  if (edit.dueAt !== undefined)
+    body.due_at = edit.dueAt != null ? new Date(edit.dueAt).toISOString() : null
   return body
 }
 
@@ -620,6 +624,8 @@ async function doBackgroundSync(): Promise<void> {
   const external = getAbortSignal()
   try {
     await retryUnsynced()
+    if (getSessionEpoch() !== epoch) return
+    await retryPendingEdits()
     if (getSessionEpoch() !== epoch) return
     // First run per (user, version) pages everything once. Its sweeps already
     // run against the census keep-set (see runFullSync), and its content pages
@@ -795,7 +801,7 @@ async function pushCreate(localId: number, fields: TaskCreateFields, epoch: numb
 export function toggleTask(backendId: string, completed: boolean): void {
   updateCompletionStatus(backendId, completed, Date.now())
   broadcastTasksChanged()
-  void pushToggle(backendId, completed, getSessionEpoch())
+  void inTaskOrder(backendId, (epoch) => pushToggle(backendId, completed, epoch))
   // Event-driven promote (Mac TasksStore.swift:1225): completing a task vacates a
   // slot, so pull the top staged task up. ONLY on complete (not un-complete), like
   // Mac. Deviation: UNGATED — Mac gates on `source contains "screenshot"`, but the
@@ -812,6 +818,13 @@ async function pushToggle(backendId: string, completed: boolean, epoch: number):
   if (!session) return
   const external = getAbortSignal()
   try {
+    // This request moves the task's updated_at, the only proof of whether an unanswered
+    // edit arrived. Settle that first.
+    const uid = taskOwner()
+    if (uid && getPendingEdits(uid, backendId).some((e) => e.inDoubt)) {
+      if (!(await sendEdits(backendId, epoch))) throw new Error('unanswered edit')
+      if (getSessionEpoch() !== epoch) return
+    }
     const res = await apiFetch(
       'PATCH',
       `/v1/action-items/${encodeURIComponent(backendId)}`,
@@ -832,38 +845,144 @@ async function pushToggle(backendId: string, completed: boolean, epoch: number):
   }
 }
 
-/** Edit task fields: apply locally, PATCH the mappable fields in the background. On
- *  FAILURE keep the local edit (the next sync reconciles) — no revert. */
-export function updateTask(backendId: string, fields: TaskUpdateFields): void {
-  updateActionItemFields(backendId, fields, Date.now())
-  broadcastTasksChanged()
-  void pushUpdate(backendId, fields, getSessionEpoch())
+// --- Task edits ---------------------------------------------------------------
+// The ID census never sees an in-place edit, so an edit the server did not take is kept in
+// task_pending_edits and sent again. A resend must not undo a newer change from another
+// device: it reads the task first and sends a field only when the server still holds what
+// it held before this edit. After a lost answer the value alone cannot show that (the
+// other device may have set it back), so the task's updated_at has to match too.
+// The route takes no expected version: a change made between that read and the write is
+// still overwritten. Closing that needs a precondition on the server.
+
+/** The signed-in account. */
+function taskOwner(): string | null {
+  const session = getBackendSession()
+  return session && uidFromToken(session.token)
 }
 
-async function pushUpdate(
+// One request at a time per task, so two saves cannot arrive in the wrong order.
+const taskQueues = new Map<string, Promise<void>>()
+
+function inTaskOrder(backendId: string, job: (epoch: number) => Promise<unknown>): Promise<void> {
+  const epoch = getSessionEpoch()
+  const run = (taskQueues.get(backendId) ?? Promise.resolve())
+    .then(async () => {
+      if (getSessionEpoch() === epoch) await job(epoch)
+    })
+    .catch((e) => console.warn('[tasks] task request failed:', errName(e)))
+    .finally(() => {
+      if (taskQueues.get(backendId) === run) taskQueues.delete(backendId)
+    })
+  taskQueues.set(backendId, run)
+  return run
+}
+
+/** Edit task fields: apply locally and send the fields the server holds in the background.
+ *  Until the server has them, the edit waits in task_pending_edits. */
+export function updateTask(backendId: string, fields: TaskUpdateFields): void {
+  const edit: TaskEdit = {}
+  if (fields.description !== undefined) edit.description = fields.description
+  if (fields.clearDueAt) edit.dueAt = null
+  else if (fields.dueAt !== undefined) edit.dueAt = fields.dueAt
+  const uid = taskOwner()
+  if (uid) savePendingEdits(uid, backendId, edit)
+  updateActionItemFields(backendId, fields, Date.now())
+  broadcastTasksChanged()
+  if (fields.completed !== undefined) toggleTask(backendId, fields.completed)
+  if (Object.keys(edit).length > 0)
+    void inTaskOrder(backendId, (epoch) => sendEdits(backendId, epoch, edit))
+}
+
+/** Whether the server still holds what it held before this edit, or our own earlier send. */
+function isUnchangedSince(edit: PendingEdit, server: SyncActionItem): boolean {
+  const theirs = server[edit.field] ?? null
+  if (!edit.inDoubt) return theirs === edit.base
+  return server.updatedAt === edit.inDoubt.serverUpdatedAt || theirs === edit.inDoubt.value
+}
+
+/** Send a task's waiting edits. `typedNow` holds the fields the person has just edited: that
+ *  is the newest change there is, so it is sent whatever the server holds. False means the
+ *  server could not be reached or is busy, so asking for other tasks is no use either. */
+async function sendEdits(
   backendId: string,
-  fields: TaskUpdateFields,
-  epoch: number
-): Promise<void> {
-  const session = getBackendSession()
-  if (!session) return
-  const body = updateBody(fields)
-  if (Object.keys(body).length === 0) return // only Windows-local-only fields changed
+  epoch: number,
+  typedNow: TaskEdit = {}
+): Promise<boolean> {
+  const uid = taskOwner()
+  if (!uid || !getBackendSession()) return false
+  const waiting = (): PendingEdit[] => getPendingEdits(uid, backendId)
+  if (waiting().length === 0) return true
   const external = getAbortSignal()
+  const path = `/v1/action-items/${encodeURIComponent(backendId)}`
+  let refused = false
   try {
-    const res = await apiFetch(
-      'PATCH',
-      `/v1/action-items/${encodeURIComponent(backendId)}`,
-      body,
-      external
-    )
-    if (!res.ok) throw new HttpError(res.status)
-    const item = (await res.json()) as BackendActionItem
-    if (getSessionEpoch() !== epoch) return
+    const read = await apiFetch('GET', path, undefined, external)
+    if (!read.ok && read.status !== 404) throw new HttpError(read.status)
+    let item = read.ok ? ((await read.json()) as BackendActionItem) : null
+    if (getSessionEpoch() !== epoch) return false
+    const edits = waiting()
+    if (!item) {
+      edits.forEach(dropPendingEdit) // deleted on another device
+      return true
+    }
+    const server = mapBackendItem(item, Date.now())
+    const reaching = edits.filter((e) => (server[e.field] ?? null) !== e.value)
+    const sent = reaching.filter((e) => e.field in typedNow || isUnchangedSince(e, server))
+    edits.filter((e) => !reaching.includes(e)).forEach(dropPendingEdit)
+    const lost = reaching.filter((e) => !sent.includes(e))
+    if (sent.length > 0) {
+      for (const e of sent) markEditSent(e, server[e.field] ?? null, server.updatedAt ?? 0)
+      const body = updateBody(Object.fromEntries(sent.map((e) => [e.field, e.value])))
+      const res = await apiFetch('PATCH', path, body, external)
+      if (getSessionEpoch() !== epoch) return false
+      if (!res.ok) {
+        // Only a 4xx proves the write did not happen: a 5xx can come after it.
+        if (res.status >= 400 && res.status < 500 && res.status !== 408)
+          for (const e of sent) answerEdit(e, false)
+        refused = [400, 404, 409, 422].includes(res.status) // sending it again cannot help
+        if (!refused) throw new HttpError(res.status)
+        lost.push(...sent)
+      } else {
+        item = (await res.json()) as BackendActionItem
+        if (getSessionEpoch() !== epoch) return false
+        for (const e of sent) answerEdit(e, true)
+      }
+    }
+    if (lost.length > 0) {
+      lost.forEach(dropPendingEdit)
+      const newer = waiting().map((e) => e.field) // typed while the request was out
+      const gone = lost.filter((e) => !newer.includes(e.field))
+      // The store shields a fresh local edit from older server rows; this one lost.
+      const kept = Object.fromEntries(gone.map((e) => [e.field, server[e.field] ?? null]))
+      updateActionItemFields(backendId, kept as TaskEdit, server.updatedAt ?? undefined)
+      emitTaskOpFailed({
+        op: 'update',
+        message: refused
+          ? 'Could not save your task edit.'
+          : 'This task was changed on another device. That change was kept.'
+      })
+    }
     syncTaskActionItems([mapBackendItem(item, Date.now())], { now: Date.now(), isTombstoned })
     broadcastTasksChanged()
+    return true
   } catch (e) {
-    console.warn('[tasks] update sync failed (kept local):', errName(e))
+    console.warn('[tasks] update sync failed (kept, will retry):', errName(e))
+    return e instanceof HttpError && e.status < 500 && ![401, 408, 429].includes(e.status)
+  }
+}
+
+/** Send every waiting edit of this account again. Ends at the first sign that the server is
+ *  unreachable or busy, so an outage costs one request however many edits wait. */
+async function retryPendingEdits(): Promise<void> {
+  const uid = taskOwner()
+  if (!uid) return
+  const epoch = getSessionEpoch()
+  for (const backendId of new Set(getPendingEdits(uid).map((e) => e.backendId))) {
+    let answered = false
+    await inTaskOrder(backendId, async (e) => {
+      answered = await sendEdits(backendId, e)
+    })
+    if (!answered || getSessionEpoch() !== epoch) return
   }
 }
 
@@ -1060,6 +1179,8 @@ async function doReconcile(): Promise<void> {
   const external = getAbortSignal()
   try {
     await retryUnsynced()
+    if (getSessionEpoch() !== epoch) return
+    await retryPendingEdits()
     if (getSessionEpoch() !== epoch) return
     const changed = await runFullSync(epoch, external)
     if (getSessionEpoch() !== epoch) return
