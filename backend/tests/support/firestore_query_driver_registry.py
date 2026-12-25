@@ -545,7 +545,6 @@ for _name, _extra in {
     'undone': {'base': {'uid': UID}},
     'owe': {'base': {'uid': UID}},
     'owns_copies': {'base': {'uid': UID}},
-    'awaits_words': {'base': {'uid': UID}},
     'copies': {
         'base': {'uid': UID},
         'neutrals': {'limit': _LIMIT},
@@ -554,6 +553,7 @@ for _name, _extra in {
     '_waiting': {'base': {'uid': UID, 'intake_id': 'bp_a'}},
 }.items():
     _add(DriverEntry(f'database.held_copy_deletions.{_name}', **_extra))
+_add(DriverEntry('database.held_copy_waits.awaits_words', base={'uid': UID, 'tx': None}))
 _add(
     DriverEntry(
         'database.held_copy_deletions.keep_owed_words',

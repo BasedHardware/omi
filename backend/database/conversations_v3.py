@@ -74,7 +74,7 @@ from models.finalization_owner import ENGINE_FIELD, EPOCH_FIELD, python_owns_fin
 from utils.encryption import encrypt, decrypt
 from utils.firestore_document_size import estimate_firestore_document_bytes
 from utils.home_feed.projection import stamp as stamp_home_display
-from database import go_conversation_purge, held_copy_deletions, session_audio_purge_jobs
+from database import go_conversation_purge, held_copy_waits, session_audio_purge_jobs
 from database.conversation_batch_purge_jobs import arm_fields, job_ref
 from database.record_wal_merge import adds_original_claim, original_claims_changed, projection_blocked
 from config.record_wal_duplicate import (
@@ -3780,7 +3780,7 @@ def claim_audio_purge(uid, rid, *, defer_intake_purge=False, go_closed=frozenset
             raise Conflict('go_speech_unfinished')
         custody = has_retained_custody(row) or has_device_original(row) or bool(row.get(MERGE_PLAN_FIELD))
         owed = row.get(AUDIO_PURGE_INTAKES_FIELD)
-        if owed is None and (custody or held_copy_deletions.awaits_words(client, uid, tx)):
+        if owed is None and (custody or held_copy_waits.awaits_words(client, uid, tx)):
             owed = 'inline'
         donors = list(row.get(AUDIO_PURGE_DONORS_FIELD) or [])
         retained = row.get(RETAINED_DONORS_FIELD) if custody else None

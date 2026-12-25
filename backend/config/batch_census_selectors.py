@@ -430,6 +430,14 @@ EXCEPTIONS: dict[str, SelectorException] = {
         'Publish aged hold distribution from owner transitions',
         'ad0c4d77ced2cff670a3de55eaecf24d3c62407dfb22528636e41fa5f6821067',
     ),
+    'database.held_copy_waits.awaits_words': _legacy(
+        'Existence read for one owner when their recording is erased, not a recurring page',
+        1,
+        'one read per erased recording',
+        'Name the hold row on the upload record',
+        'be68a1c3590135521d72cab3789c6104db900e888d4c7356fc11b3d7f95f9f69',
+        owner='support / legal holds',
+    ),
     'database.cap_hold_redrive.page': _legacy(
         'Paid-first probe examines 64 rows so a free-owner page cannot take every work slot',
         64,

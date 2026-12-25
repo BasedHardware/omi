@@ -19,11 +19,11 @@ from google.cloud import firestore
 from config.conversation_purge_switches import held_copies_deleted_since
 from database.conversation_batch_purge_jobs import COLLECTION, TOMBSTONES
 from database.go_conversation_purge import MAX_MERGE_HOPS
+from database.held_copy_waits import HOLDS
 from database.sync_ledger import is_valid_completed_sync_content_result, sync_content_reference
 from utils.observability.held_content import record_copy_kept
 from utils.observability.reasons import HeldCopyKeptReason as Kept
 
-HOLDS = 'stt_cap_holds'
 OWNER, DUE, ASKED, PENDING = (
     'held_copy_owner',
     'held_copy_due_at',
@@ -57,12 +57,6 @@ def _holds(client: Any, uid: str) -> Any:
 
 def owns_copies(client: Any, uid: str) -> bool:
     return bool(list(_holds(client, uid).limit(1).stream()))
-
-
-def awaits_words(client: Any, uid: str, tx: Any = None) -> bool:
-    """Whether an upload that is not finished yet has one of the owner's copies behind it."""
-    admitted = _holds(client, uid).where(filter=firestore.FieldFilter('state', '==', 'batch_admitted'))
-    return bool(list(admitted.select([]).limit(1).stream(transaction=tx)))
 
 
 def reference(client: Any, uid: str, upload_job: str = '') -> Any:
