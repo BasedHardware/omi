@@ -627,6 +627,23 @@ def test_home_gate_rollback_restarts_indexed_continuations(monkeypatch, routes):
     assert response.headers['X-Omi-Home-Page-Mode'] == 'legacy'
 
 
+def test_only_a_refused_home_cursor_is_counted(monkeypatch, routes, hybrid):
+    refused = home_visibility_index.CURSOR_REFUSED
+    data, cutoff, _ = recent_owner(recent_visible=60, recent_hidden=0, tail_visible=60, tail_hidden=0)
+    hybrid['cutoff'] = cutoff
+    monkeypatch.setattr(db, 'db', CountingQuery(data))
+    before = refused._value.get()
+    _, responses = walk(routes)
+    assert len(responses) == 3 and refused._value.get() == before  # a recent and a tail cursor, both good
+
+    cursor = responses[0].headers['X-Omi-Next-Cursor']
+    call_route(routes, request=home_request('indexed'), cursor=cursor[:-4] + 'AAAA')
+    assert refused._value.get() == before + 1
+    monkeypatch.setattr('utils.conversation_page_cursor._ttl', lambda: -1)  # expired
+    call_route(routes, request=home_request('indexed'), cursor=cursor)
+    assert refused._value.get() == before + 2
+
+
 def test_legacy_audit_counts_rows_above_the_cutoff_without_a_true_bit(monkeypatch, routes):
     monkeypatch.setattr(routes, 'conversations_v3_enabled', lambda uid: True)
     monkeypatch.delenv('OMI_HOME_VISIBILITY_INDEX_OWNERS', raising=False)

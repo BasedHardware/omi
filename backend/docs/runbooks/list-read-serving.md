@@ -202,9 +202,11 @@ some writer still skipped the bit would hide that writer's later rows for good.
 
 A negotiated page reads `created_at > cutoff` through the index. Once that slice
 is exhausted, the rest of the page comes from the legacy scan positioned at the
-cutoff, inclusive. Cursors bind the branch and the cutoff. A continuation with an
-unknown, expired or cursorless `indexed` position, or an `auto` continuation, gets
-page one and `X-Omi-Home-Page-Mode: legacy`. The app then re-fetches from page one.
+cutoff, inclusive. Cursors bind the branch and the cutoff. An `indexed` continuation
+whose cursor is unknown or expired gets page one, still `indexed`, and the app goes on
+from there. Each one adds to `omi_home_index_cursor_refused_total`; a jump means the
+signing key or the cutoffs changed. A cursorless `indexed` or an `auto` continuation
+gets page one and `X-Omi-Home-Page-Mode: legacy`. The app then re-fetches from page one.
 
 Controls:
 
