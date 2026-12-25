@@ -29,7 +29,7 @@ import os
 import threading
 import time
 import wave
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager, nullcontext, suppress
 from uuid import uuid4
 from dataclasses import dataclass, replace
 from config import audio_archive
@@ -2745,8 +2745,12 @@ def archive_capture_bytes(
     data_protection_level: Optional[str] = None,
     manifest_identity: Optional[str] = None,
     bucket: Any = None,
+    created_objects: Optional[List[Tuple[str, int]]] = None,
 ) -> str:
-    """Shared canonical writer: plaintext identity, owner fencing, unchanged payload."""
+    """Shared canonical writer: plaintext identity, owner fencing, unchanged payload.
+
+    ``created_objects`` receives the path and generation if this call created the object.
+    """
     if bucket is None:
         bucket = get_private_cloud_sync_bucket()
     protection = data_protection_level or users_db.get_data_protection_level(uid)
@@ -2796,6 +2800,8 @@ def archive_capture_bytes(
             raise audio_packs.CaptureDeleted('audio custody deleted during archive upload')
     if not created:
         return path
+    if created_objects is not None:
+        created_objects.append((path, int(blob.generation)))
     if prefix == 'raw-live' and metadata.get('conversation_id'):
         invalidate_pack_index(bucket, uid, str(metadata['conversation_id']))
     source = {'raw-live': 'live', 'raw-sync': 'sync', 'raw-mobile-batch': 'mobile'}.get(prefix, 'other')
@@ -2896,14 +2902,52 @@ def archive_mobile_batch_raw_files(uid: str, paths: List[str], metadata: Optiona
     return archived
 
 
+# On a stored original: the pieces that a late upload with this file sent to Go. They have no hole that Go could
+# list as heard, unlike a piece of an ordinary upload.
+LATE_PIECES = 'late_rollover_pieces'
+
+
+def _original_prefix(name: str) -> str:
+    return 'raw-mobile-batch' if name.startswith('audio_omimobilebatch') else 'raw-sync'
+
+
+def late_pieces(uid: str, paths: List[str]) -> set[str]:
+    """The pieces that earlier late uploads with any of these exact files sent to Go."""
+    bucket, found = get_private_cloud_sync_bucket(), set()
+    suffix = '.enc' if users_db.get_data_protection_level(uid) == 'enhanced' else ''
+    for path in paths:
+        name, digest = Path(path).name, hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        blob = bucket.blob(f'{_original_prefix(name)}/{uid}/{name}/{digest}.bin{suffix}')
+        with suppress(NotFound):
+            blob.reload(timeout=10, retry=None)
+            found.update(json.loads((blob.metadata or {}).get(LATE_PIECES, '[]')))
+    return found
+
+
+def erase_created_originals(uid: str, created: List[Tuple[str, int]]) -> None:
+    """Erase the exact objects that one refused upload created. The phone still has its files."""
+    bucket = get_private_cloud_sync_bucket()
+    with owner_storage_write_gate(uid, bucket):
+        for path, generation in created:
+            with suppress(NotFound):
+                bucket.blob(path).delete(if_generation_match=generation, timeout=10, retry=None)
+
+
 def archive_upload_originals(
-    uid: str, conversation_id: str, content_id: str, paths: List[str], conversation_ids: Sequence[str] = ()
+    uid: str,
+    conversation_id: str,
+    content_id: str,
+    paths: List[str],
+    conversation_ids: Sequence[str] = (),
+    pieces: Sequence[str] = (),
+    created: Optional[List[Tuple[str, int]]] = None,
 ) -> bool:
     """Store every file of one upload exactly as it arrived. True only once each one was read back and matches.
 
     The phone may delete its copy on that answer, so a file of any name counts and none is skipped. False when cloud
     sync is off or a stored object is not what arrived; other failures raise. Deleting ``conversation_id`` or one of
-    ``conversation_ids`` erases the files too (database/audio_purge.py).
+    ``conversation_ids`` erases the files too (database/audio_purge.py). ``pieces`` are what goes to Go from these
+    files (``late_pieces``), and ``created`` receives each object that did not exist before.
     """
     if not paths or not users_db.get_user_private_cloud_sync_enabled(uid):
         return False
@@ -2913,7 +2957,6 @@ def archive_upload_originals(
     for path in paths:
         raw = Path(path).read_bytes()
         name = Path(path).name
-        prefix = 'raw-mobile-batch' if name.startswith('audio_omimobilebatch') else 'raw-sync'
         details = {
             **filename_provenance(path),
             'consent_state': 'private_cloud_sync_enabled',
@@ -2922,18 +2965,20 @@ def archive_upload_originals(
             'conversation_id': conversation_id,
             'conversation_ids': json.dumps(links),
             'sync_content_id': content_id,
+            **({LATE_PIECES: json.dumps(sorted(pieces))} if pieces else {}),
         }
         stored = archive_capture_bytes(
             uid,
             raw,
-            prefix,
+            _original_prefix(name),
             name,
             packet_provenance(raw, details),
             data_protection_level=protection,
             bucket=bucket,
+            created_objects=created,
         )
-        # An earlier try may have stored this file already, before these conversations were known.
-        link_archive_captures(uid, [stored], links)
+        # An earlier try may have stored this file already, before these conversations and pieces were known.
+        link_archive_captures(uid, [stored], links, pieces)
         blob = bucket.blob(stored)
         blob.reload(timeout=10, retry=None)
         encrypted = protection == 'enhanced'
@@ -2949,7 +2994,7 @@ def archive_upload_originals(
     return True
 
 
-def link_archive_captures(uid: str, paths: List[str], conversation_ids: List[str]) -> None:
+def link_archive_captures(uid: str, paths: List[str], conversation_ids: List[str], pieces: Sequence[str] = ()) -> None:
     """Append completed sync-job linkage without rewriting canonical bytes."""
     if not paths or not conversation_ids:
         return
@@ -2963,12 +3008,14 @@ def link_archive_captures(uid: str, paths: List[str], conversation_ids: List[str
             metadata = dict(blob.metadata or {})
             previous = json.loads(metadata.get('conversation_ids', '[]'))
             linked = sorted(set(previous) | set(conversation_ids))
-            if previous == linked:
+            sent = set(json.loads(metadata.get(LATE_PIECES, '[]')))
+            if previous == linked and sent.issuperset(pieces):
                 break
             metadata.update(
                 conversation_ids=json.dumps(linked),
                 conversation_link_scope='sync_job',
                 conversation_id=linked[0] if len(linked) == 1 else 'multiple',
+                **({LATE_PIECES: json.dumps(sorted(sent.union(pieces)))} if pieces else {}),
             )
             blob.metadata = metadata
             try:

@@ -1,13 +1,22 @@
 """Which time of an upload the finished units of a recording already hold. Compares times, never audio or words."""
 
+from functools import partial
 from itertools import chain
 import math
 from pathlib import Path
 import time
 
+from google.api_core.exceptions import NotFound
+
 from config.record_audio import record_identity
 from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
+from database.audio_timeline import parse_span_blob_metadata
 from database.conversations import decode_transcript_segments_verified
+from utils.batch_pipeline.artifact_policy import artifacts_for
+from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
+from utils.batch_pipeline.artifacts import InvalidRetainedManifest
+from utils.batch_pipeline.audio import RATE
+from utils.batch_pipeline.contracts import WorkItem
 from utils.batch_pipeline.record_wal_sample import staged_provenance
 from utils.other.audio_opus import opus_packet_samples
 from utils.other.raw_audio import wal_packets
@@ -18,6 +27,8 @@ MAX_AUDIO_SECONDS = 1200  # decoded audio held in memory
 # A shorter hole is a unit boundary, not evidence of missing audio.
 MIN_GAP_SECONDS = 2.0
 MAX_LIVE_PIECES = 4096
+MAX_UNITS = 64
+MAX_MANIFEST_BYTES = 32 * 1024 * 1024
 
 
 class Unclear(Exception):
@@ -61,20 +72,53 @@ def uncovered(start: float, end: float, spans, *, minimum: float = MIN_GAP_SECON
     return holes
 
 
-def unit_spans(tx, uid, cid, start: float, end: float) -> list[tuple[float, float]] | None:
-    """Time in [start, end) that finished units of one conversation hold. None when it has no units."""
+def touching_units(tx, uid, cid, start: float, end: float) -> list[dict] | None:
+    """The finished units of one conversation that touch [start, end). None when it has no units."""
     segments = tx.get('intakes', 'bp_' + record_identity(uid, cid)[0]).get('segment_ids', [])
-    spans = []
+    units = []
     for job in (tx.get('jobs', segment) for segment in segments):
         left = job.get('capture_at')
         length = job.get('duration_seconds')
         if left is None or length is None:
             raise Unclear('no_units')
         if left < end and left + length > start:
-            if job.get('state') != 'committed':
+            # With a recovery state the unit is finished, but its words are held back from the conversation.
+            if job.get('state') != 'committed' or job.get('recovery_state'):
                 raise Unclear('unfinished')
-            spans.append((left, left + length))
-    return spans if segments else None
+            units.append(dict(job))
+    return units if segments else None
+
+
+def sound_spans(store, units, deadline: float, known: dict) -> list[tuple[float, float]]:
+    """When the server has sound in these units, from the manifest each unit was made from.
+
+    A unit's own time proves less: it also spans holes of up to 30 s, in which the server got nothing. ``known`` keeps
+    what was read, by manifest. A manifest never changes.
+    """
+    budget = ArtifactReadBudget(deadline, MAX_MANIFEST_BYTES, MAX_UNITS)
+    artifacts = None
+    for unit in units:
+        uri = unit.get('audio_uri')
+        if uri in known:
+            continue
+        if artifacts is None:
+            artifacts = artifacts_for(store)
+            artifacts.authorize_read = partial(artifacts.authorize_read, allow_token_mint=False)
+        try:
+            start, references = artifacts.load_record_source_table(WorkItem.from_dict(unit), read_budget=budget)
+        except (InvalidRetainedManifest, NotFound):
+            raise Unclear('unit_holes') from None
+        # Only these have no hole of their own: a live pack is listed by its unbroken runs, and a chunk with this span
+        # was cut at every hole. Masked samples were never listened to in this unit.
+        if unit.get('live_receipt_overlap_samples') or not all(
+            ref['path'].startswith('raw-live/') or parse_span_blob_metadata(ref.get('metadata')) for ref in references
+        ):
+            raise Unclear('unit_holes')
+        known[uri] = [
+            (start + ref['start_frame'] / RATE, start + (ref['start_frame'] + ref['frames']) / RATE)
+            for ref in references
+        ]
+    return [span for unit in units for span in known[unit['audio_uri']]]
 
 
 def word_spans(uid, row) -> list[tuple[float, float]]:

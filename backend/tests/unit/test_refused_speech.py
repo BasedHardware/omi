@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import struct
 from time import time
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -34,7 +35,7 @@ from tests.unit.test_record_wal_rollover import (
     rollover,  # noqa: F401
 )
 from tests.unit.test_record_wal_settle import RATE, voice
-from utils.batch_pipeline import refused_speech as measure
+from utils.batch_pipeline import recording_coverage, refused_speech as measure
 from utils.sync.capture_manifest import issue_capture_manifest
 from utils.sync.segment_split import _cleanup_files
 
@@ -42,6 +43,27 @@ from utils.sync.segment_split import _cleanup_files
 def packed(samples):
     pcm = np.asarray(samples, dtype='<i2').tobytes()
     return b''.join(struct.pack('<I', 320) + pcm[i : i + 320] for i in range(0, len(pcm), 320))
+
+
+def give_units_sound(case, monkeypatch):
+    """Fake manifests. ``case.sound[segment]`` lists when that unit has sound; a unit not listed there is full."""
+    case.sound, case.manifests = {}, []
+
+    def load(item, *, read_budget):
+        read_budget.begin()
+        case.manifests.append(item.segment_id)
+        spans = case.sound.get(item.segment_id, [(item.capture_at, item.capture_at + item.duration_seconds)])
+        return item.capture_at, [
+            dict(
+                path='raw-live/pack',
+                start_frame=round((start - item.capture_at) * RATE),
+                frames=round((end - start) * RATE),
+            )
+            for start, end in spans
+        ]
+
+    artifacts = SimpleNamespace(load_record_source_table=load, authorize_read=lambda item: None)
+    monkeypatch.setattr(recording_coverage, 'artifacts_for', lambda store: artifacts)
 
 
 def totals():
@@ -65,6 +87,7 @@ def refused(rollover, client, monkeypatch):  # noqa: F811
     rollover.bounds = []
     rollover.generation_ids = [CID]
     rollover.speech = [{'start': 0.0, 'end': 1.5, 'duration': 1.5}]
+    give_units_sound(rollover, monkeypatch)
 
     def generations(uid, sid, *, started_before, finished_after, **kwargs):
         rollover.bounds.append((finished_after.timestamp(), started_before.timestamp()))
@@ -149,13 +172,25 @@ def test_audio_held_by_a_neighbor_conversation_is_covered(refused):
     namespace = UNIT[0].removesuffix('_jobs')
     refused.rows[namespace + '_intakes', 'bp_' + record] = dict(segment_ids=[segment])
     refused.rows[namespace + '_jobs', segment] = dict(
-        state='committed', capture_at=refused.start + 4.0, duration_seconds=26.0
+        refused.rows[UNIT],
+        segment_id=segment,
+        audio_uri='gs://neighbor',
+        capture_at=refused.start + 4.0,
+        duration_seconds=26.0,
     )
     refused.rows[(*ROW_PATH[:-1], neighbor)] = dict(refused.rows[ROW_PATH], id=neighbor)
     refused.generation_ids.append(neighbor)
     before = totals()
     refused.send()
     assert not refused.seen and added(before) == {('paid', 'new', 'covered'): 30.0, ('measured',): 1.0}
+
+
+def test_a_hole_in_a_finished_unit_is_not_covered(refused):
+    refused.rows[UNIT].update(duration_seconds=30.0)
+    refused.sound[UNIT[1]] = [(refused.start, refused.start + 4.0), (refused.start + 29.0, refused.start + 30.0)]
+    before = totals()
+    refused.send()
+    assert refused.seen == [25.0] and added(before)['paid', 'new', 'covered'] == 5.0
 
 
 @pytest.mark.parametrize('skew', [171, 349, -171])
@@ -334,6 +369,8 @@ def test_a_go_account_with_a_changed_phone_id_is_measured_against_its_own_record
     'path, change, outcome',
     [
         (UNIT, dict(state='queued'), 'unclear_unfinished'),
+        (UNIT, dict(recovery_state='held'), 'unclear_unfinished'),
+        (UNIT, dict(live_receipt_overlap_samples=[0, 16000]), 'unclear_unit_holes'),
         (INTAKE, dict(segment_ids=[]), 'unclear_no_units'),
         (ROW_PATH, dict(external_data=dict(recording_origin_id='other')), 'unclear_restricted'),
     ],

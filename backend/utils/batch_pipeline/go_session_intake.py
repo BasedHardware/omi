@@ -551,6 +551,7 @@ async def admit_session_upload(
     byok=False,
     client_platform=None,
     allowance_claim=None,
+    v3_required=False,
 ):
     # Refused owners (E2EE, private cloud sync off) fail closed before staging.
     await run_blocking(db_executor, _refuse_denied_recording_policy, user)
@@ -673,6 +674,8 @@ async def admit_session_upload(
         # Same v3 admission as Python's projection, or admitted owners get legacy duplicates.
         if await run_blocking(db_executor, v3_triggers.admits_new, uid, {'source': source or 'omi'}):
             facts['v3'] = True
+        elif v3_required:
+            return sync_unavailable_response('go_v3_closed')
         if facts:
             upload.bind_capture(facts)
         if not session_cohort_contains(uid, established=True):

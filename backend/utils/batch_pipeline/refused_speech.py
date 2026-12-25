@@ -40,9 +40,10 @@ from utils.batch_pipeline.recording_coverage import (
     MAX_AUDIO_SECONDS,
     Unclear as _Unclear,
     phone_clock_offset,
+    sound_spans,
     staged_seconds as _staged_seconds,
+    touching_units,
     uncovered,
-    unit_spans,
 )
 from utils.executor_marks import no_provider_call
 from utils.executors import submit_with_context, sync_executor
@@ -148,8 +149,8 @@ def _plan_class(uid, now) -> str:
     return 'paid' if is_paid_plan(subscription.plan) else 'free'
 
 
-def _covered_spans(store, uid, sid, cid, source, device, start, end, go=None) -> list[tuple[float, float]]:
-    """Time held by finished units of every conversation of this recording. Reads metadata only."""
+def _covered_spans(store, uid, sid, cid, source, device, start, end, deadline, go=None) -> list[tuple[float, float]]:
+    """Time of which finished units of every conversation of this recording have sound. Reads metadata only."""
     rows = get_recording_generations(
         uid,
         sid,
@@ -178,7 +179,7 @@ def _covered_spans(store, uid, sid, cid, source, device, start, end, go=None) ->
             snapshots=snapshots,
             read_budget=AuthorityReads(tx.read_budget, limit=remaining),
         )
-        spans = []
+        units = []
         for key in keys:
             row = snapshots['conversations'][key]
             if (
@@ -193,14 +194,14 @@ def _covered_spans(store, uid, sid, cid, source, device, start, end, go=None) ->
             # Go does not say which audio of a recording it holds has failed, so its time proves nothing here.
             if go and tx.get('content', f'{uid}/{content}').get('engine') == 'go':
                 raise _Unclear('go_held')
-            held = unit_spans(tx, uid, key, start, end)
+            held = touching_units(tx, uid, key, start, end)
             # An overlapping conversation without native units is transcribed elsewhere, not missing.
             if held is None and key in overlapping:
                 raise _Unclear('no_units')
-            spans.extend(held or ())
-        return spans
+            units.extend(held or ())
+        return units
 
-    return store.run_read_only(read)
+    return sound_spans(store, store.run_read_only(read), deadline, {})
 
 
 def measure(store, uid, sid, cid, source, device, content_id, offset, go, paths) -> str:
@@ -218,7 +219,7 @@ def measure(store, uid, sid, cid, source, device, content_id, offset, go, paths)
         raise _Unclear
     total = sum(len(pcm) / 2 / RATE for _, pcm in audio)
     end = max(at + len(pcm) / 2 / RATE for at, pcm in audio)
-    spans = _covered_spans(store, uid, sid, cid, source, device, min(at for at, _ in audio), end, go)
+    spans = _covered_spans(store, uid, sid, cid, source, device, min(at for at, _ in audio), end, deadline, go)
     near = [(left - CLOCK_EDGE_SECONDS, right + CLOCK_EDGE_SECONDS) for left, right in spans]
     speech = missing = edge_speech = edge = 0.0
     for at, pcm in audio:

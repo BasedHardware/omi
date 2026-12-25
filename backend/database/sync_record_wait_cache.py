@@ -18,6 +18,7 @@ stays the existing retryable 503, so no client-visible behaviour changes.
 
 import hashlib
 import json
+import secrets
 import time
 
 from typing import Optional
@@ -100,6 +101,26 @@ def claim_late_rollover_files(file_ids: list[str], seconds: int = 180) -> bool:
             key = hashlib.sha256(file_id.encode()).hexdigest()
             pipe.set(f'sync:late_rollover:v1:{key}', '1', ex=seconds, nx=True)
         return all(pipe.execute())
+
+
+def _late_rollover_account(uid: str) -> str:
+    return 'sync:late_rollover:account:v1:' + hashlib.sha256(uid.encode()).hexdigest()
+
+
+def claim_late_rollover_account(uid: str, seconds: int = 120) -> str | None:
+    """A token when no other late upload of this account is being worked on, else None. Release it with the token."""
+    token = secrets.token_hex(8)
+    return token if _marker_client().set(_late_rollover_account(uid), token, ex=seconds, nx=True) else None
+
+
+def release_late_rollover_account(uid: str, token: str) -> None:
+    """Never raises: the answer is already decided, and a claim that stays ends by itself."""
+    try:
+        client, key = _marker_client(), _late_rollover_account(uid)
+        if client.get(key) in (token, token.encode()):
+            client.delete(key)
+    except Exception:
+        pass
 
 
 def claim_refused_speech_marker(content_id: str) -> bool | None:

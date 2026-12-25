@@ -68,6 +68,11 @@ def chunk_key(owner, audio, capture_at):
     ).hexdigest()
 
 
+def successor_id(session):
+    """The session that takes the later speech of a closed one (session.SuccessorID)."""
+    return 'bss_' + hashlib.sha256(b'session-successor\0' + session.encode()).hexdigest()
+
+
 def upload_handle(keys):
     digest = keys[0] if len(keys) == 1 else hashlib.sha256(''.join(keys).encode()).hexdigest()
     return 'bp_go_' + digest
