@@ -584,7 +584,7 @@ async def auth_callback(
                 ))
 
         # Get workspace channels
-        channels = slack_client.list_channels(access_token)
+        channels = slack_client.list_channels(access_token, raise_on_error=True)
 
         cookie_val = session_value(uid)
 
@@ -725,7 +725,7 @@ async def refresh_channels(
             return {"success": False, "error": "User not authenticated"}
         
         # Fetch fresh channel list
-        channels = slack_client.list_channels(user["access_token"])
+        channels = slack_client.list_channels(user["access_token"], raise_on_error=True)
         
         # Update storage
         SimpleUserStorage.save_user(

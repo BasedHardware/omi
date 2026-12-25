@@ -169,11 +169,12 @@ class SlackClient:
             print(f"❌ Token exchange error: {e}", flush=True)
             raise
     
-    def list_channels(self, access_token: str) -> List[Dict]:
+    def list_channels(self, access_token: str, raise_on_error: bool = False) -> List[Dict]:
         """
         List all channels the user has access to (public channels, private groups).
         Returns list of {id, name, is_channel, is_group, is_im, is_private}
         Handles pagination to get all channels.
+        A failure returns [], or raises when the caller is about to store the result.
         """
         client = WebClient(token=access_token)
         channels = []
@@ -198,6 +199,8 @@ class SlackClient:
                 if not result.get("ok"):
                     error = result.get("error", "Unknown error")
                     print(f"❌ Error listing channels: {error}", flush=True)
+                    if raise_on_error:
+                        raise RuntimeError(f"Slack error: {error}")
                     break
                 
                 page_channels = result.get("channels", [])
@@ -250,9 +253,13 @@ class SlackClient:
         except SlackApiError as e:
             error_msg = e.response.get('error', str(e))
             print(f"❌ Error listing channels: {error_msg}", flush=True)
+            if raise_on_error:
+                raise
             return []
         except Exception as e:
             print(f"❌ Error listing channels: {e}", flush=True)
+            if raise_on_error:
+                raise
             import traceback
             traceback.print_exc()
             return []

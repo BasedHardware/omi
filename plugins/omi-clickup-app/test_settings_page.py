@@ -308,6 +308,17 @@ class RealStorageTests(unittest.TestCase):
         self.assertEqual(self.refresh(), {"success": True, "lists_count": 2})
         self.assertEqual(self.storage.users["u1"]["timezone"], "America/Los_Angeles")
 
+    def test_failed_refresh_keeps_the_stored_lists(self):
+        self.sign_in()
+        for method in ("get_workspaces", "get_all_lists"):
+            with self.subTest(method=method):
+                result = self.refresh(**{method: Mock(side_effect=Exception("500"))})
+                self.assertEqual(result, {"success": False, "error": "Failed to refresh lists from ClickUp."})
+                self.assertEqual(self.storage.users["u1"]["available_lists"], self.LISTS)
+
+        self.assertTrue(self.refresh(get_workspace_members=Mock(return_value=[]))["success"])
+        self.assertEqual(self.storage.users["u1"]["available_members"], self.MEMBERS)
+
 
 if __name__ == "__main__":
     unittest.main()

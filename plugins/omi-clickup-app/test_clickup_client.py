@@ -166,7 +166,8 @@ class ClickUpClientTests(unittest.TestCase):
         with patch.object(clickup_client.requests, "get", side_effect=route(responses)), patch.object(
             clickup_client, "print"
         ) as log:
-            self.assertEqual(client.get_all_lists("token", "t1"), [])
+            with self.assertRaises(Exception):
+                client.get_all_lists("token", "t1")
 
         self.assertIn("500", log.call_args.args[0])
 
@@ -182,7 +183,8 @@ class ClickUpClientTests(unittest.TestCase):
         with patch.object(clickup_client.requests, "get", side_effect=route(responses)), patch.object(
             clickup_client, "print"
         ):
-            self.assertEqual(client.get_all_lists("token", "t1"), [])
+            with self.assertRaises(Exception):
+                client.get_all_lists("token", "t1")
 
     def test_get_all_lists_keeps_folderless_lists_when_space_has_no_folders(self):
         client = clickup_client.ClickUpClient()
@@ -228,9 +230,10 @@ class ClickUpClientEndpointTests(unittest.TestCase):
             self.assertEqual(len(spaces), 1)
             self.assertEqual(spaces[0]["id"], "s1")
 
-    def test_get_spaces_returns_empty_on_error_status(self):
+    def test_get_spaces_raises_on_error_status(self):
         with patch.object(clickup_client.requests, "get", return_value=FakeResponse({}, status_code=500)):
-            self.assertEqual(self.client.get_spaces("token", "t1"), [])
+            with self.assertRaises(Exception):
+                self.client.get_spaces("token", "t1")
 
     def test_get_lists_handles_none_and_non_dict_elements(self):
         with patch.object(clickup_client.requests, "get", return_value=FakeResponse({"lists": None})):
@@ -242,9 +245,10 @@ class ClickUpClientEndpointTests(unittest.TestCase):
             self.assertEqual(len(lists), 1)
             self.assertEqual(lists[0]["name"], "Backlog")
 
-    def test_get_lists_returns_empty_on_error_status(self):
+    def test_get_lists_raises_on_error_status(self):
         with patch.object(clickup_client.requests, "get", return_value=FakeResponse({}, status_code=404)):
-            self.assertEqual(self.client.get_lists("token", "s1"), [])
+            with self.assertRaises(Exception):
+                self.client.get_lists("token", "s1")
 
     def test_get_folders_handles_none_and_non_dict_elements(self):
         with patch.object(clickup_client.requests, "get", return_value=FakeResponse({"folders": None})):
@@ -313,7 +317,8 @@ class ClickUpClientEndpointTests(unittest.TestCase):
             self.assertEqual(teams[0]["id"], "t1")
 
         with patch.object(clickup_client.requests, "get", return_value=FakeResponse({}, status_code=500)):
-            self.assertEqual(self.client.get_workspaces("token"), [])
+            with self.assertRaises(Exception):
+                self.client.get_workspaces("token")
 
 
 

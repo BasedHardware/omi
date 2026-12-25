@@ -157,6 +157,13 @@ class SlackErrorHandlingTests(unittest.TestCase):
             self.assertEqual(res, {"success": False, "error": "Failed to refresh channels"})
             self.assertNotIn("xoxb-secret", str(res))
 
+    def test_failed_refresh_keeps_the_stored_channels(self):
+        for failure in ({"side_effect": SlackApiError()}, {"return_value": {"ok": False, "error": "token_expired"}}):
+            with self.subTest(failure=failure), patch.object(self.sdk, "conversations_list", **failure):
+                res = asyncio.run(self.main_mod.refresh_channels(self._authed_request("test-uid"), uid="test-uid"))
+                self.assertEqual(res, {"success": False, "error": "Failed to refresh channels"})
+                self.storage_mock.save_user.assert_not_called()
+
     def test_logout_hides_raw_exception(self):
         self.storage_mod.save_users.side_effect = RuntimeError("corrupted database file /etc/shadow")
         res = asyncio.run(self.main_mod.logout(self._authed_request("test-uid"), uid="test-uid"))
