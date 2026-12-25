@@ -5,7 +5,7 @@ import json
 import os
 import secrets
 import time
-from typing import Any, List, Optional
+from typing import Any, Callable, List, Optional
 
 import requests
 
@@ -109,6 +109,34 @@ class NotionOAuthModel:
 # """
 
 
+def _send(request: Callable[[], requests.Response]) -> tuple[requests.Response | None, dict | None]:
+    """Run a Notion request and return its response, or the error shape callers expect."""
+    try:
+        resp = request()
+    except requests.RequestException as e:
+        err_code = type(e).__name__
+        return None, {
+            "error": {
+                "status": 500,
+                "code": err_code,
+                "message": f"Request failed: {err_code}",
+            },
+        }
+
+    if resp.status_code != 200:
+        resp_json = _safe_json(resp)
+        print(f"Error: HTTP_{resp.status_code}")
+        return None, {
+            "error": {
+                "status": resp.status_code,
+                "code": resp_json.get("code", "") if isinstance(resp_json, dict) else "",
+                "message": resp_json.get("message", "") if isinstance(resp_json, dict) else "",
+            },
+        }
+
+    return resp, None
+
+
 class NotionClient:
     """
     Implementation of the Notion APIs.
@@ -186,9 +214,8 @@ class NotionClient:
         return f"{self.auth_url}&state={requests.utils.quote(state, safe='')}"
 
     def get_database(self, database_id: str, access_token: str, timeout: float = DEFAULT_TIMEOUT):
-        resp: requests.Response
-        try:
-            resp = requests.get(
+        resp, err = _send(
+            lambda: requests.get(
                 f'https://api.notion.com/v1/databases/{database_id}',
                 headers={
                     'Authorization': f'Bearer {access_token}',
@@ -198,26 +225,9 @@ class NotionClient:
                 },
                 timeout=timeout,
             )
-        except requests.RequestException as e:
-            err_code = type(e).__name__
-            return {
-                "error": {
-                    "status": 500,
-                    "code": err_code,
-                    "message": f"Request failed: {err_code}",
-                },
-            }
-
-        if resp.status_code != 200:
-            resp_json = _safe_json(resp)
-            print(f"Error: HTTP_{resp.status_code}")
-            return {
-                "error": {
-                    "status": resp.status_code,
-                    "code": resp_json.get("code", "") if isinstance(resp_json, dict) else "",
-                    "message": resp_json.get("message", "") if isinstance(resp_json, dict) else "",
-                },
-            }
+        )
+        if err is not None:
+            return err
 
         return {"result": NotionDatabaseModel.from_dict(_safe_json(resp))}
 
@@ -234,8 +244,8 @@ class NotionClient:
             "code": code,
             "redirect_uri": redirect_uri,
         }
-        try:
-            resp = requests.post(
+        resp, err = _send(
+            lambda: requests.post(
                 "https://api.notion.com/v1/oauth/token",
                 headers={
                     "Authorization": f"Basic {encoded}",
@@ -246,26 +256,9 @@ class NotionClient:
                 json=data,
                 timeout=timeout,
             )
-        except requests.RequestException as e:
-            err_code = type(e).__name__
-            return {
-                "error": {
-                    "status": 500,
-                    "code": err_code,
-                    "message": f"Request failed: {err_code}",
-                },
-            }
-
-        if resp.status_code != 200:
-            resp_json = _safe_json(resp)
-            print(f"Error: HTTP_{resp.status_code}")
-            return {
-                "error": {
-                    "status": resp.status_code,
-                    "code": resp_json.get("code", "") if isinstance(resp_json, dict) else "",
-                    "message": resp_json.get("message", "") if isinstance(resp_json, dict) else "",
-                },
-            }
+        )
+        if err is not None:
+            return err
 
         return {"result": NotionOAuthModel.from_dict(_safe_json(resp))}
 
@@ -274,8 +267,8 @@ class NotionClient:
             "filter": {"value": "database", "property": "object"},
             "sort": {"direction": "descending", "timestamp": "last_edited_time"},
         }
-        try:
-            resp = requests.post(
+        resp, err = _send(
+            lambda: requests.post(
                 "https://api.notion.com/v1/search",
                 headers={
                     'Authorization': f'Bearer {access_token}',
@@ -286,26 +279,9 @@ class NotionClient:
                 json=data,
                 timeout=timeout,
             )
-        except requests.RequestException as e:
-            err_code = type(e).__name__
-            return {
-                "error": {
-                    "status": 500,
-                    "code": err_code,
-                    "message": f"Request failed: {err_code}",
-                },
-            }
-
-        if resp.status_code != 200:
-            resp_json = _safe_json(resp)
-            print(f"Error: HTTP_{resp.status_code}")
-            return {
-                "error": {
-                    "status": resp.status_code,
-                    "code": resp_json.get("code", "") if isinstance(resp_json, dict) else "",
-                    "message": resp_json.get("message", "") if isinstance(resp_json, dict) else "",
-                },
-            }
+        )
+        if err is not None:
+            return err
 
         resp_json = _safe_json(resp)
         results = resp_json.get("results", []) if isinstance(resp_json, dict) else []
