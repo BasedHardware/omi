@@ -2602,7 +2602,7 @@ checks:
     local: fast
     ci_p90_s: 0.5
     requires_pr_body: true
-    reason: "#21337 and #23356 published company revenue and customer counts in public PR bodies: reject such figures in the title, body, commit messages and added lines"
+    reason: "Dec 24 2026 audit: company figures had reached public PR text; reject them in the title, body, commit messages and added lines"
   - id: company-metrics-guard-tests
     command: ["python3", ".github/scripts/test_check_company_metrics.py"]
     triggers: [".github/scripts/check_company_metrics.py", ".github/scripts/test_check_company_metrics.py", ".github/scripts/check_prose_hold.py", ".github/checks-manifest.yaml"]
