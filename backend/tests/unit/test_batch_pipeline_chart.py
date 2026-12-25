@@ -503,6 +503,29 @@ def test_production_projection_jobs_discover_regional_audio_without_assigning_wr
         assert env['AUDIO_CANONICAL_REGIONAL_WAL_PERCENT'] == '0'
 
 
+def test_every_batch_container_names_the_private_archive_bucket():
+    projection = ('-f', str(CHART / 'prod_projection_jobs_values.yaml'))
+    dev = (
+        '-f',
+        str(CHART / 'dev_omi_batch-pipeline-worker_values.yaml'),
+        '--set-string',
+        'image.digest=sha256:' + 'b' * 64,
+    )
+    for result, expected in ((render_prod(*projection), 7), (render(*dev), 1)):
+        assert result.returncode == 0, result.stderr
+        checked = 0
+        for doc in yaml.safe_load_all(result.stdout):
+            if not doc or doc['kind'] not in ('Deployment', 'CronJob'):
+                continue
+            spec = doc['spec'] if doc['kind'] == 'Deployment' else doc['spec']['jobTemplate']['spec']
+            for container in spec['template']['spec']['containers']:
+                env = [(entry['name'], entry.get('value')) for entry in container['env']]
+                if any(name == 'BUCKET_BATCH_PIPELINE' for name, _ in env):
+                    assert env.count(('BUCKET_PRIVATE_CLOUD_SYNC', 'omi-private-cloud-sync')) == 1, doc['metadata']
+                    checked += 1
+        assert checked >= expected
+
+
 def test_production_gmp_trims_stage_buckets_but_keeps_hpa_inputs():
     result = render_prod()
     assert result.returncode == 0, result.stderr

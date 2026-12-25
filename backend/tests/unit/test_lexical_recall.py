@@ -232,6 +232,7 @@ def test_an_index_outage_is_reported_once_without_a_second_wait(monkeypatch, rec
 
 
 def test_a_memory_index_outage_is_not_waited_out_twice(monkeypatch, recall_on):
+    monkeypatch.setenv('TYPESENSE_HOST', 'index.invalid')
     client = MagicMock()
     client.multi_search.perform.side_effect = TimeoutError('timed out')
     monkeypatch.setattr(atom_keyword_index, '_typesense_client', lambda: client)

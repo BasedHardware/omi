@@ -1,6 +1,7 @@
 """Fake Play edit lifecycle tests; no network or credentials."""
 
 import copy
+from datetime import datetime, timedelta, timezone
 import io
 from pathlib import Path
 import sys
@@ -34,7 +35,7 @@ class FakePlay:
         self.live = {
             "track": "production",
             "releases": [
-                {"versionCodes": ["1460"], "status": "completed", "name": "old"},
+                {"versionCodes": ["1460"], "status": "completed", "name": "1.0.567 (g:6a94c400,n:-00)"},
                 {"versionCodes": ["1471"], "status": status, "userFraction": 0.1, "name": "1.0.568"},
             ],
         }
@@ -110,6 +111,10 @@ class FakePlay:
 
 
 class BrakeTests(unittest.TestCase):
+    def setUp(self):
+        self.installs = patch.object(brake.train, "_android_installs", return_value=({}, 1000)).start()
+        self.addCleanup(patch.stopall)
+
     def run_action(self, play, action="halt", code="1471", confirm="brake"):
         return brake.run_brake(
             action, code, confirm, edit_factory=lambda: (play, "original"), quiescence_check=lambda: None
@@ -278,6 +283,52 @@ class BrakeTests(unittest.TestCase):
         )
         self.assertNotIn("changesNotSentForReview", parse_qs(urlsplit(play.commit_request.uri).query))
         self.assertEqual([args["track"] for name, args in play.calls if name == "update"], ["production"])
+
+    def test_stage_keeps_the_weekly_limit_and_the_exception_lifts_it(self):
+        yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+        for label, name, installs in (
+            ("wide release began yesterday", f"1.0.567 (g:{int(yesterday.timestamp()):08x},n:-00)", {}),
+            ("halted release reached many phones", "1.0.567 (g:6a94c400,n:-00)", {1471: 51}),
+        ):
+            for value, allowed in (
+                (None, False),
+                ("unset", False),
+                ("1.0.569/1478>crash: the app closes on start", False),
+                ("1.0.569/1477>new design", False),
+                ("1.0.569/1477>crash: the app closes on start", True),
+            ):
+                with self.subTest(label, value=value):
+                    play = self.halted_play()
+                    play.live["releases"][0]["name"] = name
+                    self.installs.return_value = (installs, 1000)
+                    with patch.dict(brake.os.environ, {"ANDROID_WEEKLY_EXCEPTION": value} if value else {}):
+                        if allowed:
+                            self.assertIn("status_after=inProgress", self.stage(play))
+                            continue
+                        with self.assertRaisesRegex(brake.BrakeError, "^weekly limit: "):
+                            self.stage(play)
+                    self.assertEqual([call for call, _ in play.calls], ["get", "get", "get", "delete"])
+
+    def test_stage_accepts_a_recorded_start_for_the_halted_release(self):
+        play = self.halted_play()
+        self.installs.return_value = ({1471: 51}, 1000)
+        with patch.dict(brake.os.environ, {"ANDROID_RELEASE_STARTED": "1.0.568/1471@2026-11-01T10:00Z"}):
+            self.assertIn("status_after=inProgress", self.stage(play))
+
+    def test_weekly_limit_never_blocks_halt_resume_or_status(self):
+        self.installs.side_effect = AssertionError("the limit must not run")
+        with patch.object(brake.train, "android_weekly_hold", side_effect=AssertionError("the limit must not run")):
+            self.assertIn("status_after=halted", self.run_action(FakePlay()))
+            self.assertIn("status_after=inProgress", self.run_action(FakePlay("halted"), "resume"))
+            self.assertIn("status_after=inProgress", self.run_action(FakePlay(), "status", confirm=""))
+
+    def test_codemagic_declares_every_brake_input(self):
+        text = (SCRIPTS.parents[1] / "codemagic.yaml").read_text(encoding="utf-8")
+        workflow = text.split("\n  android-rollout-brake:\n")[1].split("\n    scripts:\n")[0]
+        for name in ("BRAKE_NOTES_LINE", "ANDROID_WEEKLY_EXCEPTION", "ANDROID_RELEASE_STARTED"):
+            self.assertIn(f'        {name}: "unset"', workflow)
+        with self.assertRaisesRegex(brake.BrakeError, "BRAKE_NOTES_LINE"):
+            brake.run_brake("stage", "1477", "brake", user_fraction="0.01", supersedes="1471", notes_line="unset")
 
     def test_stage_refuses_unless_superseded_release_is_halted(self):
         for status in ["inProgress", "completed", "draft"]:

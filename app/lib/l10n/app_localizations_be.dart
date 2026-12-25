@@ -3242,6 +3242,9 @@ class AppLocalizationsBe extends AppLocalizations {
   String get public => 'Публічна';
 
   @override
+  String get transcriptEditLimitReached => 'Дасягнуты ліміт правак гэтай стэнаграмы. Ваша змена не захавана.';
+
+  @override
   String get failedToSaveCheckConnection => 'Не ўдалося захаваць. Будь ласка, праверыце сувязь.';
 
   @override
@@ -13308,10 +13311,13 @@ class AppLocalizationsBe extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Запісвайце свае тэлефонныя званкі з Omi';
+
+  @override
   String get paywallTrialHeadline => 'Вось як працуе ваша бясплатная пробная версія.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Неабмежаваныя зводкі, захаваныя назаўжды';
+  String get paywallTrialSlideSummariesTitle => 'Неабмежаваныя зводкі, заўсёды адкрытыя на Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16136,6 +16142,39 @@ class AppLocalizationsBe extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'У бяспецы · апрацоўка прыпынена';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Старэйшыя нататкі: $count',
+      one: '1 старэйшая нататка',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Больш за 30 дзён · не выдалена';
+
+  @override
+  String get olderNotesTitle => 'Старэй за 30 дзён';
+
+  @override
+  String get olderNotesPlan => 'Бясплатны план паказвае нататкі за апошнія 30 дзён. Pro зноў паказвае старэйшыя.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Для старэйшых нататак спатрэбіцца Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'З $date бясплатны план паказвае нататкі за апошнія $days дзён. Старэйшыя нататкі схаваны, а не выдалены. Pro зноў паказвае іх усе. Вы можаце ў любы час экспартаваць усё ў наладах, у раздзеле «$page».';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Нічога не выдалена. Вы можаце экспартаваць усё ў наладах, у раздзеле «$page».';
+  }
 
   @override
   String get homeTakingLonger => 'Займае больш часу, чым звычайна';

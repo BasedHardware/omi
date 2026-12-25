@@ -39,7 +39,7 @@ import { Button } from '@/components/ui/button';
 import { ConversationGallery, ConversationGallerySkeleton } from './ConversationGallery';
 import { ResizeHandle } from '@/components/ui/ResizeHandle';
 import { PageToolbar } from '@/components/layout/PageToolbar';
-import { useToast } from '@/components/ui/Toast';
+import { useSessionToast } from '@/components/ui/useSessionToast';
 import { TextSwap } from '@/components/ui/TextSwap';
 import {
   getHomeFailurePlacement,
@@ -73,7 +73,7 @@ type Selection =
 export function ConversationSplitView() {
   const { user } = useAuth();
   const { setContext } = useChat();
-  const { showToast } = useToast();
+  const { showToast } = useSessionToast();
   const searchParams = useSearchParams();
   const urlConversationId = searchParams.get('id');
   const urlRecapId = searchParams.get('recap');

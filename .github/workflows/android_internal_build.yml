@@ -10,6 +10,10 @@ on:
         description: Full source commit on main to build and distribute
         required: true
         type: string
+      build_only:
+        description: Build and check the signature, upload nothing to Google Play
+        default: false
+        type: boolean
 
 concurrency:
   group: android-internal-build-gha
@@ -133,8 +137,15 @@ jobs:
       - name: Verify and check out the source pin
         env:
           DIRECT_BUILD_ENABLED: ${{ vars.ANDROID_INTERNAL_BUILD_DIRECT_GHA }}
+          BUILD_PAUSED: ${{ vars.ANDROID_INTERNAL_BUILD_PAUSED }}
+          BUILD_ONLY: ${{ inputs.build_only }}
         run: |
           [[ "$DIRECT_BUILD_ENABLED" == true ]]
+          # The dispatcher skips a paused Android. A run started by hand must not upload either.
+          if [[ "$BUILD_PAUSED" == true && "$BUILD_ONLY" != true ]]; then
+            echo "::error::ANDROID_INTERNAL_BUILD_PAUSED allows only a build_only run."
+            exit 1
+          fi
           [[ "$OMI_RELEASE_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           # Checkout loaded the remote main tip and its history. The shared
           # pin script checks ancestry against that tip before detaching HEAD.
@@ -220,23 +231,26 @@ jobs:
           done
           # Keep the store lookups independent. A successful empty store has
           # meaning, but an API or parse failure must stop version allocation.
-          TF_RAW="$(app-store-connect get-latest-testflight-build-number "$APP_ID" --include-version --json)"
-          AS_RAW="$(app-store-connect get-latest-app-store-build-number "$APP_ID" --include-version --json)"
-          PLAY_RAW="$(google-play get-latest-build-number --package-name "$PACKAGE_NAME" \
-            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS)"
-          PLAY_BUNDLES_RAW="$(google-play bundles list --package-name "$PACKAGE_NAME" \
-            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS --json)"
-          PLAY_PRODUCTION_RAW="$(google-play tracks get --track production --package-name "$PACKAGE_NAME" \
-            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS --json)"
-          export TF_RAW AS_RAW PLAY_RAW PLAY_BUNDLES_RAW PLAY_PRODUCTION_RAW
-          STORE_INPUT="$(mktemp)"
-          trap 'rm -f "$STORE_INPUT"' EXIT
-          jq -n '{testflight: {stdout: env.TF_RAW}, app_store: {stdout: env.AS_RAW},
-                  play: {stdout: env.PLAY_RAW}, play_bundles: {stdout: env.PLAY_BUNDLES_RAW},
-                  play_production: {stdout: env.PLAY_PRODUCTION_RAW}}' > "$STORE_INPUT"
+          # Files, because Linux refuses an environment variable above 128 KiB
+          # and the bundle list grows with every upload.
+          STORE_DIR="$(mktemp -d)"
+          trap 'rm -rf "$STORE_DIR"' EXIT
+          app-store-connect get-latest-testflight-build-number "$APP_ID" --include-version --json > "$STORE_DIR/testflight"
+          app-store-connect get-latest-app-store-build-number "$APP_ID" --include-version --json > "$STORE_DIR/app_store"
+          google-play get-latest-build-number --package-name "$PACKAGE_NAME" \
+            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS > "$STORE_DIR/play"
+          google-play bundles list --package-name "$PACKAGE_NAME" \
+            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS --json > "$STORE_DIR/play_bundles"
+          google-play tracks get --track production --package-name "$PACKAGE_NAME" \
+            --credentials @env:GCLOUD_SERVICE_ACCOUNT_CREDENTIALS --json > "$STORE_DIR/play_production"
+          stores=()
+          for store in testflight app_store play play_bundles play_production; do
+            stores+=(--rawfile "$store" "$STORE_DIR/$store")
+          done
+          jq -n "${stores[@]}" '$ARGS.named | map_values({stdout: .})' > "$STORE_DIR/input"
           PUBSPEC_VERSION="$(awk '/^version:/ { print $2 }' pubspec.yaml)"
           RELEASE_PLAN="$(python3 scripts/mobile_store_version.py --platform android \
-            --pubspec-version "$PUBSPEC_VERSION" --input "$STORE_INPUT")"
+            --pubspec-version "$PUBSPEC_VERSION" --input "$STORE_DIR/input")"
           BUILD_NAME="$(jq -er '.version' <<<"$RELEASE_PLAN")"
           BUILD_NUMBER="$(jq -er '.build_number' <<<"$RELEASE_PLAN")"
           printf 'BUILD_NAME=%s\nBUILD_NUMBER=%s\n' "$BUILD_NAME" "$BUILD_NUMBER" >> "$GITHUB_ENV"
@@ -266,8 +280,26 @@ jobs:
           flutter build appbundle --release --flavor prod \
             --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER" "${provenance[@]}"
 
+      - name: Verify the upload certificate
+        env:
+          # Play Console > App integrity > Upload key certificate. Public, not a secret.
+          PLAY_UPLOAD_CERT_SHA1: 'B7:A8:0E:1E:3F:15:7A:05:28:92:26:A2:44:5B:2D:AE:6D:E6:E9:5A'
+        run: |
+          bundles=(build/app/outputs/bundle/prodRelease/*.aab)
+          [[ "${#bundles[@]}" == 1 && -f "${bundles[0]}" ]]
+          # An unsigned bundle has no SHA1 line and a second signer adds one. Neither matches.
+          certificate="$(LC_ALL=C keytool -printcert -jarfile "${bundles[0]}")" || { echo "::error::$certificate"; exit 1; }
+          signer="$(sed -n 's/^[[:space:]]*SHA1: //p' <<< "$certificate")"
+          printf 'android_upload_certificate sha1=%s source_sha=%s version=%s build_number=%s\n' \
+            "${signer:-none}" "$OMI_RELEASE_SOURCE_SHA" "$BUILD_NAME" "$BUILD_NUMBER" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ "$signer" != "$PLAY_UPLOAD_CERT_SHA1" ]]; then
+            echo "::error::The bundle is not signed with the Play upload key. Nothing was uploaded."
+            exit 1
+          fi
+
       - name: Publish to Google Play internal
         id: publish
+        if: ${{ !inputs.build_only }}
         env:
           GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GCLOUD_SERVICE_ACCOUNT_CREDENTIALS }}
         run: |
@@ -282,6 +314,7 @@ jobs:
 
       # The dispatcher checks these step conclusions on a successful attempt.
       - name: Record Android internal distribution
+        if: ${{ !inputs.build_only }}
         env:
           REVIEW_MODE: ${{ steps.publish.outputs.mode }}
         run: |

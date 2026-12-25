@@ -22,6 +22,7 @@ import 'package:omi/pages/conversations/conversation_actions.dart';
 import 'package:omi/pages/conversations/home_rows.dart';
 import 'package:clock/clock.dart';
 import 'package:omi/pages/conversations/home/home_model.dart' show homeTileState;
+import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
 import 'package:omi/pages/conversations/home/home_row_shell.dart';
 import 'package:omi/pages/conversations/home/home_swipe_delete.dart';
 import 'package:omi/pages/conversations/widgets/conversation_state_tile.dart';
@@ -245,7 +246,7 @@ class _ConversationListItemState extends State<ConversationListItem> {
 
   /// The free allowance locked a conversation the reader can see: the cap offer, once.
   void _offerAtCapIfLocked() {
-    if (!widget.conversation.isLocked) return;
+    if (!widget.conversation.isLocked || widget.conversation.isOlderThanPlan) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !widget.conversation.isLocked || ModalRoute.of(context)?.isCurrent == false) return;
       ValueMomentPaywall.offer(PaywallMoment.freeCap,
@@ -270,6 +271,10 @@ class _ConversationListItemState extends State<ConversationListItem> {
       );
 
   Future<void> _open(BuildContext context, ConversationProvider provider) async {
+    if (widget.conversation.isOlderThanPlan) {
+      unawaited(showOlderNotesInfo(context));
+      return;
+    }
     if (widget.conversation.isLocked) {
       if (!context.read<UsageProvider>().showSubscriptionUI) return;
       openHeldAudioPlans(context);
@@ -559,8 +564,10 @@ class _ConversationListItemState extends State<ConversationListItem> {
       child: _buildMobileLayout(context),
     );
     if (!widget.conversation.isLocked) return content;
+    final older = widget.conversation.isOlderThanPlan;
     return OmiLockedPreview(
-      label: context.l10n.upgrade,
+      label: older ? context.l10n.olderNotesTitle : context.l10n.upgrade,
+      icon: older ? Icons.lock_outline_rounded : Icons.hourglass_empty,
       onPressed: onTap,
       child: content,
     );

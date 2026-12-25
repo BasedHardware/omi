@@ -150,3 +150,7 @@ def test_a_damaged_video_transcript_leaves_no_ciphertext():
     with portability_read_scope(PortabilityReadContext()):
         row = registry.decode_row('uid', entry, {'id': 'f', 'video': {'transcript': 'not-decryptable'}})
     assert row == {'id': 'f', '$undecodable': True}
+
+
+def test_repair_ledger_is_excluded_from_nested_records():
+    assert isinstance(registry.USER_COLLECTIONS['conversations/pipeline_ledger'], str)

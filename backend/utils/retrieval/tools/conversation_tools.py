@@ -837,6 +837,9 @@ def search_conversations_tool(
             'exact-reference' if exact_conversation_id else 'semantic',
         )
 
+        if not conversation_ids and keyword_degraded:
+            # Part of the search failed, so this is not an empty result.
+            return with_keyword_note(lookup_failed('conversations'))
         if not conversation_ids:
             date_range = f" {_date_scope(start_dt, end_dt, display_clock)}" if start_dt or end_dt else ''
             msg = (

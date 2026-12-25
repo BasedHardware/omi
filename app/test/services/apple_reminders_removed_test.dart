@@ -74,7 +74,7 @@ void main() {
     final service = AppleRemindersSyncService.forTesting(
       reminders: phone,
       directory: directory ?? caches,
-      syncBatch: (_) async => true,
+      syncBatch: (_) async => const {},
       deleteTask: (id) async {
         if (!deleteSucceeds) return false;
         deleted.add(id);

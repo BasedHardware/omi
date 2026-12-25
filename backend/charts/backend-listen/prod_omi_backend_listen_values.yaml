@@ -234,8 +234,9 @@ env:
   # STT_CAP_DISPATCH_ENFORCEMENT and STT_CAP_DISPATCH_COHORT are private (privateSecretEnv above;
   # enforcement by ruling, lead2 4e5e71/45689e, b2cf73): no public literal, so none can be mistaken
   # for the live value.
+  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
   - name: CLOUD_ADMISSION_GATE_ENABLED
-    value: "false"
+    value: "true"
   - name: STT_CAP_DISPATCH_LANES
     value: "live"
   # Media/noise classifier: live shadow/0 (folded 2026-11-18, unchanged). The digest serve list is
@@ -248,6 +249,8 @@ env:
     value: "false"
   - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
     value: "24"
+  - name: SYNC_BACKFILL_MAX_AGE_SECONDS
+    value: "5184000"
   - name: DEMAND_PROCESSING_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_LAZY_ENABLED
@@ -384,7 +387,7 @@ env:
   - name: AUDIO_CANONICAL_REGIONAL_WAL_PERCENT
     value: "1"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_PERCENT
-    value: "25"
+    value: "100"
   - name: AUDIO_CANONICAL_REGIONAL_RAW_LIVE_ENABLED
     value: "true"
   - name: PUSHER_INVENTORY_MANIFEST_LONG_TTL_ENABLED

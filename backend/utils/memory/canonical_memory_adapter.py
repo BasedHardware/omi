@@ -1254,9 +1254,9 @@ def search_canonical_memories(
         )
     vector_ids = [hit.memory_id for hit in vector_result.hits if hit.memory_id]
     if ledger_kinds is None and not vector_only and not owner_summary:
-        from utils.memory.recent_word_candidates import recent_exact_word_memory_ids
+        from utils.memory.recent_word_candidates import recent_word_memory_ids
 
-        recent_ids = recent_exact_word_memory_ids(
+        recent_ids = recent_word_memory_ids(
             uid, normalized_query, capped_limit, client, device_scope_request, budget, as_of
         )
         keyword_ids = merge_memory_search_ids(keyword_ids, recent_ids)

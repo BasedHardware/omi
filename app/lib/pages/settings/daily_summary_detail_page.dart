@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/services/app_review_service.dart';
 import 'package:omi/widgets/app_review_prompt.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
@@ -131,14 +134,24 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: OmiColors.surface0,
-      body: _isLoading
-          ? const OmiLoadingState()
-          : _summary == null
-              ? _buildNotFound()
-              : _buildContent(),
+    return PopScope<Object?>(
+      onPopInvokedWithResult: _offerProAfterRecap,
+      child: Scaffold(
+        backgroundColor: OmiColors.surface0,
+        body: _isLoading
+            ? const OmiLoadingState()
+            : _summary == null
+                ? _buildNotFound()
+                : _buildContent(),
+      ),
     );
+  }
+
+  /// The reader left a recap they read (deleting it is not reading it). The page is going away, so
+  /// the offer opens from its navigator.
+  void _offerProAfterRecap(bool didPop, Object? result) {
+    if (!didPop || result != null || _isDeleting || _summary == null) return;
+    unawaited(ValueMomentPaywall.proMoment(Navigator.of(context).context, ProMoment.dailyRecap));
   }
 
   Future<void> _shareSummary() async {

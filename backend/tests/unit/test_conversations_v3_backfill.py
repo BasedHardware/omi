@@ -26,6 +26,7 @@ from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.v3 import backfill, outline, service
 from tests.unit.test_conversations_v3_review import AT, builder  # noqa: F401
 from tests.unit.test_conversations_v3_transactions import R, strict  # noqa: F401
+from tests.unit.fixtures.card_cut import cut_card
 
 RUN = 'run-1'
 BACKFILL_ONLY = {'backfilled', 'v3_backfill_run', 'v3_process_pending', 'v3_backfill_process_pending'}
@@ -652,7 +653,7 @@ def test_deleting_a_backfilled_copy_never_arms_the_donor_audio_purge(strict):
     convert(strict)
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c0')] = {'conversation_id': 'c0'}
     copy = {**strict.rows[COPY]}
-    store.release_claims('synthetic', copy, firestore_client=strict)
+    cut_card('synthetic', copy, firestore_client=strict)
     assert strict.rows[R]['claims'] == [] and strict.rows[R]['v3_audio_purge_pending'] is False
     strict.rows[R]['v3_audio_purge_pending'] = True
     assert store.claim_audio_purge('synthetic', 'r', firestore_client=strict) is False
@@ -1279,7 +1280,7 @@ def test_undo_never_resurrects_a_donor_whose_copy_the_owner_deleted(strict, monk
     store.leases.release('synthetic', store.BACKFILL_LEASE, token, firestore_client=strict)
     # The owner deletes the backfilled copy in the app: tombstone, then the copy's claim is released.
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c0')] = {'conversation_id': 'c0'}
-    store.release_claims('synthetic', {**strict.rows[COPY]}, firestore_client=strict)
+    cut_card('synthetic', {**strict.rows[COPY]}, firestore_client=strict)
     _strict_undo(strict, monkeypatch)
     result = backfill.undo_run('synthetic', RUN, firestore_client=strict)
     assert result['outcome'] == 'undone_partial' and result['groups_kept_deleted'] == 1
@@ -1842,7 +1843,7 @@ def test_a_deleted_copy_fully_covered_by_another_claim_still_keeps_its_group(str
     donor = strict.rows[R]
     strict.rows[R] = {**donor, 'claims': donor['claims'] + [{**donor['claims'][0], 'conversation_id': 'c9'}]}
     strict.rows[('users', 'synthetic', 'deleted_conversations', 'c0')] = {'conversation_id': 'c0'}
-    store.release_claims('synthetic', {**strict.rows[COPY]}, firestore_client=strict)
+    cut_card('synthetic', {**strict.rows[COPY]}, firestore_client=strict)
     assert strict.rows[R]['v3_backfill_deleted_copies'] == ['c0']
     assert store.deleted_after_backfill(strict.rows[R])
     # The donor's recorded deleted copy keeps the group; c0 itself is not read again.

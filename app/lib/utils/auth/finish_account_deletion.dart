@@ -14,6 +14,7 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/auth/clear_deleted_account_session.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 
 /// How long the per-device forget phase may run before moving on to the native sweep.
 const deletedAccountForgetDeviceTimeout = Duration(seconds: 2);
@@ -85,8 +86,12 @@ List<String> savedBluetoothDeviceIds(SharedPreferencesUtil prefs) {
 }
 
 /// Shared with the normal deletion flow: erase local audio only after the server accepts deletion.
-Future<void> clearFinishedDeletion(BuildContext context) async {
+Future<void> clearFinishedDeletion(BuildContext context) {
   final uid = SharedPreferencesUtil().uid;
+  return whileFinishingDeletion(uid, () => _clearFinishedDeletion(context, uid));
+}
+
+Future<void> _clearFinishedDeletion(BuildContext context, String uid) async {
   final deleted = await readDeletedAccountUids();
   final owners = withDeletedAccountUid(deleted, uid);
   if (!context.mounted || SharedPreferencesUtil().uid != uid) {

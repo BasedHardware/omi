@@ -1,0 +1,33 @@
+# Cards of the server's own late words are saved quietly
+
+The server keeps the sound of a live talk itself. When it transcribes that sound days late, the words land now and the
+card builder announced an old talk as a new one: to the person's apps and webhooks, and with tasks.
+
+A card now takes the quiet repair mark (`v3_quiet_repair`) when a builder pass sends it to its notes, or shows it on
+Home for the first time, more than a day after the last sound the server stored (`server_batch_audio_end`, or the end
+of the recording where that is not kept). All its other words must also have been ready for over a day. Notes and
+memories are written as usual. The rule is in `utils/conversations/v3/quiet_server.py`.
+
+It also holds when the server left out a part it could not read, or found the rest in a later run
+(`record_audio_partial`), and for a finished card such a run opens again. A repair of the server's own recording that
+takes over a day therefore ends in a quiet card.
+
+A finished card that takes the mark this way keeps its notes and tasks. It leaves the daily recap and the open loops.
+
+Everything else is as before: a recording the phone uploads by itself, sound a phone returned to a lost recording
+(`retry_proof_sha256`, `record_retry_partial`) or handed over from its own log, a recording that is still open, a failed
+card the person opens, and a history backfill.
+
+A phone upload can join the server's recording. While its words are the newest, the card is ordinary. Once a later run
+of the server ends (`record_audio_partial.applied_at`), it is the server that is late again. A run over the whole
+recording leaves no such time, so a recording with an upload stays ordinary after it. The uploaded sound can start such
+a run itself. If that run ends before the builder's next pass, the card is quiet although the phone just brought the
+words.
+
+With `RECORD_TOKEN_LEASE_MODE` or `RECORD_GAP_FILL` on, a phone can also add sound to a closed recording, and nothing on
+the row says when. Both are off. Before one is turned on, that sound needs a time of its own that this rule reads.
+
+Deploy it after the rule for cards of a stuck builder (`quiet_late.py`): that change writes `applied_at` and keeps a
+quiet card from being announced when the person regenerates it.
+
+There is no switch. To undo it, revert the change. Cards already marked stay quiet.

@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from config.daily_summary_depth import normalize_daily_summary_depth
 from config.output_language import episode_output_language_pinned
 import database.action_items as action_items_db
+from database.auth import get_user_name
 import database.daily_summaries as daily_summaries_db
 import database.goals as goals_db
 import database.memories as memories_db
@@ -288,6 +289,23 @@ def summarize_experience_text(
     return response
 
 
+def _owner_and_background_memories(uid: str) -> tuple[Any, str]:
+    """A refused or failed memory read costs the recap its background facts, never the recap."""
+    try:
+        return get_prompt_memories(uid)
+    except Exception as error:
+        logger.warning('daily summary background memories unavailable error_type=%s', type(error).__name__)
+        record_fallback(
+            component='daily_summary',
+            from_mode='background_memories',
+            to_mode='without_background_memories',
+            reason='other',
+            outcome='degraded',
+            log=logger,
+        )
+        return get_user_name(uid), ''
+
+
 def _total_duration_minutes(conversations: List[Any]) -> float:
     """Per-conversation duration from the transcript span, not the capture-session window.
 
@@ -348,7 +366,7 @@ def generate_comprehensive_daily_summary(
     except Exception:
         user_tz = pytz.UTC
 
-    user_name, memories_str = get_prompt_memories(uid)
+    user_name, memories_str = _owner_and_background_memories(uid)
 
     # Get user's language preference for generating summary in their language
     language_pin_enabled = episode_output_language_pinned()

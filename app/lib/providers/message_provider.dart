@@ -28,8 +28,10 @@ import 'package:omi/backend/http/api/messages.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/http/streaming_error.dart';
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/app_review_service.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/chat_video_sampler.dart';
 import 'package:omi/services/voice_playback/chat_reply_read_aloud.dart';
 import 'package:omi/services/voice_playback/omi_voice_playback_service.dart';
@@ -722,6 +724,7 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     _readAloud.newQuery();
     final readAloudGeneration = _readAloud.generation;
     var readAloudDelivered = false;
+    final owner = SharedPreferencesUtil().uid;
     var currentAppId = appProvider?.selectedChatAppId;
     if (currentAppId == 'no_selected') {
       currentAppId = null;
@@ -763,6 +766,13 @@ class MessageProvider extends ChangeNotifier with ChatHistoryState {
     // selected app's persona even when one is picked. Reporting it as persona
     // chat would overcount; only the typed path honors the selection today.
     const bool isPersonaChat = false;
+
+    // The question is sent only for the account that asked it.
+    if (SharedPreferencesUtil().uid != owner || (AuthService.instance.signingUid ?? owner) != owner) {
+      _voiceSendInFlight = false;
+      chatAttempt.complete(ProductOutcome.cancelled);
+      return const VoiceQuestionResult.failed(VoiceQuestionFailure.unavailable);
+    }
 
     PlatformManager.instance.analytics.chatVoiceInputUsed(chatTargetId: chatTargetId, isPersonaChat: isPersonaChat);
 

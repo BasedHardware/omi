@@ -164,8 +164,8 @@ The Gemini proxy refuses `embedContent`/`batchEmbedContents` with structured
 402 `plan_gated`, `trigger=screen_context`, `upgrade_plan=operator` only when
 `X-Omi-Local-Embeddings: 1` is present, the account lacks that capability, and
 `CLOUD_SCREEN_VECTORS_EMBED_REFUSAL_ENABLED` is not exact `false`. Without the
-header only document embeddings (`RETRIEVAL_DOCUMENT`) are refused for such an
-account, on every platform; search queries preserve old-client behavior.
+header every embedding but a typed search query (`RETRIEVAL_QUERY`) is refused for
+such an account, on every platform; search queries preserve old-client behavior.
 Validated Gemini BYOK is exempt.
 
 When ladder budget admission or halt-at-cap denies processing, a valid schema-v1,

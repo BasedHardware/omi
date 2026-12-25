@@ -2792,6 +2792,11 @@ extension OmiBleManager: CBPeripheralDelegate {
     /// question, the second (or 15 s) ends it. Each tap gets Dart's acknowledgement vibration at once.
     private func voiceQuestionTapBeforeFlutter(uuid: String) {
         guard UserDefaults.standard.object(forKey: "flutter.omiButtonActionsEnabled") as? Bool ?? true else { return }
+        // Signed out, nobody could be sent the answer: count the tap as lost instead of keeping a recording.
+        guard let owner = UserDefaults.standard.string(forKey: "flutter.uid"), !owner.isEmpty else {
+            OmiBluetoothLaunchDiagnostics.recordButtonTapBeforeFlutter()
+            return
+        }
         writeCharacteristic(peripheralUuid: uuid, serviceUuid: Self.speakerServiceUuid,
                             characteristicUuid: Self.speakerCharUuid,
                             data: FlutterStandardTypedData(bytes: Data([1]))) { _ in }
@@ -2799,7 +2804,7 @@ extension OmiBleManager: CBPeripheralDelegate {
             finishVoiceQuestionBeforeFlutter()
             return
         }
-        pendingVoiceQuestion = OmiPendingVoiceQuestion(peripheralUuid: uuid, startedAt: Date())
+        pendingVoiceQuestion = OmiPendingVoiceQuestion(ownerUid: owner, peripheralUuid: uuid, startedAt: Date())
         pendingVoiceQuestionRevision &+= 1
         let revision = pendingVoiceQuestionRevision
         logBle(uuid: uuid, event: "voice_question_before_flutter", detail: "started")

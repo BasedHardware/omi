@@ -54,8 +54,12 @@ func notFound() error { return RefusalError{http.StatusNotFound, detailNotFound}
 // Python prepares a row before it looks at it, and a row whose preparation reads as None is
 // missing. blobAbsent reports that for a stored row (storedcodec's row_absent); Resolve asks it
 // of the requested row before the bridge, recording and lock checks, and of a bridge's survivor
-// after its hops, as Python prepares the survivor it hydrates.
-func Resolve(src readmodel.Source, owner string, q readmodel.DetailQuery, now time.Time, blobAbsent func(readmodel.Stored) bool) (readmodel.Stored, error) {
+// after its hops, as Python prepares the survivor it hydrates. allowed is the rest of
+// media_disclosure.is_visible over the served row (disclosure.Cards.Allowed), asked where Python
+// asks it: after the marker, before the recording and lock checks.
+func Resolve(src readmodel.Source, owner string, q readmodel.DetailQuery, now time.Time,
+	blobAbsent func(readmodel.Stored) bool, allowed func(map[string]any) (bool, error),
+) (readmodel.Stored, error) {
 	row, found, err := src.Get(q.ID)
 	if err != nil {
 		return readmodel.Stored{}, err
@@ -72,6 +76,9 @@ func Resolve(src readmodel.Source, owner string, q readmodel.DetailQuery, now ti
 			return readmodel.Stored{}, orNotFound(err)
 		}
 	} else if found, err = unmarked(src, row); err != nil || !found {
+		return readmodel.Stored{}, orNotFound(err)
+	}
+	if shown, err := allowed(row.Fields); err != nil || !shown {
 		return readmodel.Stored{}, orNotFound(err)
 	}
 	if truthy(row.Fields["recording"]) {

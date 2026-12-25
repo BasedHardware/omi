@@ -18,6 +18,8 @@ from database import redis_db
 from database.pinecone_partition_state import PartitionKey
 from services.users import account_deletion_recheck as recheck
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from utils.conversations import typesense_index
+from utils.memory import atom_keyword_index
 from database import owner_data_registry
 
 MONITORING_DIR = Path(__file__).resolve().parents[2] / 'deploy' / 'monitoring'
@@ -32,6 +34,7 @@ CLEAN = {
     'gcs_buckets_checked': [],
     'gcs_nonempty_buckets': [],
     'vector_nonempty_namespaces': [],
+    'search_nonempty_indexes': [],
     'redis_keys': [],
     'probe_errors': [],
 }
@@ -203,7 +206,9 @@ class _Bucket:
 @pytest.fixture
 def stores(monkeypatch):
     """Configured, empty stores; a test fills ``objects`` / ``vectors`` or breaks a bucket."""
-    state = SimpleNamespace(objects={}, vectors=set(), broken=set(), queries=0, transient=set())
+    state = SimpleNamespace(
+        objects={}, vectors=set(), broken=set(), queries=0, transient=set(), indexed={}, unsearchable=set()
+    )
 
     class _Index:
         def describe_index_stats(self):
@@ -216,6 +221,14 @@ def stores(monkeypatch):
                 state.transient.discard(namespace)
                 return {'matches': [{'id': 'v'}]}
             return {'matches': [{'id': 'v'}] if namespace in state.vectors else []}
+
+    def collection(name):
+        def search(query):
+            if name in state.unsearchable:
+                raise ConnectionError('timed out')
+            return {'found': state.indexed.get((name, query['filter_by']), 0), 'hits': []}
+
+        return SimpleNamespace(documents=SimpleNamespace(search=search))
 
     for name in ('BUCKET_CANONICAL_AUDIO', 'BUCKET_AUDIO_DERIVED', 'BUCKET_FRAME_REQUESTS', 'BUCKET_OMIGLASS'):
         monkeypatch.delenv(name, raising=False)
@@ -236,6 +249,12 @@ def stores(monkeypatch):
     monkeypatch.setattr(recheck.storage_util, '_get_storage_client', lambda: client)
     monkeypatch.setattr(recheck.vector_db, 'index', _Index())
     monkeypatch.setattr(recheck, '_VECTOR_SETTLE_SECONDS', 0)
+    monkeypatch.setenv('TYPESENSE_HOST', 'index.invalid')
+    monkeypatch.setenv('TYPESENSE_API_KEY', 'key')
+    names = (typesense_index.CONVERSATION_TYPESENSE_COLLECTION, atom_keyword_index.memories_collection_name())
+    search_client = SimpleNamespace(collections={name: collection(name) for name in names})
+    monkeypatch.setattr(typesense_index, '_typesense_client', lambda: search_client)
+    monkeypatch.setattr(atom_keyword_index, '_typesense_client', lambda: search_client)
     monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
     return state
 
@@ -336,6 +355,56 @@ def test_a_vector_still_visible_right_after_its_delete_is_not_a_leftover(stores)
     assert recheck.verify_account_deletion(UID, firestore_client=_UserTree())['clean'] is True
 
 
+SEARCH_INDEXES = {
+    'conversations': typesense_index.CONVERSATION_TYPESENSE_COLLECTION,
+    'memories': atom_keyword_index.memories_collection_name(),
+}
+
+
+@pytest.mark.parametrize('name', SEARCH_INDEXES)
+def test_a_row_left_in_a_search_index_is_found(stores, name):
+    stores.indexed[SEARCH_INDEXES[name], 'userId:=`someone-else`'] = 3
+    assert recheck.verify_account_deletion(UID, firestore_client=_UserTree())['clean'] is True
+
+    stores.indexed[SEARCH_INDEXES[name], f'userId:=`{UID}`'] = 1
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+    assert result['search_nonempty_indexes'] == [name]
+    assert result['residual'] is True and result['clean'] is False
+
+
+@pytest.mark.parametrize('name', SEARCH_INDEXES)
+def test_a_search_index_that_does_not_answer_is_an_error_not_a_clean_result(stores, name):
+    stores.unsearchable.add(SEARCH_INDEXES[name])
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+    assert result['probe_errors'] == [f'search_index:{name}:ConnectionError']
+    assert result['clean'] is False and result['residual'] is False
+
+
+@pytest.mark.parametrize('name', SEARCH_INDEXES)
+def test_a_search_index_that_does_not_answer_never_hides_a_leftover_in_the_other(stores, name):
+    (other,) = set(SEARCH_INDEXES) - {name}
+    stores.unsearchable.add(SEARCH_INDEXES[name])
+    stores.indexed[SEARCH_INDEXES[other], f'userId:=`{UID}`'] = 1
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+    assert result['search_nonempty_indexes'] == [other] and result['residual'] is True
+    assert result['probe_errors'] == [f'search_index:{name}:ConnectionError']
+
+
+@pytest.mark.parametrize(
+    'probe', [typesense_index.user_has_indexed_conversations, atom_keyword_index.user_has_indexed_memories]
+)
+def test_a_search_index_without_its_settings_or_a_count_is_an_error(stores, monkeypatch, probe):
+    empty = SimpleNamespace(documents=SimpleNamespace(search=lambda _query: {}))
+    client = SimpleNamespace(collections={name: empty for name in SEARCH_INDEXES.values()})
+    monkeypatch.setattr(typesense_index, '_typesense_client', lambda: client)
+    monkeypatch.setattr(atom_keyword_index, '_typesense_client', lambda: client)
+    with pytest.raises(KeyError):
+        probe(UID)
+    monkeypatch.delenv('TYPESENSE_HOST')
+    with pytest.raises(RuntimeError):
+        probe(UID)
+
+
 def test_a_leftover_redis_key_is_found_without_naming_the_account(stores):
     redis_db.set_user_preferred_app(UID, 'app')
     redis_db.set_user_preferred_app('someone-else', 'app')
@@ -372,7 +441,9 @@ def test_t0_records_the_result_and_preserves_already_armed_t7(monkeypatch, caplo
         }
     )
     monkeypatch.setattr(
-        recheck, 'verify_account_deletion', lambda *_a, **_kw: CLEAN | {'clean': False, 'residual': True}
+        recheck,
+        'verify_account_deletion',
+        lambda *_a, **_kw: CLEAN | {'clean': False, 'residual': True, 'search_nonempty_indexes': ['memories']},
     )
     with caplog.at_level('ERROR', logger=recheck.logger.name):
         recheck.run_t0_check(UID, firestore_client=db, now=NOW)
@@ -382,6 +453,7 @@ def test_t0_records_the_result_and_preserves_already_armed_t7(monkeypatch, caplo
     assert row['post_delete_t7_status'] == 'pending'
     assert row['post_delete_t7_due_at'] == armed_due
     assert 'event=account_deletion_recheck_failed stage=t0' in caplog.text
+    assert ' search_indexes=1 ' in caplog.text
     assert UID not in caplog.text
 
 

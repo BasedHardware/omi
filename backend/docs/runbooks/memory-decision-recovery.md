@@ -137,10 +137,9 @@ source rows and audit receipts are retained.
 ## Steady-state inline L2 volume and cost — planning estimate
 
 The supplied rough 1% owner sample has 84–156 new rows/day. Linear expansion to
-~163,000 owners (~1,630 sampled owners) gives **8,400–15,600 rows/day**, or
+all owners gives **8,400–15,600 rows/day**, or
 0.052–0.096 rows per fleet owner per day. This is an owner-clustered extrapolation,
-not a measured fleet total or a count of conversations. The exact supplied sample
-elsewhere is 1,743/163,588; using that fraction instead gives ~7,884–14,641 rows/day.
+not a measured fleet total or a count of conversations.
 Use the requested rough 1% figures below for capacity planning.
 
 Code bounds and model routing:

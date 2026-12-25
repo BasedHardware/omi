@@ -139,6 +139,7 @@ class TestKeywordSearchConversationIds:
                 include_discarded=False,
                 start_date=100,
                 end_date=200,
+                read_budget=None,
             )
 
 

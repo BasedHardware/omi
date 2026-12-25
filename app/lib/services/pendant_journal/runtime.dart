@@ -120,7 +120,7 @@ class PendantJournal {
     if (cached != null) return cached;
     final result = () async {
       final path = await _path();
-      final deleted = await readDeletedAccountUids();
+      final deleted = await readErasableAccountUids();
       final store = PendantJournalStore.open(path);
       for (final owner in deleted) {
         store.erase(owner, pendingOnly: false);
@@ -481,6 +481,11 @@ class PendantJournal {
     } catch (_) {
       Logger.debug('Pendant journal recovery pending');
     }
+  }
+
+  Future<void> accountRestored(String owner) async {
+    if (_store == null && !await File(await _path()).exists()) return;
+    (await _open()).accountRestored(owner);
   }
 
   Future<void> erase(String owner, {required bool pendingOnly, required bool Function() authorized}) async {

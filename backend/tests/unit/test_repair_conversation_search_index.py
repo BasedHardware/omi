@@ -153,7 +153,8 @@ def test_live_source_is_written_never_removed(tmp_path, phase, stored):
     index = Typesense(stored=stored)
     totals = run(items, source(items), index, tmp_path)
     assert index.calls == [('upsert', 'conv-0')]
-    assert index.stored['conv-0']['structured'] == {'title': 'Standup'}
+    # The index requires a category, so a conversation without one is stored as "other".
+    assert index.stored['conv-0']['structured'] == {'title': 'Standup', 'category': 'other'}
     assert (totals.deleted, totals.upserted) == (0, 1)
 
 

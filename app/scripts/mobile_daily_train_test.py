@@ -44,6 +44,7 @@ _BETA_SOAK_STATUS = patch.object(train, "ios_build_beta_soak", return_value=(tra
 _CANARY_SYNC_NOOP = patch.object(train, "_sync_canary_builds", return_value=True)
 _APPROVED_BUILD = patch.object(train, "ios_version_build", return_value={"id": "b1334", "attributes": {"version": "1334"}})
 _STORE_BUILD_LOOKUP = patch.object(train, "ios_version_build_number", return_value="1")
+_ANDROID_INSTALLS = patch.object(train, "_android_installs", return_value=({}, 1000))
 _LEGACY_PLAY = patch.dict(train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"})
 _PAYWALL_LOOKUP = train.ios_paywall_hidden
 _PAYWALL_CLEAR = patch.object(train, "ios_paywall_hidden", return_value=False)
@@ -57,11 +58,13 @@ def setUpModule():
     _CANARY_SYNC_NOOP.start()
     _STORE_BUILD_LOOKUP.start()
     _LEGACY_PLAY.start()
+    _ANDROID_INSTALLS.start()
 
 
 def tearDownModule():
     _PAYWALL_CLEAR.stop()
     _LEGACY_PLAY.stop()
+    _ANDROID_INSTALLS.stop()
     _STORE_BUILD_LOOKUP.stop()
     _CANARY_SYNC_NOOP.stop()
     _BETA_SOAK_STATUS.stop()
@@ -918,6 +921,132 @@ class RunIOSTests(unittest.TestCase):
                     attach.assert_called_once_with("pend")
                     release.assert_called_once_with("pend", "1.0.621")
 
+    def _during_phase(self, *, value="1.0.553/1>1.0.554", env=None, scoped=True, age_hours=30, state="ACTIVE",
+                      verdict="proceed", dry_run=False, asc=None, **patches):
+        """Run the train against a live 1.0.553 (1) rollout under the 168h window; return (summary, log, store calls)."""
+        started = (datetime.now(timezone.utc) - timedelta(hours=age_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        phase = {"id": "phase", "attributes": {"phasedReleaseState": state, "startDate": started}}
+        health = lambda platform, *, build, stage="hop": train.release_health.HealthVerdict(
+            platform, build, stage, verdict if stage == "hop" else "proceed", f"live health {verdict}", ()
+        )
+        environ = {
+            "IOS_SUBMIT_DURING_PHASE": value, "IOS_SUBMIT_IMMEDIATELY": "false", "TRAIN_PLATFORM": "ios",
+            "TRAIN_PIN_IOS": "1.0.554/1334", **(env or {}),
+        }
+        store = Mock()
+        store.submit.return_value = "new-version"
+        replaced = {
+            "IOS_PHASED_JUMP_HOURS": 168, "ios_phased_release": lambda _: phase, "evaluate_rollout_health": health,
+            "submit_ios_candidate": store.submit, "_complete_phased_release": store.complete,
+            "_pause_phased_release": store.pause, "_attach_phased_release": store.attach,
+            "_release_approved_version": store.release, "wait_for_version_state": Mock(), "run_ios_canary": Mock(),
+            "check_ios_replacement": Mock(), **patches,
+        }
+        with patch.dict(os.environ, {k: v for k, v in environ.items() if v is not None}), patch.multiple(
+            train, **replaced
+        ), patch.object(promote, "require_notes", return_value="- New thing"), patch.object(
+            promote, "record_review_submission"
+        ), _APPROVED_BUILD, redirect_stdout(io.StringIO()) as output:
+            for name in [k for k, v in environ.items() if v is None]:
+                os.environ.pop(name, None)
+            try:
+                summary = train.run_ios(
+                    dry_run=dry_run, release_date="2026-10-06", scoped_daily=scoped, asc=asc or FakeASC(live_responses())
+                )
+            except train.TrainError as exc:
+                summary = str(exc)
+        return summary, output.getvalue(), [name for name, _, _ in store.mock_calls]
+
+    def test_the_named_pair_is_submitted_for_manual_release_during_the_phase(self):
+        summary, _, calls = self._during_phase()
+        self.assertEqual(summary, "ios=submit 1.0.554 (1334) WAITING_FOR_REVIEW (MANUAL)")
+        self.assertEqual(calls, ["submit"])
+        summary, output, calls = self._during_phase(dry_run=True)
+        self.assertEqual(summary, "ios=dry-run:submit 1.0.554 (1334)")
+        self.assertIn("[leave] phased rollout is 30.0h old", output)
+        self.assertEqual(calls, [])
+
+    def test_only_the_exact_pair_with_an_exact_scoped_pin_may_submit_during_the_phase(self):
+        for value in ("", "1.0.553/2>1.0.554", "1.0.552/1>1.0.554", "1.0.553/1>1.0.555"):
+            with self.subTest(value=value):
+                summary, _, calls = self._during_phase(value=value)
+                self.assertRegex(summary, "^ios=hold .phased rollout is 30.0h old")
+                self.assertEqual(calls, [])
+        for value in ("1.0.553/1", "1.0.553>1.0.554", "1.0.553/1>1.0.554/1334", "true", "1.0.553/1>1.0.554,1.0.555"):
+            with self.subTest(value=value):
+                summary, output, calls = self._during_phase(value=value)
+                self.assertIn("ios=hold (phased rollout is 30.0h old", summary)
+                self.assertIn("IOS_SUBMIT_DURING_PHASE must be X.Y.Z/build>X.Y.Z", output)
+                self.assertEqual(calls, [])
+        # Scheduled runs have neither a scope nor a pin. A pin without its scope does not qualify either.
+        for env in ({"TRAIN_PLATFORM": "", "TRAIN_PIN_IOS": ""}, {"TRAIN_PLATFORM": ""},
+                    {"TRAIN_PLATFORM": "", "TRAIN_PIN_IOS": "", "TRAIN_MODE": "ios-cycle", "IOS_SUBMIT_IMMEDIATELY": "true"}):
+            with self.subTest(env=env):
+                summary, _, calls = self._during_phase(env=env, scoped=False)
+                self.assertIn("ios=hold (phased rollout is 30.0h old", summary)
+                self.assertEqual(calls, [])
+        summary, _, calls = self._during_phase(ios_version_build_number=lambda _: None)
+        self.assertIn("ios=hold", summary)
+        self.assertEqual(calls, [])
+
+    def _assert_exception_ignored_without_the_soak(self, immediate):
+        for soaked in (True, False):
+            with self.subTest(soaked=soaked):
+                summary, _, calls = self._during_phase(
+                    env={"IOS_SUBMIT_IMMEDIATELY": immediate}, ios_build_beta_soak_ready=lambda _: (soaked, "2h")
+                )
+                self.assertIn("ios=hold (phased rollout is 30.0h old", summary)
+                self.assertIn("IOS_SUBMIT_DURING_PHASE ignored because IOS_SUBMIT_IMMEDIATELY is not false", summary)
+                self.assertEqual(calls, [])
+
+    def test_submission_exception_is_ignored_when_immediate_submission_is_unset(self):
+        self._assert_exception_ignored_without_the_soak(None)
+
+    def test_submission_exception_is_ignored_when_immediate_submission_is_true(self):
+        self._assert_exception_ignored_without_the_soak("true")
+
+    def test_every_other_hold_survives_the_submission_exception(self):
+        unreadable = Mock(side_effect=train.TrainError("phase lookup failed"))
+        cases = (
+            ("PAUSED", {"state": "PAUSED"}, []),
+            ("INACTIVE", {"state": "INACTIVE"}, []),
+            ("phase lookup failed", {"ios_phased_release": unreadable}, []),
+            ("AUTO_PAUSED", {"verdict": "halt"}, ["pause"]),
+            ("live health hold", {"verdict": "hold"}, []),
+            ("phased jump held", {"verdict": "hold", "age_hours": 169}, []),
+            ("operator brake", {"ios_phased_release_paused": lambda _: True}, []),
+            ("paywall hidden", {"ios_paywall_hidden": lambda *_: True}, []),
+            ("waiting-beta-soak", {"ios_build_beta_soak_ready": lambda _: (False, "2h")}, []),
+            ("unverified PostHog sampling", {"_sampling_ready": lambda *_, **__: False}, []),
+        )
+        for reason, options, expected in cases:
+            with self.subTest(reason=reason):
+                summary, _, calls = self._during_phase(**options)
+                self.assertIn(reason, summary)
+                self.assertEqual(calls, expected)
+
+    def test_an_approved_successor_is_never_released_while_the_phase_is_active(self):
+        for hold in ("", "1.0.554/1334"):
+            for scoped in (True, False):
+                env = {"IOS_PENDING_RELEASE_HOLD": hold}
+                if not scoped:
+                    env |= {"TRAIN_PLATFORM": "", "TRAIN_PIN_IOS": ""}
+                approved = {
+                    "asc": FakeASC(live_responses(
+                        states={train.PENDING_STATE: [version("pend", "1.0.554", train.PENDING_STATE)]},
+                        extra={("GET", "/v1/builds/b1334/appStoreVersion"): {"id": "pend"}},
+                    )),
+                    "env": env, "scoped": scoped,
+                }
+                with self.subTest(hold=hold, scoped=scoped):
+                    summary, _, calls = self._during_phase(**approved)
+                    self.assertIn("ios=hold (phased rollout is 30.0h old", summary)
+                    self.assertEqual(calls, [])
+                    # Once the window or Apple ends the rollout, only the operator hold keeps the successor back.
+                    released = [] if hold else ["attach", "release"]
+                    self.assertEqual(self._during_phase(**approved, age_hours=169)[2], ["complete", *released])
+                    self.assertEqual(self._during_phase(**approved, state="COMPLETE")[2], released)
+
     def test_approved_visibility_before_attach_and_again_before_release(self):
         for answers, dry in [([False, True], False), ([False, None], True), ([False, False, True], False)]:
             with self.subTest(answers=answers), _APPROVED_BUILD, patch.object(
@@ -1253,7 +1382,7 @@ class StoreNotesSinceLiveTests(unittest.TestCase):
             "internal": {"track": "internal", "releases": [{"name": "1.0.554 (1340)", "versionCodes": ["1340"], "status": "completed"}]},
             "alpha": {"track": "alpha", "releases": []},
             "production": {"track": "production", "releases": [
-                {"name": train._staged_name_with_receipt("1.0.552", notes_source=datetime(2026, 12, 10, 13, 30, tzinfo=timezone.utc)), "versionCodes": ["1246"], "status": "completed"}]},
+                {"name": f"1.0.552 (g:6ad00000,n:{int(datetime(2026, 12, 10, 13, 30, tzinfo=timezone.utc).timestamp()):08x}00)", "versionCodes": ["1246"], "status": "completed"}]},
         }
         with tempfile.TemporaryDirectory() as tmp:
             release = Path(tmp) / "1.0.554.json"
@@ -1286,7 +1415,7 @@ class AndroidTests(unittest.TestCase):
         self.addCleanup(held_off.stop)
         self.production = {
             "track": "production",
-            "releases": [{"name": "1.0.552 (1246)", "versionCodes": ["1246"], "status": "completed"}],
+            "releases": [{"name": "1.0.552 (g:6a961580,n:-00)", "versionCodes": ["1246"], "status": "completed"}],
         }
         self.internal = {
             "track": "internal",
@@ -1454,10 +1583,10 @@ class AndroidTests(unittest.TestCase):
         # review by a human, exposure never rises.
         client = Mock()
         base_source = datetime(2026, 10, 20, 10, tzinfo=timezone.utc)
-        base_name = train._staged_name_with_receipt("1.0.577", notes_source=base_source)
+        base_name = f"1.0.577 (g:{int(base_source.timestamp()):08x},n:{int(base_source.timestamp()):08x}00)"
         held_source = datetime(2026, 10, 27, 9, tzinfo=timezone.utc)
         staged = {
-            "name": train._staged_name_with_receipt("1.0.578", notes_source=held_source),
+            "name": f"1.0.578 (g:{int(held_source.timestamp()):08x},n:{int(held_source.timestamp()):08x}00)",
             "versionCodes": ["1522"],
             "status": "inProgress",
             "userFraction": 0.01,
@@ -1523,6 +1652,22 @@ class AndroidTests(unittest.TestCase):
             packageName="com.friend.ios", editId="edit", changesNotSentForReview=True
         )
 
+    def test_held_mode_supersede_waits_for_the_weekly_limit(self):
+        client = Mock()
+        self.production["releases"].append({
+            "name": train._staged_name_with_receipt("1.0.553"), "versionCodes": ["1300"],
+            "status": "inProgress", "userFraction": 0.10,
+        })
+        tracks = {"internal": self.internal, "alpha": self.alpha, "production": self.production}
+        with patch.object(promote, "CHANGES_NOT_SENT_FOR_REVIEW", True), patch.object(
+            promote, "play_edit", return_value=(client, "edit")
+        ), patch.object(promote, "play_track", side_effect=lambda c, e, name: tracks[name]), patch.dict(
+            train.os.environ, {"TRAIN_PIN_ANDROID": "1.0.554/1340"}
+        ):
+            summary = train.run_android(dry_run=False, release_date="2026-12-25")
+        self.assertIn("android=hold (1.0.554 (1340): weekly limit: unknown when 1.0.553 (1300) passed a 5% share", summary)
+        client.edits().tracks().update.assert_not_called()
+
     def test_held_mode_supersede_retains_a_multi_code_completed_base(self):
         # A multi-APK base release keeps every version code through the
         # supersede; dropping a variant would strand its devices.
@@ -1534,7 +1679,7 @@ class AndroidTests(unittest.TestCase):
             "userFraction": 0.01,
         }
         base = {
-            "name": "1.0.577 (1500)",
+            "name": "1.0.577 (g:6a94c400,n:-00)",
             "versionCodes": ["1500", "1499"],
             "status": "completed",
             "releaseNotes": [{"language": "en-US", "text": "Base release notes"}],
@@ -1575,7 +1720,7 @@ class AndroidTests(unittest.TestCase):
         # never restarts at STAGED_ROLLOUT_FRACTION and never raises exposure.
         client = Mock()
         staged = {
-            "name": "1.0.578 (gate 2026-10-27-0900)",
+            "name": "1.0.578 (g:6a94c400,n:-00)",
             "versionCodes": ["1522"],
             "status": "inProgress",
             "userFraction": 0.10,
@@ -3125,7 +3270,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
         self.client = Mock()
         self.production = {
             "track": "production",
-            "releases": [{"name": "1.0.552", "versionCodes": ["1246"], "status": "completed"}],
+            "releases": [{"name": "1.0.552 (g:6a961580,n:-00)", "versionCodes": ["1246"], "status": "completed"}],
         }
         self.tracks = {
             "production": self.production,
@@ -3266,6 +3411,178 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
             self.assertIn("IN_REVIEW", self.run_train())
         self.client.edits().tracks().update.assert_not_called()
         self.client.edits().commit.assert_not_called()
+
+    CANDIDATE = train.PlayCandidate("internal", "1.0.622", "1950")
+
+    @staticmethod
+    def _seen(version, moment):
+        return f"{version} (g:{int(moment.timestamp()):08x},n:-00)" + train.ANDROID_AUTO_ROLLOUT
+
+    def _wait_at(self, now, *releases, installs=(), **env):
+        with patch.object(train, "datetime", wraps=datetime) as clock, patch.dict(train.os.environ, env), patch.object(
+            train, "_android_installs", return_value=(dict(installs), 1000)
+        ):
+            clock.now.return_value = now
+            return train.android_weekly_hold({"track": "production", "releases": list(releases)}, self.CANDIDATE)
+
+    def test_a_second_wide_release_waits_seven_days_from_the_first_step(self):
+        began = datetime(2026, 12, 1, 20, 41, tzinfo=timezone.utc)
+        self.production["releases"][0]["name"] = self._seen("1.0.552", began)
+        with patch.object(train, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = began + timedelta(days=7, seconds=-1)
+            held = self.run_train()
+            self.client.edits().tracks().update.assert_not_called()
+            self.client.edits().delete.assert_called_once_with(packageName=promote.PACKAGE_NAME, editId="edit")
+            clock.now.return_value = began + timedelta(days=7)
+            self.assertIn("automatic review commit accepted", self.run_train())
+        self.assertEqual(
+            held,
+            "android=hold (1.0.554 (1340): weekly limit: 1.0.552 (1246) passed a 5% share 2026-12-01 20:41Z; "
+            "the next version may start 2026-12-08 20:41Z)",
+        )
+
+    def test_halted_1927_does_not_hold_1_0_622_and_the_week_runs_from_1877(self):
+        track = (
+            {"name": "1.0.618 (g:6b286d00,n:-) (daily rollout)", "versionCodes": ["1877"], "status": "completed"},
+            {"name": "1.0.621 (g:6b2c31dc,n:-) (daily rollout)", "versionCodes": ["1927"], "status": "halted",
+             "userFraction": 0.10},
+        )
+        reached = {1877: 159, 1901: 10, 1927: 7}  # Firebase, 2026-12-25, per 1000 phones
+        opens = datetime(2026, 12, 27, 20, 35, tzinfo=timezone.utc)
+        self.assertEqual(
+            self._wait_at(opens - timedelta(seconds=1), *track, installs=reached),
+            "weekly limit: 1.0.618 (1877) passed a 5% share 2026-12-20 20:35Z; the next version may start 2026-12-27 20:35Z",
+        )
+        self.assertIsNone(self._wait_at(opens, *track, installs=reached))
+
+    def test_what_counts_as_reaching_more_than_five_percent(self):
+        now = datetime(2026, 12, 10, tzinfo=timezone.utc)
+        base = {"name": self._seen("1.0.600", now - timedelta(days=30)), "versionCodes": ["1500"], "status": "completed"}
+
+        def release(status, share=None, name="1.0.610 (g:6b0f0000,n:-)"):
+            return {"name": name, "versionCodes": ["1600"], "status": status, **({"userFraction": share} if share else {})}
+
+        for label, latest, installs, counts in (
+            ("share of exactly 5%", release("inProgress", 0.05), {}, False),
+            ("share just above 5%", release("inProgress", 0.051), {}, True),
+            ("halted at 10%, exactly 5% of phones", release("halted", 0.10), {1600: 50}, False),
+            ("halted at 10%, more than 5% of phones", release("halted", 0.10), {1600: 51}, True),
+            ("100% by hand", release("completed"), {}, True),
+            ("draft", release("draft"), {}, False),
+        ):
+            with self.subTest(label):
+                hold = self._wait_at(now, base, latest, installs=installs)
+                (self.assertIn if counts else self.assertNotIn)("unknown when 1.0.610 (1600) passed a 5% share", str(hold))
+                self.assertEqual(hold is not None, counts)
+        # A replaced release leaves the track. Its phones still count.
+        self.assertIn("unknown when 1600 passed a 5% share", self._wait_at(now, base, installs={1600: 51}))
+        self.assertIsNone(self._wait_at(now, base, installs={1600: 50}))
+        self.assertIsNone(self._wait_at(now))
+
+    def test_a_commit_time_never_counts_as_the_start(self):
+        committed = datetime(2027, 1, 4, 9, tzinfo=timezone.utc)
+        stamp = f"{int(committed.timestamp()):08x}"
+        now = committed + timedelta(days=8)
+        for name in (f"1.0.622 (g:{stamp},n:-)", f"1.0.622 (g:{stamp},n:{stamp})" + train.ANDROID_AUTO_REVIEW,
+                     "1.0.622 (gate 2027-01-04-0900)", "1.0.622"):
+            sent = {"name": name, "versionCodes": ["1940"], "status": "completed"}
+            with self.subTest(name=name):
+                self.assertIn(
+                    "unknown when 1.0.622 (1940) passed a 5% share; record it in ANDROID_RELEASE_STARTED "
+                    "as 1.0.622/1940@YYYY-MM-DDTHH:MMZ", self._wait_at(now, sent),
+                )
+        # Held on Jan 4, live on Jan 8: the next version waits until Jan 15.
+        sent["name"] = f"1.0.622 (g:{stamp},n:-)"
+        live = {"ANDROID_RELEASE_STARTED": "1.0.622/1940@2027-01-08T10:00Z"}
+        self.assertIn("may start 2027-01-15 10:00Z", self._wait_at(datetime(2027, 1, 15, 9, 59, tzinfo=timezone.utc), sent, **live))
+        self.assertIsNone(self._wait_at(datetime(2027, 1, 15, 10, tzinfo=timezone.utc), sent, **live))
+        for value, problem in (
+            ("1.0.622/1940@2027-01-04T08:59Z", "in the future or before the release was committed"),
+            ("1.0.622/1940@2027-02-01T10:00Z", "in the future or before the release was committed"),
+            ("1.0.622/1941@2027-01-05T10:00Z", "another release"), ("1.0.623/1940@2027-01-05T10:00Z", "another release"),
+            ("1.0.622/1940@2027-01-05", "is not X.Y.Z/build@"), ("1.0.622/1940", "is not X.Y.Z/build@"),
+            ("1.0.622/1940@2027-01-05T10:00+03:00", "is not X.Y.Z/build@"),
+        ):
+            with self.subTest(value=value):
+                self.assertIn(problem, self._wait_at(now + timedelta(days=9), sent, ANDROID_RELEASE_STARTED=value))
+        # A time that the train saw itself wins over a recorded one.
+        seen = {**sent, "name": self._seen("1.0.622", now - timedelta(days=1))}
+        self.assertIn("passed a 5% share 2027-01-11 09:00Z", self._wait_at(now, seen, **live))
+
+    def test_unreadable_install_counts_or_codes_hold(self):
+        candidate = train.PlayCandidate("internal", "1.0.554", "1340")
+        with patch.object(train, "_android_installs", side_effect=train.release_health.ReleaseHealthError("stale")):
+            self.assertIn("cannot read how many phones each release reached", self.run_train())
+        self.client.edits().tracks().update.assert_not_called()
+        self.production["releases"][0]["versionCodes"] = ["x"]
+        self.assertIn("cannot read", train.android_weekly_hold(self.production, candidate))
+
+    def test_install_counts_need_fresh_firebase_sessions(self):
+        rows = [{"build": "1877", "installs": "1196", "total": "7539", "age_minutes": "3"},
+                {"build": None, "installs": "1", "total": "7539", "age_minutes": "3"}]
+        read = _ANDROID_INSTALLS.temp_original
+        with patch.object(train.release_health, "_query_crashlytics", return_value=rows) as query:
+            self.assertEqual(read(), ({1877: 1196}, 7539))
+            self.assertIn("INTERVAL 28 DAY", query.call_args.args[1])
+            for bad in ([], [{**rows[0], "age_minutes": "121"}]):
+                query.return_value = bad
+                with self.assertRaises(train.release_health.ReleaseHealthError):
+                    read()
+
+    def test_weekly_exception_needs_a_reason_and_the_exact_build(self):
+        self.production["releases"][0]["name"] = self._seen("1.0.552", datetime.now(timezone.utc))
+        for value in (
+            "1.0.554/1340", "1.0.554/1340>crash", "1.0.554/1340>crash: ", "1.0.554/1340>new design: nicer",
+            "1.0.554/1341>crash: ANR on start", "1.0.555/1340>crash: ANR on start", "true",
+        ):
+            with self.subTest(value=value), patch.dict(train.os.environ, {"ANDROID_WEEKLY_EXCEPTION": value}):
+                self.assertIn("does not match 1.0.554/1340>reason: text", self.run_train())
+        self.client.edits().tracks().update.assert_not_called()
+        candidate = train.PlayCandidate("internal", "1.0.554", "1340")
+        for reason in ("crash", "lost-recordings", "sign-in", "payment"):
+            with patch.dict(train.os.environ, {"ANDROID_WEEKLY_EXCEPTION": f"1.0.554/1340>{reason}: why"}):
+                self.assertIsNone(train.android_weekly_hold(self.production, candidate))
+        with patch.dict(train.os.environ, {"ANDROID_WEEKLY_EXCEPTION": "1.0.554/1340>crash: ANR on start"}):
+            self.assertIn("automatic review commit accepted", self.run_train())
+
+    def _slow_rollout(self, began, share, *steps):
+        """Run the ladder at the given ages in hours; return the last written release."""
+        stamp = f"{int(began.timestamp()):08x}"
+        release = {"name": f"1.0.1000 (g:{stamp},n:{stamp})" + train.ANDROID_AUTO_REVIEW,
+                   "versionCodes": ["1340"], "status": "inProgress", "userFraction": share}
+        for age, status, fraction in steps:
+            self.production["releases"] = [release]
+            self.lifecycle(release["name"], train.PLAY_PUBLISHED)
+            with patch.object(train, "datetime", wraps=datetime) as clock, patch.object(
+                train, "_observe_android_publication"
+            ):
+                clock.now.return_value = began + timedelta(hours=age)
+                train.run_android(dry_run=False, release_date="2026-12-07", advance_only=True)
+            release = self.client.edits().tracks().update.call_args.kwargs["body"]["releases"][0]
+            self.assertEqual((release["status"], release.get("userFraction")), (status, fraction))
+            # Play refuses longer names, and an 8-character version is the longest expected one.
+            self.assertLessEqual(len(release["name"]), 50)
+            self.assertEqual(train._notes_receipt_dt(release["name"]), began)
+        return release
+
+    def test_first_wide_step_survives_every_later_step_of_a_slow_rollout(self):
+        began = datetime(2026, 12, 1, 10, tzinfo=timezone.utc)
+        # Committed at 10%, seen live 30 hours later, then 50%, seen live, and 100%.
+        release = self._slow_rollout(began, 0.10, (30, "inProgress", 0.10), (72.5, "inProgress", 0.50),
+                                     (92.7, "inProgress", 0.50), (144.2, "completed", None))
+        late = train._wide_start_dt(release["name"]) - (began + timedelta(hours=30))
+        self.assertTrue(timedelta(0) <= late < timedelta(hours=3), late)
+        # Longer than ff hours: the start can only move later.
+        release = self._slow_rollout(began, 0.10, (1, "inProgress", 0.10), (400, "inProgress", 0.50))
+        self.assertEqual(len(release["name"] + "  "), 50 + 1)
+        self.assertEqual(train._wide_start_dt(release["name"]), began + timedelta(hours=400 - 255))
+
+    def test_a_step_at_or_below_five_percent_is_not_the_start(self):
+        began = datetime(2026, 12, 1, 10, tzinfo=timezone.utc)
+        release = self._slow_rollout(began, 0.05, (1, "inProgress", 0.05), (20, "inProgress", 0.10))
+        self.assertIsNone(train._wide_start_dt(release["name"]))
+        release = self._slow_rollout(began, 0.05, (1, "inProgress", 0.05), (20, "inProgress", 0.10), (22, "inProgress", 0.10))
+        self.assertEqual(train._wide_start_dt(release["name"]), began + timedelta(hours=22))
 
     def test_lifecycle_failure_after_commit_warns_without_repeating_submission(self):
         self.client.applications().tracks().releases().list().execute.side_effect = RuntimeError("403")
@@ -3514,6 +3831,7 @@ class AndroidAutomaticReviewTests(unittest.TestCase):
                     self.assertTrue(release["name"].endswith(train.ANDROID_AUTO_ROLLOUT))
                 else:
                     self.assertEqual(release["status"], "completed")
+            self.assertLess(train._wide_start_dt(release["name"]) - first_tick, timedelta(hours=1))
 
     def test_prompt_observation_discards_edit_when_an_operator_changes_the_fraction(self):
         name = STALE_RECEIPT_NAME + train.ANDROID_AUTO_REVIEW

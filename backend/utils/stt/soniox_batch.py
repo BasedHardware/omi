@@ -306,8 +306,8 @@ def transcribe(
                         response = client.request(method, BASE_URL + path, timeout=min(20, remaining), **kwargs)
                     except AdmissionRefused:
                         raise
-                    except Exception:
-                        if guard is not None and guard.refused():
+                    except Exception as error:
+                        if guard is not None and guard.refused(error):
                             raise SonioxBatchError('admission_refused') from None
                         if (method, path) == ('POST', '/transcriptions'):
                             submitted = True
@@ -432,8 +432,8 @@ async def transcribe_async(
                             )
                 except AdmissionRefused:
                     raise
-                except Exception:
-                    if guard is not None and guard.refused():
+                except Exception as error:
+                    if guard is not None and guard.refused(error):
                         raise AdmissionRefused() from None
                     if request_started and (method, path) == ('POST', '/transcriptions'):
                         submitted = True

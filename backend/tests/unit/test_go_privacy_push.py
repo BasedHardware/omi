@@ -1,11 +1,14 @@
 """Exercise the Python writer boundaries with no network or service credentials."""
 
+import io
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 from google.cloud import firestore
+from google.oauth2 import id_token
 
 from database import _client, account_deletion_grace, batch_go_privacy, batch_pipeline_privacy, users
 from database import batch_pipeline_purge, speaker_auto_enroll
@@ -42,11 +45,43 @@ def test_push_enabled_by_default_and_kill_switch_skips_io(destination, monkeypat
             'deleting': False,
             'purge_staging': True,
         },
+        read_timeout=5,
     )
     assert snapshot.call_count == 1
     monkeypatch.setenv('BATCH_GO_PRIVACY_PUSH_ENABLED', 'false')
     batch_go_privacy.push_owner_privacy(client, 'fixture')
     assert snapshot.call_count == send.call_count == 1
+
+
+@pytest.mark.parametrize(('answer_seconds', 'delivered'), [(4, True), (6, False)])
+def test_cloud_sync_switch_waits_for_a_slow_answer_but_never_longer(
+    destination, monkeypatch, caplog, answer_seconds, delivered
+):
+    client = MagicMock()
+    client.collection.return_value.document.return_value.get.return_value.to_dict.return_value = {
+        'go_revision': DatetimeWithNanoseconds.from_rfc3339('2026-12-04T13:00:00Z'),
+        'go_user_refused': True,
+    }
+    monkeypatch.setattr(users, 'get_data_plane_firestore_client', lambda: client)
+    monkeypatch.setattr(users, 'account_authority_writer_enabled', lambda: True)
+    monkeypatch.setattr(_client, 'run_transactional', lambda *args, **kwargs: (False, None))
+    monkeypatch.setattr(id_token, 'fetch_id_token', lambda request, audience: 'fixture-token')
+    waits = []
+
+    def answer(self, request, *, timeout, **kwargs):
+        waits.append(timeout)
+        if answer_seconds > timeout[1]:
+            raise requests.ReadTimeout('synthetic slow workerd')
+        response = requests.Response()
+        response.status_code, response.url, response.raw = 204, request.url, io.BytesIO()
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, 'send', answer)
+
+    users.set_user_private_cloud_sync_enabled('fixture', False)
+
+    assert waits == [(1, 5)]  # one attempt: at most 1 s to connect and 5 s for the answer
+    assert ('Go batch privacy push failed (ReadTimeout)' not in caplog.text) is delivered
 
 
 @pytest.mark.parametrize(
@@ -152,7 +187,7 @@ def test_deletion_push_failure_cannot_fail_committed_intent(destination, monkeyp
         'go_deleting': True,
     }
 
-    def broken_send(target, body):
+    def broken_send(target, body, *, read_timeout):
         commit.assert_called_once()
         assert body['deleting'] is True and body['state'] == 'refused'
         raise TimeoutError('synthetic notice failure')

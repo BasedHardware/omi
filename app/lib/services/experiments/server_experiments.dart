@@ -30,7 +30,7 @@ final class ServerExperiments {
 
   /// The experiments this build can show. The server assigns only the keys asked for, so a build that
   /// cannot show an experiment never joins it. Add the key in the change that adds its reader.
-  static const List<String> shown = [];
+  static const List<String> shown = ['pro-moments'];
 
   static const refreshEvery = Duration(minutes: 15);
   static const _storeKey = 'server_experiments.v1';

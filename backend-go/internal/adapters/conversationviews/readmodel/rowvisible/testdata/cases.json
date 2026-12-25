@@ -12763,6 +12763,924 @@
    "want": true
   },
   {
+   "case": "visible-uploaded-rule-discard-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-uploaded-rule-discard-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-deleted-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "deleted": true,
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-deleted-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "deleted": true,
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-deleted-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "deleted": true,
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-deleted-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "deleted": true,
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-failed-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "failed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-failed-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "failed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-failed-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "failed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-failed-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "failed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-processing-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-uploaded-rule-discard-processing-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-uploaded-rule-discard-processing-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-uploaded-rule-discard-processing-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-uploaded-rule-discard-recording-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "recording": true,
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-recording-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "recording": true,
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-recording-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "recording": true,
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-recording-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "recording": true,
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-no-session-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": null
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-no-session-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": null
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-no-session-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": null
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-uploaded-rule-discard-no-session-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": null
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-external-list-none",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": [
+     "session"
+    ],
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {},
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-external-list-presentation",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": [
+     "session"
+    ],
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "presentation": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "visible-uploaded-rule-discard-external-list-include-discarded",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": [
+     "session"
+    ],
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "include_discarded": true
+   },
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "visible-uploaded-rule-discard-external-list-show-held",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": [
+     "session"
+    ],
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "visible",
+   "options": {
+    "show_held": true
+   },
+   "origin": "boundary",
+   "want": false
+  },
+  {
    "case": "detail-control-omitted",
    "fields": {
     "created_at": {
@@ -20555,6 +21473,663 @@
    "include_discarded": false,
    "origin": "boundary",
    "want": true
+  },
+  {
+   "case": "detail-uploaded-rule-discard-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-uploaded-rule-discard-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-uploaded-rule-discard-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-deleted-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "deleted": true,
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-deleted-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "deleted": true,
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-deleted-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "deleted": true,
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-failed-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "failed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-failed-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "failed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-failed-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "failed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-processing-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-uploaded-rule-discard-processing-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-uploaded-rule-discard-processing-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "processing",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-uploaded-rule-discard-recording-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "recording": true,
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-recording-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "recording": true,
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-recording-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": "session"
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "recording": true,
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-no-session-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": null
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-no-session-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": null
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-uploaded-rule-discard-no-session-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": {
+     "from_segments_client_session_id": null
+    },
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-external-list-omitted",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": [
+     "session"
+    ],
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": null,
+   "origin": "boundary",
+   "want": false
+  },
+  {
+   "case": "detail-uploaded-rule-discard-external-list-true",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": [
+     "session"
+    ],
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": true,
+   "origin": "boundary",
+   "want": true
+  },
+  {
+   "case": "detail-uploaded-rule-discard-external-list-false",
+   "fields": {
+    "created_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "external_data": [
+     "session"
+    ],
+    "finished_at": {
+     "$t": "2026-12-14T04:10:00.123456Z"
+    },
+    "relevance_decision": {
+     "decided_by": "rule",
+     "reason": "filler_only",
+     "verdict": "discard"
+    },
+    "started_at": {
+     "$t": "2026-12-14T04:00:00.123456Z"
+    },
+    "status": "completed",
+    "structured": {
+     "overview": "We agreed the budget.",
+     "title": "Budget review"
+    }
+   },
+   "fn": "detail",
+   "include_discarded": false,
+   "origin": "boundary",
+   "want": false
   },
   {
    "case": "scout-none-rec0-home0",

@@ -223,7 +223,6 @@ class AppReviewConfigReason(StrEnum):
     UNKNOWN = 'unknown'
     CREDENTIALS_UNAVAILABLE = 'credentials_unavailable'
     STORE_API_ERROR = 'store_api_error'
-    RECONCILIATION_REPAIR = 'reconciliation_repair'
     LIVE_HIDE_CLEARED = 'live_hide_cleared'
     SUBMISSION_TOKEN_UNAVAILABLE = 'submission_token_unavailable'
     SUBMISSION_TOKEN_REJECTED = 'submission_token_rejected'

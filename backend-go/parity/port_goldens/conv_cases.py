@@ -1187,6 +1187,108 @@ def detail_cases() -> list[dict]:
     ]
 
 
+def disclosure_cases() -> list[dict]:
+    """A V3 card whose recordings lost time, lost their audio or cannot be verified
+    (media_disclosure.project_card and pairing_allows). Every line, title and summary is invented."""
+    poll = [['status_poll', '1']]
+    out = []
+
+    def span(start, end, **extra):
+        return dict(extra, start=BASE + timedelta(seconds=start), end=BASE + timedelta(seconds=end))
+
+    def add(name, recordings, *, card=None, marked=(), user=None, query=None, note='', opened=False):
+        """One card c over `recordings` (id -> stored fields, None for a missing document)."""
+        owner = Owner(f'uid-test-conv-cut-{name}')
+        owner.docs[f'users/{owner.uid}'].update(user or {'created_at': BASE - timedelta(days=30)})
+        fields = {'v3_derived': True, 'v3_recording_ids': list(recordings), 'source': 'omi', **(card or {})}
+        owner.row('c', BASE, **fields)
+        for rid, over in recordings.items():
+            if over is not None and '/' not in rid:
+                owner.row(rid, BASE, segments=0, **{'recording': True, 'source': 'omi', **over})
+        for cid in marked:
+            owner.put(f'users/{owner.uid}/deleted_conversations/{cid}', {'conversation_id': cid, 'deleted_at': CLOCK})
+        item = detail(f'detail-poll-cut-{name}', owner, 'c', poll + (query or []), note=note)
+        out.append(item)
+        if opened:
+            out.append(open_variant(item))
+
+    mine = lambda start, end: span(start, end, conversation_id='c')  # noqa: E731
+    other = lambda start, end: span(start, end, conversation_id='n')  # noqa: E731
+    whole = {'claims': [mine(0, 7)]}
+    kept = {'claims': [mine(0, 2.2), mine(4.8, 7)]}
+    gap = {'transcript_segments': _cut_lines((0, 2), (5, 7))}
+    add('whole', {'r': whole}, note='nothing deleted: the stored card', opened=True)
+    add('middle', {'r': {**kept, 'deleted_spans': [span(2.2, 4.8)]}}, note='the middle line is gone', opened=True)
+    add('across', {'r': {**whole, 'deleted_spans': [span(4, 5.5)]}}, note='a cut across two lines drops both')
+    add('all', {'r': {**whole, 'deleted_spans': [span(-1, 8)]}}, note='nothing left: 404', opened=True)
+    add('elsewhere', {'r': {**whole, 'deleted_spans': [span(20, 30)]}}, note='a cut outside the card hides nothing')
+    add('broken-span', {'r': {**whole, 'deleted_spans': [{'start': BASE}]}}, note='unreadable deletion: 404')
+    add('neighbour-deleted', {'r': {'claims': [mine(0, 7), other(2.2, 4.8)]}}, marked=['n'], note='intent only')
+    add('neighbour-live', {'r': {'claims': [*kept['claims'], other(2.2, 4.8)]}}, note='the owner has both cards')
+    add('gone', {'r': None}, note='legacy: text and title without the other stored fields', opened=True)
+    add('gone-marked', {'r': None}, marked=['r'])
+    add('unnamed', {'r': {'claims': [other(0, 7)]}}, note='the recording does not name the card')
+    add('unnamed-cut', {'r': {'claims': [], 'deleted_spans': [span(1, 2)]}})
+    add('purging', {'r': {**whole, 'v3_audio_purge_pending': True}})
+    add('half-locked', {'r': {'claims': [mine(0, 4.6)]}, 's': {
+        'claims': [mine(4.6, 7)], 'is_locked': True, 'started_at': BASE + timedelta(seconds=4.6)}})  # fmt: skip
+    add('pause', {'r': {'claims': [mine(0, 2)]}, 's': {'claims': [mine(5, 7)]}}, card=gap, note='silence is no cut')
+    add('hole', {'r': {'claims': [mine(0, 2), mine(5, 7)]}}, card=gap, note='a hole in one recording is a cut')
+    add('merged', {'a': {'deleted': True, 'sync_merged_into': 'b'}, 'b': {**whole, 'sync_merged_from': ['a']}},
+        card={'v3_recording_ids': ['a']})  # fmt: skip
+    add(
+        'merged-unproven',
+        {'a': {'deleted': True, 'sync_merged_into': 'b'}, 'b': whole},
+        card={'v3_recording_ids': ['a']},
+    )
+    add('bad-id', {'x/y': None})
+    add(
+        'source-other',
+        {'r': {**whole, 'deleted_spans': [span(4, 5.5)]}},
+        card={'source': 'friend'},
+        query=[['source', 'omi']],
+    )
+    add('source-omi', {'r': {**whole, 'deleted_spans': [span(4, 5.5)]}}, query=[['source', 'omi']])
+    add('discarded', {'r': {**whole, 'deleted_spans': [span(4, 5.5)]}}, card={'discarded': True},
+        query=[['include_discarded', 'false']])  # fmt: skip
+    add('deferred', {'r': {**whole, 'deleted_spans': [span(4, 5.5)]}}, card={'deferred': True}, opened=True,
+        note='a reduced card is never enriched')  # fmt: skip
+    add('card-purging', {}, card={'v3_audio_purge_pending': True})
+    add('card-erased', {}, card={'v3_audio_erased': True})
+    late = {'created_at': BASE + timedelta(hours=1)}
+    untrusted = {'capture_time_trust': 'untrusted', 'client_device_id': 'Synthetic-Device'}
+    device = hashlib.sha256(b'synthetic-device').hexdigest()[:32]
+    add('untrusted', {}, card=untrusted)
+    add('untrusted-early', {}, card=untrusted, user=late, note='captured before the account: 404')
+    add('untrusted-skew', {}, card=untrusted, user={'created_at': BASE + timedelta(minutes=14)})
+    add('untrusted-device', {}, card=untrusted, user={
+        **late, 'paired_pendants': {device: {'first_paired_at': BASE - timedelta(days=1)}}})  # fmt: skip
+    add('untrusted-ended', {}, card={**untrusted, 'manual_end': True}, user=late)
+    add('untrusted-recording', {'r': {**whole, **untrusted}}, user=late, note='the recording is withheld')
+    silent = {'transcript_segments': [], 'structured': {'title': 'No speech detected'}}
+    add('silent', {'r': whole}, card=silent, note='a Finish with no speech is the stored card', opened=True)
+    add('live-late-claim', {'r': {'claims': [mine(0.5, 7)]}}, card={
+        'status': 'in_progress', 'tile_state': 'live', 'structured': {'title': '', 'overview': ''}},
+        note='still recording: the first claim starts after the card')  # fmt: skip
+    add('emptied', {'r': whole}, card={'transcript_segments': []}, note='notes without their lines: 404')
+    add('silent-middle', {'r': {**whole, 'deleted_spans': [span(2.2, 4.8)]}}, card=silent, note='nothing left: 404')
+    return out
+
+
+def _cut_lines(*spans) -> list[dict]:
+    return [
+        {
+            'id': f'c-s{n}',
+            'text': f'Synthetic line {n}.',
+            'speaker': 'SPEAKER_00',
+            'is_user': True,
+            'start': a,
+            'end': b,
+        }
+        for n, (a, b) in enumerate(spans)
+    ]
+
+
 DERIVED = {
     f'{UNIT}-home-cutoff-absent-auto': (
         'Python certifies and creates users/{uid}/home_list_index/cutoff on first use (a write Go does not make, '
@@ -1226,6 +1328,7 @@ def main(argv: list[str]) -> int:
     )
     cases += [open_variant(item) for item in cases if item['id'].startswith(f'{UNIT}-detail-poll-')]
     cases += capture_owners(certified=True)
+    cases += disclosure_cases()  # last, as above: they draw nonces too
     seen = set()
     written = 0
     for item in cases:

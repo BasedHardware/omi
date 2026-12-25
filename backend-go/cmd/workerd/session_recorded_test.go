@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,7 +59,7 @@ func TestAPhoneKeepsAudioThatWasAlreadyRecorded(t *testing.T) {
 				t.Fatalf("release = %+v", got)
 			}
 			for range 2 {
-				if status, withheld := f.status(repeat); status.Status != "queued" || status.Reason != "allowance_held" || status.Failed != 0 || withheld {
+				if status, withheld := f.status(repeat); status.Status != "processing" || status.Reason != "batch_unit_held" || status.Failed != 0 || status.PollAfter != 300000 || withheld {
 					t.Fatalf("the phone would drop or resend its copy: %+v withheld %t", status, withheld)
 				}
 				if finished, err := f.gpu.store.Finished(t.Context(), []sessionstore.Upload{{UID: "owner", Handle: repeat}}); err != nil || finished != nil {
@@ -69,7 +70,7 @@ func TestAPhoneKeepsAudioThatWasAlreadyRecorded(t *testing.T) {
 					t.Fatal("repeated audio was transcribed after a resend")
 				}
 			}
-			if status, _ := f.status(other); status.Reason == "allowance_held" || status.Failed != 0 {
+			if status, _ := f.status(other); status.Reason != "" || status.Failed != 0 {
 				t.Fatalf("the other clip = %+v", status)
 			}
 			// A failure, before the vendor or after, and a deleted recording are over for the phone all the same.
@@ -80,7 +81,7 @@ func TestAPhoneKeepsAudioThatWasAlreadyRecorded(t *testing.T) {
 				`UPDATE sessions SET deleted_at=now()`:                                            `UPDATE sessions SET deleted_at=NULL`,
 			} {
 				f.exec(over + repeated)
-				if status, _ := f.status(repeat); status.Failed != 1 || status.Reason == "allowance_held" {
+				if status, _ := f.status(repeat); status.Failed != 1 || strings.HasSuffix(status.Reason, "_held") {
 					t.Fatalf("%s: %+v", over, status)
 				}
 				if finished, err := f.gpu.store.Finished(t.Context(), []sessionstore.Upload{{UID: "owner", Handle: repeat}}); err != nil || len(finished) != 1 {
@@ -93,6 +94,28 @@ func TestAPhoneKeepsAudioThatWasAlreadyRecorded(t *testing.T) {
 				t.Fatalf("given back = %+v", got)
 			}
 		})
+	}
+}
+
+// One upload brought a repeated clip and one that still waits for minutes: a plan does release the
+// second, so the phone reads the whole upload as waiting for it.
+func TestARepeatedClipNextToAHeldOneStillWaitsForAPlan(t *testing.T) {
+	f := newRecordedFixture(t)
+	upload := f.mustSend(0, clipAt(handoverKeyStart), clipAt(handoverKeyStart+7200)).Handle
+	f.exec(`UPDATE session_chunks SET state='failed',settled_at=now(),metadata=metadata||'{"already_recorded":10}' WHERE capture_start_s=` + strconv.Itoa(handoverKeyStart))
+	if status, _ := f.status(upload); status.Status != "queued" || status.Reason != "allowance_held" || status.Failed != 0 {
+		t.Fatalf("status = %+v", status)
+	}
+}
+
+// Next to a clip that is finished no plan has anything left to release, so the upload does not wait for one.
+func TestARepeatedClipNextToAFinishedOneIsNotWaiting(t *testing.T) {
+	f := newRecordedFixture(t)
+	upload := f.mustSend(0, clipAt(handoverKeyStart), clipAt(handoverKeyStart+7200)).Handle
+	f.exec(`UPDATE session_chunks SET state='failed',settled_at=now(),metadata=metadata||'{"already_recorded":10}' WHERE capture_start_s=` + strconv.Itoa(handoverKeyStart))
+	f.exec(`UPDATE session_chunks SET state='silent',session_id=NULL,settled_at=now() WHERE capture_start_s>` + strconv.Itoa(handoverKeyStart))
+	if status, _ := f.status(upload); status.Status != "processing" || status.Reason != "batch_unit_held" || status.Processed != 1 || status.Failed != 0 {
+		t.Fatalf("status = %+v", status)
 	}
 }
 

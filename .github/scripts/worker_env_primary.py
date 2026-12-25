@@ -42,6 +42,11 @@ ALLOWLIST = {
         "- {name: BUCKET_AUDIO_DERIVED, value: {{ .Values.audioDerivedBucket | quote }}}",
         re.compile(r"[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]"),
     ),
+    "BUCKET_PRIVATE_CLOUD_SYNC": (
+        "privateCloudSyncBucket",
+        "- {name: BUCKET_PRIVATE_CLOUD_SYNC, value: {{ .Values.privateCloudSyncBucket | quote }}}",
+        re.compile(r"[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]"),
+    ),
     # SCA-5987 Track 1A: GPU spend admission host; only backend-integration or backend-sync.
     "BATCH_PIPELINE_ADMISSION_API_URL": (
         "admissionApiUrl",

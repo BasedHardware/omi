@@ -555,3 +555,25 @@ def test_account_and_audio_follow_the_same_card_links(export_env, monkeypatch, c
     current = ExportAudio()
     list(dsar_export._export_chunks('owner-synth', audio=current, recheck=True))
     assert current.allowed() == audio.allowed() and current.complete == audio.complete
+
+
+@pytest.mark.parametrize('path', ['app', 'stream', 'dsar'])
+def test_export_does_not_name_a_conversation_whose_erasure_waits(export_env, monkeypatch, path):
+    # A card may list a recording it holds no claim on, so the recording is still exported whole.
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    row = _doc('source', started_at=start, quarantined=False, recording=True)
+    row.update(
+        capture_time_trust='trusted',
+        claims=[dict(conversation_id='survivor', start=start, end=row['finished_at'])],
+        send_blocked_spans=[dict(conversation_id='gone', start=start, end=start + timedelta(seconds=15))],
+    )
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', lambda uid, cid: cid == 'gone')
+    export_env(start - timedelta(days=1), {}, [row])
+    read = dict(
+        app=data_export.iter_user_data_export,
+        stream=data_export.iter_user_data_export_streaming,
+        dsar=dsar_export._export_chunks,
+    )[path]
+    body = ''.join(read('owner-synth'))
+    assert [exported['id'] for exported in json.loads(body)['conversations']] == ['source']
+    assert 'send_blocked_spans' not in body and '"gone"' not in body

@@ -184,6 +184,7 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
         {
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
+            "SYNC_BACKFILL_MAX_AGE_SECONDS",
             # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
             # pusher drops ~30k zero omi_fallback_total series.
             "OMI_FALLBACK_STT_ZERO_BASELINE",
@@ -325,6 +326,7 @@ LISTEN_ONLY_ALLOWED: dict[str, frozenset[str]] = {
             "BATCH_ALLOWANCE_LEGACY_PERIOD_ENABLED",
             # Listen mounts sync upload admission; pusher never accepts sync filenames.
             "SYNC_FUTURE_CAPTURE_CLAMP_ENABLED",
+            "SYNC_BACKFILL_MAX_AGE_SECONDS",
             # SCA-3881: only backend-listen builds the 860-child STT zero baseline;
             # pusher drops ~30k zero omi_fallback_total series.
             "OMI_FALLBACK_STT_ZERO_BASELINE",

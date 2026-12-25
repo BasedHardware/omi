@@ -8,13 +8,14 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterable, List, Optional, Set, cast
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, cast
 
 from google.api_core.exceptions import NotFound
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
 from database._client import get_firestore_client, run_transactional
+from database.conversation_markers import deleted_ids
 from database.document_ids import system_folder_doc_id
 from database.firestore_transaction_retry import run_with_transaction_contention_retry
 from database.ports.base import MutationConflict, Page, RevisionConflict
@@ -29,10 +30,69 @@ from database.ports.folders import (
 
 logger = logging.getLogger(__name__)
 
+# Rows one storage read of a folder page fetches at most; hidden rows are passed over in further reads.
+_FOLDER_SCAN_ROWS = 100
+# Copies one batch read fetches at most, and what the count needs of them.
+_COPY_READ_ROWS = 300
+_COPY_COUNT_FIELDS = (
+    'folder_id',
+    'folder_user_set',
+    'discarded',
+    'recording',
+    'deleted',
+    'dream_duplicate_of',
+    'status',
+    'pre_pairing_quarantined',
+)
+
 
 def _typed_doc(doc: Any) -> Dict[str, Any]:
     raw: object = doc.to_dict()
     return cast(Dict[str, Any], raw) if isinstance(raw, dict) else {}
+
+
+def counts_in_folder(row: dict[str, Any]) -> bool:
+    """One row's part in ``conversation_count``; must match the layers ``_count`` subtracts."""
+    return row.get('discarded') is False and not (
+        row.get('recording')
+        or row.get('deleted')
+        or row.get('dream_duplicate_of')
+        or row.get('status') == 'failed'
+        or row.get('pre_pairing_quarantined')
+    )
+
+
+def copy_ids(row: Mapping[str, Any]) -> list[str]:
+    """The conversations cut from a raw recording."""
+    claims = row.get('claims') if row.get('recording') else None
+    found = [claim.get('conversation_id') for claim in claims or [] if isinstance(claim, dict)]
+    return [cid for cid in dict.fromkeys(found) if cid]
+
+
+def filed_by_source(copy: Mapping[str, Any], folder_id: str) -> bool:
+    """Whether a copy is listed in its converted source's folder.
+
+    The v3 conversion leaves ``folder_id`` on the hidden source and gives the copy none, so without
+    this a living conversation would vanish from its folder. A copy the owner filed (or took out of
+    every folder) follows that choice, and one already stored in this folder is listed as itself.
+    """
+    return not copy.get('folder_user_set') and copy.get('folder_id') != folder_id
+
+
+def with_copies(
+    rows: Iterable[tuple[str, dict[str, Any]]], copies: Mapping[str, dict[str, Any]], folder_id: str, shown: Set[str]
+) -> list[tuple[str, dict[str, Any]]]:
+    """Folder rows with every raw recording replaced, in its place, by its copies not ``shown`` yet."""
+    result: list[tuple[str, dict[str, Any]]] = []
+    for row_id, row in rows:
+        if not row.get('recording'):
+            result.append((row_id, row))
+            continue
+        for cid in copy_ids(row):
+            if cid in copies and cid not in shown and filed_by_source(copies[cid], folder_id):
+                shown.add(cid)
+                result.append((cid, {**copies[cid], 'folder_id': copies[cid].get('folder_id') or folder_id}))
+    return result
 
 
 def _order_key(value: Any) -> tuple:
@@ -272,8 +332,7 @@ class FirestoreFolders:
                     'update',
                     self.ref.document(target_folder_id),
                     {
-                        'conversation_count': target_count
-                        + sum(_typed_doc(s).get('discarded') is False for s in snapshots),
+                        'conversation_count': target_count + sum(counts_in_folder(_typed_doc(s)) for s in snapshots),
                         'revision': firestore.Increment(2),
                     },
                 )
@@ -342,30 +401,96 @@ class FirestoreFolders:
         write_port_mutation(self.owner, self.transaction, mutation_id, digest, 'folders', '')
         return rows
 
+    def _copies(
+        self, recordings: Iterable[dict[str, Any]], fields: Iterable[str] | None = None
+    ) -> dict[str, dict[str, Any]]:
+        """Stored copies of these raw recordings by id; one that no longer exists is left out."""
+        ref = self.owner.collection('conversations')
+        ids = list(dict.fromkeys(cid for row in recordings for cid in copy_ids(row)))
+        options = {'transaction': self.transaction} if self.transaction is not None else {}
+        found: dict[str, dict[str, Any]] = {}
+        for start in range(0, len(ids), _COPY_READ_ROWS):
+            refs = [ref.document(cid) for cid in ids[start : start + _COPY_READ_ROWS]]
+            for doc in self.client.get_all(refs, field_paths=fields, **options):
+                if doc.exists:
+                    found[doc.id] = _typed_doc(doc)
+        return found
+
     def conversations_in_folder(
         self, folder_id: str, *, limit: int = 100, offset: int = 0, include_discarded: bool = False
     ) -> list[dict]:
+        """One page of the conversations a person may see, newest first.
+
+        ``limit`` and ``offset`` count visible rows. A raw recording, a deleted conversation or any
+        other hidden row is passed over, so it neither shortens a page nor shifts the next one. The
+        source of a converted conversation gives its place to the copies cut from it.
+        """
+        # database.conversations imports this module.
+        from database.conversations import is_visible_conversation
+
         query = self.owner.collection('conversations').where(filter=FieldFilter('folder_id', '==', folder_id))
         if not include_discarded:
             query = query.where(filter=FieldFilter('discarded', '==', False))
-        query = query.order_by('created_at', direction=firestore.Query.DESCENDING).offset(offset).limit(limit)
-        rows = []
-        for doc in self._stream(query):
-            data = _typed_doc(doc)
-            if not data.get('deleted'):
-                rows.append({**data, 'id': doc.id})
-        return rows
+        query = query.order_by('created_at', direction=firestore.Query.DESCENDING)
+        rows: list[dict] = []
+        shown: Set[str] = set()
+        wanted = offset + limit
+        size, last = min(wanted, _FOLDER_SCAN_ROWS), None
+        while len(rows) < wanted:
+            page = query if last is None else query.start_after(last)
+            docs = list(self._stream(page.limit(size)))
+            stored = [(doc.id, _typed_doc(doc)) for doc in docs]
+            visible = [
+                {**data, 'id': row_id}
+                for row_id, data in with_copies(stored, self._copies(row for _, row in stored), folder_id, shown)
+                if is_visible_conversation(data, include_discarded=include_discarded, presentation=True)
+            ]
+            gone = deleted_ids(self.space_id, [row['id'] for row in visible], client=self.client)
+            rows.extend(row for row in visible if row['id'] not in gone)
+            if len(docs) < size:
+                break
+            size, last = _FOLDER_SCAN_ROWS, docs[-1]
+        return rows[offset:wanted]
 
     def _count(self, folder_id: str) -> int:
-        query = (
-            self.owner.collection('conversations')
-            .where(filter=FieldFilter('folder_id', '==', folder_id))
-            .where(filter=FieldFilter('discarded', '==', False))
+        """Conversations the default folder list shows, without reading the ordinary ones.
+
+        Raw recordings are read for the copies that stand in for them. The other hidden rows are few
+        and can carry several marks, so they are united by id.
+        Short bridge holds stay counted: nothing refreshes the count when one ends.
+        """
+        conversations = self.owner.collection('conversations')
+        listed = conversations.where(filter=FieldFilter('folder_id', '==', folder_id)).where(
+            filter=FieldFilter('discarded', '==', False)
         )
-        result = (
-            query.count().get(transaction=self.transaction) if self.transaction is not None else query.count().get()
-        )
-        return int(result[0][0].value or 0)
+
+        def total(query: Any) -> int:
+            result = (
+                query.count().get(transaction=self.transaction) if self.transaction is not None else query.count().get()
+            )
+            return int(result[0][0].value or 0)
+
+        hidden: Set[str] = set()
+        for layer in (
+            listed.where(filter=FieldFilter('deleted', '==', True)),
+            listed.where(filter=FieldFilter('pre_pairing_quarantined', '==', True)),
+            listed.where(filter=FieldFilter('status', '==', 'failed')),
+            # Owner-wide, like the shared conversation count: with a folder it would need its own index.
+            conversations.where(filter=FieldFilter('dream_duplicate_of', '>', '')),
+        ):
+            for doc in self._stream(layer.select(['folder_id', 'discarded', 'recording'])):
+                row = _typed_doc(doc)
+                if row.get('folder_id') == folder_id and row.get('discarded') is False and not row.get('recording'):
+                    hidden.add(doc.id)
+        recordings = [
+            _typed_doc(doc)
+            for doc in self._stream(
+                listed.where(filter=FieldFilter('recording', '==', True)).select(['recording', 'claims'])
+            )
+        ]
+        copies = self._copies(recordings, _COPY_COUNT_FIELDS).values()
+        standing_in = sum(counts_in_folder(copy) and filed_by_source(copy, folder_id) for copy in copies)
+        return max(0, total(listed) - len(recordings) - len(hidden)) + standing_in
 
     def refresh_conversation_count(
         self, folder_id: str, *, expected_revision: int | None = None, mutation_id: str | None = None
@@ -463,7 +588,7 @@ class FirestoreFolders:
         deltas: dict[str, int] = {}
         for doc in docs:
             data = _typed_doc(doc)
-            if data.get('discarded') is False:
+            if counts_in_folder(data):
                 old = data.get('folder_id')
                 if old:
                     deltas[old] = deltas.get(old, 0) - 1

@@ -204,6 +204,8 @@ env:
     value: "false"
   - name: UNLIMITED_V2_BACKFILL_HOURS_CAP_HOURS
     value: "24"
+  - name: SYNC_BACKFILL_MAX_AGE_SECONDS
+    value: "2592000"
   - name: DEMAND_PROCESSING_ENABLED
     value: "false"
   - name: DEMAND_PROCESSING_LAZY_ENABLED

@@ -60,6 +60,9 @@ spec:
                 - {name: PUSHER_PROJECTION_DEBT_DURABLE_ENABLED, value: {{ $repair.projectionDebtDurableEnabled | quote }}}
                 - {name: RECORD_PROJECTION_SWEEP_ENABLED, value: {{ $root.Values.recordProjectionRebuild.sweepEnabled | quote }}}
                 - {name: BUCKET_BATCH_PIPELINE, value: {{ $root.Values.bucket | quote }}}
+                {{- if $root.Values.privateCloudSyncBucket }}
+                - {name: BUCKET_PRIVATE_CLOUD_SYNC, value: {{ $root.Values.privateCloudSyncBucket | quote }}}
+                {{- end }}
                 - {name: HOME, value: /tmp}
                 - name: ENCRYPTION_SECRET
                   valueFrom:

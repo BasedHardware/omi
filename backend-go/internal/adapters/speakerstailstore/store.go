@@ -152,12 +152,19 @@ func get(tx *docstore.Tx, uid string, path ...string) (docstore.Ref, row, error)
 	return ref, m, nil
 }
 
+// conversation refuses what the owner cannot see. A raw recording can still hold deleted words.
+// Python admits one while it is live and trims the answer (speaker_assignment_access.py); port
+// that before these routes serve a phone.
 func conversation(tx *docstore.Tx, uid, id string) (docstore.Ref, row, error) {
 	ref, m, err := get(tx, uid, "conversations", id)
 	if err != nil {
 		return ref, nil, err
 	}
-	if len(m) == 0 || m["deleted"] == true {
+	_, marker, err := get(tx, uid, "deleted_conversations", id)
+	if err != nil {
+		return ref, nil, err
+	}
+	if len(m) == 0 || m["deleted"] == true || m["recording"] == true || len(marker) > 0 {
 		return ref, nil, api.ErrMissing
 	}
 	if m["is_locked"] == true {
@@ -218,7 +225,7 @@ func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, er
 	uid := c.Tenant()
 	src := ClipSource{Window: w}
 	err := s.Docs.FencedRead(ctx, c, uid, func(tx *docstore.Tx) error {
-		ref, e := docstore.Doc("users", uid, "conversations", w.ConversationID)
+		ref, _, e := conversation(tx, uid, w.ConversationID)
 		if e != nil {
 			return e
 		}
@@ -226,12 +233,6 @@ func (s *Store) Clip(ctx context.Context, c apix.Call, w api.Window) ([]byte, er
 		version, e := tx.GetVersion(ref, &m)
 		if e != nil {
 			return e
-		}
-		if version.IsZero() || m["deleted"] == true {
-			return api.ErrMissing
-		}
-		if m["is_locked"] == true {
-			return api.ErrLocked
 		}
 		if (w.PromptID == nil) != (w.EvidenceID == nil) {
 			return api.ErrStale

@@ -16,7 +16,7 @@ from config.batch_pipeline import provider_backlog_release_closed, provider_back
 from config.policy.kill_switches import kill_switch
 from config.batch_pipeline_backlog_release import WriterConfig
 from database.firestore_transaction_retry import is_transaction_retry_failure
-from utils.batch_pipeline.backlog_release import Gate, TOKENS_USED, WINDOW
+from utils.batch_pipeline.backlog_release import Gate, HEARTBEAT_SECONDS, TOKENS_USED, WINDOW
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +91,8 @@ class HeartbeatAuthority:
                 return None
             # An expired lease cannot introduce a second clock within the old
             # heartbeat's validity. Wait a full gate lifetime on takeover.
-            if lease is not None and lease['holder'] != self.holder and gate and now - gate.updated_at < 180:
+            foreign = lease is not None and lease['holder'] != self.holder
+            if foreign and gate and now - gate.updated_at < HEARTBEAT_SECONDS:
                 return None
             window = gate.window if gate else int(now // 3600)
             used = gate.tokens_used if gate else 0

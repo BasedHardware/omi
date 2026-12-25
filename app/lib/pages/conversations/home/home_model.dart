@@ -103,6 +103,17 @@ final class HomeLockedRow extends HomeRow {
   String get key => 'locked_${day.toIso8601String()}';
 }
 
+/// The notes of one day that are older than the free plan shows. Nothing waits: they are hidden, not queued.
+final class HomeOlderNotesRow extends HomeRow {
+  const HomeOlderNotesRow({required this.day, required this.count});
+
+  final DateTime day;
+  final int count;
+
+  @override
+  String get key => 'older_${day.toIso8601String()}';
+}
+
 @immutable
 class HomeDay {
   const HomeDay(this.date, this.rows);
@@ -230,6 +241,7 @@ HomeModel buildHome(HomeInputs i) {
 
   final liveId = i.defaultView && usableLiveConversation(i.live) ? i.live!.id : null;
   final lockedByDay = <DateTime, List<ServerConversation>>{};
+  final olderByDay = <DateTime, List<DateTime>>{};
   var index = 0;
   final seen = <String>{};
   for (final c in i.listed) {
@@ -241,11 +253,19 @@ HomeModel buildHome(HomeInputs i) {
       continue;
     }
     final day = homeDay(_startOf(c));
+    if (i.defaultView && c.isOlderThanPlan) {
+      (olderByDay[day] ??= []).add(_startOf(c));
+      continue;
+    }
     if (i.defaultView && c.isLocked) {
       (lockedByDay[day] ??= []).add(c);
       continue;
     }
     add(day, _startOf(c), HomeConversationRow(c, index: at));
+  }
+
+  for (final MapEntry(key: day, value: starts) in olderByDay.entries) {
+    add(day, starts.reduce((a, b) => a.isAfter(b) ? a : b), HomeOlderNotesRow(day: day, count: starts.length));
   }
 
   if (i.defaultView) {

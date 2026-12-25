@@ -660,7 +660,7 @@ WITNESSES: dict[str, CallerWitness] = {
             _run_main_count,
         ),
         CallerWitness(
-            'routers/conversations.py:_browse_speaker_conversations:database.conversation_scan.speaker_browse_scan',
+            'routers/conversations.py:_browse_speaker_conversations.verified_rows:database.conversation_scan.speaker_browse_scan',
             'database.conversation_scan.speaker_browse_scan',
             'database.conversation_scan.speaker_browse_scan',
             ('speaker-search-fallback-recipe',),

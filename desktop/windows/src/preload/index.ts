@@ -494,6 +494,7 @@ const omi: OmiBridgeApi = {
     ipcRenderer.on('rewind:settings', listener)
     return () => ipcRenderer.removeListener('rewind:settings', listener)
   },
+  rewindSetAccount: (uid: string | null) => ipcRenderer.invoke('rewind:setAccount', uid),
   rewindGetCaptureDirective: () => ipcRenderer.invoke('rewind:getCaptureDirective'),
   onRewindCaptureDirective: (cb: (d: RewindCaptureDirective) => void) => {
     const listener = (_e: unknown, d: RewindCaptureDirective): void => cb(d)

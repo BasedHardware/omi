@@ -72,6 +72,7 @@ def deleted_ids(
 ) -> set[str]:
     from database._client import db
     from database.firestore_retry import FIRESTORE_NO_RETRY
+    from utils.observability.home_reads import marker_retry
 
     unique: dict[str, None] = {}
     for key in ids:
@@ -114,8 +115,11 @@ def deleted_ids(
             # An expired transcript parent cannot authorize even a retry.
             limit = min(timeout_limit, read_deadline.remaining()) if read_deadline is not None else timeout_limit
             try:
+                retry_batch = attempt and not probe
                 if probe:
                     timeout = min(limit, _marker_timeout(budget))
+                    if attempt:
+                        marker_retry()
                     if not has_markers(uid, client=client, budget=budget, timeout_limit=timeout):
                         if budget is not None:
                             budget.visibility_pending = False
@@ -127,6 +131,8 @@ def deleted_ids(
                 if budget is not None:
                     # Reserve the worst case including retries before issuing the query.
                     budget.charge(len(refs))
+                if retry_batch:
+                    marker_retry()
                 if grouped:
                     query = markers.where(filter=FieldFilter('__name__', 'in', refs)).select([])
                     hits = list(query.stream(retry=FIRESTORE_NO_RETRY, timeout=timeout))

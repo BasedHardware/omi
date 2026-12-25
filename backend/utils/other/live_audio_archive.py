@@ -716,7 +716,7 @@ class LiveAudioArchive:
 
     def _report_unreceipted(self) -> None:
         for window in self._windows.values():
-            if not window.stored:
+            if window.missing:
                 window.record_unreceipted()
                 return
         if not self.hold and any(pack.data for pack in self.packs.values()):

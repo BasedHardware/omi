@@ -24,6 +24,7 @@ from config.prerecorded_language import (
     self_lid_confidence_floor,
 )
 from config.stt_provider_policy import MODULATE_SUPPORTED_LANGUAGES, normalized_stt_language
+from utils.batch_pipeline.vendor_admission import AudioDispatch
 from utils.stt.prerecorded_deadline import probe_timeout
 from utils.stt import language_gate
 from utils.stt.prerecorded_health import CREDIT_AUTH, PROVIDER_ERROR, note_provider_failure
@@ -154,7 +155,7 @@ def detect(audio: bytes, *, before_probe=None, outcome_sink: list | None = None,
 
 
 def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[LanguageDecision, str]:
-    outcome, seconds, sent = 'error', 0.0, False
+    outcome, seconds, sent, guard = 'error', 0.0, False, AudioDispatch()
     decision = LanguageDecision('und', 0.0, 'unavailable')
     try:
         try:
@@ -176,7 +177,10 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
             sent = True
             record_vendor_payload('modulate', 'lid', len(body))
             response = client.post(
-                LID_URL, headers={'X-API-Key': key}, files={'upload_file': ('language.wav', body, 'audio/wav')}
+                LID_URL,
+                headers={'X-API-Key': key},
+                files={'upload_file': ('language.wav', body, 'audio/wav')},
+                **guard.options(),
             )
         response.raise_for_status()
         long_finish_metrics.observe('modulate', seconds, 'billable')
@@ -199,6 +203,10 @@ def _detect(audio: bytes, *, before_probe=None, **audio_options) -> tuple[Langua
         decision = LanguageDecision(code.lower(), float(confidence), 'audio_lid', seconds)
         return decision, outcome
     except Exception as e:
+        if sent and guard.refused(e):
+            # The caller's audio may not leave at all, so no other recognizer gets it either.
+            outcome, sent = 'skipped', False
+            raise
         outcome = _probe_failure_outcome(e)
         if sent and (outcome in {'timeout', 'transport', 'http_5xx'} or isinstance(e, httpx.RequestError)):
             long_finish_metrics.observe('modulate', seconds, 'unknown')

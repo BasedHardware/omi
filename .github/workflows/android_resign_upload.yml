@@ -1,0 +1,97 @@
+name: Android re-sign and upload
+# Codemagic builds the store bundle as a Shorebird release. This takes one finished
+# bundle, replaces its signature with the upload key in the release environment and,
+# only when asked, sends it to the Play internal track. Nothing is kept as an artifact.
+run-name: Android re-sign ${{ inputs.codemagic_build_id }}${{ inputs.upload && ' and upload' || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      codemagic_build_id:
+        description: Finished android-internal-auto build of main (24 hex characters)
+        required: true
+        type: string
+      bundle_sha256:
+        description: Expected sha256 of its .aab
+        required: true
+        type: string
+      upload:
+        description: Upload the re-signed bundle to the Google Play internal track
+        default: false
+        type: boolean
+
+concurrency:
+  group: android-resign-upload
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  GIT_HTTP_LOW_SPEED_LIMIT: '1000'
+  GIT_HTTP_LOW_SPEED_TIME: '60'
+
+jobs:
+  resign:
+    name: Re-sign the Codemagic bundle
+    # The release environment gives its secrets to main only. Forks have no such environment.
+    if: github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Refuse an upload while Android internal builds are paused
+        if: ${{ inputs.upload && vars.ANDROID_INTERNAL_BUILD_PAUSED == 'true' }}
+        run: |
+          echo "::error::ANDROID_INTERNAL_BUILD_PAUSED allows only a run without upload."
+          exit 1
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Download the Codemagic bundle
+        env:
+          CODEMAGIC_API_TOKEN: ${{ secrets.CODEMAGIC_API_TOKEN }}
+          BUILD_ID: ${{ inputs.codemagic_build_id }}
+          BUNDLE_SHA256: ${{ inputs.bundle_sha256 }}
+        run: |
+          python3 .github/scripts/resign_codemagic_bundle.py download \
+            --build-id "$BUILD_ID" --sha256 "$BUNDLE_SHA256" --bundle "$RUNNER_TEMP/bundle/app-prod-release.aab"
+
+      - name: Replace the signature and verify the bundle
+        env:
+          ANDROID_UPLOAD_KEYSTORE_BASE64: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_BASE64 }}
+          CM_KEYSTORE_PASSWORD: ${{ secrets.CM_KEYSTORE_PASSWORD }}
+          CM_KEY_ALIAS: ${{ secrets.CM_KEY_ALIAS }}
+          CM_KEY_PASSWORD: ${{ secrets.CM_KEY_PASSWORD }}
+          # Play Console > App integrity > Upload key certificate. Public, not a secret.
+          PLAY_UPLOAD_CERT_SHA1: 'B7:A8:0E:1E:3F:15:7A:05:28:92:26:A2:44:5B:2D:AE:6D:E6:E9:5A'
+        run: |
+          python3 .github/scripts/resign_codemagic_bundle.py sign \
+            --expected-sha1 "$PLAY_UPLOAD_CERT_SHA1" --bundle "$RUNNER_TEMP/bundle/app-prod-release.aab"
+
+      # The script erases the key itself. This covers a cancelled or killed step.
+      - name: Erase the key file
+        if: always()
+        run: rm -rf "$RUNNER_TEMP"/upload-key.*
+
+      - name: Publish to Google Play internal
+        if: ${{ inputs.upload }}
+        env:
+          GCLOUD_SERVICE_ACCOUNT_CREDENTIALS: ${{ secrets.GCLOUD_SERVICE_ACCOUNT_CREDENTIALS }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/store-cli"
+          "$RUNNER_TEMP/store-cli/bin/pip" install 'codemagic-cli-tools==0.57.0'
+          PATH="$RUNNER_TEMP/store-cli/bin:$PATH" python3 app/scripts/play_internal_publish.py \
+            --bundle-dir "$RUNNER_TEMP/bundle" --out-dir "$RUNNER_TEMP/play-internal-publish" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

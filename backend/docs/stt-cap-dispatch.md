@@ -758,7 +758,7 @@ and capacity replies are reconciled before consuming slots or refunding capacity
 privacy/deletion and immutable published-source authority remain unchanged.
 
 The existing 8 GiB monthly quota reserves 64 source slots plus one overlap slot
-per writer block. New collection-group indexes and Scheduler reconciliation are
+per writer block and settles each block at the bytes really stored. New collection-group indexes and Scheduler reconciliation are
 deployment prerequisites. The [durability runbook](runbooks/cap-hold-durability.md)
 owns exact retry/shutdown behavior, kill switches, unavoidable vendor-spend window,
 measured operation counts and costs. Current 64-minute emulator custody counts are

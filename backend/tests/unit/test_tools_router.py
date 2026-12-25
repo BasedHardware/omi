@@ -115,6 +115,8 @@ _SYS_MODULE_NAMES = [
     "utils.conversations.transcript_chunks",
     "utils.conversations.transcript_for_llm",
     "utils.conversations.layer",
+    "utils.observability",
+    "utils.observability.fallback",
     "utils.retrieval",
     "utils.retrieval.tools",
     "utils.retrieval.tools.calendar_tools",
@@ -367,6 +369,7 @@ transcript_chunks_mod.hydrate_chunk_texts = MagicMock(side_effect=_hydrate_chunk
 def reset_conversation_search_stubs():
     search_mod.keyword_search_conversation_ids.reset_mock()
     search_mod.keyword_search_conversation_ids.return_value = []
+    search_mod.keyword_search_conversation_ids.side_effect = None
     search_mod.parse_exact_conversation_reference.reset_mock()
     search_mod.parse_exact_conversation_reference.return_value = None
     search_mod.conversation_matches_date_range.reset_mock()
@@ -456,6 +459,8 @@ memories_model_mod.MemoryDB = FakeMemoryDB
 # Add backend to path and load service modules
 # ---------------------------------------------------------------------------
 sys.path.insert(0, str(BACKEND_DIR))
+
+_stub_module("utils.observability.fallback").record_fallback = MagicMock()
 
 # Now load the shared service modules
 _load_module_from_file("utils.model_text", BACKEND_DIR / "utils" / "model_text.py")
@@ -781,6 +786,30 @@ class TestSearchConversationsText:
             result = conversations_svc.search_conversations_text(uid='test-uid', query='invoice')
         assert 'Secret excerpt' not in result
         assert transcript_search_mod.chat_transcript_excerpts.call_args.args[0] == []
+
+    def test_a_failed_search_is_not_reported_as_no_conversations(self):
+        search_mod.keyword_search_conversation_ids.side_effect = lambda **kwargs: (
+            [] if not kwargs.get('raise_on_error') else (_ for _ in ()).throw(RuntimeError('index down'))
+        )
+        result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")
+        assert "No conversations found" not in result
+        assert "could not be retrieved right now" in result
+
+    def test_other_indexes_still_answer_when_the_keyword_index_fails(self):
+        search_mod.keyword_search_conversation_ids.side_effect = RuntimeError('index down')
+        vector_db.query_vectors.return_value = ["conv-1"]
+        conversations_db.get_conversations_by_id.return_value = [{'id': 'conv-1', 'transcript_segments': []}]
+        result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")
+        assert "[1 conversations formatted]" in result
+        assert "keyword index could not be searched" in result
+
+    @pytest.mark.parametrize('row', [None, {'id': 'conv-1', 'is_locked': True}])
+    def test_a_failed_keyword_index_is_named_when_the_other_hits_cannot_be_shown(self, row):
+        search_mod.keyword_search_conversation_ids.side_effect = RuntimeError('index down')
+        vector_db.query_vectors.return_value = ["conv-1"]
+        conversations_db.get_conversations_by_id.return_value = [row] if row else []
+        result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")
+        assert "keyword index could not be searched" in result
 
     def test_no_results(self):
         result = conversations_svc.search_conversations_text(uid="test-uid", query="test query")

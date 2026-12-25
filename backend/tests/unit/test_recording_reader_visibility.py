@@ -155,6 +155,7 @@ def test_mcp_projects_visibility_on_search_and_detail(store, monkeypatch):
 def test_authorized_integration_only_receives_surviving_card(store, monkeypatch):
     app = {'id': 'app', 'external_integration': {'actions': [{'action': 'read_conversations'}]}}
     monkeypatch.setattr(integration.apps_utils, 'get_api_key_by_hash_db', lambda app_id, key: {'id': app_id})
+    monkeypatch.setattr(integration.apps_utils, 'get_app_by_id_db', lambda app_id: app)
     monkeypatch.setattr(integration.apps_db, 'get_app_by_id_db', lambda app_id: app)
     monkeypatch.setattr(integration, 'search_conversations', _index)
     result = integration.search_conversations_via_integration(

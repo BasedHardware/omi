@@ -97,6 +97,10 @@ def mt():
             os.path.join(str(_BACKEND), "utils", "model_text.py"),
         )
         load_module_fresh(
+            "utils.memory_search_coverage",
+            os.path.join(str(_BACKEND), "utils", "memory_search_coverage.py"),
+        )
+        load_module_fresh(
             "utils.user_clock",
             os.path.join(str(_BACKEND), "utils", "user_clock.py"),
         )

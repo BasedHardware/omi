@@ -3209,6 +3209,9 @@ class AppLocalizationsAr extends AppLocalizations {
   String get public => 'عام';
 
   @override
+  String get transcriptEditLimitReached => 'وصل هذا النسخ إلى الحد الأقصى للتعديلات. لم يتم حفظ تغييرك.';
+
+  @override
   String get failedToSaveCheckConnection => 'فشل الحفظ. يرجى التحقق من الاتصال.';
 
   @override
@@ -13198,10 +13201,13 @@ class AppLocalizationsAr extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'سجّل مكالماتك الهاتفية مع Omi';
+
+  @override
   String get paywallTrialHeadline => 'إليك كيفية عمل تجربتك المجانية.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'ملخصات Unlimited، محفوظة للأبد';
+  String get paywallTrialSlideSummariesTitle => 'ملخصات Unlimited، متاحة دائمًا على Pro';
 
   @override
   String get paywallTrialSlideSummariesBody => 'تتحول كل محادثة إلى ملخص واضح مع الخطوات التالية، حتى لا يفوتك شيء.';
@@ -16005,6 +16011,39 @@ class AppLocalizationsAr extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'محفوظة بأمان · المعالجة متوقفة مؤقتًا';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count ملاحظات أقدم',
+      one: 'ملاحظة أقدم واحدة',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'عمرها أكثر من 30 يومًا · لم تُحذف';
+
+  @override
+  String get olderNotesTitle => 'أقدم من 30 يومًا';
+
+  @override
+  String get olderNotesPlan => 'تعرض الخطة المجانية ملاحظات آخر 30 يومًا. تعيد Pro عرض الملاحظات الأقدم.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'الملاحظات الأقدم ستحتاج إلى Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'بدءًا من $date، تعرض الخطة المجانية ملاحظات آخر $days يومًا. تُخفى الملاحظات الأقدم ولا تُحذف. تعيد Pro عرضها كلها. يمكنك تصدير كل شيء في أي وقت من الإعدادات، ضمن $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'لم يُحذف أي شيء. يمكنك تصدير كل شيء من الإعدادات، ضمن $page.';
+  }
 
   @override
   String get homeTakingLonger => 'يستغرق وقتًا أطول من المعتاد';

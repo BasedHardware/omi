@@ -28,6 +28,7 @@ import 'package:omi/models/subscription.dart';
 import 'package:omi/pages/activity/activity_log_page.dart';
 import 'package:omi/pages/conversations/home/home_live_rows.dart';
 import 'package:omi/pages/conversations/home/home_locked_row.dart';
+import 'package:omi/pages/conversations/home/home_older_notes_row.dart';
 import 'package:omi/pages/conversations/home/home_model.dart';
 import 'package:omi/pages/conversations/home/home_row_render_observer.dart';
 import 'package:omi/pages/conversations/home_rows.dart' show isFailedConversation;
@@ -697,6 +698,7 @@ class _ConversationsPageState extends State<ConversationsPage>
         ),
       HomeSavedRow(:final recording) => RecordingListItem(key: ValueKey('rec_${recording.id}'), recording: recording),
       HomeLockedRow() => HomeLockedRowView(key: ValueKey(row.key), row: row),
+      HomeOlderNotesRow() => HomeOlderNotesRowView(key: ValueKey(row.key), row: row),
     };
     final conversation = switch (row) {
       HomeLiveRow(:final conversation) => conversation,

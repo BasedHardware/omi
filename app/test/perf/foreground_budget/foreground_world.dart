@@ -618,9 +618,11 @@ Future<ForegroundRun> runRetentionSweep({required int recordings, required int d
       );
     }
 
+    // Sent on December 2 whatever today is: retention keeps the uploads of December 13-23 until January 31.
+    final expiredDays = DateTime.now().difference(DateTime.utc(2026, 12, 2)).inMinutes / 1440;
     final expired = <Wal>[];
     for (var i = 0; i < doomed; i++) {
-      final wal = row(8 + i / 1000, i);
+      final wal = row(expiredDays + i / 1000, i);
       final id = LiveWalReceipt.newId();
       wal
         ..filePath = LiveWalReceipt.uniqueName('audio_device_opus_16000_1_fs160_${wal.timerStart}_$i.bin', id)

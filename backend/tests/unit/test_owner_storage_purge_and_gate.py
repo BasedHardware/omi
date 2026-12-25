@@ -1,5 +1,6 @@
 from contextlib import contextmanager, nullcontext
 import datetime
+import threading
 from types import SimpleNamespace
 import struct
 from unittest.mock import MagicMock
@@ -108,7 +109,7 @@ def test_owner_prefix_purge_removes_private_and_non_private_uid_objects(monkeypa
     monkeypatch.setattr(storage_mod, 'omiglass_bucket', 'glass')
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client(buckets))
 
-    deleted = storage_mod.delete_all_user_storage_objects(uid)
+    deleted = storage_mod.delete_all_user_storage_objects(uid, before_page=lambda: None)
 
     assert deleted == 12
     assert buckets['speech'].names == {'other/speech.wav'}
@@ -172,14 +173,14 @@ def test_incident_hold_prefix_in_syncing_local_deletes_unheld_and_fails_closed_i
         }
     )
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client({'syncing-local': unheld_bucket}))
-    assert storage_mod.delete_all_user_storage_objects(uid) == 1
+    assert storage_mod.delete_all_user_storage_objects(uid, before_page=lambda: None) == 1
     assert set(unheld_bucket.blobs) == {'_incident-hold-1022/syncing/other/keep.bin'}
 
     # If a temporary hold were ever placed under _incident-hold-1022/syncing/{uid}/, purge fails closed.
     held_bucket = _SyncingLocalBucket({f'_incident-hold-1022/syncing/{uid}/held.bin': True})
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client({'syncing-local': held_bucket}))
     with pytest.raises(OperationalStorageHoldBlocked):
-        storage_mod.delete_all_user_storage_objects(uid)
+        storage_mod.delete_all_user_storage_objects(uid, before_page=lambda: None)
 
 
 def test_owner_prefix_purge_removes_diagnostic_ticket_lookup(monkeypatch):
@@ -197,13 +198,13 @@ def test_owner_prefix_purge_removes_diagnostic_ticket_lookup(monkeypatch):
     monkeypatch.setattr(storage_mod, 'chat_files_bucket', None)
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client({'private': bucket}))
 
-    assert storage_mod.delete_all_user_storage_objects('uid1') == 2
+    assert storage_mod.delete_all_user_storage_objects('uid1', before_page=lambda: None) == 2
     assert bucket.names == {'diagnostics/other/keep.json'}
 
 
 def test_account_purge_releases_approved_hold_before_generation_bound_delete(monkeypatch):
     calls = []
-    blob = SimpleNamespace(temporary_hold=True, generation=123, metageneration=2)
+    blob = SimpleNamespace(name='syncing/uid1/a', temporary_hold=True, generation=123, metageneration=2)
     bucket = SimpleNamespace(name='syncing-local')
     bucket.list_blobs = MagicMock(side_effect=[[blob], []])
     monkeypatch.setattr(storage_mod, 'uses_real_gcs_bucket', lambda value: True)
@@ -221,12 +222,15 @@ def test_account_purge_releases_approved_hold_before_generation_bound_delete(mon
 
     blob.delete = delete
     monkeypatch.setattr(account_deletion_operational_holds, 'release_operational_hold_for_account_deletion', release)
-    assert storage_mod._delete_owner_bucket_prefix(bucket, 'syncing/uid1/', account_deletion_uid='uid1') == 1
+    deleted = storage_mod._delete_owner_bucket_prefix(
+        bucket, 'syncing/uid1/', account_deletion_uid='uid1', before_page=lambda: None
+    )
+    assert deleted == 1
     assert calls == ['release', 'delete']
 
 
 def test_account_purge_keeps_required_failure_when_hold_is_unapproved(monkeypatch):
-    blob = SimpleNamespace(temporary_hold=True, delete=MagicMock())
+    blob = SimpleNamespace(name='syncing/uid1/a', temporary_hold=True, delete=MagicMock())
     bucket = SimpleNamespace(name='syncing-local', list_blobs=MagicMock(return_value=[blob]))
     monkeypatch.setattr(
         account_deletion_operational_holds,
@@ -234,8 +238,86 @@ def test_account_purge_keeps_required_failure_when_hold_is_unapproved(monkeypatc
         MagicMock(side_effect=RuntimeError('unapproved hold')),
     )
     with pytest.raises(RuntimeError, match='unapproved hold'):
-        storage_mod._delete_owner_bucket_prefix(bucket, 'syncing/uid1/', account_deletion_uid='uid1')
+        storage_mod._delete_owner_bucket_prefix(
+            bucket, 'syncing/uid1/', account_deletion_uid='uid1', before_page=lambda: None
+        )
     blob.delete.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'name',
+    ['uid1/speech.wav', 'chunks/uid1/conv/a.opus', 'diagnostics/uid1/ABCDEF123456.json', '/tmp/uid1_request.wav'],
+)
+def test_a_refused_page_deletes_nothing_wherever_the_file_lives(monkeypatch, name):
+    kept = {name, 'diagnostics/tickets/ABCDEF123456.json'}
+    bucket = _Bucket(kept)
+    for target in ('speech_profiles_bucket', 'private_cloud_sync_bucket', 'syncing_local_bucket'):
+        monkeypatch.setattr(storage_mod, target, 'only')
+    monkeypatch.setattr(storage_mod, 'chat_files_bucket', None)
+    monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client({'only': bucket}))
+    with pytest.raises(RuntimeError, match='hold placed'):
+        storage_mod.delete_all_user_storage_objects(
+            'uid1', before_page=MagicMock(side_effect=RuntimeError('hold placed'))
+        )
+    assert bucket.names == kept
+
+
+def test_an_account_wipe_offers_every_page_to_the_pool(monkeypatch):
+    bucket = _Bucket({'chunks/uid1/conv/a.opus', '/tmp/uid1_request.wav'})
+    pages = []
+    monkeypatch.setattr(storage_mod, 'account_purge_pool', lambda uid: lambda: pages.append(uid))
+    for target in ('private_cloud_sync_bucket', 'syncing_local_bucket'):
+        monkeypatch.setattr(storage_mod, target, 'only')
+    for target in ('speech_profiles_bucket', 'chat_files_bucket'):
+        monkeypatch.setattr(storage_mod, target, None)
+    monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client({'only': bucket}))
+    assert storage_mod.delete_all_user_storage_objects('uid1', before_page=lambda: None) == 2
+    assert pages == ['uid1', 'uid1']
+
+
+@pytest.mark.parametrize(
+    'rule,age,parallel',
+    [
+        (None, 0.0, False),
+        ({'active': False}, 0.0, False),
+        ({'active': True}, 0.0, True),
+        ({'active': True}, 301.0, False),
+        ({'active': True}, float('inf'), False),
+    ],
+)
+def test_only_a_fresh_flag_store_opens_the_purge_pool(monkeypatch, rule, age, parallel):
+    from utils.other import account_purge_pool as pool_mod
+
+    flags = pool_mod.omi_flags
+    key = 'account_purge_parallel'
+    rules = {key: flags.FlagRule(key, allow_uids=frozenset({'uid1'}), **rule)} if rule else {}
+    monkeypatch.setattr(flags, 'snapshot', lambda: flags.Snapshot(1, rules))
+    monkeypatch.setattr(flags, 'snapshot_age_seconds', lambda: age)
+
+    submit = pool_mod.account_purge_pool('uid1')()
+    assert (submit is not None) is parallel
+    if submit:
+        assert submit(lambda: threading.current_thread().name).result(5).startswith('account-purge')
+    assert pool_mod.account_purge_pool('uid2')() is None
+    assert pool_mod.account_purge_pool(None) is None
+
+
+def test_a_failed_pool_delete_logs_no_file_name(caplog):
+    from utils.other import account_purge_pool as pool_mod
+
+    listening, finished = threading.Event(), threading.Event()
+
+    def fail():
+        assert listening.wait(5)
+        raise PreconditionFailed('DELETE https://storage.googleapis.com/b/private/o/chunks%2Fuid1%2Fconv')
+
+    with caplog.at_level('DEBUG'):
+        future = pool_mod._run_in_pool(fail)
+        future.add_done_callback(lambda _: finished.set())  # Runs after any callback the submit added.
+        listening.set()
+        assert finished.wait(5)
+    assert isinstance(future.exception(), PreconditionFailed)
+    assert 'uid1' not in caplog.text
 
 
 def test_frame_prefix_purge_covers_both_tiers(monkeypatch):
@@ -329,7 +411,7 @@ def test_account_purge_covers_chat_voice_layouts_in_both_temporary_buckets(monke
     monkeypatch.delenv('BUCKET_CANONICAL_AUDIO', raising=False)
     monkeypatch.setattr(storage_mod, '_get_storage_client', lambda: _Client(buckets))
 
-    assert storage_mod.delete_all_user_storage_objects(uid) == 4
+    assert storage_mod.delete_all_user_storage_objects(uid, before_page=lambda: None) == 4
     assert buckets['sync'].names == other
     assert buckets['derived'].names == other
 
@@ -342,7 +424,7 @@ def test_direct_voice_purge_never_reexpands_an_owned_name_as_a_prefix():
         }
     )
 
-    assert storage_mod._delete_direct_chat_voice_objects(bucket, 'user') == 1
+    assert storage_mod._delete_direct_chat_voice_objects(bucket, 'user', lambda: None) == 1
     assert bucket.names == {'/tmp/user_abc.wav_def.wav'}
 
 
@@ -375,7 +457,7 @@ def test_direct_voice_purge_preserves_generation_bound_hold_checks(monkeypatch):
     monkeypatch.setattr(storage_mod, 'uses_real_gcs_bucket', lambda value: True)
     monkeypatch.setattr(account_deletion_operational_holds, 'release_operational_hold_for_account_deletion', release)
 
-    assert storage_mod._delete_direct_chat_voice_objects(bucket, 'user') == 1
+    assert storage_mod._delete_direct_chat_voice_objects(bucket, 'user', lambda: None) == 1
     assert releases == [('user', owned)]
     owned.delete.assert_called_once_with(if_generation_match=123, if_metageneration_match=3)
     other.delete.assert_not_called()
@@ -388,10 +470,10 @@ def test_direct_voice_purge_retries_a_late_upload_without_touching_uid_prefix_co
     )
 
     with pytest.raises(RuntimeError, match='left objects under the owner prefix'):
-        storage_mod._delete_direct_chat_voice_objects(bucket, 'user')
+        storage_mod._delete_direct_chat_voice_objects(bucket, 'user', lambda: None)
 
     assert bucket.names == {'/tmp/user_second.wav', '/tmp/user_admin_request.wav'}
-    assert storage_mod._delete_direct_chat_voice_objects(bucket, 'user') == 1
+    assert storage_mod._delete_direct_chat_voice_objects(bucket, 'user', lambda: None) == 1
     assert bucket.names == {'/tmp/user_admin_request.wav'}
 
 
@@ -482,7 +564,7 @@ def test_account_wipe_removes_packs_intents_and_receipts_with_flag_off(monkeypat
     monkeypatch.setattr(
         storage_mod, '_get_storage_client', lambda: _Client({'canonical': canonical, 'private': _Bucket(set())})
     )
-    assert storage_mod.delete_all_user_storage_objects('uid1') == 4
+    assert storage_mod.delete_all_user_storage_objects('uid1', before_page=lambda: None) == 4
     assert canonical.names == other
 
 

@@ -345,6 +345,15 @@ class AuthService {
     return user != null && !user.isAnonymous;
   }
 
+  /// The account Firebase signs requests with. On a sign-in the saved uid follows a moment later.
+  String? get signingUid {
+    try {
+      return _tokenGateway.currentUser?.uid;
+    } on FirebaseException {
+      return null; // Firebase has not started.
+    }
+  }
+
   static const _pkceCodeVerifierLength = 64;
   static const _pkceCharset = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
 
@@ -463,11 +472,11 @@ class AuthService {
         await _clearGoogleSignInBestEffort();
       });
 
-  /// Credential collision and provider switching preserve their existing
-  /// non-Siri cache behavior, while fencing native Siri before Firebase exits.
+  /// Before a sign-in that may be cancelled: nothing saved names the previous account any more.
   Future<void> signOutForAccountSwitch() => runAccountMutation(() async {
         await _prepareSiriBestEffort();
         handleAuthUserChanged(null);
+        _clearCachedIdentityAndAuth();
         await _tokenGateway.signOut();
         await _clearGoogleSignInBestEffort();
       });

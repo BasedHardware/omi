@@ -1,0 +1,113 @@
+"""Offline prod manifests, including every primary and borrowed worker selector."""
+
+import yaml
+
+from config import go_audio_saver, go_batch
+from tests.unit.test_record_seal_sweeper_deploy import BACKEND, render
+
+NAME = 'go-playback-saver'
+ENABLE = ('--set', 'audioSaver.enabled=true')
+
+
+def documents(*options):
+    result = render(*options)
+    assert result.returncode == 0, result.stderr
+    return {(d['kind'], d['metadata']['name']): d for d in yaml.safe_load_all(result.stdout) if d}
+
+
+def test_opt_in_and_rollback():
+    assert all(NAME not in name for _, name in documents())
+    assert render(*ENABLE, '--set', 'audioSaver.serviceAccountName=batch-pipeline-worker').returncode != 0
+    for replicas in (0, 1):
+        docs = documents(*ENABLE, '--set', f'audioSaver.replicas={replicas}')
+        spec = docs['Deployment', NAME]['spec']
+        env = {entry['name']: entry.get('value') for entry in spec['template']['spec']['containers'][0]['env']}
+        # The daily limit is split by this number, and never while old and new pods run together.
+        assert (spec['replicas'], env['GO_BATCH_AUDIO_SAVER_REPLICAS']) == (replicas, str(replicas))
+        assert spec['strategy'] == {'type': 'Recreate'} and 'GO_BATCH_AUDIO_SAVER_STOP_USD' not in env
+
+
+def test_a_trial_is_one_pod_that_nothing_starts_again():
+    trial = (*ENABLE, '--set', 'audioSaver.stopUsd=2')
+    docs = documents(*trial)
+    assert ('Deployment', NAME) not in docs
+    spec = docs['Job', NAME]['spec']
+    assert spec['backoffLimit'] == 0 and 'parallelism' not in spec
+    pod = spec['template']['spec']
+    assert pod.pop('restartPolicy') == 'Never'
+    pod['containers'][0]['env'].remove({'name': 'GO_BATCH_AUDIO_SAVER_STOP_USD', 'value': '2'})
+    assert pod == documents(*ENABLE)['Deployment', NAME]['spec']['template']['spec']
+    assert render(*trial, '--set', 'audioSaver.replicas=2').returncode != 0
+
+
+def test_saver_uses_only_spare_cpu(monkeypatch):
+    docs = documents(*ENABLE)
+    spec = docs['Deployment', NAME]['spec']
+    assert spec['replicas'] == 1
+    template = spec['template']
+    assert template['metadata']['annotations']['cluster-autoscaler.kubernetes.io/safe-to-evict'] == 'true'
+    pod = template['spec']
+    priority = docs['PriorityClass', pod['priorityClassName']]
+    assert priority['value'] < -10 and priority['preemptionPolicy'] == 'Never'
+    assert pod['nodeSelector']['cloud.google.com/gke-nodepool'] == 'batch-pipeline-pool'
+    assert {(t['key'], t['value']) for t in pod['tolerations'] if t['effect'] == 'NoSchedule'} == {
+        ('omi.ai/batch-pipeline', 'true'),
+        ('nvidia.com/gpu', 'present'),
+    }
+    (term,) = pod['affinity']['podAntiAffinity']['requiredDuringSchedulingIgnoredDuringExecution']
+    assert term['topologyKey'] == 'kubernetes.io/hostname'
+    assert term['labelSelector'] == spec['selector']
+    assert pod['serviceAccountName'] == NAME
+    (container,) = pod['containers']
+    assert container['resources'] == {
+        'requests': {'cpu': '500m', 'memory': '1536Mi'},
+        'limits': {'cpu': '2', 'memory': '2Gi'},
+    }
+    assert container['command'] == ['python', 'scripts/go_session_audio_worker.py']
+    assert (
+        'COPY backend/scripts/go_session_audio_worker.py '
+        in (BACKEND / 'diarizer/Dockerfile.batch-pipeline').read_text()
+    )
+    env = {entry['name']: entry for entry in container['env']}
+    assert env['NVIDIA_VISIBLE_DEVICES']['value'] == 'void'
+    for name, entry in env.items():
+        monkeypatch.setenv(name, entry.get('value', 'from a secret'))
+    assert go_audio_saver.saver_chunks_only() and go_audio_saver.audio_saver_key() == 'from a secret'
+    assert go_batch.workerd_endpoint() == (env['GO_BATCH_WORKERD_URL']['value'],) * 2
+    assert env['FIRESTORE_DATABASE_ID']['value'] == 'omi-uc1'
+    assert {k for k, v in env.items() if 'valueFrom' in v} == {'GO_BATCH_AUDIO_SAVER_KEY', 'ENCRYPTION_SECRET'}
+    assert 'envFrom' not in container and 'GO_BATCH_SESSION_EDGE_KEY' not in env
+
+
+def test_worker_selectors_exclude_saver():
+    docs = documents(*ENABLE)
+    saver = docs['Deployment', NAME]['spec']['template']
+    labels = saver['metadata']['labels']
+    seen = set()
+    for (kind, name), doc in docs.items():
+        if name == NAME:
+            assert kind in ('Deployment', 'PodMonitoring')
+            continue
+        spec = doc.get('spec', {})
+        if kind == 'HorizontalPodAutoscaler':
+            target = spec['scaleTargetRef']['name']
+            assert target != NAME
+            spec = docs['Deployment', target]['spec']
+        elif kind not in ('Service', 'PodDisruptionBudget', 'PodMonitoring', 'Deployment'):
+            continue
+        selector = spec['selector']
+        assert not selector.get('matchExpressions')
+        assert any(labels.get(k) != v for k, v in selector.get('matchLabels', selector).items())
+        seen.add(kind)
+    assert {'Service', 'PodDisruptionBudget', 'HorizontalPodAutoscaler', 'PodMonitoring'} <= seen
+
+
+def test_saver_metrics_have_their_own_scrape():
+    docs = documents(*ENABLE)
+    monitor = docs['PodMonitoring', NAME]['spec']
+    assert monitor['selector'] == docs['Deployment', NAME]['spec']['selector']
+    (endpoint,) = monitor['endpoints']
+    assert endpoint['port'] == 'metrics' and endpoint['path'] == '/metrics'
+    assert endpoint['metricRelabeling'] == [
+        {'action': 'keep', 'sourceLabels': ['__name__'], 'regex': 'omi_go_(audio_saver|session_audio)_.*'}
+    ]

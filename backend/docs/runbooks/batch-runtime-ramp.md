@@ -128,7 +128,7 @@ Deploy in this order:
    `omi_go_session_audio_listings_total` (bucket listings) and
    `omi_go_session_audio_chunks_total{outcome="stored"}` (objects written).
    `omi_go_session_audio_purge_passes_total{result="clear"}` rises about once a minute.
-5. Provision both `omi-go-session-audio-*` alerts. Recordings published before
+5. Provision the `omi-go-session-audio-*` alerts. Recordings published before
    this need a [backfill](../../../backend-go/deploy/workerd/README.md).
 
 `omi_go_session_audio_sessions_total{outcome=~"row_sync_off_.*"}` counts saves refused because the conversation's
@@ -147,11 +147,122 @@ line). The label says why an off stayed:
 `unlisted_card` counts saves whose target is a manually merged v3 card. It lists no audio saved under itself, so
 nothing is stored there.
 
+### Pull playback saves on spare Batch CPU
+
+`go-playback-saver` claims owed sessions from `workerd` and saves them on idle CPU of the Batch nodes. Excess Pending
+pods are expected and carry no GPU request.
+
+**It limits its own spending** (`utils/batch_pipeline/audio_saver_budget.py`): $30 a day through January 11, 2027 UTC,
+then $20, all-in at list prices. David set both on 2026-12-24, so changing them needs his yes. Every Cloud Storage
+request is counted as it is sent, with its bytes. Each save adds a fixed price for Firestore, and each hand-back one for
+Cloud Run. A pod spends at a steady rate and waits when it is ahead, so a day can't pass the limit, whatever restarts.
+The pods share the limit by `audioSaver.replicas`: change the chart value, never scale the Deployment by hand.
+`sum(increase(omi_go_audio_saver_spent_usd_total[1d]))` is the estimate; compare it with billing after the first day.
+
+Three of four claimed sessions are ones owed for less than a day. The rest are the longest owed, so paused days are
+caught up while new recordings go first. At the limit, saves wait and stay owed.
+
+**Access of its service account, and nothing wider:**
+
+| Access | Scope |
+| --- | --- |
+| Custom role: `storage.objects.get`, `.create`, `.delete` | `omi-private-cloud-sync`, only objects under `chunks/` |
+| Custom role: `storage.objects.list` | the same bucket, only for a list prefix under `chunks/` |
+| Custom role: `storage.objects.get` | the Batch staging bucket, only objects under `batch-pipeline/batch_pipeline_prod/session-staging/` |
+| `roles/datastore.user` | only the database `omi-uc1` |
+| Workload identity user | only the Kubernetes account `prod-omi-backend/go-playback-saver` |
+| Key `GO_BATCH_AUDIO_SAVER_KEY` | the claim route and the three audio routes of `workerd`; refused everywhere else |
+| `ENCRYPTION_SECRET` | from the Secret the Batch worker already uses, one key only |
+
+Never add `storage.objects.update` or a second bucket. It can't create Cloud Tasks.
+
+**Start.** Keep the Python purge dispatcher running.
+
+1. Check the identity, the key and each condition above. The account has no key file, no project-level role but
+   the database one, and no Secret Manager role. Every one of these must be refused, on made-up names or test objects,
+   never a customer's audio:
+   - in the audio bucket: get, create and delete outside `chunks/`; a list with no prefix or another prefix; a change to
+     an object's settings
+   - in staging: a get outside `session-staging/`, and any create or delete
+   - a read of any database but `omi-uc1`
+   - another Kubernetes account using this one
+   - the new key on any other `workerd` route, and a wrong key on the four allowed ones
+2. Install `workerd` with `intake.audioSaverSecret=go-playback-saver` (the install refuses any other Secret) and leave
+   `intake.saveSessionAudio` at `off`. Nothing is claimed.
+3. Trial: `audioSaver.enabled=true`, `replicas=1`, `stopUsd=2`, then `intake.saveSessionAudio=pull`. With `stopUsd` the
+   saver is a Job with one pod. It ends once it has spent $2, or when its pod stops for any other reason, and nothing
+   starts it again. Then set `pull` back to `off`. Resuming a trial needs the Chief of Staff's go: delete the Job first,
+   and lower `stopUsd` by what was spent. Report the measured price per piece next to the list price.
+4. Full run: clear `stopUsd`, which replaces the Job with the Deployment. Add replicas only if
+   `omi_go_audio_saver_spent_usd_total` stays below the limit while sessions are owed.
+
+**Watch.**
+
+- `sum(rate(omi_go_audio_saver_saves_total[5m]))`, `max(omi_go_audio_saver_last_success_seconds)`, and increases in
+  `omi_go_audio_saver_claim_errors_total` and `omi_go_audio_saver_save_errors_total`.
+- `omi_go_session_audio_chunks_total{outcome="erased"}`, the unsaved share, node count and vendor spend, against the
+  preceding comparable window.
+- `omi-go-session-audio-overdue` uses `max(omi_go_batch_session_audio_oldest_owed_seconds)` above 86400 for 15 minutes in
+  every mode. It measures the oldest outstanding session by its latest result (fallback last chunk). It fires while paused
+  days are caught up.
+- If `omi-batch-gpu-fresh-wait-rising` fires, **scale the saver to 0 and set `intake.saveSessionAudio=off`**. That alert
+  measures fresh first-lease p95 over 30 minutes above 102 seconds for 15 minutes. Check
+  `omi_batch_pipeline_ready_age_seconds` separately for the oldest GPU-ready wait.
+
+**Never set `on` to get out of trouble.** It sends every save to Cloud Run, which cost about $72 a day on 2026-12-24.
+
+A claim scans the sessions table twice, so a pod claims up to 64 sessions at a time, starts none after ten minutes, and
+waits 60 to 70 seconds after a short batch or a failed request. Consider a partial index on `sessions(audio_retry_at)` if
+`sum(rate(omi_go_audio_saver_claims_total[15m])) * 60` stays above 10.
+
+The saver stores every piece, but lists only recordings Go created and nothing was merged into. It hands any other, about
+half of all pieces on 2026-12-24, back to `workerd`, which sends its Cloud Task
+(`omi_go_session_audio_sessions_total{outcome="handed_back"}`). Cloud Run then only lists them. It never leaves a list to
+`record_projection_rebuild_jobs`, which nothing drained in production on 2026-12-24. The v3 sweep, every five minutes,
+picks up the recordings the saver listed once they have waited ten, so expect their player 10 to 15 minutes after the
+save.
+
+Before any Python rollback, scale the saver to zero and confirm its pods have exited, then set `off`. Abandoned leases
+expire after 15 minutes. Changing `workerd` alone does not recall leases or already queued tasks.
+
 To stop saving, install `workerd` with `intake.saveSessionAudio: "off"`
-(`GO_BATCH_SAVE_SESSION_AUDIO`). No new save starts, running ones finish, and
+(`GO_BATCH_SAVE_SESSION_AUDIO`). No new dispatch starts, running saves finish, and
 recordings stay owed with their staged copies until it is on again. Keep the new
 Python services: an older dispatcher does not read `session_audio_purge_jobs`, so
 its rows wait, and audio that landed after a delete waits with them.
+
+**Do not roll `workerd` back to stop saving.** An image without
+`/conversation-close` stalls every v3 audio purge of a Go recording: deleted
+audio stays stored until `workerd` rolls forward again. If another fault forces
+the rollback, keep it short. While it lasts, `go_waiting` rises with the stalled
+purges. After the roll forward they finish by themselves within minutes.
+
+A save ends after about 45 seconds and `workerd` asks for the next one at once, so
+one long recording counts as several saves.
+
+`omi-go-session-audio-unsaved-share` fires when more than 2% of the speech pieces
+handled in 6 hours ended as `no_retained_text`, `conflict`, `row_sync_off` or `staged_missing`, at
+least 100 of them, for 30 minutes. A fault that stops every piece fires within an
+hour or so. One that stays just above 2% fires within 7 hours, and staged copies
+last 7 days or more. A smaller share never fires: read `audio_state` for it. The
+2% is provisional; set it from the first full day of saves.
+
+The separate `omi-go-session-audio-conflict` ticket reports that a save met other audio under a piece's
+name in the last 30 minutes, and clears when that window passes. The piece has no saved copy: check the
+[piece counts](../../../backend-go/deploy/workerd/README.md) before staging expires, and leave the stored
+object intact. An upload that starts with the stored audio adds only the rest and does not count.
+`omi_go_session_audio_sessions_total{outcome="gate_busy"}` counts saves refused by a busy deletion gate.
+They retry without acknowledging the save.
+
+`omi_go_session_audio_chunks_total{outcome="erased"}` counts pieces a save erased because the owner turned cloud
+sync off during their upload. If another save had just listed one, that recording does not play until its next save
+rebuilds the list. A list repair is requested too, but on 2026-12-24 nothing drained
+`record_projection_rebuild_jobs` in production. Expect 0. If it is ever above 0, check whether that recording plays,
+and rebuild its list by hand once the owner's sync is on again.
+
+`omi_go_session_audio_sessions_total{outcome="unlisted"}` counts saves that stored the audio but could not write the
+playback list, in ten tries or because it is over its size limit. The recording plays once its next save lists it.
+Expect only the few recordings over the limit.
 
 Accepted risk: a delete erases its audio at once, about 1 hour later and about 24
 hours later. A write that was allowed before the delete and lands after the last of

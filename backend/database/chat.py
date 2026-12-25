@@ -1,4 +1,4 @@
-from database.conversation_sources import filter_chat_sources
+from database.conversation_sources import SourceRemoved as SourceRemoved, filter_chat_sources
 from database.chat_history_window import (
     cache_aligned_history_limit as cache_aligned_history_limit,
 )
@@ -661,7 +661,7 @@ def iter_all_messages(uid: str, batch_size: int = 1000) -> Iterator[Dict[str, An
         cursor = snapshots[-1]
 
 
-def get_message(uid: str, message_id: str) -> tuple[Message, str] | None:
+def get_message(uid: str, message_id: str, *, public: bool = False) -> tuple[Message, str] | None:
     user_ref = db.collection('users').document(uid)
     message_ref = user_ref.collection('messages').where('id', '==', message_id).limit(1).stream()
     message_doc = next(message_ref, None)
@@ -669,7 +669,7 @@ def get_message(uid: str, message_id: str) -> tuple[Message, str] | None:
         return None
 
     row = typed_message_document(message_doc)
-    filter_chat_sources(uid, [row], client=db)
+    filter_chat_sources(uid, [row], client=db, public=public)
     message = parse_snapshot_or_none(
         Message,
         message_doc,

@@ -10,6 +10,7 @@ serviceAccountName: batch-pipeline-worker
 gcpServiceAccount: batch-pipeline-worker@based-hardware.iam.gserviceaccount.com
 bucket: based-hardware-batch-pipeline-staging
 audioDerivedBucket: "omi-audio-derived-uc1"
+privateCloudSyncBucket: omi-private-cloud-sync
 # SCA-5987 Track 1A: authorize-compute only. On backend-sync it queues behind sync-local-files retries
 # (dispatch_admission p50 2.72 s). Rollback: worker-env-primary CAS to unset, then "" here.
 admissionApiUrl: https://backend-integration-hhibjajaja-uc.a.run.app
@@ -151,6 +152,8 @@ worker:
   projectionOutbox: null
   packingSampleRate: null
   capDispatchCohort: null
+  # SCA-10944 / R-20261223-01: master switch; per-user control is the cloud_admission_gate rule. Rollback: 'false'.
+  cloudAdmissionGateEnabled: true
   # The depth-only roll preserves each GPU Deployment's existing bindings,
   # including keys absent from its pod template.
   preserveLiveEnv:

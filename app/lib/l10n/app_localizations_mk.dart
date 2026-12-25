@@ -3248,6 +3248,10 @@ class AppLocalizationsMk extends AppLocalizations {
   String get public => 'Јавно';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Овој препис го достигна ограничувањето за измени. Вашата промена не е зачувана.';
+
+  @override
   String get failedToSaveCheckConnection => 'Неуспешно зачување. Молиме провери твоја врска.';
 
   @override
@@ -13333,10 +13337,13 @@ class AppLocalizationsMk extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Снимајте ги вашите телефонски повици со Omi';
+
+  @override
   String get paywallTrialHeadline => 'Еве како функционира вашиот бесплатен пробен период.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Неограничени резимеа, зачувани засекогаш';
+  String get paywallTrialSlideSummariesTitle => 'Неограничени резимеа, секогаш отворени со Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16168,6 +16175,40 @@ class AppLocalizationsMk extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'На сигурно · обработката е паузирана';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count постари белешки',
+      one: '1 постара белешка',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Постара од 30 дена · не е избришана';
+
+  @override
+  String get olderNotesTitle => 'Постари од 30 дена';
+
+  @override
+  String get olderNotesPlan =>
+      'Бесплатниот план ги прикажува белешките од последните 30 дена. Pro повторно ги прикажува постарите.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'За постарите белешки ќе треба Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Од $date, бесплатниот план ги прикажува белешките од последните $days дена. Постарите белешки се скриени, а не избришани. Pro повторно ги прикажува сите. Може да извезете сè во секое време во Поставки, во „$page“.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Ништо не е избришано. Може да извезете сè во Поставки, во „$page“.';
+  }
 
   @override
   String get homeTakingLonger => 'Потребно е повеќе време од вообичаено';

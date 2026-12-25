@@ -28,11 +28,14 @@ vi.mock('../rewind/frameFile', () => ({
   readRewindFrame: (...args: unknown[]) => state.readRewindFrame(...args)
 }))
 
+import { setRewindAccount } from '../rewind/rewindAccount'
 import { registerScreenHandlers } from './screen'
 
 describe('screen:readNow', () => {
   beforeEach(() => {
     state.handlers.clear()
+    setRewindAccount('a')
+    state.readRewindFrame.mockClear()
     state.latestFrame.mockReturnValue({ imagePath: '/rewind/frame.jpg', ocrText: '' })
     state.readRewindFrame.mockResolvedValue(Buffer.from('jpeg'))
     state.ocr.mockResolvedValue({ ok: true, fullText: 'screen text' })
@@ -45,5 +48,19 @@ describe('screen:readNow', () => {
     await expect(handler!()).resolves.toBe('screen text')
     expect(state.readRewindFrame).toHaveBeenCalledWith('/rewind', '/rewind/frame.jpg')
     expect(state.ocr).toHaveBeenCalledWith(Buffer.from('jpeg'))
+  })
+
+  it('reads nothing while nobody is signed in', async () => {
+    setRewindAccount(null)
+    expect(await state.handlers.get('screen:readNow')!()).toBe('')
+    expect(state.readRewindFrame).not.toHaveBeenCalled()
+  })
+
+  it('returns nothing when the account changes while the screen is read', async () => {
+    state.ocr.mockImplementation(async () => {
+      setRewindAccount('b')
+      return { ok: true, fullText: 'screen text' }
+    })
+    expect(await state.handlers.get('screen:readNow')!()).toBe('')
   })
 })

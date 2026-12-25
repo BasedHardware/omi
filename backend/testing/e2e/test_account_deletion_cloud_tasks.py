@@ -12,7 +12,7 @@ from secrets import token_hex
 import time
 from types import SimpleNamespace
 from typing import Any, Callable
-from unittest.mock import Mock, call
+from unittest.mock import ANY, Mock, call
 
 import pytest
 from google.api_core.exceptions import NotFound, ServiceUnavailable
@@ -291,7 +291,7 @@ def test_account_deletion_cloud_task_completes_once_and_redelivery_is_acked(
         lambda _uid, event, properties: wipe_failures.append({"event": event, **properties}),
     )
 
-    def successful_purge(uid: str) -> dict[str, list[dict[str, str]]]:
+    def successful_purge(uid: str, **_kw) -> dict[str, list[dict[str, str]]]:
         purge_calls.append(uid)
         return {"required_failures": [], "best_effort_failures": []}
 
@@ -382,7 +382,7 @@ def test_account_deletion_cloud_task_retries_required_purge_failure_without_losi
     assert len(claimed_markers) == 1
     assert claimed_markers[0]["wipe_status"] == "retrying"
     assert "wipe_claimed_at" in claimed_markers[0]
-    storage_purge.assert_called_once_with(test_uid)
+    storage_purge.assert_called_once_with(test_uid, before_page=ANY)
 
     retried_delivery = client.post(
         "/v1/users/account-deletion-wipes/run", json=payload, headers=_worker_headers(retry_count=1)
@@ -393,7 +393,7 @@ def test_account_deletion_cloud_task_retries_required_purge_failure_without_losi
     _assert_user_data_deleted(fake_firestore, test_uid)
     assert len(claimed_markers) == 2
     assert all(marker["wipe_status"] == "retrying" and "wipe_claimed_at" in marker for marker in claimed_markers)
-    assert storage_purge.call_args_list == [call(test_uid), call(test_uid)]
+    assert storage_purge.call_args_list == [call(test_uid, before_page=ANY)] * 2
 
     redelivery = client.post(
         "/v1/users/account-deletion-wipes/run", json=payload, headers=_worker_headers(retry_count=2)
@@ -401,7 +401,7 @@ def test_account_deletion_cloud_task_retries_required_purge_failure_without_losi
     assert redelivery.status_code == 200, redelivery.text
     assert redelivery.json() == {"status": "dropped", "reason": "completed"}
     assert len(claimed_markers) == 2
-    assert storage_purge.call_args_list == [call(test_uid), call(test_uid)]
+    assert storage_purge.call_args_list == [call(test_uid, before_page=ANY)] * 2
 
 
 def test_owner_storage_hold_parks_wipe_until_reviewed_approval(
@@ -440,8 +440,8 @@ def test_owner_storage_hold_parks_wipe_until_reviewed_approval(
     blob.delete = Mock(side_effect=lambda **kwargs: blobs.remove(blob))
     blobs.append(blob)
     storage_purge = Mock(
-        side_effect=lambda owner: holds.delete_owner_bucket_prefix(
-            bucket, prefix, real_gcs=True, account_deletion_uid=owner
+        side_effect=lambda owner, *, before_page: holds.delete_owner_bucket_prefix(
+            bucket, prefix, real_gcs=True, account_deletion_uid=owner, before_page=before_page
         )
     )
     monkeypatch.setattr(account_deletion, "delete_all_user_storage_objects", storage_purge)
@@ -484,7 +484,7 @@ def test_owner_storage_hold_parks_wipe_until_reviewed_approval(
     redelivery = client.post("/v1/users/account-deletion-wipes/run", json=payload, headers=_worker_headers(1))
     assert redelivery.status_code == 200, redelivery.text
     assert redelivery.json() == {"status": "dropped", "reason": "not_actionable"}
-    storage_purge.assert_called_once_with(uid)
+    storage_purge.assert_called_once_with(uid, before_page=ANY)
 
     plan = operator.build_plan(uid, [blob], {(holds.object_digest(blob.name), str(blob.generation))})
     approval = {
@@ -531,7 +531,7 @@ def test_queue_not_found_preserves_auth_and_reconciles_from_the_marker(
     monkeypatch.setattr(
         account_deletion,
         "purge_derived_user_data",
-        lambda _uid: {"required_failures": [], "best_effort_failures": []},
+        lambda _uid, **_kw: {"required_failures": [], "best_effort_failures": []},
     )
     cloud_tasks_client.create_error = NotFound("account-deletion queue is absent")
 
@@ -584,7 +584,7 @@ def test_repeated_delete_request_is_fenced_without_requeueing(
     monkeypatch.setattr(
         account_deletion,
         "purge_derived_user_data",
-        lambda _uid: {"required_failures": [], "best_effort_failures": []},
+        lambda _uid, **_kw: {"required_failures": [], "best_effort_failures": []},
     )
 
     first = client.request("DELETE", "/v1/users/delete-account", headers=auth_headers, json={"erase_now": True})
@@ -645,7 +645,7 @@ def test_missing_root_document_does_not_hide_immediate_child_data(
     monkeypatch.setattr(
         account_deletion,
         "purge_derived_user_data",
-        lambda _uid: {"required_failures": [], "best_effort_failures": []},
+        lambda _uid, **_kw: {"required_failures": [], "best_effort_failures": []},
     )
 
     admitted = client.request("DELETE", "/v1/users/delete-account", headers=auth_headers, json={"erase_now": True})
@@ -741,7 +741,7 @@ def test_synthetic_speaker_evidence_verification(
     # Force one transient provider failure on the exact task before the real sweep.
     failures = iter([delivery == 'exact', False])
 
-    def purge_derived(_uid):
+    def purge_derived(_uid, **_kw):
         failure = [{'operation': 'synthetic_provider'}] if next(failures) else []
         return {'required_failures': failure, 'best_effort_failures': []}
 

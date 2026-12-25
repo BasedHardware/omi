@@ -18,6 +18,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convstore"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/convwire"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/detailread"
+	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/disclosure"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/homeproject"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowfacts"
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel/rowprep"
@@ -46,8 +47,9 @@ const (
 
 // DetailBody serves GET /v1/conversations/{id} on the shapes the unit admits, as
 // routers/conversations.py get_conversation_by_id answers them: detailread.Resolve, then
-// preparation, the source check and detail visibility, then detailread.LiveSummary,
-// homeproject.DetailHold, detailread.PresentNoteSections and convwire.Encode.
+// preparation, disclosure.Project, the source check and detail visibility, then
+// detailread.LiveSummary, homeproject.DetailHold, detailread.PresentNoteSections and
+// convwire.Encode. A card with a part cut out goes to the wire as cut.
 func (s *Store) DetailBody(ctx context.Context, call apix.Call, q conversations.DetailRead) (json.RawMessage, error) {
 	body, err := s.detailBody(ctx, call, q)
 	err = classify(err)
@@ -103,7 +105,8 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	if l.blobAbsent != nil {
 		blobAbsent = l.blobAbsent
 	}
-	stored, err := detailread.Resolve(sub, owner, q, now, blobAbsent)
+	cards := disclosure.New(tx, owner)
+	stored, err := detailread.Resolve(sub, owner, q, now, blobAbsent, cards.Allowed)
 	if err != nil {
 		return nil, sub.lockAnswer(err)
 	}
@@ -131,11 +134,9 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	case !ok:
 		return nil, conversations.ErrMissing
 	}
-	if err := detailread.CheckSource(row, q); err != nil {
-		return nil, err
-	}
-	if visible, err := rowvisible.DetailVisible(row, q.IncludeDiscarded, now); err != nil || !visible {
-		return nil, orMissing(err)
+	card, reduced, err := shownCard(cards, row, q, now)
+	if err != nil || reduced {
+		return card, err
 	}
 	if detailread.OwesEnrichment(row, q) {
 		return nil, refusal{reasonEnrichmentOwed, conversations.ErrUnsupported}
@@ -152,6 +153,27 @@ func (s *Store) detailRow(ctx context.Context, tx docstore.TenantReadTx, owner s
 	return detailTail(row, s.codec, owner, recap, admit, func(r readmodel.Row, a *readmodel.Admission) (readmodel.Row, error) {
 		return homeproject.DetailHold(r, a, now, l.cfg.Home)
 	})
+}
+
+// shownCard is what the row may still show, past the source check and detail visibility: the row
+// itself, or a reduced card, which goes to the wire with nothing stored about the whole card added.
+func shownCard(cards *disclosure.Cards, row readmodel.Row, q readmodel.DetailQuery, now time.Time) (card readmodel.Row, reduced bool, err error) {
+	if card, reduced, err = cards.Project(row); err != nil {
+		return nil, false, err
+	}
+	if reduced {
+		// Python asks whether the whole row is shown before it returns the reduced one.
+		if visible, err := rowvisible.DetailVisible(row, nil, now); err != nil || !visible {
+			return nil, false, orMissing(err)
+		}
+	}
+	if err := detailread.CheckSource(card, q); err != nil {
+		return nil, false, err
+	}
+	if visible, err := rowvisible.DetailVisible(card, q.IncludeDiscarded, now); err != nil || !visible {
+		return nil, false, orMissing(err)
+	}
+	return card, reduced, nil
 }
 
 // detailTail is the end of get_conversation_by_id (routers/conversations.py 1916-1928): the
@@ -273,6 +295,8 @@ func detailAnswer(err error) error {
 		return conversations.ErrLocked
 	case errors.As(err, &answer) && answer.Status == http.StatusBadRequest:
 		return conversations.ErrSource
+	case errors.Is(err, disclosure.ErrHidden):
+		return conversations.ErrMissing
 	case errors.Is(err, docstore.ErrPath):
 		return refuse(reasonIDUnaddressable)
 	}

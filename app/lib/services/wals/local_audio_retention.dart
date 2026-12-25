@@ -46,6 +46,23 @@ class LocalAudioRetention {
   /// Kill switch: only an explicit `true` restores the legacy 30-day sweep for new installs.
   static const killSwitchFlag = 'local_audio_retention_v2_off';
 
+  static final _uploadWindowStart = DateTime.utc(2026, 12, 13, 16, 51).millisecondsSinceEpoch ~/ 1000;
+  static final _uploadWindowEnd = DateTime.utc(2026, 12, 23, 5, 10).millisecondsSinceEpoch ~/ 1000;
+  static final _uploadWindowKeptUntil = DateTime.utc(2027, 1, 31).millisecondsSinceEpoch ~/ 1000;
+
+  /// Below 2 GB free the other recordings go first; these only once less than this is free. New
+  /// recordings are refused below 512 MB, so they must go before that.
+  static const uploadWindowFloorBytes = 768 * 1024 * 1024;
+
+  /// Keeps recordings from these dates on the phone until January 31, unless it is nearly full.
+  /// The stored upload time alone cannot tell: a reply without a job leaves it empty and a later
+  /// attempt replaces it. The recording time alone cannot either: a device clock can run ahead.
+  static bool keepsUploadWindow(Wal wal, int nowSeconds, int? freeBytes) =>
+      nowSeconds < _uploadWindowKeptUntil &&
+      (freeBytes == null || freeBytes >= uploadWindowFloorBytes) &&
+      (wal.uploadedAt >= _uploadWindowStart || wal.syncedAt >= _uploadWindowStart) &&
+      (wal.timerStart <= _uploadWindowEnd || (wal.uploadedAt > 0 && wal.uploadedAt <= _uploadWindowEnd));
+
   final int days;
   final int capBytes;
 

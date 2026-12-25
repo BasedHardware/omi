@@ -129,8 +129,11 @@ def delete_account_credentials(uid: str) -> None:
     delete_user_oauth_credentials(uid)
 
 
-def purge_derived_user_data(uid: str) -> PurgeResult:
+def purge_derived_user_data(uid: str, *, before_storage_page: Callable[[], None]) -> PurgeResult:
     """Purge a user's derived data outside Firestore.
+
+    ``before_storage_page`` proves the wipe may continue. What it raises ends the
+    whole purge instead of becoming one failed step among others.
 
     Required failures must block the Firestore wipe because those IDs are
     stored in Firestore and may become unrecoverable after ``delete_user_data``.
@@ -236,13 +239,23 @@ def purge_derived_user_data(uid: str) -> PurgeResult:
         record_failure('required_failures', 'conversation_recordings', e)
         logger.error(f'delete_account purge recordings failed for {uid}: {sanitize(str(e))}')
 
+    may_continue = True
+
+    def before_page() -> None:
+        nonlocal may_continue
+        may_continue = False
+        before_storage_page()
+        may_continue = True
+
     try:
         # The recordings helper covers the historical recordings bucket. The
         # owner-prefix sweep covers private-cloud chunks/audio/merged/playback,
         # speech-profile objects, and chat uploads that are not represented by
         # the Firestore ID inventories below.
-        delete_all_user_storage_objects(uid)
+        delete_all_user_storage_objects(uid, before_page=before_page)
     except Exception as e:
+        if not may_continue:
+            raise
         record_failure('required_failures', account_deletion_policy.ACCOUNT_DELETION_HOLD_BLOCK_OPERATION, e)
         if account_deletion_policy.PARK_OPERATIONAL_STORAGE_HOLD_WIPES and isinstance(e, OperationalStorageHoldBlocked):
             result['operational_hold_blocked'] = True
@@ -465,6 +478,15 @@ def background_wipe_user_data(
         if users_db.heartbeat_user_deletion_wipe(uid, *marker_args) is False:
             raise _ProtectedWipeRequired
 
+    def before_storage_page() -> None:
+        if erase_claim is not None and not renew_job_run_lock(
+            deletion_gate_token, erase_claim[1], go_erase_db.ERASE_LEASE_SECONDS
+        ):
+            raise RuntimeError('account deletion wipe claim lost')
+        heartbeat()
+        assert_destructive_gate_still_ours(uid, 'account_deletion', token=deletion_gate_token)
+        assert_account_deletion_permitted(uid)
+
     try:
         # Acquire the same transaction gate used by the server-owned legal-hold
         # writer before any irreversible provider, Auth, storage, or Firestore
@@ -565,7 +587,7 @@ def background_wipe_user_data(
         delete_user_caller_ids(uid)
         current_operation = 'derived_data'
         heartbeat()
-        purge_result = purge_derived_user_data(uid)
+        purge_result = purge_derived_user_data(uid, before_storage_page=before_storage_page)
         hold_blocked = purge_result.get('operational_hold_blocked') is True
         required_failures = _required_failures_from_purge_result(purge_result)
         if required_failures:

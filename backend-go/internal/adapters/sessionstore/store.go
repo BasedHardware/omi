@@ -68,6 +68,8 @@ type Store struct {
 	// session are still held. A lost call is offered again by OverdueAudio. Nil
 	// leaves the audio unsaved and the session owed.
 	Audio AudioRequester
+	// AudioPull leaves every save to the saver, which claims it. Audio is then asked only for what it hands back.
+	AudioPull bool
 	// AfterFence is a staging-only fault hook (SCA-9064): it runs after an upload
 	// admission passes its acceptance fence and before COMMIT. workerd sets it only
 	// from GO_BATCH_FAULT_POST_FENCE_STALL, which it refuses outside the dev

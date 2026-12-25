@@ -32,6 +32,9 @@ test(
         res.end(JSON.stringify({ revision: 0, strip: [] }));
       } else if (req.url === '/v1/conversations/synthetic-share/shared') {
         res.end(JSON.stringify(fixture));
+      } else if (req.url === '/v2/messages/shared/synthetic-chat') {
+        const messages = [{ id: 'm', text: 'I will send the plan.', sender: 'ai' }];
+        res.end(JSON.stringify({ sender_name: 'Ada Example', messages, count: 1 }));
       } else {
         res.writeHead(404).end('{}');
       }
@@ -186,7 +189,13 @@ test(
       assert.match(await discovery.text(), /^# Omi shared conversations/);
       const legacy = await get(`/memories/${fixture.id}.md`);
       assert.equal(await legacy.text(), markdown);
+      const sharedChat = await (await get('/chat/synthetic-chat')).text();
+      assert.match(sharedChat, /<title>Ada Example shared a chat with you/);
+      assert.match(sharedChat, /I will send the plan\./);
       shared = false;
+      const closedChat = await (await get('/chat/synthetic-chat')).text();
+      assert.doesNotMatch(closedChat, /Ada Example|View 1 message|I will send the plan/);
+      assert.match(closedChat, /This page could not be found/);
       for (const [url, accept] of [
         [path, 'text/markdown'],
         [`${path}.md`, 'text/html'],

@@ -248,6 +248,21 @@ EXTRAS['raise-none-provenance-old'] = {
     'finished_at': ago(hours=3),
     'structured': {'title_provenance': UNHASHABLE},
 }
+# A phone reads back its own upload by id; only a saved, wordless one becomes readable.
+UPLOADED_DISCARD = {
+    **REASONS['rule-discard'],
+    'external_data': {'from_segments_client_session_id': 'session'},
+}
+EXTRAS['uploaded-rule-discard'] = UPLOADED_DISCARD
+EXTRAS['uploaded-rule-discard-deleted'] = {**UPLOADED_DISCARD, 'deleted': True}
+EXTRAS['uploaded-rule-discard-failed'] = {**UPLOADED_DISCARD, 'status': 'failed'}
+EXTRAS['uploaded-rule-discard-processing'] = {**UPLOADED_DISCARD, 'status': 'processing'}
+EXTRAS['uploaded-rule-discard-recording'] = {**UPLOADED_DISCARD, 'recording': True}
+EXTRAS['uploaded-rule-discard-no-session'] = {
+    **UPLOADED_DISCARD,
+    'external_data': {'from_segments_client_session_id': None},
+}
+EXTRAS['uploaded-rule-discard-external-list'] = {**UPLOADED_DISCARD, 'external_data': ['session']}
 
 EXTRA_OPTIONS = {k: OPTIONS[k] for k in ('none', 'presentation', 'include-discarded', 'show-held')}
 DETAIL_INCLUDE = {'omitted': None, 'true': True, 'false': False}

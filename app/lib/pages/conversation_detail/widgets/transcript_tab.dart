@@ -30,6 +30,7 @@ import 'package:omi/pages/conversation_detail/widgets/speaker_labeling_session_b
 import 'package:omi/pages/conversation_detail/widgets/speaker_quick_picker.dart';
 import 'package:omi/pages/conversation_detail/widgets/speaker_summary_action.dart';
 import 'package:omi/pages/conversation_detail/widgets/speaker_tag_outcome.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/providers/connectivity_provider.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/people_provider.dart';
@@ -412,7 +413,8 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         conversation.hasAudio() &&
         conversation.v3?.tileState != ConversationTileState.live;
     final voiceLines = provider.voiceSegmentsFor(segmentId, speakerId);
-    showNameSpeakerSheet(
+    var named = false;
+    unawaited(showNameSpeakerSheet(
       context,
       speakerId: speakerId,
       segmentId: segmentId,
@@ -430,7 +432,7 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
       // An unnamed line whose voice no one else is named on starts on the whole voice.
       defaultApplyToSpeaker: wholeVoiceByDefault(voiceLines, segmentId),
       onSpeakerAssigned: (speakerId, personId, personName, segmentIds, applyToSpeaker) async {
-        return _startSpeakerAssignment(
+        return named = _startSpeakerAssignment(
           provider,
           provider.conversation.id,
           speakerId,
@@ -446,7 +448,9 @@ class _TranscriptWidgetsState extends State<TranscriptWidgets> with AutomaticKee
         if (segment == null || (lineOnly && !segment.isUnplacedSpeech)) return false;
         return provider.rejectSpeakerLabel(segment, kind);
       },
-    );
+    ).then((_) {
+      if (named && mounted) unawaited(ValueMomentPaywall.proMoment(context, ProMoment.speakerNaming));
+    }));
   }
 
   /// "Yes" under a line Omi named by voice: the user's answer for every line from that voice.

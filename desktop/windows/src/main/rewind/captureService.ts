@@ -8,11 +8,16 @@ import { rewindFramePath } from './paths'
 import { helperProcess } from '../ocr/helperProcess'
 import { insertRewindFrame } from '../ipc/db'
 import { persistFrameOcr, type FrameContext } from './ocrPersist'
-import { setCurrentScreen } from './currentScreen'
+import { clearCurrentScreen, setCurrentScreen } from './currentScreen'
 import { markRewindCaptured } from './captureSignal'
 import { signalRewindOcrPending } from './ocrService'
 import { getPersistedRewindSettings, persistRewindSettings } from './rewindSettings'
-import { startCaptureDirective, setBaseCaptureInterval } from './captureDirective'
+import {
+  startCaptureDirective,
+  setBaseCaptureInterval,
+  setCaptureSignedIn
+} from './captureDirective'
+import { getRewindAccount, getRewindAccountEpoch, onRewindAccountChange } from './rewindAccount'
 import { BUILT_IN_EXCLUDED_APPS } from '../../shared/rewindExclusions'
 import { isRewindFrameSizeAllowed } from './frameFile'
 import type { RewindSettings } from '../../shared/types'
@@ -47,6 +52,13 @@ function bindPowerListeners(): void {
   powerListenersBound = true
 }
 
+onRewindAccountChange((account) => {
+  clearCurrentScreen()
+  lastHash = null
+  lastCapturedAtMs = null
+  setCaptureSignedIn(account !== null)
+})
+
 export type IngestResult = { captured: boolean; reason?: string }
 
 // Single-flight guard so the background "current screen" OCR never stacks: the
@@ -73,8 +85,14 @@ async function refreshCurrentScreen(
     return
   }
   screenOcrInFlight = true
+  const epoch = getRewindAccountEpoch()
   try {
     const res = await helperProcess.ocr(jpeg)
+    if (epoch !== getRewindAccountEpoch()) {
+      // If the frame is still there it is indexed=0, so the backlog sweep picks it up.
+      signalRewindOcrPending()
+      return
+    }
     if (res.ok) {
       setCurrentScreen(res.fullText)
       // Persist per-line boxes (Track 4) alongside the flattened text so the search
@@ -105,8 +123,11 @@ async function refreshCurrentScreen(
  * Electron's heavyweight `desktopCapturer` full-resolution thumbnail path,
  * which froze the whole system when polled. The main process keeps the cheap
  * parts: foreground-window metadata, idle/lock/dup gating, and storage.
+ * `epoch` is the account epoch when the frame arrived.
  */
-export async function ingestRewindFrame(jpeg: Buffer): Promise<IngestResult> {
+export async function ingestRewindFrame(jpeg: Buffer, epoch: number): Promise<IngestResult> {
+  if (getRewindAccount() === null) return { captured: false, reason: 'signed-out' }
+  if (epoch !== getRewindAccountEpoch()) return { captured: false, reason: 'account-changed' }
   if (!settings.captureEnabled) return { captured: false, reason: 'disabled' }
   if (!isRewindFrameSizeAllowed(jpeg.length)) return { captured: false, reason: 'frame-too-large' }
 
@@ -161,6 +182,7 @@ export async function ingestRewindFrame(jpeg: Buffer): Promise<IngestResult> {
     lastCapturedAtMs
   })
   if (!decision.capture) return { captured: false, reason: decision.reason }
+  if (epoch !== getRewindAccountEpoch()) return { captured: false, reason: 'account-changed' }
 
   try {
     const ts = nowMs

@@ -536,9 +536,14 @@ extension SettingsContentView {
           guard let authorization = privateCloudSyncAuthorization else { return }
           let setting = privateCloudSyncSetting
           Task {
-            await setting.save(enabled) {
-              try await APIClient.shared.setPrivateCloudSync(enabled: $0, authorizationSnapshot: authorization)
-            }
+            await setting.save(
+              enabled,
+              write: {
+                try await APIClient.shared.setPrivateCloudSync(enabled: $0, authorizationSnapshot: authorization)
+              },
+              read: {
+                try await APIClient.shared.getPrivateCloudSync(authorizationSnapshot: authorization).enabled
+              })
           }
         }
       )

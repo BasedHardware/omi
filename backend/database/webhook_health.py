@@ -5,8 +5,17 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, cast
 
-from database._client import db
+from google.cloud import firestore
+from google.cloud.firestore import transactional
+
+from database._client import data_plane_db, db, get_data_plane_firestore_client, get_firestore_client
+from database.account_deletion_marker import account_deletion_blocks_user_work
+from database.apps import is_creator_deletion_blocked_for_write
+from database.batch_pipeline_privacy import privacy_owner_key
 from database.redis_db import r
+
+_DEFAULT_LAZY_DB_TYPE = type(db)
+_DATA_PLANE_LAZY_DB_TYPE = type(data_plane_db)
 
 logger = logging.getLogger(__name__)
 
@@ -332,16 +341,55 @@ def disable_app_in_firestore(app_id: str, error: str, failure_hours: int):
         _set_disabled_state(app_id, True)
     try:
         apps_collection = 'plugins_data'
-        app_ref = db.collection(apps_collection).document(app_id)
-        app_ref.update(
-            {
-                'disabled': True,
-                'disabled_reason': 'webhook_failures',
-                'disabled_at': datetime.now(timezone.utc).isoformat(),
-                'disabled_error': error[:200],
-                'disabled_failure_duration_hours': failure_hours,
-            }
-        )
+        updates = {
+            'disabled': True,
+            'disabled_reason': 'webhook_failures',
+            'disabled_at': datetime.now(timezone.utc).isoformat(),
+            'disabled_error': error[:200],
+            'disabled_failure_duration_hours': failure_hours,
+        }
+        db_obj: Any = db
+        if type(db_obj) is _DATA_PLANE_LAZY_DB_TYPE:
+            client: Any = get_data_plane_firestore_client()
+        elif type(db_obj) is _DEFAULT_LAZY_DB_TYPE:
+            client = get_firestore_client()
+        else:
+            client = db_obj
+        app_ref = client.collection(apps_collection).document(app_id)
+        if isinstance(client, firestore.Client) or getattr(client, '_supports_transactions', False) is True:
+
+            @transactional
+            def _disable(tx: Any) -> bool:
+                snap = app_ref.get(transaction=tx)
+                if getattr(snap, 'exists', False) is True:
+                    raw: object = snap.to_dict()
+                    if isinstance(raw, dict):
+                        creator_uid = cast(Dict[str, Any], raw).get('uid')
+                        if is_creator_deletion_blocked_for_write(creator_uid, client=client, transaction=tx):
+                            logger.info(
+                                'Skipping webhook auto-disable Firestore write for deleting creator owner_hash=%s',
+                                privacy_owner_key(str(creator_uid))[:12],
+                            )
+                            return False
+                tx.update(app_ref, updates)
+                return True
+
+            if not _disable(client.transaction()):
+                return
+        else:
+            snap = app_ref.get()
+            if getattr(snap, 'exists', False) is True:
+                raw = snap.to_dict()
+                if isinstance(raw, dict):
+                    creator_uid = cast(Dict[str, Any], raw).get('uid')
+                    if isinstance(creator_uid, str) and creator_uid.strip():
+                        if account_deletion_blocks_user_work(creator_uid, fresh=True):
+                            logger.info(
+                                'Skipping webhook auto-disable Firestore write for deleting creator owner_hash=%s',
+                                privacy_owner_key(creator_uid)[:12],
+                            )
+                            return
+            app_ref.update(updates)
         logger.info(f'Auto-disabled app {app_id} in Firestore after {failure_hours}h of webhook failures')
         try:
             from database.apps import invalidate_popular_apps_cache_db, invalidate_public_approved_apps_cache

@@ -318,6 +318,17 @@ An empty result means telemetry is missing. Check each job separately because
 one healthy job can keep the aggregate present. Compare affected bucket modes
 with the current rollout. Preserve deletion gates and client replay while investigating.
 
+[Confirmed deletion discards](../listen_pusher_pipeline/changes/2026-12-25-live-receipt-deletion-discards.md)
+are excluded at the producer. Investigate remaining `deletion_gate` events as possible
+refusals, including account-wide gates. For `other`, compare hold state, interrupted
+flushes and admission failures by pod. Do not filter either reason.
+
+Before import, Release verifies the corrected emitters are serving and fresh for a full
+five-minute window. A shadow pushd with custody off emits no custody samples. Verify
+`omi-live-audio-unreceipted` on `prometheus` uses
+`sum(increase(omi_live_audio_unreceipted_sessions_total[5m]))` above zero, no pending
+delay and no-data alerting. To roll back, withhold import and revert the emitter fix.
+
 ## Recovery and acceptance
 
 After a record socket closes, inline finish waits up to 20 seconds for its

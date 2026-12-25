@@ -184,6 +184,10 @@ def stage_track(
     version = staged_source_version(sources, version_code)
     if halted_version is None or promote.version_parts(version) <= promote.version_parts(halted_version):
         raise BrakeError("stage version must be newer than the halted release")
+    # Only stage starts a new version. Halt, resume and status never reach this limit.
+    weekly_hold = train.android_weekly_hold(production, train.PlayCandidate("stage", version, version_code))
+    if weekly_hold:
+        raise BrakeError(weekly_hold)
     release = {
         "name": train._staged_name_with_receipt(version),
         "versionCodes": [version_code],
@@ -251,7 +255,7 @@ def run_brake(
         fraction_target = parse_stage_fraction(user_fraction)
         if not promote.BUILD_RE.fullmatch(supersedes) or supersedes == version_code:
             raise BrakeError("stage requires BRAKE_SUPERSEDES_VERSION_CODE naming the halted release")
-        if not notes_line.strip() or "\n" in notes_line:
+        if notes_line.strip() in ("", "unset") or "\n" in notes_line:
             raise BrakeError("stage requires a one-line BRAKE_NOTES_LINE for the en-US What's New")
     (quiescence_check or require_quiesced_writers)()
     edit_factory = edit_factory or promote.play_edit

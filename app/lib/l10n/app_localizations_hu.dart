@@ -3253,6 +3253,10 @@ class AppLocalizationsHu extends AppLocalizations {
   String get public => 'Nyilvános';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Ez az átirat elérte a szerkesztési korlátot. A módosításod nem lett mentve.';
+
+  @override
   String get failedToSaveCheckConnection => 'Sikertelen mentés. Ellenőrizd a kapcsolatot.';
 
   @override
@@ -13324,10 +13328,13 @@ class AppLocalizationsHu extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Rögzítse telefonhívásait az Omival';
+
+  @override
   String get paywallTrialHeadline => 'Így működik az ingyenes próbaidőszakod.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited összefoglalók, örökre megőrizve';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited összefoglalók, Pro-val mindig elérhetők';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16158,6 +16165,40 @@ class AppLocalizationsHu extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'Biztonságban · a feldolgozás szünetel';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count régebbi jegyzet',
+      one: '1 régebbi jegyzet',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30 napnál régebbi · nincs törölve';
+
+  @override
+  String get olderNotesTitle => '30 napnál régebbi';
+
+  @override
+  String get olderNotesPlan =>
+      'Az ingyenes csomag az elmúlt 30 nap jegyzeteit mutatja. A Pro újra megmutatja a régebbieket.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'A régebbi jegyzetekhez Pro kell majd';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Kezdőnap: $date. Ettől kezdve az ingyenes csomag az elmúlt $days nap jegyzeteit mutatja. A régebbi jegyzetek rejtve lesznek, nem törlődnek. A Pro újra megmutatja mindet. Bármikor exportálhatsz mindent a Beállításokban, itt: $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Semmi sem törlődött. Mindent exportálhatsz a Beállításokban, itt: $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Szokásosnál tovább tart';

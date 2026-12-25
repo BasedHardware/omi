@@ -23,6 +23,7 @@ type agedObjects struct {
 	staged    map[session.IdempotencyKey]int64
 	replaced  int
 	onReplace func()
+	held      bool
 }
 
 func (o *agedObjects) ref(a queue.Admitting, key session.IdempotencyKey) session.ObjectRef {
@@ -38,17 +39,17 @@ func (o *agedObjects) Stage(_ context.Context, a queue.Admitting, key session.Id
 	return o.ref(a, key), nil
 }
 
-func (o *agedObjects) Restage(_ context.Context, a queue.Admitting, key session.IdempotencyKey, old session.ObjectRef, _ []byte) (session.ObjectRef, error) {
+func (o *agedObjects) Restage(_ context.Context, a queue.Admitting, key session.IdempotencyKey, old session.ObjectRef, _ []byte) (session.ObjectRef, bool, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if o.staged[key] == 0 || o.staged[key] == old.Generation {
+	if o.staged[key] == 0 || o.staged[key] == old.Generation && !o.held {
 		o.staged[key] = time.Now().UnixMicro()
 		o.replaced++
 		if o.onReplace != nil {
 			o.onReplace()
 		}
 	}
-	return o.ref(a, key), nil
+	return o.ref(a, key), o.held, nil
 }
 
 func (*agedObjects) Open(context.Context, queue.Admitting, session.IdempotencyKey, session.ObjectRef) ([]byte, error) {

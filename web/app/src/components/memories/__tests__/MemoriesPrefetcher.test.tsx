@@ -26,6 +26,7 @@ vi.mock('@/lib/indexeddb', () => ({
 }));
 
 vi.mock('@/lib/cache', () => ({
+  cacheSession: () => () => true,
   getMemoryBackendScope: () => mocks.backendScope,
   memoryCacheScopeKey: (scope: { ownerId: string; backendScope: string }) =>
     `${scope.ownerId}|${scope.backendScope}`,

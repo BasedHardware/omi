@@ -61,6 +61,9 @@ from utils.stt.stream_close import (
 )
 
 logger = logging.getLogger(__name__)
+# websockets logs every handshake header at DEBUG. Pinned above DEBUG so the key stays out of logs.
+_transport_logger = logging.getLogger(f'{__name__}.transport')
+_transport_logger.setLevel(logging.INFO)
 
 SONIOX_SERVICE_NAME: Final = 'soniox'
 SONIOX_WS_URL: Final = os.getenv('SONIOX_WS_URL', 'wss://stt-rt.soniox.com/transcribe-websocket')
@@ -898,6 +901,17 @@ class SafeSonioxSocket(STTSocket):
             self._stream_transcript(ready)
 
 
+# https://docs.soniox.com/guides/authentication/migrate-websocket-authentication
+def connect_soniox(url: str, api_key: str, **options: Any) -> Any:
+    """Open a Soniox WebSocket. Every real-time connection is built here.
+
+    The key goes in the Authorization header, never in the start message: Soniox
+    refuses connections without the header from 2027-01-15.
+    """
+    headers = {'Authorization': f'Bearer {api_key}'}
+    return websockets.connect(url, extra_headers=headers, logger=_transport_logger, **options)
+
+
 @live_provider('soniox', 1)
 async def process_audio_soniox(
     stream_transcript: Callable[[List[Dict[str, Any]]], None],
@@ -908,12 +922,12 @@ async def process_audio_soniox(
     profile: LiveLanguageProfile | None = None,
     idle_budget: SonioxIdleBudget | None = None,
 ) -> STTSocket:
-    api_key = os.getenv('SONIOX_API_KEY')
+    api_key = os.getenv('SONIOX_API_KEY', '').strip()  # A stray newline would corrupt the header.
     if not api_key:
         raise ValueError('SONIOX_API_KEY environment variable is not set')
 
     config: Dict[str, Any] = {
-        'api_key': api_key,
+        'api_key': api_key,  # _open_soniox moves this to the connection header.
         'model': SONIOX_MODEL,
         'audio_format': 'pcm_s16le',
         'sample_rate': sample_rate,
@@ -977,6 +991,7 @@ async def process_audio_soniox(
 
 async def _open_soniox(config: Dict[str, Any], url: str, stream_transcript: Any, preseconds: int) -> SafeSonioxSocket:
     sample_rate = config['sample_rate']
+    start_message = {name: value for name, value in config.items() if name != 'api_key'}
     logger.info('Connecting to Soniox streaming sample_rate=%s', sample_rate)
     started = time.monotonic()
     deadline = started + SONIOX_CONNECT_RETRY_DEADLINE_SECONDS
@@ -988,7 +1003,7 @@ async def _open_soniox(config: Dict[str, Any], url: str, stream_transcript: Any,
             break
         try:
             ws = await asyncio.wait_for(
-                websockets.connect(url, ping_timeout=15, ping_interval=15, open_timeout=remaining),
+                connect_soniox(url, config['api_key'], ping_timeout=15, ping_interval=15, open_timeout=remaining),
                 timeout=remaining,
             )
             break
@@ -1011,7 +1026,7 @@ async def _open_soniox(config: Dict[str, Any], url: str, stream_transcript: Any,
         _rate_limit_persistent_error('429 responses continued through the bounded connect retry window', force=True)
         raise SonioxRateLimitError('Soniox real-time connect rate limited after bounded retries') from last_rate_limit
     try:
-        await ws.send(json.dumps(config))
+        await ws.send(json.dumps(start_message))
     except BaseException:
         try:
             await ws.close()

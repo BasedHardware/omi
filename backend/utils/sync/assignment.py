@@ -21,7 +21,7 @@ from config.conversation_smart_merge import smart_merge_flatten_chain_repair_ena
 from config.sync_live_dedupe import sync_live_dedupe_active_for
 from config.sync_safety_wal import sync_safety_wal_enabled
 from config.sync_lineage import sync_lineage_resolve_enabled
-from database import transcript_pointer
+from database import recording_cuts, transcript_pointer
 from database.go_conversation_purge import made_by_go
 from database.home_feed_writer import note_stored_conversation
 from database._client import firestore_document_kind, firestore_error_document_path, is_document_size_limit_error
@@ -1184,12 +1184,12 @@ def assign_in_transaction(
         custody_donors = {
             row['id']: row
             for row in records
-            if row['id'] in donor_updates and (row.get('claims') or row.get('deleted_spans'))
+            if row['id'] in donor_updates and (row.get('claims') or recording_cuts.shows_deletion(row))
         }
         custody_updates = {}
         if custody_donors:
             try:
-                if any(row.get('deleted_spans') for row in custody_donors.values()):
+                if any(recording_cuts.shows_deletion(row) for row in custody_donors.values()):
                     raise sync_custody.CustodyBlocked('deletion_custody')
                 custody_updates = sync_custody.transfer(result, custody_donors, custody_card)
                 if any(

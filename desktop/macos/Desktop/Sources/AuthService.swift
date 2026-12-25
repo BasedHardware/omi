@@ -600,6 +600,8 @@ class AuthService {
       else {
         return
       }
+      // A Mac that lost its session before this check existed still sends under the previous account.
+      if let userId, AnalyticsManager.shared.forgetPerson(unless: userId) { AnalyticsManager.shared.identify() }
       loadNameFromBackendIfNeeded()
       APIKeyService.shared.startFetchingKeys()
       Task { await APIKeyService.shared.reconcileBYOKActivation() }
@@ -2291,12 +2293,13 @@ class AuthService {
             return token
           }
         }
+        NSLog("OMI AUTH: Definitive auth failure — invalidating session")
+        await invalidateSession(reason: .definitiveRefreshFailure)
+        // The account may be deleted, so its id is dropped before this is sent.
         DesktopDiagnosticsManager.shared.recordAuthSessionCleared(
           reason: "refresh_token_rejected",
           httpStatusCode: httpResponse.statusCode
         )
-        NSLog("OMI AUTH: Definitive auth failure — invalidating session")
-        await invalidateSession(reason: .definitiveRefreshFailure)
         throw AuthError.notSignedIn
       }
       throw AuthError.tokenExchangeFailed(httpResponse.statusCode)
@@ -2500,6 +2503,13 @@ class AuthService {
 
   // MARK: - Sign Out
 
+  /// The backend has durably admitted deletion. Persist the cleanup owner before any local transition so a
+  /// crash/relaunch cannot restore this account and migrate its local Rewind data into a new UID.
+  func recordAcceptedAccountDeletion(ownerID: String) {
+    UserDefaults.standard.set(ownerID, forKey: .acceptedAccountDeletionOwnerId)
+    AnalyticsManager.shared.forgetPerson()
+  }
+
   func signOut(acceptedAccountDeletion: Bool = false) async throws {
     let sessionAttempt = beginSessionAttempt()
     let persistedDeletionOwner = UserDefaults.standard.string(forKey: .acceptedAccountDeletionOwnerId)
@@ -2508,7 +2518,7 @@ class AuthService {
       guard let signingOutUserID, !signingOutUserID.isEmpty else {
         throw RewindError.storageError("Accepted account deletion has no cleanup owner")
       }
-      UserDefaults.standard.set(signingOutUserID, forKey: .acceptedAccountDeletionOwnerId)
+      recordAcceptedAccountDeletion(ownerID: signingOutUserID)
     }
     guard
       try await commitSignedOutSession(

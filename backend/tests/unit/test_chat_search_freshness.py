@@ -91,7 +91,19 @@ def test_keyword_failure_is_visible_in_all_result_modes(tools, empty, error_type
     assert result.endswith('[Keyword index temporarily unavailable; results are semantic-only]')
     assert value('keyword', 'degraded') == before + 1
     if empty:
-        assert result.startswith('No conversations found')
+        assert 'No conversations found' not in result
+        assert 'could not be retrieved right now' in result
+
+
+def test_nothing_searched_is_reported_as_a_failed_lookup(tools):
+    tools.keyword_search_conversation_ids.side_effect = ConversationSearchUnavailableError('offline')
+    tools.vector_db.index = None
+    tools.vector_db.query_vectors.return_value = []
+
+    result = invoke(tools)
+
+    assert 'No conversations found' not in result
+    assert 'could not be retrieved right now' in result
 
 
 def test_successful_empty_keyword_is_not_degraded(tools):

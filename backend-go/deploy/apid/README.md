@@ -809,7 +809,13 @@ Rollout order (Release; verify before queueing/merging this PR — do NOT set `D
    (applied 2026-12-20T16:12:53Z, SCA-4373; [prerequisites](#prerequisites-per-wave)). Verify direct origin reachability, staging bucket lifecycle/permissions,
    matching protected-owner/encryption secrets, and `wave_plan.py drift` clean, then run
    `gcp_backend.yml` `mode=apid-image-only` and `mode=apid-install` (weight 0, `--rollback-on-failure`).
-5. Ramp `wave_plan.py plan --wave sync-upload` `0 -> 10 -> 100` (15m gate per R-20261215-01).
+5. Before the first step, also to 10:
+   - On a test account, with the weight still at 0, call apid's direct origin. Upload audio of two conversations
+     in one request, delete one conversation and send the same request again: the committed job is answered.
+     Delete the other one and send it again: 409 once the purge is done. Then send new audio: it is accepted.
+   - Keep the share of 409 and of 503 on POST `/v2/sync-local-files` for the last 24 hours on backend-sync, so
+     both can be compared with apid's from the first step on.
+6. Ramp `wave_plan.py plan --wave sync-upload` `0 -> 10 -> 100` (15m gate per R-20261215-01).
    Rollback: plan weight back to `0` (`inverseWeight: 0`) first; keep
    `GO_BATCH_SESSION_RECEIPT_LOOKUP='on'` until admitted upload retries drain, then set `'off'`.
 
@@ -1054,7 +1060,10 @@ write_map() {
      `OMI_LIST_LEAN_SKIP_ENABLED`, `HOME_NEUTRAL_MINIMUM_TITLES` and C4's four Home switches;
    - `DELETION_MARKER_FOUND_CACHE` not set to a false word (its unset default is on);
    - a `HomeConfig` key, `FSR_CONVERSATION_CURSOR_TTL_SECONDS`, `FSR_DELETION_NEGATIVE_TTL_SECONDS` or
-     `HTTP_GET_TIMEOUT` whose value differs verbatim from apid's (absent on both is equal);
+     `HTTP_GET_TIMEOUT` whose value differs verbatim from apid's (absent on both is equal).
+     `OMI_HOME_VISIBILITY_INDEX_ENABLED` and `OMI_HOME_VISIBILITY_INDEX_PERCENT` are only reported
+     for the capture poll and the detail reads, which never consult them. They still refuse a wave
+     that routes a broader `GET /v1/conversations`;
    - a mirrored `FIRESTORE_READ_LEVERS` entry (`conversation_list_cursor`,
      `conversation_list_bookmark`, `conversation_list_bookmark_shadow`, `deletion_marker_cache`)
      that is partial (1-99: Go has no per-uid cohort hash) or differs from apid's. apid without the

@@ -389,6 +389,7 @@ def ai_mod(monkeypatch):
     import database.action_items as ai
 
     monkeypatch.setattr(ai, 'record_firestore_read', lambda *a, **k: None)
+    monkeypatch.setattr(ai, 'db', ai.db)  # _install_ai_db replaces it; put it back for the next file.
     return ai
 
 
@@ -591,6 +592,7 @@ class _ConvQuery:
 def conv_mod(monkeypatch):
     import database.conversations as conv
 
+    monkeypatch.setattr(conv, 'db', conv.db)  # _install_conv_db replaces it; put it back for the next file.
     # Skip the decrypt decorator's data-protection backfill network calls.
     monkeypatch.setattr(conv, 'prepare_conversation_for_read', lambda data, uid: data)
     monkeypatch.setattr(conv.conversation_markers, 'deleted_ids', lambda *a, **kw: set())

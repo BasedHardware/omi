@@ -4,6 +4,8 @@ enabled: false
 # Keep the first-week lane off on chart workloads until its activation gates pass.
 firstWeekSummaryGuaranteeEnabled: false
 audioDerivedBucket: ""
+# Archive that retained-audio references and record repair read. Every deployed stage names it explicitly.
+privateCloudSyncBucket: ""
 # GPU spend admission (POST /v2/batch-pipeline/authorize-compute) only, with the OIDC audience equal
 # to this URL; empty keeps it on worker.apiUrl. Every other worker RPC stays on worker.apiUrl
 # (SCA-5987 Track 1A). Top level so .github/scripts/worker_env_primary.py can revert it under CAS.
@@ -453,3 +455,14 @@ recordProjectionRebuild:
   imageDigest: ""
   # Turn on for one historical pass after the consumer is serving.
   sweepEnabled: false
+
+# References an existing dedicated KSA and key Secret. No credentials are provisioned here.
+# Set replicas here only: the pods split the daily limit by this number, so scaling the Deployment by hand breaks it.
+audioSaver:
+  enabled: false
+  replicas: 1
+  # Set for a trial: a Job with one pod instead of the Deployment. It ends once it has spent this much, or when its pod
+  # stops for any other reason, and nothing starts it again.
+  stopUsd: ""
+  serviceAccountName: go-playback-saver
+  keySecret: go-playback-saver

@@ -250,9 +250,9 @@ def test_account_storage_purge_covers_held_orphans_and_preserves_neighbour(monke
 
     bucket = SimpleNamespace(list_blobs=listing)
     monkeypatch.setattr(storage, '_get_storage_client', lambda: SimpleNamespace(bucket=lambda name: bucket))
-    assert storage.delete_all_user_storage_objects('synthetic') == 3
+    assert storage.delete_all_user_storage_objects('synthetic', before_page=lambda: None) == 3
     assert objects == {'chunks/synthetic-other/cap-held/keep.enc'}
-    assert storage.delete_all_user_storage_objects('synthetic') == 0
+    assert storage.delete_all_user_storage_objects('synthetic', before_page=lambda: None) == 0
 
 
 @pytest.mark.parametrize('root_exists', [False, True])

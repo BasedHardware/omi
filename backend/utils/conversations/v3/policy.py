@@ -306,6 +306,7 @@ def created_eligible(row):
         and row.get('status') == 'completed'
         and not row.get('v3_quiet_repair')
         and not row.get('v3_created_delivered_at')
+        and not row.get('v3_created_withheld')
     )
 
 

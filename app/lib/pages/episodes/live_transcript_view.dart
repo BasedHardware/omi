@@ -19,6 +19,7 @@ import 'package:omi/pages/conversation_capturing/widgets/speaker_suggestion_chip
 import 'package:omi/pages/conversation_detail/widgets/name_speaker_sheet.dart';
 import 'package:omi/pages/episodes/live_preview_transcript.dart';
 import 'package:omi/pages/on_device/on_phone_banner.dart';
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
 import 'package:omi/providers/capture_provider.dart';
 import 'package:omi/providers/connectivity_provider.dart';
@@ -569,7 +570,8 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
     // The line can be replaced or removed while the sheet is open, so what was tapped is read now.
     final lineOnly = anchor.isUnplacedSpeech;
     final suggestion = provider.suggestionsBySegmentId[segmentId] ?? SpeakerLabelSuggestionEvent.empty();
-    showNameSpeakerSheet(
+    var named = false;
+    unawaited(showNameSpeakerSheet(
       context,
       speakerId: speakerId,
       segmentId: segmentId,
@@ -612,9 +614,14 @@ class _LiveTranscriptViewState extends State<LiveTranscriptView> {
           if (!saved && !reported) OmiFeedback.error(context, context.l10n.failedToSaveCheckConnection);
           setState(() {});
         }));
-        return true;
+        return named = true;
       },
-    );
+    ).then((_) {
+      // Never here while anything records; then offered at the next name given after it.
+      if (named && mounted) {
+        unawaited(ValueMomentPaywall.proMoment(context, ProMoment.speakerNaming, liveScreen: true));
+      }
+    }));
   }
 
   void _editSegmentSpeaker(TranscriptSegment segment, CaptureProvider provider) =>

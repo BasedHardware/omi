@@ -9,11 +9,10 @@ endpoint must also send `invoice.payment_failed` (it does not today); without th
 the same plan's monthly price bring in more revenue per account than today's retries alone, without more
 disputes, refunds or churn?
 
-**Why.** Live Stripe, yearly USD cycle invoices 21 to 37 days old: 318 invoices, 93 failed the first attempt,
-31 of them paid later, 62 never paid. 87 of the 93 were the first charge after a free trial. First decline:
-insufficient_funds 58, do_not_honor 10, card_velocity_exceeded 4 (soft, 72 of 93). Stripe attempts nine times
-in 14 days (about days 0, 2.3, 3.9, 6, 8, 10, 11.5, 13, 14) and then cancels. In the wider window 51 of 56
-late payments landed on attempts 2 to 5. The one-tap switch to monthly exists today only for true renewals
+**Why.** Live Stripe, yearly USD cycle invoices 21 to 37 days old: most invoices whose first attempt failed
+were never paid, most of them were the first charge after a free trial, and most first declines were soft
+(insufficient funds). Stripe attempts nine times in 14 days (about days 0, 2.3, 3.9, 6, 8, 10, 11.5, 13, 14)
+and then cancels. Almost all late payments landed on attempts 2 to 5. The one-tap switch to monthly exists today only for true renewals
 and has never been used by a customer.
 
 **Enrollment.** Omi flag store rule `yearly-decline-step-down`, read only by the backend
@@ -23,8 +22,8 @@ enrolls nobody. Optional `"notice_after_attempt": M` (1 to N-1, default N-1).
 
 **Intended payload (Nik, 2026-12-12): `{"after_attempt": 7, "notice_after_attempt": 5}`.** The notice follows
 the 5th failed attempt (about day 8) and the move the 7th (about day 11.5), before Stripe's last two attempts
-(days 13 and 14). Live data: of the eligible invoices still unpaid at the 7th attempt none was later paid for
-the year; at the 5th about 13% were. So the move replaces almost no yearly payment that would have arrived.
+(days 13 and 14). By then almost no eligible invoice is later paid for
+the year, so the move replaces almost no yearly payment that would have arrived.
 
 Eligible, checked before the arm so both arms hold the same accounts: the account's own Stripe subscription is
 `past_due` with an open, attempted `subscription_cycle` invoice, a renewal or the first charge after a trial,
@@ -64,6 +63,13 @@ at `users/{uid}.paywall_tests.yearly_decline` on the first eligible decline so i
      Home row is served to any account with a recorded automatic move while the rule document exists, active
      or not. Declined: collection of the yearly invoice is put back as it was, Stripe's retries go on, and no
      second automatic charge is ever made for that invoice.
+
+  Stripe sends `invoice.payment_failed` before it dates its next attempt, usually about 7 seconds after the
+  charge. The handler therefore asks again for up to a minute until the date is there, and neither notifies
+  nor charges while it is missing. If the invoice is tried again meanwhile (the customer's own try), it stops. **Correction, 2026-12-24:** from 2026-12-14 until this wait shipped, steps 2 and 3 ran
+  only when the date happened to be there in time. 16 of 21 `auto_monthly` invoices with a soft failure at
+  attempt 5 or later and a retry still to come got no notice, and no move was ever tried. Read the arm's
+  results from the release of the wait, not from 2026-12-14.
 
   Never automatically: before attempt N; without an accepted notice (no device, or no usable time zone); after
   a hard decline (expired, lost, stolen, pickup, incorrect number or CVC, invalid account,
@@ -134,8 +140,8 @@ by `metadata.uid`.
 yearly invoices recovered in full (the move must not replace yearly payments that would have arrived:
 compare yearly recoveries after attempt N between arms).
 
-**Sample size.** About 5.8 declined yearly charges a day, about 4.5 with a soft first decline; about two thirds
-are still unpaid at attempt 5, fewer at attempt 7. At 100% that is at most about 2.9 accounts per arm per day,
+**Sample size.** Most declined yearly charges have a soft first decline, and most are still unpaid at attempt 5,
+fewer at attempt 7. The daily count is private. At 100% rollout enrolment is small,
 so 100 per arm takes five weeks or more and reads only a large difference in revenue per account.
 
 **Decision rule.** Keep `auto_monthly` when its day-30 revenue per exposed account beats control with at
