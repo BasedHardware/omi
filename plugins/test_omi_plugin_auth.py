@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest import mock
 
 import pytest
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 
 PLUGINS = Path(__file__).resolve().parent
@@ -674,6 +674,23 @@ def test_settings_writes_require_the_signed_in_session(bound_app):
         assert send(OTHER).status_code == 401, (name, path)
         allowed = send(UID)
         assert allowed.status_code not in (401, 403, 503), (name, path, allowed.status_code)
+
+
+@pytest.mark.parametrize("app_name", ["slack", "clickup", "github"])
+def test_own_settings_cookie_apps_accept_the_omi_session(app_name, monkeypatch):
+    """Opening settings from Omi signs the browser in, so its buttons must work without the OAuth cookie."""
+    monkeypatch.setenv(f"{app_name.upper()}_SETTINGS_SECRET", "synthetic")
+    with mock.patch.dict(sys.modules, {"omi_plugin_auth": auth}):
+        settings = _load_by_path(
+            f"{app_name}_settings_auth_under_test", PLUGINS / f"omi-{app_name}-app" / f"{app_name}_settings_auth.py"
+        )
+    signed_in = types.SimpleNamespace(cookies=_session_cookie(auth))
+    assert settings.require_settings_session(signed_in, UID) is None
+    tampered = {name: value[:-1] + ("0" if value[-1] != "0" else "1") for name, value in signed_in.cookies.items()}
+    for cookies, uid in ((signed_in.cookies, OTHER), (signed_in.cookies, ""), (tampered, UID), ({}, UID)):
+        with pytest.raises(HTTPException) as refused:
+            settings.require_settings_session(types.SimpleNamespace(cookies=cookies), uid)
+        assert refused.value.status_code == 401
 
 
 def test_settings_pages_need_a_grant_or_the_session(bound_app):
