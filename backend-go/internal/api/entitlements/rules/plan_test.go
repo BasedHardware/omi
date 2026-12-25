@@ -152,16 +152,25 @@ func TestCatalogDrift(t *testing.T) {
 func TestObserveAccountPlan(t *testing.T) {
 	now := time.Unix(1800000000, 0)
 	end := now.Unix() + 3600
+	promo := func(expires any) map[string]any {
+		return map[string]any{"plan": "plus", "status": "active", "granted_at": now.Add(-time.Hour), "expires_at": expires}
+	}
 	for name, c := range map[string]struct {
 		user map[string]any
 		want AccountPlan
 		err  bool
 	}{
-		"absent":    {map[string]any{}, AccountPlan{ID: Basic}, false},
-		"grant":     {map[string]any{"new_free_transcription_grant": true}, AccountPlan{ID: Basic, NewFree: true}, false},
-		"paid":      {map[string]any{"new_free_transcription_grant": true, "subscription": map[string]any{"plan": "unlimited", "status": "active", "current_period_end": end}}, AccountPlan{ID: "unlimited", PaidUntil: end}, false},
-		"lapsed":    {map[string]any{"subscription": map[string]any{"plan": "unlimited", "status": "active", "current_period_end": now.Unix() - 1}}, AccountPlan{ID: Basic}, false},
-		"malformed": {map[string]any{"subscription": "x"}, AccountPlan{}, true},
+		"absent":          {map[string]any{}, AccountPlan{ID: Basic}, false},
+		"grant":           {map[string]any{"new_free_transcription_grant": true}, AccountPlan{ID: Basic, NewFree: true}, false},
+		"paid":            {map[string]any{"new_free_transcription_grant": true, "subscription": map[string]any{"plan": "unlimited", "status": "active", "current_period_end": end}}, AccountPlan{ID: "unlimited", PaidUntil: end}, false},
+		"lapsed":          {map[string]any{"subscription": map[string]any{"plan": "unlimited", "status": "active", "current_period_end": now.Unix() - 1}}, AccountPlan{ID: Basic}, false},
+		"malformed":       {map[string]any{"subscription": "x"}, AccountPlan{}, true},
+		"prepaid":         {map[string]any{"new_free_transcription_grant": true, "subscription_promo": promo(time.Unix(end, 0))}, AccountPlan{ID: "plus", PaidUntil: end}, false},
+		"prepaid ended":   {map[string]any{"subscription_promo": promo(now)}, AccountPlan{ID: Basic}, false},
+		"prepaid pending": {map[string]any{"subscription_promo": map[string]any{"plan": "plus", "granted_at": end, "expires_at": end + 1}}, AccountPlan{ID: Basic}, false},
+		"prepaid basic":   {map[string]any{"subscription_promo": map[string]any{"plan": "basic", "expires_at": end}}, AccountPlan{ID: Basic}, false},
+		"prepaid broken":  {map[string]any{"subscription_promo": promo(math.NaN())}, AccountPlan{}, true},
+		"paid first":      {map[string]any{"subscription_promo": promo(end + 9), "subscription": map[string]any{"plan": "unlimited", "status": "active", "current_period_end": end}}, AccountPlan{ID: "unlimited", PaidUntil: end}, false},
 	} {
 		got, err := ObserveAccountPlan(c.user, now)
 		if got != c.want || (err != nil) != c.err {

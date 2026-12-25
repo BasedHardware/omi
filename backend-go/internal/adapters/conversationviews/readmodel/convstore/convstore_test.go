@@ -263,6 +263,17 @@ func TestSubscriptionParsesStatusAndPlanAsPython(t *testing.T) {
 	paidUntil := func(plan, status string, end any) map[string]any {
 		return map[string]any{"subscription": map[string]any{"plan": plan, "status": status, "current_period_end": end}}
 	}
+	// A prepaid or partner grant sits beside the subscription and is the floor once nothing is paid there.
+	granted := func(status string, expires time.Time, sub map[string]any) map[string]any {
+		user := map[string]any{"subscription_promo": map[string]any{
+			"plan": "unlimited_v2", "status": status, "granted_at": base.Add(-time.Hour), "expires_at": expires,
+		}}
+		if sub != nil {
+			user["subscription"] = sub
+		}
+		return user
+	}
+	free := map[string]any{"plan": "basic", "status": "active"}
 	cases := map[string]struct {
 		user          map[string]any // nil: no user document
 		active, paid  bool
@@ -286,6 +297,11 @@ func TestSubscriptionParsesStatusAndPlanAsPython(t *testing.T) {
 		"unknown-status":    {map[string]any{"subscription": map[string]any{"status": "trialing"}}, false, false, true},
 		"null-plan":         {map[string]any{"subscription": map[string]any{"plan": nil}}, false, false, true},
 		"subscription-text": {map[string]any{"subscription": "basic"}, false, false, true},
+		"grant-only":        {granted("active", base.Add(time.Hour), nil), true, true, false},
+		"grant-over-free":   {granted("active", base.Add(time.Hour), free), true, true, false},
+		"grant-over-lapsed": {granted("active", base.Add(time.Hour), map[string]any{"plan": "plus", "status": "active", "current_period_end": base.Unix() - 1}), true, true, false},
+		"grant-expired":     {granted("active", base, free), true, false, false},
+		"grant-revoked":     {granted("revoked", base.Add(time.Hour), free), true, false, false},
 	}
 	for owner, c := range cases {
 		if c.user != nil {

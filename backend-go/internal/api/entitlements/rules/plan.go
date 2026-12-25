@@ -320,6 +320,51 @@ func beforeNow(seconds int64, now time.Time) bool {
 	return seconds < now.Unix() || (seconds == now.Unix() && now.Nanosecond() != 0)
 }
 
+// OrGranted is effective_promo_subscription_payload (backend/config/subscription_promo.py): a prepaid
+// or partner grant beside the subscription is the floor while the subscription itself pays for nothing.
+func (s Subscription) OrGranted(user map[string]any, now time.Time) (Subscription, error) {
+	promo, ok := user["subscription_promo"].(map[string]any)
+	if !ok || s.Plan != Basic && s.Active && (s.End == nil || !beforeNow(*s.End, now)) {
+		return s, nil
+	}
+	plan, ok := promo["plan"].(string)
+	if !ok || PhoneProfile(plan) != "paid" || promo["status"] != nil && promo["status"] != "active" {
+		return s, nil
+	}
+	expires, err := grantSeconds(promo["expires_at"])
+	if err != nil {
+		return s, err
+	}
+	granted, err := grantSeconds(promo["granted_at"])
+	if err != nil {
+		return s, err
+	}
+	// Zero is an unreadable time: the grant does not apply, except that granted_at may be absent.
+	if promo["granted_at"] != nil && (granted == 0 || now.Before(time.Unix(granted, 0))) ||
+		expires == 0 || !now.Before(time.Unix(expires, 0)) {
+		return s, nil
+	}
+	return Subscription{Plan: plan, Active: true, End: &expires}, nil
+}
+
+// grantSeconds is _parse_timestamp: positive whole seconds, 0 for any other value. int() of a
+// non-finite float raises in Python, so it is an error here.
+func grantSeconds(value any) (int64, error) {
+	var at int64
+	switch v := value.(type) {
+	case time.Time:
+		at = v.Unix()
+	case int64:
+		at = v
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, ErrGrant
+		}
+		at = int64(v)
+	}
+	return max(at, 0), nil
+}
+
 // AccountPlan is the owner's plan as audio admission reserves it.
 type AccountPlan struct {
 	ID        string
@@ -332,6 +377,9 @@ type AccountPlan struct {
 func ObserveAccountPlan(user map[string]any, now time.Time) (AccountPlan, error) {
 	sub, err := ParseSubscription(user, false)
 	if err != nil {
+		return AccountPlan{}, err
+	}
+	if sub, err = sub.OrGranted(user, now); err != nil {
 		return AccountPlan{}, err
 	}
 	id, err := sub.ValidPlan(now, nil)

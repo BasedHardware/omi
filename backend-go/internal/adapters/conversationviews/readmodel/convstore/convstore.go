@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/adapters/conversationviews/readmodel"
+	"github.com/BasedHardware/omi/backend-go/internal/api/entitlements/rules"
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
@@ -218,54 +219,74 @@ func (s store) Photos(id string) ([]any, error) {
 
 // Subscription is database/users.py:get_user_valid_subscription(provision=False) as the
 // paid-lock check reads it: status and plan from the owner's document as Python's
-// Subscription model parses them, then a paid plan whose current_period_end is missing, 0
-// or before now reads as the default active basic plan. An absent document or field is the
-// default active basic plan, 'free' is basic, 'pro' is architect
-// (LADDER_V1_RETIRE_PRO_ALIAS_ENABLED unset), and any other value fails the parse. It
-// charges the page budget nothing: on the list path Python reads it in finish_page's lock heal
-// (routers/conversations.py:1651, :302), outside ListReadBudget, and the detail path has no
-// list budget.
+// Subscription model parses them, a live subscription_promo grant when they pay for nothing,
+// then a paid plan whose current_period_end is missing, 0 or before now reads as the default
+// active basic plan. An absent document or field is the default active basic plan, 'free' is
+// basic, 'pro' is architect (LADDER_V1_RETIRE_PRO_ALIAS_ENABLED unset), and any other value
+// fails the parse. It charges the page budget nothing: on the list path Python reads it in
+// finish_page's lock heal (routers/conversations.py:1651, :302), outside ListReadBudget, and
+// the detail path has no list budget.
 func (s store) Subscription(now time.Time) (active, isPaid bool, err error) {
 	var user map[string]any
-	found, err := s.tx.Get(nil, &user)
+	if _, err = s.tx.Get(nil, &user); err != nil {
+		return false, false, err
+	}
+	sub, err := subscription(user)
 	if err != nil {
 		return false, false, err
 	}
-	raw, ok := user["subscription"]
-	if !found || !ok {
+	if sub, err = sub.OrGranted(user, now); err != nil {
+		return false, false, errors.Join(ErrSubscription, err)
+	}
+	if sub.Plan == rules.Basic {
+		return sub.Active, false, nil
+	}
+	if sub.End == nil || *sub.End == 0 || time.Unix(*sub.End, 0).Before(now) {
 		return true, false, nil
+	}
+	return sub.Active, true, nil
+}
+
+// subscription is the stored row, before grants and period validity.
+func subscription(user map[string]any) (rules.Subscription, error) {
+	raw, ok := user["subscription"]
+	if !ok {
+		return rules.Subscription{Plan: rules.Basic, Active: true}, nil
 	}
 	sub, ok := raw.(map[string]any)
 	if !ok {
-		return false, false, ErrSubscription
+		return rules.Subscription{}, ErrSubscription
 	}
-	plan, status := "basic", "active"
+	plan, status := rules.Basic, "active"
 	if value, set := sub["plan"]; set {
 		if plan, set = value.(string); !set {
-			return false, false, ErrSubscription
+			return rules.Subscription{}, ErrSubscription
 		}
 	}
 	if value, set := sub["status"]; set {
 		if status, set = value.(string); !set {
-			return false, false, ErrSubscription
+			return rules.Subscription{}, ErrSubscription
 		}
 	}
 	end, ok := periodEnd(sub["current_period_end"])
 	if !ok || (status != "active" && status != "inactive") {
-		return false, false, ErrSubscription
+		return rules.Subscription{}, ErrSubscription
+	}
+	out := rules.Subscription{Plan: plan, Active: status == "active"}
+	if sub["current_period_end"] != nil {
+		out.End = &end
 	}
 	switch plan {
-	case "basic", "free":
-		return status == "active", false, nil
-	case "unlimited", "architect", "operator", "plus", "unlimited_v2", "pro":
-		// PAID_PLAN_TYPES; 'pro' is the architect alias.
-		if end == 0 || time.Unix(end, 0).Before(now) {
-			return true, false, nil
-		}
-		return status == "active", true, nil
+	case rules.Basic, "free":
+		out.Plan = rules.Basic
+	case "pro": // the architect alias
+		out.Plan = "architect"
 	default:
-		return false, false, ErrSubscription
+		if rules.PhoneProfile(plan) != "paid" { // PAID_PLAN_TYPES
+			return rules.Subscription{}, ErrSubscription
+		}
 	}
+	return out, nil
 }
 
 // periodEnd reads current_period_end as Python's Optional[int]: absent or null is 0, and a
