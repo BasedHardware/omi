@@ -305,6 +305,17 @@ describe('create_action_item', () => {
     )
     expect(createTask).not.toHaveBeenCalled()
   })
+
+  // Without an offset the day is ambiguous: a bare date parses as midnight UTC, the
+  // evening before in the Americas. The error makes the model ask again with an offset.
+  it.each(['2026-12-25', '2026-12-25T09:00:00'])('refuses %s, which has no offset', async (due) => {
+    const createTask = vi.fn(async () => action({}))
+    const exec = createCreateActionItemExecutor({ createTask })
+    expect(await exec({ description: 'x', due_at: due }, ctx())).toContain(
+      'Error: due_at must be ISO format with timezone offset'
+    )
+    expect(createTask).not.toHaveBeenCalled()
+  })
 })
 
 // --- parseTaskToolId (the shared id parser realResolveTask + the e2e test use) ---
