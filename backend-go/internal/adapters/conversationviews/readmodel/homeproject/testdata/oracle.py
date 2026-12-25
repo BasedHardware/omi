@@ -323,6 +323,30 @@ LIST_CASES = [
         {},
     ),
     (
+        'processing-old-capture-just-uploaded',
+        {
+            'id': 'c',
+            'status': 'processing',
+            'finished_at': ago(days=2),
+            'arrival_at': ago(minutes=5),
+            'structured': {},
+        },
+        None,
+        {},
+    ),
+    (
+        'processing-old-capture-uploaded-long-ago',
+        {'id': 'c', 'status': 'processing', 'finished_at': ago(days=2), 'arrival_at': ago(hours=7), 'structured': {}},
+        None,
+        {},
+    ),
+    (
+        'processing-arrival-before-capture-end',
+        {'id': 'c', 'status': 'processing', 'finished_at': ago(hours=1), 'arrival_at': ago(hours=9), 'structured': {}},
+        None,
+        {},
+    ),
+    (
         'processing-v3-live-preview',
         {
             'id': 'c',
@@ -444,6 +468,19 @@ LIST_CASES = [
             sync_processing_hold={'held': True, 'last_content_at': ago(hours=3)},
             sync_relevance='keep',
             has_content=True,
+        ),
+        None,
+        {},
+    ),
+    (
+        'held-for-notes-go-session',
+        provisional(
+            id='c',
+            sync_batch_session_id='c',
+            summary_due_at=NOW.timestamp() - 80 * 3600,
+            has_content=True,
+            summary_first_pending_at=NOW.timestamp() - 80 * 3600,
+            finished_at=ago(minutes=5),
         ),
         None,
         {},

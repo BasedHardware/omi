@@ -100,7 +100,7 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False, count_processin
         # There is no stored processing_started. Capture end is the best stable
         # fallback; created_at covers legacy rows. Never use updated_at or the
         # recording start (started_at) to measure a processing wait.
-        anchor = capture_anchor(row)
+        anchor = processing_anchor(row)
         if anchor is None:
             if count_processing_age:
                 PROCESSING_AGE_TOTAL.labels(reason=HomeProcessingAgeReason.MISSING_TIMESTAMP).inc()
@@ -181,17 +181,27 @@ def classify(row: Mapping[str, Any], *, show_held: bool = False, count_processin
     return READY
 
 
-def capture_anchor(row: Mapping[str, Any]) -> datetime | None:
-    """Capture end, else creation: the stable clock for Home ages (there is no stored failure time)."""
-    return next((row[key] for key in ('finished_at', 'created_at') if isinstance(row.get(key), datetime)), None)
+def processing_anchor(row: Mapping[str, Any]) -> datetime | None:
+    """Capture end, else creation, but never before the audio reached the server.
+
+    Go Batch stores a processing row before it transcribes, so a recording a phone
+    kept offline for days starts its wait at ``arrival_at``. Writers keep the first arrival.
+    """
+    captured = next((row[key] for key in ('finished_at', 'created_at') if isinstance(row.get(key), datetime)), None)
+    arrived = row.get('arrival_at')
+    if captured is None or not isinstance(arrived, datetime):
+        return captured
+    return max(captured, arrived, key=_utc)
+
+
+def _utc(moment: datetime) -> datetime:
+    return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment
 
 
 def _older_than(moment: Any, seconds: float) -> bool:
     if not isinstance(moment, datetime):
         return False
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - moment).total_seconds() >= seconds
+    return (datetime.now(timezone.utc) - _utc(moment)).total_seconds() >= seconds
 
 
 def project(row: dict[str, Any], *, show_held: bool = False) -> dict[str, Any]:

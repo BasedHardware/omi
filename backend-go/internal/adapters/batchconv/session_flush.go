@@ -92,6 +92,9 @@ func (s SessionWriter) flushPlaceholder(ctx context.Context, a queue.Admitting, 
 	if row.Metadata.JournalGeneration != nil || !ok || !row.FirstFlush || row.Live || row.Protection == "" || row.ConversationVersion.IsZero() || row.Metadata.UntrustedCapture {
 		return false, nil
 	}
+	if historicalUpload(row, s.Clock.Now()) {
+		return false, nil // This write also titles the row, so it must see the owner's edits and lock.
+	}
 	// The processing placeholder has an empty transcript. Publish the first
 	// revision without loading it. SQL marks the attempt before calling us
 	// so retries read current fields and recover any intervening edits.
