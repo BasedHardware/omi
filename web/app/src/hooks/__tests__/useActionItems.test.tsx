@@ -64,6 +64,12 @@ describe('useActionItems', () => {
     expect(result.current.loading).toBe(false);
   });
 
+  it('reports that the account has more tasks than one read returns', async () => {
+    vi.mocked(getActionItems).mockResolvedValue({ items: [item('a')], hasMore: true });
+    const { result } = renderHook(() => useActionItems());
+    await waitFor(() => expect(result.current.hasMore).toBe(true));
+  });
+
   it('batches unlocked tasks and refreshes only once for the selection', async () => {
     const locked = { ...item('locked'), is_locked: true };
     vi.mocked(getActionItems)

@@ -43,6 +43,7 @@ export function TaskHub() {
     sortedFlatList,
     loading,
     error,
+    hasMore,
     stats,
     addItem,
     toggleComplete,
@@ -546,6 +547,13 @@ export function TaskHub() {
               <div className="rounded-xl border border-error/20 bg-error/10 p-4 text-sm text-error">
                 {error}
               </div>
+            )}
+
+            {hasMore && (
+              <p role="status" className="text-sm text-text-tertiary">
+                Showing {items.length} tasks. The rest are not loaded, so some tasks are
+                missing and the counts may be too low.
+              </p>
             )}
 
             {/* Loading state */}

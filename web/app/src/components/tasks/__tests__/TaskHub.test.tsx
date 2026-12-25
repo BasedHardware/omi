@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => {
   ];
   return {
     pending,
+    hasMore: false,
     groupedItems: {
       overdue: [],
       today: [],
@@ -42,6 +43,7 @@ vi.mock('@/hooks/useActionItems', () => ({
     sortedFlatList: mocks.sortedFlatList,
     loading: false,
     error: null,
+    hasMore: mocks.hasMore,
     addItem: vi.fn(),
     toggleComplete: vi.fn(),
     snooze: vi.fn(),
@@ -149,6 +151,16 @@ describe('TaskHub list view shortcuts under a search', () => {
     expect(screen.queryByDisplayValue('Buy milk')).toBeNull();
     await user.keyboard('e');
     expect(screen.getByDisplayValue('Buy milk')).toHaveFocus();
+  });
+
+  it('says when the account has more tasks than were loaded', () => {
+    const { unmount } = render(<TaskHub />);
+    expect(screen.queryByText(/The rest are not loaded/)).toBeNull();
+    unmount();
+    mocks.hasMore = true;
+    render(<TaskHub />);
+    expect(screen.getByText(/The rest are not loaded/)).toBeInTheDocument();
+    mocks.hasMore = false;
   });
 
   it('ignores shortcuts in Hub, where no selection is shown', async () => {

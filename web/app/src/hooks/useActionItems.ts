@@ -61,6 +61,8 @@ export interface UseActionItemsReturn {
   groupedItems: GroupedActionItems;
   loading: boolean;
   error: string | null;
+  // The account has more tasks than one read returns; `items` and `stats` miss the rest.
+  hasMore: boolean;
 
   // Flat sorted list for list view (pending sorted by due date, no-date items last)
   sortedFlatList: {
@@ -111,6 +113,7 @@ export function useActionItems(): UseActionItemsReturn {
   const [items, setItems] = useState<ActionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [hasMore, setHasMore] = useState(false);
   // First paint only. A later refetch (cache invalidation after delete/snooze)
   // must not flip `loading` — TaskHub unmounts the list when `loading` is true
   // even if `items` is already populated.
@@ -132,13 +135,14 @@ export function useActionItems(): UseActionItemsReturn {
         setLoading(true);
       }
       setError(null);
-      const { items: data } = await getActionItems({ limit: 500 });
+      const { items: data, hasMore: more } = await getActionItems({ limit: 500 });
       // Another reload was requested while this read was in flight, usually
       // because a delete committed, so this answer can still list that task.
       // Keep what is shown; the queued read replaces it.
       if (refetchQueuedRef.current && hasLoadedRef.current) return;
       // Ensure we always set an array
       setItems(Array.isArray(data) ? data : []);
+      setHasMore(more);
       hasLoadedRef.current = true;
     } catch (err) {
       console.error('Failed to fetch action items:', err);
@@ -622,6 +626,7 @@ export function useActionItems(): UseActionItemsReturn {
     groupedItems,
     loading,
     error,
+    hasMore,
     sortedFlatList,
     stats,
     weekData,
