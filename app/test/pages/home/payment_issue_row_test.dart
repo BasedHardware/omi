@@ -175,6 +175,26 @@ void main() {
     await writeSurfaceRender(tester, 'home-row-payment');
   });
 
+  testWidgets('the same past_due issue switches from keep to get back when grace ends', (tester) async {
+    final usage = await _pump(tester, _response(plan: PlanType.unlimitedV2, issue: _pastDue));
+    expect(find.text('Update it to keep Omi Pro'), findsOneWidget);
+    expect(find.text('Update it to get Omi Pro back'), findsNothing);
+
+    usage.backend.current = _response(issue: _pastDue);
+    await usage.fetchSubscription(fresh: true);
+    await tester.pump();
+    expect(find.text('Update it to keep Omi Pro'), findsNothing);
+    expect(find.text('Update it to get Omi Pro back'), findsOneWidget);
+  });
+
+  testWidgets('a yearly renewal during grace still offers both actions', (tester) async {
+    await _pump(tester, _response(plan: PlanType.unlimitedV2, issue: _yearlyPastDue));
+    expect(find.text('Update it to keep Omi Pro'), findsOneWidget);
+    await openActions(tester);
+    expect(find.byKey(const ValueKey('payment_issue_update')), findsOneWidget);
+    expect(find.byKey(const ValueKey('payment_issue_monthly')), findsOneWidget);
+  });
+
   testWidgets('largest text keeps the copy readable and the row reachable on iPhone', (tester) async {
     tester.view.physicalSize = const Size(402, 874);
     tester.view.devicePixelRatio = 1;
@@ -195,6 +215,17 @@ void main() {
   });
 
   group('a build that sells through Google Play', () {
+    testWidgets('grace names the plan without claiming it is paused or directing payment', (tester) async {
+      final usage = await _pump(tester, _response(plan: PlanType.unlimitedV2, issue: _pastDue, play: playConfig));
+      expect(find.text('Your card was declined'), findsOneWidget);
+      expect(find.text('Omi Pro'), findsOneWidget);
+      expect(find.textContaining('paused'), findsNothing);
+      expect(find.textContaining('Update it'), findsNothing);
+      await tester.tap(row);
+      await tester.pump();
+      expect(usage.portalOpens, 0);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
     for (final scale in [1.0, 3.2]) {
       testWidgets('says to update the card on the web and opens nothing (text x$scale)', (tester) async {
         tester.view.physicalSize = const Size(412, 915);

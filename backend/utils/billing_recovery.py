@@ -1,9 +1,8 @@
 """Tell the client that a declined charge can still be paid (read-only Stripe).
 
-The webhook deliberately projects a past_due subscription to Basic
-(utils/subscription_state_machine.py), so the stored plan alone cannot say why a
-payer is on Free. This module reads Stripe for that one case and reports a
-PaymentIssue only when the stored subscription is past_due or unpaid, the user
+The webhook projects past_due to Basic unless dunning grace keeps the plan.
+Use the subscription request's Stripe snapshot to report a PaymentIssue
+only for past_due (or unpaid on Basic), when the user
 did not choose to cancel, and its latest cycle invoice is open with money due.
 Two kinds: ``renewal_declined`` (a paid period's renewal failed) and
 ``trial_charge_declined`` (the first charge after a free trial failed). It never
@@ -146,16 +145,15 @@ def payment_issue_from_stripe(
 def needs_payment_issue_lookup(
     stored: Optional[Subscription], stripe_subscription: Optional[Mapping[str, Any]]
 ) -> bool:
-    if not stored or stored.plan != PlanType.basic:
+    if not stored or not stripe_subscription:
+        return False
+    status = stripe_subscription.get('status')
+    if status not in RECOVERABLE_STATUSES or (stored.plan != PlanType.basic and status != 'past_due'):
         return False
     subscription_id = stored.stripe_subscription_id
     # Organization grants store a one-time PaymentIntent here, not a subscription.
     return bool(
-        subscription_id
-        and not subscription_id.startswith('pi_')
-        and stripe_subscription
-        and stripe_subscription.get('id') == subscription_id
-        and stripe_subscription.get('status') in RECOVERABLE_STATUSES
+        subscription_id and not subscription_id.startswith('pi_') and stripe_subscription.get('id') == subscription_id
     )
 
 
@@ -164,8 +162,7 @@ def payment_issue_for(
 ) -> Optional[PaymentIssue]:
     """The user's payable failed renewal or declined first trial charge, or None.
 
-    Reuses reconciliation's subscription snapshot and only reads its invoice for
-    a stored Basic plan. A failed reconciliation lookup never triggers a retry here.
+    Reuse reconciliation or billed identity. Never retry a failed subscription read here.
     """
     if stripe_subscription is None or not needs_payment_issue_lookup(stored, stripe_subscription):
         return None

@@ -15296,6 +15296,11 @@ class AppLocalizationsId extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Paket Omi Anda tidak dimulai. Perbarui kartu Anda untuk mengaktifkannya.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Perbarui kartu untuk tetap menggunakan $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Perbarui kartu untuk mendapatkan kembali $plan';
   }

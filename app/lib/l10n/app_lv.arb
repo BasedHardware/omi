@@ -4619,6 +4619,7 @@
     "monthlyMoveTitle": "Tagad jums ir mēneša plāns",
     "monthlyMoveMessage": "{date} tika iekasēti {price}, un plāns atjaunojas katru mēnesi. Atceliet šeit: {settings}. Lai saņemtu atmaksu, rakstiet uz {email}.",
     "trialChargeDeclinedMessage": "Jūsu Omi plāns nesākās. Atjauniniet karti, lai to ieslēgtu.",
+    "paymentDeclinedKeepPlanMessage": "Atjauniniet karti, lai saglabātu {plan}",
     "paymentDeclinedMessage": "Atjauniniet karti, lai atgūtu {plan}",
     "hasLinkedTasksLabel": "Ir saistīti uzdevumi",
     "hasTasksFilter": "Ar uzdevumiem",

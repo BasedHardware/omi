@@ -4654,6 +4654,7 @@
     "monthlyMoveTitle": "Vous êtes désormais sur l'abonnement mensuel",
     "monthlyMoveMessage": "Le {date}, {price} ont été débités et l'abonnement se renouvelle chaque mois. Annulez dans {settings}. Pour un remboursement, écrivez à {email}.",
     "trialChargeDeclinedMessage": "Votre forfait Omi n'a pas démarré. Mettez à jour votre carte pour l'activer.",
+    "paymentDeclinedKeepPlanMessage": "Mettez-la à jour pour conserver {plan}",
     "paymentDeclinedMessage": "Mettez-la à jour pour retrouver {plan}",
     "hasLinkedTasksLabel": "Contient des tâches liées",
     "hasTasksFilter": "Avec des tâches",

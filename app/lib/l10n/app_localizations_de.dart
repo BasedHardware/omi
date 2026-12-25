@@ -15398,6 +15398,11 @@ class AppLocalizationsDe extends AppLocalizations {
       'Ihr Omi-Abo wurde nicht gestartet. Aktualisieren Sie Ihre Karte, um es zu aktivieren.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Karte aktualisieren, um $plan zu behalten';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Karte aktualisieren, um $plan zurückzubekommen';
   }

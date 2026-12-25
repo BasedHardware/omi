@@ -15273,6 +15273,11 @@ class AppLocalizationsDa extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Din Omi-plan startede ikke. Opdater dit kort for at slå den til.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Opdater kortet for at beholde $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Opdater kortet for at få $plan tilbage';
   }

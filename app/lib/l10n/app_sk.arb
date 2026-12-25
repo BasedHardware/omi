@@ -4619,6 +4619,7 @@
     "monthlyMoveTitle": "Teraz máte mesačný plán",
     "monthlyMoveMessage": "{date} bolo stiahnutých {price} a plán sa obnovuje mesačne. Zrušiť ho môžete v {settings}. O vrátenie peňazí napíšte na {email}.",
     "trialChargeDeclinedMessage": "Váš plán Omi sa nezačal. Aktualizujte kartu a zapnite ho.",
+    "paymentDeclinedKeepPlanMessage": "Aktualizujte kartu, aby ste si ponechali {plan}",
     "paymentDeclinedMessage": "Aktualizujte kartu a obnovte {plan}",
     "hasLinkedTasksLabel": "Má prepojené úlohy",
     "hasTasksFilter": "S úlohami",

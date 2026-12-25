@@ -4619,6 +4619,7 @@
     "monthlyMoveTitle": "Anda kini menggunakan pelan bulanan",
     "monthlyMoveMessage": "Pada {date}, {price} telah dicaj dan pelan diperbaharui setiap bulan. Batalkan di {settings}. Untuk bayaran balik, tulis kepada {email}.",
     "trialChargeDeclinedMessage": "Pelan Omi anda tidak bermula. Kemas kini kad anda untuk menghidupkannya.",
+    "paymentDeclinedKeepPlanMessage": "Kemas kini kad untuk mengekalkan {plan}",
     "paymentDeclinedMessage": "Kemas kini kad untuk mendapatkan semula {plan}",
     "hasLinkedTasksLabel": "Mempunyai tugas dipautkan",
     "hasTasksFilter": "Dengan tugas",

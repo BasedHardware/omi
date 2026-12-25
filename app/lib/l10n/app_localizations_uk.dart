@@ -15313,6 +15313,11 @@ class AppLocalizationsUk extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Ваш план Omi не розпочався. Оновіть картку, щоб увімкнути його.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Оновіть картку, щоб зберегти $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Оновіть картку, щоб повернути $plan';
   }

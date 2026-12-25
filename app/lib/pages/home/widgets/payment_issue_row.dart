@@ -47,8 +47,7 @@ String shortLocalDate(int seconds, String locale) =>
 /// return the subscription is fetched again, so a paid invoice removes the row. A declined yearly
 /// renewal also offers Switch to Monthly: tapping the row then asks which, and the switch to the
 /// same plan at its monthly price is confirmed in its own sheet.
-/// On a build that sells through Google Play neither action shows: one plain line says to update the card
-/// on omi.me, and nothing opens. Both actions re-check that gate when tapped.
+/// A renewal in grace still has paid access. On a Play build the row stays neutral and opens nothing.
 class PaymentIssueRow extends StatefulWidget {
   const PaymentIssueRow({super.key, this.portalPage, this.applyMonthlySwitch, this.invoiceOnly = false});
 
@@ -83,11 +82,15 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
 
   @override
   Widget build(BuildContext context) {
-    // The Play gate is watched with the issue: a refresh that only adds Play setup must hide the Stripe actions.
-    final (issue, playBuild) = context.select<UsageProvider?, (PaymentIssue?, bool)>(
+    // Grace can end without changing the payment issue. Watch access and the Play gate too.
+    final (issue, playBuild, hasPaidPlan) = context.select<UsageProvider?, (PaymentIssue?, bool, bool)>(
       (usage) => usage?.showSubscriptionUI == true
-          ? (usage?.subscription?.paymentIssue, usage?.buysThroughPlay == true)
-          : (null, false),
+          ? (
+              usage?.subscription?.paymentIssue,
+              usage?.buysThroughPlay == true,
+              usage?.subscription?.subscription.plan.isPaid == true
+            )
+          : (null, false, false),
     );
     if (issue == null) {
       _shownIssue = null;
@@ -111,10 +114,11 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
     final l10n = context.l10n;
     final plans = context.read<UsageProvider>().subscription?.availablePlans ?? const <SubscriptionPlan>[];
     final planName = planDisplayName(issue.plan, plans, l10n);
+    final inGrace = issue.status == 'past_due' && hasPaidPlan && !issue.isTrialChargeDeclined;
     // A Play build keeps its one neutral line: it names no price and no way to pay.
     final String message;
     if (playBuild) {
-      message = l10n.playStripePlanPaused(planName);
+      message = inGrace ? planName : l10n.playStripePlanPaused(planName);
     } else if (test != null && test.announcesMove) {
       message = l10n.paymentDeclinedAutoMonthlyMessage(
         formatBillingPrice(test.yearlyAmount!, test.currency!),
@@ -122,6 +126,8 @@ class _PaymentIssueRowState extends State<PaymentIssueRow> {
         formatBillingPrice(test.monthlyAmount!, test.currency!),
         declinedPlanCancelPath(l10n),
       );
+    } else if (inGrace) {
+      message = l10n.paymentDeclinedKeepPlanMessage(planName);
     } else if (offer != null) {
       message = l10n.paymentDeclinedMonthlyMessage(planName, formatBillingPrice(offer.amount, offer.currency));
     } else if (issue.isTrialChargeDeclined) {

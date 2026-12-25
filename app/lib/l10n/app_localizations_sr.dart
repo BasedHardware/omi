@@ -15288,6 +15288,11 @@ class AppLocalizationsSr extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Ваш Omi план није почео. Ажурирајте картицу да бисте га укључили.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Ажурирајте картицу да бисте задржали $plan';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Ажурирајте картицу да бисте вратили $plan';
   }

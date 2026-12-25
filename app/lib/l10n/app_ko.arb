@@ -4619,6 +4619,7 @@
     "monthlyMoveTitle": "이제 월간 요금제를 이용 중입니다",
     "monthlyMoveMessage": "{date}에 {price}가 결제되었으며 매월 갱신됩니다. {settings}에서 취소할 수 있습니다. 환불을 원하시면 {email}로 문의하세요.",
     "trialChargeDeclinedMessage": "Omi 플랜이 시작되지 않았어요. 카드를 업데이트하면 켜집니다.",
+    "paymentDeclinedKeepPlanMessage": "{plan} 이용을 계속하려면 카드를 업데이트하세요",
     "paymentDeclinedMessage": "{plan}을 다시 이용하려면 카드를 업데이트하세요",
     "hasLinkedTasksLabel": "연결된 작업 있음",
     "hasTasksFilter": "작업 있음",

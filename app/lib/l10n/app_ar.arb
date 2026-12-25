@@ -4619,6 +4619,7 @@
     "monthlyMoveTitle": "أنت الآن على الخطة الشهرية",
     "monthlyMoveMessage": "في {date} تم خصم {price} ويتجدد الاشتراك شهريًا. ألغِ من {settings}. لطلب استرداد المبلغ، راسلنا على {email}.",
     "trialChargeDeclinedMessage": "لم تبدأ خطة Omi الخاصة بك. حدّث بطاقتك لتفعيلها.",
+    "paymentDeclinedKeepPlanMessage": "حدّث بطاقتك للاحتفاظ بـ {plan}",
     "paymentDeclinedMessage": "حدّث بطاقتك لاستعادة {plan}",
     "hasLinkedTasksLabel": "توجد مهام مرتبطة",
     "hasTasksFilter": "بها مهام",

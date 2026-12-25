@@ -4619,6 +4619,7 @@
     "monthlyMoveTitle": "ตอนนี้คุณใช้แพ็กเกจรายเดือนแล้ว",
     "monthlyMoveMessage": "เมื่อวันที่ {date} เรียกเก็บเงิน {price} และจะต่ออายุทุกเดือน ยกเลิกได้ที่ {settings} หากต้องการขอเงินคืน โปรดเขียนถึง {email}",
     "trialChargeDeclinedMessage": "แพ็กเกจ Omi ของคุณยังไม่เริ่ม อัปเดตบัตรเพื่อเปิดใช้งาน",
+    "paymentDeclinedKeepPlanMessage": "อัปเดตบัตรเพื่อใช้ {plan} ต่อไป",
     "paymentDeclinedMessage": "อัปเดตบัตรเพื่อกลับมาใช้ {plan}",
     "hasLinkedTasksLabel": "มีงานที่เชื่อมโยง",
     "hasTasksFilter": "มีงาน",

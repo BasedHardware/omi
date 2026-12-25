@@ -4619,6 +4619,7 @@
     "monthlyMoveTitle": "Bạn hiện đang dùng gói hằng tháng",
     "monthlyMoveMessage": "Vào ngày {date}, {price} đã được trừ và gói sẽ gia hạn hằng tháng. Hủy trong {settings}. Để được hoàn tiền, hãy viết thư tới {email}.",
     "trialChargeDeclinedMessage": "Gói Omi của bạn chưa bắt đầu. Hãy cập nhật thẻ để bật gói.",
+    "paymentDeclinedKeepPlanMessage": "Cập nhật thẻ để tiếp tục dùng {plan}",
     "paymentDeclinedMessage": "Cập nhật thẻ để dùng lại {plan}",
     "hasLinkedTasksLabel": "Có nhiệm vụ được liên kết",
     "hasTasksFilter": "Có nhiệm vụ",

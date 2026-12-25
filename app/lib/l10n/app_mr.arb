@@ -12093,6 +12093,7 @@
     "monthlyMoveTitle": "तुम्ही आता मासिक प्लॅनवर आहात",
     "monthlyMoveMessage": "{date} रोजी {price} आकारले गेले आणि हे दरमहा नूतनीकरण होते. {settings} मध्ये रद्द करा. परताव्यासाठी {email} वर लिहा.",
     "trialChargeDeclinedMessage": "तुमचा Omi प्लॅन सुरू झाला नाही. तो सुरू करण्यासाठी तुमचे कार्ड अपडेट करा.",
+    "paymentDeclinedKeepPlanMessage": "{plan} सुरू ठेवण्यासाठी कार्ड अपडेट करा",
     "paymentDeclinedMessage": "{plan} परत मिळवण्यासाठी कार्ड अपडेट करा",
     "hasLinkedTasksLabel": "जोडलेली कार्ये आहेत",
     "hasTasksFilter": "कार्ये असलेले",

@@ -4619,6 +4619,7 @@
     "monthlyMoveTitle": "Sinulla on nyt kuukausitilaus",
     "monthlyMoveMessage": "{date} veloitettiin {price}, ja tilaus uusiutuu kuukausittain. Peruuta kohdassa {settings}. Hyvitystä varten kirjoita osoitteeseen {email}.",
     "trialChargeDeclinedMessage": "Omi-tilauksesi ei alkanut. Päivitä korttisi ottaaksesi sen käyttöön.",
+    "paymentDeclinedKeepPlanMessage": "Päivitä kortti pitääksesi {plan}-tilauksesi voimassa",
     "paymentDeclinedMessage": "Päivitä kortti saadaksesi {plan} takaisin",
     "hasLinkedTasksLabel": "Sisältää liitettyjä tehtäviä",
     "hasTasksFilter": "Tehtäviä sisältävät",

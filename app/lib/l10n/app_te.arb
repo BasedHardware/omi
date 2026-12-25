@@ -12093,6 +12093,7 @@
     "monthlyMoveTitle": "మీరు ఇప్పుడు నెలవారీ ప్లాన్‌లో ఉన్నారు",
     "monthlyMoveMessage": "{date} న {price} వసూలు చేయబడింది మరియు ఇది ప్రతి నెలా రెన్యూ అవుతుంది. {settings} లో రద్దు చేయండి. రీఫండ్ కోసం {email} కు రాయండి.",
     "trialChargeDeclinedMessage": "మీ Omi ప్లాన్ ప్రారంభం కాలేదు. దాన్ని ఆన్ చేయడానికి మీ కార్డ్‌ను అప్‌డేట్ చేయండి.",
+    "paymentDeclinedKeepPlanMessage": "{plan} కొనసాగించడానికి కార్డును అప్‌డేట్ చేయండి",
     "paymentDeclinedMessage": "{plan} తిరిగి పొందడానికి కార్డును అప్‌డేట్ చేయండి",
     "hasLinkedTasksLabel": "లింక్ చేసిన పనులు ఉన్నాయి",
     "hasTasksFilter": "పనులు ఉన్నాయి",

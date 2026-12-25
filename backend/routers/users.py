@@ -1683,6 +1683,8 @@ async def _user_subscription_response(
 
     if billed_snapshot:
         subscription = _with_stripe_trial_dates(subscription, billed_snapshot)
+    # Grace keeps a current paid plan, so Basic reconciliation skipped its Stripe read.
+    recovery_snapshot = stripe_snapshot if subscription.plan == PlanType.basic else billed_snapshot
 
     # Populate dynamic fields for the response
     subscription.limits = get_plan_limits(subscription.plan)
@@ -1814,10 +1816,10 @@ async def _user_subscription_response(
         phone_call_quota=phone_call_quota,
         desktop_grandfather_until=desktop_grandfather_until,
         payment_issue=(
-            await read_billing_stripe(billing_recovery.payment_issue_for, uid, subscription, stripe_snapshot)
+            await read_billing_stripe(billing_recovery.payment_issue_for, uid, subscription, recovery_snapshot)
             if is_mobile
             and show_subscription_ui
-            and billing_recovery.needs_payment_issue_lookup(subscription, stripe_snapshot)
+            and billing_recovery.needs_payment_issue_lookup(subscription, recovery_snapshot)
             else None
         ),
         # Test yearly-decline-step-down: the one confirmation after an automatic move to monthly. Read

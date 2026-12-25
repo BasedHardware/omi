@@ -4661,6 +4661,7 @@
     "monthlyMoveTitle": "Du har nu månedsabonnementet",
     "monthlyMoveMessage": "Den {date} blev {price} trukket, og abonnementet fornyes hver måned. Opsig i {settings}. Skriv til {email} for at få pengene tilbage.",
     "trialChargeDeclinedMessage": "Din Omi-plan startede ikke. Opdater dit kort for at slå den til.",
+    "paymentDeclinedKeepPlanMessage": "Opdater kortet for at beholde {plan}",
     "paymentDeclinedMessage": "Opdater kortet for at få {plan} tilbage",
     "hasLinkedTasksLabel": "Har tilknyttede opgaver",
     "hasTasksFilter": "Med opgaver",

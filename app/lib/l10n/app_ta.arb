@@ -12093,6 +12093,7 @@
     "monthlyMoveTitle": "நீங்கள் இப்போது மாதாந்திரத் திட்டத்தில் உள்ளீர்கள்",
     "monthlyMoveMessage": "{date} அன்று {price} வசூலிக்கப்பட்டது, இது மாதந்தோறும் புதுப்பிக்கப்படும். {settings} இல் ரத்து செய்யவும். பணத்தைத் திரும்பப் பெற {email} க்கு எழுதவும்.",
     "trialChargeDeclinedMessage": "உங்கள் Omi திட்டம் தொடங்கவில்லை. அதை இயக்க உங்கள் கார்டைப் புதுப்பிக்கவும்.",
+    "paymentDeclinedKeepPlanMessage": "{plan} சேவையைத் தொடர கார்டைப் புதுப்பிக்கவும்",
     "paymentDeclinedMessage": "{plan} மீண்டும் பெற கார்டைப் புதுப்பிக்கவும்",
     "hasLinkedTasksLabel": "இணைக்கப்பட்ட பணிகள் உள்ளன",
     "hasTasksFilter": "பணிகள் உள்ளவை",

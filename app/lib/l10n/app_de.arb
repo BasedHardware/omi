@@ -4619,6 +4619,7 @@
     "monthlyMoveTitle": "Du hast jetzt das Monatsabo",
     "monthlyMoveMessage": "Am {date} wurden {price} abgebucht, das Abo verlängert sich monatlich. Kündige unter {settings}. Für eine Erstattung schreib an {email}.",
     "trialChargeDeclinedMessage": "Ihr Omi-Abo wurde nicht gestartet. Aktualisieren Sie Ihre Karte, um es zu aktivieren.",
+    "paymentDeclinedKeepPlanMessage": "Karte aktualisieren, um {plan} zu behalten",
     "paymentDeclinedMessage": "Karte aktualisieren, um {plan} zurückzubekommen",
     "hasLinkedTasksLabel": "Hat verknüpfte Aufgaben",
     "hasTasksFilter": "Mit Aufgaben",

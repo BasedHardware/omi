@@ -15338,6 +15338,11 @@ class AppLocalizationsHu extends AppLocalizations {
   String get trialChargeDeclinedMessage => 'Az Omi-csomagja nem indult el. Frissítse a kártyáját a bekapcsoláshoz.';
 
   @override
+  String paymentDeclinedKeepPlanMessage(String plan) {
+    return 'Frissítse a kártyát a(z) $plan megtartásához';
+  }
+
+  @override
   String paymentDeclinedMessage(Object plan) {
     return 'Frissítse a kártyát a(z) $plan visszaállításához';
   }

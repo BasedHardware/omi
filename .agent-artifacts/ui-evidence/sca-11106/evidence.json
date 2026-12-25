@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "file": "001-mobile-ios-home-before-light.png",
+      "platform": "mobile-ios",
+      "description": "iOS Home before, light mode. No declined card notice during grace.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "002-mobile-ios-home-after-light.png",
+      "platform": "mobile-ios",
+      "description": "iOS Home after, light mode. Update it to keep Omi Pro during grace.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "003-mobile-ios-home-before-dark.png",
+      "platform": "mobile-ios",
+      "description": "iOS Home before, dark mode. No declined card notice during grace.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-home-after-dark.png",
+      "platform": "mobile-ios",
+      "description": "iOS Home after, dark mode. Update it to keep Omi Pro during grace.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-android-home-before-light.png",
+      "platform": "mobile-android",
+      "description": "Google Play Home before, light mode. No declined card notice during grace.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-android-home-after-light.png",
+      "platform": "mobile-android",
+      "description": "Google Play Home after, light mode. Neutral plan name without actions during grace.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-android-home-before-dark.png",
+      "platform": "mobile-android",
+      "description": "Google Play Home before, dark mode. No declined card notice during grace.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-android-home-after-dark.png",
+      "platform": "mobile-android",
+      "description": "Google Play Home after, dark mode. Neutral plan name without actions during grace.",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    }
+  ]
+}

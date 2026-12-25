@@ -1,6 +1,6 @@
 """A declined charge the user can still pay is reported; nothing else is.
 
-The webhook projects past_due to Basic on purpose, so the Home row depends on
+The webhook can preserve paid access during grace, so the Home row depends on
 this read: only past_due/unpaid with an open, attempted invoice, never for a
 user who chose to cancel. A trial whose first charge failed is its own kind,
 shown only while the subscription is past_due and Stripe still retries.
@@ -426,12 +426,11 @@ def test_active_subscription_never_reads_an_invoice(monkeypatch):
     'stored',
     [
         None,
-        _stored(plan=PlanType.unlimited_v2),
         _stored(stripe_subscription_id=None),
         _stored(stripe_subscription_id='pi_org_grant'),
     ],
 )
-def test_paid_free_and_org_grants_cost_no_stripe_call(monkeypatch, stored):
+def test_missing_subscription_and_org_grants_cost_no_stripe_call(monkeypatch, stored):
     calls = _stripe(monkeypatch, _stripe_sub(), _invoice())
 
     assert billing_recovery.payment_issue_for('uid-1', stored, _stripe_sub()) is None

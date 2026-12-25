@@ -12093,6 +12093,7 @@
     "monthlyMoveTitle": "اکنون در طرح ماهانه هستید",
     "monthlyMoveMessage": "در {date} مبلغ {price} کسر شد و اشتراک هر ماه تمدید می‌شود. از {settings} لغو کنید. برای بازپرداخت به {email} پیام بدهید.",
     "trialChargeDeclinedMessage": "طرح Omi شما شروع نشد. برای فعال کردن آن، کارت خود را به‌روز کنید.",
+    "paymentDeclinedKeepPlanMessage": "برای حفظ {plan} کارت را به‌روزرسانی کنید",
     "paymentDeclinedMessage": "برای بازگرداندن {plan} کارت را به‌روزرسانی کنید",
     "hasLinkedTasksLabel": "دارای کارهای مرتبط",
     "hasTasksFilter": "دارای کار",

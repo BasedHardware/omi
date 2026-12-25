@@ -4654,6 +4654,7 @@
     "monthlyMoveTitle": "Anda sekarang menggunakan paket bulanan",
     "monthlyMoveMessage": "Pada {date}, {price} ditagih dan paket diperpanjang setiap bulan. Batalkan di {settings}. Untuk pengembalian dana, kirim email ke {email}.",
     "trialChargeDeclinedMessage": "Paket Omi Anda tidak dimulai. Perbarui kartu Anda untuk mengaktifkannya.",
+    "paymentDeclinedKeepPlanMessage": "Perbarui kartu untuk tetap menggunakan {plan}",
     "paymentDeclinedMessage": "Perbarui kartu untuk mendapatkan kembali {plan}",
     "hasLinkedTasksLabel": "Memiliki tugas tertaut",
     "hasTasksFilter": "Dengan tugas",

@@ -4619,6 +4619,7 @@
     "monthlyMoveTitle": "Sul on nüüd kuupakett",
     "monthlyMoveMessage": "{date} võeti {price} ja pakett uueneb igakuiselt. Tühista: {settings}. Tagasimakse saamiseks kirjuta aadressile {email}.",
     "trialChargeDeclinedMessage": "Sinu Omi pakett ei alanud. Uuenda oma kaarti, et see sisse lülitada.",
+    "paymentDeclinedKeepPlanMessage": "Uuenda kaarti, et säilitada {plan}",
     "paymentDeclinedMessage": "Uuenda kaarti, et {plan} tagasi saada",
     "hasLinkedTasksLabel": "Sisaldab seotud ülesandeid",
     "hasTasksFilter": "Ülesannetega",
