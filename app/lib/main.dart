@@ -492,9 +492,7 @@ Future<void> _start({bool forceFull = false}) async {
       if (BootRecovery.safeModeActive) {
         await BootJournal.instance.record('safe_boot', 'begin');
         await BootJournal.instance.record('full_startup', 'paused');
-        try {
-          AnalyticsManager().track('Mobile Recovery Mode Entered', properties: {'stage': recovery.failingStage});
-        } catch (_) {}
+        await recovery.recoveryEntered(recovery.failingStage);
         await BootJournal.instance.record('safe_boot', 'completed');
         await BootJournal.instance.record('boot', 'completed');
         runApp(BootRecoveryApp(onRetry: () => _start(forceFull: true)));
@@ -505,6 +503,9 @@ Future<void> _start({bool forceFull = false}) async {
     if (!PhysicalQualification.enabled) {
       await recovery!.fullBootSucceeded();
       await BootJournal.instance.record('boot', 'completed');
+      await recovery.reportRecovery(
+        (stage) => AnalyticsManager().track('Mobile Recovery Mode Entered', properties: {'stage': stage}),
+      );
     }
   } catch (error, stack) {
     if (!PhysicalQualification.enabled) await BootJournal.instance.record('boot', 'interrupted');
@@ -532,9 +533,7 @@ Future<void> _start({bool forceFull = false}) async {
           BootRecovery.safeModeActive = true;
           await BootJournal.instance.record('safe_boot', 'begin');
           await BootJournal.instance.record('full_startup', 'paused');
-          try {
-            AnalyticsManager().track('Mobile Recovery Mode Entered', properties: {'stage': stage});
-          } catch (_) {}
+          await recovery.recoveryEntered(stage);
           await BootJournal.instance.record('safe_boot', 'completed');
           await BootJournal.instance.record('boot', 'completed');
           runApp(BootRecoveryApp(onRetry: () => _start(forceFull: true)));
