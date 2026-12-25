@@ -1482,6 +1482,20 @@ async def test_backfill_go_replay_after_lost_ack_uses_committed_content(vad_inta
     assert len(sends) == 1 and not any(table == 'jobs' for table, _ in store.rows)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('accepted_at', [1791000000.5, None])
+async def test_python_keeps_when_a_held_file_was_accepted(vad_intake, accepted_at):
+    from utils.batch_pipeline import go_backfill
+
+    store, *_ = vad_intake
+    held = go_backfill.Backfill('a' * 64, '2026-10', 'trial', accepted_at=accepted_at)
+    response = await intake.accept_upload(**upload_arguments(), decode=one_unit, backfill=held)
+    assert response.status_code == 202
+    for name in ('intakes', 'jobs'):
+        [row] = [value for (table, _), value in store.rows.items() if table == name]
+        assert row.get('held_accepted_at') == accepted_at and ('held_accepted_at' in row) is bool(accepted_at)
+
+
 @pytest.mark.parametrize('flag', [None, 'off', 'true', 'ON'])
 def test_backfill_default_closed_and_send_time_rollback(monkeypatch, flag):
     from utils.batch_pipeline import go_backfill

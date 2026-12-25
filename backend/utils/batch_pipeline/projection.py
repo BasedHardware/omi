@@ -1217,6 +1217,8 @@ class Projector:
                     else:
                         stamp_idle_contributor(incoming, job, self.clock)
                     ambient.stamp_clock(incoming, job)
+                    if job and job.get('held_accepted_at'):
+                        incoming['_batch_held_accepted_at'] = job['held_accepted_at']
                     if incoming['transcript_segments']:
                         session.speaker_scope = incoming['transcript_segments'][0]['speaker_id_scope']
                     if binding.record_origin:

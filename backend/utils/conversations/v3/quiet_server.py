@@ -12,7 +12,7 @@ recording, a server recording whose newest words are those of a phone upload tha
 is still open.
 """
 
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from config.conversations_v3 import SPEECH_LANDED_FIELD
 from utils.conversations.v3 import policy
@@ -20,7 +20,7 @@ from utils.conversations.v3 import policy
 QUIET_FIELD = 'v3_quiet_repair'
 AFTER = timedelta(days=1)
 SERVER_LANE = 'batch_live_v1'
-# Go Batch writes both in the write that adds the words of released files.
+# Go Batch and ``stamp_released_words`` write both in the write that adds the words of released files.
 RELEASED_LANDED_FIELD = 'v3_released_words_landed_at'
 HELD_ACCEPTED_FIELD = 'v3_held_audio_accepted_at'
 
@@ -48,6 +48,19 @@ def _released_file_accepted_at(source):
     if not released or released != _clock(source.get(SPEECH_LANDED_FIELD)):
         return None  # No such file, or a phone brought words after it.
     return _clock(source.get(HELD_ACCEPTED_FIELD))
+
+
+def stamp_released_words(result, stored, accepted_at):
+    """Go's ``stampReleasedWords`` for a held file that Python transcribed: ``result`` has its words and landing time.
+
+    ``stored`` are the rows it joined as they were. Their words are in the card too, so the time is never older than
+    those: fresh ones keep the card an ordinary one.
+    """
+    if not accepted_at:
+        return
+    earlier = [_released_file_accepted_at(row) or _clock(row.get(SPEECH_LANDED_FIELD)) for row in stored]
+    result[RELEASED_LANDED_FIELD] = result[SPEECH_LANDED_FIELD]
+    result[HELD_ACCEPTED_FIELD] = max([datetime.fromtimestamp(accepted_at, timezone.utc), *filter(None, earlier)])
 
 
 def _upload_landed_last(source):

@@ -1678,6 +1678,8 @@ async def accept_upload(
                     # An automatic release (trial or conversion) is backfill the owner did not tap for;
                     # its rows carry the source so hard-3 and the 2h alarm can count it apart.
                     **({'release': release} if release else {}),
+                    # When the server accepted this held file: its card is quiet if the words land over a day later.
+                    **({'held_accepted_at': backfill.accepted_at} if backfill and backfill.accepted_at else {}),
                     # Experiment batch_frame_outcomes: that mapping otherwise exists only inside the
                     # encrypted staged audio, which the status route cannot read. Off, nothing is added.
                     **frame_outcomes.intake_fields(uid, frame_runs),
