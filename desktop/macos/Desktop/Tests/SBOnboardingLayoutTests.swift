@@ -71,17 +71,4 @@ final class SBOnboardingLayoutTests: XCTestCase {
 
     XCTAssertNotEqual(preparing, armed)
   }
-
-  /// Redrawing the same state must not fire a scroll animation on every publish.
-  func testAnUnchangedWidgetIsNotTreatedAsGrowth() {
-    let shape = SBOnboardingWidgetShape(
-      step: .capture,
-      localFileProfile: .idle,
-      permission: nil,
-      screenDemoReady: false,
-      screenDemoUnavailable: false,
-      screenDemoDone: true)
-
-    XCTAssertEqual(shape, shape)
-  }
 }
