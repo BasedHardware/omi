@@ -9,11 +9,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/http/api/account_deletion.dart';
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/capture_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart';
+import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/on_device/held_replay_queue.dart';
 import 'package:omi/services/pendant_journal/runtime.dart';
 import 'package:omi/services/pendant_journal/store.dart';
@@ -48,6 +51,31 @@ class _Auth implements FirebaseAuth {
   User? get currentUser => _User();
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Session implements AuthTokenGateway {
+  @override
+  AuthUserSnapshot? get currentUser => const AuthUserSnapshot(uid: _owner);
+  @override
+  Future<RefreshedAuthToken?> forceRefresh() async => null;
+  @override
+  Future<void> signOut() async {}
+}
+
+/// The app's own account check, with a server that answers [status].
+class _SignIn extends AuthenticationProvider {
+  _SignIn() : super(initializeListeners: false);
+  String status = 'cancelled';
+
+  @override
+  FirebaseAuth get firebaseAuth => _Auth();
+
+  @override
+  Future<ApiResult<AccountDeletionStatus>> requestDeletionStatus({required bool allowCachedOfflineAccount}) =>
+      AccountDeletionApi(
+        baseUrl: 'https://api.example',
+        send: (_) async => http.Response(jsonEncode({'pending_deletion': false, 'status': status}), 200),
+      ).status();
 }
 
 class _Phone implements LocalWalSync {
@@ -250,22 +278,16 @@ void main() {
   });
 
   test('the status the app reads at sign-in is what settles the account', () async {
-    var status = 'cancelled';
-    final provider = AuthenticationProvider(
-      initializeListeners: false,
-      auth: _Auth(),
-      deletionApi: AccountDeletionApi(
-        baseUrl: 'https://api.example',
-        send: (_) async => http.Response(jsonEncode({'pending_deletion': false, 'status': status}), 200),
-      ),
-    );
+    AuthService.installLocalHarnessTokenGateway(_Session());
+    final provider = _SignIn();
+    addTearDown(provider.dispose);
     await deletedThenSignedInAgain();
 
-    status = 'billing_failed';
+    provider.status = 'billing_failed';
     await provider.checkAccountDeletion();
     expect(await readDeletedAccountUids(), [_owner]);
 
-    status = 'cancelled';
+    provider.status = 'cancelled';
     await provider.checkAccountDeletion(refresh: true);
     expect(await readDeletedAccountUids(), isEmpty);
   });
