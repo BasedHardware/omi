@@ -12,7 +12,6 @@ from config.llm_spend import (
     v3_summary_first_open_gating_enabled,
     v3_unopened_delay_enabled,
 )
-from database.redis_connection import create_bounded_redis_client
 from database import transcript_multipart, transcript_part_retirement
 from database import conversations_v3_leases as leases
 from database import conversations_v3_processing as writers
@@ -22,19 +21,18 @@ from database import conversations_v3_backfill_runs as backfill_runs
 from database import conversations_v3_rederive as rederive_store
 
 import asyncio
-import json
 from collections.abc import Collection
 import logging
 import re
 import time
 from datetime import datetime, timedelta, timezone, tzinfo
-from functools import lru_cache, partial, wraps
+from functools import partial, wraps
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
 from google.cloud.firestore_v1 import FieldFilter
 
-from utils.conversations.v3 import unopened
+from utils.conversations.v3 import recovery_sweep, unopened
 from utils.conversations import end_checkpoint, pre_pairing_quarantine, speaker_budget
 from config import historical_tier, reliability_experiments
 from utils.conversations.historical_batch import stamp_batch
@@ -79,7 +77,6 @@ from models.conversation import Conversation
 from models.conversation_enums import ConversationStatus
 from models.finalization_owner import FinalizationOwnedElsewhere, python_owns_finalization
 from utils.conversations.v3 import adoption, silent_finish
-from utils.sync.stage import redis_key
 from utils.sync.custody_keep_metrics import record_custody_cohort_signal
 from utils.conversations.v3 import (
     card_trace,
@@ -2959,101 +2956,18 @@ def _sweep_summary_task(uid, cid, row):
     return True
 
 
-# A phase that only creates Cloud Tasks stops after this many owners in a row fail, so that an outage
-# cannot spend the sweep's deadline before the phases that do not need the queue.
-SWEEP_WAKE_FAILURE_LIMIT = 3
-
-
-# 525s including client setup. The route reserves another 30s for planned backfills, leaving
-# 45s for authentication, scheduling and the response under the 600s POST / Scheduler deadline.
-SWEEP_CLIENT_SECONDS = 15
-SWEEP_PHASE_SECONDS = {
-    'stale_owners': 240,
-    'processing': 90,
-    'audio_purges': 60,
-    'transcript_parts': 45,
-    'memory': 75,
-}
-# Stop between rows while there is still time for one in-flight call and the resume hint.
-SWEEP_STALE_WORK_SECONDS = 210
-
-
 class SweepIncomplete(RuntimeError):
     """Every phase had its turn, but some of the sweep's work failed. It stays owed for the next sweep."""
 
 
-def _sweep_failure(phase, error):
-    """Count one failed owner, row or phase; returns 1 for the caller's total."""
-    metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels(phase, 'failed').inc())
-    logger.warning('event=v3_sweep phase=%s outcome=failed exception_type=%s', phase, type(error).__name__)
-    return 1
-
-
-def _sweep_stopped(phase):
-    metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels(phase, 'stopped').inc())
-    logger.error('event=v3_sweep phase=%s outcome=stopped', phase)
-
-
-@lru_cache(maxsize=1)
-def _sweep_redis():
-    return create_bounded_redis_client(1.0)
-
-
-def _stale_position(client):
-    """A lost hint repeats work from the head. Only the pending markers determine what is owed."""
-    try:
-        raw = _sweep_redis().get(redis_key('v3:sweep:stale'))
-        if raw:
-            cutoff, since, path = json.loads(raw)
-            return datetime.fromisoformat(cutoff), [datetime.fromisoformat(since), client.document(path)]
-    except Exception:
-        record_fallback(
-            component='conversations_v3',
-            from_mode='sweep_cursor',
-            to_mode='sweep_head',
-            reason='unavailable',
-            outcome='recovered',
-            log=logger,
-        )
-    return None
-
-
-def _save_stale_position(cutoff, doc):
-    key = redis_key('v3:sweep:stale')
-    if doc is None:
-        _sweep_redis().delete(key)
-        return
-    # Freeze this pass's horizon so continuing arrivals cannot prevent a return to the oldest markers.
-    since = doc.to_dict()['v3_pending_since']
-    _sweep_redis().set(key, json.dumps([cutoff.isoformat(), since.isoformat(), doc.reference.path]), ex=3600)
-
-
-async def _sweep_held(uid):
-    try:
-        return await run_blocking(db_executor, store.size_quarantined, uid)
-    except Exception as error:
-        # One unreadable lease must not stop the sweep: treat the owner as not quarantined and wake it.
-        logger.warning('event=v3_size_quarantine_read outcome=error exception_type=%s', type(error).__name__)
-        record_fallback(
-            component='conversations_v3',
-            from_mode='size_quarantine_filter',
-            to_mode='unfiltered_wake',
-            reason='unavailable',
-            outcome='recovered',
-            log=logger,
-        )
-        return frozenset()
-
-
 async def _sweep_stale_owners(client, now, users):
     """Wake once per owner as pages arrive, even if a later page fails."""
-    stop_at = time.monotonic() + SWEEP_STALE_WORK_SECONDS
-    position = await run_blocking(db_executor, _stale_position, client)
+    stop_at = time.monotonic() + recovery_sweep.STALE_WORK_SECONDS
+    position = await run_blocking(db_executor, recovery_sweep.stale_position, client)
     cutoff, cursor = position or (now - timedelta(minutes=10), None)
     failures = consecutive = 0
     attempted = set()
-    held = {}
-    filter_held = size_quarantine_filters()
+    held = {} if size_quarantine_filters() else None
     last = None
     while last is None or time.monotonic() < stop_at:
         query = (
@@ -3080,12 +2994,12 @@ async def _sweep_stale_owners(client, now, users):
                 since = doc.to_dict()['v3_pending_since']
                 metrics.PENDING_AGE.observe((now - since).total_seconds())
             except Exception as error:
-                failures += _sweep_failure('stale_owners', error)
+                failures += recovery_sweep.failure('stale_owners', error)
                 continue
             # A held row on one page must not suppress a runnable row on the next (SCA-2918).
-            if filter_held:
+            if held is not None:
                 if uid not in held:
-                    held[uid] = await _sweep_held(uid)
+                    held[uid] = await run_blocking(db_executor, recovery_sweep.held_recordings, uid)
                 if rid in held[uid]:
                     metrics.safe_metric(lambda: metrics.QUARANTINED_PENDING.inc())
                     continue
@@ -3095,10 +3009,10 @@ async def _sweep_stale_owners(client, now, users):
             try:
                 await run_blocking(db_executor, enqueue, uid, source='sweep')
             except Exception as error:
-                failures += _sweep_failure('stale_owners', error)
+                failures += recovery_sweep.failure('stale_owners', error)
                 consecutive += 1
-                if consecutive >= SWEEP_WAKE_FAILURE_LIMIT:
-                    _sweep_stopped('stale_owners')
+                if consecutive >= recovery_sweep.WAKE_FAILURE_LIMIT:
+                    recovery_sweep.stopped('stale_owners')
                     return failures
                 continue
             consecutive = 0
@@ -3106,11 +3020,11 @@ async def _sweep_stale_owners(client, now, users):
         else:
             if len(rows) < 1000:
                 if position:
-                    await run_blocking(db_executor, _save_stale_position, cutoff, None)
+                    await run_blocking(db_executor, recovery_sweep.save_stale_position, cutoff, None)
                 return failures
             cursor = rows[-1]
 
-    await run_blocking(db_executor, _save_stale_position, cutoff, last)
+    await run_blocking(db_executor, recovery_sweep.save_stale_position, cutoff, last)
     metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels('stale_owners', 'deferred').inc())
     return failures
 
@@ -3149,7 +3063,7 @@ async def _sweep_processing(client, now, users):
                 handed_off = await run_blocking(db_executor, _sweep_summary_task, uid, parts[3], row)
             except Exception as error:
                 # One unreadable row must not hide the rows after it.
-                failures += _sweep_failure('processing', error)
+                failures += recovery_sweep.failure('processing', error)
                 continue
             # With split stages the owed summary has its own task (this re-creates a lost one; a waiting
             # one refuses the duplicate), so no builder pass is spent on it.
@@ -3159,11 +3073,11 @@ async def _sweep_processing(client, now, users):
                 try:
                     await run_blocking(db_executor, enqueue, uid, source='sweep')
                 except Exception as error:
-                    failures += _sweep_failure('processing', error)
+                    failures += recovery_sweep.failure('processing', error)
                     refused.add(uid)
                     consecutive += 1
-                    if consecutive >= SWEEP_WAKE_FAILURE_LIMIT:
-                        _sweep_stopped('processing')
+                    if consecutive >= recovery_sweep.WAKE_FAILURE_LIMIT:
+                        recovery_sweep.stopped('processing')
                         return failures
                     continue
             consecutive = 0
@@ -3238,10 +3152,10 @@ async def sweep():
     from utils.conversations.v3 import memory
 
     try:
-        async with asyncio.timeout(SWEEP_CLIENT_SECONDS):
+        async with asyncio.timeout(recovery_sweep.CLIENT_SECONDS):
             client = await run_blocking(db_executor, store.get_firestore_client)
     except Exception as error:
-        _sweep_failure('client', error)
+        recovery_sweep.failure('client', error)
         raise SweepIncomplete('v3 sweep could not open the store') from error
     now = datetime.now(timezone.utc)
     users = set()
@@ -3253,15 +3167,7 @@ async def sweep():
         ('transcript_parts', partial(_sweep_transcript_parts, now)),
         ('memory', partial(memory.redrive_pending, client, now)),
     ):
-        try:
-            # Cancellation stops the coordinator before it can schedule another page or wake.
-            # A synchronous RPC already in the executor may still finish under its own deadline.
-            async with asyncio.timeout(SWEEP_PHASE_SECONDS[phase]):
-                failures += await run() or 0
-        except Exception as error:
-            failures += _sweep_failure(phase, error)
-            continue
-        metrics.safe_metric(lambda: metrics.SWEEP_STEPS.labels(phase, 'finished').inc())
+        failures += await recovery_sweep.run_phase(phase, run)
     if failures:
         raise SweepIncomplete(f'v3 sweep finished with {failures} failures')
     return len(users)

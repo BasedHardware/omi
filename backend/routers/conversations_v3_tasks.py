@@ -20,6 +20,7 @@ from utils.conversations.v3 import (
     memory,
     metrics,
     pass_budget,
+    recovery_sweep,
     service,
     triggers,
     wake_attribution,
@@ -243,15 +244,12 @@ async def extract_memory(body: MemoryRequest, request: Request, _retry: int = De
     return {'outcome': outcome}
 
 
-SWEEP_BACKFILL_SECONDS = 30
-
-
 async def _start_planned():
     try:
-        async with asyncio.timeout(SWEEP_BACKFILL_SECONDS):
+        async with asyncio.timeout(recovery_sweep.BACKFILL_SECONDS):
             return await backfill.start_planned()
     except TimeoutError as error:
-        service._sweep_failure('backfill', error)
+        recovery_sweep.failure('backfill', error)
         raise service.SweepIncomplete('v3 planned backfills timed out') from error
 
 

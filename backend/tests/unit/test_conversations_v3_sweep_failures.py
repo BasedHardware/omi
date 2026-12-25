@@ -11,7 +11,7 @@ from fastapi import FastAPI
 
 from database import conversations_v3 as store
 from routers import conversations_v3_tasks as route
-from utils.conversations.v3 import backfill, handoff, memory, metrics, service
+from utils.conversations.v3 import backfill, handoff, memory, metrics, recovery_sweep, service
 
 STALE = datetime.now(timezone.utc) - timedelta(hours=1)
 WAKE_ERROR = RuntimeError('synthetic queue error')
@@ -89,8 +89,8 @@ def sweep(monkeypatch):
     redis = Mock(
         get=state.cache.get, delete=state.cache.pop, set=lambda key, value, ex: state.cache.update({key: value})
     )
-    monkeypatch.setattr(service, '_sweep_redis', lambda: redis)
-    monkeypatch.setattr(service, 'redis_key', lambda key: key)
+    monkeypatch.setattr(recovery_sweep, '_sweep_redis', lambda: redis)
+    monkeypatch.setattr(recovery_sweep, 'redis_key', lambda key: key)
 
     def enqueue(uid, **_):
         state.attempts.append(uid)
@@ -209,9 +209,11 @@ async def test_a_failed_scan_does_not_stop_later_phases(sweep, field):
 
 
 def test_total_sweep_budget_leaves_response_time_under_scheduler_deadline():
-    seconds = service.SWEEP_CLIENT_SECONDS + sum(service.SWEEP_PHASE_SECONDS.values()) + route.SWEEP_BACKFILL_SECONDS
+    seconds = (
+        recovery_sweep.CLIENT_SECONDS + sum(recovery_sweep.PHASE_SECONDS.values()) + recovery_sweep.BACKFILL_SECONDS
+    )
     assert seconds <= 555
-    assert service.SWEEP_STALE_WORK_SECONDS < service.SWEEP_PHASE_SECONDS['stale_owners']
+    assert recovery_sweep.STALE_WORK_SECONDS < recovery_sweep.PHASE_SECONDS['stale_owners']
 
 
 @pytest.mark.asyncio
@@ -223,7 +225,7 @@ async def test_stalled_stale_call_reports_failure_after_every_later_phase(sweep,
     retire = Mock()
     monkeypatch.setattr(service, 'multipart_transcript_reclamation_enabled', lambda: True)
     monkeypatch.setattr(service.transcript_part_retirement, 'sweep_due_parts', retire)
-    monkeypatch.setitem(service.SWEEP_PHASE_SECONDS, 'stale_owners', 0)
+    monkeypatch.setitem(recovery_sweep.PHASE_SECONDS, 'stale_owners', 0)
     inline = service.run_blocking
     stalled = []
 
@@ -262,7 +264,7 @@ async def test_defer_between_wakes_resumes_tied_timestamps_and_wraps(sweep, monk
     if failed:
         sweep.fails.add('a')
     sweep.scans.add('v3_process_pending', 'later', 'c')
-    monkeypatch.setattr(service, 'SWEEP_STALE_WORK_SECONDS', 0)
+    monkeypatch.setattr(recovery_sweep, 'STALE_WORK_SECONDS', 0)
     deferred = steps('stale_owners', 'deferred')
     response = await post_sweep()
     assert response.status_code == (500 if failed else 200)
@@ -296,7 +298,7 @@ async def test_stale_pages_wake_once_and_hold_only_quarantined_rows(sweep, monke
 
 @pytest.mark.asyncio
 async def test_stalled_planned_backfill_cannot_run_out_the_scheduler_deadline(sweep, monkeypatch):
-    monkeypatch.setattr(route, 'SWEEP_BACKFILL_SECONDS', 0)
+    monkeypatch.setattr(recovery_sweep, 'BACKFILL_SECONDS', 0)
     sweep.backfills.side_effect = asyncio.Event().wait
     failed = steps('backfill', 'failed')
     assert (await asyncio.wait_for(post_sweep(), timeout=2)).status_code == 500
@@ -314,7 +316,7 @@ async def test_slow_last_wake_of_page_defers_before_starting_another_scan(sweep,
     def slow_wake(uid, **kwargs):
         enqueue(uid, **kwargs)
         if uid == 'u0999':
-            clock.seconds += service.SWEEP_STALE_WORK_SECONDS
+            clock.seconds += recovery_sweep.STALE_WORK_SECONDS
 
     monkeypatch.setattr(service, 'enqueue', slow_wake)
     assert (await post_sweep()).json()['enqueued'] == 1000
@@ -328,14 +330,14 @@ async def test_slow_last_wake_of_page_defers_before_starting_another_scan(sweep,
 async def test_losing_cursor_repeats_work_without_dropping_markers(sweep, monkeypatch):
     for uid in ('a', 'b'):
         sweep.scans.add('v3_pending', uid, 'r')
-    monkeypatch.setattr(service, 'SWEEP_STALE_WORK_SECONDS', 0)
-    redis = service._sweep_redis()
+    monkeypatch.setattr(recovery_sweep, 'STALE_WORK_SECONDS', 0)
+    redis = recovery_sweep._sweep_redis()
     redis.set = Mock(side_effect=OSError('unavailable'))
     failed = steps('stale_owners', 'failed')
     assert (await post_sweep()).status_code == 500
     assert steps('stale_owners', 'failed') == failed + 1
     sweep.redrive.assert_awaited_once()
     redis.get = Mock(side_effect=OSError('unavailable'))
-    monkeypatch.setattr(service, 'SWEEP_STALE_WORK_SECONDS', 210)
+    monkeypatch.setattr(recovery_sweep, 'STALE_WORK_SECONDS', 210)
     assert (await post_sweep()).status_code == 200
     assert sweep.woken == ['a', 'a', 'b']
