@@ -68,7 +68,12 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 		return err
 	})
 	if changed && err == nil && metered {
-		s.releaseSettled(ctx, uid)
+		if scopeErr := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+			s.releaseSettled(ctx, sc.Admitting())
+			return nil
+		}); scopeErr != nil && s.observeReleaseFailed != nil {
+			s.observeReleaseFailed()
+		}
 	}
 	if changed && err == nil && s.observeRoute != nil {
 		s.observeRoute(actual, "settled")
@@ -132,7 +137,7 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 		return err
 	})
 	if changed && err == nil && metered {
-		s.releaseSettled(ctx, uid)
+		s.releaseSettled(ctx, a)
 	}
 	if changed && err == nil {
 		s.afterSettle(route, result, audio)

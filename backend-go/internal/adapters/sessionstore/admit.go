@@ -160,6 +160,9 @@ func (s *Store) AdmitUpload(ctx context.Context, a queue.Admitting, handle strin
 		s.ObserveCompleted("silent", out.silent)
 	}
 	s.observeAdmissions(out, err)
+	if err == nil && out.inserted && plan != nil && plan.metered() {
+		s.releaseSettled(ctx, a)
+	}
 	return out.chunks, out.inserted && err == nil, err
 }
 

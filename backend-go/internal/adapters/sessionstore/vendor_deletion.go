@@ -137,7 +137,7 @@ func (s *Store) RefuseVendor(ctx context.Context, a queue.Admitting, l Lease, ca
 		s.observeResent(settledAudio{l.Chunk.Route, l.Chunk.CaptureEnd - l.Chunk.CaptureStart}, true)
 	}
 	if deleted {
-		s.releaseSettled(ctx, a.Tenant())
+		s.releaseSettled(ctx, a)
 	}
 	return nil
 }

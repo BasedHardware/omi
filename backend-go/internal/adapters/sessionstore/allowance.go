@@ -310,52 +310,31 @@ func stampAdmission(ctx context.Context, tx pgx.Tx, uid string, keys []string, p
 		return err
 	}
 	if seconds > 0 && terms.receipt != "" {
-		if err := reserve(ctx, tx, uid, terms.receipt, plan.claimPeriod(), "processing", seconds); err != nil {
-			return err
-		}
+		return reserve(ctx, tx, uid, terms.receipt, plan.claimPeriod(), "processing", seconds)
 	}
-	if terms.period == "" {
-		return nil
-	}
-	return releaseFitting(ctx, tx, uid, terms.period, terms.remaining-seconds)
-}
-
-// releaseFitting releases the oldest held audio that the owner's remaining
-// seconds cover and charges it to the month, under the tenant lock. Admission
-// reserves clip length, so audio can be held behind seconds that settling later
-// gives back.
-func releaseFitting(ctx context.Context, tx pgx.Tx, uid, period string, left float64) error {
-	if left <= 0 {
-		return nil
-	}
-	var waiting bool
-	var seconds float64
-	var chunks int64
-	if err := tx.QueryRow(ctx, releaseHeldSQL, uid, false, left, 0, PaidReleaseRate, period, true).
-		Scan(&waiting, &seconds, &chunks); err != nil || seconds <= 0 {
-		return err
-	}
-	return reserve(ctx, tx, uid, grantKey+period, period, "processing", seconds)
+	return nil
 }
 
 // releaseHeldSQL paces released rows oldest first when $5>0: each becomes
 // claimable once the audio parked before it has had $5 seconds per second. $6 is
 // the month a finite release is charged to: its rows are tagged as an admission
 // under the claim is, so settling corrects them and the edge adds them back once.
-// $7 spends a finite allowance on the oldest audio first, not the newest.
+// $7 names the only chunks to release and spends a finite allowance on the oldest
+// first. Null releases any, newest first.
 const releaseHeldSQL = `WITH held AS (
  SELECT c.chunk_key,t.entitlement_check_at IS NULL AS funded,
  sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s DESC,c.chunk_key) AS seconds,
  sum(c.capture_end_s-c.capture_start_s) OVER (ORDER BY c.capture_start_s,c.chunk_key)-(c.capture_end_s-c.capture_start_s) AS earlier
  FROM session_chunks c JOIN sessions s USING(uid,session_id) JOIN queue_tenants t ON t.uid=$1
  WHERE c.uid=$1 AND ` + heldChunk + ` AND ` + visibleSession + `
+ AND ($7::text[] IS NULL OR c.chunk_key=ANY($7))
  ), chosen AS (
  UPDATE session_chunks c SET ready_at=statement_timestamp()+CASE WHEN $5::float8>0 THEN h.earlier/$5::float8 ELSE 0 END*interval '1 second',
  allowance_deadline=NULL,
  metadata=CASE WHEN $2::boolean THEN COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('paid_until',$4::bigint)
  ELSE COALESCE(c.metadata,'{}'::jsonb)||jsonb_build_object('free_period',$6::text,'free_reserved',c.capture_end_s-c.capture_start_s) END
  FROM held h WHERE c.uid=$1 AND c.chunk_key=h.chunk_key AND h.funded
- AND ($2 OR CASE WHEN $7::boolean THEN h.earlier+c.capture_end_s-c.capture_start_s ELSE h.seconds END<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
+ AND ($2 OR CASE WHEN $7 IS NOT NULL THEN h.earlier+c.capture_end_s-c.capture_start_s ELSE h.seconds END<=$3) AND c.state='pending' RETURNING c.capture_end_s-c.capture_start_s AS duration)
  SELECT EXISTS(SELECT FROM held),COALESCE(sum(duration),0),count(*) FROM chosen`
 
 // ProcessHeld only releases the authenticated owner's currently funded rows.
@@ -401,7 +380,7 @@ func releasable(ctx context.Context, tx database, uid string, plan AudioPlan) (l
 func releaseChosen(ctx context.Context, tx pgx.Tx, uid, digest string, plan AudioPlan, remaining, rate float64) (state string, done released, err error) {
 	var waiting bool
 	err = tx.QueryRow(ctx, releaseHeldSQL,
-		uid, plan.paid(), remaining, plan.PaidUntil, rate, plan.period(), false).Scan(&waiting, &done.Seconds, &done.Chunks)
+		uid, plan.paid(), remaining, plan.PaidUntil, rate, plan.period(), nil).Scan(&waiting, &done.Seconds, &done.Chunks)
 	if err != nil {
 		return "", done, err
 	}
