@@ -234,5 +234,14 @@ class StopTests(DeliveryTestCase):
         self.assertFalse(db.notion_saves_stopped("user-2"))
 
 
+class ZapierHookRecordTests(DeliveryTestCase):
+    def test_a_hook_is_remembered_for_one_delivery_without_its_address(self):
+        db.mark_zapier_hook_delivered(UID, "key-1", "https://hooks.zapier.com/a")
+        self.assertTrue(db.is_zapier_hook_delivered(UID, "key-1", "https://hooks.zapier.com/a"))
+        self.assertFalse(db.is_zapier_hook_delivered(UID, "key-1", "https://hooks.zapier.com/b"))
+        self.assertFalse(db.is_zapier_hook_delivered(UID, "key-2", "https://hooks.zapier.com/a"))
+        self.assertNotIn(b"hooks.zapier.com", b"".join(self.redis.smembers(f"zapier_delivered:{UID}:key-1")))
+
+
 if __name__ == "__main__":
     unittest.main()

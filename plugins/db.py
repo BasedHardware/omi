@@ -708,6 +708,23 @@ def remove_zapier_subscribes(uid: str, target_url: str):
     _write_state(uid, mutate, legacy)
 
 
+def _zapier_delivery(uid: str, delivery_key: str) -> str:
+    return f'zapier_delivered:{uid}:{delivery_key}'
+
+
+@try_catch_decorator
+def is_zapier_hook_delivered(uid: str, delivery_key: str, target_url: str) -> bool:
+    return bool(r.sismember(_zapier_delivery(uid, delivery_key), _field_digest(target_url)))
+
+
+@try_catch_decorator
+def mark_zapier_hook_delivered(uid: str, delivery_key: str, target_url: str) -> None:
+    """Hook URLs are secrets, so only their digest is kept."""
+    key = _zapier_delivery(uid, delivery_key)
+    r.sadd(key, _field_digest(target_url))
+    r.expire(key, 7 * 24 * 60 * 60)
+
+
 # **********************************************************
 # ************ MULTION UTILS ************
 # **********************************************************
