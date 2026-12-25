@@ -146,6 +146,10 @@ class _Gate {
   Future<DeviceGateStanding> Function() standing = () async => DeviceGateStanding.newcomer;
   bool orders = false;
 
+  /// What the phone says about a paired Apple Watch; null is no answer.
+  Future<bool?> Function() watch = () async => false;
+  int watchReads = 0;
+
   Future<void> open(WidgetTester tester, {bool mayLeave = false, bool canGoBack = false}) async {
     await tester.pumpWidget(MultiProvider(
       key: UniqueKey(), // a new launch: nothing in memory carries over
@@ -166,6 +170,10 @@ class _Gate {
           readStanding: () {
             standingReads++;
             return standing();
+          },
+          readWatch: () {
+            watchReads++;
+            return watch();
           },
           refreshTuning: () async {},
           openShop: (_) async {
@@ -665,6 +673,80 @@ void main() {
       expect(_label(tester, _notNow), _l10n.notNow);
       await gate.tap(tester, 'waiting_room_not_now');
       expect(gate.done, [false]);
+    });
+  });
+
+  group('a reader with an Apple Watch paired', () {
+    testWidgets('gets Not Now in the waiting room, and only there', (tester) async {
+      phone(tester);
+      gate.watch = () async => true;
+      await gate.open(tester);
+      expect(_label(tester, _exit('pairing_wake')), _l10n.onboardingNoOmiYet);
+      expect(gate.watchReads, 0, reason: 'not asked before the reader says they have no Omi');
+
+      await gate.tap(tester, 'pairing_wake_exit');
+      expect(_label(tester, _notNow), _l10n.notNow);
+      await gate.tap(tester, 'waiting_room_have_omi');
+      expect(_label(tester, _exit('pairing_wake')), _l10n.onboardingNoOmiYet);
+
+      await gate.tap(tester, 'pairing_wake_exit');
+      await gate.tap(tester, 'waiting_room_not_now');
+      expect(gate.done, [false]);
+    });
+
+    testWidgets('gets it after a relaunch into the waiting room, also with an order on its way', (tester) async {
+      phone(tester);
+      await gate.open(tester);
+      await gate.tap(tester, 'pairing_wake_exit');
+      await gate.tap(tester, 'waiting_room_ordered');
+      expect(_notNow, findsNothing);
+      gate.watch = () async => true;
+      await gate.open(tester);
+      expect(find.text(_l10n.waitingRoomOrderedTitle), findsOneWidget);
+      expect(_notNow, findsOneWidget);
+    });
+
+    testWidgets('is asked about again on coming back to the app', (tester) async {
+      phone(tester);
+      await gate.open(tester);
+      await gate.tap(tester, 'pairing_wake_exit');
+      expect(_notNow, findsNothing);
+      gate.watch = () async => true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _Gate.settle(tester);
+      expect(_notNow, findsOneWidget);
+      gate.watch = () async => false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await _Gate.settle(tester);
+      expect(_notNow, findsNothing);
+    });
+
+    testWidgets('no answer, or a late one, holds nothing up and gives no way out by itself', (tester) async {
+      phone(tester);
+      final answer = Completer<bool?>();
+      gate.watch = () => answer.future;
+      await gate.open(tester);
+      await gate.tap(tester, 'pairing_wake_exit');
+      expect(find.byType(DeviceWaitingRoom), findsOneWidget);
+      expect(_notNow, findsNothing);
+      answer.complete(null);
+      await _Gate.settle(tester);
+      expect(_notNow, findsNothing);
+      expect(gate.done, isEmpty);
+    });
+
+    testWidgets('an answer after the Omi connected changes nothing', (tester) async {
+      phone(tester);
+      final answer = Completer<bool?>();
+      gate.watch = () => answer.future;
+      await gate.open(tester);
+      await gate.tap(tester, 'pairing_wake_exit');
+      gate.devices.connect();
+      await _Gate.settle(tester);
+      answer.complete(true);
+      await _Gate.settle(tester);
+      expect(gate.done, [true]);
+      expect(_notNow, findsNothing);
     });
   });
 
