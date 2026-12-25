@@ -53,6 +53,10 @@ export function formatMeetingTranscript(system: TranscriptLine[]): string {
 // time. The server's own 60s wait is what paces the reopens.
 const IDLE_CLOSE = /Idle timeout: no audio for \d+s/
 
+// How long stop() waits for the system lane's last sentence after asking for it
+// (same window as useRecorder's FINALIZE_FLUSH_MS).
+const FINALIZE_FLUSH_MS = 2_500
+
 export async function startMeetingSession(args: {
   appName: string
   onError: (message: string) => void
@@ -61,6 +65,7 @@ export async function startMeetingSession(args: {
   const startedAt = Date.now()
   const systemLines: TranscriptLine[] = []
   let stopped = args.signal?.aborted ?? false
+  let stopping = false // stop() was called; the system lane is still flushing
   const startingHandles = new Set<TranscriptionHandle>()
   let systemHandle: TranscriptionHandle | null = null
   let releaseMicHold = (): void => {}
@@ -97,7 +102,7 @@ export async function startMeetingSession(args: {
         onBackend: () => {},
         onError: (e) => {
           console.warn(`[meeting-session] ${source} lane error:`, e.message)
-          if (stopped) return
+          if (stopped || stopping) return
           if (source === 'system' && IDLE_CLOSE.test(e.message)) {
             const idle = systemHandle
             systemHandle = null
@@ -178,9 +183,20 @@ export async function startMeetingSession(args: {
 
   return {
     stop: async (): Promise<void> => {
-      if (stopped) return
-      stopStartingHandles()
+      if (stopped || stopping) return
+      stopping = true
       offLiveMicHealth()
+      // The mic closes now; only the remote side stays open for its last sentence.
+      for (const handle of [...startingHandles]) {
+        if (handle === systemHandle) continue
+        startingHandles.delete(handle)
+        handle.stop()
+      }
+      if (systemHandle) {
+        systemHandle.finalize()
+        await new Promise((r) => setTimeout(r, FINALIZE_FLUSH_MS))
+      }
+      stopStartingHandles()
       const transcript = formatMeetingTranscript(systemLines)
       // Nothing on the system lane worth saving (mic already went to the
       // backend's own conversation pipeline) — skip the empty row.

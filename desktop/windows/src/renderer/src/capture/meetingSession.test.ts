@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 // Mock the transcription client so no real WS/audio is touched.
 const stops: Record<'mic' | 'system', ReturnType<typeof vi.fn>> = {
@@ -14,6 +14,7 @@ const laneModes: Partial<Record<'mic' | 'system', string>> = {}
 let systemShouldFail = false
 // One stop spy per system-lane start (each also counts on stops.system).
 const systemStops: Array<ReturnType<typeof vi.fn>> = []
+const systemFinalize = vi.fn()
 
 vi.mock('../lib/transcriptionClient', () => ({
   startTranscription: vi.fn(async (source: 'mic' | 'system', cb: LaneCb, mode?: string) => {
@@ -23,7 +24,7 @@ vi.mock('../lib/transcriptionClient', () => ({
     if (source === 'system') {
       const stop = vi.fn(() => stops.system())
       systemStops.push(stop)
-      return { stop, finalize: vi.fn() }
+      return { stop, finalize: systemFinalize }
     }
     return { stop: stops[source], finalize: vi.fn() }
   })
@@ -61,6 +62,16 @@ import { startMeetingSession, formatMeetingTranscript } from './meetingSession'
 const insertLocalConversation = vi.fn(async (c: { transcript: string }): Promise<void> => void c)
 const notifyConversationsChanged = vi.fn()
 
+// stop() waits 2.5s for the last sentence; run every timer 100x faster.
+const realSetTimeout = globalThis.setTimeout
+beforeEach(() => {
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms = 0) =>
+    realSetTimeout(fn, ms / 100)) as typeof setTimeout)
+})
+afterEach(() => {
+  vi.mocked(globalThis.setTimeout).mockRestore()
+})
+
 beforeEach(() => {
   stops.mic.mockClear()
   stops.system.mockClear()
@@ -70,6 +81,7 @@ beforeEach(() => {
   laneModes.system = undefined
   systemShouldFail = false
   systemStops.length = 0
+  systemFinalize.mockReset()
   live.health = 'inactive'
   live.waitForReady.mockReset()
   live.waitForReady.mockImplementation(async () => {
@@ -99,6 +111,32 @@ describe('formatMeetingTranscript', () => {
 })
 
 describe('startMeetingSession', () => {
+  it("keeps the remote side's last sentence, which arrives after stop", async () => {
+    const session = await startMeetingSession({ appName: 'Zoom', onError: vi.fn() })
+    const micStopsAtFinalize: number[] = []
+    systemFinalize.mockImplementation(() => {
+      micStopsAtFinalize.push(stops.mic.mock.calls.length)
+      setTimeout(() => laneCbs.system?.onLine({ id: 's', text: 'talk on Friday' }), 300)
+    })
+    await session.stop()
+    expect(systemFinalize).toHaveBeenCalledOnce()
+    expect(micStopsAtFinalize).toEqual([1]) // our own mic is already off by then
+    expect(stops.system).toHaveBeenCalledOnce()
+    expect(insertLocalConversation.mock.calls[0][0].transcript).toContain('talk on Friday')
+  })
+
+  it('does not reopen or report the system lane while it is stopping', async () => {
+    const onError = vi.fn()
+    const session = await startMeetingSession({ appName: 'Zoom', onError })
+    systemFinalize.mockImplementation(() => {
+      laneCbs.system?.onError(new Error('Idle timeout: no audio for 60s'))
+      laneCbs.system?.onError(new Error('closed (1006)'))
+    })
+    await session.stop()
+    expect(systemStops).toHaveLength(1)
+    expect(onError).not.toHaveBeenCalled()
+  })
+
   it('saves only the system-lane transcript on stop (no mic duplication)', async () => {
     const session = await startMeetingSession({ appName: 'Zoom', onError: vi.fn() })
     laneCbs.mic?.onLine({ id: 'm', text: 'my own voice' })
