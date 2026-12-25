@@ -6,7 +6,7 @@ class _PendantMuteRequests {
   _PendantMuteRequests(this._preferences, this._sinceBoot);
 
   /// How long a tap on Resume is still what the person wants when the pendant comes back muted.
-  static const _freshFor = Duration(minutes: 10);
+  static const freshFor = Duration(minutes: 10);
 
   final SharedPreferencesUtil _preferences;
   final Duration? Function() _sinceBoot;
@@ -18,9 +18,12 @@ class _PendantMuteRequests {
   /// it was paused by another phone.
   final _leftMuted = <String, bool>{};
 
-  /// The person's own tap. A Pause outdates every Resume for this pendant, whoever tapped it.
-  void tapped(String deviceId, bool muted) {
-    if (muted) return _forgetResumes(deviceId);
+  /// The person's own tap. A Pause ends every Resume for this pendant, whoever tapped it.
+  Future<void> tapped(String deviceId, bool muted) async {
+    if (muted) {
+      _forgetResumes(deviceId);
+      return _save((all) => all.removeWhere((key, asked) => key.startsWith(_digest(deviceId)) && asked == false));
+    }
     // Left recording, or with a Pause it never took: a mute it comes back with is not ours.
     final at = _sinceBoot(), ours = _leftMuted[deviceId] ?? asked(deviceId) != true;
     if (at != null && ours) _resumeTaps[(_preferences.uid, deviceId)] = at;
@@ -38,10 +41,13 @@ class _PendantMuteRequests {
   /// has changed the pause since.
   bool resumeCounts(String deviceId) {
     final at = _resumeTaps[(_preferences.uid, deviceId)], now = _sinceBoot();
-    return at != null && now != null && now - at <= _freshFor;
+    return at != null && now != null && now - at <= freshFor;
   }
 
-  String _key(String deviceId) => sha256.convert(utf8.encode('pendant-mute:${_preferences.uid}:$deviceId')).toString();
+  String _digest(String name) => sha256.convert(utf8.encode('pendant-mute:$name')).toString();
+
+  /// The pendant first, so that one account's Pause finds the Resumes of the others.
+  String _key(String deviceId) => '${_digest(deviceId)}:${_digest('${_preferences.uid}:$deviceId')}';
 
   Map<String, dynamic>? _load() {
     final saved = _preferences.getString(SharedPreferencesUtil.pendantMuteRequestsKey);
@@ -59,9 +65,12 @@ class _PendantMuteRequests {
   /// What the account signed in now last asked for; null when nothing waits.
   bool? asked(String deviceId) => _load()?[_key(deviceId)] as bool?;
 
-  Future<void> ask(String deviceId, bool? muted) async {
+  Future<void> ask(String deviceId, bool? muted) =>
+      _save((all) => muted == null ? all.remove(_key(deviceId)) : all[_key(deviceId)] = muted);
+
+  Future<void> _save(void Function(Map<String, dynamic> all) change) async {
     final saved = _load(), all = {...?saved};
-    muted == null ? all.remove(_key(deviceId)) : all[_key(deviceId)] = muted;
+    change(all);
     if (saved != null && mapEquals(saved, all)) return;
     await _preferences.saveString(SharedPreferencesUtil.pendantMuteRequestsKey, jsonEncode(all));
   }
@@ -116,10 +125,21 @@ extension PendantMuteSync on CaptureController {
     return id.isNotEmpty && (type == DeviceType.omi || type == DeviceType.openglass) ? id : null;
   }
 
+  Future<void> _tappedPendantMute(String deviceId, bool muted) {
+    _pendantResumeExpiry?.cancel();
+    if (!muted) {
+      _pendantResumeExpiry = lifetime.once(_PendantMuteRequests.freshFor + const Duration(seconds: 1), () {
+        final device = _recordingDevice;
+        if (device != null && _pendantMuteRequests.asked(device.id) == false) unawaited(_checkPendantMute(device));
+      });
+    }
+    return _pendantMuteRequests.tapped(deviceId, muted);
+  }
+
   /// Remembers a Pause or Resume made while the pendant cannot be asked.
   Future<void> _askPendantMute(bool muted) async {
     if (_askedPendantId case final id?) {
-      _pendantMuteRequests.tapped(id, muted);
+      await _tappedPendantMute(id, muted);
       await _pendantMuteRequests.ask(id, muted);
     }
     _publishPendantMute();
@@ -131,7 +151,7 @@ extension PendantMuteSync on CaptureController {
     final device = _recordingDevice;
     if (device == null) return;
     _pendantMuteAttempts = 0;
-    _pendantMuteRequests.tapped(device.id, muted);
+    await _tappedPendantMute(device.id, muted);
     // A refused Pause leaves the capture running, so it does not wait. A Resume does.
     await _pendantMuteRequests.ask(device.id, muted ? null : false);
     try {
@@ -156,7 +176,6 @@ extension PendantMuteSync on CaptureController {
   /// Null: the pendant gave no answer to follow, so the phone's own state stays.
   Future<bool?> _settlePendantMute(BtDevice device) async {
     final requests = _pendantMuteRequests, uid = _preferences.uid;
-    final mutedOnThisLink = _pendantMute == CaptureMuteReading.muted;
     // A pause from an app version that did not save requests may never have reached the pendant.
     if (!requests.inUse &&
         isPaused &&
@@ -179,15 +198,12 @@ extension PendantMuteSync on CaptureController {
       CaptureMuteReading.recording => false,
       _ => null,
     };
-    // A pendant found muted on a new link, or after a lost answer, may have been paused by another
-    // phone since the Resume, and nothing on it tells. A fresh Resume is sent; an old one is asked again.
-    final send = asked != null &&
-        asked != muted &&
-        (asked || muted == null || mutedOnThisLink || requests.resumeCounts(device.id));
+    // A pendant found muted may have been paused by another phone since the Resume, and nothing
+    // on it tells. A fresh Resume is sent; an old one is asked again.
+    final send = asked != null && asked != muted && (asked || muted == null || requests.resumeCounts(device.id));
     if (!send) {
       _pendantMuteAttempts = 0;
       await requests.ask(device.id, null);
-      if (asked == false && muted == true) onResumeStayedPaused?.call();
       return muted;
     }
     try {
@@ -196,10 +212,23 @@ extension PendantMuteSync on CaptureController {
       return asked;
     } catch (e) {
       Logger.debug('Pendant did not confirm mute $asked yet: $e');
+      if (!asked && _pendantMuteAttempts >= _retryDelays.length) {
+        await _endResumeIfMuted(device);
+        return _pendantMute != CaptureMuteReading.recording;
+      }
       _checkPendantMuteLater(device);
       // Whatever was asked, a pendant that may still be paused is not shown as recording.
       return true;
     }
+  }
+
+  /// Drops a Resume that is not sent any more: a pendant that is still muted is Paused until the next tap.
+  Future<void> _endResumeIfMuted(BtDevice device) async {
+    final uid = _preferences.uid;
+    await _readPendantMute(device);
+    if (uid != _preferences.uid || _pendantMute != CaptureMuteReading.muted) return;
+    if (_pendantMuteRequests.asked(device.id) == false) await _pendantMuteRequests.ask(device.id, null);
+    _publishPendantMute();
   }
 
   Future<void> _sendPendantMute(BtDevice device, bool muted, bool Function() requested) async {
@@ -271,7 +300,7 @@ extension PendantMuteSync on CaptureController {
   }
 
   /// Asks again on this link a few times. After that only a new link or the person's
-  /// own tap asks; the app goes on saying that it waits for the device.
+  /// own tap asks. A Resume refused to the end is dropped; a silent pendant is still waited for.
   void _checkPendantMuteLater(BtDevice device) {
     _pendantMuteRetry?.cancel();
     if (_pendantMuteAttempts >= _retryDelays.length) return;
@@ -302,10 +331,14 @@ extension PendantMuteSync on CaptureController {
   }
 
   /// Another source has the capture. Its policy stays as it is, but a Pause this person
-  /// asked for still reaches the pendant, which would otherwise store audio meanwhile.
+  /// asked for still reaches the pendant, which would otherwise store audio meanwhile. A Resume
+  /// waits for the other source to end, but not longer than it counts.
   Future<void> _deliverPauseBesideOwner() async {
     final device = _recordingDevice;
-    if (device != null && _pendantMuteRequests.asked(device.id) == true) await _settlePendantMute(device);
+    if (device == null) return;
+    final asked = _pendantMuteRequests.asked(device.id);
+    if (asked == true) await _settlePendantMute(device);
+    if (asked == false && !_pendantMuteRequests.resumeCounts(device.id)) await _endResumeIfMuted(device);
   }
 
   /// The link is down or was replaced, so nothing is known about the pendant.

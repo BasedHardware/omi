@@ -107,14 +107,8 @@ void main() {
   late _Pendant pendant;
   late _Link link;
 
-  /// How often a person was told that the pendant stayed paused although they had resumed.
-  var told = 0;
-
   /// The phone's app starts again. Taps are forgotten, what is saved is not.
-  Future<void> restart() async {
-    await world.reconstructProcess();
-    world.controller.onResumeStayedPaused = () => told++;
-  }
+  Future<void> restart() => world.reconstructProcess();
 
   bool saysPaused() => world.controller.isPaused && !world.controller.pausePending;
 
@@ -140,8 +134,6 @@ void main() {
     );
     SharedPreferencesUtil().btDevice = device;
     world.deviceConnectionOverride = (_) async => pendant.linked ? link : null;
-    told = 0;
-    world.controller.onResumeStayedPaused = () => told++;
     await connect();
     expect(world.controller.isPaused, isFalse);
   }
@@ -278,7 +270,6 @@ void main() {
       await connect();
       expect(pendant.muted, isTrue);
       expect(saysPaused(), isTrue);
-      expect(told, 1);
       await world.controller.resumeCapture();
       await world.settle();
       expect(pendant.muted, isFalse);
@@ -339,21 +330,18 @@ void main() {
       expect(pendant.muted, isFalse);
       expect(world.controller.isPaused, isFalse);
       expect(link.open, 1, reason: 'and its audio is taken');
-      expect(told, 0);
     }
 
-    /// Stays paused, says so once, and one more tap is enough.
+    /// Stays paused, and one more tap is enough.
     Future<void> expectAskedAgain() async {
       expect(pendant.muted, isTrue);
       expect(pendant.writes, isEmpty);
       expect(saysPaused(), isTrue);
       expect(world.controller.resumePending, isFalse);
       expect(link.open, 0);
-      expect(told, 1);
       await drop();
       await connect();
       expect(saysPaused(), isTrue);
-      expect(told, 1);
       await world.controller.resumeCapture();
       await world.settle();
       expect(pendant.muted, isFalse);
@@ -400,7 +388,6 @@ void main() {
       await expectAskedAgain();
       await world.controller.pauseCapture();
       await world.settle();
-      told = 0;
       await drop();
       await world.controller.resumeCapture();
       sinceBoot += const Duration(minutes: 1);
@@ -408,7 +395,6 @@ void main() {
       await connect();
       expect(pendant.muted, isFalse);
       expect(world.controller.isPaused, isFalse);
-      expect(told, 0);
     });
 
     test('is old on a phone without such a clock', () async {
@@ -453,7 +439,44 @@ void main() {
       await world.elapse(const Duration(seconds: 10));
       expect(pendant.muted, isFalse);
       expect(world.controller.isPaused, isFalse);
-      expect(told, 0);
+    });
+
+    test('ends when the pendant refused it to the last: Paused, and a new tap works', () async {
+      await boot();
+      await world.controller.pauseCapture();
+      await world.settle();
+      pendant.refuses = true;
+      await expectLater(world.controller.resumeCapture(), throwsStateError);
+      for (final seconds in [2, 5, 15]) {
+        await world.elapse(Duration(seconds: seconds));
+        expectWaiting();
+      }
+      await world.elapse(const Duration(seconds: 30));
+      expect(saysPaused(), isTrue);
+      expect(world.controller.resumePending, isFalse);
+      pendant.refuses = false;
+      await world.controller.resumeCapture();
+      await world.settle();
+      expect(pendant.muted, isFalse);
+      expect(world.controller.isPaused, isFalse);
+    });
+
+    test('ends as recording when the pendant took the last try without an answer', () async {
+      await boot();
+      await world.controller.pauseCapture();
+      await world.settle();
+      pendant.refuses = true;
+      await expectLater(world.controller.resumeCapture(), throwsStateError);
+      for (final seconds in [2, 5, 15]) {
+        await world.elapse(Duration(seconds: seconds));
+      }
+      expectWaiting();
+      pendant
+        ..refuses = false
+        ..losesAnswers = true;
+      await world.elapse(const Duration(seconds: 30));
+      expect(pendant.muted, isFalse);
+      expect(world.controller.isPaused, isFalse);
     });
 
     test('a pause this phone sent and heard no answer to is its own, not another phone\'s', () async {
@@ -539,7 +562,6 @@ void main() {
         await connect();
         expect(pendant.writes, isEmpty);
         expect(saysPaused(), isTrue);
-        expect(told, 0, reason: 'this account asked for nothing');
         await signIn('owner');
         await connect();
         expect(pendant.writes, [false]);
@@ -560,7 +582,6 @@ void main() {
         await connect();
         expect(pendant.writes, isEmpty);
         expect(saysPaused(), isTrue);
-        expect(told, 1);
       });
     });
 
@@ -574,7 +595,29 @@ void main() {
       await connect();
       expect(pendant.writes, isEmpty);
       expect(saysPaused(), isTrue);
-      expect(told, 1);
+    });
+
+    test('is forgotten when the other account pauses, also if the link never drops', () async {
+      await boot();
+      final prefs = SharedPreferencesUtil();
+      await world.controller.pauseCapture();
+      await world.settle();
+      pendant.refuses = true;
+      await expectLater(world.controller.resumeCapture(), throwsStateError);
+      pendant.refuses = false;
+      prefs.uid = 'someone-else';
+      await world.controller.resumeCapture();
+      await world.controller.pauseCapture();
+      await world.settle();
+      expect(pendant.muted, isTrue);
+      pendant.writes.clear();
+      prefs.uid = 'owner';
+      expect(world.controller.resumePending, isFalse);
+      await world.elapse(const Duration(minutes: 1));
+      await world.controller.streamDeviceRecording(device: device); // The same link.
+      await world.settle();
+      expect(pendant.writes, isEmpty);
+      expect(saysPaused(), isTrue);
     });
 
     test('is not made fresh again by the tap of another account', () async {
@@ -588,7 +631,6 @@ void main() {
       await connect();
       expect(pendant.writes, isEmpty);
       expect(saysPaused(), isTrue);
-      expect(told, 1);
     });
 
     test('is not sent to another pendant', () async {
@@ -620,6 +662,32 @@ void main() {
       expect(world.controller.isPaused, isFalse);
       expect(link.open, 2, reason: 'once before the pause, once after the call');
     });
+
+    for (final away in [false, true]) {
+      test('ends after 10 minutes of a call on a connected pendant (tapped while away $away)', () async {
+        await boot();
+        await world.controller.pauseCapture();
+        await world.settle();
+        world.omiCall.value = PhoneCallState.active;
+        await world.settle();
+        if (away) await drop();
+        await world.controller.resumeCapture();
+        if (away) await connect();
+        await world.elapse(const Duration(minutes: 10));
+        if (away) expectWaiting();
+        await world.elapse(const Duration(seconds: 1));
+        expect(saysPaused(), isTrue);
+        expect(world.controller.resumePending, isFalse);
+        world.omiCall.value = PhoneCallState.idle;
+        await world.settle();
+        expect(pendant.muted, isTrue);
+        expect(saysPaused(), isTrue);
+        await world.controller.resumeCapture();
+        await world.settle();
+        expect(pendant.muted, isFalse);
+        expect(world.controller.isPaused, isFalse);
+      });
+    }
 
     test('is enough for a pendant without the pause command, once it is known to be one', () async {
       await boot(hasMute: false);
@@ -757,8 +825,7 @@ void main() {
           await boot(hasMute: hasMute);
           final random = Random(seed);
           final trace = <String>[];
-          bool? wanted; // This phone's last tap, until the pendant confirmed it.
-          bool? tapped; // This phone's last tap.
+          bool? wanted; // This phone's last tap, until the pendant confirmed it or the app gave up.
           DateTime? resumedAt; // Null as well once the app was started again.
           var alone = true; // No second phone.
           bool fresh() => resumedAt != null && world.clock.now().difference(resumedAt!) <= const Duration(minutes: 10);
@@ -779,14 +846,17 @@ void main() {
             }
             if (wanted == false && pendant.linked) {
               if (!world.controller.isPaused) expect(pendant.muted, isFalse, reason: 'looks resumed: $reason');
-              if (!world.controller.resumePending) wanted = null;
+              if (!world.controller.resumePending) {
+                if (alone && fresh() && saysPaused()) expect(pendant.refuses, isTrue, reason: 'gave up early: $reason');
+                wanted = null;
+              }
             }
           }
 
           Future<void> tap(bool pause) async {
             if (world.controller.isPaused == pause) return;
             trace.add(pause ? 'pause' : 'resume');
-            wanted = tapped = pause;
+            wanted = pause;
             resumedAt = pause ? null : world.clock.now();
             try {
               await (pause ? world.controller.pauseCapture() : world.controller.resumeCapture());
@@ -834,7 +904,7 @@ void main() {
             ..refuses = false
             ..answersReads = true;
           if (pendant.linked) await drop();
-          final counts = tapped == false && fresh();
+          final counts = wanted == false && fresh();
           await connect();
           if (alone && counts) expect(pendant.muted, isFalse, reason: 'a fresh Resume was lost: ${trace.join(', ')}');
           await world.elapse(const Duration(seconds: 90));

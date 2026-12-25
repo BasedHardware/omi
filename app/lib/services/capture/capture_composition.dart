@@ -17,7 +17,6 @@ import 'package:omi/services/live_preview/vendor_live_words.dart';
 import 'package:omi/services/sockets/listen_client_state.dart';
 import 'package:flutter/widgets.dart';
 
-import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/http/api/calendar_capture_telemetry.dart';
 import 'package:omi/backend/http/api_result.dart';
@@ -40,8 +39,6 @@ import 'package:omi/services/capture/capture_session_owner.dart';
 import 'package:omi/services/capture/conversation_location_capture.dart';
 import 'package:omi/services/capture/local_segment_store.dart';
 import 'package:omi/services/capture/recording_lifecycle_telemetry.dart';
-import 'package:omi/services/notifications/notification_interface.dart';
-import 'package:omi/services/notifications/notification_service.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/telemetry/client_telemetry_flags.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -52,7 +49,6 @@ import 'package:omi/utils/analytics/app_foreground_time.dart';
 import 'package:omi/utils/audio/foreground.dart';
 import 'package:omi/utils/boot_clock.dart';
 import 'package:omi/utils/enums.dart';
-import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/experiments/capture_end_marker.dart';
@@ -231,26 +227,11 @@ CaptureProvider composeProductionCaptureProvider({
   if (initialLifecycle != null && initialLifecycle != AppLifecycleState.resumed) {
     provider.onAppLifecycleChanged(initialLifecycle);
   }
-  provider.onResumeStayedPaused = tellPendantStillPaused;
   if (Platform.isIOS) {
     // Presentation failure must never stop capture.
     unawaited(CaptureSystemSurface(provider, LiveActivityBridge()).start());
   }
   return provider;
-}
-
-/// The person asked to resume and walked on; the pendant is back and still paused. With the app in
-/// front the screen says so. Otherwise a notification does, as for a low battery.
-@visibleForTesting
-void tellPendantStillPaused([NotificationInterface? notifications]) {
-  final state = WidgetsBinding.instance.lifecycleState;
-  if (state == AppLifecycleState.resumed || state == AppLifecycleState.inactive) return;
-  final l10n = globalNavigatorKey.currentContext?.l10n;
-  unawaited((notifications ?? NotificationService.instance).createNotification(
-    notificationId: 15502,
-    title: l10n?.captureSourcePendant ?? 'Pendant',
-    body: l10n?.transcribeLaterPaused ?? "Paused — audio isn't being recorded",
-  ));
 }
 
 /// A pendant is streaming or the phone is recording, and capture is not paused.

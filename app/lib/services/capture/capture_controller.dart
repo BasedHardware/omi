@@ -394,11 +394,9 @@ class CaptureController extends ChangeNotifier
   int _socketEventGeneration = 0;
   static const _silencePausedKey = 'uplinkSilencePaused';
   late final _pendantMuteRequests = _PendantMuteRequests(_preferences, _sinceBoot);
-
-  /// The pendant came back paused and stays so, although this person had asked to resume.
-  void Function()? onResumeStayedPaused;
   _PendantMuteEvidence? _pendantMuteEvidence;
   Timer? _pendantMuteRetry;
+  Timer? _pendantResumeExpiry;
   int _pendantMuteAttempts = 0;
   Object? _pendantMuteAttemptsLink;
   int _pendantLinksLost = 0;
