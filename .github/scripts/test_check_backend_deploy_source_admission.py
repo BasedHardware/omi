@@ -977,7 +977,7 @@ class WorkflowContractTests(unittest.TestCase):
         helm() {
           case "$*" in
             template*) cat "$RUNNER_TEMP/target" ;;
-            *history*) echo '[{"revision":7,"chart":"workerd-0.1.0","status":"deployed"}]' ;;
+            *history*) echo "$HISTORY" ;;
             *'get manifest'*) cat "$RUNNER_TEMP/manifest" ;;
             *'get values'*) echo "$VALUES" ;;
             *) return 1 ;;
@@ -987,6 +987,7 @@ class WorkflowContractTests(unittest.TestCase):
           case "$*" in
             'create --dry-run=client'*) cat ;;
             *'get deployment/'*) cat "$RUNNER_TEMP/live" ;;
+            *'get -f '*) cat "$RUNNER_TEMP/objects" ;;
             *'wait --for=condition=Ready externalsecret/prod-omi-backend-external-secret'*) return "$WAIT" ;;
             *'get secret prod-omi-backend-secrets -o json'*) cat "$RUNNER_TEMP/keys" ;;
             *'create -f -'*) cat > "$RUNNER_TEMP/job" ;;
@@ -1008,12 +1009,17 @@ class WorkflowContractTests(unittest.TestCase):
                          "annotations": {"meta.helm.sh/release-name": release, "meta.helm.sh/release-namespace": namespace}},
             "spec": {"replicas": 2, "template": {"spec": {"serviceAccountName": release, "containers": [worker]}}},
         }
+
+        def history(*statuses):
+            return json.dumps([{"revision": 7 + i, "chart": "workerd-0.1.0", "status": s} for i, s in enumerate(statuses)])
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             env = dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(root / "output"), GITHUB_STEP_SUMMARY=str(root / "summary"),
                        RELEASE=release, NAMESPACE=namespace, REPOSITORY=repository, WORKERD_DIGEST=target, REVISION="7",
                        CHART="chart", RELEASE_VALUES="values", GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
-                       EXPECTED_IDENTITY=identity, LISTENER_ADMISSION="", WAIT="0",
+                       EXPECTED_IDENTITY=identity, LISTENER_ADMISSION="", WAIT="0", ACTION="install",
+                       SERVING_REVISION=job["env"]["SERVING_REVISION"], HISTORY=history("deployed"),
                        VALUES=json.dumps({"image": {"digest": digest}}))
             (root / "live").write_text(json.dumps(live))
             (root / "target").write_text(json.dumps(live).replace(digest, target))
@@ -1041,6 +1047,54 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(container["args"], ["preflight"])
             self.assertEqual(container["image"], repository + "@" + target)
             self.assertEqual(run(recheck, RECEIPT=receipt).returncode, 0)
+            original = receipt
+            # A failed install and its failed restore leave revision 7 serving. It stays the rollback target.
+            before = steps["Record current release"]["run"]
+            revision = {"run": before[before.index('if [[ "$ACTION" == install'):before.index("# A first batchshadow")]
+                        + '\necho "$revision"'}
+            service = {"kind": "Service", "metadata": {"name": "intake"}, "spec": {"ports": [{"port": 443}], "selector": {"app": "a"}}}
+            plain = (root / "manifest").read_text()
+            deployed = {"kind": "Deployment", "metadata": {"name": release}, "spec": live["spec"]}
+            (root / "manifest").write_text(yaml.safe_dump_all([service, deployed]))
+
+            def objects(edit=lambda service, container: None):
+                found = json.loads(json.dumps([service, {**live, "kind": "Deployment"}]))
+                found[0]["spec"]["clusterIP"] = "10.0.0.1"  # The cluster fills in fields of its own.
+                found[0]["spec"]["ports"][0]["protocol"] = "TCP"
+                container = found[1]["spec"]["template"]["spec"]["containers"][0]
+                container["env"].append({"name": "HAND_SET", "value": "off"})
+                edit(found[0], container)
+                (root / "objects").write_text(json.dumps({"kind": "List", "items": found}))
+
+            objects()
+            serving = run(preflight)
+            self.assertEqual(serving.returncode, 0, serving.stderr)
+            receipt = (root / "output").read_text().strip().splitlines()[-1].removeprefix("rollback=")
+            for statuses, allowed in ((("deployed", "failed"), True), (("deployed", "failed", "failed"), True),
+                                      (("deployed", "superseded", "failed"), True), (("superseded", "deployed"), False),
+                                      (("deployed", "pending-upgrade"), False), (("deployed", "failed", "pending-rollback"), False),
+                                      (("superseded", "failed"), False), (("failed",), False)):
+                with self.subTest(statuses=statuses):
+                    state = {"HISTORY": history(*statuses)}
+                    self.assertEqual(run(preflight, **state).returncode == 0, allowed)
+                    self.assertEqual(run(recheck, RECEIPT=receipt, **state).returncode == 0, allowed)
+                    self.assertEqual(run(revision, **state).stdout.strip() == "7", allowed)
+            # A failed install that did reach the Deployment still refuses: the live image is not revision 7's.
+            (root / "live").write_text(json.dumps(live).replace(digest, target))
+            self.assertNotEqual(run(preflight, HISTORY=history("deployed", "failed")).returncode, 0)
+            (root / "live").write_text(json.dumps(live))
+            # So does one that changed anything else the serving revision set, whatever image is live.
+            for edit in (lambda service, container: service["spec"]["selector"].update(app="b"),
+                         lambda service, container: service["spec"]["ports"].append({"port": 80}),
+                         lambda service, container: container.update(resources={}, name="other"),
+                         lambda service, container: service["metadata"].update(name="gone")):
+                objects(edit)
+                result = run(preflight, HISTORY=history("deployed", "failed"))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("A failed install left this changed", result.stderr)
+                self.assertEqual(run(preflight).returncode, 0)
+            (root / "manifest").write_text(plain)
+            receipt = original
             self.assertNotEqual(run(preflight, WAIT="1").returncode, 0)
             for port in ("ERASE_PORT", "INTAKE_PORT"):
                 changed = json.loads(json.dumps(live).replace(digest, target))

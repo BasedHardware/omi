@@ -11,6 +11,9 @@ import {
 } from 'react';
 import { User } from 'firebase/auth';
 import { setChatDraftOwner } from '@/components/chat/chatDraft';
+import { setCacheOwner } from '@/lib/cache';
+import { dropOtherNotifications } from '@/lib/notificationStorage';
+import { resetOmiFlags } from '@/lib/omiFlags';
 import {
   onAuthStateChange,
   signInWithGoogle,
@@ -59,11 +62,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     // Subscribe to auth state changes
     const unsubscribe = onAuthStateChange((user) => {
+      const uid = user?.uid ?? null;
+      const previousUid = previousUserRef.current?.uid;
+      // Cached data belongs to one sign-in: end the previous one before anything
+      // renders for the next.
+      setCacheOwner(uid);
+      dropOtherNotifications(uid);
+      if (previousUid && previousUid !== uid) resetOmiFlags();
       setUser(user);
       setLoading(false);
       // Composer drafts are account-scoped: a switch or sign-out clears the
       // previous account's unsent prompts.
-      setChatDraftOwner(user?.uid ?? null);
+      setChatDraftOwner(uid);
 
       // Identify user with Mixpanel when authenticated
       if (user && !previousUserRef.current) {

@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:omi/pages/paywall/value_moment_paywall.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -127,6 +130,10 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
       }
     }
 
+    final atLimit = !context.read<UsageProvider>().canAccessPhoneCalls;
+    if (atLimit && !await ValueMomentPaywall.proMoment(context, ProMoment.phoneCalls)) return;
+    if (!mounted) return;
+
     var success = await provider.startCall(phoneNumber);
     if (!mounted) return;
 
@@ -140,7 +147,17 @@ class _PhoneCallsPageState extends State<PhoneCallsPage> with SingleTickerProvid
         actionLabel: context.l10n.tryAgain,
         onAction: () => _makeCall(dialed, contactName: contactName),
       );
+      if (!atLimit) await _offerProIfRefusedAtLimit();
     }
+  }
+
+  /// The phone's count of used calls can be older than the server's refusal: read it again.
+  Future<void> _offerProIfRefusedAtLimit() async {
+    if (!ValueMomentPaywall.mayShowPro(context, ProMoment.phoneCalls)) return;
+    final usage = context.read<UsageProvider>();
+    await usage.fetchSubscription();
+    if (!mounted || usage.canAccessPhoneCalls) return;
+    await ValueMomentPaywall.proMoment(context, ProMoment.phoneCalls);
   }
 
   @override
@@ -556,7 +573,7 @@ class _FreeQuotaBanner extends StatelessWidget {
         } else {
           text = l10n.phoneFreeCallsRemaining(remaining, limit);
         }
-        return Container(
+        final banner = Container(
           width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: 10),
           color: OmiColors.surface1,
@@ -567,6 +584,13 @@ class _FreeQuotaBanner extends StatelessWidget {
               Expanded(child: Text(text, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary))),
             ],
           ),
+        );
+        if (remaining > 0) return banner;
+        // Screen readers are not told it is a button: for an account with no offer it does nothing.
+        return GestureDetector(
+          excludeFromSemantics: true,
+          onTap: () => unawaited(ValueMomentPaywall.proMoment(context, ProMoment.phoneCalls)),
+          child: banner,
         );
       },
     );

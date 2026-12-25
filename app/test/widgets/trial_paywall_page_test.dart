@@ -16,7 +16,7 @@ const _offer = PaywallOffer(
   yearly: PaywallPrice(priceId: 'y', interval: 'year', amountMinor: 26991, currency: 'usd'),
 );
 
-Future<void> _pump(WidgetTester tester, Size size) async {
+Future<void> _pump(WidgetTester tester, Size size, {String source = 'onboarding'}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -26,7 +26,7 @@ Future<void> _pump(WidgetTester tester, Size size) async {
       child: MaterialApp(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: TrialPaywallPage(source: 'onboarding', offer: _offer, now: DateTime(2026, 10, 18)),
+        home: TrialPaywallPage(source: source, offer: _offer, now: DateTime(2026, 10, 18)),
       ),
     ),
   );
@@ -65,6 +65,13 @@ void main() {
     expect(find.textContaining('US\$22.49/mo'), findsWidgets);
     expect(find.textContaining('Billed yearly at'), findsNothing);
     expect(find.textContaining('Save 25%'), findsOneWidget);
+  });
+
+  testWidgets('from the phone-call screens the headline is about calls, and never says to keep recording',
+      (tester) async {
+    await _pump(tester, const Size(393, 852), source: 'phone_calls');
+    expect(find.text('Record your phone calls with Omi'), findsOneWidget);
+    expect(find.text("Here's how your free trial works."), findsNothing);
   });
 
   testWidgets('code holders are told where their code goes, beside the trial terms', (tester) async {
