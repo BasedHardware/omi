@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "After a long connection drop, live transcription no longer skips parts of the audio recorded while you were offline."
+  ]
+}

@@ -184,7 +184,7 @@ describe('conversation audio across an outage', () => {
     const second = connect()
     capture(1) // handshake
     second.open()
-    capture(outage + 5) // live audio continues; the replay catches up at 2x
+    capture(outage * 2.5) // live audio continues; the replay catches up at 1.43x
     expect(heard(first, second)).toEqual(range(0, next))
     expect(replayed()).toHaveLength(1)
     expect(replayed()[0]).toMatchObject({ droppedSeconds: 0 })
@@ -196,7 +196,7 @@ describe('conversation audio across an outage', () => {
     expect(second.sent).toHaveLength(before + 1)
   })
 
-  it('never sends faster than the opening burst plus twice real time', () => {
+  it('never sends faster than the server hands audio to live transcription', () => {
     connect().open()
     h.FakeWebSocket.instances.at(-1)!.drop()
     capture(180)
@@ -205,7 +205,7 @@ describe('conversation audio across an outage', () => {
     expect(ws.sent).toHaveLength(50) // 5s
     for (let s = 1; s <= 60; s++) {
       capture(1)
-      expect(ws.sent.length).toBeLessThanOrEqual(50 + s * 20)
+      expect(ws.sent.length).toBeLessThanOrEqual(50 + s * 15) // 1.5x
     }
   })
 
@@ -219,7 +219,7 @@ describe('conversation audio across an outage', () => {
     capture(10)
     expect(ws.sent).toHaveLength(50)
     ws.bufferedAmount = 0
-    capture(40)
+    capture(90)
     expect(heard(ws)).toEqual(range(0, next))
   })
 
@@ -229,7 +229,7 @@ describe('conversation audio across an outage', () => {
     capture(372)
     const ws = connect()
     ws.open()
-    capture(400)
+    capture(900)
     expect(heard(ws)).toEqual(range(120, next)) // 12s dropped
     expect(replayed()).toEqual([expect.objectContaining({ droppedSeconds: 12 })])
     expect(recordFallback).toHaveBeenCalledWith(
