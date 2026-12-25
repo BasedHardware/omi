@@ -8,6 +8,45 @@ final class OmiBleManager {
 final class TestFlutterApi {
     func onBatchRecordingFinalized(fileName: String, completion: (Bool) -> Void) {}
 }
+/// Answers uploads in order from `replies`; the last one repeats. Records each bearer token.
+final class StubServer: URLProtocol {
+    enum Reply { case status(Int, String), offline }
+    private static let lock = NSLock()
+    private static var replies: [Reply] = []
+    private static var seen: [(token: String, at: Date)] = []
+
+    static func reset(_ next: [Reply]) {
+        lock.lock()
+        replies = next
+        seen = []
+        lock.unlock()
+    }
+    static var requests: [(token: String, at: Date)] {
+        lock.lock()
+        defer { lock.unlock() }
+        return seen
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        Self.lock.lock()
+        Self.seen.append((request.value(forHTTPHeaderField: "Authorization") ?? "", Date()))
+        let reply = Self.replies.count > 1 ? Self.replies.removeFirst() : Self.replies[0]
+        Self.lock.unlock()
+        switch reply {
+        case .offline:
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+        case .status(let code, let body):
+            let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data(body.utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+}
+
 @main
 struct BatchAudioEnergyTests {
     static func check(_ condition: Bool, file: StaticString = #file, line: UInt = #line) {
@@ -22,6 +61,10 @@ struct BatchAudioEnergyTests {
 
     static func main() throws {
         try testLockedPark()
+        try testParkStampAndTermination()
+        try testPacketPathReadsDefaultsOnce()
+        try testParkUploads()
+        testParkedHealthPublishesOnlyNews()
         try testFrameWrites()
         try testCapturePolicyFixture()
         try testCapturePolicyAdmission()
@@ -32,7 +75,7 @@ struct BatchAudioEnergyTests {
         try testConfigChanges()
         try testSilentDeviceClosesTheFile()
         try testLocationSnapshot()
-        print("PASS: capture policy, revision retirement, single writes, partial failures, config changes, and location lifecycle")
+        print("PASS: parked uploads and ring stamps, cached preferences, capture policy, revision retirement, single writes, partial failures, config changes, and location lifecycle")
     }
 
     static func testLockedPark() throws {
@@ -102,6 +145,273 @@ struct BatchAudioEnergyTests {
             let receipt = OmiLockedParkUploader.receipt(status: code, body: body, sha256: digest)
             check(receipt?["syncJobId"] as? String == "bp_good" && receipt?["sha256"] as? String == digest)
         }
+    }
+
+    private static func eventually(_ what: String, line: UInt = #line, _ condition: () -> Bool) {
+        let deadline = Date().addingTimeInterval(10)
+        while !condition() {
+            precondition(Date() < deadline, "timed out: \(what)", line: line)
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+    }
+
+    private static func stamp(_ file: URL) throws -> [String: Any] {
+        let data = try Data(contentsOf: file.appendingPathExtension("park.json"))
+        check(data.count <= 4096) // the Dart intake refuses a larger one
+        return try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    }
+
+    private static func parkFixture() throws -> (dir: URL, suite: String, defaults: UserDefaults, config: [String: Any]) {
+        let dir = try directory()
+        let suite = "park-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.set("owner", forKey: "flutter.uid")
+        return (dir, suite, defaults, [
+            "deviceId": "Device", "serviceUuid": "svc", "characteristicUuid": "audio", "codec": "opus_fs320",
+            "sampleRate": 16000, "deviceType": "omi", "dir": dir.path, "uid": "owner",
+            "recordingSessionId": "session", "apiBaseUrl": "https://stub.test",
+        ])
+    }
+
+    static func testParkStampAndTermination() throws {
+        let (dir, suite, defaults, base) = try parkFixture()
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let ring = Int64(bitPattern: 0xFEDC_BA98_7654_3210)
+        func packet(_ writer: OmiBatchAudioWriter, _ number: UInt16) {
+            check(writer.handle(peripheralUuid: "DEVICE", serviceUuid: "svc", characteristicUuid: "audio",
+                                value: Data([UInt8(number & 0xFF), UInt8(number >> 8), 0, 5])))
+        }
+        func mark(_ writer: OmiBatchAudioWriter, ring: Int64, seq: UInt64, packet: UInt16) {
+            var value = Data([0x06])
+            withUnsafeBytes(of: UInt64(bitPattern: ring).bigEndian) { value.append(contentsOf: $0) }
+            withUnsafeBytes(of: seq.bigEndian) { value.append(contentsOf: $0) }
+            withUnsafeBytes(of: packet.bigEndian) { value.append(contentsOf: $0) }
+            writer.observeLiveMark(peripheralUuid: "DEVICE", value: value)
+        }
+
+        let writer = OmiBatchAudioWriter(defaults: defaults)
+        check(writer.enterLockedPark(base.merging(["ringId": ring, "ringEpoch": 3]) { $1 }))
+        mark(writer, ring: ring, seq: 1, packet: 1) // no open cut to describe
+        // The 16-bit counter wraps, and 65535 never arrived: the count shows the gap.
+        for number: UInt16 in [65534, 0, 1] { packet(writer, number) }
+        mark(writer, ring: ring, seq: 40, packet: 65535)
+        mark(writer, ring: ring &+ 1, seq: 41, packet: 0) // another ring proves nothing here
+        mark(writer, ring: ring, seq: 42, packet: 2)
+        writer.stop("disconnected")
+        writer.queue.sync {}
+        packet(writer, 7)
+        for seq in 100..<700 { mark(writer, ring: ring, seq: UInt64(seq), packet: UInt16(seq)) }
+
+        // The process ends with a cut open: it is sealed, and the park needs no Dart to do it.
+        writer.finishForTermination()
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        check(names.filter { $0.hasSuffix(".bin") }.count == 2 && !names.contains { $0.hasSuffix(".part") })
+        let files = writer.exitLockedPark()
+        check(files.count == 2)
+
+        let first = try stamp(files[0])
+        check(first["uid"] as? String == "owner" && first["recordingSessionId"] as? String == "session")
+        check(first["deviceId"] as? String == "Device")
+        check(first["ringId"] as? Int64 == ring && first["ringEpoch"] as? Int == 3)
+        check(first["firstPacketNumber"] as? Int == 65534 && first["lastPacketNumber"] as? Int == 1)
+        check(first["packetCount"] as? Int == 3)
+        check(first["liveMarks"] as? [[String: Int]] == [["seq": 40, "packet": 65535], ["seq": 42, "packet": 2]])
+
+        // After a reconnect the packets no longer belong to the Dart connection that parked.
+        let second = try stamp(files[1])
+        check(second["ringId"] as? Int64 == ring && second["ringEpoch"] == nil && second["packetCount"] as? Int == 1)
+        let marks = second["liveMarks"] as! [[String: Int]]
+        check(marks.count <= 64 && marks.first?["seq"] == 100 && marks.last?["seq"] == 699)
+
+        // Dart may not know the ring.
+        check(writer.enterLockedPark(base))
+        packet(writer, 1)
+        let plain = try stamp(writer.exitLockedPark()[0])
+        check(plain["ringId"] == nil && plain["ringEpoch"] == nil && (plain["liveMarks"] as? [Any])?.isEmpty == true)
+        check(plain["packetCount"] as? Int == 1)
+    }
+
+    static func testPacketPathReadsDefaultsOnce() throws {
+        CaptureAdmissionPolicy.resetProcessLatchForTesting()
+        defer { CaptureAdmissionPolicy.resetProcessLatchForTesting() }
+        let suite = "snapshot-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("{\"version\":1,\"revision\":1,\"muted\":false}", forKey: CaptureAdmissionPolicy.defaultsKey)
+        var reads = 0
+        let snapshot = DefaultsSnapshot(defaults: defaults) { source -> CaptureAdmissionPolicy in
+            reads += 1
+            return CaptureAdmissionPolicy.durablePolicy(from: source)
+        }
+        for _ in 0..<10_000 { check(!snapshot.value.latched().muted) }
+        check(reads == 1)
+        // The mute latch is not a preference, and still stops the very next packet.
+        check(CaptureAdmissionPolicy.applyProcessUpdate(muted: true, revision: 2, defaults: defaults) == .applied)
+        check(snapshot.value.latched() == .init(muted: true, revision: 2) && reads == 1)
+        CaptureAdmissionPolicy.resetProcessLatchForTesting()
+        // A write from any thread is seen by the next read.
+        let wrote = DispatchSemaphore(value: 0)
+        Thread {
+            defaults.set("{\"version\":1,\"revision\":3,\"muted\":true}", forKey: CaptureAdmissionPolicy.defaultsKey)
+            wrote.signal()
+        }.start()
+        wrote.wait()
+        check(snapshot.value == .init(muted: true, revision: 3) && reads == 2)
+        check(snapshot.value.muted && reads == 2)
+    }
+
+    static func testParkUploads() throws {
+        let (dir, suite, defaults, config) = try parkFixture()
+        defer {
+            try? FileManager.default.removeItem(at: dir)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let accepted = StubServer.Reply.status(202, #"{"job_id":"job"}"#)
+        func uploader() -> OmiLockedParkUploader {
+            let session = URLSessionConfiguration.ephemeral
+            session.protocolClasses = [StubServer.self]
+            return OmiLockedParkUploader(defaults: defaults, configuration: session, directory: dir, retryBase: 0.1)
+        }
+        func cut() throws -> URL {
+            let file = dir.appendingPathComponent("audio_omibatchpark\(UUID().uuidString).bin")
+            try Data([1, 0, 0, 0, 5]).write(to: file)
+            return file
+        }
+        func receipted(_ file: URL) -> Bool {
+            FileManager.default.fileExists(atPath: file.appendingPathExtension("uploaded.json").path)
+        }
+
+        let background = OmiLockedParkUploader.backgroundConfiguration()
+        check(!background.isDiscretionary && background.sessionSendsLaunchEvents && background.allowsCellularAccess)
+        check(background.timeoutIntervalForResource == 3600)
+
+        // Every cut asks for a token. A 401 forces exactly one refresh.
+        var asked: [Bool] = []
+        let refreshing = uploader()
+        refreshing.tokenProvider = { uid, force, done in
+            check(uid == "owner")
+            asked.append(force)
+            done("token-\(asked.count)")
+        }
+        StubServer.reset([accepted, .status(401, ""), accepted])
+        for expected in 1...2 {
+            let file = try cut()
+            refreshing.enqueue(file, config: config)
+            eventually("cut \(expected)") { receipted(file) }
+        }
+        check(StubServer.requests.map { $0.token } == ["Bearer token-1", "Bearer token-2", "Bearer token-3"])
+        check(asked == [false, false, true])
+        StubServer.reset([.status(401, "")])
+        let refused = try cut()
+        refreshing.enqueue(refused, config: config)
+        eventually("second 401") { refreshing.notUploadedCounts["http_401"] == 1 }
+        check(StubServer.requests.count == 2 && !receipted(refused))
+
+        // Outages retry with growing delays, then succeed.
+        let retrying = uploader()
+        retrying.tokenProvider = { _, _, done in done("token") }
+        StubServer.reset([.offline, .status(503, ""), .status(429, ""), accepted])
+        let delayed = try cut()
+        retrying.enqueue(delayed, config: config)
+        eventually("retried cut") { receipted(delayed) }
+        let times = StubServer.requests.map { $0.at }
+        check(times.count == 4)
+        for (index, least) in [0.1, 0.2, 0.4].enumerated() {
+            check(times[index + 1].timeIntervalSince(times[index]) >= least * 0.9)
+        }
+
+        // A permanent refusal, or a server that keeps the audio on the device, is not retried.
+        for (reply, reason) in [(StubServer.Reply.status(422, ""), "http_422"),
+                                (.status(200, #"{"job_id":"x","status":"kept_on_device"}"#), "kept_or_no_job")] {
+            StubServer.reset([reply])
+            let file = try cut()
+            retrying.enqueue(file, config: config)
+            eventually(reason) { retrying.notUploadedCounts[reason] == 1 }
+            Thread.sleep(forTimeInterval: 0.3)
+            check(StubServer.requests.count == 1 && !receipted(file) && FileManager.default.fileExists(atPath: file.path))
+        }
+
+        // Another account's cut never leaves the phone, whichever side notices.
+        StubServer.reset([accepted])
+        let mismatched = uploader()
+        mismatched.tokenProvider = { _, _, done in
+            defaults.set("other", forKey: "flutter.uid") // the account changes during the fetch
+            done("other-token")
+        }
+        mismatched.enqueue(try cut(), config: config)
+        eventually("owner changed") { mismatched.notUploadedCounts["owner"] == 1 }
+        mismatched.enqueue(try cut(), config: config)
+        eventually("owner differs") { mismatched.notUploadedCounts["owner"] == 2 }
+        defaults.set("owner", forKey: "flutter.uid")
+        // Firebase signed in as someone else: the provider has no token, and the park's is not used.
+        var refusals = 0
+        mismatched.tokenProvider = { _, _, done in refusals += 1; done(nil) }
+        mismatched.enqueue(try cut(), config: config.merging(["token": "park-token"]) { $1 })
+        eventually("token retried") { refusals >= 2 }
+        mismatched.endPark()
+        check(StubServer.requests.isEmpty)
+
+        // The park ends, or Dart claims the cut, while the token is on its way.
+        for claim in [false, true] {
+            let ending = uploader()
+            var deliver: ((String?) -> Void)?
+            let requested = DispatchSemaphore(value: 0)
+            ending.tokenProvider = { _, _, done in deliver = done; requested.signal() }
+            let file = try cut()
+            ending.enqueue(file, config: config)
+            requested.wait()
+            if claim { ending.release([file.lastPathComponent]) {} } else { ending.endPark() }
+            _ = ending.notUploadedCounts // drains the queue
+            deliver?("late-token")
+            Thread.sleep(forTimeInterval: 0.2)
+            check(StubServer.requests.isEmpty && !receipted(file))
+        }
+
+        // Without a provider the park's own token still works.
+        let plain = uploader()
+        let file = try cut()
+        plain.enqueue(file, config: config.merging(["token": "park-token"]) { $1 })
+        eventually("config token") { receipted(file) }
+        check(StubServer.requests.map { $0.token } == ["Bearer park-token"])
+    }
+
+    static func testParkedHealthPublishesOnlyNews() {
+        var time: TimeInterval = 1_000
+        var parked = false
+        var published: [[String: Any]] = []
+        let session = OmiBleCaptureSession(
+            health: OmiCaptureHealth { _ in true }, now: { time }, permitted: { true }, parked: { parked },
+            repair: { _ in }, reconnect: { _ in }, publish: { published.append($0) }
+        )
+        session.ready(fresh: true)
+        session.authorize(true)
+        session.subscribed(true)
+        session.audio()
+        // A minute of audio with the 5 s tick: twelve wakes before, three while parked.
+        func minute() -> Int {
+            published.removeAll()
+            for step in 1...600 {
+                time += 0.1
+                session.audio()
+                if step % 50 == 0 { session.tick() }
+                let lease = published.last?["valid_until_ms"] as? Int64
+                check(lease == nil || Double(lease!) / 1000 > time) // Dart never sees it lapse
+            }
+            return published.count
+        }
+        let before = minute()
+        parked = true
+        let after = minute()
+        check(before >= 11 && after <= 3)
+        // The last sound renews the lease once more and each recovery step is news.
+        // Continued silence is not.
+        published.removeAll()
+        for _ in 0..<60 { time += 5; session.tick() }
+        check(published.map { $0["phase"] as? String } == ["flowing", "repairing", "reconnecting"])
+        session.authorize(false)
     }
 
     // Exercise the same decoder injected into the BLE ingress owner. Authorization
