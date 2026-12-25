@@ -165,13 +165,7 @@ func (e Event) String() string {
 }
 
 // Format writes a sequence on one line.
-func Format(events []Event) string {
-	words := make([]string, len(events))
-	for i, e := range events {
-		words[i] = e.String()
-	}
-	return strings.Join(words, " ")
-}
+func Format(events []Event) string { return strings.Trim(fmt.Sprint(events), "[]") }
 
 // Parse reads what Format wrote.
 func Parse(line string) (out []Event, err error) {

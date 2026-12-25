@@ -119,6 +119,7 @@ func (w *world) settle(wait string) {
 	for _, name := range []string{"promote", "reopen", "publish", "publish", "summary"} {
 		w.pass(name)
 	}
+	w.revive(false) // a dead one's open transactions would hold up the others
 	w.notes(true)
 	w.build(fmt.Sprint(time.Now().Unix()))
 }

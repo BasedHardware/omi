@@ -50,8 +50,8 @@ import (
 )
 
 const (
-	uid    = "local-dev-user" // the only owner that the Python lab accepts
-	secret = "0123456789abcdef0123456789abcdef"
+	uid    = "local-dev-user"                                 // the only owner that the Python lab accepts
+	secret = "omi_pipeline_lab_32_byte_local_secret_not_prod" // the Python lab's. pragma: allowlist secret
 	// captureBase is when the first recording starts; a sequence begins nine hours later.
 	captureBase = 1_800_000_000
 )
@@ -90,7 +90,6 @@ type world struct {
 	stop   context.CancelFunc
 	shut   func() error
 	unplug func() // closes the proxies
-
 	soFar
 }
 
@@ -127,8 +126,7 @@ func sealOff(t *testing.T) {
 	}
 	t.Setenv("NO_PROXY", "127.0.0.1,localhost")
 	t.Setenv("no_proxy", "")
-	to := must(http.ProxyFromEnvironment(httptest.NewRequest(http.MethodGet, "https://firestore.googleapis.com", nil)))
-	if to == nil || to.Host != "127.0.0.1:1" {
+	if to, _ := http.ProxyFromEnvironment(httptest.NewRequest(http.MethodGet, "https://firestore.googleapis.com", nil)); to == nil || to.Host != "127.0.0.1:1" {
 		t.Fatal("outside services are still reachable")
 	}
 	for _, name := range []string{"TEST_DATABASE_URL", docstoretest.HostEnv} {
@@ -346,7 +344,7 @@ func (w *world) stream(rec int) {
 		"started_at": start, "created_at": start, "finished_at": time.Unix(int64(ends(rec)), 0).UTC(), "source": "omi", "language": "en",
 		"client_device_id": seqsearch.Recordings[rec].Device, "sync_content_revision": int64(1), "transcript_segments": lines, "structured": map[string]any{"title": "", "overview": ""}}
 	if seqsearch.Recordings[rec].Lane == seqsearch.Live {
-		doc["recording"] = true
+		doc["recording"], doc["terminal_no_derived_effects"], doc["v3_pending"], doc["v3_pending_since"] = true, true, true, time.Now()
 	}
 	must(w.doc(liveID(rec)).Set(w.base, doc))
 }
@@ -485,8 +483,13 @@ func (w *world) apply(e seqsearch.Event) {
 	case seqsearch.Crash, seqsearch.Lose:
 		w.faults.arm(e.Arg, e.N, e.Op == seqsearch.Crash)
 	}
+	w.revive(e.Op == seqsearch.Restart)
+}
+
+// revive replaces a dead worker, or any worker if asked.
+func (w *world) revive(anyway bool) {
 	w.m.Disturbed = w.m.Disturbed || w.faults.tookOne()
-	if w.faults.isDead() || e.Op == seqsearch.Restart { // a new worker replaces it
+	if w.faults.isDead() || anyway {
 		w.halt()
 		w.start()
 	}
