@@ -18,7 +18,7 @@ Go costs exclude authentication, the owner marker read in each fenced operation,
 
 The three GET routes only read settings. POST, PUT and all three PATCH routes mutate business state. With client activity enabled, every route can also update platform and device records after authentication and deletion checks. Redis throttles each independently for ten minutes and failures permit the write.
 
-Timezone admission uses the installed scheduler's pinned pytz 2024.1 catalog (backend/models/time_zone_admission.py:25–33). Python's mentor and Home timezone caches are process-local. Go reads durable state directly. Python workers retain their existing TTLs after another process writes.
+Timezone admission uses the installed scheduler's pinned pytz 2026.6 catalog (backend/models/time_zone_admission.py:25–33). Python's mentor and Home timezone caches are process-local. Go reads durable state directly. Python workers retain their existing TTLs after another process writes.
 
 ## Crash and race table
 

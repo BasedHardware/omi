@@ -1268,9 +1268,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/63/4e/cc2ba2c0df2589f
 
 [[packages]]
 name = "pytz"
-version = "2024.1"
-sdist = { url = "https://files.pythonhosted.org/packages/90/26/9f1f00a5d021fff16dee3de13d43e5e978f3d58928e129c3a62cf7eb9738/pytz-2024.1.tar.gz", upload-time = 2024-02-02T01:18:41Z, size = 316214, hashes = { sha256 = "2a29735ea9c18baf14b448846bde5a48030ed267578472d8955cd0e7443a9812" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/9c/3d/a121f284241f08268b21359bd425f7d4825cffc5ac5cd0e1b3d82ffd2b10/pytz-2024.1-py2.py3-none-any.whl", upload-time = 2024-02-02T01:18:37Z, size = 505474, hashes = { sha256 = "328171f4e3623139da4983451950b28e95ac706e13f3f2630a879749e7a8b319" } }]
+version = "2026.6"
+sdist = { url = "https://files.pythonhosted.org/packages/f5/b0/168030b0bfcc334cf09fa3313afdb888d892c8a0027324683d1de0ec277e/pytz-2026.6.tar.gz", upload-time = 2026-10-29T09:05:47Z, size = 318520, hashes = { sha256 = "3b0fc2727707663d6e517936f444fd8a8b240f1fc32f4bf7ee03274245945284" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/b6/25/564f3fc5b70c1398d706c51f2b1470d0ea0b1b2f96fee67877b6f5bdf3b6/pytz-2026.6-py2.py3-none-any.whl", upload-time = 2026-10-29T09:05:45Z, size = 506321, hashes = { sha256 = "7fed3fee8fd6bd4a2b7b75a8d56021d0624127bf69bd5691f115db929ac570b3" } }]
 
 [[packages]]
 name = "pywin32"
@@ -1580,9 +1580,9 @@ wheels = [{ url = "https://files.pythonhosted.org/packages/dc/9b/47798a6c91d8bdb
 
 [[packages]]
 name = "tzdata"
-version = "2024.1"
-sdist = { url = "https://files.pythonhosted.org/packages/74/5b/e025d02cb3b66b7b76093404392d4b44343c69101cc85f4d180dd5784717/tzdata-2024.1.tar.gz", upload-time = 2024-02-11T23:22:40Z, size = 190559, hashes = { sha256 = "2674120f8d891909751c38abcdfd386ac0a5a1127954fbc332af6b5ceae07efd" } }
-wheels = [{ url = "https://files.pythonhosted.org/packages/65/58/f9c9e6be752e9fcb8b6a0ee9fb87e6e7a1f6bcab2cdc73f02bb7ba91ada0/tzdata-2024.1-py2.py3-none-any.whl", upload-time = 2024-02-11T23:22:38Z, size = 345370, hashes = { sha256 = "9068bc196136463f5245e51efda838afa15aaeca9903f49050dfa2679db4d252" } }]
+version = "2026.6"
+sdist = { url = "https://files.pythonhosted.org/packages/7a/29/6a1391d31cd00ff9e927215a224a880e1e84e826b64ba80a499e51c074d8/tzdata-2026.6.tar.gz", upload-time = 2026-10-28T09:57:09Z, size = 201017, hashes = { sha256 = "85d2cd9c09f81f0bb29db27759fc83af4f1e620efb814f8c5bf8b4cc4feece6d" } }
+wheels = [{ url = "https://files.pythonhosted.org/packages/0a/66/9a06c2227fedfd4919f0eaaa8b94377d9730882a7e4f95823c9a331ab5e1/tzdata-2026.6-py2.py3-none-any.whl", upload-time = 2026-10-28T09:57:07Z, size = 348210, hashes = { sha256 = "0a10eec6e13ef16b627fabed9a5f2ba61a62b1c67f327305f4e7e412a70b4aec" } }]
 
 [[packages]]
 name = "umap-learn"

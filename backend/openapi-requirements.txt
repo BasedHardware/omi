@@ -98,7 +98,7 @@ python-dateutil==2.9.0.post0
 python-dotenv==1.2.2
 python-multipart==0.0.31
 python-ulid==3.0.0
-pytz==2024.1
+pytz==2026.6
 redis==5.0.8
 referencing==0.35.1
 regex==2024.7.24

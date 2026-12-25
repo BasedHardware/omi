@@ -1,6 +1,6 @@
 package usernotifications
 
-// pytz 2024.1 all_timezones, lowercased to match pytz.timezone admission.
+// pytz 2026.6 all_timezones, lowercased to match pytz.timezone admission.
 const timeZones = "\nafrica/abidjan\nafrica/accra\nafrica/addis_ababa\nafrica/algiers\n" +
 	"africa/asmara\nafrica/asmera\nafrica/bamako\nafrica/bangui\nafrica/banjul\n" +
 	"africa/bissau\nafrica/blantyre\nafrica/brazzaville\nafrica/bujumbura\nafrica/cairo\n" +
@@ -20,7 +20,7 @@ const timeZones = "\nafrica/abidjan\nafrica/accra\nafrica/addis_ababa\nafrica/al
 	"america/belem\namerica/belize\namerica/blanc-sablon\namerica/boa_vista\namerica/bogota\n" +
 	"america/boise\namerica/buenos_aires\namerica/cambridge_bay\namerica/campo_grande\namerica/cancun\n" +
 	"america/caracas\namerica/catamarca\namerica/cayenne\namerica/cayman\namerica/chicago\n" +
-	"america/chihuahua\namerica/ciudad_juarez\namerica/coral_harbour\namerica/cordoba\namerica/costa_rica\n" +
+	"america/chihuahua\namerica/ciudad_juarez\namerica/coral_harbour\namerica/cordoba\namerica/costa_rica\namerica/coyhaique\n" +
 	"america/creston\namerica/cuiaba\namerica/curacao\namerica/danmarkshavn\namerica/dawson\n" +
 	"america/dawson_creek\namerica/denver\namerica/detroit\namerica/dominica\namerica/edmonton\n" +
 	"america/eirunepe\namerica/el_salvador\namerica/ensenada\namerica/fort_nelson\namerica/fort_wayne\n" +

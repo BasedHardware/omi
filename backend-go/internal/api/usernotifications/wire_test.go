@@ -16,7 +16,8 @@ func TestRegistrationValidation(t *testing.T) {
 	}{
 		{`{"fcm_token":"fixture","time_zone":" America/New_York ","registration_order":9007199254740991}`, ""},
 		{`{"fcm_token":"fixture","time_zone":"utc"}`, ""},
-		{`{"fcm_token":"fixture","time_zone":"America/Coyhaique"}`, "value_error"},
+		{`{"fcm_token":"fixture","time_zone":"America/Coyhaique"}`, ""},
+		{`{"fcm_token":"fixture","time_zone":"America/Omiville"}`, "value_error"},
 		{`{"fcm_token":"fixture","time_zone":"Factory"}`, "value_error"},
 		{`{"fcm_token":"fixture","time_zone":"UTC","registration_order":"1"}`, "int_type"},
 		{`{"fcm_token":"fixture","time_zone":"UTC","registration_order":1.0}`, "int_type"},

@@ -140,7 +140,7 @@ def test_token_registration_delegates_defaults_instead_of_reusing_its_migration_
     user.set.assert_not_called()
 
 
-@pytest.mark.parametrize('time_zone', ['America/Coyhaique', 'Invalid/Timezone', '', '   '])
+@pytest.mark.parametrize('time_zone', ['America/Omiville', 'Invalid/Timezone', '', '   '])
 def test_save_token_unschedulable_timezone_omits_schedule_time_zone(monkeypatch, time_zone):
     store = MagicMock()
     user = store.collection.return_value.document.return_value
@@ -157,7 +157,7 @@ def test_save_token_unschedulable_timezone_omits_schedule_time_zone(monkeypatch,
     user.set.assert_not_called()
 
 
-@pytest.mark.parametrize('time_zone', ['America/Coyhaique', 'Invalid/Timezone', '', '   '])
+@pytest.mark.parametrize('time_zone', ['America/Omiville', 'Invalid/Timezone', '', '   '])
 def test_set_user_time_zone_unschedulable_timezone_omits_schedule_time_zone(monkeypatch, time_zone):
     store = MagicMock()
     schedule = MagicMock()
@@ -166,7 +166,7 @@ def test_set_user_time_zone_unschedulable_timezone_omits_schedule_time_zone(monk
     schedule.assert_called_once_with('uid1', {}, firestore_client=store)
 
 
-@pytest.mark.parametrize('time_zone', ['America/Coyhaique', 'Invalid/Timezone', '', '   '])
+@pytest.mark.parametrize('time_zone', ['America/Omiville', 'Invalid/Timezone', '', '   '])
 def test_set_user_time_zone_if_missing_rejects_unschedulable_timezone(monkeypatch, time_zone):
     store = MagicMock()
     schedule = MagicMock()

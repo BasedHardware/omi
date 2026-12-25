@@ -179,7 +179,7 @@ pytest-xdist==3.8.0
 python-multipart==0.0.31
 python-slugify==8.0.4
 python-ulid==3.0.0
-pytz==2024.1
+pytz==2026.6
 PyYAML==6.0.1
 qdrant-client==1.11.0
 rapidfuzz==3.9.7
@@ -220,7 +220,7 @@ types-certifi==2021.10.8.3
 types-toml==0.10.8.20240310
 typing-inspect==0.9.0
 typing_extensions==4.15.0
-tzdata==2024.1
+tzdata==2026.6
 umap-learn==0.5.6
 uritemplate==4.1.1
 urllib3==2.8.0

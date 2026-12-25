@@ -86,7 +86,7 @@ python-dateutil==2.9.0.post0
 python-multipart==0.0.27
 pytorch-lightning==2.6.0
 pytorch-metric-learning==2.9.0
-pytz==2025.2
+pytz==2026.6
 pyyaml==6.0.3
 requests==2.33.1
 rich==14.2.0
@@ -109,7 +109,7 @@ torchmetrics==1.8.2
 tqdm==4.67.1
 triton==3.4.0
 typing-extensions==4.15.0
-tzdata==2025.3
+tzdata==2026.6
 urllib3==2.8.0
 uvicorn==0.40.0
 uvloop==0.20.0
