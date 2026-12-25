@@ -50,11 +50,6 @@ function isCacheValid(key: keyof AppsCache): boolean {
   return Date.now() - appsCache.timestamp < CACHE_TTL;
 }
 
-function isCacheStale(): boolean {
-  if (!appsCache.timestamp) return true;
-  return Date.now() - appsCache.timestamp > CACHE_TTL;
-}
-
 type Tab = ConnectorTab;
 
 // Quick filter dropdown component
@@ -311,13 +306,11 @@ export function AppsExplorer() {
 
   // Load initial data
   useEffect(() => {
-    async function loadData(backgroundRefresh = false) {
+    async function loadData() {
       if (fetchingRef.current) return;
       fetchingRef.current = true;
 
-      if (!backgroundRefresh) {
-        setIsLoading(true);
-      }
+      setIsLoading(true);
 
       try {
         const [groupedData, popular, cats, caps] = await Promise.all([
@@ -354,10 +347,6 @@ export function AppsExplorer() {
     // If we have fresh cache, skip fetch
     if (isCacheValid('appGroups')) {
       setIsLoading(false);
-      // If stale, do background refresh
-      if (isCacheStale()) {
-        loadData(true);
-      }
       return;
     }
 
@@ -413,12 +402,10 @@ export function AppsExplorer() {
   useEffect(() => {
     let isCurrent = true;
     setTabFailed(false);
-    async function loadInstalled(backgroundRefresh = false) {
+    async function loadInstalled() {
       if (activeTab !== 'installed') return;
 
-      if (!backgroundRefresh) {
-        setIsLoading(true);
-      }
+      setIsLoading(true);
 
       try {
         const response = await searchApps({ installed_apps: true, limit: 100 });
@@ -439,9 +426,6 @@ export function AppsExplorer() {
       if (isCacheValid('installedApps')) {
         setInstalledApps(appsCache.installedApps!);
         setIsLoading(false);
-        if (isCacheStale()) {
-          loadInstalled(true);
-        }
         return;
       }
       loadInstalled();
@@ -455,12 +439,10 @@ export function AppsExplorer() {
   useEffect(() => {
     let isCurrent = true;
     setTabFailed(false);
-    async function loadMyApps(backgroundRefresh = false) {
+    async function loadMyApps() {
       if (activeTab !== 'my-apps') return;
 
-      if (!backgroundRefresh) {
-        setIsLoading(true);
-      }
+      setIsLoading(true);
 
       try {
         const response = await searchApps({ my_apps: true, limit: 100 });
@@ -481,9 +463,6 @@ export function AppsExplorer() {
       if (isCacheValid('myApps')) {
         setMyApps(appsCache.myApps!);
         setIsLoading(false);
-        if (isCacheStale()) {
-          loadMyApps(true);
-        }
         return;
       }
       loadMyApps();
