@@ -1617,6 +1617,8 @@ checks:
     command: ["python3", "backend/scripts/check_test_fidelity_diff.py", "--base", "{base}"]
     triggers: ["backend/tests/**/*.py", "backend/scripts/check_test_fidelity_diff.py"]
     lanes: ["local", "ci"]
+    local: fast
+    ci_p90_s: 0.5
     reason: "#26824 checked a metric by reading Python source. Exercise behavior in new tests and limit patching."
   - id: backend-module-isolation
     command: ["python3", "backend/scripts/check_module_stub_pollution.py", "--files", "{changed_files}", "--check-allowlist-monotonic", "{base}"]
