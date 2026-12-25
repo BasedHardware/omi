@@ -9,7 +9,7 @@ Default is a read-only dry run that prints counts. Without ``--project`` it
 scans through the backend runtime's own Firestore client and prints that
 runtime's data-plane bindings plus a ``runtime_digest``. ``--execute`` must run
 in the same runtime and repeat that digest with ``--confirm-runtime``; any
-mismatch exits before a single mutation. Each live leftover is then completed
+mismatch exits before a single mutation. Each live or unfinished leftover is then completed
 through the public delete route (``cascade=True``, under the account gate)
 after its tombstone is re-read in that same runtime. Batch-purge obligations
 are only counted: the backend reconciler owns dispatching them.
@@ -51,39 +51,48 @@ def _aware(value):
 def scan(client, since, uid_filter=None):
     """Yield (uid, conversation_id, state) for every tombstone at or after ``since``.
 
-    ``state`` is ``live`` (document still visible), ``soft_deleted`` (document
-    kept with ``deleted: true``), or ``gone``. Reads only; one unfiltered
+    ``state`` is ``live`` (document still visible), ``unfinished`` (hidden by a
+    delete that stopped before its erasure), ``soft_deleted`` (hidden, and kept on
+    purpose or owed to the erasure runner), or ``gone``. Reads only; one unfiltered
     collection-group stream plus batched point reads of the conversations.
     """
+    from database.conversation_batch_purge_jobs import erasure_job_ref
+
     pending = []
 
     def flush():
         refs = [
-            client.collection('users').document(uid).collection('conversations').document(cid) for uid, cid in pending
+            client.collection('users').document(uid).collection('conversations').document(cid)
+            for uid, cid, _held in pending
         ]
-        found = {snap.reference.path: snap for snap in client.get_all(refs, field_paths=['deleted'])}
-        for (uid, cid), ref in zip(pending, refs):
+        fields = ['deleted', 'sync_merged_into', 'recording']
+        found = {snap.reference.path: snap for snap in client.get_all(refs, field_paths=fields)}
+        for (uid, cid, held), ref in zip(pending, refs):
             snapshot = found.get(ref.path)
+            row = (snapshot.to_dict() or {}) if snapshot is not None else {}
             if snapshot is None or not snapshot.exists:
                 state = 'gone'
-            elif (snapshot.to_dict() or {}).get('deleted'):
-                state = 'soft_deleted'
-            else:
+            elif not row.get('deleted'):
                 state = 'live'
+            elif held or row.get('sync_merged_into') or row.get('recording'):
+                state = 'soft_deleted'  # a legal hold, a merge redirect or a closed recording keeps its row
+            else:
+                state = 'soft_deleted' if erasure_job_ref(client, uid, cid).get().exists else 'unfinished'
             yield uid, cid, state
         pending.clear()
 
-    for tombstone in client.collection_group(TOMBSTONES).select(['deleted_at']).stream():
+    for tombstone in client.collection_group(TOMBSTONES).select(['deleted_at', 'legal_hold_deferred']).stream():
         owner = tombstone.reference.parent.parent
         if owner is None:
             continue
         uid = owner.id
         if uid_filter and uid != uid_filter:
             continue
-        deleted_at = _aware((tombstone.to_dict() or {}).get('deleted_at'))
+        marker = tombstone.to_dict() or {}
+        deleted_at = _aware(marker.get('deleted_at'))
         if deleted_at is None or deleted_at < since:
             continue
-        pending.append((uid, tombstone.id))
+        pending.append((uid, tombstone.id, marker.get('legal_hold_deferred') is True))
         if len(pending) >= _GET_ALL_CHUNK:
             yield from flush()
     if pending:
@@ -143,7 +152,9 @@ def main(argv=None):
     parser.add_argument('--confirm-runtime', help='runtime_digest printed by a dry run in this same runtime')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--dry-run', action='store_true', default=True, help='count only (default)')
-    mode.add_argument('--execute', action='store_true', help='complete each live leftover through the route')
+    mode.add_argument(
+        '--execute', action='store_true', help='complete each live or unfinished leftover through the route'
+    )
     args = parser.parse_args(argv)
 
     if args.execute and args.project:
@@ -173,10 +184,10 @@ def main(argv=None):
     for uid, cid, state in scan(client, since, args.uid):
         counts['tombstones'] += 1
         counts[f'conversation_{state}'] += 1
-        if state == 'live':
+        if state in ('live', 'unfinished'):
             owners.add(uid)
             work.append((uid, cid))
-    counts['accounts_with_live_leftovers'] = len(owners)
+    counts['accounts_with_leftovers'] = len(owners)
     # Obligations have SHA-256 hex IDs; underscore IDs are reserved control metadata.
     counts['batch_purge_obligations_pending'] = sum(
         1 for row in client.collection(OBLIGATIONS).select([]).stream() if not row.id.startswith('_')

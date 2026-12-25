@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Set ``deleted: true`` on conversation rows that have a deletion tombstone but do not carry the flag yet.
+
+Every current delete commits both together. This one-time repair brings older rows to the same state, so
+readers that hold the row need no tombstone lookup. It erases nothing and never prints an ID.
+
+Run it once every server that wrote only the tombstone has stopped. Then repeat the dry run: ``to_hide`` and
+``too_large`` must both be 0 before a reader drops its lookup. A row counted ``too_large`` has no room for the
+flag; ``complete_half_deleted_conversations.py`` finishes its delete.
+
+    python scripts/hide_deleted_conversations.py                                  # count only (default)
+    python scripts/hide_deleted_conversations.py --checkpoint /tmp/hide.json      # count, resumable
+    python scripts/hide_deleted_conversations.py --apply --checkpoint /tmp/a.json # hide, resumable
+
+A run that stops continues from its checkpoint when the same command is repeated. The checkpoint holds a
+document path, so keep it private; a finished run removes it. Without one, a repeat starts over, which is safe.
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from google.cloud import firestore
+
+from database._client import get_firestore_client, is_document_size_limit_error, run_transactional
+from database.conversation_epoch import EpochWriter, bump_conversation_epoch
+from database.conversation_tombstones import COLLECTION, hide_row
+
+PAGE = 300
+
+
+def _hide(client, tombstone_ref, conversation_ref):
+    """Re-read both documents and hide the row in one transaction; the scan's reads are only a hint."""
+
+    @firestore.transactional
+    def body(transaction):
+        if not tombstone_ref.get(transaction=transaction).exists:
+            return 'changed'
+        snapshot = conversation_ref.get(field_paths=['deleted', 'status'], transaction=transaction)
+        row = snapshot.to_dict() or {}
+        if not snapshot.exists or row.get('deleted'):
+            return 'changed'
+        hide_row(transaction, conversation_ref, row)
+        return 'hidden'
+
+    owner = conversation_ref.parent.parent.id
+    with bump_conversation_epoch(owner, conversation_ref.id, writer=EpochWriter.USER_DELETE):
+        try:
+            return run_transactional(client, body)
+        except Exception as error:  # noqa: BLE001 - one row must not stop the scan; a repeat retries it
+            return 'too_large' if is_document_size_limit_error(error) else 'failed'
+
+
+def scan(client, *, apply, after=None, limit=0, interval=0.0):
+    """Yield ``(cursor, counts)`` after each page. ``cursor`` is None once every tombstone has been read."""
+    query = client.collection_group(COLLECTION).select([]).order_by('__name__')
+    read = 0
+    while True:
+        take = min(PAGE, limit - read) if limit else PAGE
+        page_query = query.limit(take)
+        if after:
+            page_query = page_query.start_after({'__name__': client.document(after)})
+        page = list(page_query.stream())
+        read += len(page)
+        counts = Counter(tombstones=len(page))
+        rows = {}
+        for tombstone in page:
+            owner = tombstone.reference.parent.parent
+            if owner is not None:
+                rows[owner.collection('conversations').document(tombstone.id).path] = tombstone.reference
+        found = client.get_all([client.document(path) for path in rows], field_paths=['deleted']) if rows else []
+        for snapshot in found:
+            if not snapshot.exists:
+                counts['gone'] += 1
+            elif (snapshot.to_dict() or {}).get('deleted'):
+                counts['already_hidden'] += 1
+            elif not apply:
+                counts['to_hide'] += 1
+            else:
+                counts[_hide(client, rows[snapshot.reference.path], snapshot.reference)] += 1
+                time.sleep(interval)
+        after = page[-1].reference.path if page else after
+        done = len(page) < take
+        yield (None if done else after), counts
+        if done or (limit and read >= limit):
+            return
+
+
+def _scope(client, apply):
+    """What a checkpoint belongs to: a dry run's position must never let ``--apply`` skip rows."""
+    return {
+        'mode': 'apply' if apply else 'dry-run',
+        'project': client.project,
+        'database': getattr(client, '_database', None) or '(default)',
+    }
+
+
+def _save(path, state):
+    partial = f'{path}.partial'
+    with os.fdopen(os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as file:
+        json.dump(state, file)
+    os.replace(partial, path)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--apply', action='store_true', help='hide the rows; the default only counts them')
+    parser.add_argument('--checkpoint', help='private file that keeps the position and totals between runs')
+    parser.add_argument('--limit', type=int, default=0, help='stop after this many tombstones')
+    parser.add_argument('--max-per-minute', type=int, default=600, help='ceiling for rows hidden per minute')
+    args = parser.parse_args(argv)
+
+    client = get_firestore_client()
+    scope = _scope(client, args.apply)
+    after, totals = None, Counter()
+    if args.checkpoint and os.path.exists(args.checkpoint):
+        state = json.loads(Path(args.checkpoint).read_text())
+        if state['scope'] != scope:
+            print('refusing: the checkpoint belongs to another mode or database', file=sys.stderr)
+            return 2
+        after, totals = state['after'], Counter(state['totals'])
+
+    interval = 60.0 / max(1, args.max_per_minute)
+    for after, counts in scan(client, apply=args.apply, after=after, limit=args.limit, interval=interval):
+        totals.update(counts)
+        if args.checkpoint and after:
+            _save(args.checkpoint, {'scope': scope, 'after': after, 'totals': totals})
+    if args.checkpoint and after is None:
+        Path(args.checkpoint).unlink(missing_ok=True)
+
+    print(json.dumps({**scope, 'complete': after is None, **dict(sorted(totals.items()))}))
+    return 1 if totals['failed'] or totals['too_large'] else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

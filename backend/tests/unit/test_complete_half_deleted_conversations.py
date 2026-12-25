@@ -1,10 +1,12 @@
 """The half-deleted cleanup tool only mutates the exact runtime plane it scanned."""
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from database.conversation_batch_purge_jobs import erasure_job_ref
 from scripts import complete_half_deleted_conversations as cleanup
 
 
@@ -34,7 +36,7 @@ def test_dry_run_reports_counts_and_the_runtime_digest(runtime, capsys):
     out = capsys.readouterr().out
     assert f'runtime_digest={runtime.digest}' in out
     assert '"firestore_project": "plane-a"' in out and '"pinecone_index": "index-a"' in out
-    assert 'conversation_live=2' in out and 'accounts_with_live_leftovers=2' in out
+    assert 'conversation_live=2' in out and 'accounts_with_leftovers=2' in out
     assert runtime.deleted == []
 
 
@@ -100,3 +102,46 @@ def test_execute_completes_live_leftovers_after_re_reading_their_tombstones(runt
 def test_execute_exits_nonzero_when_a_completion_fails(runtime, monkeypatch):
     monkeypatch.setattr(cleanup, 'complete_with_route', MagicMock(side_effect=RuntimeError('busy')))
     assert cleanup.main(['--execute', '--confirm-runtime', runtime.digest]) == 1
+
+
+def test_a_hidden_row_counts_as_unfinished_only_when_nothing_else_keeps_or_erases_it():
+    class Ref:
+        def __init__(self, path):
+            self.path, self.id = path, path.rsplit('/', 1)[-1]
+
+        def collection(self, name):
+            return Ref(f'{self.path}/{name}')
+
+        document = collection
+
+        def get(self, *_args, **_kwargs):
+            return SimpleNamespace(reference=self, exists=self.path in rows, to_dict=lambda: rows.get(self.path))
+
+    held = {'legal_hold_deferred': True}
+    cases = {
+        'live': ({}, {}),
+        'unfinished': ({'deleted': True}, {}),
+        'held': ({'deleted': True}, held),
+        'redirect': ({'deleted': True, 'sync_merged_into': 'survivor'}, {}),
+        'recording': ({'deleted': True, 'recording': True}, {}),
+        'owed': ({'deleted': True}, {}),
+        'gone': (None, {}),
+    }
+    rows = {f'users/u/conversations/{cid}': row for cid, (row, _marker) in cases.items() if row is not None}
+    markers = [
+        SimpleNamespace(
+            id=cid,
+            reference=SimpleNamespace(parent=SimpleNamespace(parent=SimpleNamespace(id='u'))),
+            to_dict=lambda marker=marker: {'deleted_at': datetime(2026, 12, 1, tzinfo=timezone.utc), **marker},
+        )
+        for cid, (_row, marker) in cases.items()
+    ]
+    client = MagicMock()
+    client.collection.side_effect = Ref
+    client.collection_group.return_value.select.return_value.stream.return_value = markers
+    client.get_all.side_effect = lambda refs, field_paths: [ref.get() for ref in refs]
+    rows[erasure_job_ref(client, 'u', 'owed').path] = {}
+
+    states = {cid: state for _uid, cid, state in cleanup.scan(client, datetime(2026, 1, 1, tzinfo=timezone.utc))}
+    kept = dict.fromkeys(['held', 'redirect', 'recording', 'owed'], 'soft_deleted')
+    assert states == {'live': 'live', 'unfinished': 'unfinished', 'gone': 'gone', **kept}
