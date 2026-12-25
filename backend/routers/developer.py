@@ -36,7 +36,7 @@ import database.folders as folders_db
 import database.conversations as conversations_db
 from database.conversation_markers import ConversationMarkersUnavailable, deleted_ids
 import database.action_items as action_items_db
-from utils.action_item_visibility import visible_action_items
+from utils.action_item_visibility import MARKER_RESERVE_SECONDS, visible_action_items
 import database.goals as goals_db
 import database.users as users_db
 import database.daily_summaries as daily_summaries_db
@@ -83,9 +83,11 @@ from dependencies import (
     get_uid_with_conversations_read,
     get_uid_with_conversations_read_ask,
     get_uid_with_conversations_from_segments_write,
+    get_auth_for_conversation_delete,
     get_uid_with_conversations_write,
     get_developer_memory_default_memory_batch_write_context,
     get_developer_memory_default_memory_read_context,
+    get_developer_memory_default_memory_write_auth_context,
     get_developer_memory_default_memory_write_context,
     get_developer_memory_default_memory_create_context,
     get_uid_with_action_items_read,
@@ -928,20 +930,24 @@ def get_action_items(
             # Older cached projections without a source field require an origin read.
             if all(isinstance(row, dict) and 'conversation_id' in row for row in rows):
                 visible = visible_action_items(uid, rows, budget=budget)
-                if len(visible) == len(rows):
+                if not budget.truncated and len(visible) == len(rows):
                     return cached
+                finish_list_budget(response, budget)
                 return visible
-        action_items = action_items_db.get_action_items(
-            uid=uid,
-            conversation_id=conversation_id,
-            completed=completed,
-            start_date=start_date,
-            end_date=end_date,
-            limit=limit,
-            offset=offset,
-            budget=budget,
-            probe_filtered_legacy=external_lists.lever_enabled('OMI_DEV_ACTION_ITEMS_FILTERED_LEGACY_PROBE_ENABLED'),
-        )
+        with budget.reserve_time(MARKER_RESERVE_SECONDS):
+            action_items = action_items_db.get_action_items(
+                uid=uid,
+                conversation_id=conversation_id,
+                completed=completed,
+                start_date=start_date,
+                end_date=end_date,
+                limit=limit,
+                offset=offset,
+                budget=budget,
+                probe_filtered_legacy=external_lists.lever_enabled(
+                    'OMI_DEV_ACTION_ITEMS_FILTERED_LEGACY_PROBE_ENABLED'
+                ),
+            )
         action_items = visible_action_items(uid, action_items, budget=budget)
 
     valid_action_items = external_lists.validate_developer_action_items(action_items, ActionItemResponse, uid, logger)
@@ -2767,7 +2773,8 @@ def create_conversation_from_segments(
 )
 def delete_conversation_endpoint(
     conversation_id: str,
-    uid: str = Depends(get_uid_with_conversations_write),
+    cascade: bool = False,
+    uid: ApiKeyAuth = Depends(get_auth_for_conversation_delete),
 ):
     """
     Delete a conversation by ID.
@@ -2775,7 +2782,28 @@ def delete_conversation_endpoint(
     This also deletes any associated photos in the conversation's subcollection.
 
     - **conversation_id**: The ID of the conversation to delete
+    - **cascade**: If True, also retract memories extracted from this conversation (defaults to False)
     """
+    auth = uid if hasattr(uid, 'uid') else None
+    uid = auth.uid if auth is not None else uid
+    db_client = None
+    if cascade:
+        if auth is None:
+            raise HTTPException(
+                status_code=403,
+                detail="Missing Developer API app/key identity for memory memory authorization",
+            )
+        import database._client as db_client_module
+
+        db_client = getattr(db_client_module, 'db', None)
+        auth_context = get_developer_memory_default_memory_write_auth_context(auth)
+        write_grant = authorize_memory_external_default_memory_write(auth_context, db_client=db_client)
+        if not write_grant.allowed:
+            raise HTTPException(
+                status_code=write_grant.status_code,
+                detail=write_grant.observability,
+            )
+
     conversation = conversations_db.get_conversation(uid, conversation_id)
     if conversation is None and conversation_tombstones.is_deleted(uid, conversation_id):
         # A prior attempt may have purged the lake transcript blob before failing
@@ -2813,6 +2841,33 @@ def delete_conversation_endpoint(
 
     try:
         with deferred_batch_purges(uid):
+            if cascade:
+                from utils.memory.canonical_memory_adapter import ConversationReplacementConflictError
+                from utils.memory.memory_service import MemoryService
+                from utils.memory.retraction_scope import retraction_can_be_skipped
+
+                memory_service = MemoryService(db_client=db_client)
+                with destructive_operation_gate(
+                    uid,
+                    kind='explicit_memory_deletion',
+                    firestore_client=db_client,
+                    wait_seconds=20.0,
+                    peer_kinds=frozenset({'audio_conversation_deletion'}),
+                ):
+                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True)
+                    delete_owner_prompt_embedding_cache(uid, conversation_id)
+                    if not retraction_can_be_skipped(
+                        uid, conversation_id, memory_service=memory_service, db_client=db_client
+                    ):
+                        try:
+                            memory_service.retract_conversation_memories(uid, conversation_id)
+                        except ConversationReplacementConflictError as error:
+                            logger.exception('event=conversation_delete outcome=retraction_conflict')
+                            raise HTTPException(
+                                status_code=503,
+                                detail='Conversation memory retraction is busy, please retry',
+                            ) from error
+
             with destructive_operation_gate(
                 uid,
                 kind='audio_conversation_deletion',
@@ -2820,8 +2875,9 @@ def delete_conversation_endpoint(
                 wait_seconds=20.0,
                 peer_kinds=frozenset({'explicit_memory_deletion'}),
             ):
-                conversation_tombstones.record_deletion(uid, conversation_id)
-                delete_owner_prompt_embedding_cache(uid, conversation_id)
+                if not cascade:
+                    conversation_tombstones.record_deletion(uid, conversation_id, expected_exists=True)
+                    delete_owner_prompt_embedding_cache(uid, conversation_id)
                 source_ids = list(conversation.get('sync_merged_from') or [])
                 if os.getenv('BUCKET_CANONICAL_AUDIO'):
                     try:
@@ -2860,6 +2916,11 @@ def delete_conversation_endpoint(
                 raise HTTPException(
                     status_code=503, detail='Conversation storage deletion is busy, please retry'
                 ) from error
+    except conversation_tombstones.ConversationDeleteTargetChanged as error:
+        raise HTTPException(
+            status_code=409,
+            detail='Conversation changed during deletion; refresh and retry',
+        ) from error
     except (
         DestructiveGateTakeover,
         DestructiveOperationInProgress,

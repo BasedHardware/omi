@@ -589,7 +589,7 @@ def test_the_cost_limit_stops_before_the_recording_that_would_pass_it(settings):
     assert report['recordings'] == {'skipped_outside_message': 3} and report['stopped_by'] is None
 
 
-def test_the_cost_covers_two_passes_and_a_full_automatic_retry():
+def test_the_cost_covers_two_passes_a_full_automatic_retry_and_memories():
     def tenths(count):
         client = store(card_row=card(transcript_segments=words(count)))
         return round(go(client, apply=False)['estimated_usd'] * 1e4)
@@ -597,8 +597,9 @@ def test_the_cost_covers_two_passes_and_a_full_automatic_retry():
     notes = lambda count: repair.full_notes_usd(count) * 1e4
     short = repair.backfill.SHORT_TASKS_TOKENS
     short_call = repair.tokens_usd(short['in'] + 60 * repair.backfill.TOKENS_PER_WORD, short['out']) * 1e4
-    assert tenths(200) == round(3 * notes(200))
-    assert tenths(60) == round(2 * short_call + notes(60))
+    memories = lambda count: repair.memories_usd(count) * 1e4
+    assert tenths(200) == round(3 * notes(200) + memories(200))
+    assert tenths(60) == round(2 * short_call + notes(60) + memories(60))
     assert tenths(5) == round(notes(5))
 
 
