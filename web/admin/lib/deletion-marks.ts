@@ -16,6 +16,13 @@ type DocRef = FirebaseFirestore.DocumentReference;
 export const MARK_READ_TIMEOUT_MS = 8_000;
 /** The most documents one request reads for marks. */
 export const MAX_MARK_DOCUMENTS = 10_000;
+/** The most deletion markers of one owner that are read to date the first. */
+export const MAX_OWNER_MARKERS = 200;
+/**
+ * An earlier deletion may have left no marker. The backend starts trusting them
+ * at the same moment (`missing_target_placement_guard.py`).
+ */
+export const MARKERS_COMPLETE_SINCE = Date.UTC(2026, 9, 10, 3, 3, 9);
 /** The longest merge chain followed, as in the backend. */
 export const MAX_MERGE_HOPS = 16;
 
@@ -84,7 +91,20 @@ export function micros(value: unknown): number | null {
 const isUntrusted = (row: Row) =>
   row.capture_time_trust === "untrusted" && !row.manual_end;
 
-const SKEW_MARGIN = 15 * 60 * 1_000_000;
+/** How far a device clock may be off, as in the backend. */
+export const SKEW_MARGIN = 15 * 60 * 1_000_000;
+
+/** The earliest a row's conversation may have begun; -Infinity if unknown. */
+export function beganAt(row: Row): number {
+  const started = micros(row.started_at);
+  // The times of a merged conversation come from only one of its sources.
+  if (started === null || !flagClear(row.has_merged_sources)) return -Infinity;
+  return Math.min(
+    started,
+    micros(row.created_at) ?? started,
+    micros(row.deleted_at) ?? started
+  );
+}
 
 export class DeletionMarks {
   /** Loaded conversation rows; null means the row does not exist. */
@@ -198,32 +218,23 @@ export class DeletionMarks {
   }
 
   /**
-   * Whether a deleted conversation began after `from` and not after `to`; true
-   * when that cannot be read. Markers written before `started_at` was added
-   * only have `created_at`.
+   * When the first conversation with a deletion marker began: Infinity without
+   * markers, -Infinity when that cannot be established.
    */
-  async deletedBetween(from: Date, to: Date): Promise<boolean> {
-    if (this.spend(2) < 2) return true;
-    const markers = this.userRef.collection("deleted_conversations");
+  async firstDeletion(): Promise<number> {
+    if (this.spend(MAX_OWNER_MARKERS) < MAX_OWNER_MARKERS) return -Infinity;
     try {
-      const found = await this.within(async () =>
-        Promise.all([
-          markers
-            .where("started_at", ">", from)
-            .where("started_at", "<=", to)
-            .limit(1)
-            .get(),
-          markers
-            .where("created_at", ">", from)
-            .where("created_at", "<=", to)
-            .limit(1)
-            .get(),
-        ])
+      const { docs } = await this.within(() =>
+        this.userRef
+          .collection("deleted_conversations")
+          .limit(MAX_OWNER_MARKERS)
+          .get()
       );
-      return found.some((snapshot) => !snapshot.empty);
+      if (docs.length >= MAX_OWNER_MARKERS) throw new Error("Too many markers");
+      return Math.min(...docs.map((doc) => beganAt(doc.data())));
     } catch {
-      this.unread += 2;
-      return true;
+      this.unread += 1;
+      return -Infinity;
     }
   }
 

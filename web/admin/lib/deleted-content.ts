@@ -1,10 +1,13 @@
 import {
+  beganAt,
   DeletionMarks,
   flagClear,
   isPrePairing,
   isRecord,
+  MARKERS_COMPLETE_SINCE,
   MAX_MERGE_HOPS,
   micros,
+  SKEW_MARGIN,
   type Row,
 } from "@/lib/deletion-marks";
 import { isSafeDocumentId } from "@/lib/firestore-doc-id.mjs";
@@ -260,8 +263,32 @@ async function loadMarks(marks: DeletionMarks) {
   await marks.loadPairing();
 }
 
-/** The conversations a memory came from; null when it is hidden or unclear. */
-function memorySources(memory: Row): string[] | null {
+/** Whether a row itself says that its conversation, or a part, was deleted. */
+const showsDeletion = (row: Row) =>
+  (!flagClear(row.deleted) && row.sync_merged_into == null) ||
+  !flagClear(row.is_deleted) ||
+  !flagClear(row.v3_audio_erased) ||
+  !flagClear(row.v3_audio_purge_pending) ||
+  !listClear(row.deleted_spans) ||
+  !listClear(row.v3_backfill_deleted_copies);
+
+/**
+ * Whether the owner typed a memory. `manually_added` alone does not say so: the
+ * developer API and the MCP server set it on what other AI tools write.
+ */
+const isTyped = (memory: Row) =>
+  memory.manually_added === true &&
+  Array.isArray(memory.evidence) &&
+  memory.evidence.length > 0 &&
+  memory.evidence.every(
+    (entry) => isRecord(entry) && entry.source_type === "manual"
+  );
+
+/**
+ * The conversations a memory came from; null when it is hidden or unclear. AI
+ * text without any source is unclear, because it may retell a deleted one.
+ */
+function memorySources(ownId: string, memory: Row): string[] | null {
   if (
     !flagClear(memory.deleted) ||
     !flagClear(memory.is_deleted) ||
@@ -272,9 +299,11 @@ function memorySources(memory: Row): string[] | null {
   ) {
     return null;
   }
+  const typed = isTyped(memory);
   const sources: string[] = [];
   for (const id of [memory.memory_id, memory.conversation_id]) {
-    if (id == null || id === "") continue;
+    // Newer rows repeat their own id in memory_id.
+    if (id == null || id === "" || id === ownId) continue;
     if (!isSafeDocumentId(id)) return null;
     sources.push(id as string);
   }
@@ -283,15 +312,16 @@ function memorySources(memory: Row): string[] | null {
     if (!Array.isArray(references)) return null;
     for (const reference of references) {
       if (!isRecord(reference)) return null;
-      for (const id of [reference.conversation_id, reference.source_id]) {
-        if (id == null) continue;
-        if (typeof id !== "string") return null;
-        // Other source types may use ids that cannot name a conversation.
-        if (isSafeDocumentId(id)) sources.push(id);
-      }
+      const ids = [
+        reference.conversation_id,
+        typed ? null : reference.source_id,
+      ].filter((id) => id != null);
+      if (!ids.every(isSafeDocumentId)) return null;
+      if (ids.length === 0 && !typed) return null;
+      sources.push(...(ids as string[]));
     }
   }
-  return sources;
+  return typed || sources.length > 0 ? sources : null;
 }
 
 /**
@@ -384,25 +414,11 @@ export async function readVisibleContent(
   );
   await loadMarks(marks);
 
-  // A message that names no conversation does not say what it is about.
-  const unclear = loaded.messages.filter(
-    ({ links }) => links && (links.length === 0 || links.some(recordingOf))
-  );
-  const nearDeleted = new Set<SentMessage>();
-  await Promise.all(
-    unclear.map(async (message) => {
-      const at = message.at.getTime();
-      const near = await marks.deletedBetween(
-        new Date(at - NEARBY_WINDOW_MS),
-        new Date(at + NEARBY_LEAD_MS)
-      );
-      if (near) nearDeleted.add(message);
-    })
-  );
+  let firstDeletion = await marks.firstDeletion();
 
   // Last, so that an account with many memories cannot use up the limits first.
   const candidates = Array.from(loaded.memories).flatMap(([id, row]) => {
-    const sources = memorySources(row);
+    const sources = memorySources(id, row);
     return sources && isSafeDocumentId(id) ? [{ id, sources }] : [];
   });
   const active = await activeMemories(
@@ -413,12 +429,11 @@ export async function readVisibleContent(
   const memories = candidates.filter(({ id }) => active.has(id));
   await marks.loadConversations(memories.flatMap(({ sources }) => sources));
   await loadMarks(marks);
-  const sourceClear = (id: string) =>
-    // An id without a row and without a marker names another kind of source, or
-    // a conversation nothing says was deleted.
-    marks.rows.get(id) === null
-      ? marks.marked.get(id) === false
-      : clearRow(marks, id) !== null;
+  for (const row of Array.from(marks.rows.values())) {
+    if (row && showsDeletion(row)) {
+      firstDeletion = Math.min(firstDeletion, beganAt(row));
+    }
+  }
 
   if (marks.unread > 0) {
     console.warn(`Hid content: ${marks.unread} deletion marks were not read`);
@@ -431,11 +446,23 @@ export async function readVisibleContent(
       if (!recording) return visibleConversation(marks, id);
       return clearRow(marks, id) && claimantAt(marks, recording, at);
     },
-    /** Whether the text may be about a deleted conversation near its time. */
-    isNearDeleted: (message: SentMessage) => nearDeleted.has(message),
+    /**
+     * Whether a message may be about a deleted conversation. It may retell any
+     * earlier one, whatever it links to, so only a conversation that began
+     * after the message is ruled out.
+     */
+    mayRetellDeleted: ({ at }: SentMessage) => {
+      const sent = at.getTime();
+      return !(
+        sent >= MARKERS_COMPLETE_SINCE &&
+        sent * 1_000 + SKEW_MARGIN < firstDeletion
+      );
+    },
     memories: new Set(
       memories
-        .filter(({ sources }) => sources.every(sourceClear))
+        .filter(({ sources }) =>
+          sources.every((id) => clearRow(marks, id) !== null)
+        )
         .map(({ id }) => id)
     ),
     /** Whether a limit or a failed read hid something. */
@@ -485,6 +512,19 @@ export function linesAreClear(
   });
 }
 
+const USAGE_TYPES = new Set<unknown>([
+  "none",
+  "audiobook",
+  "podcast",
+  "prerecorded",
+  "tv_movie",
+  "commercial",
+  "free_exhausted",
+]);
+/** A usage type the backend knows. The model could write anything there. */
+export const usageType = (value: unknown) =>
+  value == null || USAGE_TYPES.has(value) ? value : "unknown";
+
 /**
  * A fair-use event with only the classifier's score and type. The rest is text
  * about the owner's conversations, which may have been deleted since.
@@ -494,5 +534,8 @@ export function withoutClassifierText<T extends Row>(event: T): T {
   const { misuse_score, usage_type } = isRecord(event.classifier)
     ? event.classifier
     : ({} as Row);
-  return { ...event, classifier: { misuse_score, usage_type } };
+  return {
+    ...event,
+    classifier: { misuse_score, usage_type: usageType(usage_type) },
+  };
 }

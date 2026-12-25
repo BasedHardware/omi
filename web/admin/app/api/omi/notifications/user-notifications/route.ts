@@ -11,6 +11,7 @@ import {
   type SentMessage,
   type VisibleConversation,
 } from "@/lib/deleted-content";
+import { micros } from "@/lib/deletion-marks";
 import zlib from "zlib";
 
 export const dynamic = "force-dynamic";
@@ -43,7 +44,7 @@ function extractTranscriptSegments(convo: any): any[] | null {
 
 /** Placeholder for enhanced-protection text, which stays encrypted. */
 const ENCRYPTED_PLACEHOLDER = "[encrypted]";
-/** Placeholder for text about a conversation the owner deleted. */
+/** Placeholder for text that may be about a deleted conversation. */
 const UNAVAILABLE_PLACEHOLDER = "[not available]";
 
 /** Null when the decoded lines show that a deletion reaches the text. */
@@ -108,7 +109,6 @@ export async function GET(request: NextRequest) {
         "messages",
         "conversations",
         "memories",
-        "goals",
         "auth.displayName",
         "mentor_notification_frequency",
       ],
@@ -137,11 +137,11 @@ export async function GET(request: NextRequest) {
       // Must have an app/plugin source (skip desktop chat messages which have null plugin_id)
       if (!data.plugin_id && !data.app_id) continue;
       rawMessages.push({ id: doc.id, ...data });
+      const time = micros(data.created_at);
       sent.push({
-        at:
-          data.created_at?.toDate?.() ??
-          (data.created_at ? new Date(data.created_at) : new Date()),
-        links: linkedIdsOf(data),
+        at: time === null ? new Date() : new Date(time / 1_000),
+        // Without a time nothing says what the message is about.
+        links: time === null ? null : linkedIdsOf(data),
       });
     }
 
@@ -189,27 +189,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // 4. Fetch active goals
-    const goalsSnap = await userRef
-      .collection("goals")
-      .where("is_active", "==", true)
-      .limit(3)
-      .get();
-
-    const goals = goalsSnap.docs.map(
-      (doc: FirebaseFirestore.QueryDocumentSnapshot) => {
-        const data = doc.data();
-        return {
-          title: data.title || "",
-          description: data.description || "",
-          checkpoints: (data.checkpoints || []).map(
-            (cp: any) => cp.title || cp.description || ""
-          ),
-        };
-      }
-    );
-
-    // 5. Get user name and notification frequency
+    // 4. Get user name and notification frequency
     let userName = "User";
     try {
       const userRecord = await getAdminAuth().getUser(uid);
@@ -223,7 +203,7 @@ export async function GET(request: NextRequest) {
       ? userDoc.data()?.mentor_notification_frequency ?? 3
       : 3;
 
-    // 6. Format user_facts matching backend pattern
+    // 5. Format user_facts matching backend pattern
     let userFacts = `you already know the following facts about ${userName}: \n${generatedMemories
       .map((m, i) => `${i + 1}. ${m}`)
       .join("\n")}.`;
@@ -246,7 +226,7 @@ export async function GET(request: NextRequest) {
       return context;
     };
 
-    // 7. Format notifications (enhanced-protection text stays encrypted)
+    // 6. Format notifications (enhanced-protection text stays encrypted)
     const notifications = rawMessages.map((msg: any, index) => {
       const { at: createdAt, links } = sent[index];
 
@@ -262,7 +242,7 @@ export async function GET(request: NextRequest) {
       const hidden =
         links === null ||
         linked.includes(null) ||
-        visible.isNearDeleted(sent[index]);
+        visible.mayRetellDeleted(sent[index]);
       const text = hidden
         ? UNAVAILABLE_PLACEHOLDER
         : msg.data_protection_level === "enhanced"
@@ -302,27 +282,15 @@ export async function GET(request: NextRequest) {
       };
     });
 
-    // 8. Format goals text
-    const goalsText =
-      goals.length > 0
-        ? goals
-            .map((g: any, i: number) => {
-              let text = `${i + 1}. ${g.title}`;
-              if (g.description) text += `: ${g.description}`;
-              if (g.checkpoints.length > 0)
-                text += `\n   Checkpoints: ${g.checkpoints.join(", ")}`;
-              return text;
-            })
-            .join("\n")
-        : "No active goals set.";
-
     return authResult.json({
       partial: visible.partial,
       notifications,
       user_context: {
         user_name: userName,
         user_facts: userFacts,
-        goals: goalsText,
+        // A goal may quote a conversation, and it records no source that could
+        // be checked, so its text is never read or returned.
+        goals: UNAVAILABLE_PLACEHOLDER,
         notification_frequency: notificationFrequency,
       },
     });

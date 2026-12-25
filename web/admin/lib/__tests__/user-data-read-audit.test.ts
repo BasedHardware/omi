@@ -33,7 +33,7 @@ import {
 } from "@/lib/audit-user-read";
 
 const TARGET = "target-user-0001";
-const T0 = Date.parse("2026-10-01T12:00:00.000Z");
+const T0 = Date.parse("2026-11-02T12:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
 const PLAIN_TEXT = "Plain notification for the standard conversation";
 const PLAIN_SEGMENT = "this is the standard transcript line";
@@ -115,6 +115,7 @@ function seed() {
   });
   db.table(`users/${TARGET}/memories`).set("mem-std", {
     content: "likes green tea",
+    memory_id: "c-std",
   });
   db.table(`users/${TARGET}/fair_use_state`).set("current", {
     stage: "warning",

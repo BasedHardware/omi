@@ -12,9 +12,6 @@ export const DOCUMENT_ID = "__document_id__";
 
 type Row = { id: string; data: Data; path: string };
 
-const sameType = (a: unknown, b: unknown) =>
-  Object.prototype.toString.call(a) === Object.prototype.toString.call(b);
-
 function match(row: Row, field: string, op: string, value: unknown): boolean {
   const cell = field === DOCUMENT_ID ? row.id : row.data[field];
   switch (op) {
@@ -24,13 +21,8 @@ function match(row: Row, field: string, op: string, value: unknown): boolean {
       return cell !== value;
     case "in":
       return Array.isArray(value) && value.includes(cell);
-    // Like Firestore, a range only matches values of its own type.
-    case ">":
-      return sameType(cell, value) && cell > (value as any);
-    case "<=":
-      return sameType(cell, value) && cell <= (value as any);
     default:
-      throw new Error(`FakeFirestore does not support ${op}`);
+      throw new Error(`FakeFirestore supports ==, != and in, got ${op}`);
   }
 }
 

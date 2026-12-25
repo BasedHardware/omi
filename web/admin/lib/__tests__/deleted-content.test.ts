@@ -25,12 +25,18 @@ vi.mock("@/lib/firebase/admin", () => ({
 vi.mock("@/lib/dev-auth", () => ({ DEV_BYPASS_ENABLED: false }));
 
 import { GET as userNotificationsGET } from "@/app/api/omi/notifications/user-notifications/route";
-import { MARK_READ_TIMEOUT_MS, MAX_MARK_DOCUMENTS } from "@/lib/deletion-marks";
+import {
+  MARK_READ_TIMEOUT_MS,
+  MARKERS_COMPLETE_SINCE,
+  MAX_MARK_DOCUMENTS,
+  MAX_OWNER_MARKERS,
+} from "@/lib/deletion-marks";
 import { GET as fairUseUserGET } from "@/app/api/omi/fair-use/user/[uid]/route";
 import { GET as fairUseCaseGET } from "@/app/api/omi/fair-use/case/[caseRef]/route";
+import { GET as fairUseFlaggedGET } from "@/app/api/omi/fair-use/flagged/route";
 
 const UID = "synthetic-user-0001";
-const T0 = Date.parse("2026-10-01T12:00:00.000Z");
+const T0 = Date.parse("2026-11-02T12:00:00.000Z");
 const iso = (ms: number) => new Date(ms).toISOString();
 const MINUTE = 60_000;
 /** Part of a recording, in minutes from T0. */
@@ -109,17 +115,17 @@ function recording(id: string, extra: Record<string, unknown> = {}) {
 }
 
 /** One notification; without links it is matched to a conversation by time. */
-function notification(memories_id: unknown = []) {
+function notification(memories_id: unknown = [], sentAt = T0 + MINUTE) {
   table("messages").set("m1", {
     sender: "ai",
     plugin_id: "mentor",
     text: "A notification",
     memories_id,
-    created_at: iso(T0 + 60_000),
+    created_at: iso(sentAt),
   });
 }
 
-async function readNotifications() {
+async function readNotifications(sentAt = T0 + MINUTE) {
   const response = await userNotificationsGET(
     adminRequest(
       firebaseToken("owner"),
@@ -134,7 +140,7 @@ async function readNotifications() {
   // Staff always see that something was sent, when, and by what.
   expect(rest).toEqual({
     id: "m1",
-    created_at: iso(T0 + 60_000),
+    created_at: iso(sentAt),
     sender: "ai",
     plugin_id: "mentor",
   });
@@ -424,10 +430,9 @@ describe("user-notifications conversations made from recordings", () => {
 
     it.each(LIVING_CARDS)("still shows one with %s", async (_case, setUp) => {
       setUp();
-      const { text, context } = await readNotifications();
+      const { context } = await readNotifications();
       expect(context).toHaveLength(1);
       expect(context[0]).toMatchObject({ id: "c1", title: "SECRET title" });
-      expect(text).toBe("A notification");
     });
   });
 
@@ -611,58 +616,133 @@ function breakQueries(collection: string, broken: () => Promise<never>) {
   });
 }
 
-describe("user-notifications text near a deleted conversation", () => {
+describe("user-notifications text that may be about a deletion", () => {
   /** A deletion marker; the notification is sent one minute after T0. */
   const markAt = (times: Record<string, unknown>) =>
     table("deleted_conversations").set("gone", times);
   const at = (minutes: number) => new Date(T0 + minutes * MINUTE);
+  const DAY = 24 * 60;
 
-  it.each<[string, Record<string, unknown>]>([
-    ["started just before", { started_at: at(0) }],
-    ["started 29 minutes before", { started_at: at(-28) }],
-    ["started within the minute after", { started_at: at(2) }],
-    ["only has a creation time", { created_at: at(0) }],
-  ])("is hidden when one %s", async (_case, times) => {
-    markAt(times);
-    conversation("c1");
-    notification();
-    const { text, context } = await readNotifications();
-    expect(text).toBe("[not available]");
-    // The living conversation from the same minutes stays.
-    expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
+  describe.each<[string, string[]]>([
+    ["names no conversation", []],
+    ["names a living conversation", ["c1"]],
+    ["names a recording", ["rec"]],
+  ])("of a message that %s", (_name, links) => {
+    beforeEach(() => {
+      card("c1");
+      recording("rec");
+      notification(links);
+    });
+
+    it("is shown when nothing was deleted", async () => {
+      const { text, context, body } = await readNotifications();
+      expect(text).toBe("A notification");
+      expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
+      expect(body.partial).toBe(false);
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ["began just after it", { started_at: at(2) }],
+      ["may have, by a wrong clock", { started_at: at(15) }],
+      ["began minutes before", { started_at: at(-2) }],
+      ["began 41 minutes before", { started_at: at(-40) }],
+      ["began weeks before", { started_at: at(-20 * DAY) }],
+      [
+        "was deleted before it",
+        { started_at: at(-3 * DAY), deleted_at: at(-2 * DAY) },
+      ],
+      [
+        "was created before it",
+        { started_at: at(2 * DAY), created_at: at(-1) },
+      ],
+      ["has no start", { created_at: at(DAY), deleted_at: at(DAY) }],
+      ["has no usable time", { started_at: null, created_at: "unknown" }],
+      ["was merged", { started_at: at(DAY), has_merged_sources: true }],
+    ])("is hidden when a deleted one %s", async (_case, times) => {
+      markAt(times);
+      const { text, context } = await readNotifications();
+      expect(text).toBe("[not available]");
+      // The living conversation from the same minutes stays.
+      expect(context.map((c: { id: string }) => c.id)).toEqual(["c1"]);
+    });
+
+    it("is shown when the deleted one began long after it", async () => {
+      markAt({
+        started_at: at(DAY),
+        created_at: at(DAY),
+        deleted_at: at(2 * DAY),
+      });
+      const { text, body } = await readNotifications();
+      expect(text).toBe("A notification");
+      expect(body.partial).toBe(false);
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ["was deleted", { deleted: true }],
+      ["lost a part", { deleted_spans: [part("gone", -9, -5)] }],
+    ])("is hidden when a row says it %s, without marker", async (_c, marks) => {
+      conversation("c0", { started_at: iso(T0 - DAY * MINUTE), ...marks });
+      expect((await readNotifications()).text).toBe("[not available]");
+    });
+
+    it("is hidden when there are too many markers to read", async () => {
+      for (let i = 0; i < MAX_OWNER_MARKERS; i++)
+        table("deleted_conversations").set(`g${i}`, { started_at: at(DAY) });
+      const { text, body } = await readNotifications();
+      expect(text).toBe("[not available]");
+      expect(body.partial).toBe(true);
+    });
+
+    it("is hidden when the markers cannot be queried", async () => {
+      breakQueries("deleted_conversations", () =>
+        Promise.reject(new Error("synthetic query failure"))
+      );
+      const { text, body } = await readNotifications();
+      expect(text).toBe("[not available]");
+      expect(body.partial).toBe(true);
+    });
   });
 
-  it("is hidden when the markers cannot be queried", async () => {
-    conversation("c1");
+  it.each<[string, number, string]>([
+    ["hidden before", -1, "[not available]"],
+    ["shown from", 0, "A notification"],
+  ])("is %s the time markers became complete", async (_case, ms, shown) => {
+    const sentAt = MARKERS_COMPLETE_SINCE + ms;
+    notification([], sentAt);
+    expect((await readNotifications(sentAt)).text).toBe(shown);
+  });
+
+  it("is hidden when the message has no time", async () => {
     notification();
-    breakQueries("deleted_conversations", () =>
-      Promise.reject(new Error("synthetic query failure"))
+    table("messages").get("m1")!.created_at = null;
+    const response = await userNotificationsGET(
+      adminRequest(firebaseToken("owner"), "GET", `/x?uid=${UID}`)
     );
-    const { text, body } = await readNotifications();
-    expect(text).toBe("[not available]");
-    expect(body.partial).toBe(true);
+    const [message] = (await response.json()).notifications;
+    expect(message.text).toBe("[not available]");
   });
+});
 
-  it("is hidden when it names a recording", async () => {
-    markAt({ started_at: at(0) });
-    recording("rec");
-    conversation("c1");
-    notification(["rec"]);
-    expect((await readNotifications()).text).toBe("[not available]");
-  });
-
-  it.each<[string, string[], Record<string, unknown>]>([
-    ["is outside the window", [], { started_at: at(-29), created_at: at(3) }],
-    ["has no usable time", [], { started_at: null, created_at: "unknown" }],
-    ["is not the linked one", ["c1"], { started_at: at(0) }],
-  ])("is shown when the deleted one %s", async (_case, links, times) => {
-    markAt(times);
-    conversation("c1");
-    notification(links);
-    const { text, body } = await readNotifications();
-    expect(text).toBe("A notification");
-    expect(body.partial).toBe(false);
-  });
+describe("user-notifications goals", () => {
+  it.each(["ai_suggested", "imported", "user", undefined])(
+    "never returns the text of a goal with source %s",
+    async (source) => {
+      notification();
+      conversation("c1");
+      table("goals").set("g", {
+        is_active: true,
+        source,
+        title: "SECRET goal",
+        description: "SECRET description",
+        checkpoints: [{ title: "SECRET step" }],
+      });
+      const { body, text, context } = await readNotifications();
+      expect(body.user_context.goals).toBe("[not available]");
+      // The rest of the page is still there.
+      expect(text).toBe("A notification");
+      expect(context).toHaveLength(1);
+    }
+  );
 });
 
 describe("user-notifications text about a linked conversation", () => {
@@ -709,7 +789,7 @@ describe("user-notifications text about a linked conversation", () => {
 });
 
 describe("user-notifications audio from before the pairing", () => {
-  const PAIRED = Date.parse("2026-10-01T14:00:00.000Z");
+  const PAIRED = T0 + 120 * MINUTE;
   const untrusted = (start: number) => ({
     capture_time_trust: "untrusted",
     started_at: iso(start),
@@ -850,8 +930,8 @@ describe("bounded mark reads", () => {
     const documents = getAll.mock.calls
       .flat()
       .filter((ref) => ref instanceof FakeDocRef);
-    // Two more went to the marker query for the notification.
-    expect(documents).toHaveLength(MAX_MARK_DOCUMENTS - 2);
+    // The rest is set aside for the query that dates the first deletion.
+    expect(documents).toHaveLength(MAX_MARK_DOCUMENTS - MAX_OWNER_MARKERS);
     expect(warn.mock.calls).toEqual([
       [
         expect.stringMatching(
@@ -883,6 +963,12 @@ describe("bounded mark reads", () => {
   });
 });
 
+/** How the backend stores a memory that the owner typed in the app. */
+const TYPED = {
+  manually_added: true,
+  evidence: [{ source_type: "manual", source_id: "external:x" }],
+};
+
 describe("user-notifications memories", () => {
   beforeEach(() => notification());
 
@@ -892,6 +978,25 @@ describe("user-notifications memories", () => {
   it.each<[string, Record<string, unknown>]>([
     ["linked by memory_id", { memory_id: "gone" }],
     ["linked by conversation_id", { conversation_id: "gone" }],
+    ["whose source left no trace", { conversation_id: "vanished" }],
+    ["whose old source left no trace", { memory_id: "vanished" }],
+    [
+      "with one source of two that left no trace",
+      { memory_id: "ok", evidence: [{ source_id: "vanished" }] },
+    ],
+    ["typed, but linked to it", { ...TYPED, conversation_id: "gone" }],
+    ["that names no source", {}],
+    ["that names only itself", { memory_id: "m" }],
+    ["from another tool", { evidence: [{ source_id: "external:m" }] }],
+    [
+      "that another tool calls typed",
+      { manually_added: true, evidence: [{ source_type: "developer_api" }] },
+    ],
+    ["called typed without evidence", { manually_added: true }],
+    [
+      "with evidence that names nothing",
+      { memory_id: "ok", evidence: [{ source_type: "api" }] },
+    ],
     ["with evidence from it", { evidence: [{ source_id: "gone" }] }],
     ["with a malformed link", { conversation_id: 7 }],
     ["with malformed evidence", { evidence: "gone" }],
@@ -914,7 +1019,7 @@ describe("user-notifications memories", () => {
     card("c1");
     recording("rec", { deleted_spans: [part("gone", 9, 12)] });
     table("memories").set("m", { content: "SECRET fact", ...fields });
-    table("memories").set("ok", { content: "a kept fact", memory_id: "alive" });
+    table("memories").set("kept", { content: "a kept fact", memory_id: "ok" });
     const text = await facts();
     expect(text).not.toContain("SECRET");
     expect(text).toContain("a kept fact");
@@ -924,8 +1029,13 @@ describe("user-notifications memories", () => {
     ["with a merged source", { memory_id: "old" }],
     ["whose recording was cut elsewhere", { conversation_id: "c1" }],
     ["with two living sources", { memory_id: "ok", conversation_id: "c1" }],
-    ["with clear flags", { hidden: false, suppressed: null }],
-    ["from another kind of source", { evidence: [{ source_id: "note-1" }] }],
+    ["with clear flags", { memory_id: "ok", hidden: false, suppressed: null }],
+    ["that also names itself", { memory_id: "m", conversation_id: "ok" }],
+    [
+      "with evidence from a living one",
+      { evidence: [{ source_type: "conversation", source_id: "ok" }] },
+    ],
+    ["the owner typed", { ...TYPED, memory_id: "m" }],
   ])("still shows a memory %s", async (_case, fields) => {
     conversation("ok");
     conversation("old", { deleted: true, sync_merged_into: "ok" });
@@ -949,7 +1059,8 @@ describe("user-notifications memories", () => {
     ["active", "memory_items", { status: "active" }, true],
   ])("follows the status %s in %s", async (_case, store, row, shown) => {
     table(store).set("m", row);
-    table("memories").set("m", { content: "SECRET fact" });
+    conversation("ok");
+    table("memories").set("m", { content: "SECRET fact", memory_id: "ok" });
     expect((await facts()).includes("SECRET")).toBe(shown);
   });
 
@@ -958,7 +1069,7 @@ describe("user-notifications memories", () => {
     table("memories").set("m", { content: "SECRET fact", memory_id: "c1" });
     table("memories").set("typed", {
       content: "a typed fact",
-      manually_added: true,
+      ...TYPED,
     });
     const text = await facts();
     expect(text).not.toContain("SECRET");
@@ -1009,6 +1120,11 @@ describe("fair-use classifier output", () => {
         score,
       ],
       ["a malformed output", "SECRET", {}],
+      [
+        "a usage type the model made up",
+        { ...score, usage_type: "SECRET" },
+        { ...score, usage_type: "unknown" },
+      ],
       ["nothing when there is none", null, null],
     ])("leaves out %s", async (_case, stored, returned) => {
       conversation("c1");
@@ -1019,6 +1135,28 @@ describe("fair-use classifier output", () => {
       expect(result).toMatchObject({ case_ref: "FU-1", new_stage: "warning" });
       expect(JSON.stringify(result)).not.toContain("SECRET");
       expect(getAll).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("fair-use state", () => {
+  it.each<[unknown, unknown]>([
+    ["SECRET words", "unknown"],
+    ["free_exhausted", "free_exhausted"],
+  ])("returns the usage type %s as %s", async (stored, returned) => {
+    table("fair_use_state").set("current", {
+      stage: "warning",
+      updated_at: iso(T0),
+      last_classifier_type: stored,
+    });
+    const get = () => adminRequest(firebaseToken("owner"), "GET", "/x");
+    const params = Promise.resolve({ uid: UID });
+    const detail = await (await fairUseUserGET(get(), { params })).json();
+    expect(detail.state.last_classifier_type).toBe(returned);
+    const { users } = await (await fairUseFlaggedGET(get())).json();
+    expect(users[0]).toMatchObject({
+      stage: "warning",
+      last_classifier_type: returned,
     });
   });
 });
