@@ -553,7 +553,7 @@ Skips log `event=task_auto_export outcome=skipped_old` and count
 Reconciling N existing rows and A additions reads two control/conversation documents, N projected results, N full rows and A collision
 reads, and writes A tasks and one receipt. Pending P rows add P vector-payload reads, P+2 claim reads and up to P claim writes and P worker
 reads. Donor transfer adds one conversation read, a second query/full-read pair, one patch per donor and the survivor receipt. Retries
-multiply these counts. 
+multiply these counts.
 Every other task write (first capture, a second finish, `USER_REPROCESS`, `SERVER_RECOVERY`, merge, first open, or
 preservation disabled) is one transaction in `action_item_refresh.stage_rewrite`. It reads the conversation and all of its
 task rows, and commits the new tasks, the removals, the receipt and the notes' own task list together, so a stopped worker

@@ -283,12 +283,7 @@
       "writer_anchors": [
         {
           "path": "backend/utils/conversations/process_conversation.py",
-          "symbol": "action_items_db.create_action_items_batch",
-          "discover": true
-        },
-        {
-          "path": "backend/utils/conversations/process_conversation.py",
-          "symbol": "action_items_db.delete_action_items_for_conversation",
+          "symbol": "action_item_refresh_db.replace",
           "discover": true
         }
       ]
