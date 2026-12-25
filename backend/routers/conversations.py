@@ -3515,18 +3515,35 @@ async def _browse_speaker_conversations(
     # Admit recoverable matches before the helper drops locked rows, but persist
     # only this response page, not skipped pages or the scan's lookahead.
     recovery = paid_lock_recovery.PaidLockRecovery(uid)
+
+    # End the iterator cleanly so even a partially filled islice keeps its
+    # verified rows. The scan only yields a batch after its marker check.
+    scan_error = None
+
+    def verified_rows():
+        nonlocal scan_error
+        try:
+            yield from conversation_scan_db.speaker_browse_scan(
+                uid,
+                include_discarded=include_discarded,
+                start_date=start_dt,
+                end_date=end_dt,
+                budget=budget,
+                matches=lambda row: conversation_matches_speaker(row, search_request.speaker_id),
+            )
+        except (ConversationMarkersUnavailable, ListReadBudgetExhausted, TimeoutError) as error:
+            if isinstance(error, ConversationMarkersUnavailable):
+                if not error.budget_or_timeout:
+                    raise
+                read.stage = 'marker_verification'
+            scan_error = error
+            budget.mark_partial()
+
     try:
         browse_results = await run_blocking(
             db_executor,
             lambda: browse_conversations_by_speaker(
-                conversation_scan_db.speaker_browse_scan(
-                    uid,
-                    include_discarded=include_discarded,
-                    start_date=start_dt,
-                    end_date=end_dt,
-                    budget=budget,
-                    matches=lambda row: conversation_matches_speaker(row, search_request.speaker_id),
-                ),
+                verified_rows(),
                 search_request.speaker_id,
                 page=browse_page,
                 per_page=browse_per_page,
@@ -3535,6 +3552,8 @@ async def _browse_speaker_conversations(
                 can_recover_locked=recovery.can_recover,
             ),
         )
+        if not browse_results['items'] and scan_error is not None:
+            raise scan_error
         if not browse_results['items'] and budget.exhaustion_reason == 'deadline':
             raise ListReadBudgetExhausted('deadline')
         read.has_candidates = bool(browse_results['items'])
@@ -3692,12 +3711,9 @@ async def _recover_search_hits(
                 raise ListReadBudgetExhausted('deadline')
             async with asyncio.timeout(remaining):
                 await run_blocking(db_executor, heal, locked)
-        except (
-            TimeoutError,
-            ListReadBudgetExhausted,
-            _PaidLockRecoveryUnavailable,
-            paid_lock_recovery.RecoveryUnavailable,
-        ):
+        except _PaidLockRecoveryUnavailable as error:
+            raise tag_raise_site(error, 'conversation_search_recovery_unavailable')
+        except (TimeoutError, ListReadBudgetExhausted):
             if budget is None:
                 raise
             budget.mark_partial()

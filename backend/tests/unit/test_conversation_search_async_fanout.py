@@ -444,6 +444,22 @@ def test_exact_search_distinguishes_exhaustion_from_incomplete_markers(monkeypat
         assert response.json()['items'] == []
 
 
+def test_exact_search_recovery_dependency_failure_is_attributed_503(monkeypatch, caplog):
+    monkeypatch.setattr(
+        conv.conversations_db, 'get_conversations_by_id_without_photos', lambda *a, **kw: [{'is_locked': True}]
+    )
+    monkeypatch.setattr(
+        conv.paid_lock_recovery,
+        'heal_conversations',
+        MagicMock(side_effect=conv.paid_lock_recovery.RecoveryUnavailable()),
+    )
+    response = _post_search(monkeypatch, query='https://h.omi.me/conversations/e8c05000-52f0-4a95-951c-ccd715523429')
+    assert response.status_code == 503
+    (record,) = [r for r in caplog.records if getattr(r, 'event', '') == 'conversation_search_503']
+    assert record.raise_site == 'conversation_search_recovery_unavailable'
+    assert record.stage == 'lock_healing'
+
+
 def test_slow_heal_returns_only_previously_unlocked_rows(monkeypatch, caplog):
     caplog.set_level('INFO', logger=conv.logger.name)
     _install_base_stubs(monkeypatch, ids=['locked', 'open'], per_page=2)
