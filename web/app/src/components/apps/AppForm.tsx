@@ -484,7 +484,9 @@ export function AppForm({ mode, app }: AppFormProps) {
         data.persona_prompt = personaPrompt.trim();
       }
       if (hasExternalIntegration) {
+        // The server replaces the whole block, so keep what this form does not edit.
         data.external_integration = {
+          ...app?.external_integration,
           triggers_on: triggerEvent || undefined,
           webhook_url: webhookUrl.trim(),
           setup_completed_url: setupCompletedUrl.trim() || undefined,

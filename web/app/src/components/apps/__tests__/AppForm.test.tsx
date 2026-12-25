@@ -93,6 +93,24 @@ describe('AppForm saved fields', () => {
     expect(saved.proactive_notification).toEqual({ scopes: ['user_name'] });
     expect(saved).not.toHaveProperty('proactive_notification_scopes');
   });
+
+  it('keeps the integration settings this form does not show', async () => {
+    const hidden = {
+      auth_steps: [{ name: 'Sign in', url: 'https://app.test/login' }],
+      setup_instructions_file_path: 'https://app.test/setup',
+      actions: [{ action: 'create_conversation' }],
+      chat_tools_manifest_url: 'https://app.test/tools.json',
+    };
+    const saved = await save({
+      capabilities: ['external_integration'],
+      source_code_url: 'https://github.com/example/app',
+      external_integration: { ...hidden, webhook_url: 'https://app.test/hook' },
+    });
+    expect(saved.external_integration).toMatchObject({
+      ...hidden,
+      webhook_url: 'https://app.test/hook',
+    });
+  });
 });
 
 describe('AppForm persona prompt', () => {
