@@ -211,11 +211,13 @@ import XCTest
       let service = try makeService(FrameLog())
       service.reconnectDelayOverrideForTesting = 0
       let retried = expectation(description: "connect is tried again after an offline token refresh")
+      let (thirdAttempt, release) = AsyncStream<Void>.makeStream()
+      defer { release.finish() }
       var attempts = 0
       service.authHeaderHookForTesting = {
         attempts += 1
         if attempts == 3 { retried.fulfill() }
-        if attempts >= 3 { try await Task.sleep(nanoseconds: 60_000_000_000) }
+        if attempts >= 3 { for await _ in thirdAttempt {} }
         throw URLError(.notConnectedToInternet)
       }
       service.start(
