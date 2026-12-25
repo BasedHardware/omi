@@ -69,7 +69,16 @@ class DropboxClient:
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type((requests.exceptions.Timeout, requests.exceptions.ConnectionError)),
+        reraise=True,
     )
+    def _create_folder_request(self, path: str) -> requests.Response:
+        return requests.post(
+            f"{self.API_BASE}/files/create_folder_v2",
+            headers=self._headers(),
+            json={"path": path, "autorename": False},
+            timeout=REQUEST_TIMEOUT,
+        )
+
     def create_folder(self, path: str) -> Tuple[Optional[dict], Optional[str]]:
         """
         Create a folder at the given path.
@@ -77,12 +86,7 @@ class DropboxClient:
         If folder already exists, returns success.
         """
         try:
-            response = requests.post(
-                f"{self.API_BASE}/files/create_folder_v2",
-                headers=self._headers(),
-                json={"path": path, "autorename": False},
-                timeout=REQUEST_TIMEOUT,
-            )
+            response = self._create_folder_request(path)
 
             if response.status_code == 200:
                 return response.json(), None
@@ -102,7 +106,16 @@ class DropboxClient:
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=10),
         retry=retry_if_exception_type((requests.exceptions.Timeout, requests.exceptions.ConnectionError)),
+        reraise=True,
     )
+    def _upload_request(self, headers: dict, content: bytes) -> requests.Response:
+        return requests.post(
+            f"{self.CONTENT_BASE}/files/upload",
+            headers=headers,
+            data=content,
+            timeout=REQUEST_TIMEOUT,
+        )
+
     def upload_file(
         self,
         path: str,
@@ -129,12 +142,7 @@ class DropboxClient:
                 "Dropbox-API-Arg": api_arg,
             }
 
-            response = requests.post(
-                f"{self.CONTENT_BASE}/files/upload",
-                headers=headers,
-                data=content,
-                timeout=REQUEST_TIMEOUT,
-            )
+            response = self._upload_request(headers, content)
 
             if response.status_code == 200:
                 return response.json(), None
