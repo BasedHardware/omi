@@ -82,7 +82,9 @@ def _eligible(view, uid, cid, source, device, session_id, files):
     """Everything a saved copy depends on, from one snapshot; ``Refused`` otherwise. Re-read by every write."""
     if not device_save_selected(uid):
         raise Refused('off')
-    skipped, _, session, authority, generation = shadow.origin(view, uid, cid, source, device, session_id)
+    skipped, _, session, authority, generation = shadow.origin(
+        view, uid, cid, source, device, session_id, other_session=True
+    )
     if skipped:
         raise Refused(skipped)
     row, user = authority['conversations'][cid], authority['user']
@@ -100,6 +102,12 @@ def _eligible(view, uid, cid, source, device, session_id, files):
     first = session.get('conversation_id')
     if first == cid:
         fits = all(_in_window(row, entry) for entry in files)
+        if fits and row['external_data']['recording_origin_id'] != session_id:
+            # The server bound this id to the recording after another had started it. The id may since have moved on
+            # to a later recording, so the audio may be here only if no other recording of the id can hold it.
+            fits = not recording_time_owner.held_by_another(
+                view, uid, cid, session_id, files, since=row['started_at'].timestamp()
+            )
     else:
         # The id began in an earlier recording. Erasing that one never reaches this archive, so none of its audio may
         # be here.

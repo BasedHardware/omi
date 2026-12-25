@@ -63,8 +63,11 @@ def same_platform(stored, sent) -> bool:
     return bool(platform and separator) and sent.startswith(platform + '_')
 
 
-def origin(view, uid, cid, source, device, session_id):
-    """``(skip reason, session kind, session, authority, generation)``: is the device id the only mismatch?"""
+def origin(view, uid, cid, source, device, session_id, *, other_session=False):
+    """``(skip reason, session kind, session, authority, generation)``: is the device id the only mismatch?
+
+    ``other_session`` also takes an id the recording was not started with, if the server bound it to this recording.
+    """
     authority: dict = {}
     generation = read_batch_owner_snapshot(
         view.client,
@@ -80,11 +83,16 @@ def origin(view, uid, cid, source, device, session_id):
     if row.get('source') != source or not same_platform(stored, device):
         return 'skip_platform', '-', {}, authority, generation
     external = row.get('external_data')
-    if not session_id or not isinstance(external, dict) or external.get('recording_origin_id') != session_id:
+    stored_session = external.get('recording_origin_id') if isinstance(external, dict) else None
+    if not session_id or not stored_session or (stored_session != session_id and not other_session):
         return 'skip_origin', '-', {}, authority, generation
     ref = view.client.collection('users').document(uid).collection('recording_sessions').document(session_id)
     binding = ref.get(transaction=view.transaction, timeout=view.read_budget.timeout(2), retry=None).to_dict() or {}
-    if binding.get('uid') != uid or binding.get('recording_session_id') != session_id:
+    if (
+        binding.get('uid') != uid
+        or binding.get('recording_session_id') != session_id
+        or (stored_session != session_id and binding.get('conversation_id') != cid)
+    ):
         return 'skip_origin', '-', {}, authority, generation
     session = 'bound' if binding.get('conversation_id') == cid else 'rollover'
     if lifecycle_blocked(row) or row.get('private_cloud_sync_enabled') is not True:
