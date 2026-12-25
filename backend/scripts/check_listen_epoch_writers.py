@@ -242,9 +242,13 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Requires status in {processing, completed} (conversation_terminal_title.py:483)',
     ),
-    'backend/database/conversation_tombstones.py::accept_deletion': _writer(
+    'backend/database/conversation_tombstones.py::hide_row': _writer(
         BUMP,
-        'Sets deleted=True on any row (and status=completed if processing) with no in_progress fence (conversation_tombstones.py:143-148)',
+        'Sets deleted=True (and status=completed if processing) on any row with no in_progress fence, inside the accept_deletion or record_deletion transaction',
+        (
+            'backend/database/conversation_tombstones.py::accept_deletion',
+            'backend/database/conversation_tombstones.py::record_deletion',
+        ),
     ),
     'backend/database/conversations.py::claim_conversation_status': _writer(
         BUMP,
@@ -532,9 +536,10 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/routers/conversations.py::delete_conversation': _writer(
         BUMP,
-        'Physically deletes the row (via conversations.py:2411 -> merge_conversations.py:1016 -> database/conversations.py:3689). The accept paths set deleted=True (conversation_tombstones.py:148). No status fence.',
+        'Physically deletes the row (via conversations.py:2411 -> merge_conversations.py:1016 -> database/conversations.py:3689). accept_deletion or record_deletion sets deleted=True first. No status fence.',
         (
             'backend/database/conversations.py::delete_conversation',
+            'backend/database/conversation_tombstones.py::record_deletion',
             'backend/database/conversation_tombstones.py::accept_deletion',
         ),
     ),
@@ -544,8 +549,11 @@ INVENTORY: dict[str, Writer] = {
     ),
     'backend/routers/developer.py::delete_conversation_endpoint': _writer(
         BUMP,
-        'Deletes the row through delete_conversation_and_frame_evidence (developer.py:2739 -> database/conversations.py:3689). There is no in_progress fence. record_deletion (:2730) writes only the tombstone.',
-        'backend/database/conversations.py::delete_conversation',
+        'Deletes the row through delete_conversation_and_frame_evidence (developer.py:2739 -> database/conversations.py:3689). There is no in_progress fence. record_deletion hides the row with its tombstone first.',
+        (
+            'backend/database/conversations.py::delete_conversation',
+            'backend/database/conversation_tombstones.py::record_deletion',
+        ),
     ),
     'backend/routers/enrichment.py::_deliver_task': _writer(
         NOT_LIVE,

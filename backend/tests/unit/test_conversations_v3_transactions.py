@@ -542,6 +542,21 @@ def test_purge_invalidates_custody_and_erases_intakes_before_audio(strict, purge
     assert ('users', 'synthetic', 'deleted_conversations', 'r') in strict.rows
 
 
+def test_purge_hides_a_retained_donor_with_its_tombstone(strict):
+    donor = ('users', 'synthetic', 'conversations', 'donor')
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'claims': [],
+        'v3_audio_purge_pending': True,
+        store.AUDIO_PURGE_DONORS_FIELD: ['donor'],
+    }
+    strict.rows[donor] = {'sync_merged_into': 'r', 'v3_audio_erased': True}
+    assert store.claim_audio_purge('synthetic', 'r', firestore_client=strict)
+    assert ('users', 'synthetic', 'deleted_conversations', 'donor') in strict.rows
+    assert strict.rows[donor]['deleted'] is True
+
+
 def test_purge_without_custody_is_unchanged(strict, purge_world):
     strict.rows[R] = {'recording': True, 'status': 'completed', 'claims': [], 'v3_audio_purge_pending': True}
     before = _purge_count('custody_invalidated')
@@ -1215,6 +1230,7 @@ def test_no_hold_lands_between_canonical_and_prefix_deletes(strict, purge_world,
 
     monkeypatch.setattr(storage.audio_packs, 'delete_conversation', delete_packs)
     monkeypatch.setattr(storage, 'delete_privacy_conversation_audio', REAL_DELETE_PRIVACY_AUDIO)
+    monkeypatch.setattr('database.merged_sources.claim', lambda uid, cid, listed, **_: list(listed))
     acquired = []
     real_acquire = legal_holds.acquire_destructive_operation
 

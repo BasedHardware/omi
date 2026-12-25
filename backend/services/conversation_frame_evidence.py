@@ -7,6 +7,7 @@ from collections.abc import Callable
 
 import database.conversations as conversations_db
 import database.frame_requests as frame_requests_db
+from database import merged_sources
 from utils.retrieval.frame_request_storage import (
     delete_frame_request_pixels_for_user,
     download_frame_request_pixels,
@@ -73,10 +74,11 @@ def delete_conversation_and_frame_evidence(
         conversation = conversations_db.get_conversation_raw_snapshot(uid, conversation_id) or {}
     except Exception:
         raise object_lake.LakeFetchError('Lake conversation inventory unavailable') from None
-    source_ids = [sid for sid in (conversation.get("sync_merged_from") or []) if sid != conversation_id]
+    # A listed source that has moved on to another conversation stays, with its row and its files.
+    source_ids = merged_sources.claim(uid, conversation_id, conversation.get("sync_merged_from") or [])
     lake_wipe.purge_conversation_lake_objects(uid, conversation_id, source_ids)
     if default_deleter is not None:
-        default_deleter(uid, conversation_id, conversation_row=conversation)
+        default_deleter(uid, conversation_id, conversation_row={**conversation, "sync_merged_from": source_ids})
     else:
         deleter(uid, conversation_id)
     for storage_id in storage_ids:
