@@ -103,6 +103,24 @@ void main() {
     }
   });
 
+  test('a finished boot stays finished after a long session of journal entries', () async {
+    final directory = await Directory.systemTemp.createTemp('boot-recovery-');
+    try {
+      final journal = BootJournal(documents: () async => directory);
+      await journal.record('boot', 'begin');
+      await journal.record('resolve_auth', 'completed');
+      await journal.record('boot', 'completed');
+      for (var i = 0; i < BootJournal.capacity * 2; i++) {
+        await journal.record('flutter_error', 'observed');
+      }
+      expect(await journal.read(), hasLength(BootJournal.capacity));
+      await recovery.countInterruptedBoot(journal);
+      expect(recovery.count, 0);
+    } finally {
+      await deleteTempDirQuietly(directory);
+    }
+  });
+
   test('interrupted boot retains its failed stage attribution', () async {
     final directory = await Directory.systemTemp.createTemp('boot-recovery-');
     try {
