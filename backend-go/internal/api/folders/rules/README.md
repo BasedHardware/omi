@@ -18,7 +18,7 @@ the handlers and, inside the write transaction, by `internal/adapters/folderstor
 | Re-homed conversations go to the named folder, else the first other default, else nowhere | `TestRehomeTargetIsTheNamedFolderThenTheFirstOtherDefaultThenNowhere` |
 | Unknown reorder ids are reported in request order | `TestUnknownIDsKeepRequestOrder` |
 | A conversation is movable only when it exists, is not a recording, is not deleted and is not locked | `TestAConversationIsMovableOnlyWhenItExistsIsFinishedAndIsNotLocked` |
-| A conversation is counted only when `discarded` is exactly false | `TestAConversationIsCountedOnlyWhenDiscardedIsExactlyFalseAndNotDeleted` |
+| A conversation is counted only when `discarded` is exactly false and it is not marked `deleted` | `TestAConversationIsCountedOnlyWhenDiscardedIsExactlyFalseAndNotDeleted` |
 | A single move recounts the folder left and the folder entered, once per mention | `TestASingleMoveRecountsTheFolderLeftAndTheFolderEntered` |
 | A bulk move recounts each affected folder once, and its bound keeps it in one commit | `TestABulkMoveRecountsEveryAffectedFolderOnce` |
 | Request bodies are refused with the Python validator's location and type | `TestRequestBodiesAreRefusedLikeThePythonModels` |
