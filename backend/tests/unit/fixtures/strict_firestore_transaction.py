@@ -219,6 +219,8 @@ class StrictFirestoreDocument:
                 ['stripe_customer_id', 'subscription', 'stripe_renewal_state', 'subscription_promo'],
                 ['v3_recording_ids'],
                 ['claims', 'deleted_spans', 'deleted', 'is_locked'],
+                ['claims', 'v3_beside_deleted_spans'],
+                ['v3_deleted_line_ids'],
                 ['v3_manual_end', 'deleted', 'v3_finish_requested', 'v3_finalization_finish_observed_at'],
                 [
                     'v3_process_pending',
@@ -356,6 +358,7 @@ class StrictFirestoreDocument:
                     'structured',
                 ],
                 ['started_at', 'finished_at', 'discarded', 'deleted', 'sync_merged_into'],
+                ['started_at', 'finished_at', 'deleted', 'structured', 'v3_notes_written', 'summary_covers_through'],
                 [
                     'started_at',
                     'finished_at',
@@ -399,7 +402,9 @@ class StrictFirestoreDocument:
                     "are supported"
                 )
             data = _field_mask(data, field_paths)
-        return StrictFirestoreSnapshot(data)
+        snapshot = StrictFirestoreSnapshot(data)
+        snapshot.reference = self
+        return snapshot
 
     def create(self, data: dict[str, Any]) -> None:
         _assert_storable(data)
@@ -786,6 +791,7 @@ class StrictFirestore:
             ['folder_id'],
             ['v3_pending'],
             ['v3_pending', 'v3_pending_since'],
+            ['started_at', 'finished_at', 'deleted', 'structured', 'v3_notes_written', 'summary_covers_through'],
         ):
             raise UnsupportedFirestoreOperationError('unsupported BatchGet field mask')
         snapshots = []

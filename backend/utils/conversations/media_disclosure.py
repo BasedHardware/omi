@@ -8,7 +8,13 @@ from google.api_core.exceptions import GoogleAPICallError, RetryError
 from database import conversation_tombstones
 from database._client import get_firestore_client
 from database.batch_account_authority_schema import recording_policy_denies
-from database.conversation_disclosure import disclose, project_intervals, recorded_no_speech, transcript_fits_card
+from database.conversation_disclosure import (
+    CLEAN_OF,
+    disclose,
+    project_intervals,
+    recorded_no_speech,
+    transcript_fits_card,
+)
 from utils.conversations import pre_pairing_quarantine as pairing
 
 PAIRING_FIELDS = (
@@ -89,6 +95,8 @@ def _valid_id(value: object) -> TypeGuard[str]:
 # Where the card is in the pipeline, never what was said: without it a client shows a recording
 # that is still going as finished, and stops asking for news.
 STATE_FIELDS = ('tile_state', 'home_step', 'v3_derived')
+# What the notes of a card say, without the tasks, events and claims that other readers act on.
+_NOTES = ('title', 'overview', 'sections', 'emoji', 'category')
 
 
 class IntervalView(dict[str, Any]):
@@ -102,12 +110,17 @@ def _windows(
     allowed: list[_Window],
     removed: list[_Window],
     reach: list[_Window],
+    clean_of: object,
+    clean: list[_Window],
 ) -> bool:
     claims = source.get('claims', [])
     deleted = source.get('deleted_spans', [])
     if not isinstance(claims, list) or not isinstance(deleted, list):
         raise ValueError
-    removed.extend(_interval(span) for span in deleted)
+    for span in deleted:
+        removed.append(_interval(span))
+        if isinstance(clean_of, list) and span.get('conversation_id') in clean_of:
+            clean.append(removed[-1])
     mine: list[_Window] = []
     for claim in claims:
         if not isinstance(claim, dict) or not _valid_id(claim.get('conversation_id')):
@@ -147,6 +160,21 @@ def _claimed(segments: object, origin: datetime, windows: list[_Window]) -> bool
     return all(any(a <= line['start'] and line['end'] <= b for a, b in bounds) for line in segments)
 
 
+def _merged(windows: list[_Window], start: datetime, end: datetime) -> list[_Window]:
+    """Ownership is continuous across touching windows; what is left between two is a boundary."""
+    intervals: list[_Window] = []
+    for left, right in sorted(windows):
+        if left >= end or right <= start:
+            continue
+        left, right = max(left, start), min(right, end)
+        if intervals and left <= intervals[-1][1]:
+            previous, last = intervals[-1]
+            intervals[-1] = (previous, max(last, right))
+        else:
+            intervals.append((left, right))
+    return intervals
+
+
 def _project(
     row: dict[str, Any],
     allowed: list[_Window],
@@ -154,6 +182,7 @@ def _project(
     withheld: bool,
     reach: list[_Window],
     elsewhere: list[dict[str, Any]],
+    clean: list[_Window],
 ) -> dict[str, Any] | None:
     if not allowed:
         return None
@@ -165,28 +194,25 @@ def _project(
         return [dict(start=a, end=b) for a, b in windows]
 
     cuts = [(a, b) for a, b in removed if a < end and b > start]
-    # Ownership is continuous across touching claims. A gap is a boundary even if no
-    # stored word happens to cross it, unless it is only the pause between two recordings.
-    intervals: list[_Window] = []
-    for left, right in sorted(allowed):
-        if left >= end or right <= start:
-            continue
-        left, right = max(left, start), min(right, end)
-        if intervals and left <= intervals[-1][1]:
-            previous, last = intervals[-1]
-            intervals[-1] = (previous, max(last, right))
-        else:
-            intervals.append((left, right))
+    # A gap is a boundary even if no stored word happens to cross it, unless it is only the
+    # pause between two recordings.
+    intervals = _merged(allowed, start, end)
     if not intervals:
         return None
+
+    def whole(owned: list[_Window]) -> bool:
+        return (
+            owned[0][0] == start
+            and owned[-1][1] == end
+            and all(_is_pause(a[1], b[0], reach) for a, b in zip(owned, owned[1:]))
+            # Joining across a pause needs a card no other conversation claims any part of.
+            and (len(owned) == 1 or not any(_touches(claim, start, end) for claim in elsewhere))
+            and not withheld
+        )
+
     segments = row.get('transcript_segments')
     if (
-        intervals[0][0] == start
-        and intervals[-1][1] == end
-        and all(_is_pause(a[1], b[0], reach) for a, b in zip(intervals, intervals[1:]))
-        # Joining across a pause needs a card no other conversation claims any part of.
-        and (len(intervals) == 1 or not any(_touches(claim, start, end) for claim in elsewhere))
-        and not withheld
+        whole(intervals)
         and not cuts
         and (
             recorded_no_speech(row)
@@ -200,6 +226,14 @@ def _project(
         return None
     view = IntervalView(result.row, structured={'title': '', 'overview': ''})
     view.update({k: row[k] for k in ('visibility', 'source', 'discarded', *STATE_FIELDS) if k in row})
+    # The title and summary were written again without the deleted words, and every stored line is shown.
+    if (
+        all(removed.count(cut) == clean.count(cut) for cut in cuts)
+        and isinstance(segments, list)
+        and len(result.row['transcript_segments']) == len(segments)
+        and whole(_merged([*allowed, *clean], start, end))
+    ):
+        view['structured'].update({k: v for k, v in (row.get('structured') or {}).items() if k in _NOTES})
     return view
 
 
@@ -308,6 +342,7 @@ def project_card(
         reach: list[_Window] = []
         shared: list[_Window] = []
         elsewhere: list[dict[str, Any]] = []
+        clean: list[_Window] = []
         redirects: dict[str, str] = {}
         withheld = uncertain = False
         for rid in dict.fromkeys(ids):
@@ -318,7 +353,7 @@ def project_card(
                 # An unavailable source can only be isolated with authoritative bounds.
                 removed.append(_interval(dict(start=source.get('started_at'), end=source.get('finished_at'))))
                 withheld = True
-            elif not _windows(source, cid, others, allowed, removed, reach):
+            elif not _windows(source, cid, others, allowed, removed, reach, row.get(CLEAN_OF), clean):
                 uncertain = True
             elif _valid_id(target := source.get('id')) and target != rid:
                 redirects[rid] = target
@@ -343,7 +378,7 @@ def project_card(
                 not withheld and start and end and not any(a < end and b > start for a, b in removed)
             )
             return _owner_text(row) if owner and clear else None
-        view = _project(row, [*allowed, *shared], removed, withheld, reach, elsewhere)
+        view = _project(row, [*allowed, *shared], removed, withheld, reach, elsewhere, clean)
         if view is row and resolved_merges is not None:
             resolved_merges.update(redirects)
         return view

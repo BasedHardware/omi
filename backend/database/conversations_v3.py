@@ -60,6 +60,7 @@ from database.conversations_v3_row_codec import (
 )
 from database import conversations_v3_commit_cost as commit_cost
 from database import conversations_v3_collisions as collisions
+from database.conversations_v3_beside_deletion import clean_neighbours
 from database.conversations_v3_finish_predecessors import attach as attach_finish_predecessors
 from database.conversations_v3_home_owners import NeighbourUpdates, attach as attach_home_owners, validate_final_patches
 from database.conversations_v3_undo_removals import removal_ref
@@ -3233,8 +3234,9 @@ def release_claims(uid, row, *, firestore_client=None):
                     and recording.get('status') == 'completed',
                 },
             )
+        return ids
 
-    remove(client.transaction())
+    clean_neighbours(client, coll, uid, row['id'], remove(client.transaction()) or ())
 
 
 # Fields the backfill conversion (and the claim/purge machinery that follows it) may write on a
