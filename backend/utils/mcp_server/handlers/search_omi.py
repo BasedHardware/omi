@@ -120,7 +120,7 @@ class _Reader:
                 self.uid, query, limit=_FACTS * 2, similarity_ranked=True, any_word=True
             )
         except HTTPException as exc:
-            raise_tool_error_from_http(exc)
+            return self._without_facts(exc)
         rows = [match.memory.model_dump() for match in found]
         scores = score_documents(plan, [Document(row['id'], '', row['content']) for row in rows])
         floor = max(scores, default=0.0) * _FACT_SHARE_OF_BEST
@@ -133,13 +133,20 @@ class _Reader:
         order = [mid for _, _, mid in ranked] + [m.memory.id for m in found if m.score > 0]
         return [self._fact(by_id[mid]) for mid in list(dict.fromkeys(order))[:_FACTS]]
 
+    def _without_facts(self, exc: HTTPException) -> List[Dict[str, Any]]:
+        """Memory reads are throttled per process; the rest of the answer should not go with them."""
+        if exc.status_code != 503:
+            raise_tool_error_from_http(exc)
+        self.not_searched.append('facts (busy, ask again shortly)')
+        return []
+
     def newest_facts(self) -> List[Dict[str, Any]]:
         if not self.may('memories.read', 'facts'):
             return []
         try:
             page = MemoryService(db_client=db).read_page(self.uid, limit=_NOW_FACTS)
         except HTTPException as exc:
-            raise_tool_error_from_http(exc)
+            return self._without_facts(exc)
         return [self._fact(memory.model_dump()) for memory in page.memories]
 
     def _fact(self, row: Dict[str, Any]) -> Dict[str, Any]:

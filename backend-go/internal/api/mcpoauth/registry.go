@@ -98,10 +98,18 @@ func (r registry) scope(name string) string {
 }
 
 // list is the tools/list payload for a credential holding scopes, in registry order.
+// hidden reports whether a retired tool stays out of the list. A connection whose scopes do not
+// cover the replacement keeps seeing the old tool.
+func (r registry) hidden(t ToolSpec, scopes []string) bool {
+	return t.Lifecycle == LifecycleRetired && !slices.ContainsFunc(r.Tools, func(other ToolSpec) bool {
+		return other.Name == t.Replacement && !slices.Contains(scopes, other.Scope)
+	})
+}
+
 func (r registry) list(scopes []string) []json.RawMessage {
 	entries := []json.RawMessage{}
 	for _, t := range r.Tools {
-		if t.Gate == "" && t.Lifecycle != LifecycleRetired && slices.Contains(scopes, t.Scope) {
+		if t.Gate == "" && !r.hidden(t, scopes) && slices.Contains(scopes, t.Scope) {
 			entries = append(entries, t.Entry)
 		}
 	}

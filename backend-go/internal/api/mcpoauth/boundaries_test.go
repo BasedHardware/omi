@@ -118,6 +118,11 @@ func TestWire(t *testing.T) {
 	contains(t, f.request(t, "POST", path, "limited", list, 400, "Mcp-Protocol-Version", version), "-32602")
 	if reg, err := loadRegistry(registryGen); err != nil || len(reg.list(supported())) != 23 {
 		t.Fatal("tool registry", err)
+	} else {
+		tools := fmt.Sprintf("%s", reg.list([]string{"memories.read"}))
+		if !strings.Contains(tools, `"search_memories"`) || strings.Contains(tools, `"search_omi"`) {
+			t.Fatal("a connection that may read only memories must keep its search")
+		}
 	}
 }
 func TestFailedCallback(t *testing.T) {

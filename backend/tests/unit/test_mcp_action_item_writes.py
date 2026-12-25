@@ -155,6 +155,7 @@ from fastapi import HTTPException  # noqa: E402
 import utils.mcp_action_items as actions  # noqa: E402  (module under test)
 from routers import mcp as rest  # noqa: E402
 from routers import mcp_sse as sse  # noqa: E402
+from utils.mcp_server.registry import TOOL_SPECS  # noqa: E402
 
 NOW = datetime(2026, 6, 11, tzinfo=timezone.utc)
 UID = "user-1"
@@ -640,7 +641,7 @@ class TestSseDispatch:
 
 class TestToolRegistration:
     def test_write_tools_listed_with_scopes(self):
-        by_name = {t['name']: t for t in sse.MCP_TOOLS}
+        by_name = {spec.name: spec.list_entry() for spec in TOOL_SPECS}
         for name in ['create_action_item', 'complete_action_item', 'update_action_item', 'delete_action_item']:
             assert name in by_name
             assert by_name[name]['securitySchemes'] == sse.ACTION_ITEMS_WRITE_SECURITY

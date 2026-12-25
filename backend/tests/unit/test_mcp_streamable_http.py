@@ -50,7 +50,7 @@ from utils.mcp_server.versions import (
 ALL_SCOPES = list(MCP_SUPPORTED_SCOPES)
 
 EXPECTED_TOOL_ORDER = [
-    "get_user_profile",
+    "search_omi",
     "get_memories",
     "create_memory",
     "create_memories",
@@ -60,18 +60,13 @@ EXPECTED_TOOL_ORDER = [
     "get_deleted_conversations",
     "get_conversation_by_id",
     "get_conversations_by_ids",
-    "search_memories",
-    "search_conversations",
     "search_transcripts",
-    "search_x_posts",
     "get_x_posts",
     "get_action_items",
-    "search_action_items",
     "create_action_item",
     "complete_action_item",
     "update_action_item",
     "delete_action_item",
-    "get_goals",
     "get_chat_messages",
     "get_people",
     "rename_person",
@@ -83,6 +78,14 @@ EXPECTED_TOOL_ORDER = [
 
 # Representative handler results exercising every success output schema.
 FAKE_SUCCESS = {
+    "search_omi": {
+        "facts": [{"id": "m1", "text": "t", "date": None}],
+        "conversations": [],
+        "tasks": [],
+        "goals": [],
+        "timezone": "UTC",
+        "note": "n",
+    },
     "process_recent_conversations": {"status": "processing", "ready": False, "promoted": 1, "has_more": False},
     "get_user_profile": {
         "profile_text": "p",
@@ -311,7 +314,7 @@ class TestStateless2026:
         result = response["result"]
         assert result["resultType"] == "complete"
         assert result["_meta"][META_SERVER_INFO] == SERVER_INFO
-        assert len(result["tools"]) == len(TOOL_SPECS) - 1
+        assert len(result["tools"]) == len(EXPECTED_TOOL_ORDER) - 1
         assert "process_recent_conversations" not in {tool["name"] for tool in result["tools"]}
         assert result["ttlMs"] == TOOLS_LIST_TTL_MS == 3_600_000
         assert result["cacheScope"] == TOOLS_LIST_CACHE_SCOPE == "private"
@@ -807,11 +810,11 @@ class TestUnknownsAndScope:
         response = mcp_transport.handle_mcp_message(auth, _msg("tools/list"))
         names = {tool["name"] for tool in response["result"]["tools"]}
         assert names == {
+            "search_omi",
             "get_conversations",
             "get_deleted_conversations",
             "get_conversation_by_id",
             "get_conversations_by_ids",
-            "search_conversations",
             "search_transcripts",
             "get_daily_summaries",
         }

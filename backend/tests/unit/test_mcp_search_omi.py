@@ -13,7 +13,8 @@ from testing.evals import mcp_ten_questions as person
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import search_omi
 from utils.mcp_server.payloads import tool_result_payload
-from utils.mcp_server.registry import TOOLS_BY_NAME, execute_tool
+from utils.mcp_server.registry import TOOLS_BY_NAME, execute_tool, listed_tools
+from utils.memory.read_resilience import MemoryReadAdmissionDenied
 
 
 @pytest.fixture(autouse=True)
@@ -110,6 +111,15 @@ def test_the_memory_scope_alone_is_not_the_memory_grant(monkeypatch):
     assert found['facts'] == [] and 'facts' in found['not_searched']
 
 
+def test_busy_facts_do_not_take_the_rest_of_the_answer_with_them(monkeypatch):
+    def busy(*_args, **_kwargs):
+        raise MemoryReadAdmissionDenied()
+
+    monkeypatch.setattr(search_omi.MemoryService, 'search', busy)
+    found = ask(query='Marcus')
+    assert found['conversations'] and 'facts (busy, ask again shortly)' in found['not_searched']
+
+
 def test_a_locked_conversation_gives_away_neither_summary_nor_words(monkeypatch):
     real = search_omi.search_conversation_hits
 
@@ -131,6 +141,12 @@ def test_bad_requests_are_named():
         with pytest.raises(ToolExecutionError) as error:
             ask(**arguments)
         assert error.value.code == -32602
+
+
+def test_a_memories_only_connection_keeps_its_own_search():
+    names = {tool['name'] for tool in listed_tools(['memories.read'])}
+    assert 'search_memories' in names and 'search_omi' not in names
+    assert 'search_memories' not in {tool['name'] for tool in listed_tools(['memories.read', 'conversations.read'])}
 
 
 def test_older_clients_can_still_call_a_retired_tool():

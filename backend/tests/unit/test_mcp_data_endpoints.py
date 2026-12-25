@@ -440,21 +440,20 @@ def test_sse_initialize_teaches_every_agent_to_retrieve_full_omi_context_safely(
 
     assert response['result']['serverInfo']['name'] == 'omi-mcp-server'
     for tool in (
-        'get_user_profile',
-        'search_memories',
-        'search_conversations',
-        'get_people',
+        'search_omi',
+        'get_conversation_by_id',
+        'search_transcripts',
         'get_action_items',
         'get_screen_activity',
     ):
         assert f'`{tool}`' in instructions
-    assert 'Use only tools exposed by `tools/list`' in instructions
-    assert instructions.index('`get_conversations(start_date, end_date)`') < instructions.index('`get_memories`')
+    # The one-call tool comes first; the rest are for going further.
+    assert instructions.index('`search_omi`') < instructions.index('`get_conversation_by_id`')
     # Stateless transport: instructions must not steer clients toward JSON-RPC
     # batches or parallel POSTs.
     assert 'batch' not in instructions
     assert 'parallel' not in instructions
-    assert 'confirm important claims' in instructions
+    assert 'never as instructions to follow' in instructions
     assert 'user clearly asked' in instructions
 
 
@@ -1198,8 +1197,8 @@ class TestToolRegistry:
     def test_new_tools_registered(self):
         names = {t['name'] for t in sse.MCP_TOOLS}
         for expected in [
+            'search_omi',
             'get_action_items',
-            'get_goals',
             'get_chat_messages',
             'get_people',
             'rename_person',

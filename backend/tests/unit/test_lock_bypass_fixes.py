@@ -997,9 +997,9 @@ class TestMcpSseLockRedaction:
 
     def test_mcp_sse_search_memories_schema_documents_limit_bounds(self):
         """MCP clients should see the same limit bounds enforced by execute_tool."""
-        from routers.mcp_sse import MCP_TOOLS
+        from utils.mcp_server.registry import TOOLS_BY_NAME
 
-        search_memories = next(tool for tool in MCP_TOOLS if tool['name'] == 'search_memories')
+        search_memories = TOOLS_BY_NAME['search_memories'].list_entry()
         limit_schema = search_memories['inputSchema']['properties']['limit']
 
         assert limit_schema['minimum'] == 1

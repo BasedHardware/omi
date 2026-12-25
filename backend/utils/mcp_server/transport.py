@@ -53,8 +53,7 @@ from utils.mcp_server.payloads import (
     tool_result_payload as _tool_result_payload,
 )
 from utils.mcp_server.registry import (
-    MCP_TOOLS,
-    TOOLS_BY_NAME,
+    listed_tools,
     TOOL_REQUIRED_SCOPE,
     execute_tool,
     spec_for_tool,
@@ -122,19 +121,9 @@ def _protocol_error_response(msg_id: Any, exc: JsonRpcProtocolError) -> Dict[str
 
 
 def _tools_for_scopes(scopes: List[str]) -> List[Dict[str, Any]]:
-    scope_set = set(scopes)
     from config.demand_processing import tool_enabled
 
-    return [
-        (
-            TOOLS_BY_NAME[tool['name']].list_entry()
-            if tool['name'] in {'get_conversation_by_id', 'get_conversations_by_ids'}
-            else tool
-        )
-        for tool in MCP_TOOLS
-        if TOOL_REQUIRED_SCOPE.get(tool["name"]) in scope_set
-        and (tool['name'] != 'process_recent_conversations' or tool_enabled())
-    ]
+    return [tool for tool in listed_tools(scopes) if tool['name'] != 'process_recent_conversations' or tool_enabled()]
 
 
 def require_tool_scope(auth_context: MCPAuthContext, tool_name: str) -> None:

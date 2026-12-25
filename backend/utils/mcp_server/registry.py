@@ -8,7 +8,7 @@ metadata, but its response contracts stay its own.
 
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from models.conversation_enums import CategoryEnum
 from models.memories import MemoryCategory
@@ -195,6 +195,7 @@ class ToolSpec:
     rate_bucket: Optional[str]
     handler: ToolHandler
     # A retired tool leaves tools/list but still answers: AI apps keep a tool list they fetched earlier.
+    # A connection whose scopes do not cover the replacement keeps seeing the old tool.
     # ``replacement`` names the tool to use instead; the handler can go after RETIRED_TOOL_SUNSET.
     replacement: Optional[str] = None
 
@@ -1614,6 +1615,15 @@ TOOL_REQUIRED_SCOPE: Dict[str, str] = {spec.name: spec.scope for spec in TOOL_SP
 MCP_TOOLS: List[Dict[str, Any]] = [spec.list_entry() for spec in TOOL_SPECS if not spec.retired]
 
 WRITE_OPERATION_NONE = _READ
+
+
+def listed_tools(scopes: Iterable[str]) -> List[Dict[str, Any]]:
+    held = set(scopes)
+    return [
+        spec.list_entry()
+        for spec in TOOL_SPECS
+        if spec.scope in held and not (spec.replacement and TOOLS_BY_NAME[spec.replacement].scope in held)
+    ]
 
 
 def spec_for_tool(tool_name: object) -> Optional[ToolSpec]:
