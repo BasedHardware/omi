@@ -9,14 +9,19 @@ from uuid import uuid4
 
 from google.cloud import firestore_v1 as firestore
 
-from config.go_batch import production_session_cohort, step0_session_cohort_contains, workerd_endpoint, workerd_url
+from config.go_batch import (
+    go_refuses_id,
+    production_session_cohort,
+    step0_session_cohort_contains,
+    workerd_endpoint,
+    workerd_url,
+)
 from database.account_deletion_policy import account_deletion_blocks_access, normalize_account_deletion_status
 from database.batch_account_authority_schema import (
     PRIVACY_COLLECTION,
     data_protection_denies,
     account_recording_policy_denies,
 )
-from database.go_conversation_purge import go_refuses_id
 
 logger = logging.getLogger(__name__)
 PATH = '/internal/batch/privacy'
