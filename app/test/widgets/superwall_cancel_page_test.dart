@@ -315,6 +315,82 @@ void main() {
     expect(harness.asked, ['offer:other']);
   });
 
+  group('longer trial', () {
+    final end = _at(const Duration(days: 28));
+    final longer = wire.GeneratedCancelFlowOfferResponse(
+      experiment: 'cancel-trial-extension',
+      arm: 'extend_offer',
+      offer: 'trial_to_30',
+      group: 'yearly_trial',
+      trialEnd: end,
+      renewalAmount: 26991,
+      chargeDate: end,
+      currency: 'usd',
+    );
+    final step = find.byType(CancelTrialOfferStep);
+
+    Future<(_Harness, Future<Map<String, Object>?>)> openStep(WidgetTester tester) async {
+      final harness = await open(tester, _trial())
+        ..test = longer;
+      expect(await ask(tester, harness, SuperwallCancelPage.offerCallback, {'reason': 'other'}), {'offer': 'none'});
+      expect(exposures, [('cancel-trial-extension', 'offer')]);
+      final answer = harness.callbacks.onCallback(SuperwallCancelPage.confirmCallback, {'reason': 'other'});
+      await tester.pumpAndSettle();
+      expect(step, findsOneWidget);
+      expect(find.textContaining(r'$269.91'), findsOneWidget);
+      expect(harness.usage.cancels, isEmpty);
+      return (harness, answer);
+    }
+
+    testWidgets('Cancel Subscription opens it, and taking it closes the whole flow', (tester) async {
+      final (harness, answer) = await openStep(tester);
+      harness.acceptOk = false;
+      await tester.tap(find.byKey(const ValueKey('cancel_trial_offer_accept')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('cancel_trial_offer_error')), findsOneWidget);
+      harness.acceptOk = true;
+      await tester.tap(find.byKey(const ValueKey('cancel_trial_offer_accept')));
+      await tester.pumpAndSettle();
+      expect(await answer, isEmpty);
+      expect(harness.asked, ['offer:other', 'accept:other', 'accept:other']);
+      expect(harness.result, isFalse);
+      expect(harness.usage.cancels, isEmpty);
+      expect(superwallScreen, findsNothing);
+      expect(step, findsNothing);
+    });
+
+    testWidgets('cancelling from it cancels and closes the whole flow', (tester) async {
+      final (harness, answer) = await openStep(tester);
+      await tester.tap(find.byKey(const ValueKey('cancel_trial_offer_cancel')));
+      await tester.pumpAndSettle();
+      expect(await answer, isEmpty);
+      expect(harness.usage.cancels, [('other', null)]);
+      expect(harness.result, isTrue);
+      expect(superwallScreen, findsNothing);
+    });
+
+    testWidgets('back returns to the Superwall screen with nothing changed', (tester) async {
+      final (harness, answer) = await openStep(tester);
+      Navigator.of(tester.element(step)).pop();
+      await tester.pumpAndSettle();
+      expect(await answer, {'dismissed': true});
+      expect(superwallScreen, findsOneWidget);
+      expect(harness.result, 'open');
+      expect(harness.usage.cancels, isEmpty);
+    });
+
+    testWidgets('control cancels at once', (tester) async {
+      final harness = await open(tester, _trial())
+        ..test =
+            const wire.GeneratedCancelFlowOfferResponse(experiment: 'cancel-trial-extension', arm: 'extend_control');
+      await ask(tester, harness, SuperwallCancelPage.offerCallback, {'reason': 'other'});
+      expect(exposures, [('cancel-trial-extension', 'control')]);
+      expect(await ask(tester, harness, SuperwallCancelPage.confirmCallback, {'reason': 'other'}), isEmpty);
+      expect(harness.usage.cancels, [('other', null)]);
+      expect(step, findsNothing);
+    });
+  });
+
   testWidgets('no answer from the server shows no offer and records nothing', (tester) async {
     final harness = await open(tester, _trial())
       ..test = null;

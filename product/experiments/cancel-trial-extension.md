@@ -1,7 +1,7 @@
 # Pre-registration: a longer trial for trial cancellers (`cancel-trial-extension`)
 
 **Status.** Built and off. There is no rule in the Omi flag store. A longer free trial is a condition of sale, so it
-starts only on Nik's own yes. Asked for by Anton Krokhmalyuk on 2026-12-25, who approved the screens.
+starts only on Nik's own yes. Asked for by Omi's experiments consultant on 2026-12-25, who approved the screens.
 
 **Question.** Do trial cancellers become paying subscribers more often when the cancel flow offers a longer trial?
 
@@ -30,4 +30,4 @@ It leaves `cancel_at_period_end` alone. Once per Stripe customer, ever, with the
 
 **Kill switch.** Set the rule inactive. Trials already extended keep their new end date.
 
-**Owner.** Subscription. Created 2026-12-25. Review by 2027-01-25.
+**Owner.** Goal: Churn. Created 2026-12-25. Review by 2027-01-25.

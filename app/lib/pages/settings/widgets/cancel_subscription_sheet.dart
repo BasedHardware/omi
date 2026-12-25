@@ -399,7 +399,7 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     setState(() => _error = null);
     routeToPage(
       context,
-      _CancelTrialOfferStep(
+      CancelTrialOfferStep(
         offer: offer,
         onAccept: () async {
           await _acceptTestOffer();
@@ -569,20 +569,20 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
   }
 }
 
-/// The longer trial, after Cancel Subscription. The last step below it owns both writes; each callback returns the
+/// The longer trial, after Cancel Subscription. The step below it owns both writes; each callback returns the
 /// failure to show here, and on success the whole flow closes.
-class _CancelTrialOfferStep extends StatefulWidget {
-  const _CancelTrialOfferStep({required this.offer, required this.onAccept, required this.onCancel});
+class CancelTrialOfferStep extends StatefulWidget {
+  const CancelTrialOfferStep({super.key, required this.offer, required this.onAccept, required this.onCancel});
 
   final CancelFlowTestOffer offer;
   final Future<String?> Function() onAccept;
   final Future<String?> Function() onCancel;
 
   @override
-  State<_CancelTrialOfferStep> createState() => _CancelTrialOfferStepState();
+  State<CancelTrialOfferStep> createState() => _CancelTrialOfferStepState();
 }
 
-class _CancelTrialOfferStepState extends State<_CancelTrialOfferStep> {
+class _CancelTrialOfferStepState extends State<CancelTrialOfferStep> {
   bool _accepting = false;
   bool _cancelling = false;
   String? _error;
