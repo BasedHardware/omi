@@ -31,7 +31,7 @@ public final class OmiParakeetTranscriber: NSObject, OmiStreamingTranscriber, UR
     let task = session.webSocketTask(with: apiURL)
     self.task = task
     task.resume()
-    receiveLoop()
+    receiveLoop(task)
   }
 
   public func appendPcm(_ data: Data) {
@@ -43,16 +43,20 @@ public final class OmiParakeetTranscriber: NSObject, OmiStreamingTranscriber, UR
 
   public func stop() {
     queue.async { [weak self] in
-      self?.task?.send(.string("finalize")) { _ in }
-      self?.task?.cancel(with: .goingAway, reason: nil)
-      self?.session?.invalidateAndCancel()
-      self?.task = nil
-      self?.session = nil
+      guard let self, let task = self.task, let session = self.session else { return }
+      self.task = nil
+      self.session = nil
+      task.send(.string("finalize")) { _ in }
+      // The last words arrive after this message.
+      self.queue.asyncAfter(deadline: .now() + 5) {
+        task.cancel(with: .goingAway, reason: nil)
+        session.invalidateAndCancel()
+      }
     }
   }
 
-  private func receiveLoop() {
-    task?.receive { [weak self] result in
+  private func receiveLoop(_ task: URLSessionWebSocketTask) {
+    task.receive { [weak self] result in
       guard let self else { return }
       switch result {
       case .failure:
@@ -68,7 +72,7 @@ public final class OmiParakeetTranscriber: NSObject, OmiStreamingTranscriber, UR
             self.onTranscript(t)
           }
         }
-        self.receiveLoop()
+        self.receiveLoop(task)
       }
     }
   }
