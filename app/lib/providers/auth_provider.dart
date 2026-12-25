@@ -23,7 +23,7 @@ import 'package:omi/services/siri_integration.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/notifications.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
-import 'package:omi/utils/auth/finish_account_deletion.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -52,7 +52,8 @@ Future<ProviderLinkResult?> completeProviderLinkAndMigrate({
 }
 
 class AuthenticationProvider extends BaseProvider {
-  FirebaseAuth get _auth => FirebaseAuth.instance;
+  final FirebaseAuth? _testAuth;
+  FirebaseAuth get _auth => _testAuth ?? FirebaseAuth.instance;
 
   User? _user;
   User? get user => _user;
@@ -120,7 +121,12 @@ class AuthenticationProvider extends BaseProvider {
   AuthSessionExpirationReason? get sessionExpirationReason => _sessionExpirationReason;
   int get sessionExpirationGeneration => _sessionExpirationGeneration;
 
-  AuthenticationProvider({bool initializeListeners = true}) {
+  AuthenticationProvider(
+      {bool initializeListeners = true,
+      @visibleForTesting FirebaseAuth? auth,
+      @visibleForTesting AccountDeletionApi deletionApi = const AccountDeletionApi()})
+      : _testAuth = auth,
+        _deletionApi = deletionApi {
     if (initializeListeners) _initializeAuthListeners();
   }
 
@@ -128,6 +134,7 @@ class AuthenticationProvider extends BaseProvider {
   String _startupUid = '';
   String? _deletionStatusUid;
   Future<ApiResult<AccountDeletionStatus>>? _deletionStatus;
+  final AccountDeletionApi _deletionApi;
 
   Future<ApiResult<AccountDeletionStatus>> checkAccountDeletion({bool refresh = false}) {
     final uid = _auth.currentUser?.uid;
@@ -142,6 +149,7 @@ class AuthenticationProvider extends BaseProvider {
     if (uid == null || uid.isEmpty) return const ApiFailure(ApiProblem(ApiProblemKind.authTerminal));
     final prefs = SharedPreferencesUtil();
     final result = await readAccountDeletionForSignIn(
+      api: _deletionApi,
       allowCachedOfflineAccount: canUseCachedAccountOffline(
         uid: uid,
         startupUid: _startupUid,

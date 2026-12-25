@@ -483,6 +483,11 @@ class PendantJournal {
     }
   }
 
+  Future<void> accountRestored(String owner) async {
+    if (_store == null && !await File(await _path()).exists()) return;
+    (await _open()).accountRestored(owner);
+  }
+
   Future<void> erase(String owner, {required bool pendingOnly, required bool Function() authorized}) async {
     if (_store == null && !await File(await _path()).exists()) return;
     final store = await _open();

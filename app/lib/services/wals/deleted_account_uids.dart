@@ -45,6 +45,12 @@ Future<bool> saveDeletedAccountUids(List<String> uids) async {
   return prefs.saveStringList(deletedAccountUidsKey, uids);
 }
 
+/// The interrupted deletion of [uid] is finished now. What the account records later waits for the server again.
+Future<void> endUnfinishedDeletion(String uid) async {
+  final prefs = await SharedPreferences.getInstance();
+  if (prefs.getString(_unfinishedDeletionKey) == uid) await prefs.remove(_unfinishedDeletionKey);
+}
+
 /// Takes a restored account off the list.
 Future<void> forgetDeletedAccountUid(String uid) async {
   final listed = await readDeletedAccountUids();

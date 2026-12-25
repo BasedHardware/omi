@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import 'package:omi/app_globals.dart';
-import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/providers/capture_provider.dart';
@@ -15,8 +13,8 @@ import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
 import 'package:omi/utils/auth/clear_deleted_account_session.dart';
 import 'package:omi/providers/auth_provider.dart';
-import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/wal_file_manager.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 
 /// How long the per-device forget phase may run before moving on to the native sweep.
 const deletedAccountForgetDeviceTimeout = Duration(seconds: 2);
@@ -87,46 +85,10 @@ List<String> savedBluetoothDeviceIds(SharedPreferencesUtil prefs) {
   }
 }
 
-/// Every recording [uid] left on this phone: listed, unlisted and in the pendant's journal.
-Future<void> _purgeAccountAudio(LocalWalSync phone, String uid) async {
-  await phone.purgeAccountWals(uid);
-  if (uid.isEmpty) return;
-  await PendantJournal.instance.erase(uid, pendingOnly: false, authorized: () => SharedPreferencesUtil().uid == uid);
-}
-
-/// The account whose accepted deletion runs on this phone right now. A status asked for before it is out of date.
-@visibleForTesting
-String? finishingDeletionUid;
-
-/// Settles an old deletion on this phone by the server's word on the signed-in account. An active account was
-/// restored, here or elsewhere: nothing erases or refuses its recordings any more. A deletion that still stands
-/// is finished, as it is at launch for an account that is not signed in. Any other answer changes nothing.
-Future<void> settleDeletedAccount(String uid, AccountStanding standing, {LocalWalSync? phone}) async {
-  if (standing == AccountStanding.unknown || uid == finishingDeletionUid) return;
-  try {
-    phone ??= ServiceManager.instance().wal.getSyncs().phone as LocalWalSync;
-    if (standing == AccountStanding.active) {
-      await forgetDeletedAccountUid(uid);
-      phone.accountRestored(uid);
-      final root = globalNavigatorKey.currentContext;
-      if (root != null && root.mounted) root.read<CaptureProvider>().accountRestored(uid);
-    } else if ((await readDeletedAccountUids()).contains(uid)) {
-      await _purgeAccountAudio(phone, uid);
-    }
-  } catch (error) {
-    // The list on disk still names the account, so the next answer settles it.
-    Logger.debug('Deleted account not settled: ${error.runtimeType}');
-  }
-}
-
 /// Shared with the normal deletion flow: erase local audio only after the server accepts deletion.
-Future<void> clearFinishedDeletion(BuildContext context) async {
-  final uid = finishingDeletionUid = SharedPreferencesUtil().uid;
-  try {
-    await _clearFinishedDeletion(context, uid);
-  } finally {
-    finishingDeletionUid = null;
-  }
+Future<void> clearFinishedDeletion(BuildContext context) {
+  final uid = SharedPreferencesUtil().uid;
+  return whileFinishingDeletion(uid, () => _clearFinishedDeletion(context, uid));
 }
 
 Future<void> _clearFinishedDeletion(BuildContext context, String uid) async {
@@ -148,7 +110,11 @@ Future<void> _clearFinishedDeletion(BuildContext context, String uid) async {
         if (uid.isNotEmpty) await saveDeletedAccountUids(owners);
       } finally {
         await retirement;
-        await _purgeAccountAudio(phone, uid);
+        await phone.purgeAccountWals(uid);
+        if (uid.isNotEmpty) {
+          await PendantJournal.instance
+              .erase(uid, pendingOnly: false, authorized: () => SharedPreferencesUtil().uid == uid);
+        }
       }
     },
     clearUserState: () async {

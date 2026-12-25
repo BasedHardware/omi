@@ -1,19 +1,26 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:omi/backend/http/api/account_deletion.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/providers/auth_provider.dart';
+import 'package:omi/services/on_device/held_replay_queue.dart';
+import 'package:omi/services/pendant_journal/runtime.dart';
+import 'package:omi/services/pendant_journal/store.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
 import 'package:omi/services/wals/live_wal_receipt.dart';
 import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/wals/mobile_batch_buffer.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
-import 'package:omi/utils/auth/finish_account_deletion.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/wal_file_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -22,6 +29,20 @@ class _Listener implements IWalSyncListener {
   void onWalUpdated() {}
   @override
   void onWalSynced(Wal wal, {ServerConversation? conversation}) {}
+}
+
+class _User implements User {
+  @override
+  String get uid => _owner;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Auth implements FirebaseAuth {
+  @override
+  User? get currentUser => _User();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 const _owner = 'owner-a';
@@ -34,6 +55,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({'uid': _owner});
+    FlutterSecureStorage.setMockInitialValues({});
     await SharedPreferencesUtil.init();
     LiveWalReceipt.syncDirectoryForTesting = (_) async {};
     WalFileManager.liveWalReceiptMaintenanceDelay = const Duration(days: 1);
@@ -177,16 +199,72 @@ void main() {
     expect(sync.testWals, isEmpty);
   });
 
+  test('a deletion that was cut off and finished later leaves nothing to erase at the next launch', () async {
+    await saveDeletedAccountUids([_owner]);
+    final sync = await restart();
+    expect(await readErasableAccountUids(), {_owner});
+
+    await settleDeletedAccount(_owner, AccountStanding.deleting, phone: sync);
+
+    expect(await readDeletedAccountUids(), [_owner]);
+    expect(await readErasableAccountUids(), isEmpty);
+  });
+
   test('an answer from before the deletion does not stop a deletion under way', () async {
     final sync = await restart();
     await sync.purgeAccountWals(_owner);
     await saveDeletedAccountUids([_owner]);
-    finishingDeletionUid = _owner;
-    addTearDown(() => finishingDeletionUid = null);
 
-    await settleDeletedAccount(_owner, AccountStanding.active, phone: sync);
+    await whileFinishingDeletion(_owner, () => settleDeletedAccount(_owner, AccountStanding.active, phone: sync));
 
     expect(await readErasableAccountUids(), {_owner});
+  });
+
+  test('the status the app reads at sign-in is what settles the account', () async {
+    var status = 'cancelled';
+    final provider = AuthenticationProvider(
+      initializeListeners: false,
+      auth: _Auth(),
+      deletionApi: AccountDeletionApi(
+        baseUrl: 'https://api.example',
+        send: (_) async => http.Response(jsonEncode({'pending_deletion': false, 'status': status}), 200),
+      ),
+    );
+    await deletedThenSignedInAgain();
+
+    status = 'billing_failed';
+    await provider.checkAccountDeletion();
+    expect(await readDeletedAccountUids(), [_owner]);
+
+    status = 'cancelled';
+    await provider.checkAccountDeletion(refresh: true);
+    expect(await readDeletedAccountUids(), isEmpty);
+  });
+
+  test('speech waiting for transcription on the phone is refused only while the account is being erased', () async {
+    await saveDeletedAccountUids([_owner]);
+    await expectLater(HeldReplayQueue.open(_owner), throwsStateError, reason: 'the deletion is not finished');
+
+    await deletedThenSignedInAgain();
+    await HeldReplayQueue.open(_owner);
+  });
+
+  test('the pendant journal takes a restored account again', () async {
+    final path = '${dir.path}/omi-pendant-v1.sqlite';
+    final key = (owner: _owner, device: 'ab' * 32, epoch: 'cd' * 16, generation: 1);
+    final old = PendantJournalStore.open(path)..start(key);
+    old.erase(_owner, pendingOnly: false);
+    expect(() => old.start(key), throwsStateError);
+    old.start((owner: _owner, device: key.device, epoch: key.epoch, generation: 2));
+    old.dispose();
+    await deletedThenSignedInAgain();
+
+    final journal = PendantJournal();
+    await journal.accountRestored(_owner);
+
+    final store = PendantJournalStore.open(path);
+    addTearDown(store.dispose);
+    store.start((owner: _owner, device: key.device, epoch: 'ef' * 16, generation: 1));
   });
 
   test('a launch erases what a deleted account left when it is not signed in', () async {

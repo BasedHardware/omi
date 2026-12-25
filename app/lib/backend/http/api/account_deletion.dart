@@ -13,16 +13,24 @@ Map<String, dynamic> _object(String body) {
 int _count(Object? value) => value is num && value.isFinite && value >= 0 ? value.toInt() : 0;
 
 /// What the server said about the account itself. [unknown] for a status the app assumed (offline, an
-/// older server) or could not read.
+/// older server) or does not know, and for `billing_failed`: that account works, and its deletion may still finish.
 enum AccountStanding { unknown, active, deleting }
+
+const _standingDeletions = {
+  'pending',
+  'deleting_auth',
+  'running',
+  'retrying',
+  'failed',
+  'blocked_operational_hold',
+  'completed',
+};
 
 AccountStanding _standing(Map<String, dynamic> json) {
   final pending = json['pending_deletion'], status = json['status'];
   if (pending is! bool || !json.containsKey('status')) return AccountStanding.unknown;
-  if (pending) return AccountStanding.deleting;
-  // A deletion the server never accepted, or one that was cancelled, lets the account work.
-  if (status == null || status == 'cancelled' || status == 'billing_failed') return AccountStanding.active;
-  return status is String ? AccountStanding.deleting : AccountStanding.unknown;
+  if (pending || _standingDeletions.contains(status)) return AccountStanding.deleting;
+  return status == null || status == 'cancelled' ? AccountStanding.active : AccountStanding.unknown;
 }
 
 /// Additive owner-facing contract. Missing policy fields never imply a grace window.

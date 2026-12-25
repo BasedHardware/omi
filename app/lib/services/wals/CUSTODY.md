@@ -751,16 +751,19 @@ are reported. Empty receipt directories do not trigger an index-reference scan.
 
 A listed deleted account can be restored: on this phone, on another one or by support. So a listed
 account that is signed in again keeps its recordings at launch (`readErasableAccountUids`), and the
-server's deletion status settles it (`settleDeletedAccount`, on every status read):
+server's deletion status settles it (`settleDeletedAccount`, whenever `AuthenticationProvider` reads
+the status: at launch, at sign-in and after a restore):
 
 | Server's answer | What the phone does |
 |---|---|
-| Active: no deletion, cancelled, or refused by billing | Takes the account off the list and lifts the in-memory fences |
+| Active: no deletion, or a cancelled one | Takes the account off the list, and ends the in-memory fences and the pendant journal's tombstone |
 | The deletion stands | Erases the account's audio, as at launch for an account that is not signed in |
+| `billing_failed`: the account works, and its deletion may still finish | Nothing. The recordings and the list stay |
 | No answer, an older server, or a value the app does not know | Nothing. The recordings and the list stay |
 
 A deletion this phone began and did not finish is still finished at the next launch
-(`unfinishedAccountDeletionUid`). Guard: `test/services/wals/restored_account_recordings_test.dart`.
+(`unfinishedAccountDeletionUid`). A listed account that signs out before any answer is erased at the
+next launch. Guard: `test/services/wals/restored_account_recordings_test.dart`.
 
 Unreadable, invalid, changed or unresolved index, journal, preference or consent
 sources prevent adoption. Wrong-typed or quarantined
