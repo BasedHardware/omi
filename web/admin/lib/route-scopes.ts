@@ -76,6 +76,8 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/omi/stats/conversation-count": "analytics:read",
   "GET /api/omi/stats/crash-rate": "analytics:read",
   "GET /api/omi/stats/daily-new-users": "analytics:read",
+  // Open to everyone only while ADMIN_PUBLIC_USER_GROWTH=on.
+  "GET /api/public/user-growth": "analytics:read",
   "GET /api/omi/stats/dau-trends": "analytics:read",
   "GET /api/omi/stats/desktop-ratings": "analytics:read",
   "GET /api/omi/stats/device-health": "analytics:read",
@@ -210,5 +212,4 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   },
   "POST /api/internal/precompute": { open: "x-cron-secret scheduler header" },
   "POST /api/internal/wall-warm": { open: "x-cron-secret scheduler header" },
-  "GET /api/public/user-growth": { open: "public aggregate counts only" },
 };
