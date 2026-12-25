@@ -26,9 +26,9 @@ from database.batch_account_authority_schema import (
 logger = logging.getLogger(__name__)
 PATH = '/internal/batch/privacy'
 GO_BATCH_CUSTODY = 'go_batch_custody'
-# Workerd's batchComputeTimeout allows 4 s for auth and the owner-locked enqueue.
-# Leave 1 s for the response within the purge run's 120 s finalization margin.
-CONVERSATION_DELETE_READ_SECONDS = 5
+# Workerd's batchComputeTimeout allows 4 s for auth and the owner-locked write.
+# Leave 1 s for the response. The purge run's 120 s finalization margin covers it.
+NOTICE_READ_SECONDS = 5
 # After a close that got no answer, how long the others wait without asking: one sweep asks for many recordings.
 CLOSE_SILENT_SECONDS = 30.0
 _close_silent_until = 0.0
@@ -207,6 +207,7 @@ def push_owner_privacy(client, uid: str) -> None:
                 'deleting': deleting,
                 **staging,
             },
+            read_timeout=NOTICE_READ_SECONDS,
         )
     except Exception as error:
         logger.warning('Go batch privacy push failed (%s)', type(error).__name__)
@@ -247,7 +248,7 @@ def push_conversation_deletion(uid: str, conversation_id: str, *, required: bool
             _send(
                 (url + '/conversation-delete', audience),
                 {'uid': uid, 'conversation_id': conversation_id},
-                read_timeout=CONVERSATION_DELETE_READ_SECONDS,
+                read_timeout=NOTICE_READ_SECONDS,
             )
         return target is not None or not required
     except Exception as error:
