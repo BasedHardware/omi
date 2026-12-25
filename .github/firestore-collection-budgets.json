@@ -994,6 +994,19 @@
     },
     {
       "site": "backend/database/late_rollover_reads.py",
+      "expression": "f'{namespace}_intakes'",
+      "collection_pattern": "batch_pipeline_*_intakes",
+      "owner": "Mobile",
+      "unit": "one run of scripts/late_rollover_python_queue.py by an operator",
+      "basis": "planning-bound",
+      "reviewed": "2026-12-25",
+      "reads_per_unit_budget": 2000,
+      "reads_per_day_budget": 100000,
+      "source": "python_uploads: one page of at most UPLOAD_PAGE=2000 upload rows marked late_rollover, a single-field equality. A full page raises. Only the operator command reaches it, planned for at most 50 runs a day x 2,000 = 100,000/day. No service calls it.",
+      "retention": "Read-only here: no document is added. Upload rows keep the expiry they already have."
+    },
+    {
+      "site": "backend/database/late_rollover_reads.py",
       "expression": "f'{namespace}_jobs'",
       "collection_pattern": "batch_pipeline_*_jobs",
       "owner": "Mobile",

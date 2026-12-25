@@ -26,6 +26,9 @@ from typing import Optional
 
 SYNC_CLOCK_RUN_FIELD = 'sync_clock_run'
 ESTIMATED_POLICY = 'estimated_source_isolated_v1'
+# A run the server names itself, for audio of a known time that must not join any conversation that exists
+# (utils/batch_pipeline/late_rollover.py). A phone's token is alphanumeric, so it can never be taken for one.
+OWN_RUN_PREFIX = 'own-'
 
 # Lowercase alphanumeric, bounded: the run is a client nonce, never user text.
 # Only the part directly before the trailing timestamp counts, so a device name
@@ -36,6 +39,11 @@ _TOKEN = re.compile(r'(?:^|_)clke([0-9a-z]{1,32})_[0-9.]+\.(?:bin|wav)$')
 def clock_run_partition_enabled() -> bool:
     """Kill switch; on unless explicitly turned off."""
     return os.getenv('SYNC_CLOCK_RUN_PARTITION_ENABLED', 'true').strip().lower() not in ('0', 'false', 'off', 'no')
+
+
+def estimated_clock(run: Optional[str]) -> bool:
+    """Whether a row of this run was placed by an estimate. The server's own runs keep the recorder's clock."""
+    return bool(run) and not str(run).startswith(OWN_RUN_PREFIX)
 
 
 def clock_run_from_path(path: str) -> Optional[str]:

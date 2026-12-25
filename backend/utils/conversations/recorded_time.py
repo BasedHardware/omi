@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Sequence
 
 from config.recorded_time_tolerances import CONTINUE_GAP_SECONDS as DEFAULT_GAP_SECONDS
+from utils.sync.clock_run import estimated_clock
 
 
 def admitted_start(row: Mapping[str, Any]) -> datetime | None:
@@ -210,7 +211,7 @@ def write_span(row: Mapping[str, Any], *, arrival_at: datetime | None = None) ->
     elif row.get('audio_timeline'):
         clock = RecordedClock.frame
     elif row.get('sync_content_revision') or row.get('sync_recorded_end_at'):
-        clock = RecordedClock.device if not row.get('sync_clock_run') else RecordedClock.estimated_device
+        clock = RecordedClock.estimated_device if estimated_clock(row.get('sync_clock_run')) else RecordedClock.device
     elif (row.get('capture_evidence') or {}).get('origin') == 'live' or getattr(
         row.get('status'), 'value', row.get('status')
     ) == 'in_progress':

@@ -18,10 +18,11 @@ so units are compared by their sources, and in Go only the pieces that this path
 Finished units expire after 45 days. For older audio, under a switch of its own, what the conversations say decides
 (``_compare_words``): time with words is there, and time without them is missing, whatever sound the server still has.
 Speech where the server has listened, or where words may hide a hole, is neither: the phone keeps such a file.
+The same comparison decides for people on the Python engine, whatever the age (``late_rollover_python.py``).
 """
 
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import partial
@@ -54,7 +55,7 @@ from database.sync_record_wait_cache import (
     claim_late_rollover_files,
     release_late_rollover_account,
 )
-from utils.batch_pipeline import go_session
+from utils.batch_pipeline import go_session, late_rollover_python
 from utils.batch_pipeline.artifact_reads import ArtifactReadLimit
 from utils.batch_pipeline.audio import RATE, AudioUnit, audio_unit
 from utils.batch_pipeline.capture_decode import decode_units
@@ -151,6 +152,12 @@ OUTCOMES = (
     'old_silent',
     'old_leftover',
     'old_sent',
+    # The same for people on the Python engine, whatever the age.
+    'python_covered',
+    'python_silent',
+    'python_leftover',
+    'python_sent',
+    'python_repeated',
     # Refused as before.
     'account_busy',
     'admission_refused',
@@ -181,6 +188,9 @@ OUTCOMES = (
     'not_v3',
     'other_conversation',
     'process_busy',
+    'python_failed',
+    'python_limit',
+    'python_no_minutes',
     'restricted',
     'slow',
     'too_large',
@@ -206,7 +216,7 @@ for _outcome in OUTCOMES:
 # ``edge`` is speech beside a line that was accepted without words of its own (_missing_speech). ``unfilled`` is a part of
 # ``covered``: speech in lines and short pauses that is more than the words there take.
 KEPT_SPEECH = ('has_words', 'inside_recording', 'live_sound', 'long_line', 'no_words')
-for _kind in ('covered', 'sent', 'silent', 'leftover', 'edge', 'unfilled', *KEPT_SPEECH, 'refused'):
+for _kind in ('covered', 'sent', 'python_sent', 'silent', 'leftover', 'edge', 'unfilled', *KEPT_SPEECH, 'refused'):
     seconds.labels(_kind)
 # So that phones with hundreds of old files cannot fill the threads that every upload shares.
 _slots = threading.BoundedSemaphore(2)
@@ -228,8 +238,16 @@ class Upload:
     paths: tuple[str, ...] = ()
     deadline: float = float('inf')
     known: dict = field(default_factory=dict, compare=False, repr=False)  # the sound of units read before
-    taken: bool = False  # Go has this upload already, and only its originals are missing
+    taken: bool = False  # an engine has this upload already; if it is Go, only its originals are missing
     expired: bool = False  # recorded so long ago that finished units may be gone
+
+    @property
+    def python(self) -> bool:
+        return self.pin.engine == 'python'
+
+    @property
+    def by_words(self) -> bool:
+        return self.expired or self.python
 
 
 @dataclass(frozen=True)
@@ -247,7 +265,7 @@ class Found:
     bound: bool = False  # a session that Go may put speech of this time into may belong to a live recording
     holding: tuple[str, ...] = field(default=(), compare=False)  # the neighbours that already hold audio of this time
     dead: frozenset[str] = field(default=frozenset(), compare=False)  # the conversations deleted since the files' time
-    lines: tuple[tuple[float, float, float], ...] = ()  # older audio only: the lines that prove ``covered``
+    lines: tuple[tuple[float, float, float], ...] = ()  # compared by words only: the lines that prove ``covered``
 
 
 @dataclass(frozen=True)
@@ -330,9 +348,16 @@ def compare(upload: Upload, files: list[Span]) -> Found:
     if high - low > MAX_RANGE_SECONDS:
         raise Refused('too_large')
     _in_time(upload)
-    if upload.expired:
+    if upload.by_words:
         return _compare_words(upload, files, low, high)
     client, uid = upload.store.client, upload.uid
+    # Python may have taken some of it, as this repair, before the account moved to Go. It still makes words of it.
+    since = low - late_rollover_python.UNIT_SECONDS
+    units = units_between(client, upload.store.namespace, privacy_owner_key(uid), since, high)
+    if units is None:
+        raise Refused('many_conversations')
+    if any((u.get('projection_binding') or {}).get('own_run') and _touches(_unit_span(u), files) for u in units):
+        raise Refused('other_conversation')
     rows = rows_touching(client, uid, _at(low - NEAR_SECONDS), _at(high + NEAR_SECONDS))
     markers = deletions_since(client, uid, _at(low))
     if rows is None or markers is None:
@@ -469,6 +494,9 @@ def _compare_words(upload: Upload, files: list[Span], low: float, high: float) -
 
     A stretch with words is there. A stretch without them is missing even where live sound is stored: no unit is left
     that could still make words of that sound, so the speech detector decides about it as about any other.
+
+    People on Python are compared like this at any age, so that nothing depends on units that no longer say which of
+    their time was silence between two files. While a unit may still come, ``_check_doubles`` looks at the sound too.
     """
     if low < CREATED_AT_TOMBSTONES_DEPLOYED.timestamp():
         raise Refused('before_markers')  # a deletion then may have left a marker that says nothing about its time
@@ -520,7 +548,7 @@ def _compare_words(upload: Upload, files: list[Span], low: float, high: float) -
         return generation, found, waiting
 
     generation, found, waiting = upload.store.run_read_only(read)
-    lines, covered, unproven, recordings, neighbours, ordinary, holders = [], [], [], [], [], [], set()
+    lines, covered, unproven, recordings, neighbours, ordinary, holders, live = [], [], [], [], [], [], set(), {}
     survivors = {row['sync_merged_into'] for row in found.values() if row.get('deleted')}
     one_iphone = bool(ONE_IPHONE.fullmatch(upload.device))
     for key in sorted(found):
@@ -571,9 +599,11 @@ def _compare_words(upload: Upload, files: list[Span], low: float, high: float) -
             or corrections_edited(row, uid)
         ):
             raise Refused('edited')
-        # Never closed, or still growing long after the files: more words may come.
-        if row.get('record_lane_owner') == OWNER and not _closed_live(row) and span[1] > high + MAX_RANGE_SECONDS:
-            raise Refused('unfinished')
+        if row.get('record_lane_owner') == OWNER:
+            # Never closed: more words may come, for older audio only while it still grows long after the files.
+            if not _closed_live(row) and (not upload.expired or span[1] > high + MAX_RANGE_SECONDS):
+                raise Refused('unfinished')
+            live[key] = row
         said = said_lines(uid, row)
         if same_audio:
             lines.extend(said)
@@ -586,12 +616,15 @@ def _compare_words(upload: Upload, files: list[Span], low: float, high: float) -
         tuple(unproven),
         tuple(recordings),
         tuple(neighbours),
+        live=live,
         ordinary=tuple(ordinary),
         dead=frozenset(marker['id'] for marker in markers),
         lines=tuple(lines),
     )
-    spans = {key: _row_span(found[key]) for key in neighbours}
-    here, linked = _go_side(upload, files, low, high, known, spans, holders)
+    here, linked = {}, dict(neighbours=tuple(sorted(holders)), holding=tuple(sorted(holders)), bound=False)
+    if upload.pin.epoch or neighbours:  # an account that was never on Go has nothing there
+        spans = {key: _row_span(found[key]) for key in neighbours}
+        here, linked = _go_side(upload, files, low, high, known, spans, holders)
     held, elsewhere = _unit_times(upload, units, files)
     heard = (*sorted(here.values()), *held)
     if one_iphone:
@@ -605,12 +638,16 @@ def _unit_times(upload: Upload, units: list[dict], files: list[Span]) -> tuple[t
     """When units that still exist were heard, of this phone's audio and of any other's."""
     here, elsewhere = [], []
     for unit in units:
-        span = unit['capture_at'], unit['capture_at'] + (unit.get('duration_seconds') or MAX_UNIT_SECONDS)
+        span = _unit_span(unit)
         if _touches(span, files):
             if unit.get('state') != 'committed' or unit.get('recovery_state'):
                 raise Refused('unfinished')  # its words may still come, or are held back from the conversation
             (here if _same_phone(unit.get('projection_binding') or {}, upload) else elsewhere).append(span)
     return tuple(here), tuple(elsewhere)
+
+
+def _unit_span(unit: dict) -> Span:
+    return unit['capture_at'], unit['capture_at'] + (unit.get('duration_seconds') or MAX_UNIT_SECONDS)
 
 
 def _pieces(upload: Upload, cid: str, low: float, high: float) -> list[dict]:
@@ -691,6 +728,11 @@ def _decode(paths: list[str]) -> tuple[list[tuple[float, bytes]], list[Span]]:
     return audio, [(float(start), start + length) for start, length in starts]
 
 
+def _parts(at: float, pcm: bytes) -> list[tuple[float, bytes]]:
+    size = late_rollover_python.UNIT_SECONDS * RATE * 2
+    return [(at + start / 2 / RATE, pcm[start : start + size]) for start in range(0, len(pcm), size)]
+
+
 def _span(at: float, pcm: bytes) -> Span:
     return at, at + len(pcm) / 2 / RATE
 
@@ -761,14 +803,15 @@ def _missing_speech(
     return cuts, kinds, 'sent' if cuts else 'silent' if holes else 'leftover'
 
 
-def _links(found: Found, keys: list[str], wide: bool) -> list[str]:
+def _links(found: Found, keys: list[str], wide: bool, made: list[str]) -> list[str]:
     """The conversations whose deletion must erase the files.
 
     If speech goes to Go, it may join any session near it, or start its own under the name of its first piece. If none
-    does, a conversation that only stands near has none of this sound, and deleting it must leave the files.
+    does, a conversation that only stands near has none of this sound, and deleting it must leave the files. ``made``: what
+    Python will call the new conversation.
     """
     own = [f'bss_{key}' for key in keys]
-    links = {*found.neighbours, *own, *map(go_session.successor_id, own)} if wide else {*found.holding}
+    links = {*found.neighbours, *own, *map(go_session.successor_id, own)} if wide else {*found.holding, *made}
     if len(links) > MAX_LINKS:
         raise Refused('many_conversations')
     return sorted(links)
@@ -848,6 +891,11 @@ def _check_target(upload: Upload, cuts: list[Span], found: Found, arrived_at: fl
     """Refuse speech that would double, join a conversation that exists, or announce an old one as new."""
     if any(_touches(span, cuts) for span in found.unproven):
         raise Refused('other_conversation')
+    if upload.python:  # nothing there adds it to a recording, and any old conversation is quiet
+        old = [start for start, _ in cuts if arrived_at - start > DAY_SECONDS]
+        if any(not late_rollover_python.quiet(start, arrived_at) for start in old):
+            raise Refused('wait_for_quiet')
+        return
     for start, end in cuts:
         for left, right, closed in found.recordings:
             if left <= end and right >= start and not (closed and (start < left or end > right)):
@@ -884,7 +932,11 @@ def _compare_again(upload: Upload, files: list[Span], found: Found, created: lis
     """The files are stored now. Everything must still hold, and they must be linked to every conversation there is."""
     now = compare(upload, files)
     before, after = (each.neighbours if wide else each.holding for each in (found, now))
-    allowed = enabled(upload.uid) and (not upload.expired or old_enabled(upload.uid))
+    allowed = (
+        enabled(upload.uid)
+        and (not upload.expired or old_enabled(upload.uid))
+        and (not upload.python or late_rollover_python.enabled(upload.uid))
+    )
     if not allowed or now != found or not set(after) <= set(before):
         raise Refused('changed')
     # A deletion that ended before the files were linked has missed them, and an earlier try may have linked them.
@@ -899,7 +951,7 @@ def _compare_again(upload: Upload, files: list[Span], found: Found, created: lis
 
 
 def _still_stored(upload: Upload) -> bool:
-    """Whether every original of an upload that Go has taken is stored, and none of its conversations was deleted."""
+    """Whether every original of an upload that was taken before is stored, and none of its conversations was deleted."""
     links = linked_conversations(upload.uid, list(upload.paths))
     if links is None:
         return False
@@ -916,7 +968,7 @@ def _erase_if_deleted(upload: Upload, files: list[Span], created: list[tuple[str
     """A deletion that began before the files were stored and linked may have missed them. The phone still has them."""
     client, uid, since = upload.store.client, upload.uid, _at(min(start for start, _ in files))
     try:  # by the same rule as the comparison
-        if upload.expired:
+        if upload.by_words:
             markers = deletions_since(client, uid, since, OLD_DELETIONS)
             deleted = markers is None or _deleted_then(client, uid, markers, files)
         else:
@@ -963,19 +1015,36 @@ async def accept(
     paths: list[str],
     pin: EnginePin | None,
     admit: Callable[..., Awaitable[JSONResponse | None]] | None,
+    minutes: Any = None,
 ) -> JSONResponse | None:
-    """The answer for one late upload, or None to keep the refusal. Never raises."""
-    if admit is None or pin is None or not pin.admits_go or not device:
+    """The answer for one late upload, or None to keep the refusal. Never raises.
+
+    ``pin`` is None for an account that the route left on Python. ``minutes`` is what it has left to transcribe.
+    """
+    if admit is None or pin is not None and not pin.admits_go or not device:
         return None
-    upload = Upload(store, uid, sid, cid, source, device, pin, tuple(paths), time.monotonic() + WORK_SECONDS)
+    owner, deadline = pin or late_rollover_python.UNREAD, time.monotonic() + WORK_SECONDS
+    upload = Upload(store, uid, sid, cid, source, device, owner, tuple(paths), deadline)
     outcome = None
     try:
         if not await run_blocking(db_executor, enabled, uid):
             return None
+        if pin is None and not await run_blocking(db_executor, late_rollover_python.enabled, uid):
+            return None
         outcome = 'failed'
+        # Under its own id: a Go receipt under the file's id would make this look like a recording that Go holds.
+        late_id = hashlib.sha256(f'late-rollover-v1:{content_id}'.encode()).hexdigest()
         async with _turn(uid):
+            if pin is None:
+                owner, taken = await run_blocking(
+                    db_executor, late_rollover_python.owner_and_receipt, store, uid, late_id
+                )
+                if owner.engine != 'python':
+                    raise Refused('changed')
+                upload = replace(upload, pin=owner, taken=taken)
+                admit = late_rollover_python.admission(admit, late_id, cid)
             try:
-                response, outcome = await _accept(upload, content_id, clock, paths, admit)
+                response, outcome = await _accept(upload, content_id, late_id, clock, paths, admit, minutes)
             except (Refused, BatchPrivacyBlocked, go_session.AdmissionPrivacyBlocked) as error:
                 reason = error.args[0] if isinstance(error, Refused) else 'deleted'
                 # With this many conversations or deletions, a deletion may be the reason too.
@@ -1010,13 +1079,25 @@ async def erase_left_behind(uid: str, paths: list[str], response: JSONResponse) 
         logger.warning('event=late_rollover outcome=not_erased exception_type=%s', type(error).__name__)
 
 
-async def _accept(upload: Upload, content_id: str, clock, paths, admit) -> tuple[JSONResponse, str]:
+async def _accept(
+    upload: Upload, content_id: str, late_id: str, clock, paths, admit, minutes
+) -> tuple[JSONResponse, str]:
     ahead = phone_clock_ahead(clock)
     if ahead is None or abs(ahead) > CLOCK_LIMIT_SECONDS:
         raise Refused('clock')
-    # Under its own id: a Go receipt under the file's id would make this look like a recording that Go holds.
-    late_id = hashlib.sha256(f'late-rollover-v1:{content_id}'.encode()).hexdigest()
-    receipt = await run_blocking(sync_executor, go_session.committed_receipt, upload.uid, upload.pin.epoch, late_id)
+    receipt, answered = None, upload.taken
+    if not upload.python:
+        receipt = await run_blocking(sync_executor, go_session.committed_receipt, upload.uid, upload.pin.epoch, late_id)
+        if receipt is None:
+            answered = await run_blocking(db_executor, late_rollover_python.took, upload.store, upload.uid, late_id)
+    if answered:
+        if not await run_blocking(storage_executor, _still_stored, upload):
+            raise Refused('not_stored')
+        response = await late_rollover_python.replay(admit, late_id, upload.pin)
+        if response is None or response.status_code >= 300:
+            raise Refused('admission_refused')
+        handoff_committed()
+        return response, 'python_repeated'
     if receipt is not None:
         if receipt['status'] == 'failed':
             raise Refused('go_failed')  # the phone keeps its file either way, but a 202 marks it as uploaded
@@ -1034,40 +1115,52 @@ async def _accept(upload: Upload, content_id: str, clock, paths, admit) -> tuple
     sent: list[Span] = []
     if clock[1] - min(start for start, _ in files) > RECEIPT_RETENTION.total_seconds():
         upload = replace(upload, expired=await run_blocking(db_executor, old_enabled, upload.uid))
+        if upload.python and not upload.expired:
+            raise Refused('no_units')
     try:
         found = await run_blocking(db_executor, compare, upload, files)
         cuts, kinds, outcome = [], {}, 'repeated'
         if not upload.taken:
             nothing = (0.0,) * len(times)
             doubt = Doubt(0.0, nothing, nothing, 0.0)
-            if upload.expired:
+            if upload.by_words:
                 doubt = await run_blocking(sync_executor, _doubtful_speech, audio, times, found)
             cuts, kinds, outcome = await run_blocking(sync_executor, _missing_speech, audio, times, found, doubt)
+        if upload.python:
+            cuts = [part for at, pcm in cuts for part in _parts(at, pcm)]
         sent = [_span(at, pcm) for at, pcm in cuts]
         if cuts:
             await run_blocking(db_executor, _check_target, upload, sent, found, clock[1])
             await run_blocking(storage_executor, _check_doubles, upload, sent, found)
-        keys = [go_session.chunk_key(upload.uid.encode(), audio_unit(at, pcm).wav, at) for at, pcm in cuts]
-        wide = bool(cuts) or upload.taken
-        if not await run_blocking(
-            storage_executor,
-            archive_upload_originals,
-            upload.uid,
-            upload.cid,
-            content_id,
-            paths,
-            _links(found, keys, wide),
-            keys,
-            created,
-            partial(_in_time, upload),
-        ):
-            raise Refused('not_stored')
-        if not cuts:
-            await run_blocking(db_executor, _compare_again, upload, files, found, created, wide)
-            handoff_committed()
-            response = start_response(receipt) if receipt is not None else covered_response()
+        keys, made, held = [], [], nullcontext()
+        if upload.python:
+            starts = [at for at, _ in cuts]
+            made = late_rollover_python.conversations(upload.uid, upload.source, upload.device, late_id, starts)
+            if cuts:
+                held = late_rollover_python.allowance(upload.uid, _total(sent), minutes)
         else:
-            response = await _send(upload, late_id, cuts, files, found, created, admit, old=_is_old(sent, clock[1]))
+            keys = [go_session.chunk_key(upload.uid.encode(), audio_unit(at, pcm).wav, at) for at, pcm in cuts]
+        wide = not upload.python and (bool(cuts) or upload.taken)  # Python joins the speech to no other conversation
+        async with held:
+            if not await run_blocking(
+                storage_executor,
+                archive_upload_originals,
+                upload.uid,
+                upload.cid,
+                content_id,
+                paths,
+                _links(found, keys, wide, made),
+                keys,
+                created,
+                partial(_in_time, upload),
+            ):
+                raise Refused('not_stored')
+            if not cuts:
+                await run_blocking(db_executor, _compare_again, upload, files, found, created, wide)
+                handoff_committed()
+                response = start_response(receipt) if receipt is not None else covered_response()
+            else:
+                response = await _send(upload, late_id, cuts, files, found, created, admit, old=_is_old(sent, clock[1]))
     except BaseException as error:
         seconds.labels('refused').inc(total)
         if isinstance(error, (Refused, Unclear)) and error.args[0] in KEPT_SPEECH:
@@ -1076,7 +1169,9 @@ async def _accept(upload: Upload, content_id: str, clock, paths, admit) -> tuple
             await run_blocking(storage_executor, _erase_if_deleted, upload, files, created)
         raise
     for kind, value in kinds.items():
-        seconds.labels(kind).inc(max(0.0, value))
+        seconds.labels('python_sent' if upload.python and kind == 'sent' else kind).inc(max(0.0, value))
+    if upload.python:
+        return response, f'python_{outcome}'
     return response, f'old_{outcome}' if upload.expired and not upload.taken else outcome
 
 
@@ -1092,7 +1187,7 @@ async def _send(upload: Upload, late_id: str, cuts, files, found: Found, created
                     raise Refused('too_large')
                 yield unit
             # Nothing has left yet. Ownership, deletion, privacy, the switch and what is there must all still hold.
-            now = _compare_again(upload, files, found, created, wide=True)
+            now = _compare_again(upload, files, found, created, wide=not upload.python)
             _check_doubles(upload, [_span(at, pcm) for at, pcm in cuts], now)
             _in_time(upload)
         except (Refused, Unclear) as error:

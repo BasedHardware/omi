@@ -761,6 +761,7 @@ async def _registered_record_response(
     rollover_unsigned=None,
     measurement_clock=None,
     late_admit=None,
+    late_minutes=None,
     expired=False,
 ) -> JSONResponse | RecordUploadRoute | None:
     if replay_pin is not None:
@@ -1146,7 +1147,8 @@ async def _registered_record_response(
                         response, 'replayed', s1=rollover_s1, unsigned=rollover_unsigned is not None
                     )
                     return response
-            if binding and not (prior or coalesced or coverage_recovery_handle or recovery_file_ids):
+            # ``recovery_file_ids`` only says that a phone on Python can ask for a recovery grant, not that this is one.
+            if binding and not (prior or coalesced or coverage_recovery_handle):
                 accepted = await late_rollover.accept(
                     store=store,
                     uid=uid,
@@ -1159,6 +1161,7 @@ async def _registered_record_response(
                     paths=paths,
                     pin=replay_pin,
                     admit=late_admit,
+                    minutes=late_minutes,
                 )
                 if accepted is not None:
                     return accepted

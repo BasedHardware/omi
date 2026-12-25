@@ -7,6 +7,7 @@ from google.cloud.firestore_v1 import FieldFilter
 
 DELETION_PAGE = 64
 UNIT_PAGE = 256
+UPLOAD_PAGE = 2000
 UNIT_FIELDS = [
     'state',
     'recovery_state',
@@ -14,6 +15,7 @@ UNIT_FIELDS = [
     'duration_seconds',
     'projection_binding.source',
     'projection_binding.client_device_id',
+    'projection_binding.own_run',
 ]
 
 
@@ -53,3 +55,17 @@ def units_between(client: Any, namespace: str, owner_key: str, start: float, end
     )
     units = [doc.to_dict() or {} for doc in query.stream()]
     return None if len(units) >= UNIT_PAGE else units
+
+
+def python_uploads(client: Any, namespace: str) -> list[dict]:
+    """Every upload Python took for late_rollover_python, finished or not, until its intake row expires."""
+    query = (
+        client.collection(f'{namespace}_intakes')
+        .where(filter=FieldFilter('late_rollover', '==', True))
+        .select(['owner_id', 'content_id', 'segment_ids'])
+        .limit(UPLOAD_PAGE)
+    )
+    uploads = [doc.to_dict() or {} for doc in query.stream()]
+    if len(uploads) >= UPLOAD_PAGE:
+        raise ValueError('too many uploads to say that none is waiting')
+    return uploads

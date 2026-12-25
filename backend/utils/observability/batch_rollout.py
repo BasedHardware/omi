@@ -102,6 +102,7 @@ def python_intake(outcome: str, reason: str, refusal_cause: RefusalCause | None 
 # A rare first refusal must be visible as an increase from zero across scrapes.
 for _cause in RefusalCause:
     python_intake('ok', 'other', _cause)
+python_intake('ok', 'late_rollover')
 
 
 def summary_source(payload: Mapping[str, Any]) -> tuple[str, float] | None:

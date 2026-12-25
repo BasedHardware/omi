@@ -123,6 +123,31 @@ def release_late_rollover_account(uid: str, token: str) -> None:
         pass
 
 
+def take_late_speech(uid: str, amount: float) -> tuple[str, float]:
+    """Add to the seconds of late speech one person had transcribed this UTC day. The key, and the day's new total.
+
+    Without Redis it raises, and the caller refuses. The key outlives its day by one, so nothing counts for good.
+    """
+    key = f'sync:late_rollover:speech:v1:{int(time.time()) // 86400}:{hashlib.sha256(uid.encode()).hexdigest()}'
+    with _marker_client().pipeline() as pipe:
+        total, _ = pipe.incrbyfloat(key, amount).expire(key, 2 * 86400).execute()
+    return key, float(total)
+
+
+def give_back_late_speech(key: str, amount: float) -> None:
+    """Undo ``take_late_speech`` for an upload that was not accepted. Without Redis the seconds stay used today."""
+    try:
+        _marker_client().incrbyfloat(key, -amount)
+    except Exception:
+        record_fallback(
+            component='sync_dispatch',
+            from_mode='late_speech_day',
+            to_mode='seconds_stay_used',
+            reason='unavailable',
+            outcome='degraded',
+        )
+
+
 def claim_refused_speech_marker(content_id: str) -> bool | None:
     """First measurement of one refused upload (SCA-9435). Without Redis it cannot count once, so it does not count.
 

@@ -98,6 +98,7 @@ from utils.sync.assignment_errors import (
     SyncAssignmentConflict,
     SyncAssignmentSuperseded,
 )
+from utils.sync.clock_run import SYNC_CLOCK_RUN_FIELD
 from utils.stt.transcript_admission import filter_admission
 
 if TYPE_CHECKING:
@@ -346,12 +347,21 @@ def build_incoming(
         geolocation=geolocation,
     )
     incoming = Conversation(
-        id=chunk_identity(item.owner_id, binding.source, binding.client_device_id, binding.is_locked, item.capture_at),
+        id=chunk_identity(
+            item.owner_id,
+            binding.source,
+            binding.client_device_id,
+            binding.is_locked,
+            item.capture_at,
+            clock_run=binding.own_run,
+        ),
         created_at=started,
         structured=build_deterministic_minimum_structured(create, uid=item.owner_id),
         **create.model_dump(),
     ).model_dump()
     incoming['data_protection_level'] = binding.data_protection_level
+    if binding.own_run is not None:
+        incoming[SYNC_CLOCK_RUN_FIELD] = binding.own_run
     if item.capture_time_trust is not None:
         from utils.sync.receipt_provenance import stamp
 

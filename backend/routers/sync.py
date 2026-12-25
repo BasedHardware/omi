@@ -1594,6 +1594,7 @@ async def sync_local_files_v2(
                 if early_capture_received_at is None and capture_clock_policy is None
                 else None
             ),
+            late_minutes=claim_allowance,
             **({'coverage_recovery_handle': coverage_recovery_handle} if coverage_recovery_handle else {}),
             # Only an exact, addressable upload can later prepare a grant. Never
             # treat a rejected recovery header as a fresh wait.
