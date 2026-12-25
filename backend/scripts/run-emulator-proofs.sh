@@ -184,6 +184,8 @@ run_proof "record nojob seal (synthetic cleanup ownership)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_record_seal_nojob_emulator.py
 run_proof "age-gate unpark (paging, CAS and durable enqueue debt)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_enrichment_age_gate_unpark_emulator.py
+run_proof "daily limit on extra late-words notes runs (SCA-10978)" \
+  "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_late_notes_budget_emulator.py
 run_proof "late-sweep execution paging (snapshot cursor over execute_at ties, page cap)" \
   "$PYTHON" -m pytest -q -p no:cacheprovider tests/unit/test_batch_privacy_late_sweep_paging_emulator.py
 run_proof "lifecycle properties (real Firestore, named producer exits)" \
@@ -221,6 +223,8 @@ if [[ "$FIRESTORE_EMULATOR_HOST" == 127.0.0.1:* || "$FIRESTORE_EMULATOR_HOST" ==
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_conversations_v3_lease_deletion_fence_firestore.py
   run_proof "record retry write (concurrent deletion and privacy fences)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_record_retry_write_firestore.py
+  run_proof "smart merge reads the deletion marker of both halves" \
+    "$PYTHON" -m pytest -q -p no:cacheprovider tests/integration/test_smart_merge_deleted_marker_emulator.py
   run_proof "conversation purge (coalescing, pre-PR consumers, rollback and WAL)" \
     "$PYTHON" -m pytest -q -p no:cacheprovider \
     tests/integration/test_owner_data_registry_emulator.py \

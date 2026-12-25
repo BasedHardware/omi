@@ -1061,6 +1061,20 @@ async def test_mixed_upload_keeps_speech_in_the_gpu_ring(vad_intake):
     assert Scheduler(store).pull(1001.0)[0].item.segment_id == jobs[1]['segment_id']
 
 
+@pytest.mark.asyncio
+async def test_a_unit_placed_by_its_receipt_says_so(vad_intake):
+    store, *_ = vad_intake
+
+    def reset_clock(max_seconds):
+        yield from one_unit(max_seconds)
+        yield replace(audio_unit(788918400.0, bytes(32000)), stored_capture_at=995.0)
+
+    response = await intake.accept_upload(**upload_arguments(), decode=reset_clock)
+    assert response is not None and response.status_code == 202
+    jobs = [row for (table, _), row in store.rows.items() if table == 'jobs']
+    assert {row['capture_at']: row['capture_clock_reset'] for row in jobs} == {990.0: False, 995.0: True}
+
+
 def test_batch_owned_upload_with_unsupported_language_uses_provider_even_with_legacy_on(cohort):
     from config.policy import resolve_batch_policy
 

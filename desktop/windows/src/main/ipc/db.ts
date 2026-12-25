@@ -47,8 +47,6 @@ import {
   deleteActionItemByBackendIdOn,
   markSyncedActionItemOn,
   syncTaskActionItemsOn,
-  hardDeleteAbsentTasksOn,
-  hardDeleteAbsentCompletedTasksOn,
   getUnsyncedActionItemsOn,
   getSyncedActionItemIdsOn,
   getAllActionItemEmbeddingsOn,
@@ -2141,17 +2139,6 @@ export function syncTaskActionItems(
     now: opts?.now ?? Date.now(),
     isTombstoned: opts?.isTombstoned
   })
-}
-
-export function hardDeleteAbsentTasks(apiIds: string[]): number[] {
-  return hardDeleteAbsentTasksOn(taskStoreDb(), apiIds)
-}
-
-export function hardDeleteAbsentCompletedTasks(
-  apiIds: string[],
-  now: number = Date.now()
-): number[] {
-  return hardDeleteAbsentCompletedTasksOn(taskStoreDb(), apiIds, now)
 }
 
 export function getUnsyncedActionItems(opts?: {

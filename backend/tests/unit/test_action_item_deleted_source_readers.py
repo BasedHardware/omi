@@ -1,4 +1,4 @@
-"""A task whose source conversation was deleted is left out of the ID list, Reminders sync and chat tools."""
+"""A task whose source conversation was deleted is left out of Reminders sync and chat tools."""
 
 from unittest.mock import patch
 
@@ -7,7 +7,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import database.action_items as action_items_db
-from database.conversation_markers import ConversationMarkersUnavailable
 import routers.action_items as routes
 from tests.unit.fixtures.generic_firestore_fake import FakeFirestore
 from utils.other import endpoints
@@ -67,18 +66,8 @@ def stored(monkeypatch):
             fields = {key: value for key, value in row.items() if key != 'id'}
             db.collection('users').document(UID).collection('action_items').document(row['id']).set(fields)
         monkeypatch.setattr(action_items_db, 'db', db)
-        monkeypatch.setattr(action_items_db, 'get_firestore_client', lambda: db)
 
     return store
-
-
-@pytest.mark.parametrize('completed', [False, True])
-def test_id_list_leaves_out_tasks_from_deleted_conversations(client, stored, markers, completed):
-    stored(_tasks(completed=completed))
-    response = client.get(f'/v1/action-items/ids?completed={str(completed).lower()}')
-    assert response.status_code == 200
-    assert response.json()['ids'] == VISIBLE
-    assert markers.lookups == [['gone', 'live']]
 
 
 def test_pending_sync_leaves_out_tasks_from_deleted_conversations(client, stored, markers):
@@ -112,19 +101,3 @@ def test_tools_text_and_sources_leave_out_tasks_from_deleted_conversations(monke
     assert 'from-deleted' not in result
     assert [source['source_id'] for source in sources] == VISIBLE
     assert markers.lookups == [['gone', 'live']]
-
-
-def test_id_list_fails_when_deletion_records_cannot_be_read(client, stored):
-    stored(_tasks())
-    with patch('database.conversation_markers.deleted_ids', side_effect=ConversationMarkersUnavailable()):
-        assert client.get('/v1/action-items/ids?completed=false').status_code == 503
-
-
-def test_id_list_fails_when_only_some_sources_were_checked(client, stored, monkeypatch):
-    def partly_checked(uid, rows, *, budget):
-        budget.mark_partial()
-        return rows[:1]
-
-    stored(_tasks())
-    monkeypatch.setattr(routes, 'visible_action_items', partly_checked)
-    assert client.get('/v1/action-items/ids?completed=false').status_code == 503

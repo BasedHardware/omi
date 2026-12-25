@@ -120,7 +120,7 @@ class FakeQuery:
     def document(self, document_id: str) -> FakeDocumentReference:
         return FakeDocumentReference(f'{self._collection_path}/{document_id}', self._db)
 
-    def stream(self, *, retry: Any = None, timeout: Any = None):
+    def stream(self):
         prefix = f'{self._collection_path}/'
         matches = []
         for path, data in self._db.docs.items():
@@ -131,8 +131,7 @@ class FakeQuery:
                 continue  # belongs to a deeper subcollection, not this one
             if all(self._matches(data, field, operation, value) for field, operation, value in self._filters):
                 matches.append(FakeSnapshot(path, data))
-        by_id = self._order_field in (None, '__name__')
-        matches.sort(key=lambda snap: snap.id if by_id else (snap.to_dict() or {}).get(self._order_field))
+        matches.sort(key=lambda snap: (snap.to_dict() or {}).get(self._order_field) if self._order_field else snap.id)
         if self._after_id is not None:
             matches = matches[[snap.id for snap in matches].index(self._after_id) + 1 :]
         return matches[: self._limit_count] if self._limit_count is not None else matches
