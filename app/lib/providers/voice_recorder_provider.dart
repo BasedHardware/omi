@@ -485,7 +485,10 @@ class VoiceRecorderProvider extends ChangeNotifier {
     final autoSend = _autoSendRequested;
     _autoSendRequested = false;
     final onTranscriptReady = _onTranscriptReady;
-    if (onTranscriptReady != null) return onTranscriptReady(transcript, autoSend);
+    if (onTranscriptReady != null) {
+      onTranscriptReady(transcript, autoSend);
+      return;
+    }
     final prefs = SharedPreferencesUtil();
     prefs.chatMessageDraft = appendDictation(prefs.chatMessageDraft, transcript);
   }
