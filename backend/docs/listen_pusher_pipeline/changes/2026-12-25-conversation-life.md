@@ -9,3 +9,5 @@ Found by checking every order of events in a conversation's life. See the
   none, because its words belong to its recording.
 - Merging a merged conversation again no longer marks its earlier sources as deleted by their owner. That mark told the
   phone to drop audio it still held, although the words' conversation was visible.
+- Speech that arrives after a merge has copied a conversation's words, and before the merge replaces that conversation,
+  now goes to a conversation of its own. Go Batch and phone uploads used to write it into the row about to be emptied.

@@ -303,6 +303,10 @@ def assign_in_transaction(
                     decode(row)
                 except (transcript_pointer.TranscriptBlobAbsent, transcript_pointer.TranscriptShredded):
                     row = {**row, 'deleted': True, 'transcript_segments': [], 'transcript_segments_compressed': False}
+            if row and not row.get('deleted') and (survivor := row.get('transcript_corrections_moved_to')):
+                # A merge has copied this row's words and still has to replace it by this redirect.
+                # Words written meanwhile would go with the row.
+                row = {**row, 'deleted': True, 'sync_merged_into': survivor}
             read[cid] = row
         return read[cid]
 

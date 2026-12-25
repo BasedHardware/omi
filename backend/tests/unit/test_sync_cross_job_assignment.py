@@ -656,6 +656,18 @@ def test_sync_bridge_donor_targets_still_fall_back_to_temporal_assignment():
     assert created and result['id'] == 'wal-other'
 
 
+@pytest.mark.parametrize('found', ['target_id', 'candidate_id'], ids=['named by the phone', 'found by time'])
+def test_late_words_never_enter_a_conversation_whose_words_a_merge_already_copied(found):
+    """The merge replaces that row with an empty redirect next, and the words would go with it."""
+    store = StrictFirestore()
+    source = chunk('source', 1000) | {'sync_content_revision': 1, 'status': 'merging', 'merge_job_id': 'job'}
+    source['transcript_corrections_moved_to'] = 'merged'
+    store.rows[('users', 'u', 'conversations', 'source')] = deepcopy(source)
+    result, created, survivors = intake(store, chunk('late', 1012), **{found: 'source'})
+    assert created and result['id'] == 'late' and len(survivors) == 1
+    assert store.rows[('users', 'u', 'conversations', 'source')] == source
+
+
 def _tombstone(store, conversation_id):
     store.rows[('users', 'u', 'deleted_conversations', conversation_id)] = {'conversation_id': conversation_id}
 
