@@ -25,6 +25,9 @@ NOW = datetime(2026, 12, 25, 12, 0, tzinfo=timezone.utc)
 UID = 'uid-sensitive-42'
 KEY = 'phx_secret_value'
 ROW = ('account_deletions', UID)
+RULE = 'account_analytics_erase'
+EVERYONE = {'active': True, 'rollout_percentage': 100}
+ONLY_THIS = {'active': True, 'rollout_percentage': 0, 'allow_uids': [UID]}
 
 
 ACCEPTED = {'wipe_intent_at': NOW - timedelta(days=30)}
@@ -55,8 +58,10 @@ def world(monkeypatch):
         sign_in=False,
         hold=False,
         gate=[],
-        admits=lambda uid: True,
-        rule_age=0.0,
+        rule=EVERYONE,
+        flags_down=False,
+        on_gate=lambda: None,
+        on_delete=lambda: None,
     )
 
     real_datetime = datetime
@@ -79,6 +84,7 @@ def world(monkeypatch):
                 answer = state.page or (200, {'distinct_ids': state.people[number]})
         else:
             assert method == 'POST'
+            state.on_delete()
             state.sent.append((url, json, headers, timeout, list(state.gate)))
             answer = state.answers.pop(0) if state.answers else _accepted(1)
         if isinstance(answer, Exception):
@@ -91,6 +97,7 @@ def world(monkeypatch):
         if state.hold in (True, uid):
             raise legal_holds.LegalHoldActive('held')
         state.gate.append('open')
+        state.on_gate()
         try:
             yield
         finally:
@@ -102,24 +109,34 @@ def world(monkeypatch):
         rows = [row for row in rows if row['analytics_erase_due_at'] <= state.now]
         return sorted(rows, key=lambda row: row['analytics_erase_due_at'])[:limit]
 
-    def resolver(key, uid):
-        assert key == 'account_analytics_erase'
-        return state.admits(uid)
+    def sign_in_exists(uid):
+        if isinstance(state.sign_in, Exception):
+            raise state.sign_in
+        return state.sign_in in (True, uid)
 
+    def read(answer):
+        if state.flags_down:
+            raise TimeoutError('slow store')
+        return answer
+
+    # The real flag code over a stand-in for its database.
+    flag_store = SimpleNamespace(
+        store_target=lambda: ('flags-project', '(default)'),
+        flags_client=object,
+        read_redis_version=lambda: None,
+        read_version=lambda _client: read(repr(state.rule)),
+        read_all=lambda _client: read((repr(state.rule), {RULE: state.rule} if state.rule else {})),
+    )
     monkeypatch.delenv(reliability_experiments.ENV, raising=False)
-    monkeypatch.setattr(reliability_experiments, '_resolver', resolver)
-    monkeypatch.setattr(omi_flags, 'snapshot_age_seconds', lambda: state.rule_age)
+    monkeypatch.setattr(reliability_experiments, '_resolver', reliability_flags.admits)
+    monkeypatch.setattr(omi_flags, 'store', flag_store)
+    monkeypatch.setattr(omi_flags, 'time', SimpleNamespace(monotonic=lambda: state.now.timestamp()))
+    monkeypatch.setattr(omi_flags, '_cache', omi_flags._SnapshotCache())
     monkeypatch.setenv('POSTHOG_PERSON_ERASE_API_KEY', KEY)
     monkeypatch.setattr(erase_db, 'datetime', _Clock)
-    monkeypatch.setattr(erase_db, 'account_deletion_firestore_client', lambda firestore_client=None: state.db)
-    monkeypatch.setattr(
-        erase_db, 'account_deletion_collection', lambda firestore_client=None: state.db.collection('account_deletions')
-    )
+    monkeypatch.setattr('database._client.get_data_plane_firestore_client', lambda: state.db)
     monkeypatch.setattr(erase_db, 'list_due_analytics_erases', due)
-    monkeypatch.setattr(
-        erasure, 'read_account_deletion_marker', lambda uid: state.db.rows.get(('account_deletions', uid))
-    )
-    monkeypatch.setattr(erasure, 'sign_in_exists', lambda uid: state.sign_in in (True, uid))
+    monkeypatch.setattr(erasure, 'sign_in_exists', sign_in_exists)
     monkeypatch.setattr(erasure.httpx, 'request', request)
     monkeypatch.setattr(legal_holds, 'read_legal_hold', lambda uid: {'active': state.hold == uid})
     monkeypatch.setattr(legal_holds, 'background_erase_gate', gate)
@@ -182,12 +199,13 @@ def test_the_person_events_and_recordings_are_deleted_inside_the_hold_gate(world
     assert gate == ['open', 'renewed']
 
 
-@pytest.mark.parametrize('admits', [lambda _uid: False, None], ids=['not named', 'no rule'])
-def test_nobody_is_erased_until_the_rule_admits_the_account(world, monkeypatch, caplog, admits):
-    if admits is None:
-        monkeypatch.setattr(reliability_experiments, '_resolver', None)
-    else:
-        world.admits = admits
+@pytest.mark.parametrize(
+    'rule',
+    [None, {**ONLY_THIS, 'allow_uids': ['another']}, {**ONLY_THIS, 'active': False}, {**EVERYONE, 'deny_uids': [UID]}],
+    ids=['no rule', 'not named', 'off', 'denied'],
+)
+def test_nobody_is_erased_until_the_rule_admits_the_account(world, caplog, rule):
+    world.rule = rule
     with caplog.at_level('INFO'):
         assert erasure.reconcile_account_analytics_erases() == {'handled': 1, 'failed': 0}
     assert world.sent == [] and world.looked_up == [], 'PostHog is not even asked'
@@ -197,42 +215,24 @@ def test_nobody_is_erased_until_the_rule_admits_the_account(world, monkeypatch, 
     assert (row['analytics_erase_requests'], row['analytics_erase_failures']) == (0, 0)
 
 
-def test_an_erase_waits_while_the_flag_store_cannot_be_read(world, monkeypatch):
-    """The real flag cache, which keeps its last answer when a read fails. The erase must not go on with it."""
-    clock, failing = [1000.0], []
-    rule = {'active': True, 'rollout_percentage': 0, 'allow_uids': [UID]}
-
-    def read(answer):
-        if failing:
-            raise TimeoutError('slow store')
-        return answer
-
-    store = SimpleNamespace(
-        store_target=lambda: ('flags-project', '(default)'),
-        flags_client=object,
-        read_redis_version=lambda: None,
-        read_version=lambda _client: read(1),
-        read_all=lambda _client: read((1, {'account_analytics_erase': rule})),
-    )
-    monkeypatch.setattr(omi_flags, 'store', store)
-    monkeypatch.setattr(omi_flags, 'time', SimpleNamespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr(omi_flags, '_cache', omi_flags._SnapshotCache())
-    monkeypatch.setattr(omi_flags, 'snapshot_age_seconds', lambda: omi_flags._cache.age_seconds())
-    monkeypatch.setattr(reliability_experiments, '_resolver', reliability_flags.admits)
+def test_an_erase_waits_while_the_flag_store_cannot_be_read(world):
+    """The flag cache keeps its last answer when a read fails. The erase must not go on with it."""
 
     def run_at(moment):
         world.now = moment
-        clock[0] += omi_flags.STORE_POLL_SECONDS
         assert erasure.reconcile_account_analytics_erases() == {'handled': 1, 'failed': 0}
         return len(world.sent)
 
-    assert run_at(NOW) == 1
-    failing.append(True)
-    week = NOW + timedelta(days=7)
+    world.rule, world.flags_down = ONLY_THIS, True
+    assert run_at(NOW) == 0, 'never read'
+    world.flags_down = False
+    assert run_at(NOW + timedelta(hours=6)) == 1
+    world.flags_down = True
+    week = NOW + timedelta(days=7, hours=6)
     assert run_at(week) == 1
-    assert omi_flags.resolve('account_analytics_erase', UID).enabled, 'the last answer is still a yes'
+    assert omi_flags.resolve(RULE, UID).enabled, 'the last answer is still a yes'
     assert world.db.rows[ROW]['analytics_erase_due_at'] == week + timedelta(hours=6)
-    failing.clear()
+    world.flags_down = False
     assert run_at(week + timedelta(hours=6)) == 2
 
 
@@ -241,7 +241,7 @@ def test_only_the_admitted_account_is_erased_however_many_wait_before_it(world):
         ('account_deletions', f'waits-{n}'): _row(analytics_erase_due_at=NOW - timedelta(hours=1)) for n in range(60)
     }
     world.db.rows.update(waiting)
-    world.admits = lambda uid: uid == UID
+    world.rule = ONLY_THIS
     world.now = NOW + timedelta(minutes=5)
     for _ in range(3):
         erasure.reconcile_account_analytics_erases()
@@ -250,7 +250,7 @@ def test_only_the_admitted_account_is_erased_however_many_wait_before_it(world):
 
 def test_the_requests_stop_when_the_rule_no_longer_admits_the_account(world):
     erasure.reconcile_account_analytics_erases()
-    world.now, world.admits = NOW + timedelta(days=7), lambda _uid: False
+    world.now, world.rule = NOW + timedelta(days=7), {**EVERYONE, 'active': False}
     erasure.reconcile_account_analytics_erases()
     assert len(world.sent) == 1
 
@@ -332,7 +332,7 @@ def test_a_person_shared_with_another_account_is_not_erased_and_raises_the_alarm
 def test_a_person_shared_with_a_deleted_account_the_rule_does_not_admit_is_not_erased(world):
     world.people = [[UID, OTHER]]
     world.db.rows[('account_deletions', OTHER)] = _row(analytics_erase_due_at=NOW + timedelta(hours=1))
-    world.admits = lambda uid: uid == UID
+    world.rule = ONLY_THIS
     assert erasure.reconcile_account_analytics_erases() == {'handled': 0, 'failed': 0}
     assert world.sent == []
 
@@ -505,39 +505,35 @@ def test_an_account_that_can_sign_in_is_not_sent_and_is_looked_at_again_next_wee
 
 
 @pytest.mark.parametrize('fresh', [{'wipe_status': 'failed'}, None], ids=['reopened', 'gone'])
-def test_a_wipe_that_is_not_complete_any_more_is_never_sent(world, monkeypatch, caplog, fresh):
-    # The row changed after the scan read it, so only a read inside the hold gate sees it.
-    monkeypatch.setattr(erasure, 'read_account_deletion_marker', lambda _uid: fresh if world.gate else _row())
+def test_a_wipe_that_is_not_complete_any_more_is_never_sent(world, caplog, fresh):
+    # The row changes after the scan read it, so only a read inside the hold gate sees it.
+    world.on_gate = lambda: world.db.rows[ROW].update(fresh) if fresh else world.db.rows.pop(ROW)
     with caplog.at_level('INFO'):
         erasure.reconcile_account_analytics_erases()
     assert 'outcome=stopped' in caplog.text and UID not in caplog.text
     assert world.sent == []
-    assert world.db.rows[ROW]['analytics_erase_due_at'] is firestore.DELETE_FIELD
+    if fresh:
+        assert world.db.rows[ROW]['analytics_erase_due_at'] is firestore.DELETE_FIELD
+    else:
+        assert ROW not in world.db.rows, 'the outcome does not bring the row back'
 
 
-def test_a_failed_sign_in_check_is_retried_not_sent(world, monkeypatch):
-    def unavailable(_uid):
-        raise ConnectionError('auth is down')
-
-    monkeypatch.setattr(erasure, 'sign_in_exists', unavailable)
+def test_a_failed_sign_in_check_is_retried_not_sent(world):
+    world.sign_in = ConnectionError('auth is down')
     assert erasure.reconcile_account_analytics_erases() == {'handled': 0, 'failed': 1}
     assert world.sent == []
     assert world.db.rows[ROW]['analytics_erase_due_at'] == NOW + timedelta(minutes=5)
 
 
-def test_a_new_completion_during_the_request_keeps_its_own_first_request(world, monkeypatch, caplog):
+def test_a_new_completion_during_the_request_keeps_its_own_first_request(world, caplog):
     again = NOW + timedelta(seconds=3)
 
-    answer = erasure.httpx.request
-
-    def rearm(method, *args, **kwargs):
-        if method == 'POST':
-            world.db.rows[ROW] = _row(analytics_erase_due_at=again)
-            world.answers = [_accepted(0)]
-        return answer(method, *args, **kwargs)
+    def rearm():
+        world.db.rows[ROW] = _row(analytics_erase_due_at=again)
+        world.answers = [_accepted(0)]
 
     world.db.rows[ROW] = _row(wipe_completed_at=NOW - timedelta(days=91))
-    monkeypatch.setattr(erasure.httpx, 'request', rearm)
+    world.on_delete = rearm
     with caplog.at_level('INFO'):
         erasure.reconcile_account_analytics_erases()
     assert 'outcome=accepted' in caplog.text and 'finished=false' in caplog.text
