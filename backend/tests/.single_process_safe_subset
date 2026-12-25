@@ -25,7 +25,6 @@ tests/unit/test_merge_validation.py
 tests/unit/test_user_usage.py
 tests/unit/test_chat_quota.py
 tests/unit/test_llm_usage_endpoints.py
-tests/unit/test_memories_stale_updates.py
 tests/unit/test_non_active_routes.py
 tests/unit/test_non_active_route_audit.py
 tests/unit/test_non_active_route_report.py
