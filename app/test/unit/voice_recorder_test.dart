@@ -640,6 +640,26 @@ void main() {
       expect(newerCalled, isTrue);
     });
 
+    test('a transcript that lands after chat closed joins the saved draft', () async {
+      await SharedPreferencesUtil().saveString('chatMessageDraft', 'Remind me to');
+      final wavFile = await createPendingWav('chat_closed.wav');
+      final provider = VoiceRecorderProvider(transcriber: (_) async => 'call the dentist');
+      void onTranscript(String _, bool __) => fail('the chat page is gone');
+      provider.setCallbacks(onTranscriptReady: onTranscript);
+      await provider.checkPendingRecording();
+      provider.clearCallbacksOwnedBy(onTranscript);
+
+      await provider.retry();
+
+      expect(SharedPreferencesUtil().chatMessageDraft, 'Remind me to call the dentist');
+      expect(provider.state, VoiceRecorderState.idle);
+      // close() does not wait for the delete.
+      for (var i = 0; i < 200 && wavFile.existsSync(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(wavFile.existsSync(), isFalse);
+    });
+
     test('discard during WAV preparation prevents retry transcription from starting', () async {
       final wavFile = await createPendingWav('discard_during_split.wav');
       final splitStarted = Completer<void>();
