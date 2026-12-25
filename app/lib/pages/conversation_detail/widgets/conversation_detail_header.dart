@@ -18,6 +18,7 @@ import 'package:omi/pages/conversation_detail/widgets/capture_recordings.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_detail_chip.dart';
 import 'package:omi/pages/conversation_detail/widgets/conversation_entity_chips.dart';
 import 'package:omi/pages/conversations/conversation_action_analytics.dart';
+import 'package:omi/pages/conversations/home/home_model.dart' show isUnnamedUnfinishedRecording;
 import 'package:omi/pages/conversations/widgets/move_to_folder_sheet.dart';
 import 'package:omi/providers/conversations_v3_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
@@ -137,7 +138,8 @@ class ConversationDetailHeader extends StatelessWidget {
           // (always, with the reliability experiment title_at_end, until it ends).
           displayText: (stored) {
             final canonical = TranscriptionPendingConversations.replacesTitle(conversation, title: stored) ||
-                    awaitsLiveTitle(conversation, title: stored)
+                    awaitsLiveTitle(conversation, title: stored) ||
+                    isUnnamedUnfinishedRecording(conversation, title: stored)
                 ? ''
                 : presentableConversationTitle(conversation, title: stored);
             return v3?.endTitleFor(conversation.id, canonicalTitle: canonical) ?? canonical;
@@ -146,8 +148,10 @@ class ConversationDetailHeader extends StatelessWidget {
           // Listening even if the server named it during an edit that skipped the server title.
           hintText: conversation.v3?.tileState == ConversationTileState.live && !ended
               ? (paused ? context.l10n.conversationTab : context.l10n.listening)
-              : transcriptFallbackTitle(conversation) ??
-                  recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
+              : conversation.structured.title.isNotEmpty && isUnnamedUnfinishedRecording(conversation)
+                  ? unfinishedRecordingTitle(conversation, context.l10n, OmiDateFormat.of(context))
+                  : transcriptFallbackTitle(conversation) ??
+                      recordingFallbackTitle(conversation, context.l10n, dates: OmiDateFormat.of(context)),
         );
       },
     );

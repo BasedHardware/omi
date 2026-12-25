@@ -3791,6 +3791,10 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "summaryEditChanged": "The summary changed, so your edit wasn't saved. Double-tap the summary to see your text.",
+    "@summaryEditChanged": {
+        "description": "Snackbar on a conversation: the user's rewritten summary was not saved because the summary was changed by something else meanwhile. Their text is kept and comes back in the editor, which opens with a double tap on the summary."
+    },
     "failedToSaveCheckConnection": "Failed to save. Please check your connection.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"

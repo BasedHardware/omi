@@ -597,6 +597,46 @@ void main() {
       expect(wavFile.existsSync(), isFalse);
     });
 
+    test('starting a new note keeps one that still waits to be retried', () async {
+      final wavFile = await createPendingWav('start_over_pending.wav');
+      final provider = VoiceRecorderProvider(transcriber: (_) async => 'the kept words');
+      await provider.checkPendingRecording();
+
+      // Voice Mode starts recording by itself when chat opens.
+      await provider.startRecording().catchError((Object _) {});
+
+      expect(wavFile.existsSync(), isTrue, reason: 'the only copy of the note');
+      expect(provider.state, VoiceRecorderState.pendingRecovery);
+      expect(SharedPreferencesUtil().getString('voice_recorder_pending_wav_path'), wavFile.path);
+      String? words;
+      provider.setCallbacks(onTranscriptReady: (transcript, _) => words = transcript);
+      await provider.retry();
+      expect(words, 'the kept words');
+    });
+
+    test('starting a new note does not cut off one being transcribed', () async {
+      await createPendingWav('start_over_transcribing.wav');
+      final pending = Completer<String>();
+      final started = Completer<void>();
+      final provider = VoiceRecorderProvider(transcriber: (_) {
+        started.complete();
+        return pending.future;
+      });
+      String? words;
+      provider.setCallbacks(onTranscriptReady: (transcript, _) => words = transcript);
+      await provider.checkPendingRecording();
+      final retry = provider.retry();
+      await started.future;
+
+      await provider.startRecording().catchError((Object _) {});
+      expect(provider.state, VoiceRecorderState.transcribing);
+      pending.complete('spoken words');
+      await retry;
+
+      expect(words, 'spoken words');
+      expect(provider.isProcessing, isFalse);
+    });
+
     test('sign-out drops a pending note and its in-flight transcript', () async {
       final wavFile = await createPendingWav('sign_out_pending.wav');
       final pending = Completer<String>();

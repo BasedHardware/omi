@@ -3231,6 +3231,10 @@ class AppLocalizationsNo extends AppLocalizations {
   String get public => 'Offentlig';
 
   @override
+  String get summaryEditChanged =>
+      'Sammendraget er endret, så redigeringen din ble ikke lagret. Dobbelttrykk på sammendraget for å se teksten din.';
+
+  @override
   String get failedToSaveCheckConnection => 'Kunne ikke lagre. Sjekk tilkoblingen din.';
 
   @override

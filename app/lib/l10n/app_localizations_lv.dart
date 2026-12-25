@@ -3240,6 +3240,10 @@ class AppLocalizationsLv extends AppLocalizations {
   String get public => 'Publiska';
 
   @override
+  String get summaryEditChanged =>
+      'Kopsavilkums ir mainījies, tāpēc jūsu labojums netika saglabāts. Divreiz pieskarieties kopsavilkumam, lai redzētu savu tekstu.';
+
+  @override
   String get failedToSaveCheckConnection => 'Neizdevās saglabāt. Lūdzu, pārbaudiet savienojumu.';
 
   @override

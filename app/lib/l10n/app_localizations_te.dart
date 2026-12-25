@@ -3250,6 +3250,10 @@ class AppLocalizationsTe extends AppLocalizations {
   String get public => 'సార్వజనిక';
 
   @override
+  String get summaryEditChanged =>
+      'సారాంశం మారింది, కాబట్టి మీ సవరణ సేవ్ కాలేదు. మీ వచనాన్ని చూడటానికి సారాంశంపై రెండుసార్లు నొక్కండి.';
+
+  @override
   String get failedToSaveCheckConnection => 'సేవ్ చేయడం విఫలమైంది. దయచేసి మీ కనెక్షన్‌ను చెక్ చేయండి.';
 
   @override

@@ -90,7 +90,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
     await routeToPage(context, ConversationDetailPage(conversation: conversation));
   }
 
-  Future<void> _confirmDeleteSample(PeopleProvider provider, int personIdx, Person person, int sampleIdx) async {
+  Future<void> _confirmDeleteSample(PeopleProvider provider, Person person, String sampleUrl) async {
     final connectivity = Provider.of<ConnectivityProvider>(context, listen: false);
     if (!connectivity.isConnected) {
       ConnectivityProvider.showNoInternetDialog(context);
@@ -103,7 +103,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
       confirmLabel: context.l10n.delete,
       destructive: true,
     );
-    if (confirmed) await provider.deletePersonSample(personIdx, sampleIdx);
+    if (confirmed) await provider.deletePersonSample(person.id, sampleUrl);
   }
 
   /// A pinned person gets the name-bearing confirm; this is the only way to delete one.
@@ -209,7 +209,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
                         provider.currentPlayingIndex == j &&
                         provider.isPlaying,
                     onPlayPause: () => provider.playPause(index, j, sample),
-                    onDelete: () => _confirmDeleteSample(provider, index, person, j),
+                    onDelete: () => _confirmDeleteSample(provider, person, sample),
                   ),
               ],
             ),

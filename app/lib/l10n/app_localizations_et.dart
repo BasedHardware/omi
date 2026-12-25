@@ -3232,6 +3232,10 @@ class AppLocalizationsEt extends AppLocalizations {
   String get public => 'Avalik';
 
   @override
+  String get summaryEditChanged =>
+      'Kokkuvõte muutus, seega sinu muudatust ei salvestatud. Oma teksti nägemiseks topeltpuuduta kokkuvõtet.';
+
+  @override
   String get failedToSaveCheckConnection => 'Salvestamine ebaõnnestus. Kontrolli ühendust.';
 
   @override

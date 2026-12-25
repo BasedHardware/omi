@@ -977,6 +977,7 @@
     "whatWouldYouLikeToRemember": "何を覚えておきたいですか？",
     "category": "カテゴリ",
     "public": "公開",
+    "summaryEditChanged": "要約が変更されたため、編集内容は保存されませんでした。要約をダブルタップすると、入力したテキストを確認できます。",
     "failedToSaveCheckConnection": "保存に失敗しました。接続を確認してください。",
     "createMemory": "記憶を作成",
     "deleteMemoryConfirmation": "この記憶を削除しますか？この操作は元に戻せません。",

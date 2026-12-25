@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "आप क्या याद रखना चाहेंगे?",
     "category": "श्रेणी",
     "public": "सार्वजनिक",
+    "summaryEditChanged": "सारांश बदल गया है, इसलिए आपका संपादन सहेजा नहीं गया। अपना टेक्स्ट देखने के लिए सारांश पर दो बार टैप करें।",
     "failedToSaveCheckConnection": "सहेजने में विफल। कृपया अपना कनेक्शन जांचें।",
     "createMemory": "स्मृति बनाएं",
     "deleteMemoryConfirmation": "यह याद हटाएं? यह पूर्ववत नहीं किया जा सकता।",

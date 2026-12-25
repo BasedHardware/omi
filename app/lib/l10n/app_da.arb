@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Hvad vil du huske?",
     "category": "Kategori",
     "public": "Offentlig",
+    "summaryEditChanged": "Resuméet er ændret, så din redigering blev ikke gemt. Dobbelttryk på resuméet for at se din tekst.",
     "failedToSaveCheckConnection": "Kunne ikke gemme. Tjek din forbindelse.",
     "createMemory": "Opret hukommelse",
     "deleteMemoryConfirmation": "Slet dette minde? Dette kan ikke fortrydes.",

@@ -3178,6 +3178,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get public => '公开';
 
   @override
+  String get summaryEditChanged => '摘要已更改，因此您的编辑未保存。双击摘要即可查看您的文本。';
+
+  @override
   String get failedToSaveCheckConnection => '保存失败。请检查您的连接。';
 
   @override

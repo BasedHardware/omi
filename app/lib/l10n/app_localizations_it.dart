@@ -3246,6 +3246,10 @@ class AppLocalizationsIt extends AppLocalizations {
   String get public => 'Pubblico';
 
   @override
+  String get summaryEditChanged =>
+      'Il riepilogo è cambiato, quindi la tua modifica non è stata salvata. Tocca due volte il riepilogo per vedere il tuo testo.';
+
+  @override
   String get failedToSaveCheckConnection => 'Salvataggio fallito. Controlla la tua connessione.';
 
   @override

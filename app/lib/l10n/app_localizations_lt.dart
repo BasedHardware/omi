@@ -3230,6 +3230,10 @@ class AppLocalizationsLt extends AppLocalizations {
   String get public => 'Vieša';
 
   @override
+  String get summaryEditChanged =>
+      'Santrauka pasikeitė, todėl jūsų pakeitimas neišsaugotas. Dukart bakstelėkite santrauką, kad pamatytumėte savo tekstą.';
+
+  @override
   String get failedToSaveCheckConnection => 'Nepavyko išsaugoti. Patikrinkite savo ryšį.';
 
   @override

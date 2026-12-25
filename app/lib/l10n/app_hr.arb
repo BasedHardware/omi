@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "summaryEditChanged": "Sažetak se promijenio pa vaša izmjena nije spremljena. Dvaput dodirnite sažetak da biste vidjeli svoj tekst.",
     "failedToSaveCheckConnection": "Greška pri spremanju. Molimo provjerite vašu vezu.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"

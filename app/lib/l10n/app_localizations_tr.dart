@@ -3239,6 +3239,10 @@ class AppLocalizationsTr extends AppLocalizations {
   String get public => 'Herkese açık';
 
   @override
+  String get summaryEditChanged =>
+      'Özet değişti, bu yüzden düzenlemeniz kaydedilmedi. Metninizi görmek için özete iki kez dokunun.';
+
+  @override
   String get failedToSaveCheckConnection => 'Kaydetme başarısız. Lütfen bağlantınızı kontrol edin.';
 
   @override

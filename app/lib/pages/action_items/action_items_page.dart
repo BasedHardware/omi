@@ -666,6 +666,20 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
     deleteTaskWithUndo(context, provider, item);
   }
 
+  /// A refresh the user asked for: when it fails over a loaded list, the list stays and this says so.
+  /// The app's own refreshes (opening the tab, coming back to the app, after Apple Reminders) fail
+  /// silently over a loaded list: nobody asked, the tasks stay, and the next one tries again.
+  Future<void> _refresh(ActionItemsProvider provider) async {
+    await provider.forceRefreshActionItems();
+    if (!mounted || provider.apiViewState.phase != ApiViewPhase.error || provider.actionItems.isEmpty) return;
+    OmiFeedback.error(
+      context,
+      context.l10n.somethingWentWrong,
+      actionLabel: context.l10n.tryAgain,
+      onAction: () => _refresh(provider),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -675,8 +689,9 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
         final showCompleted = provider.showCompletedView;
         final categorizedItems = _categorizeItems(provider.actionItems, showCompleted);
         final apiPhase = provider.apiViewState.phase;
-        // Successful empty results use the existing icon and conversation guidance.
-        final showTypedStatus = apiPhase == ApiViewPhase.error ||
+        // Successful empty results use the existing icon and conversation guidance. A refresh that
+        // failed keeps the tasks already loaded, as Home and Memories do.
+        final showTypedStatus = (apiPhase == ApiViewPhase.error && provider.actionItems.isEmpty) ||
             apiPhase == ApiViewPhase.locked ||
             apiPhase == ApiViewPhase.terminal ||
             apiPhase == ApiViewPhase.authenticationRequired;
@@ -694,7 +709,7 @@ class _ActionItemsPageState extends State<ActionItemsPage> with AutomaticKeepAli
                   onRefresh: () async {
                     OmiHaptics.medium();
                     if (_groupByProject) provider.loadProjects();
-                    return provider.forceRefreshActionItems();
+                    await _refresh(provider);
                   },
                   // First load cross-fades the skeleton into the list in the same place (§10 Motion).
                   child: AnimatedSwitcher(

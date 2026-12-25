@@ -3249,6 +3249,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get public => 'Públic';
 
   @override
+  String get summaryEditChanged =>
+      'El resum ha canviat i la teva edició no s\'ha desat. Toca dues vegades el resum per veure el teu text.';
+
+  @override
   String get failedToSaveCheckConnection => 'Error en desar. Comprova la connexió.';
 
   @override

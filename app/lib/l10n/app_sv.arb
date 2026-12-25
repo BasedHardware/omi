@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Vad vill du komma ihåg?",
     "category": "Kategori",
     "public": "Offentlig",
+    "summaryEditChanged": "Sammanfattningen har ändrats, så din redigering sparades inte. Dubbeltryck på sammanfattningen för att se din text.",
     "failedToSaveCheckConnection": "Kunde inte spara. Kontrollera din anslutning.",
     "createMemory": "Skapa minne",
     "deleteMemoryConfirmation": "Ta bort det här minnet? Detta kan inte ångras.",

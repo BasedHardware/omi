@@ -3243,6 +3243,10 @@ class AppLocalizationsHr extends AppLocalizations {
   String get public => 'Javno';
 
   @override
+  String get summaryEditChanged =>
+      'Sažetak se promijenio pa vaša izmjena nije spremljena. Dvaput dodirnite sažetak da biste vidjeli svoj tekst.';
+
+  @override
   String get failedToSaveCheckConnection => 'Greška pri spremanju. Molimo provjerite vašu vezu.';
 
   @override

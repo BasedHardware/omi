@@ -3240,6 +3240,10 @@ class AppLocalizationsNl extends AppLocalizations {
   String get public => 'Openbaar';
 
   @override
+  String get summaryEditChanged =>
+      'De samenvatting is gewijzigd, dus je bewerking is niet opgeslagen. Dubbeltik op de samenvatting om je tekst te zien.';
+
+  @override
   String get failedToSaveCheckConnection => 'Opslaan mislukt. Controleer je verbinding.';
 
   @override

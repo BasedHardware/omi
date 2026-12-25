@@ -3249,6 +3249,10 @@ class AppLocalizationsRo extends AppLocalizations {
   String get public => 'Public';
 
   @override
+  String get summaryEditChanged =>
+      'Rezumatul s-a schimbat, așa că modificarea ta nu a fost salvată. Atinge de două ori rezumatul ca să îți vezi textul.';
+
+  @override
   String get failedToSaveCheckConnection => 'Salvare eșuată. Verifică conexiunea.';
 
   @override

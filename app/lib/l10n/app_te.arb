@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "summaryEditChanged": "సారాంశం మారింది, కాబట్టి మీ సవరణ సేవ్ కాలేదు. మీ వచనాన్ని చూడటానికి సారాంశంపై రెండుసార్లు నొక్కండి.",
     "failedToSaveCheckConnection": "సేవ్ చేయడం విఫలమైంది. దయచేసి మీ కనెక్షన్‌ను చెక్ చేయండి.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"

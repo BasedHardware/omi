@@ -181,8 +181,14 @@ class VoiceRecorderProvider extends ChangeNotifier {
     });
   }
 
+  /// Starts a new voice note. Does nothing while one is recording, transcribing or waiting to be
+  /// retried: a new note deletes the audio of the last one, so that takes an explicit discard.
   Future<void> startRecording() async {
-    if (_state == VoiceRecorderState.recording) return;
+    if (isActive) return;
+    await _startNewRecording();
+  }
+
+  Future<void> _startNewRecording() async {
     final generation = ++_recordingGeneration;
 
     _state = VoiceRecorderState.recording;
@@ -435,7 +441,8 @@ class VoiceRecorderProvider extends ChangeNotifier {
       // WAV conversion failed but PCM survived — retry from PCM
       await processRecording();
     } else {
-      await startRecording();
+      // No audio survived, so there is nothing to protect.
+      await _startNewRecording();
     }
   }
 

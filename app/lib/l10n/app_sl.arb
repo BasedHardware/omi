@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "summaryEditChanged": "Povzetek se je spremenil, zato vaša sprememba ni shranjena. Dvakrat se dotaknite povzetka, da vidite svoje besedilo.",
     "failedToSaveCheckConnection": "Shranjevanje je spodletelo. Prosimo, preverite svojo povezavo.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"

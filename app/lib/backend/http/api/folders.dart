@@ -39,7 +39,7 @@ Future<Folder?> createFolderApi({required String name, String? description, Stri
     }),
   );
   if (response == null) return null;
-  Logger.debug('createFolderApi: ${response.body}');
+  Logger.debug('createFolderApi: ${response.statusCode}');
   if (response.statusCode == 200) {
     final generated = wire.GeneratedFolder.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     return Folder.fromGenerated(generated);
@@ -70,7 +70,7 @@ Future<Folder?> updateFolderApi(
     body: jsonEncode(body),
   );
   if (response == null) return null;
-  Logger.debug('updateFolderApi: ${response.body}');
+  Logger.debug('updateFolderApi: ${response.statusCode}');
   if (response.statusCode == 200) {
     final generated = wire.GeneratedFolder.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     return Folder.fromGenerated(generated);

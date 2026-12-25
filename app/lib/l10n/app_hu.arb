@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Mire szeretnél emlékezni?",
     "category": "Kategória",
     "public": "Nyilvános",
+    "summaryEditChanged": "Az összefoglaló megváltozott, ezért a módosításod nem lett mentve. Koppints duplán az összefoglalóra a szöveged megtekintéséhez.",
     "failedToSaveCheckConnection": "Sikertelen mentés. Ellenőrizd a kapcsolatot.",
     "createMemory": "Emlékezet létrehozása",
     "deleteMemoryConfirmation": "Törlöd ezt az emléket? Ez nem vonható vissza.",

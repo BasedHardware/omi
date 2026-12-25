@@ -976,6 +976,7 @@
     "whatWouldYouLikeToRemember": "Ne hatırlamak istersiniz?",
     "category": "Kategori",
     "public": "Herkese açık",
+    "summaryEditChanged": "Özet değişti, bu yüzden düzenlemeniz kaydedilmedi. Metninizi görmek için özete iki kez dokunun.",
     "failedToSaveCheckConnection": "Kaydetme başarısız. Lütfen bağlantınızı kontrol edin.",
     "createMemory": "Hafıza oluştur",
     "deleteMemoryConfirmation": "Bu anı silinsin mi? Bu işlem geri alınamaz.",

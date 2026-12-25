@@ -6267,6 +6267,12 @@ abstract class AppLocalizations {
   /// **'Public'**
   String get public;
 
+  /// Snackbar on a conversation: the user's rewritten summary was not saved because the summary was changed by something else meanwhile. Their text is kept and comes back in the editor, which opens with a double tap on the summary.
+  ///
+  /// In en, this message translates to:
+  /// **'The summary changed, so your edit wasn\'t saved. Double-tap the summary to see your text.'**
+  String get summaryEditChanged;
+
   /// Error message when saving memory fails
   ///
   /// In en, this message translates to:

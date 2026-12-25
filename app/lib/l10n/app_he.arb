@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "summaryEditChanged": "הסיכום השתנה, ולכן העריכה שלך לא נשמרה. יש להקיש פעמיים על הסיכום כדי לראות את הטקסט שלך.",
     "failedToSaveCheckConnection": "השמירה נכשלה. אנא בדוק את החיבור שלך.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"

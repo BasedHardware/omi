@@ -3687,6 +3687,7 @@
     "@private": {
         "description": "Option for private memory visibility"
     },
+    "summaryEditChanged": "خلاصه تغییر کرده است، بنابراین ویرایش شما ذخیره نشد. برای دیدن متن خود روی خلاصه دو بار ضربه بزنید.",
     "failedToSaveCheckConnection": "ذخیره ناموفق بود. لطفا اتصال خود را بررسی کنید.",
     "@failedToSaveCheckConnection": {
         "description": "Error message when saving memory fails"
