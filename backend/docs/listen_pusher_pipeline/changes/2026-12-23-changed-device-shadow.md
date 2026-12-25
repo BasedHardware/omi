@@ -37,4 +37,4 @@ One comparison per process with its own slot, so it cannot make a real upload's 
 5 seconds, 48 MiB and 600 objects, plus about 25 Firestore reads and two per unit. The refusal waits for it, and
 the 5 seconds include time queued for a worker or on Redis.
 
-Set the switch to `false` to stop it. Tests: `tests/unit/test_record_wal_device_shadow.py`.
+The [save step](2026-12-23-changed-device-save.md) keeps a copy of what it finds missing. Set the switch to `false` to stop it. Tests: `tests/unit/test_record_wal_device_shadow.py`.

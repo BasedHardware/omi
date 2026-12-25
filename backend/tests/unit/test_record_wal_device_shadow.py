@@ -49,6 +49,8 @@ def counted(action):
 
 @pytest.fixture
 def phone(rollover, monkeypatch):  # noqa: F811
+    # The save step has its own tests; the count itself must write nothing.
+    monkeypatch.setenv('RECORD_WAL_DEVICE_SAVE_PERCENT', '0')
     memo = {}
     redis = SimpleNamespace(
         get=memo.get,
@@ -161,14 +163,14 @@ def test_switch_off_does_no_work(phone, monkeypatch, off):
     assert not results and not seconds and not phone.memo and not phone.snapshots
 
 
-@pytest.mark.parametrize('state', ['check_failed', 'timed_out', 'authority_refused'])
-def test_errors_are_counted_apart_and_compared_again(phone, monkeypatch, state):
+@pytest.mark.parametrize('state, again', [('check_failed', False), ('timed_out', True), ('authority_refused', True)])
+def test_errors_are_counted_apart_and_only_a_failed_check_waits_out_the_memo(phone, monkeypatch, state, again):
     before = deepcopy(phone.rows)
     monkeypatch.setattr(record_wal_packet_diff, 'verdict', lambda *a, **kw: record_wal_packet_diff.PacketDiff(state))
-    for _ in range(2):
+    for expected in (True, again):
         response, results, seconds = counted(lambda: phone.post(headers=NEW_ID))
         refused_unchanged(phone, response, before)
-        assert results == {(state, 'rollover'): 1} and not seconds
+        assert results == ({(state, 'rollover'): 1} if expected else {}) and not seconds
 
 
 def test_a_record_still_transcribing_is_compared_once_it_is_ready(phone):

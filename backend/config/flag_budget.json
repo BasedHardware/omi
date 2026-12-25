@@ -1127,6 +1127,11 @@
       "review_by": "2026-12-14",
       "registry": "config/feature-flags.yaml"
     },
+    "RECORD_WAL_DEVICE_SAVE_PERCENT": {
+      "owner": "Goal: Pipeline",
+      "review_by": "2027-01-15",
+      "reason": "SCA-9435 ship-on kill switch and ramp for private copies of uploads refused for a changed device id; 0 stops new copies"
+    },
     "RECORD_WAL_DEVICE_SHADOW_ENABLED": {
       "owner": "Goal: Pipeline",
       "review_by": "2027-01-15",

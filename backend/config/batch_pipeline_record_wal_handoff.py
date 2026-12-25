@@ -2,6 +2,8 @@
 
 import os
 
+from config.policy.batch import cohort_bucket
+
 _OFF = {'false', '0', 'off', 'no'}
 
 
@@ -33,6 +35,19 @@ def device_shadow_enabled() -> bool:
     Read-only: the 409 and the phone's copy stay either way.
     """
     return os.getenv('RECORD_WAL_DEVICE_SHADOW_ENABLED', 'true').strip().lower() not in _OFF
+
+
+def device_save_selected(uid: str) -> bool:
+    """Keep a verified copy of an upload refused only for a changed device id (SCA-9435).
+
+    ``ops_kill``: ``RECORD_WAL_DEVICE_SAVE_PERCENT`` is a stable percent of accounts, 100 when unset. Zero or a
+    malformed value saves nothing new; saved copies stay erasable. The phone is refused and keeps its copy either way.
+    """
+    try:
+        percent = float(os.getenv('RECORD_WAL_DEVICE_SAVE_PERCENT', '100'))
+    except ValueError:
+        return False
+    return 0 < percent <= 100 and cohort_bucket(uid, 'record-wal-device-save', bits=64) < percent
 
 
 def pending_limits():
