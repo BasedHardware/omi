@@ -35,7 +35,7 @@ Future<void> _openConversation(BuildContext context, String? id) async {
   final conversation = await conversations_api.getConversationById(id, userInitiated: true);
   if (!context.mounted) return;
   if (conversation == null) {
-    OmiFeedback.error(context, context.l10n.somethingWentWrong);
+    OmiFeedback.error(context, context.l10n.couldNotLoadPage);
     return;
   }
   routeToPage(context, ConversationDetailPage(conversation: conversation));

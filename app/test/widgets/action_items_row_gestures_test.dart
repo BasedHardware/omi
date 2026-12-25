@@ -46,6 +46,7 @@ void main() {
     final completions = <bool>[];
     final provider = ActionItemsProvider(
       getActionItems: _items,
+      batchUpdateRequest: (_) async => true,
       deleteActionItemRequest: (id) async {
         deletes.add(id);
         return true;

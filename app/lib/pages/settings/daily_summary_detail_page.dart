@@ -208,12 +208,12 @@ class _DailySummaryDetailPageState extends State<DailySummaryDetailPage> with Si
       if (conversation != null) {
         routeToPage(context, ConversationDetailPage(conversation: conversation));
       } else {
-        OmiFeedback.error(context, context.l10n.somethingWentWrong);
+        OmiFeedback.error(context, context.l10n.couldNotLoadPage);
       }
     } catch (e) {
       if (!mounted) return;
       Navigator.pop(context); // Dismiss loading
-      OmiFeedback.error(context, context.l10n.somethingWentWrong);
+      OmiFeedback.error(context, context.l10n.couldNotLoadPage);
     }
   }
 

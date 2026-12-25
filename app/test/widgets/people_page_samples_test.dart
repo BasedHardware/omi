@@ -191,7 +191,7 @@ void main() {
     await tester.tap(find.text('Delete').last);
     await tester.pumpAndSettle();
     expect(find.text('Sample 1'), findsOneWidget);
-    expect(find.text('Something went wrong! Please try again later.'), findsOneWidget);
+    expect(find.text('Check your connection and try again.'), findsOneWidget);
   });
 
   testWidgets('a name that was not saved stays in the open dialog', (tester) async {

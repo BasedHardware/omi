@@ -1618,8 +1618,7 @@ class ConversationDetailProvider extends ChangeNotifier
     }
   }
 
-  /// Lists Google Calendar events around the conversation time for the picker UI; null when the
-  /// calendar could not be read.
+  /// Lists Google Calendar events around the conversation time for the picker UI; null when unreadable
   Future<List<CalendarEventLink>?> listCalendarEventsForPicker() async {
     try {
       final conversationStart = conversation.startedAt ?? conversation.createdAt;

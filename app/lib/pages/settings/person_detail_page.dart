@@ -104,7 +104,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
     );
     if (!confirmed) return;
     final deleted = await provider.deletePersonSample(personIdx, sampleIdx);
-    if (!deleted && mounted) OmiFeedback.error(context, context.l10n.somethingWentWrongTryAgain);
+    if (!deleted && mounted) OmiFeedback.error(context, context.l10n.checkConnectionTryAgain);
   }
 
   /// A pinned person gets the name-bearing confirm; this is the only way to delete one.
