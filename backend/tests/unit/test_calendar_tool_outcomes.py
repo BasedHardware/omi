@@ -25,6 +25,7 @@ class FakeGoogle:
     def __init__(self):
         self.events = {}
         self.writes = []
+        self.windows = []
         self.fail = {}  # method -> exceptions raised before the request does anything
         self.expired_tokens = set()
 
@@ -48,6 +49,7 @@ class FakeGoogle:
             self.events[body['id']] = dict(body)
             return dict(body)
         if tail == 'events':
+            self.windows.append((params['timeMin'], params['timeMax']))
             return {'items': [dict(e) for e in self.events.values() if e.get('status') != 'cancelled']}
         if tail not in self.events:
             raise GoogleAPIError(404, 'Not Found')
@@ -142,6 +144,43 @@ async def test_an_event_that_is_gone_is_not_a_reason_to_try_again(google, call):
 
     assert text == ct.EVENT_GONE
     assert google.writes == []
+
+
+READS = {
+    'get': lambda **dates: ct.get_calendar_events_tool.coroutine(config=CONFIG, **dates),
+    'delete': lambda **dates: _delete(event_title='Dentist', **dates),
+    'update': lambda **dates: _update(event_title='Dentist', **dates),
+}
+START, END = '2026-03-01T00:00:00+00:00', '2026-03-10T00:00:00+00:00'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('read', READS.values(), ids=READS)
+async def test_a_past_end_without_a_start_reads_the_week_before_it(google, read):
+    await read(end_date=END)
+
+    assert google.windows == [('2026-03-03T00:00:00Z', '2026-03-10T00:00:00Z')]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('read', READS.values(), ids=READS)
+async def test_an_end_before_the_start_is_named_and_never_sent(google, read):
+    assert 'end_date must be after start_date' in await read(start_date=END, end_date=START)
+    assert google.windows == []
+
+
+@pytest.mark.asyncio
+async def test_other_date_combinations_keep_their_range(google):
+    future = (datetime.now(timezone.utc) + timedelta(days=30)).replace(microsecond=0)
+    await _delete(event_title='Dentist', end_date=future.isoformat())
+    assert google.windows[-1][0] >= (datetime.now(timezone.utc) - timedelta(minutes=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+    await READS['get'](search_query='Dentist', end_date=END)
+    assert google.windows[-1] == ('2025-03-10T00:00:00Z', '2026-03-10T00:00:00Z')
+    await READS['get'](search_query='Dentist', start_date=END, end_date=START)
+    assert google.windows[-1] == ('2025-09-02T00:00:00Z', '2026-03-01T00:00:00Z')
+
+    assert 'Please provide either event_id' in await _delete(end_date=END)
 
 
 @pytest.mark.asyncio

@@ -51,7 +51,12 @@ from utils.retrieval.tools.google_utils import refresh_google_token
 from utils.log_sanitizer import sanitize, sanitize_pii, sanitize_provider_error
 import logging
 
-from utils.retrieval.tools.calendar_render import render_calendar_event, render_event_choices, searched_window
+from utils.retrieval.tools.calendar_render import (
+    readable_range,
+    render_calendar_event,
+    render_event_choices,
+    searched_window,
+)
 from utils.retrieval.tools import device_calendar_events
 from utils.retrieval.google_calendar_selection import event_path, event_reference, read_ids
 from utils.retrieval import google_calendar_catalog_cache
@@ -769,6 +774,11 @@ async def get_calendar_events_tool(
         defaulted_search_range = False
         search_range_label = ""
 
+        if not search_query:  # a search widens its own range below
+            time_min, err = readable_range(time_min, time_max)
+            if err:
+                return err
+
         # If search_query is provided, expand date range to ensure we don't miss events
         # Default to searching back 1 year if no dates provided, or expand range if dates are too narrow
         if search_query:
@@ -1327,6 +1337,9 @@ async def delete_calendar_event_tool(
         if time_min and not time_max:
             time_max = time_min + timedelta(days=1)
             logger.info("Auto-set calendar end_date to one day after start_date")
+        time_min, err = readable_range(time_min, time_max)
+        if err:
+            return err
 
         # Search for matching events
         try:
@@ -1558,6 +1571,9 @@ async def update_calendar_event_tool(
             # If only start_date provided, set end_date to 1 day later
             if time_min and not time_max:
                 time_max = time_min + timedelta(days=1)
+            time_min, err = readable_range(time_min, time_max)
+            if err:
+                return err
 
             # Search for matching events
             async def search(token: str) -> List[Dict[str, Any]]:

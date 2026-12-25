@@ -5,7 +5,7 @@ formatting, untrusted-content fencing and all-day date handling live in one plac
 """
 
 import logging
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from utils.model_text import DisplayClock, format_date, format_instant, format_span, truncation_note, untrusted_block
@@ -21,6 +21,20 @@ def all_day_date(value: Any, clock: DisplayClock) -> Optional[Tuple[date, str]]:
         return None
     local_midnight = datetime.combine(day, time.min).replace(tzinfo=clock.tz)
     return day, format_date(local_midnight, clock)
+
+
+def readable_range(
+    time_min: Optional[datetime], time_max: Optional[datetime]
+) -> tuple[Optional[datetime], Optional[str]]:
+    """The start to search from, or an error to return.
+
+    A missing start means now, which Google refuses when the end is already past: read the week before that end.
+    """
+    if time_min and time_max and time_max <= time_min:
+        return None, "Error: end_date must be after start_date. Nothing was searched; correct the dates and call again."
+    if time_min is None and time_max and time_max <= datetime.now(timezone.utc):
+        return time_max - timedelta(days=7), None
+    return time_min, None
 
 
 def searched_window(time_min: Optional[datetime], time_max: Optional[datetime], clock: DisplayClock) -> str:
