@@ -42,11 +42,14 @@ func visible(count counter, match docstore.Filter) *int64 {
 func places(count counter) *int64 {
 	geo := docstore.Filter{Field: "geolocation.latitude", Operator: "!=", Value: nil}
 	n := count("conversations", geo)
-	recordings := count("conversations", geo, eq("recording", true))
-	if n == nil || recordings == nil {
+	deleted, recording := eq("deleted", true), eq("recording", true)
+	d := count("conversations", geo, deleted)
+	r := count("conversations", geo, recording)
+	both := count("conversations", geo, deleted, recording)
+	if n == nil || d == nil || r == nil || both == nil {
 		return nil
 	}
-	v := max(0, *n-*recordings)
+	v := max(0, *n-*d-*r+*both)
 	return &v
 }
 

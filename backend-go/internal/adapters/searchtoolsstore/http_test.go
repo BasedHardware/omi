@@ -65,10 +65,15 @@ func TestOverview(t *testing.T) {
 	b.put(t, base+"conversations/c", st.Object{"starred": true, "discarded": false, "folder_id": "f", "geolocation": st.Object{"latitude": 1.25}})
 	b.put(t, base+"conversations/gone", st.Object{"starred": true, "discarded": false, "deleted": true})
 	b.put(t, base+"conversations/discard", st.Object{"starred": true, "discarded": true})
+	at := st.Object{"latitude": 1.25}
+	b.put(t, base+"conversations/place-discarded", st.Object{"discarded": true, "geolocation": at})
+	b.put(t, base+"conversations/place-recording", st.Object{"recording": true, "geolocation": at})
+	b.put(t, base+"conversations/place-deleted", st.Object{"deleted": true, "geolocation": at})
+	b.put(t, base+"conversations/place-both", st.Object{"deleted": true, "recording": true, "geolocation": at})
 	b.put(t, "users/another-user/people/p", st.Object{"name": "Other"})
 	b.put(t, base+"memories/legacy", st.Object{"active": true})
 	w := b.request(t, "GET", "/v1/search/overview", "", apitest.Bearer(owner), 200, `"starred":1`)
-	for _, want := range []string{`"count":1`, `"memories":1`, `"places":1`, `"people":0`, `"recaps":0`, "#6B7280"} {
+	for _, want := range []string{`"count":1`, `"memories":1`, `"places":2`, `"people":0`, `"recaps":0`, "#6B7280"} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Error(w.Body.String())
 		}
