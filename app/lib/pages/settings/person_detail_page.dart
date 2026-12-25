@@ -18,6 +18,7 @@ import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/people_provider.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
+import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/other/temp.dart';
 
 /// One person: what Omi knows about them (conversations, talk time, whether it knows their voice and
@@ -89,6 +90,15 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
     await routeToPage(context, ConversationDetailPage(conversation: conversation));
   }
 
+  Future<void> _playPause(PeopleProvider provider, int personIdx, int sampleIdx, String url) async {
+    try {
+      await provider.playPause(personIdx, sampleIdx, url);
+    } catch (e) {
+      Logger.debug('Voice sample did not play: ${e.runtimeType}');
+      if (mounted) OmiFeedback.error(context, context.l10n.errorLoadingAudio);
+    }
+  }
+
   Future<void> _confirmDeleteSample(PeopleProvider provider, int personIdx, Person person, int sampleIdx) async {
     final connectivity = Provider.of<ConnectivityProvider>(context, listen: false);
     if (!connectivity.isConnected) {
@@ -102,7 +112,8 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
       confirmLabel: context.l10n.delete,
       destructive: true,
     );
-    if (confirmed) await provider.deletePersonSample(personIdx, sampleIdx);
+    if (!confirmed || await provider.deletePersonSample(personIdx, sampleIdx) || !mounted) return;
+    OmiFeedback.error(context, context.l10n.checkConnectionTryAgain);
   }
 
   /// A pinned person gets the name-bearing confirm; this is the only way to delete one.
@@ -211,7 +222,7 @@ class _PersonDetailPageState extends State<PersonDetailPage> {
                     playing: provider.currentPlayingPersonIndex == index &&
                         provider.currentPlayingIndex == j &&
                         provider.isPlaying,
-                    onPlayPause: () => provider.playPause(index, j, sample),
+                    onPlayPause: () => _playPause(provider, index, j, sample),
                     onDelete: () => _confirmDeleteSample(provider, index, person, j),
                   ),
               ],

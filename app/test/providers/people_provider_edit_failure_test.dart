@@ -163,4 +163,13 @@ void main() {
     expect(provider.people.single.voiceReadiness, 'not_learned');
     expect(provider.people.single.speechSamples, isEmpty);
   });
+
+  test('a refused edit is reported to the caller', () async {
+    final provider = PeopleProvider(
+      renamePerson: (_, __) async => false,
+      deleteSample: (_, __) async => false,
+    );
+    expect(await provider.updatePersonProvider(alice, 'Alicia'), isFalse);
+    expect(await provider.deletePersonSample(0, 0), isFalse);
+  });
 }
