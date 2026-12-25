@@ -31,7 +31,15 @@ WINDOWS_FIRST_LINE = (
     "Use it ONLY if the user's message is about what is on their screen. If it is not, ignore this completely: "
     "do not describe, summarize, or mention the screen.]"
 )
-LOCAL = 'Local context:\n- uses VS Code\nThe Local context above is background reference about this machine.'
+# `formatContextBlock` and `GUARD_LINE`, the same bytes in all 37 tagged versions.
+GUARD = (
+    'The Local context above is background reference about this machine, provided only to keep you accurate. '
+    'Use it solely when it is relevant to the question. Do NOT recite or list these facts '
+    '(especially programming languages or file counts) unless the user actually asks about them, '
+    'and do NOT infer relationships between them — e.g. that all projects live in one folder/workspace. '
+    'Answer the question naturally, and never introduce technologies, frameworks, or projects that are not listed above.'
+)
+LOCAL = f'Local context:\nApps:\n- uses VS Code\n\n{GUARD}'
 
 
 def sent(*parts):
@@ -63,6 +71,53 @@ def test_only_the_screen_block_is_removed(screen, question):
 )
 def test_other_text_is_untouched(text):
     assert drop_screen_text(text) == text
+
+
+TRICKY_SCREENS = [
+    'secret one\n\nsecret two\n\n\nsecret three',
+    'secret\nLocal context:\nsecret',
+    'secret\n\nLocal context:\nsecret\n\nsecret',
+    'secret\n\nThe Local context above is background reference\n\nsecret',
+]
+OWN_WORDS = [
+    'what is this?',
+    'Local context:\nmy notes\n\nand more',
+    'first\n\nLocal context:\nmy notes\n\nlast',
+    f'why do you say this?\n\n{LOCAL}\n\nend',
+    '',
+]
+
+
+@pytest.mark.parametrize('screen', SCREENS + TRICKY_SCREENS)
+@pytest.mark.parametrize('words', OWN_WORDS)
+def test_with_a_local_context_only_the_whole_screen_is_removed(screen, words):
+    assert drop_screen_text(sent(block(screen), LOCAL, words)) == sent(LOCAL, words)
+
+
+@pytest.mark.parametrize('screen', SCREENS)
+@pytest.mark.parametrize('words', OWN_WORDS[:3])
+def test_without_a_local_context_a_heading_in_the_own_words_is_not_trusted(screen, words):
+    assert drop_screen_text(sent(block(screen), words)) == words
+
+
+@pytest.mark.parametrize('screen', TRICKY_SCREENS)
+@pytest.mark.parametrize('words', OWN_WORDS[:3])
+def test_without_a_local_context_some_screen_text_may_stay_but_no_word_is_lost(screen, words):
+    left = drop_screen_text(sent(block(screen), words))
+    assert left.endswith(words) and WINDOWS_FIRST_LINE not in left
+
+
+def test_a_local_context_further_away_than_a_screen_is_long_is_not_the_apps_own():
+    words = sent('my words ' * 500, LOCAL, 'end')
+    assert drop_screen_text(sent(block('secret'), words)) == words
+
+
+def test_the_longest_screen_is_removed():
+    assert drop_screen_text(sent(block('s\n\n' + 'x' * 3997 + '…'), LOCAL, 'hi')) == sent(LOCAL, 'hi')
+
+
+def test_a_local_context_at_the_end_of_the_text_is_found():
+    assert drop_screen_text(sent(block('secret\n\nsecret'), LOCAL)) == LOCAL
 
 
 def test_a_block_with_nothing_after_it_leaves_nothing():
