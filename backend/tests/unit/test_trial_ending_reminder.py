@@ -9,14 +9,17 @@ only to the account that owns the trial, and Checkout states the charge above it
 import asyncio
 from types import SimpleNamespace
 
+import fakeredis
 import pytest
-from fastapi import BackgroundTasks, FastAPI
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from config.plan_catalog import RECOGNIZED_STRIPE_PRICE_PLAN_TYPES
+from database import redis_db
 from models.users import PlanType, Subscription
 from routers import payment
 from utils import trial_reminder
+from utils.notification_dispatch import NotificationDispatchOutcome, NotificationDispatchStatus
 import utils.stripe as stripe_utils
 
 NOW = 1_794_000_000
@@ -233,10 +236,13 @@ def lane(monkeypatch):
     monkeypatch.setenv('STRIPE_UNLIMITED_V2_ANNUAL_PRICE_ID', PAID_PRICE)
     state = SimpleNamespace(
         stored=Subscription(plan=PlanType.unlimited, stripe_subscription_id='sub-trial'),
-        claims=set(),
+        claims={},
+        sent=set(),
         notifications=[],
         claim_error=None,
         live=None,
+        delivery_status=NotificationDispatchStatus.DISPATCHED,
+        delivered=1,
     )
 
     async def run_blocking(_executor, fn, *args, **kwargs):
@@ -246,14 +252,34 @@ def lane(monkeypatch):
         if state.claim_error:
             raise state.claim_error
         marker = (uid, subscription_id, trial_end)
+        if marker in state.sent:
+            return 'sent', None
         if marker in state.claims:
+            return 'pending', None
+        token = f'claim-{trial_end}'
+        state.claims[marker] = token
+        return 'claimed', token
+
+    def release(uid, subscription_id, trial_end, token):
+        marker = (uid, subscription_id, trial_end)
+        if state.claims.get(marker) != token:
             return False
-        state.claims.add(marker)
+        del state.claims[marker]
+        return True
+
+    def complete(uid, subscription_id, trial_end, token):
+        marker = (uid, subscription_id, trial_end)
+        if state.claims.get(marker) != token:
+            return False
+        del state.claims[marker]
+        state.sent.add(marker)
         return True
 
     monkeypatch.setattr(payment, 'run_blocking', run_blocking)
     monkeypatch.setattr(payment.users_db, 'get_user_subscription', lambda _uid: state.stored)
     monkeypatch.setattr(payment, 'claim_trial_ending_notification', claim)
+    monkeypatch.setattr(payment, 'release_trial_ending_notification_claim', release)
+    monkeypatch.setattr(payment, 'complete_trial_ending_notification_claim', complete)
     monkeypatch.setattr(payment.time, 'time', lambda: NOW)
     monkeypatch.setattr(payment.notification_db, 'resolve_user_timezone', lambda _uid: 'UTC')
     monkeypatch.setattr(payment.prepaid_code_config, 'is_prepaid_subscription', lambda _subscription: False)
@@ -263,11 +289,13 @@ def lane(monkeypatch):
         return SimpleNamespace(to_dict=lambda: current)
 
     monkeypatch.setattr(payment.stripe.Subscription, 'retrieve', retrieve)
-    monkeypatch.setattr(
-        payment,
-        'dispatch_notification',
-        lambda intent: state.notifications.append((intent.user_id, intent.title, intent.body, intent.data)),
-    )
+
+    def dispatch(intent):
+        if state.delivery_status == NotificationDispatchStatus.DISPATCHED and state.delivered:
+            state.notifications.append((intent.user_id, intent.title, intent.body, intent.data))
+        return NotificationDispatchOutcome(state.delivery_status, delivered=state.delivered)
+
+    monkeypatch.setattr(payment, 'dispatch_notification', dispatch)
     return state
 
 
@@ -331,6 +359,55 @@ def test_claim_failure_stays_retryable_by_the_stripe_webhook(lane):
     with pytest.raises(ConnectionError):
         _deliver(lane, _event())
     assert lane.notifications == []
+
+
+@pytest.mark.parametrize(
+    ('delivery_status', 'delivered'),
+    [(NotificationDispatchStatus.FAILED, None), (NotificationDispatchStatus.DISPATCHED, 0)],
+)
+def test_failed_delivery_releases_claim_and_keeps_stripe_webhook_retryable(lane, delivery_status, delivered):
+    lane.delivery_status = delivery_status
+    lane.delivered = delivered
+
+    with pytest.raises(HTTPException) as error:
+        _deliver(lane, _event())
+
+    assert error.value.status_code == 503
+    assert lane.notifications == []
+    assert lane.claims == {}
+    assert lane.sent == set()
+
+    lane.delivery_status = NotificationDispatchStatus.DISPATCHED
+    lane.delivered = 1
+    assert _deliver(lane, _event())['status'] == 'success'
+    assert len(lane.notifications) == 1
+    assert lane.sent == {('user-trial', 'sub-trial', NOW + 3 * DAY)}
+
+
+def test_inflight_reminder_claim_keeps_stripe_webhook_retryable(lane):
+    lane.claims[('user-trial', 'sub-trial', NOW + 3 * DAY)] = 'another-worker'
+
+    with pytest.raises(HTTPException) as error:
+        _deliver(lane, _event())
+
+    assert error.value.status_code == 503
+    assert lane.notifications == []
+
+
+def test_trial_notification_claim_can_retry_and_dedupes_only_after_completion(monkeypatch):
+    client = fakeredis.FakeRedis(decode_responses=True)
+    monkeypatch.setattr(redis_db, 'r', client)
+
+    status, first_token = redis_db.claim_trial_ending_notification('uid', 'sub', 123)
+    assert status == 'claimed' and first_token
+    assert redis_db.claim_trial_ending_notification('uid', 'sub', 123) == ('pending', None)
+    assert not redis_db.release_trial_ending_notification_claim('uid', 'sub', 123, 'wrong-token')
+    assert redis_db.release_trial_ending_notification_claim('uid', 'sub', 123, first_token)
+
+    status, retry_token = redis_db.claim_trial_ending_notification('uid', 'sub', 123)
+    assert status == 'claimed' and retry_token and retry_token != first_token
+    assert redis_db.complete_trial_ending_notification_claim('uid', 'sub', 123, retry_token)
+    assert redis_db.claim_trial_ending_notification('uid', 'sub', 123) == ('sent', None)
 
 
 def test_a_trial_extended_after_its_reminder_gets_one_reminder_for_the_new_end(lane):

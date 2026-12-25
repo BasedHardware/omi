@@ -44,7 +44,11 @@ from database import (
 )
 from database.locked_content import has_recoverable_locked_content
 from database.redis_db import claim_payment_recovery_notification, set_credits_invalidation_signal
-from database.redis_db import claim_trial_ending_notification
+from database.redis_db import (
+    claim_trial_ending_notification,
+    complete_trial_ending_notification_claim,
+    release_trial_ending_notification_claim,
+)
 from database import cloud_admission_grace
 from database import trial_decline_deferred_push as trial_decline_store
 from database import auto_monthly as auto_monthly_store
@@ -79,6 +83,7 @@ from utils.notifications import send_subscription_paid_personalized_notification
 from utils.notification_dispatch import (
     NotificationIntent,
     NotificationKind,
+    NotificationDispatchStatus,
     dispatch_notification,
     dispatch_notification_async,
 )
@@ -132,7 +137,7 @@ from utils.overage import (
     build_explainer_text,
     get_user_overage,
 )
-from utils.executors import db_executor, stripe_executor, run_blocking, start_background_task
+from utils.executors import db_executor, postprocess_executor, stripe_executor, run_blocking, start_background_task
 from utils.log_sanitizer import sanitize
 from utils import monthly_coupon, monthly_switch, subscription_mutation, yearly_switch, yearly_switch_price_test
 from utils import auto_monthly_runner
@@ -2104,9 +2109,7 @@ async def _record_trial_decline_owner_state(uid: str, subscription_obj: Mapping,
         )
 
 
-async def _schedule_trial_ending_notification(
-    background_tasks: BackgroundTasks | None, subscription_obj: Mapping
-) -> None:
+async def _schedule_trial_ending_notification(subscription_obj: Mapping) -> None:
     """Send the existing Stripe trial-ending reminder after rechecking the live trial."""
     subscription_id = subscription_obj.get('id')
     uid = (subscription_obj.get('metadata') or {}).get('uid')
@@ -2148,8 +2151,13 @@ async def _schedule_trial_ending_notification(
     )
     if body is None:
         return
-    if not await run_blocking(db_executor, claim_trial_ending_notification, uid, subscription_id, expected_trial_end):
+    claim_status, claim_token = await run_blocking(
+        db_executor, claim_trial_ending_notification, uid, subscription_id, expected_trial_end
+    )
+    if claim_status == 'sent':
         return
+    if claim_status != 'claimed' or not claim_token:
+        raise HTTPException(status_code=503, detail='Trial-ending reminder is already processing; Stripe may retry.')
 
     intent = NotificationIntent(
         user_id=uid,
@@ -2159,10 +2167,39 @@ async def _schedule_trial_ending_notification(
         kind=NotificationKind.TRIAL_ENDING,
         data={'type': 'trial_ending', 'navigate_to': f'/trial-ending?trial_end={expected_trial_end}'},
     )
-    if background_tasks is not None:
-        background_tasks.add_task(dispatch_notification, intent)
-    else:
-        await dispatch_notification_async(intent)
+    outcome = await run_blocking(postprocess_executor, dispatch_notification, intent)
+    if outcome.status == NotificationDispatchStatus.SUPPRESSED:
+        completed = await run_blocking(
+            db_executor,
+            complete_trial_ending_notification_claim,
+            uid,
+            subscription_id,
+            expected_trial_end,
+            claim_token,
+        )
+        if not completed:
+            raise HTTPException(status_code=503, detail='Trial-ending reminder receipt unavailable; Stripe may retry.')
+        return
+    if outcome.status != NotificationDispatchStatus.DISPATCHED or not outcome.delivered:
+        await run_blocking(
+            db_executor,
+            release_trial_ending_notification_claim,
+            uid,
+            subscription_id,
+            expected_trial_end,
+            claim_token,
+        )
+        raise HTTPException(status_code=503, detail='Trial-ending reminder delivery failed; Stripe may retry.')
+    completed = await run_blocking(
+        db_executor,
+        complete_trial_ending_notification_claim,
+        uid,
+        subscription_id,
+        expected_trial_end,
+        claim_token,
+    )
+    if not completed:
+        raise HTTPException(status_code=503, detail='Trial-ending reminder receipt unavailable; Stripe may retry.')
 
 
 def _update_checkout_subscription_metadata(uid: str, session: dict) -> None:
@@ -2464,7 +2501,7 @@ async def _write_cancel_grace_end(
 @fresh_reader
 async def _handle_stripe_event(event: dict, background_tasks: BackgroundTasks | None = None):
     if event['type'] == 'customer.subscription.trial_will_end':
-        await _schedule_trial_ending_notification(background_tasks, event['data']['object'])
+        await _schedule_trial_ending_notification(event['data']['object'])
         return {"status": "success", "message": "Trial ending reminder handled."}
 
     if event['type'] == 'checkout.session.completed':
