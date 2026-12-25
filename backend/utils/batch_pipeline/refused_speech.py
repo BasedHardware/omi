@@ -93,7 +93,7 @@ class _Unclear(Exception):
     """The record cannot say which time is covered, or its owner removed or restricted it. ``args`` may say which."""
 
 
-def _report(go, outcome, *, uid=None, plan=None, age=None, kinds=()) -> None:
+def _report(go, outcome, *, uid='', plan=None, age=None, kinds=()) -> None:
     """Count one file. ``go`` is None for an account not pinned to Go, else ``same`` or ``changed`` for its phone id.
 
     Never raises: a count that fails is lost.
