@@ -98,6 +98,38 @@ def _clean_date_param(date_val: Any) -> Optional[str]:
     return None
 
 
+def _local_time(record: dict, field: str) -> Optional[datetime]:
+    """Read a WHOOP time in the time zone the user was in when it was recorded."""
+    try:
+        when = datetime.fromisoformat(record[field].replace("Z", "+00:00"))
+        offset = str(record.get("timezone_offset") or "Z").replace("Z", "+00:00")
+        return when.astimezone(datetime.fromisoformat(f"2000-01-01T00:00:00{offset}").tzinfo)
+    except (KeyError, AttributeError, TypeError, ValueError):
+        return None
+
+
+def _sleep_day(sleep: dict) -> str:
+    """The user's day on which this sleep ended."""
+    end = _local_time(sleep, "end")
+    return end.date().isoformat() if end else ""
+
+
+def _cycle_day(cycle: dict) -> str:
+    """The user's day this cycle covers. A cycle starts when the user falls asleep, often the evening before."""
+    start = _local_time(cycle, "start")
+    return (start + timedelta(hours=12)).date().isoformat() if start else ""
+
+
+def _days_around(date_str: str) -> dict:
+    """Date filter wide enough to hold the user's whole day in any time zone."""
+    day = datetime.strptime(date_str, "%Y-%m-%d")
+    return {
+        "start": (day - timedelta(days=2)).strftime("%Y-%m-%dT00:00:00.000Z"),
+        "end": (day + timedelta(days=1)).strftime("%Y-%m-%dT23:59:59.999Z"),
+        "limit": 25,
+    }
+
+
 def _safe_float(val: Any, default: Optional[float] = None) -> Optional[float]:
     """Safely convert value to float, returning default if invalid or None."""
     if val is None:
@@ -699,8 +731,7 @@ async def tool_get_strain(request: Request):
         params = {"limit": 1}
         clean_date = _clean_date_param(body.get("date"))
         if clean_date:
-            params["start"] = f"{clean_date}T00:00:00.000Z"
-            params["end"] = f"{clean_date}T23:59:59.999Z"
+            params = _days_around(clean_date)
 
         result = whoop_api_request(uid, "GET", "/cycle", params=params)
 
@@ -708,15 +739,17 @@ async def tool_get_strain(request: Request):
             return ChatToolResponse(error=f"Failed to get strain: {result.get('error', 'Unknown error')}")
 
         records = result.get("records", [])
+        if clean_date:
+            records = [r for r in records if _cycle_day(r) == clean_date]
 
         if not records:
             return ChatToolResponse(result="No strain data available for this date.")
 
         cycle = records[0]
-        start_date = str(cycle.get("start") or "")[:10]
+        cycle_date = _cycle_day(cycle)
 
         result_parts = [
-            f"**Strain for {start_date}**",
+            f"**Strain for {cycle_date}**",
             "",
             format_strain_score(cycle)
         ]
@@ -750,8 +783,7 @@ async def tool_get_sleep(request: Request):
         params = {"limit": 10}
         clean_date = _clean_date_param(body.get("date"))
         if clean_date:
-            params["start"] = f"{clean_date}T00:00:00.000Z"
-            params["end"] = f"{clean_date}T23:59:59.999Z"
+            params = _days_around(clean_date)
 
         result = whoop_api_request(uid, "GET", "/activity/sleep", params=params)
 
@@ -759,12 +791,14 @@ async def tool_get_sleep(request: Request):
             return ChatToolResponse(error=f"Failed to get sleep: {result.get('error', 'Unknown error')}")
 
         records = [r for r in result.get("records", []) if not r.get("nap")]
+        if clean_date:
+            records = [r for r in records if _sleep_day(r) == clean_date]
 
         if not records:
             return ChatToolResponse(result="No sleep data available for this date.")
 
         sleep = records[0]
-        end_date = str(sleep.get("end") or "")[:10]
+        end_date = _sleep_day(sleep)
 
         result_parts = [
             f"**Sleep ending {end_date}**",
