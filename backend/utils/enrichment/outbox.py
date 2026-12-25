@@ -873,9 +873,10 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
     claim_owner = []
 
     late_skip: list[str | None] = [None]  # The final attempt's answer.
+    before: list[Row | None] = [None]
 
     def claim(old: Row | None) -> tuple[Row | None, tuple[str, Row | None]]:
-        late_skip[0] = None
+        late_skip[0], before[0] = None, old
         stamps.clear()
         expired_sources.clear()
         claim_owner.clear()
@@ -929,7 +930,7 @@ def run(document_id: str, task_token: str, process: Callable[[str, str, str], An
     if status in {'deferred', 'busy'}:
         record_queue_rows('enrichment_outbox', 'noop')
     if status == 'parked':
-        age_gate.record_parked()
+        age_gate.record_parked(before[0])
     if status == 'deferred':
         assert row is not None
         _enqueue(row)

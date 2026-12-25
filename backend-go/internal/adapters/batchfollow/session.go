@@ -271,14 +271,14 @@ func admitLate(current, old document, row *session.Session, reopened, replay boo
 	if replay {
 		return old, nil
 	}
+	row.SummaryReopened = reopened || (row.Kind != session.NativeRecord && old["go_session_summary"] == row.ID)
 	switch {
-	case !reopened:
+	case !row.SummaryReopened:
 	case current["discarded"] == true, current["sync_relevance"] == "review" && current["sync_relevance_user_kept"] != true:
 		return nil, lateRefusalError("discarded")
 	case current["is_locked"] == true:
 		return nil, lateRefusalError("locked")
 	}
-	row.SummaryReopened = reopened || (row.Kind != session.NativeRecord && old["go_session_summary"] == row.ID)
 	return reopenParked(old, current, *row), nil
 }
 

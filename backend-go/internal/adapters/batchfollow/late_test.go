@@ -309,8 +309,17 @@ func TestLateWordsLeaveHiddenAndLockedConversations(t *testing.T) {
 			}
 		})
 	}
-	// A kept review row is visible, so it gets its late words.
+	// SQL lost the receipt of the earlier request, so only the row says that notes were asked for.
 	b := newLateBench(t)
+	b.words()
+	b.row.SummaryReopened = false
+	b.merge(b.card, document{"discarded": true})
+	b.enqueue(session.SummaryParked)
+	if len(b.wakes) != 1 {
+		t.Fatal("a lost receipt reopened a hidden conversation")
+	}
+	// A kept review row is visible, so it gets its late words.
+	b = newLateBench(t)
 	b.words()
 	b.merge(b.card, document{"sync_relevance": "review", "sync_relevance_user_kept": true})
 	b.enqueue(session.SummaryAccepted)

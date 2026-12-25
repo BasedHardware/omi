@@ -175,6 +175,14 @@ def test_an_unreadable_counter_stops_extra_runs(capped, monkeypatch, stored):
     assert capped.row()['due_at'] >= DAY and not capped.row().get('claim_attempts')
 
 
+def test_contention_on_the_counter_retries_the_task_and_never_waits_a_day(capped, monkeypatch):
+    monkeypatch.setattr(late_notes_budget, 'run_transactional', MagicMock(side_effect=Aborted('busy')))
+    before, counted = deepcopy(capped.row()), skipped('unreadable')
+    with pytest.raises(Aborted):
+        capped.deliver(legacy=True)
+    assert capped.row() == before and capped.told == [] and skipped('unreadable') == counted
+
+
 def test_a_limit_of_zero_allows_no_extra_run(capped, monkeypatch):
     monkeypatch.setattr(refactor_modes, 'GO_LATE_NOTES_DAILY_LIMIT', 0)
     assert capped.deliver() == 'deferred'
@@ -233,7 +241,7 @@ def test_the_switch_settles_a_request_before_it_takes_a_run(capped, monkeypatch)
     assert capped.count() == 0 and capped.row()['dormant']
 
 
-@pytest.mark.parametrize('stop', ['claim', 'preflight', 'sweep'])
+@pytest.mark.parametrize('stop', ['claim', 'legacy', 'preflight', 'sweep'])
 @pytest.mark.parametrize('waited', [True, False])
 def test_a_wait_ends_for_good_at_72_hours(capped, monkeypatch, stop, waited):
     monkeypatch.setenv('ENRICHMENT_MAX_AGE_HOURS', '72')
@@ -255,6 +263,9 @@ def test_a_wait_ends_for_good_at_72_hours(capped, monkeypatch, stop, waited):
         query.stream.side_effect = lambda: [SimpleNamespace(id=KEY, to_dict=lambda: deepcopy(capped.row()))]
         monkeypatch.setattr(reprocess, 'get_firestore_client', lambda: query)
         reprocess.sweep(now=now + 1)
+    elif stop == 'legacy':
+        capped.row().update(deferred_reason=age_gate.LIVE_CUSTODY_DEFERRALS[0], deferred_since=now - 49 * 3600)
+        assert capped.deliver(legacy=True, now=now) == 'parked'
     for _ in range(2):
         assert capped.deliver(now=now) == 'stale'
     assert age_gate.park_if_expired(KEY, capped.row()['task_token'], now=now)  # Parked already.

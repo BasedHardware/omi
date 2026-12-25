@@ -32,6 +32,8 @@ def take(client: Any, transaction: Any, *, limit: int, now: float) -> str | None
         try:
             return run_transactional(client, alone)
         except Exception as error:
+            if is_transaction_retry_failure(error):
+                raise  # The row stays as it is, and its task runs again.
             return _unreadable(error)
     day = datetime.fromtimestamp(now, timezone.utc)
     ref = client.collection(COLLECTION).document(day.strftime('%Y-%m-%d'))
