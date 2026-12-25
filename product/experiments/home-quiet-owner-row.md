@@ -1,5 +1,7 @@
 # Quiet-Omi Home row for every owner and pendant wear time
 
+**Closed 2026-12-25 by Nik: successful, goes to everyone.** Numbers are in the [ended tests](README.md#ended-tests); the text below is the plan as registered.
+
 Home's quiet row ("No recordings in 5 days", "Check your Omi.", a chevron, tap opens the device
 page; `QuietPayerRow`) shows today only to paying monthly readers. This test shows the same row to
 half of every other owner in the same situation. No new card, copy, dismiss control, push or email.
