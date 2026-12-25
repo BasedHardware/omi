@@ -184,10 +184,6 @@ overlay:
           secret:
             name: dev-omi-backend-secrets
             key: OPENAI_API_KEY
-        FAL_KEY:
-          secret:
-            name: dev-omi-backend-secrets
-            key: FAL_KEY
         PINECONE_API_KEY:
           secret:
             name: dev-omi-backend-secrets

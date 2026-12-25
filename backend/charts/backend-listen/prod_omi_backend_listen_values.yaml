@@ -620,11 +620,6 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: MEMORY_V3_CURSOR_SECRET
-  - name: FAL_KEY
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: FAL_KEY
   - name: GROQ_API_KEY
     valueFrom:
       secretKeyRef:
@@ -688,8 +683,6 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: GOOGLE_CLIENT_SECRET
-  - name: NO_SOCKET_TIMEOUT
-    value: "true"
   - name: BUCKET_TEMPORAL_SYNC_LOCAL
     value: "syncing-local"
   - name: OMI_CUSTOMER_DATA_PROJECT

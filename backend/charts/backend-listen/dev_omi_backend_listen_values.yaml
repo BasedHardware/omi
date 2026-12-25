@@ -416,11 +416,6 @@ env:
         name: dev-omi-backend-secrets
         key: PUSHER_SHARED_SECRET
         optional: true
-  - name: FAL_KEY
-    valueFrom:
-      secretKeyRef:
-        name: dev-omi-backend-secrets
-        key: FAL_KEY
   - name: OPENAI_API_KEY
     valueFrom:
       secretKeyRef:
@@ -637,8 +632,6 @@ env:
     value: "30"
   - name: STT_SERVICE_MODELS
     value: "parakeet-window,modulate-velma-2,soniox"
-  - name: NO_SOCKET_TIMEOUT
-    value: "true"
   - name: HOSTED_PUSHER_API_URL
     value: "http://pusher.omiapi.com"
   - name: BUCKET_PLUGINS_LOGOS
