@@ -107,7 +107,7 @@ The codec type characteristic determines how to decode the audio data:
 | Value | Codec | Sample Rate | Bit Depth | Samples per frame |
 |-------|-------|-------------|-----------|-------------------|
 | `0` | PCM | 16 kHz | 16-bit mono | 160 |
-| `1` | PCM | 8 kHz | 16-bit mono | 160 |
+| `1` | PCM | 8 kHz | 16-bit mono | 80 (10 ms) |
 | `10` | Mu-law | 16 kHz | 8-bit mono | 160 |
 | `11` | Mu-law | 8 kHz | 8-bit mono | 160 |
 | `20` | Opus | 16 kHz | 16-bit mono | 160 (10 ms) |
@@ -118,6 +118,10 @@ The current pendant sends codec `21`. DevKit devices send codec `20`. Read the c
 <Info>
 Only firmware older than v1.0.3 sends PCM or mu-law.
 </Info>
+
+<Warning>
+**Codec `1`: the firmware and the apps disagree.** The old firmware that reports codec `1` sends signed 16-bit little-endian samples at 8 kHz, so a frame is 80 samples in 160 bytes. For live transcription, the current Omi apps and server call this codec `pcm8` and read it as unsigned 8-bit samples at 16 kHz, which turns that audio into noise. To play audio from such a device, decode it as 16-bit. Do not use codec `1` in new firmware.
+</Warning>
 
 ## Audio data format
 

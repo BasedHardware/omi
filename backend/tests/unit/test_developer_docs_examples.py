@@ -258,23 +258,39 @@ def _define(text: str, name: str) -> str:
 
 def test_protocol_page_codecs_match_firmware_and_app():
     page = _read('docs/doc/developer/Protocol.mdx')
-    rows = re.findall(r'^\| `(\d+)` \| ([\w-]+) \| (\d+) kHz \| [^|]+ \| (\d+)', page, re.M)
-    codecs = {int(number): (name, int(rate), int(samples)) for number, name, rate, samples in rows}
+    rows = re.findall(r'^\| `(\d+)` \| ([\w-]+) \| (\d+) kHz \| (\d+)-bit mono \| (\d+)', page, re.M)
+    codecs = {int(number): (name, int(rate), int(bits), int(samples)) for number, name, rate, bits, samples in rows}
+    assert set(codecs) == {0, 1, 10, 11, 20, 21}
 
     for config in ('omi/firmware/omi/src/lib/core/config.h', 'omi/firmware/devkit/src/config.h'):
         text = _read(config)
         documented = codecs.get(int(_define(text, 'CODEC_ID')))
-        assert documented == ('Opus', 16, int(_define(text, 'CODEC_PACKAGE_SAMPLES'))), config
+        assert documented == ('Opus', 16, 16, int(_define(text, 'CODEC_PACKAGE_SAMPLES'))), config
 
     app = _read('app/lib/services/devices/connectors/device_connection.dart')
     names = {int(number): name for number, name in re.findall(r'case (\d+):\s*return BleAudioCodec\.(\w+);', app)}
+    schema = _read('app/lib/backend/schema/bt_device/bt_device.dart')
     sizes = re.search(
         r'int getFrameSize\(\) \{\s*return this == BleAudioCodec\.(\w+) \? (\d+) : (\d+);',
-        _read('app/lib/backend/schema/bt_device/bt_device.dart'),
+        schema,
     )
-    assert names and sizes
+    depth_switch = schema.partition('int mapCodecToBitDepth(')[2].partition('\n}')[0]
+    depths = {name: int(bits) for name, bits in re.findall(r'case BleAudioCodec\.(\w+):\s*return (\d+);', depth_switch)}
+    assert names and sizes and depths
+
+    # The firmware that sent these is only in the Git history (firmware/firmware_v1.0/src at
+    # 9997bdcde3): PCM is two bytes per sample and mu-law one.
+    assert {number: codecs[number][2] for number in (0, 1, 10, 11)} == {0: 16, 1: 16, 10: 8, 11: 8}
+    # The app reads codec 1 differently from that firmware, and the page has to say so. If the
+    # app changes, change the warning too.
+    assert codecs[1] == ('PCM', 8, 16, 80)
+    assert depths[names.pop(1)] == 8
+    assert 'Codec `1`: the firmware and the apps disagree' in page
+
+    assert set(names) == {20, 21}
     for number, name in names.items():
-        assert codecs[number][2] == int(sizes.group(2) if name == sizes.group(1) else sizes.group(3)), number
+        size = int(sizes.group(2) if name == sizes.group(1) else sizes.group(3))
+        assert codecs[number][2:] == (depths[name], size), number
 
 
 def test_protocol_page_uuids_match_firmware_and_app():

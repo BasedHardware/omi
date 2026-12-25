@@ -189,7 +189,7 @@ async function connectToDevice(deviceId) {
 | `connect(deviceId, onConnectionStateChanged)` | Connect to an Omi device | `Promise<boolean>` |
 | `disconnect()` | Disconnect from current device | `Promise<void>` |
 | `isConnected()` | Check connection status | `boolean` |
-| `getAudioCodec()` | Get device audio codec. Returns `PCM8` if the read fails | `Promise<BleAudioCodec>` |
+| `getAudioCodec()` | Get device audio codec. Returns `PCM8` if the read fails, but also for any codec the SDK does not know. That includes a working current pendant (codec `21`), whose bytes are Opus with 320 samples per frame. So do not treat `PCM8` as a failed read, and do not play the bytes as PCM. See [Codec types](/doc/developer/Protocol#codec-types) | `Promise<BleAudioCodec>` |
 | `startAudioBytesListener(callback)` | Start receiving encoded audio bytes | `Promise<Subscription \| null>` (`null` if it fails) |
 | `stopAudioBytesListener(subscription)` | Stop receiving audio bytes | `Promise<void>` |
 | `getBatteryLevel()` | Get battery percentage | `Promise<number>` (`-1` if it fails) |
