@@ -2170,13 +2170,23 @@ def size_error(error):
     return None
 
 
+def _claimed_spans(row, rid):
+    """What a planned row claims of a recording: all of its time on a source it names without spans of its own, and
+    on a recording it only plays (``v3/card_sound``) exactly the spans planned."""
+    claims = row.get('_v3_claims') or {}
+    whole = [{'start': row['started_at'], 'end': row['finished_at']}] if rid in row.get('v3_recording_ids', []) else []
+    return claims.get(rid, whole)
+
+
 def fixed_write_bytes(recordings, rows, encrypted_cache):
     """Estimated bytes every batch writes besides its rows: each source's claim update and the lease."""
     # The cached portion of the lease is bounded inside each transaction, after its other fields are known.
     total = min(_encoded_bytes(encrypted_cache), outline_cache_storage.HARD_DOCUMENT_LIMIT)
     for rid, recording in recordings.items():
         spans = sum(
-            len(row.get('_v3_claims', {}).get(rid) or [None]) for row in rows if rid in row.get('v3_recording_ids', [])
+            len((row.get('_v3_claims') or {}).get(rid) or [None])
+            for row in rows
+            if rid in row.get('v3_recording_ids', []) or rid in (row.get('_v3_claims') or {})
         )
         claims = unique_claims(recording.get('claims') or [])
         total += _encoded_bytes(claims) + spans * 120 + 200
@@ -2827,12 +2837,8 @@ def commit_projection(
                 # Merge onto the re-read document; never write the stale snapshot's view of a live source.
                 claims = [c for c in observed[rid].get('claims') or [] if c['conversation_id'] not in replaced]
                 for row in batch_rows:
-                    if rid not in row.get('v3_recording_ids', []) or row.get('deleted'):
-                        continue
-                    spans = row.get('_v3_claims', {}).get(
-                        rid, [{'start': row['started_at'], 'end': row['finished_at']}]
-                    )
-                    claims.extend({'conversation_id': row['id'], **span} for span in spans)
+                    if not row.get('deleted'):
+                        claims.extend({'conversation_id': row['id'], **span} for span in _claimed_spans(row, rid))
                 if original_claims_changed(observed[rid], claims):
                     raise Conflict('source_changed')
                 # The new speech is still owed to the next pass; leave purge decisions to that pass.
@@ -2858,10 +2864,8 @@ def commit_projection(
                 continue
             claims = [c for c in recording.get('claims') or [] if c['conversation_id'] not in replaced]
             for row in batch_rows:
-                if rid not in row.get('v3_recording_ids', []) or row.get('deleted'):
-                    continue
-                spans = row.get('_v3_claims', {}).get(rid, [{'start': row['started_at'], 'end': row['finished_at']}])
-                claims.extend({'conversation_id': row['id'], **span} for span in spans)
+                if not row.get('deleted'):
+                    claims.extend({'conversation_id': row['id'], **span} for span in _claimed_spans(row, rid))
             # Identical copies (left by an earlier duplicate plan) collapse, so a bloated source shrinks
             # on its next commit instead of failing every pass at the document limit.
             claims = unique_claims(claims)
@@ -3238,12 +3242,18 @@ def release_claims(uid, row, *, firestore_client=None):
             for rid, snapshot in snapshots
         }
         claimed = _lasting(span for own in removed.values() for span in own)
+        # The claim on a recording that it only plays (``v3/card_sound``) is on borrowed sound, none of its own.
+        owned = {*(current.get('v3_recording_ids') or []), row['id']}
+        removed = {
+            rid: (own or [(row['started_at'], row['finished_at'])]) if rid in owned else []
+            for rid, own in removed.items()
+        }
         # The sound a conversation plays goes with it, also where it owns no words of this recording.
         lent = {
             rid: [
                 part
                 for played in _played(current, rid, snapshot.to_dict() or {}, claimed)
-                for part in _surviving(_lasting([played]), removed[rid] or [(row['started_at'], row['finished_at'])])
+                for part in _surviving(_lasting([played]), removed[rid])
             ]
             for rid, snapshot in snapshots
         }
@@ -3261,9 +3271,9 @@ def release_claims(uid, row, *, firestore_client=None):
             spans = list(recording.get('deleted_spans') or [])
             if not any(s.get('conversation_id') == row['id'] for s in spans):
                 protected = [(claim.get('start'), claim.get('end')) for claim in claims]
-                own = removed[rid] or [(row['started_at'], row['finished_at'])]
                 # Beside a living conversation only a time that lasts is marked: any other mark would hide all of it.
-                intervals = _surviving(_lasting(own) if claims else own, protected)
+                own = _lasting(removed[rid]) if claims else removed[rid]
+                intervals = _surviving(own, protected)
                 # A conversation shows nothing across a deletion on a recording it names, so lent sound goes only
                 # outside the whole time of the others here.
                 others = [windows[cid] for cid in sharers.get(rid, ()) if cid in windows]
@@ -3942,14 +3952,22 @@ def transfer_claims(uid, sources, target, *, firestore_client=None):
     """Replace source claims with the durable merged window before source erase."""
     client = firestore_client or get_firestore_client()
     coll = user_conversations(client, uid)
-    ids = {rid for row in sources for rid in row.get('v3_recording_ids') or []}
     source_ids = {r['id'] for r in sources}
+    ids = {rid for row in sources for rid in row.get('v3_recording_ids') or []}
+    # A card also claims the sound it plays of a recording it does not name (``v3/card_sound``).
+    lent = {p['recording_id'] for row in sources for p in row.get('recording_pieces') or []} - ids - source_ids
 
     @firestore.transactional
     def transfer(tx):
         target_row = coll.document(target['id']).get(transaction=tx).to_dict() or {}
         source_rows = [(r['id'], coll.document(r['id']).get(transaction=tx)) for r in sources]
         records = [(rid, coll.document(rid).get(transaction=tx)) for rid in ids]
+        played = [(rid, coll.document(rid).get(transaction=tx)) for rid in sorted(lent)]
+        records += [
+            (rid, snapshot)
+            for rid, snapshot in played
+            if (row := snapshot.to_dict() or {}).get('recording') and not row.get('deleted')
+        ]
         if not target_row or target_row.get('deleted'):
             raise Conflict('merge_target_unavailable')
         if any(holds_original(snap.to_dict()) for _, snap in source_rows):

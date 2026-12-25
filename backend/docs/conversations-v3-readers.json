@@ -155,6 +155,10 @@
     "policy": "storage",
     "reason": "Projector evidence only: one owner's raw recordings beside a card, at most 301 rows with their claims and deleted spans, so sound that another card or a deletion holds is never lent. No row or text is returned to a client."
   },
+  "backend/database/conversations_v3_nearby.py:user_conversations": {
+    "policy": "storage",
+    "reason": "Projector evidence only: one raw recording by id, read in full so the card that plays its sound can prove the clock by its words and the commit can fence it. No row or text is returned to a client."
+  },
   "backend/database/conversations_v3_rederive.py:user_conversations": {
     "policy": "storage",
     "reason": "Operator live re-derive and its undo: one owner's window and claim closure under the backfill-builder lease; transaction-fenced, owner scoped, rows written only through commit_projection or the exact undo restore."

@@ -678,6 +678,13 @@ def nonoverlapping_pieces(pieces):
     return result
 
 
+def only_played(row):
+    """The recordings a card plays and claims time on without naming them: they gave it sound, no words (``card_sound``)."""
+    named = {row['id'], *(row.get('v3_recording_ids') or ())}
+    played = dict.fromkeys(piece['recording_id'] for piece in row.get('recording_pieces') or ())
+    return [rid for rid in played if rid not in named]
+
+
 def _kept_sound(piece, cid, recordings):
     """The part of a finished card's piece that no new card may play. Sound that the card only borrowed
     (``card_sound``) lies outside its claims on the recording, and goes to the conversation that owns the moment."""
@@ -1223,16 +1230,16 @@ def build(
         if isinstance(stamp, dict) and stamp.get('path') == FINALIZATION_JOB_PATH:
             row[FINISH_STAMP_FIELD] = {**stamp, 'recording_id': source_id}
     row['_v3_claims'] = claims
-    if retained or window.get('_held_provisional'):
-        for rid in row['v3_recording_ids']:
-            if rid not in claims:
-                held = {
-                    (c['start'], c['end'])
-                    for c in recordings.get(rid, {}).get('claims') or []
-                    if c['conversation_id'] == cid
-                }
-                if held:
-                    claims[rid] = [{'start': a, 'end': b} for a, b in sorted(held)]
+    keeps = row['v3_recording_ids'] if retained or window.get('_held_provisional') else ()
+    for rid in dict.fromkeys([*keeps, *only_played(row)]):
+        if rid not in claims:
+            held = {
+                (c['start'], c['end'])
+                for c in recordings.get(rid, {}).get('claims') or []
+                if c['conversation_id'] == cid
+            }
+            if held:
+                claims[rid] = [{'start': a, 'end': b} for a, b in sorted(held)]
     if window['finished']:
         row.pop(policy.LIVE_SUMMARY_FIELD, None)
     row.pop('updated_at', None)
@@ -1255,7 +1262,7 @@ def unavailable_preview(row, recordings):
                 for claim in recordings.get(rid, {}).get('claims') or ()
                 if claim['conversation_id'] == row['id']
             ]
-            for rid in row.get('v3_recording_ids') or ()
+            for rid in (*(row.get('v3_recording_ids') or ()), *only_played(row))
         },
     }
 
