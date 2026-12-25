@@ -583,7 +583,8 @@ no durable job, not discarded/deleted/deferred, untouched for an hour (`update_t
 refusal leaves the row as it was and logs `close=<outcome>`. The closed row has no generated summary, memories or action items.
 
 The CURRENT session's legacy live persist loop (`TranscriptProcessor.process_loop`: flag-off, resumed, custom-STT and multi-channel drains)
-classifies each Firestore write failure (`is_permanent_firestore_write_rejection`). Every failure keeps the whole batch, in order:
+takes one batch from the buffers and keeps it apart (`unsaved_segments`) until the store confirms it, also when the conversation cannot be
+read or its row is missing. It classifies each Firestore write failure (`is_permanent_firestore_write_rejection`):
 
 - **Transient** rejections retry it and log the generic `Live transcript persist failed; retained ...` error.
 - **Permanent** rejections (a full row or field, `FAILED_PRECONDITION` or `PERMISSION_DENIED`) leave the row for a fresh one
@@ -591,7 +592,8 @@ classifies each Firestore write failure (`is_permanent_firestore_write_rejection
   pointer moves with it, the displaced row is finalized, and a failed rollover is absorbed, never fatal.
   `omi_fallback_total{component="other",from_mode="live_transcript_persist",reason="document_size_limit"}` counts each size rejection.
 - `firestore_size_limit` in `database/_client.py` owns every Firestore size wording (document, property, entity, request). Add new ones there.
-- The segment buffer holds 1000 lines. Lines pushed out while saves fail, or still unsaved when the session ends, are logged with a count.
+- The segment buffer holds 1000 lines. When it fills while a batch is unsaved, the batch stays whole and the buffer gives up its oldest
+  line. Lines given up, or still unsaved when the session ends, are logged with a count.
 - In pusher, when the account-deletion write fence (`DestructiveOperationInProgress`) refuses a private-cloud batch upload, the session
   latches on the first refusal: the backlog and later chunks drop, one
   `Private cloud sync stopped: account writes are fenced by a destructive operation` warning is logged,

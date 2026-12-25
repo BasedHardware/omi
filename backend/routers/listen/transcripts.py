@@ -143,6 +143,12 @@ class LegacyPhotoPersistError(RuntimeError):
 
 
 class TranscriptProcessor:
+    # The legacy batch being saved, apart from the buffers new speech arrives in: only a confirmed write
+    # clears it, so no failure, retry or cancellation between the drain and the commit can lose it.
+    unsaved_segments: Sequence[Dict[str, Any]] = ()
+    unsaved_photos: Sequence[ConversationPhoto] = ()
+    _legacy_persist_failures = 0
+
     def _producer_kwargs(self) -> dict[str, LiveProducer]:
         producer = getattr(self, 'live_producer', None)
         return {'live_producer': producer} if producer is not None else {}
@@ -943,16 +949,28 @@ class TranscriptProcessor:
             )
         await self._translate(updated, conversation.id, removed)
 
-    def _requeue_legacy_persist(self, segments, photos) -> None:
-        """Retain a failed legacy drain for the next tick (buffers are bounded deques)."""
-        self._report_evicted_segments(len(segments or []))
-        for raw in segments or []:
-            self.segment_buffer.append(raw)
-        for photo in photos or []:
-            self.photo_buffer.append(photo)
+    def _has_unsaved_work(self) -> bool:
+        return bool(
+            self.segment_buffer
+            or self.photo_buffer
+            or self.unsaved_segments
+            or self.unsaved_photos
+            or self._v2_legacy_fallback
+        )
+
+    def _confirm_unsaved_segments(self) -> None:
+        """The store holds the batch: count its words once and let the next one in."""
+        self.host.state.words_transcribed_since_last_record += sum(
+            len(str(raw.get('text') or '').split()) for raw in self.unsaved_segments
+        )
+        self.unsaved_segments = ()
+
+    def _back_off_legacy_persist(self) -> None:
+        self._legacy_persist_failures += 1
+        self._legacy_retry_until = time.monotonic() + min(8.0, 0.5 * 2 ** min(self._legacy_persist_failures - 1, 4))
 
     def _report_evicted_segments(self, incoming: int) -> None:
-        """Say so when the bounded legacy buffer is about to push out speech nobody has saved."""
+        """Say so when the waiting buffer is full: its oldest lines go, never the batch being saved."""
         cap = self.segment_buffer.maxlen
         lost = len(self.segment_buffer) + incoming - cap if cap is not None else 0
         if lost > 0:
@@ -980,15 +998,9 @@ class TranscriptProcessor:
         diarized_speaker_ids_by_conversation: Dict[str, set[int]] = {}
         value_error_conversation_id: Optional[str] = None
         value_error_failures = 0
-        while (
-            self.host.state.active
-            or self.segment_buffer
-            or self.photo_buffer
-            or self._v2_legacy_fallback
-            or self._stt_drain_pending()
-        ):
+        while self.host.state.active or self._has_unsaved_work() or self._stt_drain_pending():
             ending = await self.host.wait(0.6)
-            if ending and not (self.segment_buffer or self.photo_buffer or self._v2_legacy_fallback):
+            if ending and not self._has_unsaved_work():
                 if not self._stt_drain_pending():
                     break
                 receiver = getattr(self.host, 'receiver', None)
@@ -1041,16 +1053,26 @@ class TranscriptProcessor:
             # Revoke cached derived identities before another batch can project
             # them, including voices which are already mapped and never requeued.
             refresh_enrollment = getattr(self.host.speakers, 'refresh_enrollment_authority', None)
-            if refresh_enrollment is not None and (self.segment_buffer or self.host.state.speaker_map_dirty):
+            if refresh_enrollment is not None and (
+                self.segment_buffer or self.unsaved_segments or self.host.state.speaker_map_dirty
+            ):
                 await refresh_enrollment()
-            if not self.segment_buffer and not self.photo_buffer:
+            retrying = bool(self.unsaved_segments or self.unsaved_photos)
+            if not retrying and not self.segment_buffer and not self.photo_buffer:
                 if self.host.state.speaker_map_dirty and time.monotonic() >= self._flush_backoff_until:
                     try:
                         await self.flush_speaker_assignments(self.host.state.current_conversation_id)
                     except Exception as error:
                         logger.error('Live speaker flush failed type=%s', type(error).__name__)
                 continue
-            raw_segments = sort_segments_by_start(list(self.segment_buffer))
+            if retrying:
+                raw_segments = [dict(raw) for raw in self.unsaved_segments]
+                photos = list(self.unsaved_photos)
+            else:
+                raw_segments = sort_segments_by_start(list(self.segment_buffer))
+                photos = list(self.photo_buffer)
+                self.segment_buffer.clear()
+                self.photo_buffer.clear()
             if not getattr(self.host.state, 'capture_timeline_v2', False) and any(
                 raw.get('_checkpoint_owner') for raw in raw_segments
             ):
@@ -1063,11 +1085,10 @@ class TranscriptProcessor:
                     else:
                         current.append(raw)
                 raw_segments = current
-            # Pristine copies (pre-offset, capture windows intact) so a failed legacy persist can
-            # be re-queued and replayed without double-applying the offset.
-            legacy_retry_segments = (
-                None if getattr(self.host.state, 'capture_timeline_v2', False) else [dict(raw) for raw in raw_segments]
-            )
+            if not getattr(self.host.state, 'capture_timeline_v2', False):
+                # Pristine copies (pre-offset, capture windows intact): a retry must not apply the offset twice.
+                self.unsaved_segments = [dict(raw) for raw in raw_segments]
+                self.unsaved_photos = photos
             if getattr(self.host.state, 'capture_timeline_v2', False):
                 for raw in raw_segments:
                     if not raw.get('id'):
@@ -1077,9 +1098,6 @@ class TranscriptProcessor:
                 str(raw.get('id')): raw.get('_conversation_id') or raw.get('_checkpoint_owner') or conversation_id
                 for raw in raw_segments
             }
-            self.segment_buffer.clear()
-            photos = list(self.photo_buffer)
-            self.photo_buffer.clear()
             if getattr(self.host.state, 'capture_timeline_v2', False):
                 # Audio-timeline v2 persistence: segments already carry
                 # absolute projected wall times and their owning conversation
@@ -1117,6 +1135,7 @@ class TranscriptProcessor:
                         self._v2_photo_failures = 0
                 continue
             if not self.host.state.first_audio_byte_timestamp:
+                self.unsaved_segments = self.unsaved_photos = ()
                 continue
             # Legacy persistence (flag off, resumed rows, custom/multi channel).
             # Segments may still carry a capture-clock window attached by the
@@ -1136,8 +1155,24 @@ class TranscriptProcessor:
                         raw['audio_capture_start'] = float(abs_start)
                         raw['audio_capture_end'] = float(abs_end)
             missing_capture_windows = any(raw.get('_capture_window_unavailable') for raw in raw_segments)
-            data = await self.cache.get(self.host.state.current_conversation_id)
+            read_error: Optional[Exception] = None
+            data: Optional[Dict[str, Any]] = None
+            try:
+                data = await self.cache.get(conversation_id)
+                if not data and conversation_id:
+                    # The row is gone, not unreadable: the same rollover a write that finds no row takes.
+                    await self.host.conversations.create_new_in_progress_conversation(rollover=True)
+                    conversation_id = self.host.state.current_conversation_id
+                    data = await self.cache.get(conversation_id, force_refresh=True)
+            except Exception as error:
+                read_error = error
             if not data:
+                self._back_off_legacy_persist()
+                logger.error(
+                    'Live conversation read failed; retained %d segment(s) for retry type=%s',
+                    len(self.unsaved_segments),
+                    type(read_error).__name__ if read_error else 'missing',
+                )
                 continue
             finished_at = datetime.now(timezone.utc)
             started_at: Optional[datetime] = None
@@ -1187,9 +1222,6 @@ class TranscriptProcessor:
                     diarized_speaker_ids_by_conversation.setdefault(conversation_id, set()).update(
                         segment.speaker_id for segment in new_segments if isinstance(segment.speaker_id, int)
                     )
-                self.host.state.words_transcribed_since_last_record += len(
-                    ' '.join(segment.text for segment in new_segments).split()
-                )
             transcript_segments = new_segments
             self._legacy_segments_committed = False
             try:
@@ -1205,12 +1237,15 @@ class TranscriptProcessor:
             except LateTranscriptReplyError:
                 # The assignment is durable. Retrying this batch here would
                 # wedge live persistence on an unrelated read/validation fault.
+                self._confirm_unsaved_segments()
+                self.unsaved_photos = ()
                 self._legacy_persist_failures = 0
                 self._legacy_retry_until = 0.0
                 value_error_failures = 0
                 continue
             except asyncio.CancelledError:
-                self._requeue_legacy_persist(None if self._legacy_segments_committed else legacy_retry_segments, photos)
+                if self._legacy_segments_committed:
+                    self._confirm_unsaved_segments()
                 raise
             except Exception as error:
                 if (
@@ -1226,18 +1261,13 @@ class TranscriptProcessor:
                 # The segment transaction already authorized this speech. A
                 # later permanent photo/reply fault cannot enter any speech
                 # retry path, including the existing size-limit escape.
-                refused = bool(
-                    legacy_retry_segments
-                    and not self._legacy_segments_committed
-                    and is_permanent_firestore_write_rejection(error)
-                )
-                failures = getattr(self, '_legacy_persist_failures', 0) + 1
-                self._legacy_persist_failures = failures
-                self._legacy_retry_until = time.monotonic() + min(8.0, 0.5 * 2 ** min(failures - 1, 4))
-                self._requeue_legacy_persist(None if self._legacy_segments_committed else legacy_retry_segments, photos)
+                if self._legacy_segments_committed:
+                    self._confirm_unsaved_segments()
+                refused = bool(self.unsaved_segments and is_permanent_firestore_write_rejection(error))
+                self._back_off_legacy_persist()
                 logger.error(
                     'Live transcript persist failed; retained %d segment(s) for retry type=%s reason=%s',
-                    len(legacy_retry_segments or []),
+                    len(self.unsaved_segments),
                     type(error).__name__,
                     _legacy_persist_reason(error),
                 )
@@ -1249,7 +1279,7 @@ class TranscriptProcessor:
                 ):
                     # This row will never take the batch: it is full or policy refuses it, or a strict
                     # decoder must not coerce its corrupt text into an empty authorized merge. The whole
-                    # drain is already queued again; carry it to a fresh generation. Neither a failed nor
+                    # batch is still held; carry it to a fresh generation. Neither a failed nor
                     # a no-op rollover consumes speech, and the next one waits out the pacing interval.
                     self._oversized_rollover_probe_at = time.monotonic() + OVERSIZED_ROLLOVER_PROBE_SECONDS
                     try:
@@ -1275,8 +1305,6 @@ class TranscriptProcessor:
                         )
                 continue
             value_error_failures = 0
-            self._legacy_persist_failures = 0
-            self._legacy_retry_until = 0.0
             if rolled_over:
                 record_fallback(
                     component='other',
@@ -1287,7 +1315,12 @@ class TranscriptProcessor:
                     log=logger,
                 )
             if not result or not result[0]:
+                self._back_off_legacy_persist()  # the fresh row is missing too; the batch waits
                 continue
+            self._confirm_unsaved_segments()
+            self.unsaved_photos = ()
+            self._legacy_persist_failures = 0
+            self._legacy_retry_until = 0.0
             conversation, updated, removed = result
             if removed:
                 self.host.send_event(SegmentsDeletedEvent(segment_ids=removed))
@@ -1803,8 +1836,9 @@ class TranscriptProcessor:
             await self.translation_coordinator.flush()
 
     def clear(self) -> None:
-        if unsaved := len(self.segment_buffer) + len(self._v2_legacy_fallback):
+        if unsaved := len(self.unsaved_segments) + len(self.segment_buffer) + len(self._v2_legacy_fallback):
             self._report_lost_segments(unsaved, 'other')
+        self.unsaved_segments = self.unsaved_photos = ()
         self.segment_buffer.clear()
         self.photo_buffer.clear()
         self.current_session_segments.clear()

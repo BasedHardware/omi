@@ -6,9 +6,12 @@
 - **Later rows.** The recording's live pointer moves with each replacement, so a day-long recording can fill several rows.
   Each displaced row is finalized.
 - **Shutdown.** The save loop pauses between final attempts instead of spinning on the event loop.
+- **Failed saves.** The batch being saved is kept apart until the store confirms it, so a retry never pushes out newer
+  words. A failed read of the conversation or a missing row no longer ends the recording or drops the batch.
 - **Held audio.** Recovery erased a held recording even when its playback upload had failed. It now waits for the upload or
   keeps the held copy. See
   [Cap-held live audio and durable redrive](../entitlement-and-caps.md#cap-held-live-audio-and-durable-redrive).
 
-No flag and no app release. Evidence: `tests/unit/test_live_day_long_words.py` (24 hours of invented speech) and
+No flag and no app release. Evidence: `tests/unit/test_live_day_long_words.py` (24 hours of invented speech),
+`tests/unit/test_live_unsaved_batch.py` and
 `tests/unit/test_sync_cap_recovery_playback.py`.

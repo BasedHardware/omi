@@ -187,7 +187,7 @@ async def test_a_full_row_costs_no_words_and_the_whole_batch_lands_on_the_succes
 
     assert refusals == [count]
     assert saved == [[f'segment-{i}' for i in range(count)]]
-    assert not processor.segment_buffer
+    assert not [*processor.unsaved_segments, *processor.segment_buffer]
     assert processor._legacy_persist_failures == 0
 
 
@@ -207,7 +207,7 @@ async def test_a_batch_waiting_for_a_successor_is_retried_whole(monkeypatch):
     await _run_until(processor, clock, lambda: len(batches) >= 4)
 
     assert batches[:4] == [9, 9, 9, 9]
-    assert len(processor.segment_buffer) == 9
+    assert len([*processor.unsaved_segments, *processor.segment_buffer]) == 9
 
 
 @pytest.mark.anyio
@@ -227,7 +227,7 @@ async def test_a_photo_only_refusal_never_splits_the_conversation(monkeypatch):
     await _run_until(processor, clock, lambda: len(attempts) >= 2)
 
     rollover.assert_not_awaited()
-    assert len(processor.photo_buffer) == 1
+    assert len([*processor.unsaved_photos, *processor.photo_buffer]) == 1
 
 
 @pytest.mark.anyio
@@ -285,7 +285,7 @@ async def test_the_final_drain_retries_without_freezing_other_sessions(monkeypat
         neighbour.cancel()
 
     assert calls == [3, 3, 3]
-    assert not processor.segment_buffer
+    assert not [*processor.unsaved_segments, *processor.segment_buffer]
     assert others[0] > 10
 
 
@@ -305,7 +305,7 @@ async def test_transient_persist_failure_keeps_the_whole_batch_retried(monkeypat
     await _run_until(processor, clock, lambda: len(batches) >= 2)
 
     assert batches == [3, 3], 'transient failures must requeue the full batch'
-    assert len(processor.segment_buffer) == 3
+    assert len([*processor.unsaved_segments, *processor.segment_buffer]) == 3
     rollover.assert_not_called()
 
 
@@ -324,7 +324,9 @@ async def test_rollover_probe_failure_does_not_crash_the_persist_loop(monkeypatc
     await _run_until(processor, clock, lambda: rollover.await_count >= 1)
 
     rollover.assert_awaited_once_with(v3_recording=False)
-    assert len(processor.segment_buffer) == 2, 'a failed probe leaves the retained batch queued'
+    assert (
+        len([*processor.unsaved_segments, *processor.segment_buffer]) == 2
+    ), 'a failed probe leaves the retained batch queued'
 
 
 @pytest.mark.anyio
@@ -371,7 +373,7 @@ async def test_v2_persistence_keeps_its_own_retry(monkeypatch):
 
     await _run_until(processor, clock, lambda: 'segments' in seen)
 
-    assert [raw['id'] for raw in processor.segment_buffer] == [
+    assert [raw['id'] for raw in [*processor.unsaved_segments, *processor.segment_buffer]] == [
         'v2-segment-0',
         'v2-segment-1',
     ], 'v2 retains the whole failed batch for its own retry'
@@ -406,7 +408,7 @@ async def test_cancellation_during_a_failed_persist_requeues_the_whole_batch_and
         task.done() and isinstance(task.exception(), asyncio.CancelledError)
     ), 'cancellation must propagate out of the persist loop'
     assert batches == [3], 'the batch was attempted whole before the cancellation'
-    assert len(processor.segment_buffer) == 3, 'the retained batch is requeued intact'
+    assert len([*processor.unsaved_segments, *processor.segment_buffer]) == 3, 'the retained batch is requeued intact'
     rollover.assert_not_called()
 
 
@@ -457,7 +459,7 @@ async def test_expired_transaction_invalidargument_is_not_classified_oversized(m
     await _run_until(processor, clock, lambda: len(batches) >= 2)
 
     assert batches == [3, 3], 'expired-transaction InvalidArgument keeps the whole-batch retry'
-    assert len(processor.segment_buffer) == 3
+    assert len([*processor.unsaved_segments, *processor.segment_buffer]) == 3
     rollover.assert_not_called()
 
 
@@ -482,4 +484,4 @@ async def test_every_permanent_refusal_moves_the_whole_batch(monkeypatch, refusa
     await _run_until(processor, clock, lambda: rollover.await_count >= 1)
 
     rollover.assert_awaited_once()
-    assert len(processor.segment_buffer) == 7
+    assert len([*processor.unsaved_segments, *processor.segment_buffer]) == 7
