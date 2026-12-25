@@ -610,14 +610,7 @@ class ListenSessionRuntime:
             # utils/onboarding.py) when none is supplied, and explicitly
             # clearing onboarding_session_id here keeps any resulting
             # conversation untagged as onboarding-provenance.
-            try:
-                has_profile = await self.persistence.call(get_user_has_speech_profile, request.uid)
-            except Exception as error:
-                # Fail closed: an unverifiable redo claim is treated as a
-                # plain onboarding request and judged by the gate below.
-                logger.warning('Speech profile redo check failed type=%s', type(error).__name__)
-                has_profile = False
-            if has_profile:
+            if await self._has_stored_speech_profile():
                 self.onboarding_admitted = True
                 self.onboarding_session_id = None
                 speech_profile_redo_admitted = True
@@ -635,6 +628,10 @@ class ListenSessionRuntime:
                 else None
             )
             self.onboarding_admitted = isinstance(self.onboarding_session_id, str)
+            if not self.onboarding_admitted and not request.speech_profile_redo:
+                # Released apps before 1.0.553 re-record from Settings without the redo hint and
+                # wait for the questions. The stored profile proves the redo just the same.
+                self.onboarding_admitted = await self._has_stored_speech_profile()
         self.first_run_live_words = await load_first_run_live_words(
             request, getattr(self, 'client_device_context', None)
         )
@@ -783,6 +780,14 @@ class ListenSessionRuntime:
             )
             self.spawn(self.onboarding_handler.send_current_question(), name='onboarding_first_question')
         return True
+
+    async def _has_stored_speech_profile(self) -> bool:
+        """Durable proof of a redo. Fail closed: an unverifiable claim is judged by the provenance gate."""
+        try:
+            return bool(await self.persistence.call(get_user_has_speech_profile, self.request.uid))
+        except Exception as error:
+            logger.warning('Speech profile redo check failed type=%s', type(error).__name__)
+            return False
 
     async def _send_ping(self) -> bool:
         """Write one keepalive frame, owning a gone peer the same way `asend_event` does.
