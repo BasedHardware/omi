@@ -484,7 +484,7 @@ Add the `chat_messages` configuration to your manifest:
 |-------|------|---------|-------------|
 | `enabled` | boolean | `false` | Whether your app can send chat messages |
 | `target` | string | `"app"` | Where messages appear: `"app"` (app-specific chat) or `"main"` (main chat) |
-| `notify` | boolean | `false` | Whether to send a push notification with the message |
+| `notify` | boolean | `true` | Whether to send a push notification with the message. Set `false` to add the message to chat without a push |
 
 ### Sending messages via API
 

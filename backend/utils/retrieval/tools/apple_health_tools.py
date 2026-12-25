@@ -40,6 +40,26 @@ def _health_period_context(integration: Dict[str, Any], clock: DisplayClock, per
     return "\n".join(lines)
 
 
+def _zero_note(section: Dict[str, Any], total_key: str, what: str) -> str:
+    """What a total of zero can mean; empty for any other total.
+
+    The phone sends a zero, and a zero for each day, both for a real zero and when it could not read that kind of
+    data, and Apple does not tell it which. Only sleep differs: a session of any type proves that it could read.
+    """
+    if section.get(total_key):
+        return ""
+    sessions = section.get('sessions_count')
+    if sessions:
+        return (
+            f"The phone could read the sleep data: {sessions} session(s), none of them marked as asleep "
+            "(for example in bed or awake).\n"
+        )
+    return (
+        f"The phone reported 0 for {what}. That can be a real zero, and it is also what it reports when Omi has no "
+        "access to that data in Apple Health. Tell the user both.\n"
+    )
+
+
 def _workout_timestamp(workout: Dict[str, Any]) -> float:
     """Return a sortable epoch value for HealthKit's millisecond startDate."""
     value = workout.get('startDate')
@@ -137,7 +157,7 @@ def get_apple_health_steps_tool(
 
     try:
         health_data: Dict[str, Any] = integration.get('health_data', {})
-        steps_data: Dict[str, Any] = health_data.get('steps', {})
+        steps_data: Dict[str, Any] = health_data.get('steps') or {}
         period_days = steps_data.get('period_days', health_data.get('period_days', 7))
         daily_steps: List[Dict[str, Any]] = steps_data.get('daily', [])
         context = _health_period_context(integration, clock, period_days)
@@ -148,6 +168,7 @@ def get_apple_health_steps_tool(
         total_steps = steps_data.get('total', 0)
         avg_per_day = steps_data.get('average_per_day', 0)
         result = f"Apple Health Step Data\n{context}\n\n"
+        result += _zero_note(steps_data, 'total', 'steps')
         result += f"Total Steps: {total_steps:,}\n"
         result += f"Average Steps per Day: {avg_per_day:,.0f}\n"
 
@@ -198,7 +219,7 @@ def get_apple_health_sleep_tool(
 
     try:
         health_data: Dict[str, Any] = integration.get('health_data', {})
-        sleep_data: Dict[str, Any] = health_data.get('sleep', {})
+        sleep_data: Dict[str, Any] = health_data.get('sleep') or {}
         context = _health_period_context(integration, clock, health_data.get('period_days', 7))
 
         if not sleep_data:
@@ -208,6 +229,7 @@ def get_apple_health_sleep_tool(
         daily_sleep: List[Dict[str, Any]] = sleep_data.get('daily', [])
 
         result = f"Apple Health Sleep Data\n{context}\n\n"
+        result += _zero_note(sleep_data, 'total_sleep_hours', 'sleep')
         result += f"Total Sleep: {total_sleep_hours:.1f} hours\n"
         result += f"Average per Night: {total_sleep_hours / max(len(daily_sleep), 1):.1f} hours\n"
 
@@ -410,9 +432,10 @@ def get_apple_health_summary_tool(
         result = f"Apple Health Summary\n{context}\n\n"
 
         # Steps with daily breakdown
-        steps: Dict[str, Any] = health_data.get('steps', {})
+        steps: Dict[str, Any] = health_data.get('steps') or {}
         if steps:
             result += f"STEPS\n"
+            result += _zero_note(steps, 'total', 'steps')
             result += f"  Total: {steps.get('total', 0):,}\n"
             result += f"  Daily Average: {steps.get('average_per_day', 0):,.0f}\n"
             daily_steps: List[Dict[str, Any]] = steps.get('daily', [])
@@ -424,11 +447,12 @@ def get_apple_health_summary_tool(
             result += "\n"
 
         # Active Energy with daily breakdown
-        active_energy: Dict[str, Any] = health_data.get('active_energy', {})
+        active_energy: Dict[str, Any] = health_data.get('active_energy') or {}
         if active_energy:
             total_cal = active_energy.get('total', 0)
             avg_cal = active_energy.get('average_per_day', 0)
             result += f"ACTIVE ENERGY\n"
+            result += _zero_note(active_energy, 'total', 'active energy')
             result += f"  Total: {total_cal:,.0f} kcal\n"
             result += f"  Daily Average: {avg_cal:,.0f} kcal\n"
             daily_energy: List[Dict[str, Any]] = active_energy.get('daily', [])
@@ -440,9 +464,10 @@ def get_apple_health_summary_tool(
             result += "\n"
 
         # Sleep with daily breakdown
-        sleep: Dict[str, Any] = health_data.get('sleep', {})
+        sleep: Dict[str, Any] = health_data.get('sleep') or {}
         if sleep:
             result += f"SLEEP\n"
+            result += _zero_note(sleep, 'total_sleep_hours', 'sleep')
             result += f"  Total Hours: {sleep.get('total_sleep_hours', 0):.1f}\n"
             daily_sleep: List[Dict[str, Any]] = sleep.get('daily', [])
             if daily_sleep:
@@ -476,6 +501,12 @@ def get_apple_health_summary_tool(
                 types[t] = types.get(t, 0) + 1
             for t, count in types.items():
                 result += f"  - {t}: {count}\n"
+
+        missing = [
+            name for name, data in (('steps', steps), ('active energy', active_energy), ('sleep', sleep)) if not data
+        ]
+        if missing:
+            result += f"\nNO DATA: {', '.join(missing)}. The phone sent nothing for these; this does not mean zero.\n"
 
         return result.strip()
 

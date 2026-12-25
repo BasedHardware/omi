@@ -1,6 +1,42 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/ui/ui.dart';
+import 'package:omi/utils/l10n_extensions.dart';
+
+/// What reading the item behind a block ended in. Only [gone] may say it no longer exists.
+enum ChatBlockLookup {
+  found,
+
+  /// The server answered 404, or this phone deleted it.
+  gone,
+
+  /// The server answered 402: it exists but needs a plan to open.
+  locked,
+
+  /// No usable answer: offline, a timeout or a server error. Trying again can help.
+  failed;
+
+  static ChatBlockLookup of(ApiResult<Object?> result) => switch (result) {
+        ApiSuccess() => found,
+        ApiFailure(:final problem) when problem.kind == ApiProblemKind.notFound => gone,
+        ApiFailure(:final problem) when problem.kind == ApiProblemKind.paymentRequired => locked,
+        ApiFailure() => failed,
+      };
+
+  String message(BuildContext context) => switch (this) {
+        gone => context.l10n.chatBlockUnavailable,
+        locked => context.l10n.upgradeToOpenThisOne,
+        found || failed => context.l10n.cantConnectRightNow,
+      };
+
+  /// Says why a tap opened nothing, with Try Again only where it can help.
+  void show(BuildContext context, {required VoidCallback onRetry}) {
+    if (this == found) return;
+    if (this != failed) return OmiFeedback.info(context, message(context));
+    OmiFeedback.error(context, message(context), actionLabel: context.l10n.tryAgain, onAction: onRetry);
+  }
+}
 
 /// Shared visual chrome for chat content-block components.
 ///

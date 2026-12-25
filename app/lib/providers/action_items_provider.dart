@@ -992,6 +992,9 @@ class ActionItemsProvider extends ChangeNotifier {
     return success;
   }
 
+  /// Deleted on this phone, whether or not the server has answered yet.
+  bool isDeletePending(String id) => _pendingDeletionIds.contains(id);
+
   @visibleForTesting
   bool isDeleteStaged(String id) => _stagedDeletes.containsKey(id);
 

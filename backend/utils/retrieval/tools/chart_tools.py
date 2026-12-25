@@ -80,8 +80,16 @@ def create_chart_tool(
     }
 
     config = _agent_config()
+    replaced = None
     if config:
         configurable = config.get('configurable', {})
+        replaced = configurable.get('chart_data')
         configurable['chart_data'] = chart_data
 
-    return f"Chart created: {title} ({chart_type} chart with {len(labels)} data points). The chart will be displayed inline in the chat."
+    result = f"Chart created: {title} ({chart_type} chart with {len(labels)} data points). The chart will be displayed inline in the chat."
+    if replaced:
+        result += (
+            f" An answer shows only one chart, so this replaces '{replaced['title']}', which the user will not see. "
+            "Do not refer to that chart; give its numbers in words or offer it as a separate message."
+        )
+    return result

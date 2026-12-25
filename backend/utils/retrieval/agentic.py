@@ -35,6 +35,7 @@ from models.app import App
 from utils.journey_metrics_contract import ClientKind
 from utils.observability.journeys import ClientJourneyAttempt
 from models.chat import Message, ChatSession, PageContext
+from utils.tool_outcome import watch_outcome
 from utils.retrieval.tools import (
     get_conversations_tool,
     search_conversations_tool,
@@ -551,13 +552,15 @@ async def execute_independent_tool_calls(
 
     async def _run_one(call):
         tool_name = name_of(call)
+        outcomes = watch_outcome()
         try:
-            return await _execute_tool(tool_name, input_of(call), tool_registry, configurable)
+            text = await _execute_tool(tool_name, input_of(call), tool_registry, configurable)
         except Exception as error:
             logger.error('Tool execution error (%s): %s', tool_name, error)
-            return f'Error executing tool: {str(error)}'
+            return f'Error executing tool: {str(error)}', None
+        return text, outcomes[-1] if outcomes else None
 
-    results_text: list[str] = []
+    results: list[tuple[str, Optional[str]]] = []
     if validated:
         semaphore = asyncio.Semaphore(AGENT_TOOL_TURN_CONCURRENCY)
 
@@ -565,10 +568,10 @@ async def execute_independent_tool_calls(
             async with semaphore:
                 return await _run_one(call)
 
-        results_text = list(await asyncio.gather(*[_bounded(call) for call in validated]))
+        results = list(await asyncio.gather(*[_bounded(call) for call in validated]))
 
     tool_results = []
-    for call, result in zip(validated, results_text):
+    for call, (result, outcome) in zip(validated, results):
         tool_name = name_of(call)
         logger.info('Tool ended: %s', tool_name)
         if tool_name == 'save_user_preference_tool':
@@ -576,7 +579,7 @@ async def execute_independent_tool_calls(
                 await callback.put_memory_action('updated')
             elif result.startswith('Preference saved (memory_id='):
                 await callback.put_memory_action('saved')
-        await _emit_calendar_status(callback, tool_name, result)
+        await _emit_calendar_status(callback, tool_name, outcome)
         try:
             safety_guard.check_context_size(result)
         except SafetyGuardError as error:
@@ -683,37 +686,33 @@ def _extract_app_id(tool_name: str) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 
-async def _emit_calendar_status(callback: AsyncStreamingCallback, tool_name: str, output: str):
-    """Emit calendar-specific completion status messages."""
-    if 'calendar' not in tool_name.lower():
-        return
+# Outcome the tool reported -> line. None is a tool that reported nothing: it failed or was refused.
+_CALENDAR_LINES: dict[str, dict[Optional[str], str]] = {
+    'get_calendar_events_tool': {
+        'found': 'Found calendar events',
+        'empty': 'No events found',
+        'partly_read': 'Could not read the whole calendar',
+        None: 'Could not read the calendar',
+    },
+    'create_calendar_event_tool': {
+        'done': 'Event created successfully',
+        'unconfirmed': 'Event not confirmed',
+        None: 'Failed to create event',
+    },
+    'update_calendar_event_tool': {'done': 'Event updated successfully', None: 'No event updated'},
+    'delete_calendar_event_tool': {
+        'done': 'Event deleted successfully',
+        'partly_done': 'Some events could not be deleted',
+        None: 'No event deleted',
+    },
+}
 
-    if 'create' in tool_name.lower():
-        if output and ('Successfully created' in output or '✅' in output):
-            await callback.put_thought('Event created successfully')
-        elif output and ('Error' in output or 'error' in output.lower()):
-            await callback.put_thought('Failed to create event')
-        else:
-            await callback.put_thought('Creating event...')
-    elif 'update' in tool_name.lower():
-        if output and ('Successfully updated' in output or '✅' in output):
-            await callback.put_thought('Event updated successfully')
-        elif output and ('Error' in output or 'error' in output.lower()):
-            await callback.put_thought('Failed to update event')
-        else:
-            await callback.put_thought('Updating event...')
-    elif 'delete' in tool_name.lower():
-        if output and ('Successfully deleted' in output or '✅' in output):
-            await callback.put_thought('Event deleted successfully')
-        elif output and ('Error' in output or 'error' in output.lower()):
-            await callback.put_thought('Failed to delete event')
-        else:
-            await callback.put_thought('Deleting event...')
-    elif 'get' in tool_name.lower() or 'search' in tool_name.lower():
-        if output and len(output) > 0:
-            await callback.put_thought('Found calendar events')
-        else:
-            await callback.put_thought('No events found')
+
+async def _emit_calendar_status(callback: AsyncStreamingCallback, tool_name: str, outcome: Optional[str]):
+    """Say what a calendar tool did, from the outcome it reported."""
+    lines = _CALENDAR_LINES.get(tool_name)
+    if lines:
+        await callback.put_thought(lines[outcome])
 
 
 # ---------------------------------------------------------------------------

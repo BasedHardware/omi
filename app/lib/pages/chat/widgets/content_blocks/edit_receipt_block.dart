@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import 'package:omi/backend/http/api/action_items.dart' as action_items_api;
 import 'package:omi/backend/http/api/chat_receipts.dart';
+import 'package:omi/backend/http/api/memories.dart' as memories_api;
 import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/schema/chat_content_block.dart';
@@ -25,8 +26,8 @@ import 'package:omi/utils/other/temp.dart';
 import 'chat_block_chrome.dart';
 import 'conversation_link_blocks.dart';
 
-/// Opens the item an edit receipt points at. Returns false when it is gone.
-typedef EditReceiptTargetOpener = Future<bool> Function(BuildContext context, EditReceiptContentBlock block);
+/// Opens the item an edit receipt points at, or says why it did not.
+typedef EditReceiptTargetOpener = Future<ChatBlockLookup> Function(BuildContext context, EditReceiptContentBlock block);
 
 /// Undoes a receipt on the server.
 typedef EditReceiptUndo = Future<ApiResult<EditReceiptUndoResult>> Function(String receiptId);
@@ -128,10 +129,12 @@ class _EditReceiptBlockState extends State<EditReceiptBlock> {
     setState(() => _isOpening = true);
     final open = widget.openTarget ??
         (context, block) => openEditReceiptTarget(context, block, fetchConversation: widget.fetchConversation);
-    final opened = await open(context, _block);
+    final lookup = await open(context, _block);
     if (!mounted) return;
     setState(() => _isOpening = false);
-    if (!opened) OmiFeedback.info(context, context.l10n.chatBlockUnavailable);
+    lookup.show(context, onRetry: () {
+      if (mounted) _open();
+    });
   }
 
   @override
@@ -230,37 +233,43 @@ class _EditReceiptBlockState extends State<EditReceiptBlock> {
 }
 
 /// Opens the receipt's target through the same pages the other chat chips use.
-Future<bool> openEditReceiptTarget(
+Future<ChatBlockLookup> openEditReceiptTarget(
   BuildContext context,
   EditReceiptContentBlock block, {
   Future<ServerConversation?> Function(String id)? fetchConversation,
 }) async {
   final id = block.targetId;
-  if (id == null) return false;
+  if (id == null) return ChatBlockLookup.gone;
   switch (block.targetKind) {
     case EditReceiptTargetKind.conversation:
       return openChatBlockConversation(context, conversationId: id, fetchConversation: fetchConversation);
     case EditReceiptTargetKind.memory:
       final provider = context.read<MemoriesProvider>();
       if (!provider.hasLoaded) await provider.loadMemories();
-      if (!context.mounted) return false;
+      if (!context.mounted) return ChatBlockLookup.failed;
       Memory? memory;
+      var readFailed = false;
       for (final row in provider.memories) {
         if (row.id == id) memory = row;
       }
       if (memory == null) {
         // Older than the loaded page: walk the owner-wide index like a deep link does.
         final uid = FirebaseAuth.instance.currentUser?.uid;
-        if (uid == null) return false;
+        if (uid == null) return ChatBlockLookup.failed;
         memory = await resolveIndexedMemoryById(
           id,
           uid: uid,
           ownerIsCurrent: () => FirebaseAuth.instance.currentUser?.uid == uid,
+          fetchPage: ({required limit, required offset, cursor}) async {
+            final page = await memories_api.getMemoriesResult(limit: limit, offset: offset, cursor: cursor);
+            readFailed = !page.ok || page.truncated;
+            return page;
+          },
         );
       }
-      if (!context.mounted || memory == null) return false;
+      if (!context.mounted || memory == null) return readFailed ? ChatBlockLookup.failed : ChatBlockLookup.gone;
       unawaited(showMemoryDialog(context, provider, memory: memory));
-      return true;
+      return ChatBlockLookup.found;
     case EditReceiptTargetKind.task:
       final provider = context.read<ActionItemsProvider>();
       ActionItemWithMetadata? task;
@@ -269,15 +278,16 @@ Future<bool> openEditReceiptTarget(
       }
       if (task == null) {
         final result = await action_items_api.ActionItemsApi(baseUrl: Env.apiBaseUrl ?? '').getById(id);
-        if (result is ApiSuccess<ActionItemWithMetadata>) task = result.data;
+        if (result is! ApiSuccess<ActionItemWithMetadata>) return ChatBlockLookup.of(result);
+        task = result.data;
       }
-      if (!context.mounted || task == null) return false;
+      if (!context.mounted) return ChatBlockLookup.failed;
       unawaited(showActionItemFormSheet(context, actionItem: task));
-      return true;
+      return ChatBlockLookup.found;
     case EditReceiptTargetKind.person:
       unawaited(routeToPage(context, PersonDetailPage(personId: id)));
-      return true;
+      return ChatBlockLookup.found;
     case EditReceiptTargetKind.unknown:
-      return false;
+      return ChatBlockLookup.gone;
   }
 }

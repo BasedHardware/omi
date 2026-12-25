@@ -102,6 +102,7 @@ async def google_api_request(
 
     client = get_auth_client()
     last_error = None
+    timed_out: Optional[httpx.TimeoutException] = None
 
     for attempt in range(_MAX_RETRIES):
         try:
@@ -114,7 +115,7 @@ async def google_api_request(
             )
         except httpx.TimeoutException:
             logger.warning(f"🌐 Timeout on attempt {attempt + 1}/{_MAX_RETRIES} for {method.upper()} {safe_url}")
-            last_error = httpx.TimeoutException(f"Timeout calling {safe_url}")
+            timed_out = last_error = httpx.TimeoutException(f"Timeout calling {safe_url}")
             if attempt < _MAX_RETRIES - 1:
                 await asyncio.sleep(2**attempt)
             continue
@@ -122,7 +123,8 @@ async def google_api_request(
             logger.warning(
                 f"🌐 Network error on attempt {attempt + 1}/{_MAX_RETRIES} for {method.upper()} {safe_url}: {e}"
             )
-            last_error = e
+            # After a timeout an earlier attempt may have gone through; this must not hide that.
+            last_error = timed_out or e
             if attempt < _MAX_RETRIES - 1:
                 await asyncio.sleep(2**attempt)
             continue
@@ -154,7 +156,7 @@ async def google_api_request(
             continue
 
         # Non-retryable error — raise immediately
-        raise GoogleAPIError(r.status_code, snippet)
+        raise GoogleAPIError(r.status_code, snippet) from timed_out
 
     # All retries exhausted
     if last_error:
