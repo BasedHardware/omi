@@ -414,34 +414,6 @@ export default function CreateAppPage() {
       if (imageFile) {
         submissionFormData.append('file', imageFile);
         console.log('🖼️ [handleSubmit] App icon (user-provided) prepared.');
-      } else {
-        console.log('🖼️ [handleSubmit] No user-provided app icon, generating default...');
-        const blob = await new Promise<Blob | null>((resolve) => {
-          const canvas = document.createElement('canvas');
-          canvas.width = 100;
-          canvas.height = 100;
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.fillStyle = '#6C2BD9';
-            ctx.fillRect(0, 0, 100, 100);
-            ctx.fillStyle = 'white';
-            ctx.font = '48px Arial';
-            ctx.textAlign = 'center';
-            ctx.fillText(appName.charAt(0).toUpperCase() || 'A', 50, 65);
-            canvas.toBlob(resolve, 'image/png');
-          } else {
-            console.error(
-              '❌ [handleSubmit] Failed to get canvas context for default icon.',
-            );
-            resolve(null);
-          }
-        });
-        if (blob) {
-          submissionFormData.append('file', blob, 'default-icon.png');
-          console.log('🖼️ [handleSubmit] Default app icon generated.');
-        } else {
-          console.warn('⚠️ [handleSubmit] Failed to generate default icon blob.');
-        }
       }
 
       console.log('🚀 [handleSubmit] Submitting app to backend.');
