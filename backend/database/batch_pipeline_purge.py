@@ -107,7 +107,9 @@ def _users_of(client: Any, namespace: str, upload: dict) -> set[str] | None:
         result_document(client, namespace, unit).get().to_dict() or {} for unit in upload.get('segment_ids') or ()
     ]
     states = {result.get('projection_state') for result in results}
-    unplaced = states - {'ready'} and not (upload.get('expires_at') or 'completed' in states)
+    # The unit of a file sent twice goes on by itself while its upload lasts, if what it repeats is deleted.
+    repeats = any((result.get('projection') or {}).get('disposition') == 'source_alias' for result in results)
+    unplaced = (states - {'ready'} or repeats) and not (upload.get('expires_at') or 'completed' in states)
     if 'erased' in states or unplaced:
         return None
     return noted.union(*map(placed_in, results))
@@ -293,8 +295,10 @@ def _delete_job(
     *,
     retain_ordering: bool,
     fence: Callable[[Any], None] | None = None,
-) -> None:
+) -> tuple[dict, dict] | None:
     """Unlink one job while contending on scheduler control/queue fences.
+
+    Returns the job and its result as they were then, or None if the job was gone.
 
     ``fence`` re-proves the caller's deletion authority inside this same
     transaction, so the erase cannot commit after that authority is lost.
@@ -308,10 +312,11 @@ def _delete_job(
             fence(transaction)
         job = snapshot.reference.get(transaction=transaction).to_dict() or {}
         if not job:
-            return
+            return None
         key = job['owner_key']
         result_ref = result_document(client, namespace, snapshot.id)
         result = result_ref.get(transaction=transaction).to_dict() or {}
+        last = job, result
         flow.stage_job(transaction, job, {})
         flow.stage_projection(transaction, result, 'erased')
         if retain_ordering and not result:
@@ -325,9 +330,11 @@ def _delete_job(
             _write_erased_result(transaction, result_ref, result, owner_ref, owner)
         else:
             transaction.delete(result_ref)
+        return last
 
-    remove(client.transaction())
+    last = remove(client.transaction())
     mirror_refresh(namespace, touched)
+    return last
 
 
 def retire_recording_audio_job(client, namespace, transaction, artifact, segment_id, pinned_uri, now):
@@ -542,9 +549,7 @@ def purge_batch_owner(
                         data = ref.get().to_dict() or {}
                     if table in {'jobs', 'results'}:
                         segments.add(snapshot.id)
-                    if keeps_originals and table == 'jobs':
-                        units[snapshot.id] = upload_originals.unit_use(data, result, purged)
-                    elif keeps_originals and table == 'results' and snapshot.id not in units:
+                    if keeps_originals and table == 'results' and snapshot.id not in units:
                         # An attempt that stopped has erased the rest of this unit.
                         units[snapshot.id] = upload_originals.unit_use(
                             {'conversation_id': conversation_id}, data, purged
@@ -560,7 +565,10 @@ def purge_batch_owner(
                     if table == 'jobs':
                         for uri in _references(result):
                             delete_uri(uid, uri)
-                        _delete_job(client, namespace, snapshot, retain_ordering=conversation_id is not None)
+                        last = _delete_job(client, namespace, snapshot, retain_ordering=conversation_id is not None)
+                        if keeps_originals:
+                            # The unit can have moved on since this purge read it.
+                            units[snapshot.id] = upload_originals.unit_use(*(last or (data, result)), purged)
                     elif table == 'results' and conversation_id is not None:
                         _erase_result(client, namespace, snapshot)
                     elif table == 'intakes' and data.get('kind') in INTAKE_RECORD_WAL_KINDS:

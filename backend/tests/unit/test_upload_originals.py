@@ -386,6 +386,16 @@ def test_a_file_waits_for_the_rest_of_its_upload_before_a_deletion_takes_it(phon
     assert phone.label(unfinished) is None
 
 
+def test_a_file_waits_for_a_unit_that_only_repeats_an_earlier_upload(phone, met):
+    """If what it repeats is deleted, the unit goes on with its own audio, to a conversation nobody knows yet."""
+    (path,) = phone.upload('job', 1000, conversation_id='conversation')
+    phone.place(unit_0=part('conversation'), unit_1=part('conversation', disposition='source_alias'))
+    phone.delete('conversation')
+    assert phone.label(path) == ('conversation', None) and met() == {'awaited': 1}
+    phone.finish('job', 'conversation')
+    assert phone.world.run_later() == ['erased'] and phone.label(path) is None
+
+
 @pytest.mark.parametrize('waits_for, left', [('named', ('next', '["next"]')), ('somewhere', LOST)])
 def test_a_purge_of_a_waiting_upload_keeps_the_file_for_who_else_needs_it(phone, unfinished, waits_for, left):
     phone.delete('named')

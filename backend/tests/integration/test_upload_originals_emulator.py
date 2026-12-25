@@ -529,6 +529,35 @@ def test_a_deletion_of_only_an_earlier_choice_keeps_the_file_of_a_waiting_unit(l
     assert active_rows(lane) and phone.label(path) == ('multiple', '[]')
 
 
+def test_a_unit_that_is_placed_after_an_inline_purge_has_read_it_keeps_its_file(lane, phone):  # noqa: F811
+    batch = lane.seed(('a', 'b'), capture_at=1060.0)
+    path = phone.upload(batch)
+    lane.finish(batch, 0)
+    first, last = (lane.projector.store.ref('jobs', unit) for unit in batch.ids)
+    for job in (first, last):
+        job.update({'conversation_id': 'earlier'})
+    phone.tombstone('earlier')
+    audio = first.get().get('audio_uri')
+    choice = {'source_segment_id': 's', 'started_at': 1.0, 'prior_dependencies': ['earlier'], 'log_slot': {}}
+
+    def meanwhile(_uid, uri):
+        if uri == audio and not active_rows(lane):
+            first.update({'conversation_id': None, 'source_alias_fallback': choice})
+            lane.projector.project(batch.ids[0])
+
+    batch_pipeline_purge.purge_batch_owner(
+        lane.uid,
+        conversation_id='earlier',
+        firestore_client=lane.client,
+        namespaces=(lane.store.namespace,),
+        delete_uri=meanwhile,
+    )
+    phone.delete('earlier')
+    phone.run_later()
+    [new] = active_rows(lane)
+    assert phone.label(path) == (new['id'], f'["{new["id"]}"]')
+
+
 def test_the_end_of_an_account_links_nothing(lane, phone):  # noqa: F811
     batch = lane.seed()
     path = phone.upload(batch)
