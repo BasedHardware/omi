@@ -1,12 +1,14 @@
 """A card plays the saved sound of its device's other recording where its own words have none, each moment once."""
 
 from datetime import timedelta
+from types import SimpleNamespace
 from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 
 from database import conversations_v3 as store
 from tests.unit.test_conversations_v3_review import AT, builder, source  # noqa: F401
+from utils.conversations import media_disclosure
 from utils.conversations.v3 import card_sound, service
 
 pytestmark = pytest.mark.asyncio
@@ -60,6 +62,12 @@ def claimed(card, rid):
     ]
 
 
+def stored(card):
+    """The card as finished in the store, and the claims its recordings then hold."""
+    claims = {rid: [{'conversation_id': card['id'], **c} for c in spans] for rid, spans in card['_v3_claims'].items()}
+    return {k: v for k, v in card.items() if k != '_v3_claims'} | {'status': 'completed', 'v3_unlocked': False}, claims
+
+
 @pytest.fixture
 def project(builder, monkeypatch):  # noqa: F811
     committed, _ = builder
@@ -77,7 +85,7 @@ async def test_a_card_plays_the_live_sound_under_the_words_of_the_phone_copy(pro
     [card] = await project(phone(), live())
 
     assert played(card) == [('live', 0.0, 60.0)]
-    assert claimed(card, 'live') == [(0.0, 60.0)], 'deleting the card must delete the sound it plays'
+    assert claimed(card, 'live') == [(20.0, 24.0)], 'the card owns the words it owned before'
     [alias] = card['audio_files']
     assert alias['id'] == str(uuid5(NAMESPACE_URL, 'live:file'))
     assert (alias['recording_id'], alias['recording_file_id']) == ('live', 'file')
@@ -88,6 +96,50 @@ async def test_the_switch_keeps_the_sound_of_the_words_only(project, monkeypatch
     [card] = await project(phone(), live())
     assert played(card) == [('live', 20.0, 24.0)]
     assert claimed(card, 'live') == [(20.0, 24.0)]
+
+
+async def test_a_card_that_plays_lent_sound_is_not_doubled_once_the_switch_is_off(project, monkeypatch):
+    [card] = await project(phone(), live())
+    finished, claims = stored(card)
+    monkeypatch.setenv('CONVERSATIONS_V3_CARD_SOUND', 'off')
+    again = await project(
+        {**phone(), 'claims': claims['phone']}, {**live(), 'claims': claims['live']}, existing=[finished]
+    )
+    assert [sum(p['end'] - p['start'] for p in row['recording_pieces']) for row in again] == [60.0]
+
+
+@pytest.mark.parametrize('owner', [True, False])
+async def test_a_card_across_two_phone_copies_is_still_shown_whole(project, owner):
+    """Its live recording has two words in the first copy: lending must not make the pause look like a hole."""
+    first = recording('first', ((0, 10, 'first copy words of a synthetic plan'),), sync_live_target=False)
+    second = recording('second', ((40, 60, 'second copy words after a short pause'),), sync_live_target=False)
+    stream = live(words=((4, 6, 'two words'),))
+    [card] = await project(first, second, stream)
+    assert played(card) == [('live', 0.0, 10.0), ('live', 40.0, 60.0)]
+    finished, claims = stored(card)
+    rows = {row['id']: {**row, 'claims': claims[row['id']], 'v3_pending': False} for row in (first, second, stream)}
+    view = media_disclosure.project_card('u', card['id'], finished, firestore_client=Store(rows), owner=owner)
+    assert view is finished
+
+
+class Store:
+    """The two batched reads of ``media_disclosure``: conversations by id, and no deletion marker."""
+
+    def __init__(self, rows, path=()):
+        self.rows, self.steps, self.id = rows, path, path[-1] if path else None
+
+    def collection(self, name):
+        return Store(self.rows, (*self.steps, name))
+
+    document = collection
+
+    @property
+    def path(self):
+        return '/'.join(self.steps)
+
+    def get_all(self, refs, **_kwargs):
+        rows = [(ref, self.rows.get(ref.id) if ref.steps[-2] == 'conversations' else None) for ref in refs]
+        return [SimpleNamespace(reference=r, id=r.id, exists=d is not None, to_dict=lambda d=d: d) for r, d in rows]
 
 
 async def test_a_moment_saved_by_both_recordings_plays_once(project):
@@ -104,11 +156,7 @@ async def test_the_live_sound_fills_what_the_copy_lost(project):
 
 async def test_a_copy_whose_sound_lands_later_takes_over_from_the_live_sound(project):
     [card] = await project(phone(), live())
-    finished = {**card, 'status': 'completed', 'v3_unlocked': False}
-    claims = {
-        rid: [{'conversation_id': card['id'], **span} for span in card['_v3_claims'][rid]] for rid in ('phone', 'live')
-    }
-    finished.pop('_v3_claims')
+    finished, claims = stored(card)
 
     [again] = await project(
         {**phone(), 'claims': claims['phone']}, {**live(), 'claims': claims['live']}, existing=[finished]
@@ -123,7 +171,6 @@ async def test_a_copy_whose_sound_lands_later_takes_over_from_the_live_sound(pro
         existing=[finished],
     )
     assert played(later) == [('phone', 0.0, 60.0)]
-    assert claimed(later, 'live') == [(0.0, 60.0)], 'sound the card once played stays its own'
 
 
 def card(cid='card', rids=('phone', 'live'), claims=None, pieces=(), **extra):
@@ -185,9 +232,50 @@ async def test_sound_of_another_conversation_unplaced_words_and_deleted_spans_is
     assert played(settled) == [('live', 5.0, 10.0), ('live', 15.0, 30.0), ('live', 35.0, 50.0), ('live', 55.0, 60.0)]
 
 
-async def test_two_cards_of_one_moment_do_not_both_get_the_sound():
-    first, second = settle([card('first'), card('second')], phone(), live())
-    assert played(first) == [('live', 0.0, 20.0), ('live', 24.0, 60.0)]
+@pytest.mark.parametrize(
+    'change',
+    [
+        {'deleted_spans': [{'conversation_id': 'gone', 'start': at(10), 'end': at(20)}]},
+        {'claims': [{'conversation_id': 'stored', 'start': at(10), 'end': at(20)}]},
+    ],
+    ids=lambda change: next(iter(change)),
+)
+async def test_a_moment_taken_on_the_copy_is_not_lent_from_the_live_recording(change):
+    """The owner deleted those ten seconds of the copy, or another conversation has them: the live sound stays silent."""
+    [settled] = settle([card()], {**phone(), **change}, live())
+    assert played(settled) == [('live', 0.0, 10.0), ('live', 20.0, 60.0)]
+
+
+async def test_a_deleted_conversation_of_an_erased_copy_stays_silent():
+    gone = {'deleted_spans': [{'conversation_id': 'gone', 'start': at(10), 'end': at(20)}], 'v3_audio_erased': True}
+    [settled] = settle([card()], phone(), live(), {**phone(), 'id': 'erased', **gone})
+    assert played(settled) == [('live', 0.0, 10.0), ('live', 20.0, 60.0)]
+
+
+async def test_an_unreadable_deletion_lends_nothing(caplog):
+    row = card()
+    [settled] = settle([row], phone(), live(deleted_spans=[{'start': None, 'end': at(5)}]))
+    assert settled is row
+    assert 'malformed' in caplog.text
+
+
+async def test_nothing_is_lent_while_a_named_recording_is_not_loaded():
+    row = card(rids=['phone', 'live', 'unread'])
+    [settled] = settle([row], phone(), live())
+    assert settled is row
+
+
+async def test_a_copy_that_cannot_say_where_its_sound_is_silences_nothing(project):
+    unknown = saved((0, 20), (40, 60))
+    unknown.pop('chunk_spans')
+    [card] = await project(phone([unknown]), live())
+    assert played(card) == [('phone', 0.0, 20.0), ('phone', 24.0, 60.0), ('live', 20.0, 24.0)]
+
+
+async def test_a_moment_that_two_cards_claim_is_lent_to_neither():
+    half = {'phone': [{'start': at(30), 'end': at(60)}], 'live': [{'start': at(40), 'end': at(44)}]}
+    first, second = settle([card('first'), card('second', claims=half)], phone(), live())
+    assert played(first) == [('live', 0.0, 30.0)]
     assert played(second) == []
 
 

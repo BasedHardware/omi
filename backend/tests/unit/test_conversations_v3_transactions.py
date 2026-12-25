@@ -315,6 +315,35 @@ def test_delete_subtracts_surviving_claim_from_merged_window(strict):
     assert strict.rows[R]['v3_audio_purge_pending'] is False
 
 
+@pytest.mark.parametrize(('file', 'start'), [('file', 0), ('replaced', -1)])
+def test_delete_takes_the_sound_the_conversation_plays_beyond_its_words(strict, file, start):
+    """It plays 0:00-3:00 of a recording and owns only the words at 1:00-1:10; a neighbour owns 2:00-2:30."""
+    minute = lambda n: AT + timedelta(minutes=n)
+    row = {
+        'id': 'c',
+        'v3_derived': True,
+        'v3_recording_ids': ['r'],
+        'started_at': minute(-1),
+        'finished_at': minute(3),
+        'recording_pieces': [{'recording_id': 'r', 'audio_file_id': file, 'start': 0.0, 'end': 180.0}],
+    }
+    strict.rows[('users', 'synthetic', 'deleted_conversations', 'c')] = {'conversation_id': 'c'}
+    strict.rows[R] = {
+        'recording': True,
+        'status': 'completed',
+        'audio_files': [{'id': 'file', 'started_at': AT, 'duration': 180.0}],
+        'claims': [
+            {'conversation_id': 'c', 'start': minute(1), 'end': minute(1) + timedelta(seconds=10)},
+            {'conversation_id': 'neighbour', 'start': minute(2), 'end': minute(2.5)},
+        ],
+    }
+    store.release_claims('synthetic', row, firestore_client=strict)
+    gone = sorted((s['start'], s['end']) for s in strict.rows[R]['deleted_spans'])
+    assert (gone[0][0], gone[-1][1]) == (minute(start), minute(3))
+    assert sum((end - begin for begin, end in gone), timedelta()) == minute(3) - minute(start) - timedelta(seconds=30)
+    assert all(end <= minute(2) or begin >= minute(2.5) for begin, end in gone)
+
+
 def test_merge_claim_transfer_is_idempotent_and_preserves_gaps(strict):
     sources = [{'id': 'a', 'v3_recording_ids': ['r']}, {'id': 'c', 'v3_recording_ids': ['r']}]
     target = {'id': 'merged', 'started_at': AT, 'finished_at': AT + timedelta(minutes=3)}

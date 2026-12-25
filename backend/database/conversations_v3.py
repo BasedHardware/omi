@@ -120,6 +120,7 @@ from utils.conversations.v3.outline import (
     capture_span_without_transcript,
     device_sync_landing,
     instant,
+    playback_origin,
     settle_older_due,
     shifted,
 )
@@ -3153,6 +3154,28 @@ def commit_projection(
     return moved
 
 
+def _outside(intervals, cuts):
+    for left, right in cuts:
+        apart = [(start, end) for start, end in intervals if end <= left or start >= right]
+        met = [(start, end) for start, end in intervals if end > left and start < right]
+        rest = [part for start, end in met for part in ((start, left), (right, end)) if part[0] < part[1]]
+        intervals = sorted([*apart, *rest])
+    return intervals
+
+
+def _played(row, rid, recording):
+    """When the conversation plays this recording; its whole time for a piece whose file was replaced since."""
+    files = {af['id']: af for af in recording.get('audio_files') or []}
+    for piece in row.get('recording_pieces') or []:
+        if piece['recording_id'] == rid:
+            file = files.get(piece['audio_file_id'])
+            origin = playback_origin(file, recording) if file else None
+            if origin is None:
+                yield row['started_at'], row['finished_at']
+            else:
+                yield tuple(origin + timedelta(seconds=piece[edge]) for edge in ('start', 'end'))
+
+
 def release_claims(uid, row, *, firestore_client=None):
     """Idempotent claim release after durable delete intent, before hard erasure.
 
@@ -3198,22 +3221,12 @@ def release_claims(uid, row, *, firestore_client=None):
                 intervals = [
                     (c.get('start', row['started_at']), c.get('end', row['finished_at'])) for c in removed
                 ] or [(row['started_at'], row['finished_at'])]
-                for claim in claims:
-                    protected_start, protected_end = claim.get('start'), claim.get('end')
-                    if protected_start is None or protected_end is None:
-                        # Unknown surviving coverage is not permission to erase.
-                        intervals = []
-                        break
-                    remaining = []
-                    for start, end in intervals:
-                        if end <= protected_start or start >= protected_end:
-                            remaining.append((start, end))
-                        else:
-                            if start < protected_start:
-                                remaining.append((start, protected_start))
-                            if end > protected_end:
-                                remaining.append((protected_end, end))
-                    intervals = remaining
+                # The sound a conversation plays goes with it, also where it owns no words of this recording.
+                intervals += _outside(list(_played(current, rid, recording)), intervals)
+                protected = [(claim.get('start'), claim.get('end')) for claim in claims]
+                # Unknown surviving coverage is not permission to erase.
+                unknown = any(edge is None for span in protected for edge in span)
+                intervals = [] if unknown else _outside(intervals, protected)
                 spans.extend({'conversation_id': row['id'], 'start': start, 'end': end} for start, end in intervals)
             deleted_copies = list(recording.get('v3_backfill_deleted_copies') or [])
             if recording.get('v3_backfill_run') and row['id'] not in deleted_copies:

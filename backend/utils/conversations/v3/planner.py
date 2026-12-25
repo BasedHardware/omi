@@ -912,10 +912,7 @@ def build(
         previous_pieces = [
             piece for piece in existing.get('recording_pieces') or [] if _source_file_current(recordings, piece)
         ]
-        if existing.get('v3_refined'):
-            pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
-        else:
-            pieces.extend(piece for piece in previous_pieces if piece not in pieces)
+        pieces = nonoverlapping_pieces([*previous_pieces, *pieces])
         known_files = {af['id'] for af in files}
         files.extend(
             af

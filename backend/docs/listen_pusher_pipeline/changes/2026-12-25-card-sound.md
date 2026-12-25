@@ -12,20 +12,24 @@ later. A conversation took its sound only from the recordings that own its words
 `utils/conversations/v3/card_sound.py` now runs on the planned rows of each pass, after `planner.build`:
 
 - **Lend.** Where a conversation owns words of a device and plays nothing, it plays another recording of that device
-  that it already names. Its audio claim on that recording grows with the sound, so deleting the conversation deletes
-  the sound too. Sound inside another conversation's claim, under words nobody has placed yet or in a deleted span is
-  never lent. Neither is sound with an untrusted clock, another owner lock or another protection level.
+  that it already names. A moment is never lent when, on any loaded recording of that device, it belongs to another
+  conversation, to words nobody has placed yet or to a deleted conversation. Nothing is lent while a named recording
+  is not loaded, or from sound with an untrusted clock, another lock state or another protection level.
 - **Once.** A moment that two recordings of one device cover plays from the phone's copy; the live recording fills what
   the copy lost. Overlaps under one second stay.
 - **Order.** Pieces play in recorded time, not file by file (`v3/audio.py`, `backend-go/internal/playback`).
 
-Only sound changes: words, notes, summaries, minutes and transcription are untouched.
+Only sound changes: claims, words, notes, summaries, minutes and transcription are untouched.
+
+**Deletion.** `store.release_claims` used to mark only the time a conversation claims on a recording as deleted. It now
+also marks what the conversation plays there, so lent sound goes with the conversation. Time another conversation
+claims stays, as before.
 
 **Not covered.** Sound under a recording the conversation does not name; sound that was never saved; the clock of a
 copy that runs seconds off the live one, which moves the lent sound by as much.
 
 **Rollout.** `CONVERSATIONS_V3_CARD_SOUND` (default on, kill switch). There is no backfill: a conversation changes the
-next time a pass plans it. `off` stops new changes and leaves claims and pieces already written.
+next time a pass plans it. `off` stops new changes and leaves pieces already written.
 
 **Metric.** `omi_fallback_total{component="conversations_v3",from="card_sound"}` counts conversations whose stored
 audio list could not be read; they keep the sound they had.
