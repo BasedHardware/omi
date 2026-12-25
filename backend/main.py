@@ -91,6 +91,7 @@ from services.conversation_finalization import reconcile_stale_in_progress_conve
 from services.conversation_finalization import reconcile_stale_processing_conversations
 from database.durable_queue_age import publish_all_queue_oldest_ready_ages
 from database.batch_privacy_dead_letter_stock import publish_dead_letter_stock
+from database.delete_leftovers import publish_delete_leftovers
 from database.batch_privacy_late_sweeps import reconcile_batch_privacy_late_sweeps
 from services.users.account_deletion import reconcile_pending_deletion_wipes
 from utils.conversations.deletion_batch_purge import reconcile_conversation_batch_purges
@@ -488,6 +489,7 @@ async def _periodic_conversation_batch_purge_reconcile(interval_seconds: int | N
 async def _periodic_batch_privacy_dead_letter_stock():
     while True:
         await run_blocking(db_executor, publish_dead_letter_stock)
+        await run_blocking(db_executor, publish_delete_leftovers)
         await asyncio.sleep(30)
 
 

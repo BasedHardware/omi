@@ -12,6 +12,11 @@ account's erasures run one at a time behind its gate, so at most
 over later passes: a 53-delete burst neither fills the queue with gate
 waiters nor starves other accounts.
 
+A delete that runs inside its request owes itself in the same commit as its deletion
+record, due after the request's own time limit. The request retires that row when it
+is done, so only an interrupted delete reaches this reconciler. A delete that keeps the
+tasks owes a row in ``conversation_partial_erasure_jobs``.
+
 It also dispatches the audio-only erasures that deletes and Go playable-audio saves
 owe for audio that lands late (``session_audio_purge_jobs``), from their own
 allowance and after the other kinds, so that they never take an owner's delete's place.
@@ -30,7 +35,7 @@ from google.api_core.exceptions import NotFound
 
 from database import conversation_batch_purge_jobs as purge_jobs
 from database import conversation_tombstones
-from database.conversation_batch_purge_jobs import SESSION_AUDIO_COLLECTION
+from database.conversation_batch_purge_jobs import PARTIAL_ERASURE_COLLECTION, SESSION_AUDIO_COLLECTION
 from utils.observability.fallback import record_fallback
 from utils.cloud_tasks import (
     conversation_batch_purge_consumer_ready,
@@ -64,11 +69,13 @@ class TaskKind(TypedDict, total=False):
     """How a collection marks its tasks; a batch purge carries no mark."""
 
     erasure: bool
+    partial_erasure: bool
     session_audio: bool
 
 
 TASK_KIND: dict[str, TaskKind] = {
     purge_jobs.ERASURE_COLLECTION: {'erasure': True},
+    PARTIAL_ERASURE_COLLECTION: {'partial_erasure': True},
     SESSION_AUDIO_COLLECTION: {'session_audio': True},
 }
 
@@ -91,6 +98,16 @@ def deferred_batch_purges(uid: str) -> Iterator[None]:
         yield
 
 
+def settle_interrupted_delete(uid: str, conversation_id: str, scope: conversation_tombstones.DeleteScope) -> None:
+    """This request erased everything it owed. If its obligation stays, the runner repeats finished steps."""
+    if not accepts_conversation_deletes():
+        return
+    try:
+        conversation_tombstones.settle_partial_erasure(uid, conversation_id, scope=scope)
+    except Exception as error:  # noqa: BLE001 - the delete is done, only its obligation is left
+        logger.warning('event=conversation_delete action=settle outcome=error exc=%s', type(error).__name__)
+
+
 def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     """Dispatch due obligations: new deletes, lost tasks, exhausted retries, released holds."""
     if not is_conversation_batch_purge_dispatch_configured():
@@ -98,7 +115,12 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     # This scan drives the overdue alert even if another queue cannot be read.
     audio = purge_jobs.due_jobs(limit=MAX_SESSION_AUDIO_PER_PASS, collection=SESSION_AUDIO_COLLECTION)
     due = purge_jobs.due_jobs(limit=limit) + purge_jobs.due_jobs(limit=limit, post_window=True)
-    erasures = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=purge_jobs.ERASURE_COLLECTION)
+    # Accepted deletes first, then deletes whose request did not finish.
+    erasures = [
+        (collection, snapshot)
+        for collection in (purge_jobs.ERASURE_COLLECTION, PARTIAL_ERASURE_COLLECTION)
+        for snapshot in purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=collection)
+    ]
     if not due and not erasures and not audio:
         return {}
     ready = conversation_batch_purge_consumer_ready()
@@ -132,7 +154,7 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     if erasures:
         counts.update({'erasures_due': len(erasures), 'erasures_dispatched': 0, 'erasures_spread': 0})
         per_account: dict[str, int] = {}
-        for snapshot in erasures:
+        for collection, snapshot in erasures:
             uid = str((snapshot.to_dict() or {}).get('uid'))
             queued = per_account.get(uid, 0)
             per_account[uid] = queued + 1
@@ -140,13 +162,13 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
                 purge_jobs.defer(
                     snapshot.id,
                     ERASURE_SPREAD_SECONDS * (queued // MAX_ERASURES_PER_ACCOUNT),
-                    collection=purge_jobs.ERASURE_COLLECTION,
+                    collection=collection,
                 )
                 counts['erasures_spread'] += 1
                 continue
             if counts['erasures_dispatched'] >= limit:
                 break
-            if _dispatch(snapshot, purge_jobs.ERASURE_COLLECTION, counts):
+            if _dispatch(snapshot, collection, counts):
                 counts['erasures_dispatched'] += 1
     for snapshot in audio:
         _dispatch(snapshot, SESSION_AUDIO_COLLECTION, counts)

@@ -467,7 +467,7 @@ async def run_conversation_batch_purge(
         kind = payload.get('kind', 'batch_purge') if isinstance(payload, dict) else None
         if not isinstance(job_id, str) or not job_id or not isinstance(generation, int) or generation < 1:
             raise ValueError('job_id and a positive generation are required')
-        if kind not in {'batch_purge', 'erasure', 'session_audio'}:
+        if kind not in {'batch_purge', 'erasure', 'partial_erasure', 'session_audio'}:
             raise ValueError('unknown obligation kind')
     except Exception as e:
         logger.error(f'conversation_batch_purge handler: invalid payload, dropping task: {sanitize(str(e))}')
@@ -478,6 +478,15 @@ async def run_conversation_batch_purge(
         from routers.conversations import erase_accepted_conversation
 
         run = functools.partial(conversation_batch_purge_jobs.run_erasure_job, erase=erase_accepted_conversation)
+    elif kind == 'partial_erasure':
+        # A delete whose request did not finish and that keeps the tasks.
+        from routers.conversations import erase_interrupted_delete
+
+        run = functools.partial(
+            conversation_batch_purge_jobs.run_erasure_job,
+            erase=erase_interrupted_delete,
+            collection=conversation_batch_purge_jobs.PARTIAL_ERASURE_COLLECTION,
+        )
     elif kind == 'session_audio':
         from utils.batch_pipeline.go_session_audio import erase_saved_audio
 

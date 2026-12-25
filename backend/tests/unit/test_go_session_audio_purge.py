@@ -663,6 +663,7 @@ def test_twice_the_busiest_hour_drains_in_an_hour_and_every_other_kind_is_sent_f
         conversation_batch_purge_jobs.ERASURE_COLLECTION: [
             SimpleNamespace(id=f'erasure-{n}', to_dict=lambda n=n: {'uid': f'owner-{n}'}) for n in range(50)
         ],
+        conversation_batch_purge_jobs.PARTIAL_ERASURE_COLLECTION: [],
     }
     late = [
         SimpleNamespace(id=f'late-{n}', to_dict=lambda n=n: {'uid': f'owner-{n}', 'post_window': True})

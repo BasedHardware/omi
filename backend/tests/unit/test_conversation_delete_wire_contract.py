@@ -26,6 +26,7 @@ from fastapi.testclient import TestClient
 from google.api_core.exceptions import InvalidArgument
 
 from database import speaker_auto_enroll
+from database.conversation_tombstones import DeleteScope
 from routers import conversations
 from database.legal_holds import DestructiveOperationInProgress
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreTransaction
@@ -304,7 +305,10 @@ def test_lake_failure_answers_retryable_503_with_intent_and_documents_intact(mon
     assert response.status_code == 503
     assert response.json()['detail'] == 'Conversation storage deletion is busy, please retry'
     conversations.conversation_tombstones.record_deletion.assert_called_once_with(
-        'uid-delete-contract', 'conversation-1', expected_exists=True
+        'uid-delete-contract',
+        'conversation-1',
+        expected_exists=True,
+        owes=DeleteScope.EVERYTHING if cascade == 'true' else DeleteScope.CONVERSATION,
     )
     deleted.assert_not_called()
 
