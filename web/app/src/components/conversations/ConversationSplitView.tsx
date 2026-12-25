@@ -113,7 +113,7 @@ export function ConversationSplitView() {
     currentPage,
     totalPages,
     loadMore: loadMoreSearch,
-    search: performSearch,
+    search: searchWithDates,
     clear: clearSearch,
     replaceConversation: replaceSearchConversation,
   } = useSearchConversations();
@@ -190,6 +190,13 @@ export function ConversationSplitView() {
 
     return params;
   }, [filterDate, selectedFolderId]);
+
+  const { startDate, endDate, folderId } = conversationFilterParams;
+  const performSearch = useCallback(
+    (query: string) =>
+      startDate ? searchWithDates(query, startDate, endDate) : searchWithDates(query),
+    [searchWithDates, startDate, endDate],
+  );
 
   const {
     conversations,
@@ -342,7 +349,7 @@ export function ConversationSplitView() {
 
   const attention = useAttentionItems(failurePlacement, user?.uid, resolveRetry);
 
-  // The Starred list is fetched starred-only, but search results (and the previous
+  // Folder and Starred lists are fetched filtered, but search results (and the previous
   // tab's page while that fetch is in flight) are not, so keep filtering here.
   const visibleConversations = useMemo(() => {
     const loaded =
@@ -363,12 +370,16 @@ export function ConversationSplitView() {
     if (selectedFolderId === FOLDER_STARRED) {
       return source.filter((c) => c.starred);
     }
+    if (isSearching && folderId) {
+      return source.filter((c) => c.folder_id === folderId);
+    }
     return source;
   }, [
     isSearching,
     searchResults,
     conversations,
     selectedFolderId,
+    folderId,
     failurePlacement,
     knownFailures,
     attention.conversationIds,
@@ -901,8 +912,8 @@ export function ConversationSplitView() {
                   {isSearching && !searchError && !searchLoading && (
                     <span className="flex items-center gap-1 rounded-chip bg-bg-tertiary px-2 py-0.5">
                       <SearchIcon className="h-3 w-3" />
-                      {searchResults.length}{' '}
-                      {searchResults.length === 1 ? 'result' : 'results'}
+                      {visibleConversations.length}{' '}
+                      {visibleConversations.length === 1 ? 'result' : 'results'}
                     </span>
                   )}
                   {filterDate && (
@@ -1016,7 +1027,9 @@ export function ConversationSplitView() {
             !searchError &&
             moreResults &&
             !searchLoading &&
-            dayGroups.length === 0 && (
+            // A folder can hide most of a page, leaving too little to scroll.
+            (dayGroups.length === 0 ||
+              visibleConversations.length < searchResults.length) && (
               <Button variant="ghost" onClick={handleLoadMore}>
                 Load more results
               </Button>

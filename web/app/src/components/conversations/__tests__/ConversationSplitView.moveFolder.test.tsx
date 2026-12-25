@@ -120,7 +120,21 @@ vi.mock('@/components/conversations/FolderTabs', () => ({
   ),
   FolderTabsSkeleton: () => null,
 }));
-vi.mock('@/components/conversations/DateFilter', () => ({ DateFilter: () => null }));
+vi.mock('@/components/conversations/DateFilter', () => ({
+  DateFilter: ({
+    onRangeChange,
+  }: {
+    onRangeChange: (range: { start: Date; end: Date }) => void;
+  }) => (
+    <button
+      onClick={() =>
+        onRangeChange({ start: new Date(2026, 7, 11), end: new Date(2026, 7, 11) })
+      }
+    >
+      Pick a day
+    </button>
+  ),
+}));
 vi.mock('@/components/conversations/DeleteConversationsDialog', () => ({
   DeleteConversationsDialog: () => null,
 }));
@@ -334,6 +348,34 @@ it.each([true, false])('recovers offline detail (switch %s)', async (switching) 
     expect(harness.setContext).toHaveBeenLastCalledWith(
       expect.objectContaining({ id: 'B' }),
     ),
+  );
+});
+
+it('searches only the chosen folder and dates', async () => {
+  harness.search.mockResolvedValue({
+    items: [{ ...row('in-work'), folder_id: 'folder-work' }, row('elsewhere')],
+    current_page: 1,
+    total_pages: 2,
+  });
+  render(<ConversationSplitView />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Folder tab' }));
+  fireEvent.click(button('Pick a day'));
+  search();
+
+  expect(await screen.findByText('in-work')).toBeVisible();
+  expect(screen.queryByText('elsewhere')).toBeNull();
+  expect(screen.getByText('1 result')).toBeVisible();
+  const dates = {
+    startDate: new Date(2026, 7, 11),
+    endDate: new Date(2026, 7, 11, 23, 59, 59, 999),
+  };
+  expect(harness.search).toHaveBeenLastCalledWith(expect.objectContaining(dates));
+
+  // The folder hid part of the page, so the rest stays reachable without scrolling.
+  fireEvent.click(button('Load more results'));
+  await waitFor(() => expect(harness.search).toHaveBeenCalledTimes(2));
+  expect(harness.search).toHaveBeenLastCalledWith(
+    expect.objectContaining({ page: 2, ...dates }),
   );
 });
 

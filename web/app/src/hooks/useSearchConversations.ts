@@ -10,7 +10,7 @@ interface UseSearchConversationsReturn {
   error: string | null;
   currentPage: number;
   totalPages: number;
-  search: (query: string) => Promise<void>;
+  search: (query: string, startDate?: Date, endDate?: Date) => Promise<void>;
   loadMore: () => Promise<void>;
   clear: () => void;
   replaceConversation: (conversation: Conversation) => void;
@@ -23,9 +23,10 @@ export function useSearchConversations(): UseSearchConversationsReturn {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const currentQueryRef = useRef<string>('');
+  const currentDatesRef = useRef<{ startDate?: Date; endDate?: Date }>({});
   const requestId = useRef(0);
 
-  const search = useCallback(async (query: string) => {
+  const search = useCallback(async (query: string, startDate?: Date, endDate?: Date) => {
     const id = ++requestId.current;
     setError(null);
     if (!query.trim()) {
@@ -44,10 +45,13 @@ export function useSearchConversations(): UseSearchConversationsReturn {
         query,
         page: 1,
         perPage: 20,
+        startDate,
+        endDate,
       });
 
       if (id !== requestId.current) return;
       currentQueryRef.current = query;
+      currentDatesRef.current = { startDate, endDate };
       setResults(response.items);
       setCurrentPage(response.current_page);
       setTotalPages(response.total_pages);
@@ -74,6 +78,7 @@ export function useSearchConversations(): UseSearchConversationsReturn {
         query: currentQueryRef.current,
         page: currentPage + 1,
         perPage: 20,
+        ...currentDatesRef.current,
       });
 
       if (id !== requestId.current) return;
