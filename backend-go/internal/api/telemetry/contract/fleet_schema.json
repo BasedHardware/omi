@@ -3286,6 +3286,36 @@
               "minimum": 0,
               "maximum": 100000
             },
+            "too_old": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "unsupported_audio": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "unreadable": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "rejected_retrying": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "rejected_final": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
+            "retries_used_up": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000
+            },
             "daily_retry": {
               "type": "integer",
               "minimum": 0,

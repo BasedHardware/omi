@@ -39,7 +39,7 @@ var (
 
 // pythonMaxSeries is max_series() for the registry copied from Python, asserted there by
 // backend/tests/unit/test_fleet_telemetry.py:55.
-const pythonMaxSeries = 9234
+const pythonMaxSeries = 9330
 
 func metricsFor(t *testing.T) (*telemetrystore.Metrics, *prometheus.Registry, rules.FleetRegistry) {
 	t.Helper()

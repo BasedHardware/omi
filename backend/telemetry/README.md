@@ -196,16 +196,29 @@ Do not sum longer ranges: the same phone and the same waiting file report every 
 | `stopped_own_key` | never sent again: the recording belongs to an own-key or custom provider setup |
 | `stopped_age` | never sent again: a 503 at least 72 hours after the first refusal, only with `mobile-wal-temporary-503-retry-off` |
 | `stopped_recheck_refused` | stopped without a reason, then the permission check said no |
-| `stopped_refused_unlabelled` | an earlier build stored that the server's answer stopped the file, not which answer |
+| `stopped_refused_unlabelled` | the server's answer stopped the file, and the phone stored no reason: an earlier build, an answer without a known code, or a stop while analytics was off |
 | `stopped_unknown` | stopped by a build that stored no reason |
-| `daily_retry` | one try a day |
+| `too_old` | not sent again by itself: the server said a recording is older than it accepts. One such answer also retires the older waiting files, which were never sent |
+| `unsupported_audio` | not sent again by itself: the server took the file and could not read its audio |
+| `unreadable` | never sent again: the phone has the entry but no usable file |
+| `rejected_retrying` | refused for this file alone. The app still tries it again, daily for a week, or weekly after that for a wrong recording time |
+| `rejected_final` | refused for this file alone. The app no longer tries it by itself |
+| `retries_used_up` | the automatic tries are spent, or the last answer was 401 or 403, which the phone stores the same way. The app may start again when the connection returns |
+| `daily_retry` | one try a day. Can also be in `retries_used_up` |
 | `recheck_no_answer` | part of `stopped_unknown`: the permission check was sent and got no usable answer |
 | `recheck_reopened` | running total since this account last signed in: files the permission check moved to the daily retry |
-| `refused_<status>` | files the server refused with that status for the first time since the last report; a file counts once per status, so do not add statuses up to files |
+| `refused_<status>` | files the server refused with that status for the first time since the last delivered report; a file counts once per status, so do not add statuses up to files. 400, 413 and 422 count only when the request held one file: a refused batch does not say which file was meant |
 
-The seven `stopped_*` states do not overlap. An older server answers 422 to the whole summary, so
-deploy this schema before a build that sends the field. The states add up to 328 series per
-instance, bringing the fleet ceiling to 9,234.
+A file is in at most one of the states from `stopped_sync_off` to `retries_used_up`. `too_old` to
+`retries_used_up` come from the phone's own list, so they include files from before the app counted.
+
+A report that fails is not repeated that day, so its `stopped_*` and other waiting files are missing for
+the day; its `refused_*` counts wait for the next report. If the server took a report and the answer was
+lost, those `refused_*` counts arrive twice. The phone enforces one report a day, the server does not:
+judge a high file count by the phones counter.
+
+An older server answers 422 to the whole summary, so deploy this schema before a build that sends the
+field. The states add up to 424 series per instance, bringing the fleet ceiling to 9,330.
 
 ## Deploy and verify
 
