@@ -1,12 +1,15 @@
 """Commit Go purge notices with deletion and retry them independently of Python purge jobs."""
 
 import hashlib
+import logging
 from datetime import datetime, timedelta, timezone
 
 from google.api_core.exceptions import FailedPrecondition, NotFound
 from google.cloud import firestore
 
 from config.go_batch import workerd_url
+
+logger = logging.getLogger(__name__)
 
 GO_SESSION_BINDING = 'sync_batch_session_id'
 MAX_MERGE_HOPS = 16
@@ -167,7 +170,11 @@ def reconcile(limit: int = 4) -> int:
     from database._client import get_firestore_client
     from database.batch_go_privacy import push_conversation_deletion
     from database.conversation_batch_purge_jobs import COLLECTION
-    from database.legal_holds import LegalHoldActive, assert_account_deletion_permitted
+    from database.legal_holds import (
+        LegalHoldActive,
+        LegalHoldAuthorityUnavailable,
+        assert_account_deletion_permitted,
+    )
 
     client = get_firestore_client()
     now = datetime.now(timezone.utc)
@@ -188,6 +195,9 @@ def reconcile(limit: int = 4) -> int:
             acknowledged = push_conversation_deletion(uid, row['conversation_id'], required=True)
         except LegalHoldActive:
             wait = timedelta(hours=1)
+        except LegalHoldAuthorityUnavailable:
+            # The notice stays owed. Moving it keeps one owner's unreadable hold from stopping everyone behind it.
+            logger.warning('event=go_conversation_purge outcome=hold_unreadable uid=%s', uid)
 
         # A rearm that commits while this RPC is in flight is still owed.
         version = client.write_option(last_update_time=snapshot.update_time)
