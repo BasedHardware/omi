@@ -39,6 +39,11 @@ that never answers is asked for again after 15 minutes. Which pieces a save gets
 included. NULL is a piece no save has settled. A conflict is not retried on a timer: comparing the same two pieces
 again gives the same answer.
 
+A piece due for erasure (`staging_purge_at`) or without an object (erased) is never given to a save, also not after its
+owner switched storage on again. Its words can't turn the conversation's cloud sync on either, whatever a save that was
+still out answers. The erasure settles it as `sync_off` (`TestAPieceDueForErasureIsNotSavedOnceStorageIsOnAgain` in
+workerd).
+
 A recording published before saves existed owes nothing until something sets `audio_retry_at`; that is all it needs.
 `audio_mark_at` is the place an operator gave it. Claims go by it, a claim that comes to nothing keeps it, and a finished
 save or a newer publication empties it.
