@@ -452,7 +452,7 @@ def project_card(
                 removed.append(_interval(dict(start=source.get('started_at'), end=source.get('finished_at'))))
                 withheld = True
                 marker = sources.get(str(source.get('id')), (None, True))[1]
-                if page is not None and _only_locked(uid, source, marker, client):
+                if page is not None and not owner and _only_locked(uid, source, marker, client):
                     # Its words are withheld, but what the owner deleted from it still counts.
                     _windows(source, cid, others, [], removed, [])
                 else:

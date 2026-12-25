@@ -88,7 +88,7 @@ def app(store, monkeypatch):
     )
 
     def index(**kwargs):
-        # The index keeps the stored title and overview of every row, deleted or not.
+        # This fake index returns every stored row, so only the rule can hide one.
         items = [
             dict(id=cid, structured=dict(title='withdrawn'))
             for cid, row in store._rows.items()
@@ -764,6 +764,14 @@ def test_what_was_deleted_from_a_locked_recording_still_counts(store, deleted):
     assert not any(
         line['text'] == 'retained' for card in visible_cards(UID, [row]) for line in card['transcript_segments']
     )
+
+
+def test_a_page_for_the_owner_shows_a_locked_recording_like_a_single_card(store):
+    """Its claims for a neighbor give the owner no words, on a page or on one card."""
+    row = _stored(store, claims=[('card', 0, 1), ('next', 2, 3)], other=[('card', 0, 2)])
+    store._rows['source'].update(started_at=_at(0), finished_at=_at(1), is_locked=True)
+    assert project_card(UID, 'card', row, owner=True) is None
+    assert visible_cards(UID, [row], owner=True) == []
 
 
 @pytest.mark.parametrize(
