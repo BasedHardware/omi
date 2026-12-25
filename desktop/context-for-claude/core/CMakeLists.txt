@@ -2,8 +2,8 @@
 #
 # Configures and builds identically on macOS and Windows, with no dependency to resolve — see
 # README.md for why the seam is where it is. On macOS the same sources are additionally compiled by
-# SwiftPM as the `ContextCoreCxx` target, so this file is the Windows build and the second opinion
-# rather than the only build.
+# SwiftPM as the `ContextCoreCxx` target, so this file is the second opinion rather
+# than the only build.
 
 cmake_minimum_required(VERSION 3.20)
 
@@ -39,9 +39,8 @@ endif()
 
 add_library(ContextForClaude::core ALIAS context_core)
 
-# Tests are opt-out rather than top-level-only: the Windows project pulls this directory in as a
-# subdirectory and must still be able to run them, because it is the build where a regression would
-# otherwise go unnoticed.
+# Tests are opt-out rather than top-level-only, so a project that pulls this directory in as a
+# subdirectory still runs them.
 option(CONTEXT_CORE_BUILD_TESTS "Build the context_core unit tests" ON)
 
 if(CONTEXT_CORE_BUILD_TESTS)

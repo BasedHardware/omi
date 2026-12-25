@@ -1,9 +1,8 @@
 /*
  * context_core — the portable decision rules behind the local data plane.
  *
- * A flat C ABI on purpose. Swift imports this header directly (SwiftPM on macOS, the swift-winrt
- * host package on Windows) and neither side needs C++ interop enabled, a generated shim, or a
- * matching standard library. Nothing here allocates, owns, or frees: every buffer belongs to the
+ * A flat C ABI on purpose. Swift imports this header directly through SwiftPM and neither side
+ * needs C++ interop enabled, a generated shim, or a matching standard library. Nothing here allocates, owns, or frees: every buffer belongs to the
  * caller for the duration of the call.
  *
  * See README.md in this directory for why these particular rules live here and why tokenization

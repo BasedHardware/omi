@@ -26,9 +26,9 @@ let package = Package(
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.9.0"),
     ],
     targets: [
-        // The portable decision rules, shared verbatim with the Windows CMake build in `windows/`.
-        // Sources live under `core/` and are compiled twice on purpose: once here for the macOS
-        // app and MCP binary, once by `core/CMakeLists.txt` for Windows and for CI on any host.
+        // The portable decision rules. Sources live under `core/` and can be compiled twice on
+        // purpose: once here for the macOS app and MCP binary, once by `core/CMakeLists.txt`, which
+        // builds and tests them alone on any host.
         .target(
             name: "ContextCoreCxx",
             path: "core",
