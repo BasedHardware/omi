@@ -1042,7 +1042,6 @@ export function useChat(): UseChat {
         opts?.onRefused?.()
         return
       }
-      mainChatQuotaGate.recordQuery()
     }
     const fromVoice = !!opts?.fromVoice
     setBusy(true)
@@ -1068,6 +1067,9 @@ export function useChat(): UseChat {
     let sentAttachments: ChatAttachment[] | undefined
     if (getPendingAttachments().length > 0) {
       await awaitUploadsSettled()
+      // Dismissed, or another chat opened, during the upload: the latch, the box and
+      // the pending files belong to whatever came next.
+      if (!isCurrent()) return
       // A file that did not upload stops the send, as on macOS: the question is
       // usually about that file. Only for a caller that can take the text back.
       const failed = getPendingAttachments().filter((a) => a.status === 'failed')
@@ -1099,6 +1101,8 @@ export function useChat(): UseChat {
       // The message now owns these files; clear the composer's pending list.
       clearAttachments()
     }
+    // Counted only here: nothing above has sent anything yet.
+    if (auth.currentUser) mainChatQuotaGate.recordQuery()
     const userMsg: ChatMsg = {
       id: crypto.randomUUID(),
       role: 'user',
