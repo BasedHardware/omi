@@ -3366,8 +3366,8 @@
   {
     "name": "complete_task",
     "label": "Complete Task",
-    "description": "Toggle a task's completion status. Syncs to backend.",
-    "promptSnippet": "complete_task - Mark a task as complete/incomplete",
+    "description": "Mark an open task as completed. It cannot reopen a completed task. Syncs to backend.",
+    "promptSnippet": "complete_task - Mark a task as completed",
     "latency": "fast local",
     "inputSchema": {
       "type": "object",
@@ -3412,7 +3412,7 @@
     ],
     "capabilityDoc": {
       "title": "Complete Task",
-      "summary": "Toggle a task's completion status by backendId.",
+      "summary": "Mark an open task as completed by backendId. It cannot reopen a completed task.",
       "bullets": [
         "Use after finding the task with execute_sql or search_tasks."
       ]

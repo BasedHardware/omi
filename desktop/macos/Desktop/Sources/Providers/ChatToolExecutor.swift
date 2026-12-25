@@ -2175,13 +2175,16 @@ class ChatToolExecutor {
         return "OK: task '\(task.description)' is already completed"
       }
 
-      await TasksStore.shared.toggleTask(
+      let saved = await TasksStore.shared.toggleTask(
         task,
         expectedOwnerID: expectedOwnerID,
         authorizationSnapshot: currentOwnerAuthorizationSnapshot)
 
       guard isExpectedOwnerCurrent(expectedOwnerID) else {
         return authorizedOwnerChangedResult()
+      }
+      guard saved else {
+        return "Error: task '\(task.description)' could not be marked as completed and is still open"
       }
 
       log("Tool complete_task: marked '\(task.description)' as completed")
@@ -3161,19 +3164,29 @@ class ChatToolExecutor {
 
     if let language = args["language"] as? String, !language.isEmpty {
       let normalizedLanguage = AssistantSettings.normalizeTranscriptionLanguageCode(language)
+      var languageSaved = true
       if let expectedOwnerID {
-        _ = try? await api.updateUserLanguage(
-          normalizedLanguage,
-          expectedOwnerId: expectedOwnerID,
-          authorizationSnapshot: currentOwnerAuthorizationSnapshot)
+        do {
+          _ = try await api.updateUserLanguage(
+            normalizedLanguage,
+            expectedOwnerId: expectedOwnerID,
+            authorizationSnapshot: currentOwnerAuthorizationSnapshot)
+        } catch {
+          logError("Tool set_user_preferences: failed to save language", error: error)
+          languageSaved = false
+        }
         guard isExpectedOwnerCurrent(expectedOwnerID) else {
           return authorizedOwnerChangedResult()
         }
       }
-      AssistantSettings.shared.transcriptionLanguage = normalizedLanguage
-      let supportsMulti = AssistantSettings.supportsAutoDetect(normalizedLanguage)
-      AssistantSettings.shared.transcriptionAutoDetect = supportsMulti
-      results.append("Language set to \(normalizedLanguage)")
+      if languageSaved {
+        AssistantSettings.shared.transcriptionLanguage = normalizedLanguage
+        let supportsMulti = AssistantSettings.supportsAutoDetect(normalizedLanguage)
+        AssistantSettings.shared.transcriptionAutoDetect = supportsMulti
+        results.append("Language set to \(normalizedLanguage)")
+      } else {
+        results.append("Error: the language could not be saved and is unchanged")
+      }
     }
 
     if let name = args["name"] as? String, !name.isEmpty {

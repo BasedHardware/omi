@@ -146,7 +146,7 @@ enum OmiToolManifest {
     ),
     LocalAgentTool(
       name: "complete_task",
-      description: "Toggle a task's completion status. Syncs to backend.",
+      description: "Mark an open task as completed. It cannot reopen a completed task. Syncs to backend.",
       properties: [
         "task_id": [
           "type": "string",
