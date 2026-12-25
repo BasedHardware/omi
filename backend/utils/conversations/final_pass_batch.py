@@ -485,6 +485,7 @@ def decode_unit_evidence(
     total_bytes = 0
     owned = source_scope(uid, conversation, timeout=read_budget.timeout(10))
     go_results = go_units.Results(uid, references, read_budget)
+    go_inline = {'references': {unit: ref for unit, ref in references.items() if isinstance(ref[0], go_units.GoUnit)}}
 
     def go_unchanged(go_references):
         check_budget = ArtifactReadBudget(deadline, 0, 0)
@@ -634,7 +635,7 @@ def decode_unit_evidence(
                     raise
 
             if isinstance(item, go_units.GoUnit):
-                validate = go_units.Check({unit: reference}, go_unchanged)
+                validate = go_units.Check({unit: reference}, go_unchanged, go_inline)
             yield item, pcm, words, validate
             # Release the suspended generator's references before fetching the
             # next artifact. The assembler has already retained the word objects.

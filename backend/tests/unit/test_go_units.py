@@ -160,12 +160,14 @@ def test_owner_is_recognised_on_a_card_go_built(world):
     assert [(s.id, s.text, s.start, s.end) for s in world.conversation.transcript_segments] == before
 
 
-def test_every_privacy_check_asks_workerd_once_however_many_pieces(world):
+@pytest.mark.parametrize('seconds, inline', [(60, 1), (0, 2)])
+def test_a_privacy_check_asks_about_the_whole_card_at_once(world, monkeypatch, seconds, inline):
+    monkeypatch.setattr(go_units, 'INLINE_SECONDS', seconds)
     world.resolve()
-    # The lookup, one page of words, a check before each piece's audio reaches the model, then one for both pieces
-    # before and one after the voice cache is saved.
-    assert [sorted(call['keys']) for call in world.calls] == [KEYS, KEYS, KEYS[:1], KEYS[1:], KEYS, KEYS]
-    assert [bool(call.get('results')) for call in world.calls] == [False, True, False, False, False, False]
+    # The lookup, one page of words, the checks before a piece's audio reaches the model, then always a new one
+    # before and after the voice cache is saved.
+    assert [sorted(call['keys']) for call in world.calls] == [KEYS] * (4 + inline)
+    assert [bool(call.get('results')) for call in world.calls] == [False, True] + [False] * (2 + inline)
 
 
 def _state(state):

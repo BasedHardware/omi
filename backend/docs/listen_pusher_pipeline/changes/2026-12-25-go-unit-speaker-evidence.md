@@ -8,7 +8,7 @@
   Python unit has, so matching, thresholds and the five-second floor do not change.
 - **Checks kept.** Owner, published conversation, deletion, privacy generation, cloud sync and expiry are checked before
   audio is read, before it goes to the voice model and before a name is written. Those re-checks ask for all Go pieces
-  in one call. No answer on a re-check counts as a refusal.
+  of the card in one call. The one before the voice model may be up to 2 seconds old; the later ones are always new. No answer on a re-check counts as a refusal.
 - **`workerd` down or too old:** the units count as `no_job`, as before, and notes do not wait.
 - **The flag.** Go writes `private_cloud_sync_enabled: true` when it creates a conversation. The same transaction refuses
   an owner whose sync is off. As for Python Batch conversations, the flag also permits voice learning.

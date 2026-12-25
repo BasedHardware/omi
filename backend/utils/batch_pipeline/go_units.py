@@ -7,6 +7,7 @@ from the staging copy workerd names, by generation.
 """
 
 import logging
+import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
@@ -33,6 +34,7 @@ LOOKUPS = Counter(
 for _outcome in ('ready', 'absent', 'refused', 'expired', 'merged', 'unavailable'):
     LOOKUPS.labels(_outcome)
 
+INLINE_SECONDS = 2.0  # About as long as one read and one embedding already take after a check.
 PAGE = 16  # Results asked for in one call. workerd may answer fewer when they are large.
 SEALED_BYTES_PER_SECOND = 32000 * 4 / 3 + 1  # Staged audio is PCM16 at 16 kHz, encrypted and base64.
 
@@ -164,13 +166,26 @@ def fetch_audio(artifacts, item: GoUnit, read_budget) -> bytes:
 
 
 class Check:
-    """Revalidates one Go unit, or many in one call: a card can hold hundreds of short pieces."""
+    """Revalidates Go units, however many, in one call: a card can hold hundreds of short pieces.
 
-    def __init__(self, references: dict, run):
+    The check before each piece's audio reaches the voice model covers every unit of the card and holds for
+    ``INLINE_SECONDS``. A joined check, made before anything is saved or published, always asks again.
+    """
+
+    def __init__(self, references: dict, run, inline: dict | None = None):
         self.references, self._run = references, run
+        self._inline = inline  # Shared by one card's checks: every reference, and when they last held.
 
     def __call__(self) -> bool:
-        return self._run(self.references)
+        if self._inline is None:
+            return self._run(self.references)
+        began = time.monotonic()
+        if began - self._inline.get('at', float('-inf')) < INLINE_SECONDS:
+            return True
+        if not self._run(self._inline['references']):
+            return False
+        self._inline['at'] = began
+        return True
 
     def join(self, others: Iterable['Check']) -> 'Check':
         merged = dict(self.references)
