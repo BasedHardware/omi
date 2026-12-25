@@ -367,6 +367,17 @@ class StrictFirestoreDocument:
                     'starred',
                     'folder_user_set',
                 ],
+                # go_conversation_purge: the row that takes over a merged source.
+                [
+                    'deleted',
+                    'sync_merged_into',
+                    'user_title',
+                    'user_overview',
+                    'starred',
+                    'folder_id',
+                    'folder_user_set',
+                    'structured',
+                ],
                 ['manual_speaker_assignments', 'manual_speaker_assignments_compressed'],
                 [
                     'deleted',
