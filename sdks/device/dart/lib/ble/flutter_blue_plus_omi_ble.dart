@@ -18,6 +18,7 @@ class FlutterBluePlusOmiBle implements OmiBleClient {
   BluetoothDevice? _device;
   List<BluetoothService> _services = const [];
   StreamSubscription<List<int>>? _audioSub;
+  bool _audioStarting = false;
   final StreamController<List<int>> _audioController = StreamController<List<int>>.broadcast();
 
   static String _norm(String uuid) => uuid.toLowerCase();
@@ -83,8 +84,14 @@ class FlutterBluePlusOmiBle implements OmiBleClient {
     final device = BluetoothDevice.fromId(deviceId);
     await device.connect(autoConnect: false, mtu: 512);
     // MTU 512 requested via connect(mtu: 512) for audio throughput (matches RN).
-    _services = await device.discoverServices();
     _device = device;
+    try {
+      _services = await device.discoverServices();
+    } catch (_) {
+      // Do not hold on to a device the caller believes is not connected.
+      await disconnect();
+      rethrow;
+    }
   }
 
   @override
@@ -120,7 +127,8 @@ class FlutterBluePlusOmiBle implements OmiBleClient {
     }
 
     // Lazily subscribe once.
-    if (_audioSub == null) {
+    if (_audioSub == null && !_audioStarting) {
+      _audioStarting = true;
       scheduleMicrotask(() async {
         try {
           await char.setNotifyValue(true);
@@ -134,6 +142,8 @@ class FlutterBluePlusOmiBle implements OmiBleClient {
           if (!_audioController.isClosed) {
             _audioController.addError(e, st);
           }
+        } finally {
+          _audioStarting = false;
         }
       });
     }
