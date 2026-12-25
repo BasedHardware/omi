@@ -24,9 +24,14 @@ recording. Replace that file in one move, never in place. A list or --leave-out 
 rebuild both and run again with the same journal.
 
 ``list`` reads every piece in the ledger. So it, ``check`` and the start of ``mark`` ask one question at a time, rest as
-long as each answer took, ask nothing while the ledger's CPU is at 65% or above, and end at 75%. What ``list`` has read
-is kept in ``<output>.part``, which is private too. Run it again with the same --output to go on. It reads parts older
-than 12 hours again, and refuses parts made with another --leave-out file, other buckets or another version of itself.
+long as each answer took, ask nothing while the ledger's CPU is at 65% or above, and end at 75%, after an hour of
+waiting, or after 20 lost connections. Every five minutes they say what they do. The ledger itself answers only one
+question of this script at a time, whoever asks: a second command gets ``LockNotAvailable`` and tries again.
+
+What ``list`` has read is kept in ``<output>.part``, which is private too. Run it again with the same --output to go on.
+It reads parts older than 12 hours again, and refuses parts made with another --leave-out file, other buckets, another
+database or another version of itself. The list is written only when every owner was read. ``owners_unread`` says that
+some could not be, because even their own question took too long. Run it again when the ledger is quieter.
 
 New recordings go first: workerd asks for one when it is published, without the retry list that marks wait in. But
 their saves and summaries share a queue with these. So marking is limited to --files-per-minute, at most 299 recordings
@@ -102,6 +107,9 @@ OTHERS = 500
 CPU_LIMIT = 0.75
 STATEMENT_SECONDS = 30  # The server ends a statement after 25, and a connection may take 5.
 CPU_PAUSE = 0.65  # From here on nothing is marked and ``list`` asks nothing. From CPU_LIMIT on ``list`` ends.
+MOST_WAIT = 3600  # Seconds in a row in which the ledger is too busy for one question.
+MOST_LOST = 20  # Lost connections of one command.
+SAY_EVERY = 300
 QUEUE_SLOTS = 300  # What the enrichment queue runs at once (deploy/ops/prod.yaml).
 SUMMARY_PAUSE, SUMMARY_END = 1800, 3600
 OVERDUE_PASSES = 10  # The alert's own threshold. It fires after 15 minutes above it; this does not wait.
@@ -133,7 +141,9 @@ try:
     options = '-c statement_timeout=25000 -c lock_timeout=500 -c timezone=UTC -c max_parallel_workers_per_gather=0'
     options += ' -c default_transaction_read_only='
     dsn.update(connect_timeout=5, application_name='session_audio_marks', options=options + request['read_only'])
-    with psycopg.connect(**dsn, autocommit=True) as db:
+    with psycopg.connect(**dsn, autocommit=True) as db, db.transaction():
+        # The server frees it when the question ends, also when the one who asked is long gone.
+        db.execute("SELECT pg_advisory_xact_lock(hashtextextended('session_audio_marks', 0))")
         rows = psycopg.RawCursor(db).execute(request['sql'], request['args']).fetchall()
     sys.stdout.buffer.write(zlib.compress(json.dumps(rows).encode()))
 except Exception as error:
@@ -216,21 +226,34 @@ class Ended(Exception):
 class Gently:
     """One question to the ledger at a time, however many threads ask, and none while it is busy."""
 
-    def __init__(self, ledger, value=prometheus, sleep=time.sleep):
-        self.ledger, self.value, self.sleep = ledger, value, sleep
-        self.lock, self.ended = threading.Lock(), None
+    def __init__(self, ledger, value=prometheus, sleep=None, say=print):
+        self.ledger, self.value, self.say = ledger, value, say
+        self.lock, self.ended, self.over = threading.Lock(), None, threading.Event()
+        self.sleep = sleep or self.over.wait  # So the end also ends every rest.
+        self.counts, self.said = Counter(), time.monotonic()
 
     def end(self, why: str) -> None:
         """From here on nobody asks. The first reason stays."""
-        self.ended = self.ended or why
+        if self.ended is None:
+            self.ended = why
+            self._say(f'ending_{why}')
+            self.over.set()
+
+    def _say(self, state: str, **more) -> None:
+        at = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        self.said = time.monotonic()
+        self.say(json.dumps({'at': at, 'state': state, **more, **dict(sorted(self.counts.items()))}), flush=True)
 
     def _wait(self) -> None:
-        blind = 0
+        blind, since = 0, time.monotonic()
         while self.ended is None:
             try:
                 cpu = self.value(CPU)
             except Exception:
                 cpu = math.nan
+            if time.monotonic() - self.said >= SAY_EVERY:
+                state = 'reading' if cpu < CPU_PAUSE else 'waiting_for_the_ledger'
+                self._say(state, ledger_cpu=round(cpu, 3) if math.isfinite(cpu) else None)
             if cpu < CPU_PAUSE:
                 return
             blind = 0 if math.isfinite(cpu) else blind + 1  # No answer is no permission.
@@ -238,30 +261,38 @@ class Gently:
                 self.end('ledger_cpu')
             elif blind == BLIND_ROUNDS:
                 self.end('blind')
+            elif time.monotonic() - since >= MOST_WAIT:
+                self.end('ledger_busy')
             else:
                 self.sleep(30)
         raise Ended(self.ended)
 
     def run(self, name: str, *args) -> list:
         with self.lock:
-            for _ in range(3):
+            for attempt in range(3):
                 self._wait()
                 start = time.monotonic()
                 try:
-                    return self.ledger.run(name, *args)
-                except BaseException as error:
+                    rows = self.ledger.run(name, *args)
+                except Unreadable as error:
                     if str(error) == TOO_LONG:
+                        self.sleep(time.monotonic() - start)
                         raise
-                    if not isinstance(error, Unreadable):
-                        self.end('interrupted')
+                    self.counts['connections_lost'] += 1
+                    if attempt == 2 or self.counts['connections_lost'] >= MOST_LOST:
+                        self.end('ledger_unreadable')
+                        raise Ended(self.ended) from None
                     # The connection is gone, but the server may still work on the question.
-                    self.sleep(STATEMENT_SECONDS)
-                    if self.ended:
-                        raise
-                finally:
+                    self.sleep(max(STATEMENT_SECONDS, time.monotonic() - start))
+                except BaseException:
+                    self.end('interrupted')
+                    raise
+                else:
+                    self.counts['answers'] += 1
+                    self.counts['owners_read'] += len(args[0]) if name == 'list' else 0
                     self.sleep(time.monotonic() - start)
-            self.end('ledger_unreadable')
-            raise Ended(self.ended)
+                    return rows
+            raise AssertionError('the third attempt returns or raises')
 
 
 def trouble(saving_on, value) -> tuple[str | None, str | None]:
@@ -438,7 +469,8 @@ def rules(staging: str, copies: str, named: set[str]) -> dict:
     """What decides who is listed. Parts of one list must agree in it."""
     code = hashlib.sha256(Path(__file__).read_bytes() + SQL_FILE.read_bytes()).hexdigest()
     names = hashlib.sha256('\n'.join(sorted(named)).encode()).hexdigest()
-    return {'staging': staging, 'copies': copies, 'leave_out': names, 'code': code}
+    database = [os.environ.get(name) for name in ENVIRONMENT[:2]]
+    return {'staging': staging, 'copies': copies, 'database': database, 'leave_out': names, 'code': code}
 
 
 def parts_read(path: Path, now: float, made_with: dict) -> list[dict]:
@@ -451,8 +483,8 @@ def parts_read(path: Path, now: float, made_with: dict) -> list[dict]:
             continue
         if part['at'] <= now - PART_AGE:
             continue
-        if part['rules'] != made_with:
-            changed = [name for name in made_with if part['rules'].get(name) != made_with[name]]
+        if (rules_then := part.get('rules', {})) != made_with:
+            changed = [name for name in made_with if rules_then.get(name) != made_with[name]]
             raise SystemExit(f'the .part file was made with another {", ".join(changed)}: delete it to start anew')
         parts.append(part)
     return parts
@@ -829,11 +861,15 @@ def main() -> int:
                 read = sum(len(part['owners']) for part in parts_read(partial, now, made_with))
                 print(json.dumps({'mode': 'list', 'ended': str(end), 'owners_read': read}))
                 return 1
+            if counts['owners_unread']:  # ``mark`` could not tell a list with a gap from a whole one.
+                gap = {'ended': 'owners_unread', 'owners_unread': counts['owners_unread']}
+                print(json.dumps({'mode': 'list', **gap}))
+                return 1
             with private(args.output, 'x') as out:
                 out.writelines(json.dumps(row) + '\n' for row in rows)
             partial.unlink()
         print(json.dumps({'mode': 'list', **dict(sorted(counts.items()))}))
-        return int(counts['owners_unread'] > 0)
+        return 0
 
     rows = [json.loads(line) for line in args.input.read_text().splitlines()]
     if not rows or min(row['listed_at'] for row in rows) < time.time() - MAX_AGE:
