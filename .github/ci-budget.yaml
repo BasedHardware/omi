@@ -24,6 +24,24 @@
       },
       "runs_on": "ubuntu-latest"
     },
+    "android_resign_upload.yml/resign": {
+      "budget_p50_minutes": 5,
+      "display_name": "Re-sign the Codemagic bundle",
+      "expected_runs_class": "non-pr",
+      "expected_runs_per_day": 1,
+      "if": "github.repository == 'BasedHardware/omi' && github.ref == 'refs/heads/main'",
+      "matrix": {},
+      "matrix_size": 1,
+      "needs": [],
+      "owner": "Release",
+      "rationale": "Manual run, at most about one a day while Codemagic holds the old upload key. The 206 MB bundle downloads in seconds; signing and two full comparisons take about two minutes on a loaded Mac.",
+      "reusable": null,
+      "runner": "linux",
+      "runner_counts": {
+        "linux": 1
+      },
+      "runs_on": "ubuntu-latest"
+    },
     "backend-checks.yml/changes": {
       "budget_p50_minutes": 2,
       "display_name": "Detect Changes",
@@ -4615,6 +4633,32 @@
               "description": "Full source commit on main to build and distribute",
               "required": "true",
               "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "android_resign_upload.yml": {
+      "name": "Android re-sign and upload",
+      "owner": "Release",
+      "rationale": "Manual only. Replaces the upload signature on a finished Codemagic bundle, so the store build stays a Shorebird release without a second build.",
+      "triggers": {
+        "workflow_dispatch": {
+          "inputs": {
+            "bundle_sha256": {
+              "description": "Expected sha256 of its .aab",
+              "required": "true",
+              "type": "string"
+            },
+            "codemagic_build_id": {
+              "description": "Finished android-internal-auto build of main (24 hex characters)",
+              "required": "true",
+              "type": "string"
+            },
+            "upload": {
+              "default": "false",
+              "description": "Upload the re-signed bundle to the Google Play internal track",
+              "type": "boolean"
             }
           }
         }
