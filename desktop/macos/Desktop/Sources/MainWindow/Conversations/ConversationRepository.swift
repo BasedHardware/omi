@@ -297,6 +297,8 @@ final class ConversationRepository {
   private var deletionTokens: [String: UUID] = [:]
   private var confirmedRestores: [String: ServerConversation] = [:]
   private var confirmedRestoreRevisions: [String: Date] = [:]
+  /// Deleted for good this session. A search that began before the delete still names them.
+  private var deletedIDs: Set<String> = []
   private var currentQuery: ConversationListQuery?
   private var nextPageOffset = 0
   private var isLoadingMore = false
@@ -496,7 +498,7 @@ final class ConversationRepository {
     guard generation == searchGeneration else { throw CancellationError() }
     let results = received.map(applyingConfirmedRestore)
     await storeInBackground(results, session: session)
-    return results
+    return results.filter { !deletedIDs.contains($0.id) }
   }
 
   func cancelSearch() {
@@ -664,6 +666,7 @@ final class ConversationRepository {
     let outcome = try await remote.delete(id: id)
     try ensureCurrentSession(session)
     guard outcome.succeeded else { return outcome }
+    deletedIDs.insert(id)
     do {
       try await local.delete(id: id, scope: cacheWriteScope, generation: session)
     } catch {
@@ -688,6 +691,7 @@ final class ConversationRepository {
     deletionTokens = [:]
     confirmedRestores = [:]
     confirmedRestoreRevisions = [:]
+    deletedIDs = []
     conversations = []
     count = nil
     isCountAuthoritative = false
