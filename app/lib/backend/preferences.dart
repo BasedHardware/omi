@@ -2108,6 +2108,9 @@ class SharedPreferencesUtil {
 
   static const ownerStampPendingKey = 'wal_owner_stamp_pending_uid';
 
+  /// The analytics choice made on this phone. No value means on, so [clear] never removes it.
+  static const productAnalyticsEnabledKey = 'product_analytics_enabled';
+
   /// [keep] (sign-out): those keys stay. The rest go one at a time, never a wipe and rewrite, so a
   /// process death part-way through never loses a kept key.
   Future<bool> clear({Set<String> keep = const {}}) async {
@@ -2124,13 +2127,15 @@ class SharedPreferencesUtil {
     // "Use a Different Account" resets even device settings. The pending owner belongs to the
     // recording index and must survive until its stamp commits. The upload identity is the phone's,
     // not the account's: recordings still waiting here are refused under any other.
-    // The reconnect display cap also belongs to this installation across accounts.
+    // The reconnect display cap also belongs to this installation across accounts, and so does the
+    // analytics choice: "off" stays off, also for the next account, until someone turns it on.
     final kept = {
       ...keep,
       ownerStampPendingKey,
       deviceIdHashKey,
       deviceIdHashPinnedKey,
-      _pendantReconnectNudgeLastShownKey
+      _pendantReconnectNudgeLastShownKey,
+      productAnalyticsEnabledKey,
     };
     for (final key in prefs.getKeys().difference(kept)) {
       if (isRecordingWaitsKey(key)) continue;

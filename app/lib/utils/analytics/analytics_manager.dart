@@ -303,7 +303,7 @@ class AnalyticsManager {
         final consentRevision = _consentRevision;
         final consent = await SharedPreferences.getInstance();
         if (consentRevision == _consentRevision) {
-          _trackingEnabled = consent.getBool('product_analytics_enabled') ?? _trackingEnabled;
+          _trackingEnabled = consent.getBool(SharedPreferencesUtil.productAnalyticsEnabledKey) ?? _trackingEnabled;
           _trackingConsent.value = _trackingEnabled;
           if (!_trackingEnabled) await DeviceHealthTelemetry.syncPolicy(enabled: false, retire: true);
         }
@@ -547,7 +547,7 @@ class AnalyticsManager {
   static Future<void> _persistTrackingPreference(bool enabled) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool('product_analytics_enabled', enabled);
+      await prefs.setBool(SharedPreferencesUtil.productAnalyticsEnabledKey, enabled);
       if (!enabled) await PreferencesBackgroundCheckpointStore().clear();
     } catch (_) {}
   }
