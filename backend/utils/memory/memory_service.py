@@ -5101,6 +5101,26 @@ class MemoryService:
         self._invalidate_prompt_cache(uid)
         return updated
 
+    def set_removed(self, uid: str, memory_id: str, removed: bool) -> None:
+        """Hide a memory from every reader, or show it again, keeping its text and history."""
+        self.ensure_canonical_mutation_ready(uid)
+        self._ensure_canonical_target(uid, memory_id)
+
+        def build_patch(item, now):
+            if item.uid != uid or item.status != MemoryItemStatus.active:
+                raise HTTPException(status_code=404, detail='Memory not found')
+            metadata = {key: value for key, value in (item.promotion or {}).items() if key != 'chat_deleted'}
+            return {}, {'promotion_audit': metadata | ({'chat_deleted': True} if removed else {})}
+
+        apply_canonical_user_mutation(
+            uid,
+            memory_id,
+            mutation_kind='chat_remove' if removed else 'chat_remove_undo',
+            build_patch=build_patch,
+            db_client=self.db_client,
+        )
+        self._invalidate_prompt_cache(uid)
+
     def restore_chat_memory_removal(
         self, uid: str, memory_id: str, before: Dict[str, Any], expected: Dict[str, Any]
     ) -> MemoryItem:

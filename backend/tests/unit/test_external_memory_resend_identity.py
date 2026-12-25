@@ -67,6 +67,7 @@ def test_edited_superseded_or_rejected_rows_free_the_text_under_one_stable_id():
         "edited": _row("m1", content="Prefers aisle seats"),
         "superseded": _row("m1", status=MemoryItemStatus.superseded),
         "rejected": _row("m1", promotion={"user_review": False}),
+        "removed in chat": _row("m1", promotion={"chat_deleted": True}),
     }
     reissued = {}
     for reason, row in occupied.items():

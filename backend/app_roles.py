@@ -92,6 +92,7 @@ from routers import (
     oauth,
     auth,
     action_items,
+    ai_saves,
     account_cutover,
     candidates,
     chat_first,
@@ -229,6 +230,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(integrations),
     Mount(x_connector),
     Mount(memories),
+    Mount(ai_saves),
     Mount(chat, roles=API_REALTIME),  # websocket
     Mount(chat_receipts),
     Mount(chat_video),  # main #22839 via sync 14

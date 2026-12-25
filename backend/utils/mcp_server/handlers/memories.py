@@ -10,6 +10,7 @@ from database._client import db
 from models.memories import MemoryDB, Memory, MemoryCategory, SubjectAttribution, compute_veracity
 from testing.parity_pack_v0.live_capture import capture_memory_write
 from utils.llm.memories import identify_category_for_memory
+from utils.memory.ai_saves import switched_off, write_through_older_tool
 from utils.memory.memory_api_contract import MemoryApiExposure, memory_api_payload, memory_provenance_timestamps
 from utils.memory.memory_service import MemoryService
 from utils.memory.memory_system import MemorySystem
@@ -48,6 +49,7 @@ from utils.mcp_server.errors import (
     stable_error_code,
     tool_error_from_http,
 )
+from utils.mcp_server.handlers.ai_saves import SAVING_IS_OFF
 from utils.mcp_server.helpers import is_backfill, list_fields
 from utils.mcp_server.payloads import admitted_row_count
 from utils.observability.fallback import record_fallback
@@ -740,8 +742,8 @@ def memories_page_core(
 def _require_memory_write_grant(
     tool: str,
     auth_context: Optional[ProductAuthorizationContext],
-) -> None:
-    """Authorize the credential's external default-memory write grant."""
+) -> ProductAuthorizationContext:
+    """Authorize the credential's external default-memory write grant and the user's own switch."""
     if auth_context is None:
         raise authorization_denied_error("Missing MCP API app/key identity for memory write authorization")
     write_grant = authorize_memory_external_default_memory_write(auth_context, db_client=db)
@@ -751,6 +753,9 @@ def _require_memory_write_grant(
             "This credential is not permitted to write memories. Check that it has the "
             "memories.write permission, or reconnect the account."
         )
+    if switched_off(auth_context):
+        raise authorization_denied_error(SAVING_IS_OFF)
+    return auth_context
 
 
 def _resolve_memory_category(raw_category: Any, content: str) -> MemoryCategory:
@@ -772,19 +777,10 @@ def _create_one_memory(
     memory: Memory,
     *,
     operation: str,
-    upsert_vector: bool = False,
+    auth_context: ProductAuthorizationContext,
 ) -> MemoryDB:
     """Create one memory through the same external write path as ``create_memory``."""
-    memory_db = MemoryDB.from_memory(memory, uid, None, True)
-    memory_db = MemoryService(db_client=db).create_external_memory(
-        uid,
-        memory_db,
-        memory_system=MemorySystem.CANONICAL,
-        consumer='mcp',
-        operation=operation,
-        upsert_vector=upsert_vector,
-        require_canonical_promotion=True,
-    )
+    memory_db = write_through_older_tool(uid, memory, auth_context, operation=operation)
     capture_memory_write(
         principal_id=uid,
         source=operation,
@@ -838,7 +834,7 @@ def create_memory(
     if not isinstance(content, str) or not content:
         raise ToolExecutionError("Content is required and must be a string")
 
-    _require_memory_write_grant("create_memory", auth_context)
+    auth_context = _require_memory_write_grant("create_memory", auth_context)
 
     category = _resolve_memory_category(arguments.get("category"), content)
     try:
@@ -846,6 +842,7 @@ def create_memory(
             uid,
             Memory(content=content, category=category),
             operation="mcp_tool_memory_create",
+            auth_context=auth_context,
         )
     except HTTPException as exc:
         raise_tool_error_from_http(exc)
@@ -882,7 +879,7 @@ def create_memories(
             code=-32602,
         )
 
-    _require_memory_write_grant("create_memories", auth_context)
+    auth_context = _require_memory_write_grant("create_memories", auth_context)
 
     results: List[Dict[str, Any]] = []
     first_created_id_by_key: Dict[Any, str] = {}
@@ -934,6 +931,7 @@ def create_memories(
                 uid,
                 Memory(content=content, category=category),
                 operation="mcp_tool_memories_create",
+                auth_context=auth_context,
             )
         except HTTPException as exc:
             results.append({"index": index, "status": "error", "error": _batch_item_error(exc)})
@@ -966,15 +964,7 @@ def delete_memory(
     if not isinstance(memory_id, str) or not memory_id:
         raise ToolExecutionError("memory_id is required and must be a string")
 
-    if auth_context is None:
-        raise authorization_denied_error("Missing MCP API app/key identity for memory write authorization")
-    write_grant = authorize_memory_external_default_memory_write(auth_context, db_client=db)
-    if not write_grant.allowed:
-        _log_grant_denial("delete_memory", write_grant)
-        raise authorization_denied_error(
-            "This credential is not permitted to write memories. Check that it has the "
-            "memories.write permission, or reconnect the account."
-        )
+    _require_memory_write_grant("delete_memory", auth_context)
 
     try:
         MemoryService(db_client=db).delete_external_memory(
@@ -1000,15 +990,7 @@ def edit_memory(
     if not isinstance(memory_id, str) or not isinstance(content, str) or not memory_id or not content:
         raise ToolExecutionError("memory_id and content are required and must be strings")
 
-    if auth_context is None:
-        raise authorization_denied_error("Missing MCP API app/key identity for memory write authorization")
-    write_grant = authorize_memory_external_default_memory_write(auth_context, db_client=db)
-    if not write_grant.allowed:
-        _log_grant_denial("edit_memory", write_grant)
-        raise authorization_denied_error(
-            "This credential is not permitted to write memories. Check that it has the "
-            "memories.write permission, or reconnect the account."
-        )
+    _require_memory_write_grant("edit_memory", auth_context)
 
     if not content.strip():
         raise ToolExecutionError("content must not be empty", code=-32602)

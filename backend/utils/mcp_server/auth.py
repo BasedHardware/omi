@@ -86,6 +86,11 @@ def _mcp_memory_context_from_auth_data(user_data: Dict[str, Any]) -> ProductAuth
         app_id=user_data.get("app_id") or user_data.get("client_id"),
         key_id=user_data.get("key_id") or user_data.get("grant_id"),
         scopes=tuple(user_data.get("scopes") or ()),
+        agent=(
+            bounded_agent(user_data["agent"])
+            if user_data.get("agent")
+            else agent_for_oauth_client(user_data.get("client_id"))
+        ),
     )
     return build_mcp_default_memory_read_context(verified_auth)
 

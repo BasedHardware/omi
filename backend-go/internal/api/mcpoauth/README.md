@@ -25,21 +25,21 @@ of which routed mode sends two searches to Python.
 
 The full `Unit` stays unmounted. The independent `mcp-read-post` wave starts
 at zero. In routed mode Go advertises all scope-visible, ungated tools.
-The router sends all 12 non-native tools, unknown methods and tools,
+The router sends all 13 non-native tools, unknown methods and tools,
 vector-enabled searches, `search_conversations` and `search_memories` to
 backend-integration before Go admission. Go's copies of those two searches sort
 newest first; only Python ranks by relevance (`backend/utils/retrieval/lexical_recall.py`).
 `OMI_GO_MCP_SEARCH_FORWARD=false` serves them from Go. It sends
 the original request once, including every message of a mixed batch.
-`search_omi` replaced six of the reads above. They are `retired` in `registry_gen.json`: absent
+`search_omi` replaced six of the reads above, and `save_memory` three memory writes. They are `retired` in `registry_gen.json`: absent
 from `tools/list` but still callable, because clients keep old tool lists. Read-only mode has
-no `search_omi`, so it still lists them; it advertises and executes only the native reads. Interactive
+no `search_omi`, so it still lists the reads; it advertises and executes only the native reads. Interactive
 OAuth, token issuance and trailing-slash aliases remain on Python.
 
 | Python tools | Required before native execution |
 |---|---|
 | `search_omi` | Ranked fact, conversation and task search, which is Python-only |
-| `create_memory`, `create_memories`, `edit_memory`, `delete_memory` | Live per-credential write grants, canonical write receipts, suppression and processing effects |
+| `save_memory`, `create_memory`, `create_memories`, `edit_memory`, `delete_memory` | The user's per-connection save switch, live per-credential write grants, canonical write receipts, suppression and processing effects |
 | `create_action_item`, `complete_action_item`, `update_action_item`, `delete_action_item` | A write-capable unit with MCP-specific validation, ownership, deletion fencing and task effects |
 | `rename_person`, `dismiss_person` | Identity checks, cleanup gate and speaker state changes |
 | `process_recent_conversations` | Authorized and idempotent processing dispatch |

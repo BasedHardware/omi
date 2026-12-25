@@ -39,6 +39,7 @@ from database import voice_chat_wake
 from routers import mcp as rest
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import action_items as action_items_handler
+from utils.memory import ai_saves
 
 UID = "uid-sync"
 NOW = datetime(2026, 6, 11, tzinfo=timezone.utc)
@@ -784,6 +785,16 @@ class TestRestListCursorContract:
         assert resp.json()[0]["date"] == "2026-06-11"
 
 
+@pytest.fixture(autouse=True)
+def _ai_save_storage(monkeypatch):
+    """The save list and the per-connection switches live in Firestore and Redis."""
+    monkeypatch.setattr(ai_saves, "get_firestore_client", lambda: None)
+    monkeypatch.setattr(ai_saves.ai_saves_db, "get_switches", lambda uid: {})
+    monkeypatch.setattr(ai_saves.ai_saves_db, "clear_switch", lambda uid, connection_id: None)
+    monkeypatch.setattr(ai_saves.ai_saves_db, "put_save", lambda uid, row: None)
+    monkeypatch.setattr(ai_saves.ai_saves_db, "note_read", lambda uid, connection_id: None)
+
+
 class TestRestStatusContract:
     """Released status codes survive delegation to shared cores."""
 
@@ -844,7 +855,7 @@ class TestRestStatusContract:
         )
         service = MagicMock()
         service.create_external_memory.return_value = memory_db
-        monkeypatch.setattr(rest.mcp_memory_handlers, "MemoryService", lambda db_client=None: service)
+        monkeypatch.setattr(ai_saves, "MemoryService", lambda db_client=None: service)
         captures = []
         monkeypatch.setattr(rest.mcp_memory_handlers, "capture_memory_write", lambda **kw: captures.append(kw))
         seen = {}
@@ -858,7 +869,8 @@ class TestRestStatusContract:
         monkeypatch.setattr(rest.mcp_memory_handlers, "_create_one_memory", spy_create)
 
         request_memory = Memory(content="remember this", category=MemoryCategory.other, tags=["keep"])
-        created = rest.create_memory(request_memory, auth_context=SimpleNamespace(uid=UID))
+        context = SimpleNamespace(uid=UID, key_id="k1", agent="claude")
+        created = rest.create_memory(request_memory, auth_context=context)
         assert created.id
         assert created.content == "remember this"
         assert created.category == MemoryCategory.other
@@ -866,10 +878,10 @@ class TestRestStatusContract:
         # shared write core — not a bare Memory(content, category) rebuild.
         assert seen["memory"] is request_memory
         assert seen["kwargs"]["operation"] == "mcp_memory_create"
-        # REST keeps the vector upsert its legacy path performed.
-        assert seen["kwargs"]["upsert_vector"] is True
+        # Recorded as an AI's words, not as the user's own.
+        stored = service.create_external_memory.call_args.args[1]
+        assert stored.manually_added is False and stored.user_review is None
         call = service.create_external_memory.call_args
-        assert call.kwargs["upsert_vector"] is True
         assert call.kwargs["operation"] == "mcp_memory_create"
         # Parity capture fires exactly once inside the shared core.
         assert len(captures) == 1 and captures[0]["source"] == "mcp_memory_create"

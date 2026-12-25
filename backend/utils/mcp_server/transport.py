@@ -17,12 +17,21 @@ from typing import Any, Dict, List, Optional, Tuple, cast
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
+from database import ai_saves as ai_saves_db
 from database import mcp_auth_read
 from database.mcp_auth_read import mcp_auth_budget
 from database.ladder_v1 import claim_cap_nudge
 from database.redis_db import bounded_redis
 from utils.db_preflight import DbPreflightExpired, db_preflight_budget
-from utils.executors import ExecutorSaturatedError, critical_executor, db_executor, mcp_auth_executor, run_blocking
+from utils.executors import (
+    ExecutorSaturatedError,
+    critical_executor,
+    db_executor,
+    mcp_auth_executor,
+    postprocess_executor,
+    run_blocking,
+    submit_with_context,
+)
 from utils.mcp_analytics import (
     authorization_outcome_for_code,
     error_category_for_code,
@@ -133,6 +142,17 @@ def require_tool_scope(auth_context: MCPAuthContext, tool_name: str) -> None:
 
 
 _require_tool_scope = require_tool_scope
+
+
+def _note_read(auth_context: MCPAuthContext, tool_name: str) -> None:
+    """Remember that this AI just got an answer; the app shows it as proof that a connection works."""
+    connection_id = auth_context.memory_context.key_id if auth_context.memory_context is not None else None
+    spec = spec_for_tool(tool_name)
+    if connection_id and spec is not None and spec.write_operation == "none":
+        try:
+            submit_with_context(postprocess_executor, ai_saves_db.note_read, auth_context.uid, connection_id)
+        except ExecutorSaturatedError:
+            logger.info("mcp last-read marker skipped")
 
 
 def _tool_call_analytics(
@@ -377,6 +397,7 @@ def _handle_tool_call(
         agent=auth_context.agent,
         plan_tier=daily.get('plan_id') if daily is not None else None,
     )
+    _note_read(auth_context, tool_name)
     _tool_call_analytics(
         auth_context,
         request,

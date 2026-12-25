@@ -342,7 +342,7 @@ def test_create_memories_stops_starting_items_after_its_time_budget(monkeypatch)
     charged = []
     monkeypatch.setattr(memories, '_charge_memories_create', lambda uid, ctx: charged.append(uid))
 
-    def slow_create(uid, memory, *, operation, upsert_vector=False):
+    def slow_create(uid, memory, *, operation, auth_context):
         clock['now'] += 20.0
         return SimpleNamespace(id=f'id-{clock["now"]}')
 

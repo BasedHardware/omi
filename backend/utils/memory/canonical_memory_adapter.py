@@ -1868,6 +1868,9 @@ def _is_live_identical_row(item: MemoryItem, content: Any) -> bool:
         # successful retry target.  Reusing it would silently resurrect a
         # user-rejected statement under the old content-derived identity.
         return False
+    if (item.promotion or {}).get('chat_deleted') is True:
+        # Nor is one the user removed in chat: adding the text again must show it.
+        return False
     submitted = str(content or "").strip()
     if (item.content or "").strip() == submitted:
         return True

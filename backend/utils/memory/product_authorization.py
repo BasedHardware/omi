@@ -46,6 +46,8 @@ class ProductAuthorizationContext:
     # Every scope the credential holds, for one tool that reads several kinds of records.
     # ``scopes`` stays limited to the memory scopes the grant checks understand.
     connection_scopes: tuple[str, ...] = ()
+    # Bounded label of the AI behind the credential (config.mcp_agents); never used for authorization.
+    agent: str = 'unknown'
 
 
 @dataclass(frozen=True)

@@ -46,16 +46,15 @@ from utils.mcp_server.versions import (
     TOOLS_LIST_CACHE_SCOPE,
     TOOLS_LIST_TTL_MS,
 )
+from utils.memory import ai_saves
 
 ALL_SCOPES = list(MCP_SUPPORTED_SCOPES)
 
 EXPECTED_TOOL_ORDER = [
     "search_omi",
     "get_memories",
-    "create_memory",
-    "create_memories",
+    "save_memory",
     "delete_memory",
-    "edit_memory",
     "get_conversations",
     "get_deleted_conversations",
     "get_conversation_by_id",
@@ -95,6 +94,7 @@ FAKE_SUCCESS = {
     "get_memories": {"memories": [{"id": "m1"}], "filters": {}},
     "create_memory": {"success": True, "memory": {"id": "m1", "content": "c"}},
     "create_memories": {"results": [{"index": 0, "status": "created", "memory_id": "m1"}]},
+    "save_memory": {"status": "saved", "id": "m1", "message": "Saved."},
     "delete_memory": {"success": True},
     "edit_memory": {"success": True},
     "get_conversations": {"conversations": [{"id": "c1"}]},
@@ -134,6 +134,16 @@ def _full_auth(uid="uid-test", scopes=None, **kwargs):
         client_id="test-client",
         **kwargs,
     )
+
+
+@pytest.fixture(autouse=True)
+def _ai_save_storage(monkeypatch):
+    """The save list and the per-connection switches live in Firestore and Redis."""
+    monkeypatch.setattr(ai_saves, "get_firestore_client", lambda: None)
+    monkeypatch.setattr(ai_saves.ai_saves_db, "get_switches", lambda uid: {})
+    monkeypatch.setattr(ai_saves.ai_saves_db, "clear_switch", lambda uid, connection_id: None)
+    monkeypatch.setattr(ai_saves.ai_saves_db, "put_save", lambda uid, row: None)
+    monkeypatch.setattr(ai_saves.ai_saves_db, "note_read", lambda uid, connection_id: None)
 
 
 def _msg(method, msg_id=1, params=None):
@@ -569,7 +579,7 @@ class TestRateLimitCharging:
         assert authed.admission.call_count == 1
 
     def test_malformed_write_never_burns_quota(self, client, authed):
-        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx"))
+        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx", key_id="k1"))
         bad_messages = [
             _tool_call("create_memory", ["not", "an", "object"]),  # non-dict arguments
             _msg("tools/call", params=["bad"]),  # non-dict params -> -32602
@@ -586,7 +596,7 @@ class TestRateLimitCharging:
         write_limiter.assert_not_called()
 
     def test_write_bucket_uses_rest_policy_names(self, client, authed):
-        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx"))
+        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx", key_id="k1"))
         with (
             patch.object(mcp_transport, "authenticate_mcp_request", return_value=auth),
             patch.object(mcp_transport, "execute_tool", return_value=FAKE_SUCCESS["create_memory"]),
@@ -595,7 +605,7 @@ class TestRateLimitCharging:
         authed.context_limit.assert_called_once_with(auth.memory_context, "memories:create")
 
     def test_write_bucket_429_returns_iserror_with_retry_hint(self, client, authed):
-        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx"))
+        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx", key_id="k1"))
         with (
             patch.object(mcp_transport, "authenticate_mcp_request", return_value=auth),
             patch.object(mcp_transport, "execute_tool") as execute,
@@ -616,7 +626,7 @@ class TestRateLimitCharging:
     def test_write_bucket_503_returns_unavailable_without_leaking(self, client, authed, caplog):
         """Redis fail-closed in the context limiter (503) is a temporary outage,
         not an auth denial; its raw detail never reaches the model or logs."""
-        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx"))
+        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx", key_id="k1"))
         with (
             patch.object(mcp_transport, "authenticate_mcp_request", return_value=auth),
             patch.object(mcp_transport, "execute_tool") as execute,
@@ -652,7 +662,7 @@ class TestRateLimitCharging:
     def test_action_item_write_charges_shared_uid_bucket(self, client, authed):
         """action_items:write shares REST's per-UID inline bucket, not the
         per-app/key memory context bucket."""
-        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx"))
+        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx", key_id="k1"))
         with (
             patch.object(mcp_transport, "authenticate_mcp_request", return_value=auth),
             patch.object(mcp_transport, "execute_tool", return_value={"success": True}),
@@ -751,7 +761,7 @@ class TestMalformedJsonRpc:
     def test_required_field_type_errors_are_model_visible(self, tool_name, arguments):
         """Required text/id fields of the wrong type must surface as
         invalid_arguments (isError), never as an internal failure."""
-        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx"))
+        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx", key_id="k1"))
         response = mcp_transport.handle_mcp_message(auth, _tool_call(tool_name, arguments))
         result = response["result"]
         assert result["isError"] is True
@@ -962,7 +972,7 @@ class TestToolResultContract:
             assert "maximum" in prop, f"{spec.name}.{name} must advertise maximum"
 
     def test_annotation_hints_match_operation_kind(self):
-        by_name = {tool["name"]: tool for tool in MCP_TOOLS}
+        by_name = {spec.name: spec.list_entry() for spec in TOOL_SPECS}
         assert by_name["get_memories"]["annotations"]["readOnlyHint"] is True
         assert by_name["create_memory"]["annotations"]["readOnlyHint"] is False
         assert by_name["create_memory"]["annotations"]["idempotentHint"] is False
@@ -1157,13 +1167,15 @@ class TestMemoryToolBehavior:
                 "authorize_memory_external_default_memory_write",
                 return_value=SimpleNamespace(allowed=True, observability="ok"),
             ),
-            patch.object(memory_handlers, "MemoryService", return_value=service),
+            patch.object(ai_saves, "MemoryService", return_value=service),
             patch.object(memory_handlers, "capture_memory_write"),
             patch.object(memory_handlers, "identify_category_for_memory") as classify,
             patch.object(memory_handlers, "memory_api_payload", return_value={"id": "m1"}),
         ):
             result = memory_handlers.create_memory(
-                "u1", {"content": "hello", "category": "work"}, auth_context=SimpleNamespace()
+                "u1",
+                {"content": "hello", "category": "work"},
+                auth_context=SimpleNamespace(uid="u1", key_id="k1", agent="claude"),
             )
         assert result["success"] is True
         assert created["memory"].category == MemoryCategory.work
@@ -1181,7 +1193,7 @@ class TestMemoryToolBehavior:
                 "authorize_memory_external_default_memory_write",
                 return_value=SimpleNamespace(allowed=True, observability="ok"),
             ),
-            patch.object(memory_handlers, "MemoryService", return_value=service),
+            patch.object(ai_saves, "MemoryService", return_value=service),
             patch.object(memory_handlers, "capture_memory_write"),
             patch.object(
                 memory_handlers, "identify_category_for_memory", return_value=MemoryCategory.interesting
@@ -1189,7 +1201,9 @@ class TestMemoryToolBehavior:
             patch.object(memory_handlers, "memory_api_payload", return_value={"id": "m1"}),
         ):
             memory_handlers.create_memory(
-                "u1", {"content": "hello", "category": "bogus"}, auth_context=SimpleNamespace()
+                "u1",
+                {"content": "hello", "category": "bogus"},
+                auth_context=SimpleNamespace(uid="u1", key_id="k1", agent="claude"),
             )
         classify.assert_called_once_with("hello")
 
@@ -1338,7 +1352,7 @@ class TestAuthDenialPrivacy:
         assert marker not in repr(exc_info.value)
 
         # The same denial through the transport yields the generic advice.
-        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx"))
+        auth = _full_auth(memory_context=SimpleNamespace(kind="ctx", key_id="k1"))
         with patch.object(
             memory_handlers,
             "authorize_memory_external_default_memory_write",

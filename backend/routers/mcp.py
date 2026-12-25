@@ -40,6 +40,7 @@ from utils.conversations.render import populate_speaker_names
 from utils.conversations.mcp_transcript_search import attach_match_snippets_to_conversations
 from utils.apps import update_personas_async
 from utils.llm.memories import identify_category_for_memory
+from utils.memory import ai_saves
 from utils.memory.memory_service import fetch_memory_dict, mcp_keyword_budget
 from dependencies import (
     ApiKeyAuth,
@@ -66,6 +67,7 @@ from utils.mcp_memories import (
     parse_optional_mcp_bool,
     parse_sync_timestamp,
 )
+import database.ai_saves as ai_saves_db
 import database.mcp_oauth as mcp_oauth_db
 import database.mcp_token_cache as mcp_token_cache_db
 from utils.mcp_server.constants import (
@@ -76,6 +78,7 @@ from utils.mcp_server.constants import (
 )
 from utils.mcp_server.errors import ToolExecutionError
 from utils.mcp_server.handlers import action_items as mcp_action_item_handlers
+from utils.mcp_server.handlers.ai_saves import SAVING_IS_OFF
 from utils.mcp_server.handlers import conversations as mcp_conversation_handlers
 from utils.mcp_server.handlers import memories as mcp_memory_handlers
 from utils.mcp_server.handlers import other as mcp_other_handlers
@@ -272,6 +275,7 @@ def revoke_oauth_grant(grant_id: str, uid: str = Depends(get_current_user_id)):
         ) from exc
     if not revoked:
         raise HTTPException(status_code=404, detail="OAuth grant not found")
+    ai_saves_db.clear_switch(uid, grant_id)
     return
 
 
@@ -290,17 +294,17 @@ def create_memory(
             status_code=write_grant.status_code,
             detail=write_grant.observability,
         )
+    if ai_saves.switched_off(auth_context):
+        raise HTTPException(status_code=403, detail=SAVING_IS_OFF)
     uid = auth_context.uid
     memory.category = identify_category_for_memory(memory.content)
     # Shared write core with the MCP memory tools; REST keeps its released
-    # operation label. `upsert_vector` is wire-compat only — the canonical
-    # write path deletes the flag, so this passes no extra behavior beyond
-    # what the MCP tools' create_memory already performs.
+    # operation label.
     memory_db = mcp_memory_handlers._create_one_memory(
         uid,
         memory,
         operation="mcp_memory_create",
-        upsert_vector=True,
+        auth_context=auth_context,
     )
     postprocess_executor.submit(update_personas_async, uid)
     return memory_db

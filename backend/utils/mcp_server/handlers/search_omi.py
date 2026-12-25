@@ -153,7 +153,14 @@ class _Reader:
         learned = memory_provenance_timestamps(row)['source_at'] or row.get('created_at')
         text = str(row.get('content') or '')
         limit = 70 if row.get('is_locked') else _FACT_CHARS
-        return {'id': row['id'], 'text': _clip(text, limit), 'date': (_stamp(learned, self.zone) or '')[:10] or None}
+        # Said by an AI, not heard by Omi: another AI should know that before it relies on it.
+        saver = next((e['source_type'] for e in row.get('evidence') or [] if e.get('source_signal') == 'ai_save'), None)
+        return {
+            'id': row['id'],
+            'text': _clip(text, limit),
+            'date': (_stamp(learned, self.zone) or '')[:10] or None,
+            **({'saved_by_ai': saver.removeprefix('integration:')} if saver else {}),
+        }
 
     def names(self, conversations: Sequence[Mapping[str, Any]]) -> Dict[str, str]:
         ids = {

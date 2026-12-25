@@ -36,6 +36,7 @@ class McpVerifiedAuth:
     app_id: Optional[str] = None
     key_id: Optional[str] = None
     scopes: tuple[str, ...] = ()
+    agent: str = 'unknown'
 
 
 MCP_MEMORY_DEFAULT_MEMORY_READ_SURFACE = 'mcp_default_memory_read'
@@ -59,6 +60,7 @@ def build_mcp_default_memory_read_context(auth: McpVerifiedAuth) -> ProductAutho
         key_id=auth.key_id,
         scopes=tuple(scope for scope in auth.scopes if scope in {'memories.read', 'memories.write'}),
         connection_scopes=tuple(auth.scopes),
+        agent=auth.agent,
     )
 
 
@@ -78,6 +80,7 @@ def build_mcp_default_memory_write_context(auth: McpVerifiedAuth) -> ProductAuth
         app_id=auth.app_id,
         key_id=auth.key_id,
         scopes=tuple(scope for scope in auth.scopes if scope in {'memories.read', 'memories.write'}),
+        agent=auth.agent,
     )
 
 

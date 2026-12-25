@@ -40,6 +40,7 @@ from utils.mcp_server.handlers import memories as memories_handler
 from utils.mcp_server.handlers import other as other_handler
 from utils.mcp_server.payloads import tool_response_serialized_chars
 from utils.mcp_server.registry import TOOLS_BY_NAME
+from utils.memory import ai_saves
 
 UID = "uid-batch"
 ALLOWED = SimpleNamespace(allowed=True)
@@ -287,8 +288,18 @@ class TestGetConversationsByIds:
         assert tool_response_serialized_chars(result) <= MCP_CONVERSATION_BATCH_RESPONSE_MAX_CHARS
 
 
+@pytest.fixture(autouse=True)
+def _ai_save_storage(monkeypatch):
+    """The save list and the per-connection switches live in Firestore and Redis."""
+    monkeypatch.setattr(ai_saves, "get_firestore_client", lambda: None)
+    monkeypatch.setattr(ai_saves.ai_saves_db, "get_switches", lambda uid: {})
+    monkeypatch.setattr(ai_saves.ai_saves_db, "clear_switch", lambda uid, connection_id: None)
+    monkeypatch.setattr(ai_saves.ai_saves_db, "put_save", lambda uid, row: None)
+    monkeypatch.setattr(ai_saves.ai_saves_db, "note_read", lambda uid, connection_id: None)
+
+
 def _memory_ctx():
-    return SimpleNamespace(app_id="app-1", key_id="key-1", uid=UID)
+    return SimpleNamespace(app_id="app-1", key_id="key-1", uid=UID, agent="claude")
 
 
 def _memory_stubs(create_side_effect=None):
@@ -299,7 +310,7 @@ def _memory_stubs(create_side_effect=None):
         service.return_value.create_external_memory.side_effect = create_side_effect
     return (
         patch.object(memories_handler, "authorize_memory_external_default_memory_write", return_value=ALLOWED),
-        patch.object(memories_handler, "MemoryService", service),
+        patch.object(ai_saves, "MemoryService", service),
         patch.object(memories_handler, "identify_category_for_memory", return_value=MemoryCategory.other),
         patch.object(memories_handler, "capture_memory_write"),
         patch.object(memories_handler, "check_rate_limit_context"),
@@ -1515,7 +1526,7 @@ class TestAnalyticsAndInstructions:
     def test_instructions_recommend_batch_fetch_and_grouping(self):
         assert "`get_conversations_by_ids`" in MCP_SERVER_INSTRUCTIONS
         assert "group_by" in MCP_SERVER_INSTRUCTIONS
-        assert "`create_memories`" in MCP_SERVER_INSTRUCTIONS
+        assert "`save_memory`" in MCP_SERVER_INSTRUCTIONS
         # The stateless transport contract still bans steering toward JSON-RPC
         # batches or parallel POSTs — even though the tool is named create_memories.
         assert "batch" not in MCP_SERVER_INSTRUCTIONS
