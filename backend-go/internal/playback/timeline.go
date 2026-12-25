@@ -11,6 +11,9 @@ import (
 const (
 	Rate  = 16000
 	Limit = 256 << 20
+	// Join drops a gap of up to 1 ms between two chunks, so a file can come out this much shorter per join
+	// than the length its windows were cut from.
+	joinSamples = 16
 )
 
 // Span maps a dense artifact interval to the released clients' wall clock.
@@ -77,15 +80,21 @@ func (t *Timeline) Append(p Part, data []byte) error {
 	if p.Windows == nil {
 		return t.add(p, 0, data)
 	}
+	stamps, err := Timestamps(p.File)
+	if err != nil {
+		return err
+	}
+	slack := joinSamples * 2 * max(0, len(stamps)-1)
 	for _, w := range p.Windows {
 		if w.Left < 0 || w.Right <= w.Left || w.Right > float64(Limit)/32000 {
 			return ErrInvalid
 		}
 		a, b := int(w.Left*Rate)*2, int(w.Right*Rate)*2
-		if b > len(data) {
+		if b > len(data)+slack {
 			return ErrPending
 		}
-		if err := t.add(p, w.Left, data[a:b]); err != nil {
+		b = min(b, len(data))
+		if err := t.add(p, w.Left, data[min(a, b):b]); err != nil {
 			return err
 		}
 	}
