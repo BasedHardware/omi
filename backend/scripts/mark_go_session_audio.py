@@ -213,17 +213,24 @@ class Records:
                     found[snapshot.reference.path] = snapshot
         return found
 
-    def _conversation(self, uid, conversation, kind='conversations'):
-        return self.client.collection('users').document(uid).collection(kind).document(conversation)
+    def _conversation(self, uid, conversation):
+        return self.client.collection('users').document(uid).collection('conversations').document(conversation)
+
+    def _tombstone(self, uid, conversation):
+        return self.client.collection('users').document(uid).collection('deleted_conversations').document(conversation)
 
     def people(self, uids) -> dict[str, str]:
         """uid -> why this person's recordings are left out."""
-        kinds = ('users', 'account_deletions', 'legal_holds')
-        refs = [self.client.collection(kind).document(uid) for uid in set(uids) for kind in kinds]
+        records = (
+            self.client.collection('users'),
+            self.client.collection('account_deletions'),
+            self.client.collection('legal_holds'),
+        )
+        refs = [record.document(uid) for uid in set(uids) for record in records]
         found = self._get(refs, ['private_cloud_sync_enabled', 'wipe_status', 'active'])
         out = {}
         for uid in set(uids):
-            user, deletion, hold = (found.get(f'{kind}/{uid}') for kind in kinds)
+            user, deletion, hold = (found.get(record.document(uid).path) for record in records)
             status = (deletion.to_dict() or {}).get('wipe_status') if deletion else None
             if uid in self.named or owner_key(uid) in self.named:
                 out[uid] = 'named'
@@ -249,7 +256,7 @@ class Records:
         going = rest
         for hop in range(17):
             refs = [self._conversation(row['uid'], row['conversations'][-1]) for row in going]
-            gone = [self._conversation(row['uid'], row['conversations'][-1], 'deleted_conversations') for row in going]
+            gone = [self._tombstone(row['uid'], row['conversations'][-1]) for row in going]
             found, tombs = self._get(refs, fields), self._get(gone, ['deleted_at'])
             later = []
             for row, ref, tomb in zip(going, refs, gone):
@@ -273,8 +280,8 @@ class Records:
     def after_delete(self, rows, bucket) -> int:
         """Stored files that are newer than the deletion of their conversation."""
         named = {(row['uid'], c) for row in rows for c in row.get('conversations') or [row['conversation']]}
-        refs = {self._conversation(u, c, 'deleted_conversations').path: (u, c) for u, c in named}
-        tombs = self._get([self._conversation(u, c, 'deleted_conversations') for u, c in named], ['deleted_at'])
+        refs = {self._tombstone(u, c).path: (u, c) for u, c in named}
+        tombs = self._get([self._tombstone(u, c) for u, c in named], ['deleted_at'])
         late = 0
         for path, tomb in tombs.items():
             uid, conversation = refs[path]

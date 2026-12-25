@@ -54,8 +54,8 @@ func (f sessionAudioFixture) marks(name string, arg ...any) []string {
 		f.t.Fatal(err)
 	}
 	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (string, error) {
-		values, err := r.Values()
-		return strings.TrimSuffix(fmt.Sprintln(values...), "\n"), err
+		values, rowErr := r.Values()
+		return strings.TrimSuffix(fmt.Sprintln(values...), "\n"), rowErr
 	})
 	if err != nil {
 		f.t.Fatal(err)
@@ -90,8 +90,9 @@ func (f sessionAudioFixture) saver() (tick func(), sent *[]string) {
 
 func TestAMarkIsAllAnOldRecordingNeedsToBeSaved(t *testing.T) {
 	f := newSessionAudioFixture(t)
-	f.seed("owner", "bss_a", "conv-a", 2) // Published before saving existed: it owes nothing, and no piece has a state.
-	f.add("bss_a", "a", 200, 9)           // Not published yet, so in neither list.
+	f.seed("owner", "bss_a", "conv-a", 3) // Published before saving existed: it owes nothing, and no piece has a state.
+	// The third piece is not published yet, so it is in neither list.
+	f.exec("UPDATE session_chunks SET result_revision=9 WHERE capture_start_s=106")
 	// The name every staged piece has (batchobjects). The list takes no other object for its audio.
 	f.exec("UPDATE session_chunks SET object_uri='gs://bucket/owners/o/'||chunk_key||'/audio'")
 	tick, sent := f.saver()
