@@ -48,8 +48,8 @@ const heldFitsSQL = `SELECT EXISTS (SELECT` + ownerCoverable + ` AND ` + heldChu
 const setAsideHeldSQL = setAsideSQL + ` AND c.state='pending' AND ` + parkedChunk
 
 // releaseFitting sets aside the held audio that the owner's conversations already have, whatever its length, and then
-// releases the oldest of the rest that the seconds left cover and charges it to the month. Admission reserves clip length, so audio can
-// be held behind seconds that settling later gives back.
+// releases the oldest of the rest that the seconds left cover and charges it to the month. Admission reserves clip
+// length, so audio can be held behind seconds that settling later gives back.
 func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting, period string) error {
 	uid := a.Tenant()
 	fits := false
@@ -87,8 +87,8 @@ func (s *Store) releaseFitting(ctx context.Context, a queue.Admitting, period st
 	})
 }
 
-// withLeft runs do under the tenant lock with the seconds the owner has left in the month, unless none are, they are unknown,
-// or the owner is funded: held audio of a funded owner has its own release.
+// withLeft runs do under the tenant lock with the seconds the owner has left in the month, unless none are, they are
+// unknown, or the owner is funded: held audio of a funded owner has its own release.
 func (s *Store) withLeft(ctx context.Context, uid, period string, do func(tx pgx.Tx, left float64) error) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := s.lockAdmission(ctx, tx, uid); err != nil {
