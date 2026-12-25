@@ -103,10 +103,6 @@ struct SettingsSearchItem: Identifiable {
       keywords: ["vocabulary", "words", "custom words", "dictionary"], section: .transcription,
       icon: "waveform", settingId: "transcription.vocabulary"),
     SettingsSearchItem(
-      name: "Local VAD Gate", subtitle: "Skip silence to reduce transcription cost",
-      keywords: ["vad", "silence", "gate", "cost", "deepgram"], section: .transcription,
-      icon: "waveform", settingId: "transcription.vadgate"),
-    SettingsSearchItem(
       name: "Silent Type", subtitle: "Keeps what you dictate with Omi Type out of the chat",
       keywords: ["silent", "type", "dictation", "voice typing", "private", "chat context"],
       section: .transcription,
