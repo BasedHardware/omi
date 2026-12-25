@@ -7,6 +7,7 @@ later index repairs cannot certify a legacy lineage. No migration is needed.
 
 from utils.conversations.layer import read_product as read_product_conversation
 from datetime import datetime, timezone
+from typing import Any
 
 from config.recording_speakers import (
     MAX_MEMBERS,
@@ -57,7 +58,7 @@ def _line_label(is_user, person_id):
     return 'user' if is_user else (person_id or None)
 
 
-def members(uid, conversation_id, *, extra_scopes=()):
+def members(uid, conversation_id, *, extra_scopes=()) -> tuple[list[dict[str, Any]], str]:
     anchor = _current_conversation(uid, conversation_id)
     conversation_id = anchor['id']
     if anchor.get('v3_derived') is True:
@@ -84,7 +85,7 @@ def members(uid, conversation_id, *, extra_scopes=()):
     return [dict(row, transcript_segments=assignment_segments(row)) for row in rows], coverage
 
 
-def _lineage(uid, anchor, extra_scopes):
+def _lineage(uid, anchor, extra_scopes) -> tuple[list[dict[str, Any]], str]:
     conversation_id = anchor['id']
     scopes = ({s.get('speaker_id_scope') for s in anchor.get('transcript_segments') or []} | set(extra_scopes)) - {
         None,
@@ -101,7 +102,8 @@ def _lineage(uid, anchor, extra_scopes):
         # Indexed membership is necessary but insufficient: old renames may
         # have indexed only c0/c2 while leaving an invisible c1 behind.
         coverage = 'complete' if set(ids) <= indexed else 'partial'
-        rows, marker_ids = [], {}
+        rows: list[dict[str, Any]] = []
+        marker_ids: dict[str, list[str]] = {}
         for cid in ids:
             if row := read_product_conversation(conversations_db.get_conversation, uid, cid):
                 marker_ids[cid] = _marker_ids(cid, row)
