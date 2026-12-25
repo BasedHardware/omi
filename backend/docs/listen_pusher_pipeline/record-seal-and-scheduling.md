@@ -111,10 +111,29 @@ and verify decoding and interior coverage, including raw-live files and
 confirmed pauses. Keep unexplained gaps pending and gaps of at least 30 seconds
 open for phone uploads. Release five clean recordings first. Check for one
 transcript per recording, no additional conversation or notification, and
-the remaining budget before expanding. Roll the guard-aware
-repair CronJob, sweeper, seal worker and batch worker before activation; verify
-no older repair process remains in flight. The operator supplies the exact
-membership privately. The code and chart defaults contain no incident paths.
+the remaining budget before expanding. The guard also covers producer seals, lease recovery, WAL wakes,
+orphan registration and native admission. Session custody, upload revisions
+and receipts continue. Recheck newly arrived bytes before each release.
+
+Only after independent approval, use a private Secret Manager version N of
+`record-repair-hold` with manifest revision string N. Mirror identical bytes
+to immutable Kubernetes Secret `record-repair-hold-N` under key
+`RECORD_REPAIR_HOLD_MANIFEST_JSON`. Set all four production Cloud Run
+`RECORD_REPAIR_HOLD_REVISION` values to N in the overlay. Compose binds
+the pinned secret, including on backend-integration. Set
+`recordRepairHold` enabled with revision N and that Kubernetes secret name
+in production values for batch-pipeline-worker, backend-listen, pusher
+and pushd serve. Run `python3 backend/deploy/compose_runtime_env.py` and
+repeat with `--check`. Overrides outside versioned values evade this check.
+Verify actual rendered bindings for the repair CronJob, sweeper, seal
+worker and all producers. Supply the same pair to any manual apply process.
+Never mount the manifest on the general batch worker.
+
+Validate the manifest privately before rollout. A broken pin can block
+unrelated transitions or prevent pushd startup. Verify matching revisions
+and no old replicas, in-flight jobs or unguarded manual writers before
+relying on any change. A matching stale pair passes local validation.
+Restore prior membership and repeat these checks to undo a release.
 
 Release order: keep `recordSealRules.partialEnabled=false` until every old pusher has drained. Roll pusher first; require rollout completion
 **and** an authoritative PodList with zero old-image pusher instances, including terminating ones. Roll all CPU admission/projection hosts
