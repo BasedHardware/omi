@@ -1567,7 +1567,7 @@ _add(
     DriverEntry(
         'database.transcript_search.read_transcript_search_page',
         base={'uid': UID, 'query': 'invoice'},
-        domains={'start_date': [None, T0], 'end_date': [None, T1]},
+        domains={'start_date': [None, T0], 'end_date': [None, T1], 'not_before': [None, T0]},
         neutrals={
             'cursor': _CURSOR,
             'budget': (

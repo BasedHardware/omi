@@ -3,7 +3,9 @@ package historygate
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
@@ -55,8 +57,19 @@ func TestSharedCases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	type device struct {
+		Platform string `json:"platform"`
+		Version  any    `json:"app_version"`
+	}
+	type client struct {
+		Platform string `json:"platform"`
+		Version  string `json:"version"`
+	}
 	var fixture struct {
-		Now      time.Time `json:"now"`
+		Rule     string         `json:"rule"`
+		Reached  map[string]any `json:"reached"`
+		Devices  []device       `json:"devices"`
+		Now      time.Time      `json:"now"`
 		Payloads []struct {
 			Payload string `json:"payload"`
 			Valid   bool   `json:"valid"`
@@ -72,11 +85,28 @@ func TestSharedCases(t *testing.T) {
 			All    bool           `json:"all_free"`
 			Lapsed bool           `json:"lapsed_pro"`
 		} `json:"users"`
+		Clients []struct {
+			Name    string         `json:"name"`
+			Client  client         `json:"client"`
+			User    map[string]any `json:"user"`
+			Devices *[]device      `json:"devices"`
+			Hidden  bool           `json:"hidden"`
+		} `json:"clients"`
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	if err := decoder.Decode(&fixture); err != nil || len(fixture.Payloads)*len(fixture.Conversations)*len(fixture.Users) == 0 {
+	if err := decoder.Decode(&fixture); err != nil || len(fixture.Payloads)*len(fixture.Conversations)*len(fixture.Users)*len(fixture.Clients) == 0 {
 		t.Fatal(err, "or an empty fixture")
+	}
+	rule, ok := ParseSettings(fixture.Rule)
+	if !ok {
+		t.Fatal("the fixture's own rule is not understood")
+	}
+	// with is the user of a case on an account that was told.
+	with := func(user map[string]any) map[string]any {
+		out := document(t, fixture.Reached)
+		maps.Copy(out, document(t, user))
+		return out
 	}
 	for _, c := range fixture.Payloads {
 		if _, ok := ParseSettings(c.Payload); ok != c.Valid {
@@ -84,16 +114,35 @@ func TestSharedCases(t *testing.T) {
 		}
 	}
 	for _, c := range fixture.Conversations {
-		if got := Old(Settings{30, audienceAllFree}, document(t, c.Conversation), fixture.Now); got != c.Old {
+		if got := Old(rule, document(t, c.Conversation), fixture.Now); got != c.Old {
 			t.Errorf("%s: old %v, want %v", c.Name, got, c.Old)
 		}
 	}
 	for _, c := range fixture.Users {
-		user := document(t, c.User)
+		var user map[string]any
+		if c.User != nil {
+			user = with(c.User)
+		}
 		for audience, want := range map[string]bool{audienceAllFree: c.All, audienceLapsedPro: c.Lapsed} {
-			if got := Applies(Settings{30, audience}, user, fixture.Now); got != want {
+			rule.Audience = audience
+			if got := Applies(rule, user, fixture.Now); got != want {
 				t.Errorf("%s, %s: %v, want %v", c.Name, audience, got, want)
 			}
+		}
+	}
+	rule.Audience = audienceAllFree
+	for _, c := range fixture.Clients {
+
+		devices := fixture.Devices
+		if c.Devices != nil {
+			devices = *c.Devices
+		}
+		client := ClientOf(rule, c.Client.Platform, c.Client.Version)
+		ready := client == ClientReady || client == ClientOther && slices.ContainsFunc(devices, func(d device) bool {
+			return ClientOf(rule, d.Platform, d.Version) == ClientReady
+		})
+		if got := ready && Applies(rule, with(c.User), fixture.Now); got != c.Hidden {
+			t.Errorf("client %s: hidden %v, want %v", c.Name, got, c.Hidden)
 		}
 	}
 }

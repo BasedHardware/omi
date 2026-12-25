@@ -411,8 +411,6 @@ def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_saf
         'recording',
         'deleted',
         'is_locked',
-        'created_at',
-        'status',
         'pre_pairing_quarantined',
         'home_hidden_reason',
         'capture_time_trust',
@@ -432,8 +430,6 @@ def test_public_conversation_read_uses_a_field_mask_and_returns_only_bounded_saf
     assert conversation == {
         'visibility': 'shared',
         'is_locked': False,
-        'created_at': None,
-        'status': None,
         'transcript_segments': [
             {
                 'text': 'The launch is Friday.',

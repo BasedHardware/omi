@@ -20,11 +20,22 @@ func freeHistory(payload string, on bool) func(*ListConfig) {
 // detail shapes; the same row answers as before for everyone the rule does not reach.
 func TestDetailFreeHistory(t *testing.T) {
 	t.Parallel()
-	const all = `{"days":30,"audience":"all_free"}`
-	basic := map[string]any{"subscription": map[string]any{"plan": "basic", "status": "active"}}
-	paid := map[string]any{"subscription": map[string]any{
-		"plan": "unlimited", "status": "active", "current_period_end": listNow.Add(time.Hour).Unix(),
-	}}
+	const all = `{"days":30,"audience":"all_free","min_version":{"ios":"1.0.700"}}`
+	told := listNow.AddDate(0, 0, -7)
+	basic := map[string]any{
+		"subscription":           map[string]any{"plan": "basic", "status": "active"},
+		"free_history_notice_at": told,
+	}
+	paid := map[string]any{
+		"subscription": map[string]any{
+			"plan": "unlimited", "status": "active", "current_period_end": listNow.Add(time.Hour).Unix(),
+		},
+		"free_history_notice_at": told,
+	}
+	untold := map[string]any{"subscription": basic["subscription"]}
+	app := func(version string) http.Header {
+		return http.Header{"X-App-Platform": {"ios"}, "X-App-Version": {version}}
+	}
 	old, recent := listNow.AddDate(0, 0, -31), listNow.AddDate(0, 0, -29)
 	for _, c := range []struct {
 		name    string
@@ -32,22 +43,33 @@ func TestDetailFreeHistory(t *testing.T) {
 		on      bool
 		user    map[string]any
 		created time.Time
+		headers http.Header
+		device  string
 		status  int
 	}{
-		{"free and old", all, true, basic, old, http.StatusPaymentRequired},
-		{"free and recent", all, true, basic, recent, http.StatusOK},
-		{"paid and old", all, true, paid, old, http.StatusOK},
-		{"rule off or control", all, false, basic, old, http.StatusOK},
-		{"payload not understood", `{"days":30}`, true, basic, old, http.StatusOK},
-		{"lapsed only, never paid", `{"days":30,"audience":"lapsed_pro"}`, true, basic, old, http.StatusOK},
+		{"free and old", all, true, basic, old, nil, "1.0.700+1", http.StatusPaymentRequired},
+		{"free and recent", all, true, basic, recent, nil, "1.0.700+1", http.StatusOK},
+		{"paid and old", all, true, paid, old, nil, "1.0.700+1", http.StatusOK},
+		{"rule off or control", all, false, basic, old, nil, "1.0.700+1", http.StatusOK},
+		{"no minimum version", `{"days":30,"audience":"all_free"}`, true, basic, old, nil, "1.0.700+1", http.StatusOK},
+		{"lapsed only, never paid", `{"days":30,"audience":"lapsed_pro","min_version":{"ios":"1.0.700"}}`, true, basic, old, nil, "1.0.700+1", http.StatusOK},
+		{"new enough app", all, true, basic, old, app("1.0.700+1"), "", http.StatusPaymentRequired},
+		{"older app", all, true, basic, old, app("1.0.699+9"), "", http.StatusOK},
+		{"app without a version", all, true, basic, old, app(""), "", http.StatusOK},
+		{"not told yet", all, true, untold, old, app("1.0.700+1"), "", http.StatusOK},
+		{"web, owner's app is older", all, true, basic, old, nil, "1.0.699+9", http.StatusOK},
+		{"web, owner's app is unknown", all, true, basic, old, nil, "", http.StatusOK},
 	} {
 		f := newListFixture(t, clock.Fixed{T: listNow}, freeHistory(c.payload, c.on))
 		if _, err := f.bench.Raw.Doc("users/"+ownerID).Set(t.Context(), c.user); err != nil {
 			t.Fatal(err)
 		}
+		if c.device != "" {
+			f.seed("client_devices/ios_00000000", map[string]any{"platform": "ios", "app_version": c.device})
+		}
 		f.capture("note", c.created, map[string]any{"status": "completed"})
 		for _, query := range []string{"", poll} {
-			res := f.detail("note", query)
+			res := f.detail("note", query, c.headers)
 			reason := res.Header().Get("X-Omi-Lock-Reason")
 			if res.Code != c.status || (reason == "history") != (c.status == http.StatusPaymentRequired) {
 				t.Errorf("%s %q: %d reason %q %.200s", c.name, query, res.Code, reason, res.Body)

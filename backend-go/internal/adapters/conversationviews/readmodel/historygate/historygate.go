@@ -22,6 +22,9 @@ const (
 	maxDays      = 3650
 	renewalGrace = 7 * 24 * time.Hour
 	byokTTL      = 7 * 24 * time.Hour
+	// notice is how long before its first hidden note an account must have been told.
+	notice      = 7 * 24 * time.Hour
+	noticeField = "free_history_notice_at"
 
 	audienceAllFree   = "all_free"
 	audienceLapsedPro = "lapsed_pro"
@@ -31,6 +34,8 @@ const (
 type Settings struct {
 	Days     int
 	Audience string
+	// MinVersion is, per app, the first version that can word a hidden note.
+	MinVersion map[string]Version
 }
 
 // ParseSettings reads the payload; false means it is not exactly understood.
@@ -50,7 +55,24 @@ func ParseSettings(payload string) (Settings, bool) {
 	if err != nil || days < 1 || days > maxDays {
 		return Settings{}, false
 	}
-	return Settings{Days: int(days), Audience: audience}, true
+	floors, ok := minVersions(raw["min_version"])
+	return Settings{Days: int(days), Audience: audience, MinVersion: floors}, ok
+}
+
+func minVersions(value any) (map[string]Version, bool) {
+	named, ok := value.(map[string]any)
+	if !ok || len(named) == 0 {
+		return nil, false
+	}
+	floors := make(map[string]Version, len(named))
+	for platform, text := range named {
+		version, ok := ParseVersion(text)
+		if !ok || !isApp(platform) {
+			return nil, false
+		}
+		floors[platform] = version
+	}
+	return floors, true
 }
 
 // Old reports whether the stored conversation is one the rule can hide: past the age limit,
@@ -64,8 +86,15 @@ func Old(s Settings, conversation map[string]any, now time.Time) bool {
 	return ok && created.Before(now.AddDate(0, 0, -s.Days))
 }
 
-// Applies reports whether the account, its stored user document, is in the rule's audience.
+// Applies reports whether the rule reaches the account, its stored user document: on the
+// free plan it is for, and told long enough ago.
 func Applies(s Settings, user map[string]any, now time.Time) bool {
+	told, ok := instant(user[noticeField])
+	return ok && !told.Add(notice).After(now) && inAudience(s, user, now)
+}
+
+// inAudience reports whether the account is on the free plan the rule is for.
+func inAudience(s Settings, user map[string]any, now time.Time) bool {
 	if len(user) == 0 || granted(user["subscription_promo"], now) || ownKeys(user["byok"], now) {
 		return false
 	}

@@ -126,6 +126,7 @@ type DetailRead struct {
 	IncludeDiscarded *bool // nil = omitted
 	StatusPoll       bool
 	Platform         string
+	AppVersion       string
 }
 
 const (
@@ -152,7 +153,7 @@ func Unit(reader Reader, clk clock.Clock) apix.Unit {
 	// (ErrUnsupported), so the route is a pure read.
 	detail := policy
 	detail.Effect = apix.EffectPureRead
-	detail.Headers = []string{explicitOpenHeader, platformHeader, DetailFallbackHeader}
+	detail.Headers = []string{explicitOpenHeader, platformHeader, versionHeader, DetailFallbackHeader}
 	routes := append(collectionRoutes(reader, policy, clk), apix.Route{
 		Method: "GET", Pattern: "/v1/conversations/{conversation_id}", Policy: detail,
 		Handle: apix.Typed(decodeDetail, func(ctx context.Context, call apix.Call, query DetailRead) (json.RawMessage, error) {
@@ -193,7 +194,7 @@ func detailShape(in apix.Input) (poll, ok bool) {
 }
 
 func decodeDetail(in apix.Input) (DetailRead, *apix.Error) {
-	query := DetailRead{ID: in.Path("conversation_id"), Platform: in.Header(platformHeader)}
+	query := DetailRead{ID: in.Path("conversation_id"), Platform: in.Header(platformHeader), AppVersion: in.Header(versionHeader)}
 	if value, ok := queryValue(in, "source"); ok {
 		query.Source = &value
 	}

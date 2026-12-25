@@ -1,9 +1,11 @@
 """Free accounts see their last 30 days. Decided at read time, never stored.
 
 The Omi flag rule ``free-history-30d`` switches it on. It is served only to user-facing reads: a hidden
-conversation is answered as a *copy* that says ``is_locked`` with ``lock_reason: history`` and carries no
-content. The stored row, and every job that reads it, never sees that lock, so nothing can write it back.
-Paying again shows everything on the next read. Export and deletion read the stored rows and stay complete.
+conversation is answered to its owner as a *copy* that says ``is_locked`` with ``lock_reason: history`` and
+carries no content. It starts for an account ``NOTICE_DAYS`` after that account was told
+(``utils/free_history_notice.py``), and only for an app that can word it (``min_version``). A shared link is the
+visitor's read, not the owner's, and never asks this gate. The stored row, and every job that reads it, never
+sees that lock, so nothing can write it back. Paying again shows everything on the next read. Export and deletion read the stored rows and stay complete.
 
 Every failed or unclear read of the flag or the plan shows the notes. The Go detail read
 (``backend-go`` ``readmodel/historygate``) makes the same decision; both run ``history_gate_cases.json``.
@@ -21,12 +23,14 @@ from typing import Any, Literal
 
 from fastapi import HTTPException
 
+from config.app_version import APP_PLATFORMS, parse_app_version
 from config.subscription_promo import PROMO_FIELD, normalize_subscription_promo, promo_subscription_payload
 from database import users as users_db
 from models.users import PlanType
 from utils import omi_flags
 from utils.marketplace_reviewers import is_marketplace_reviewer
 from utils.observability.fallback import record_fallback
+from utils.product_telemetry import request_client
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +44,9 @@ MAX_FLAG_AGE_SECONDS = 180.0
 # A renewal can be recorded late. Until this long after the paid period ends, the plan is unclear.
 RENEWAL_GRACE_SECONDS = 7 * 86400
 AUDIENCES = ('all_free', 'lapsed_pro')
+# How long before its first hidden note an account must have been told.
+NOTICE_DAYS = 7
+_ACCOUNT_FIELDS = (PROMO_FIELD, 'byok', 'paid_since', users_db.FREE_HISTORY_NOTICE_FIELD)
 Plan = Literal['free', 'lapsed', 'not_free']
 
 # What a hidden row still says: identity, time, state and the owner's filing. An allow list, so a content
@@ -87,6 +94,7 @@ _KEPT_FIELDS = (
 class Settings:
     days: int
     audience: str
+    min_version: Mapping[str, tuple[int, int, int, int]]
 
 
 def parse_settings(payload: str | None) -> Settings | None:
@@ -100,7 +108,35 @@ def parse_settings(payload: str | None) -> Settings | None:
     days, audience = data.get('days'), data.get('audience')
     if type(days) is not int or not 1 <= days <= 3650 or audience not in AUDIENCES:
         return None
-    return Settings(days, audience)
+    named = data.get('min_version')
+    if not isinstance(named, dict) or not named or not set(named) <= set(APP_PLATFORMS):
+        return None
+    floors = {platform: parse_app_version(text) for platform, text in named.items()}
+    if None in floors.values():
+        return None
+    return Settings(days, audience, floors)
+
+
+def client_applies(settings: Settings, platform: Any, version: Any) -> bool | None:
+    """Whether the asking app can word a hidden note; None when the reader is not one of our apps.
+
+    An app older than the floor, one that sends no version and one without a floor see everything.
+    """
+    platform = platform.strip().lower() if isinstance(platform, str) else ''
+    if platform not in APP_PLATFORMS:
+        return None
+    floor, asked = settings.min_version.get(platform), parse_app_version(version)
+    return floor is not None and asked is not None and asked >= floor
+
+
+def owner_has_app(settings: Settings, devices: Iterable[tuple[Any, Any]]) -> bool:
+    """For web, MCP and API reads: one of the owner's devices has run an app version that can word it."""
+    return any(client_applies(settings, platform, version) for platform, version in devices)
+
+
+def told_long_enough(user: Mapping[str, Any], now: datetime) -> bool:
+    at = _utc(user.get(users_db.FREE_HISTORY_NOTICE_FIELD))
+    return at is not None and at + timedelta(days=NOTICE_DAYS) <= now
 
 
 def _utc(value: Any) -> datetime | None:
@@ -144,6 +180,18 @@ def plan_of(user: Mapping[str, Any], now: datetime) -> Plan:
     return 'lapsed' if had_paid else 'free'
 
 
+def read_account(uid: str) -> dict[str, Any]:
+    """The stored fields the rule needs, in one uncached read; empty when there is no user document."""
+    subscription, fields = users_db.get_existing_user_subscription_and_fields(uid, _ACCOUNT_FIELDS)
+    return {**fields, 'subscription': subscription} if fields else {}
+
+
+def in_audience(settings: Settings, user: Mapping[str, Any], now: datetime) -> bool:
+    # Without a user document nothing says the account is free.
+    plan = plan_of(user, now) if user else 'not_free'
+    return plan == 'lapsed' or (plan == 'free' and settings.audience == 'all_free')
+
+
 def _shown(reason: str) -> None:
     record_fallback(
         component='feature_flags',
@@ -163,6 +211,7 @@ class HistoryGate:
         self.now = datetime.now(timezone.utc)
         self._settings: Settings | None = None
         self._settings_read = False
+        self._reader: bool | None = None
         self._applies: bool | None = None
 
     def _rule(self) -> Settings | None:
@@ -178,6 +227,10 @@ class HistoryGate:
                     elif omi_flags.snapshot_age_seconds() > MAX_FLAG_AGE_SECONDS:
                         self._settings = None
                         _shown('gate_unavailable')
+                    else:
+                        self._reader = client_applies(self._settings, *request_client())
+                        if self._reader is False:
+                            self._settings = None
             except Exception as error:
                 self._settings = None
                 logger.warning('free_history flag unreadable error_type=%s', type(error).__name__)
@@ -190,14 +243,12 @@ class HistoryGate:
             try:
                 if is_marketplace_reviewer(self.uid):
                     return False
-                subscription, fields = users_db.get_existing_user_subscription_and_fields(
-                    self.uid, (PROMO_FIELD, 'byok', 'paid_since')
+                user = read_account(self.uid)
+                self._applies = (
+                    in_audience(settings, user, self.now)
+                    and told_long_enough(user, self.now)
+                    and (self._reader is True or owner_has_app(settings, users_db.get_app_versions(self.uid)))
                 )
-                if not fields:
-                    # No user document: nothing says this account is free.
-                    return False
-                plan = plan_of({**fields, 'subscription': subscription}, self.now)
-                self._applies = plan == 'lapsed' or (plan == 'free' and settings.audience == 'all_free')
             except Exception as error:
                 self._applies = False
                 logger.warning('free_history plan unreadable error_type=%s', type(error).__name__)

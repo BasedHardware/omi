@@ -1,4 +1,4 @@
-"""Every place an owner or a visitor reads notes: free hides the old one, paying shows it again unchanged.
+"""Every place an owner reads notes: free hides the old one, paying shows it again unchanged. A shared link never hides.
 
 Each surface runs its real route or tool over stored rows held in ``world.rows``. The database functions under it
 return copies, as Firestore does, so a change to a stored row would fail the final comparison.
@@ -110,6 +110,8 @@ class World:
         self.rows = {'old': stored('old', 40, 'Ancient'), 'new': stored('new', 2, 'Fresh')}
         self.user = FREE
         self.rule = True
+        self.told = NOW - timedelta(days=8)
+        self.devices = [('ios', '1.0.700+1')]
         self.account_reads = 0
 
     def list(self, *_args, start_date=None, **_kwargs):
@@ -133,13 +135,16 @@ def world(monkeypatch):
 
     def snapshot():
         rule = omi_flags.FlagRule(
-            history_gate.FLAG_KEY, active=True, rollout_percentage=100, payload='{"days":30,"audience":"all_free"}'
+            history_gate.FLAG_KEY,
+            active=True,
+            rollout_percentage=100,
+            payload='{"days":30,"audience":"all_free","min_version":{"ios":"1.0.700"}}',
         )
         return omi_flags.Snapshot(rules={history_gate.FLAG_KEY: rule} if state.rule else {})
 
     def account(uid, fields, **_kwargs):
         state.account_reads += 1
-        doc = deepcopy(state.user)
+        doc = {'free_history_notice_at': state.told, **deepcopy(state.user)}
         sub = users_db.Subscription(**doc['subscription']) if 'subscription' in doc else None
         return sub, {name: doc.get(name) for name in fields}
 
@@ -149,6 +154,7 @@ def world(monkeypatch):
 
     patch(omi_flags, snapshot=snapshot, snapshot_age_seconds=lambda: 1.0)
     patch(users_db, get_existing_user_subscription_and_fields=account, get_people_by_ids=lambda *_a, **_k: [])
+    patch(users_db, get_app_versions=lambda _uid: state.devices)
     patch(
         conversations_db,
         get_conversations=state.list,
@@ -385,7 +391,6 @@ def integration_search(world):
 
 SURFACES = [
     app_list, app_folder, app_home, app_detail, app_search, app_tasks_page, audio,
-    shared_link, shared_link_chat, shared_link_screenshots,
     mcp_list, mcp_detail, mcp_search, mcp_transcript_search,
     chat_list, chat_search, chat_transcript_search, chat_transcript_chunks,
     developer_list, developer_detail, developer_ask, integration_list, integration_search,
@@ -411,6 +416,28 @@ def test_hidden_while_free_and_back_unchanged_after_paying(surface, world):
         world.user = user
         assert refused(lambda: surface(world)) == original
     assert world.rows == before
+
+
+@pytest.mark.parametrize('surface', [shared_link, shared_link_chat, shared_link_screenshots], ids=lambda s: s.__name__)
+def test_a_shared_link_stays_open_in_full_for_everyone_who_has_it(surface, world):
+    world.rule = False
+    original = refused(lambda: surface(world))
+    assert 'Ancient' in original
+    world.rule = True
+    assert 'refused 402' in refused(lambda: app_detail(world)), 'the owner’s own read of the same note is hidden'
+    reads = world.account_reads
+    assert refused(lambda: surface(world)) == original
+    assert world.account_reads == reads
+
+
+@pytest.mark.parametrize('surface', SURFACES, ids=lambda surface: surface.__name__)
+@pytest.mark.parametrize('change', [{'told': None}, {'devices': [('ios', '1.0.699+9')]}, {'devices': []}])
+def test_shown_until_told_and_on_a_new_enough_app(surface, change, world):
+    world.rule = False
+    original = refused(lambda: surface(world))
+    world.rule = True
+    vars(world).update(change)
+    assert refused(lambda: surface(world)) == original
 
 
 def test_the_legal_export_returns_every_hidden_note_in_full(world):
@@ -475,10 +502,10 @@ def test_only_user_facing_reads_know_the_gate():
         'routers/sync.py',
         'utils/app_integrations.py',
         'utils/conversations/historical_summary.py',
-        'utils/conversations/shared_chat.py',
         'utils/conversations/transcript_chunks.py',
         'utils/developer_item_reads.py',
         'utils/entity_pages.py',
+        'utils/free_history_notice.py',
         'utils/mcp_server/handlers/conversations.py',
         'utils/mcp_server/handlers/transcripts.py',
         'utils/recording_speakers.py',

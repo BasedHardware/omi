@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
@@ -13,13 +14,15 @@ import pytest
 from fastapi import HTTPException
 
 from database import users as users_db
-from utils import omi_flags
+from utils import omi_flags, product_telemetry
 from utils.conversations import history_gate
 from utils.conversations.render import redact_conversation_for_list
 
 NOW = datetime.now(timezone.utc)
 OLD, RECENT = NOW - timedelta(days=31), NOW - timedelta(days=29)
 CASES = json.loads((Path(__file__).parents[1] / 'fixtures' / 'history_gate_cases.json').read_text())
+RULE = '{"days":30,"audience":"all_free","min_version":{"ios":"1.0.700"}}'
+READY = [('ios', '1.0.700+1')]
 FIXTURE_NOW = datetime.fromisoformat(CASES['now'].replace('Z', '+00:00'))
 
 
@@ -61,7 +64,8 @@ def account(monkeypatch):
     """The stored flag rule and user document, behind the two real reads. Returns the document reader."""
     reader = MagicMock()
 
-    def set_up(user, *, payload='{"days":30,"audience":"all_free"}', rollout=100.0, active=True, rule=True, age=1.0):
+    def set_up(user, *, payload=RULE, rollout=100.0, active=True, rule=True, age=1.0, told=OLD, devices=READY):
+        user = None if user is None else {'free_history_notice_at': told, **user}
         rules = {}
         if rule:
             rules[history_gate.FLAG_KEY] = omi_flags.FlagRule(
@@ -78,6 +82,7 @@ def account(monkeypatch):
         client = MagicMock()
         client.collection.return_value.document.return_value = reader
         monkeypatch.setattr(users_db, 'db', client)
+        monkeypatch.setattr(users_db, 'get_app_versions', MagicMock(return_value=devices))
         reader.get.reset_mock()
         return reader
 
@@ -100,8 +105,15 @@ def test_shared_conversation_cases(case, account):
 @pytest.mark.parametrize('audience', history_gate.AUDIENCES)
 @pytest.mark.parametrize('case', CASES['users'], ids=lambda case: case['name'])
 def test_shared_account_cases(case, audience, account, monkeypatch):
-    account(stored(case['user']), payload=json.dumps({'days': 30, 'audience': audience}))
+    user = case['user'] if case['user'] is None else {**CASES['reached'], **case['user']}
+    account(stored(user), payload=json.dumps({**json.loads(RULE), 'audience': audience}))
+    fixture_clock(monkeypatch)
+    gate = history_gate.HistoryGate('u')
+    gate.now = FIXTURE_NOW
+    assert gate.hides({'created_at': FIXTURE_NOW - timedelta(days=31), 'status': 'completed'}) is case[audience]
 
+
+def fixture_clock(monkeypatch):
     class AnyDatetime(type):
         def __instancecheck__(cls, value):
             return isinstance(value, datetime)
@@ -112,9 +124,48 @@ def test_shared_account_cases(case, audience, account, monkeypatch):
             return FIXTURE_NOW
 
     monkeypatch.setattr(users_db, 'datetime', Clock)
-    gate = history_gate.HistoryGate('u')
-    gate.now = FIXTURE_NOW
-    assert gate.hides({'created_at': FIXTURE_NOW - timedelta(days=31), 'status': 'completed'}) is case[audience]
+
+
+@contextmanager
+def asked_by(platform, version):
+    with product_telemetry.product_telemetry_context(headers={'x-app-platform': platform, 'x-app-version': version}):
+        yield
+
+
+@pytest.mark.parametrize('case', CASES['clients'], ids=lambda case: case['name'])
+def test_shared_client_cases(case, account, monkeypatch):
+    devices = [(row['platform'], row.get('app_version')) for row in case.get('devices', CASES['devices'])]
+    account(stored({**CASES['reached'], **case['user']}), payload=CASES['rule'], devices=devices)
+    fixture_clock(monkeypatch)
+    with asked_by(**case['client']):
+        gate = history_gate.HistoryGate('u')
+        gate.now = FIXTURE_NOW
+        assert gate.hides({'created_at': FIXTURE_NOW - timedelta(days=31), 'status': 'completed'}) is case['hidden']
+
+
+def test_an_app_too_old_costs_no_account_read_and_a_new_one_no_device_read(account):
+    reader = account({'subscription': {'plan': 'basic'}})
+    with asked_by('ios', '1.0.699+9'):
+        assert not history_gate.hides('u', note())
+    reader.get.assert_not_called()
+    with asked_by('ios', '1.0.700+1'):
+        assert history_gate.hides('u', note())
+    users_db.get_app_versions.assert_not_called()
+
+
+def test_an_unreadable_device_list_shows_the_notes(account, monkeypatch):
+    account({'subscription': {'plan': 'basic'}})
+    monkeypatch.setattr(users_db, 'get_app_versions', MagicMock(side_effect=RuntimeError('down')))
+    assert not history_gate.hides('u', note())
+
+
+def test_nothing_is_hidden_until_seven_days_after_the_notice(account):
+    account({'subscription': {'plan': 'basic'}}, told=None)
+    assert not history_gate.hides('u', note())
+    account({'subscription': {'plan': 'basic'}}, told=NOW - timedelta(days=6, hours=23))
+    assert not history_gate.hides('u', note())
+    account({'subscription': {'plan': 'basic'}}, told=NOW - timedelta(days=7))
+    assert history_gate.hides('u', note())
 
 
 def test_a_hidden_note_carries_no_content_and_leaves_the_stored_row_alone(account):
@@ -145,10 +196,20 @@ def test_a_quota_locked_note_keeps_its_own_lock(account):
         {'rollout': 0.0},
         {'payload': None},
         {'payload': '{"days":30}'},
+        {'payload': '{"days":30,"audience":"all_free"}'},
         {'age': 3600.0},
         {'age': float('inf')},
     ],
-    ids=['no rule', 'inactive', 'zero percent', 'no payload', 'half a payload', 'stale store', 'store unreadable'],
+    ids=[
+        'no rule',
+        'inactive',
+        'zero percent',
+        'no payload',
+        'half a payload',
+        'no minimum version',
+        'stale store',
+        'store unreadable',
+    ],
 )
 def test_no_clear_rule_shows_everything_without_an_account_read(setup, account):
     reader = account({'subscription': {'plan': 'basic'}}, **setup)

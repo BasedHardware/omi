@@ -9,7 +9,6 @@ from typing import Any
 import database.conversations as conversations_db
 import database.redis_db as redis_db
 from database import conversation_tombstones
-from utils.conversations import history_gate
 from utils.speakers.display import DisplayParticipants, display_participants
 
 _TRANSCRIPT_TRUNCATION_MARKER = '[... transcript truncated at segment boundaries ...]'
@@ -181,8 +180,6 @@ def resolve_shared_public_conversation(
     ):
         raise SharedConversationUnavailable()
     if lookup_tombstone(uid, conversation_id):
-        raise SharedConversationUnavailable()
-    if history_gate.hides(uid, conversation):
         raise SharedConversationUnavailable()
 
     return ResolvedSharedConversation(uid=uid, conversation=conversation)

@@ -229,6 +229,33 @@ def record_client_device(
         logger.warning("record_client_device failed for uid=%s: %s", uid, e)
 
 
+# When this account was first told that the free plan will hide older notes (utils/free_history_notice.py).
+FREE_HISTORY_NOTICE_FIELD = 'free_history_notice_at'
+
+
+def get_app_versions(uid: str, *, firestore_client: Any | None = None) -> list[tuple[Any, Any]]:
+    """Platform and newest app version of every device this account has used, as ``record_client_device`` stored them."""
+    devices = (firestore_client or db).collection('users').document(uid).collection('client_devices')
+    rows = [doc.to_dict() or {} for doc in devices.select(['platform', 'app_version']).limit(200).stream()]
+    return [(row.get('platform'), row.get('app_version')) for row in rows]
+
+
+def record_free_history_notice(uid: str, at: datetime, *, channel: str, firestore_client: Any | None = None) -> bool:
+    """Store when this account was first told that older notes will be hidden. A later call changes nothing."""
+    client = firestore_client or db
+    ref = client.collection('users').document(uid)
+
+    @transactional
+    def store(transaction: Any) -> bool:
+        snapshot = ref.get([FREE_HISTORY_NOTICE_FIELD], transaction=transaction)
+        if not snapshot.exists or (snapshot.to_dict() or {}).get(FREE_HISTORY_NOTICE_FIELD):
+            return False
+        transaction.update(ref, {FREE_HISTORY_NOTICE_FIELD: at, 'free_history_notice_channel': channel})
+        return True
+
+    return store(client.transaction())
+
+
 def record_user_platform(uid: str, raw_platform: Optional[str]) -> None:
     """Write the user-platform fields from an `X-App-Platform` header value.
 

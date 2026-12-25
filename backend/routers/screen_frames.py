@@ -458,8 +458,6 @@ def get_shared_conversation_screenshots(conversation_id: str):
 
     if not screen_frames_db.get_conversation_screenshot_sharing_enabled(conversation):
         return EMPTY_FRAME_SET
-    if history_gate.hides(uid, conversation):
-        return EMPTY_FRAME_SET
 
     # The owner's account-level gate (contract §9): off hides existing frames here
     # too, not just on the owner's own devices. Still an empty set, never a 404.

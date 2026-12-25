@@ -3374,7 +3374,8 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
         raise HTTPException(status_code=404, detail="Conversation is private")
 
     try:
-        conversation = _get_valid_conversation_by_id(uid, conversation_id)
+        # The free-history rule is for the owner's own reads; a link they gave out keeps working.
+        conversation = _get_valid_conversation_by_id(uid, conversation_id, allow_hidden_history=True)
         conversation = media_disclosure.project_card(uid, conversation_id, conversation)
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation is private")

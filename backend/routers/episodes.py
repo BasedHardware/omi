@@ -13,7 +13,7 @@ and the speaker evidence cohort read.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional, cast
 
 from models.recording_speakers import (
     RecordingSpeakerRequest,
@@ -174,7 +174,7 @@ def get_home_feed(
     try:
         # Episodes are retired (SCA-5535): Home is a conversation-only feed.
         page = compact_home.feed(uid, limit=limit, cursor=cursor)
-        return {**page, 'items': history_gate.home_cards(uid, page['items'])}
+        return {**page, 'items': history_gate.home_cards(uid, cast(list[dict[str, Any]], page['items']))}
     except compact_home.AccountUnavailable as error:
         compact_home.FEED_OUTCOME.labels(outcome='denied').inc()
         raise HTTPException(status_code=403, detail='Home feed account unavailable') from error
