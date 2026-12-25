@@ -49,7 +49,7 @@ for _result in RESULTS:
 
 MAX_ATTEMPTS = 3  # Uploads of one stretch without a proof before the server stops asking for it.
 MAX_DAYS = 10  # Days on which one stretch may be sent, whatever happens to it, failures of the server included.
-MAX_FRAMES = 120_000  # 20 minutes of 10 ms frames, before anything is decoded.
+MAX_FRAMES = 200_000  # Two files of fifteen minutes in 10 ms frames and some room, before anything is decoded.
 WAV_HEADER = 44
 # One device's files start at whole seconds, so neighbours can overlap by up to a second.
 SIDE_BY_SIDE = 2.0

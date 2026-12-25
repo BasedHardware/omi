@@ -587,6 +587,16 @@ def test_a_name_without_a_device_is_taken_like_any_other(http, phone):
     assert (answer.status_code, answer.json()) == (200, {'result': 'unproven'})
 
 
+def test_a_stretch_kept_in_many_short_files_is_taken_in_one_upload(http, phone):
+    short = [(2 * i - 80, 1, 50 + i) for i in range(35)]
+    answer = http.post(f'{PATH}/{phone.window}', files=_parts(phone, (*short, *FILES)))
+    assert (answer.status_code, answer.json()) == (200, {'result': 'stored'}) and len(phone.world.stored) == 2
+
+
+def test_two_long_files_around_a_stretch_fit_the_limits():
+    assert resent_audio.MAX_FRAMES >= 2 * 900 * 100 and audio_resend_endpoint.MAX_BODY >= 2 * 900 * 100 * (320 + 4)
+
+
 def test_the_same_name_twice_is_refused(http, phone):
     assert http.post(f'{PATH}/{phone.window}', files=_parts(phone) + _parts(phone, FILES[:1])).status_code == 400
     assert phone.world.stored == {}

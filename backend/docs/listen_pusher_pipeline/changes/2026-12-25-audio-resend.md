@@ -1,7 +1,7 @@
 # 2026-12-25: a phone can send the sound of a transcribed recording again
 
 - **What:** with `audio_resend` on for an account, `GET /v2/sync-local-files/audio-resend` lists stretches of time, and
-  `POST /v2/sync-local-files/audio-resend/{window_id}` takes the phone's own files for one of them (up to 20 files, 24 MB).
+  `POST /v2/sync-local-files/audio-resend/{window_id}` takes the phone's own files for one of them (up to 80 files, 64 MB).
   The sound becomes playable in the conversation that already has its text. Off by default: both paths answer 404.
 - **Proof:** a piece's key names its owner, its start and its exact decoded sound. The server decodes the files on one
   clock, cuts them at the piece's own times and stores a piece only if that gives the same key. File names, the

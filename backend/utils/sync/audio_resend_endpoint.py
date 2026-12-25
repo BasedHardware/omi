@@ -25,8 +25,9 @@ from utils.sync.files import get_timestamp_from_path
 logger = logging.getLogger(__name__)
 router = APIRouter(route_class=MultipartMaxPartSizeRoute)
 
-MAX_FILES = 20
-MAX_BODY = 24 * MB  # Five minutes of raw 16 kHz sound and what its first and last file add around it.
+# A stretch is at most five minutes, but files are only ever sent whole: many of ten seconds, or two of fifteen minutes.
+MAX_FILES = 80
+MAX_BODY = 64 * MB  # Two files of fifteen minutes, raw 16 kHz.
 MAX_PAGE = 99
 
 
