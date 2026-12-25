@@ -42,17 +42,16 @@ def _stored() -> dict:
 def client(monkeypatch):
     monkeypatch.setattr(routes, 'deleted_ids', lambda uid, ids: set())
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda uid, cid, **kw: _stored())
+    monkeypatch.setattr(routes.redis_db, 'get_conversation_uid', lambda cid: 'owner')
+    monkeypatch.setattr(routes, 'account_deletion_blocks_user_work', lambda uid: False)
+    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     app = FastAPI()
     app.include_router(routes.router)
     app.dependency_overrides[routes.auth.get_current_user_uid] = lambda: 'owner'
     return TestClient(app)
 
 
-def test_shared_read_drops_transcript_ids_from_the_overview_and_every_section(client, monkeypatch):
-    monkeypatch.setattr(routes.redis_db, 'get_conversation_uid', lambda cid: 'owner')
-    monkeypatch.setattr(routes, 'account_deletion_blocks_user_work', lambda uid: False)
-    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
-
+def test_shared_read_drops_transcript_ids_from_the_overview_and_every_section(client):
     response = client.get('/v1/conversations/garden/shared')
 
     assert response.status_code == 200, response.text
@@ -67,9 +66,6 @@ def test_shared_read_drops_only_proven_citations_from_an_edited_overview(client,
     stored['structured']['overview'] = f'My own words ({KNOWN}). Ticket ({UNKNOWN}), both ({KNOWN}, {UNKNOWN}).'
     stored['structured']['sections'] = [{**SECTIONS[0], 'source_segment_ids': [KNOWN]}]
     monkeypatch.setattr(routes, '_get_valid_conversation_by_id', lambda uid, cid, **kw: stored)
-    monkeypatch.setattr(routes.redis_db, 'get_conversation_uid', lambda cid: 'owner')
-    monkeypatch.setattr(routes, 'account_deletion_blocks_user_work', lambda uid: False)
-    monkeypatch.setattr(routes.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
 
     structured = client.get('/v1/conversations/garden/shared').json()['structured']
 
