@@ -1,5 +1,5 @@
 // Derived by python3 tool/perf_shell.py from main.dart. Do not hand edit.
-// Extracted shell SHA256 (imports, telemetry field, builder chain): 26d8c8d8e54e3757ef6424eff427ccdeaf0d0e936f0e217c5ff3ea3c0c492bdb
+// Extracted shell SHA256 (imports, telemetry field, builder chain): b29cf0188f8804ebac10e144ff1e073398981efdb566119da17d5a1dbbf0771c
 // ignore_for_file: unused_import, unnecessary_import
 import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/services/live_preview/live_preview_setup.dart';
@@ -203,7 +203,11 @@ class _PerfProductionShellState extends State<PerfProductionShell> {
                   return CustomErrorWidget(errorMessage: errorDetails.exceptionAsString());
                 };
                 final content = AnnotatedRegion<SystemUiOverlayStyle>(
-                  value: brightness == Brightness.dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+                  value: brightness == Brightness.dark
+                      ? SystemUiOverlayStyle.light
+                      : appearance.fresh
+                          ? OmiFresh.systemBars
+                          : SystemUiOverlayStyle.dark,
                   child: KeyedSubtree(key: ValueKey(OmiColors.active), child: child!),
                 );
                 final guidedContent = BluetoothGuidanceListener(child: content);

@@ -290,15 +290,17 @@ class _AppIcon extends StatelessWidget {
   const _AppIcon();
 
   @override
-  Widget build(BuildContext context) => Container(
-        width: 36,
-        height: 36,
-        alignment: Alignment.center,
-        decoration: const BoxDecoration(color: OmiFresh.ink, borderRadius: OmiRadius.mdAll),
-        child: MediaQuery.withNoTextScaling(
-          child: Text(
-            _appName.toLowerCase(),
-            style: OmiFresh.label.copyWith(color: Colors.white),
+  Widget build(BuildContext context) => SizedBox.square(
+        dimension: 36,
+        child: DecoratedBox(
+          decoration: const BoxDecoration(color: OmiFresh.ink, borderRadius: OmiRadius.mdAll),
+          child: Center(
+            child: MediaQuery.withNoTextScaling(
+              child: Text(
+                _appName.toLowerCase(),
+                style: OmiFresh.label.copyWith(color: Colors.white),
+              ),
+            ),
           ),
         ),
       );

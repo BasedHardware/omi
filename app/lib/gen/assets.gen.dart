@@ -333,22 +333,11 @@ class $AssetsModelsGen {
   List<String> get values => [sileroVad];
 }
 
-class $AssetsTestGen {
-  const $AssetsTestGen();
-
-  /// File path: assets/test/tts_progressive_probe.mp3
-  String get ttsProgressiveProbe => 'assets/test/tts_progressive_probe.mp3';
-
-  /// List of all assets
-  List<String> get values => [ttsProgressiveProbe];
-}
-
 class $AssetsOnboardingGen {
   const $AssetsOnboardingGen();
 
   /// File path: assets/onboarding/aura.webp
-  AssetGenImage get aura =>
-      const AssetGenImage('assets/onboarding/aura.webp');
+  AssetGenImage get aura => const AssetGenImage('assets/onboarding/aura.webp');
 
   /// File path: assets/onboarding/battery-charging.svg
   String get batteryCharging => 'assets/onboarding/battery-charging.svg';
@@ -501,8 +490,18 @@ class $AssetsOnboardingGen {
         users,
         volume2,
         volumeX,
-        x,
+        x
       ];
+}
+
+class $AssetsTestGen {
+  const $AssetsTestGen();
+
+  /// File path: assets/test/tts_progressive_probe.mp3
+  String get ttsProgressiveProbe => 'assets/test/tts_progressive_probe.mp3';
+
+  /// List of all assets
+  List<String> get values => [ttsProgressiveProbe];
 }
 
 abstract final class Assets {

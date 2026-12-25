@@ -84,17 +84,20 @@ class OmiFreshTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = selected ? OmiFresh.blue : OmiFresh.ink;
     return ExcludeSemantics(
-      child: Container(
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: selected ? OmiFresh.blueWash : OmiFresh.tile,
-          borderRadius: BorderRadius.circular(size * 0.32),
+      child: SizedBox.square(
+        dimension: size,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: selected ? OmiFresh.blueWash : OmiFresh.tile,
+            borderRadius: BorderRadius.circular(size * 0.32),
+          ),
+          child: Center(
+            child: icon != null
+                ? OmiFreshIcon(icon!, color: color)
+                : MediaQuery.withNoTextScaling(
+                    child: Text(text ?? '', style: OmiFresh.rowTitle.copyWith(color: color))),
+          ),
         ),
-        child: icon != null
-            ? OmiFreshIcon(icon!, color: color)
-            : MediaQuery.withNoTextScaling(child: Text(text ?? '', style: OmiFresh.rowTitle.copyWith(color: color))),
       ),
     );
   }
@@ -350,15 +353,17 @@ class OmiFreshAction extends StatelessWidget {
         child: Row(
           children: [
             ExcludeSemantics(
-              child: Container(
-                width: 52,
-                height: 52,
-                alignment: Alignment.center,
-                decoration: const BoxDecoration(shape: BoxShape.circle, gradient: OmiFresh.primaryFill),
-                child: MediaQuery.withNoTextScaling(
-                  child: Text(
-                    press,
-                    style: const TextStyle(fontFamily: OmiFresh.text, fontSize: 19, height: 1, color: Colors.white),
+              child: SizedBox.square(
+                dimension: 52,
+                child: DecoratedBox(
+                  decoration: const BoxDecoration(shape: BoxShape.circle, gradient: OmiFresh.primaryFill),
+                  child: Center(
+                    child: MediaQuery.withNoTextScaling(
+                      child: Text(
+                        press,
+                        style: const TextStyle(fontFamily: OmiFresh.text, fontSize: 19, height: 1, color: Colors.white),
+                      ),
+                    ),
                   ),
                 ),
               ),
