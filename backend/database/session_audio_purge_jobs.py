@@ -40,6 +40,9 @@ PASSES = (timedelta(hours=1), timedelta(hours=24))
 OVERDUE_AFTER = timedelta(hours=1)
 # Deleted cards whose rows one recording's row replaces. Each costs its delete a read. The rest keep their own.
 MAX_CARDS = 20
+# Ids of listed sources whose files a delete or a manual merge kept, because nothing shows what became of them. On the
+# conversation that has the words, then on its deletion mark. Only ``split_sources`` reads it.
+UNRESOLVED_SOURCES = 'unresolved_source_ids'
 
 
 def _now() -> datetime:
@@ -67,6 +70,31 @@ def covered_by_delete(transaction: Any, client: Any, uid: str, conversation_id: 
     """The ids the row of this conversation's delete still covers."""
     row = _delete_ref(client, uid, conversation_id).get(transaction=transaction).to_dict() or {}
     return row.get('conversation_ids') or []
+
+
+def split_sources(transaction: Any, client: Any, uid: str, row: dict[str, Any]) -> tuple[list[str], list[str]]:
+    """The sources this conversation lists that have a row or a deletion mark, and the unresolved ones. Reads only.
+
+    Nothing shows what became of a source with neither, so ``merged_sources.claim`` keeps its files. The later
+    erasures must leave them alone too. Whoever removes the row must write the second list down in the same commit.
+    It includes what earlier merges wrote on this row and on the rows of its sources.
+    """
+    user = client.collection('users').document(uid)
+    known, unresolved = [], list(row.get(UNRESOLVED_SOURCES) or [])
+    listed = [cid for cid in row.get('sync_merged_from') or [] if isinstance(cid, str) and cid and '/' not in cid]
+    for cid in dict.fromkeys(listed):
+        source = (
+            user.collection('conversations')
+            .document(cid)
+            .get(field_paths=[UNRESOLVED_SOURCES], transaction=transaction)
+        )
+        if source.exists:
+            unresolved += (source.to_dict() or {}).get(UNRESOLVED_SOURCES) or []
+        elif not user.collection(TOMBSTONES).document(cid).get(transaction=transaction).exists:
+            unresolved.append(cid)
+            continue
+        known.append(cid)
+    return known, list(dict.fromkeys(unresolved))
 
 
 def replaceable_cards(transaction: Any, client: Any, uid: str, cards: Iterable[Any], recording_id: str) -> list[str]:

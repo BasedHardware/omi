@@ -1266,6 +1266,7 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
     calls = {'vector': [], 'index': [], 'survivor': [], 'batch_purge': []}
     monkeypatch.setattr(merge_conversations, 'firestore_db', store)
     monkeypatch.setattr(merge_conversations, '_purge_rederive_priors', lambda *a: None)
+    monkeypatch.setattr(merge_conversations.merged_sources, 'claim', lambda uid, cid, listed, **_: list(listed))
     # Merge-source tombstone writes go through their own module-level client;
     # bind it to the same fake store or the write hits real Firestore.
     monkeypatch.setattr(merge_conversations.conversation_tombstones, 'db', store)
@@ -1327,6 +1328,39 @@ def test_flattened_lineage_delete_purges_every_source(world, monkeypatch):
     assert not blobs
 
 
+@pytest.mark.parametrize('merge_lands', ['before the delete', 'after the mark', 'after the claim', 'never'])
+def test_a_source_either_moves_with_the_merge_or_goes_with_its_deleted_conversation(world, monkeypatch, merge_lands):
+    """``n`` lists g1 and g2. Its owner deletes it while the background merge would fold it into ``p``."""
+    from database import merged_sources
+
+    _setup_pair(world)
+    monkeypatch.setattr(merged_sources._client, 'db', world.store)
+    marks = ('users', UID, 'deleted_conversations')
+    listed = list(world.raw('n')['sync_merged_from'])
+    moves = merge_lands == 'before the delete'
+    if moves:
+        assert world.finish('n') is True
+    world.store.rows[(*marks, 'n')] = {'conversation_id': 'n'}
+    if merge_lands == 'after the mark':
+        assert world.finish('n') is False
+    before = {cid: dict(world.raw(cid)) for cid in listed}
+    claimed = merged_sources.claim(UID, 'n', listed)
+    if merge_lands == 'after the claim':
+        assert world.finish('n') is False
+    assert claimed == ([] if moves else listed)
+    for cid in listed:
+        assert world.raw(cid) == before[cid]
+        assert world.raw(cid)['sync_merged_into'] == ('p' if moves else 'n')
+        assert ((*marks, cid) in world.store.rows) is not moves
+
+
+def test_nothing_is_merged_into_a_conversation_marked_deleted(world):
+    _setup_pair(world)
+    world.store.rows[('users', UID, 'deleted_conversations', 'p')] = {'conversation_id': 'p'}
+    assert world.finish('n') is False
+    assert not world.raw('n').get('deleted') and world.raw('g1')['sync_merged_into'] == 'n'
+
+
 def _ordinary_chain(world):
     world.add('p', 0, 10, sync_content_revision=2)
     world.add('n', 15, 10)
@@ -1353,11 +1387,71 @@ def test_ordinary_retry_follows_a_multihop_chain(world, discarded):
     assert len(ids) == len(set(ids))
 
 
-def test_ordinary_target_hint_falls_back_without_chain_checks(world):
+def _merged_by_a_person(world, *, then=()):
+    """``g1`` was merged into ``n``, and ``n`` perhaps into another one. No sync wrote the new rows to its index."""
+    world.add('n', 0, 10)
+    world.add('g1', 0, 10)
+    _tombstone(world, 'g1', merged_into='n', transcript_corrections_moved_to='n')
+    world.raw('n')['sync_merged_from'] = ['g1']
+    end = 'n'
+    for cid in then:
+        world.add(cid, 0, 10)
+        _tombstone(world, end, merged_into=cid, transcript_corrections_moved_to=cid)
+        world.raw(cid)['sync_merged_from'] = [end]
+        end = cid
+    return end
+
+
+@pytest.mark.parametrize('flatten', ['on', 'off'])
+@pytest.mark.parametrize('then', [(), ('m',), tuple(f'm{i}' for i in range(12))])
+def test_late_audio_for_a_merged_conversation_joins_the_living_one_once(world, monkeypatch, then, flatten):
+    monkeypatch.setenv(config.SMART_MERGE_FLATTEN_ENV, flatten)
+    living = _merged_by_a_person(world, then=then)
+    before = len(world.transcript(living))
+    for _ in range(2):
+        upload = _sync_chunk('wal-late', 10, minutes=1)
+        upload['transcript_segments'][0]['speaker_id_scope'] = 'sync:wal-late'  # Every sync upload names its file.
+        result, created, _ = _assign(world, upload, target_id='g1')
+        assert (result['id'], created) == (living, False)
+        assert len(world.transcript(living)) == before + 1
+    assert _visible(world) == [living]
+
+
+def test_late_audio_from_another_time_does_not_join_the_living_conversation(world):
+    living = _merged_by_a_person(world, then=('m',))
+    before = deepcopy(world.raw(living))
+    result, created, _ = _assign(world, _sync_chunk('wal-late', 60, minutes=1), target_id='g1')
+    assert (result['id'], created) == ('wal-late', True)
+    assert world.raw(living) == before
+
+
+@pytest.mark.parametrize('row_left', [True, False])
+def test_late_audio_is_refused_once_the_living_conversation_is_deleted(world, row_left):
+    living = _merged_by_a_person(world, then=('m',))
+    world.store.rows[('users', UID, 'deleted_conversations', living)] = {'conversation_id': living}
+    if not row_left:
+        del world.store.rows[_path(living)]
+    with pytest.raises(SyncAssignmentSuperseded):
+        _assign(world, _sync_chunk('wal-late', 10, minutes=1), target_id='g1')
+    assert _path('wal-late') not in world.store.rows
+
+
+@pytest.mark.parametrize('broken', ['loop', 'missing', 'too long'])
+def test_late_audio_is_matched_by_time_when_the_redirects_lead_nowhere(world, broken):
+    living = _merged_by_a_person(world, then=[f'm{i}' for i in range(20 if broken == 'too long' else 1)])
+    if broken == 'loop':
+        _tombstone(world, living, merged_into='g1')
+    if broken == 'missing':
+        del world.store.rows[_path(living)]
+    result, created, _ = _assign(world, _sync_chunk('wal-late', 10, minutes=1), target_id='g1')
+    assert (result['id'], created) == ('wal-late', True)
+
+
+@pytest.mark.parametrize('start,joins', [(60, 'wal-legacy'), (11, 'p')])
+def test_ordinary_target_hint_follows_the_chain_only_for_audio_of_that_time(world, start, joins):
     _ordinary_chain(world)
-    result, created, _ = _assign(world, _sync_chunk('wal-legacy', 60, minutes=1), target_id='g1')
-    assert result['id'] == 'wal-legacy'
-    assert created is True
+    result, created, _ = _assign(world, _sync_chunk('wal-legacy', start, minutes=1), target_id='g1')
+    assert (result['id'], created) == (joins, joins != 'p')
     assert world.raw('g1')['sync_merged_into'] == 'n'
     assert world.raw('n')['sync_merged_into'] == 'p'
 

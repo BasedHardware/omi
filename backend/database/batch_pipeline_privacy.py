@@ -33,6 +33,7 @@ from database import batch_privacy_cert as cert_module
 from database import batch_privacy_owner_cache as cert_storage
 from database.batch_privacy_projection_shadow import observe_authority_read
 from database import batch_privacy_negative_cache as negative_cache
+from database import merge_trail
 from database.privacy_ttl_cache import BoundedTTLCache, disabled as ttl_disabled, enabled as ttl_enabled, is_missing
 
 if TYPE_CHECKING:
@@ -983,7 +984,7 @@ def _verify_conversation_ids(
     for source_id in ids:
         conversation_id = source_id
         chain: dict[str, bool] = {}
-        redirected = False
+        redirected = by_mark = False
         while True:
             if conversation_id in chain:
                 raise BatchPrivacyBlocked('conversation_redirect_cycle')
@@ -997,10 +998,13 @@ def _verify_conversation_ids(
             if not conversation_id or '/' in conversation_id or len(conversation_id.encode()) > 256:
                 raise ValueError('bounded conversation document ID required')
             metrics.walked()
-            if read(
+            mark = read(
                 client.collection('users').document(uid).collection('deleted_conversations').document(conversation_id),
                 'deleted_conversations',
-            ).exists:
+            )
+            moved_to = merge_trail.marked_target(mark) if mark.exists else None
+            if mark.exists and moved_to is None:
+                merge_trail.refused('mark_without_target')
                 raise BatchPrivacyBlocked('conversation_deleted', conversation_id=conversation_id)
             conversation = read(
                 client.collection('users').document(uid).collection('conversations').document(conversation_id),
@@ -1027,11 +1031,19 @@ def _verify_conversation_ids(
                     and account_opted_out()
                 )
                 raise error
-            if redirected and not conversation.exists:
+            if by_mark and not conversation.exists and moved_to is None:
+                # The merged conversation was merged as well, which leaves only the merge's job.
+                moved_to = merge_trail.merged_target(transaction, uid, conversation_id, client=client)
+                if moved_to is None:
+                    merge_trail.refused('trail_ends')
+                    raise BatchPrivacyBlocked('conversation_deleted', conversation_id=conversation_id)
+            if moved_to is not None:
+                chain[conversation_id] = by_mark = True
+            if redirected and not conversation.exists and moved_to is None:
                 raise BatchPrivacyBlocked('conversation_redirect_missing')
-            if not row.get('deleted'):
+            if moved_to is None and not row.get('deleted'):
                 break
-            target = row.get('sync_merged_into')
+            target = moved_to or row.get('sync_merged_into')
             if not isinstance(target, str) or not target:
                 raise BatchPrivacyBlocked('conversation_deleted', conversation_id=conversation_id)
             # Server-owned redirects are expected. Follow the target in this

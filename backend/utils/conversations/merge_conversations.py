@@ -27,7 +27,7 @@ from google.api_core import exceptions as google_exceptions
 
 import database.conversations as conversations_db
 from database.record_audio import fence_record_audio_removal
-from database import conversation_tombstones, conversations_v3_backfill_runs
+from database import conversation_tombstones, conversations_v3_backfill_runs, merged_sources
 from database.conversation_merge_policy import UploadPending, source_has_merge_receipt
 from database._client import db as firestore_db
 from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
@@ -1151,6 +1151,9 @@ def delete_conversation_with_sync_sources(
         if conversation_row is not None
         else read_product_conversation(conversations_db.get_conversation, uid, conversation_id) or {}
     )
+    # A listed source that has moved on to another conversation stays, with its row and its files.
+    listed = row.get('sync_merged_from') or []
+    row = {**row, 'sync_merged_from': merged_sources.claim(uid, conversation_id, listed, merged_into=merged_into)}
     # A stopped attempt can have a prior before the row is stamped. Use the requested ID even
     # on a retry without row metadata, and purge the known lineage before deleting its rows.
     _purge_rederive_priors(uid, [conversation_id, *(row.get('sync_merged_from') or [])])

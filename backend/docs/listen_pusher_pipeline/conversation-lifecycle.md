@@ -293,7 +293,10 @@ A merge keeps the earlier conversation's id. One transaction appends the new
 transcript on the survivor's absolute timeline and turns the new row into the
 sync bridge's redirect tombstone (`deleted`, `discarded`, `sync_merged_into`),
 so the listen `memory_created` event for it carries `discarded=true`, detail
-reads redirect to the survivor, and the survivor's deletion purges it. The new
+reads redirect to the survivor, and the survivor's deletion purges it. Deleting
+a conversation follows each listed source's redirects first: a source that has
+moved on to another living conversation stays whole, and one whose redirects
+break off stays and is counted (`database/merged_sources.py`). The new
 conversation's own derived effects never run; the donor's search/vector rows
 are retracted through the sync bridge seam, retained audio is copied when the
 survivor keeps cloud audio, and the survivor is reprocessed once per merge
@@ -316,9 +319,10 @@ user-managed rejects the absorb with no writes; the decision-time
 commit. An explicit sync target carrying `sync_merged_into` resolves in one
 hop inside the assignment transaction only when the row is smart-merge
 lineage (a smart-merge donor tombstone or a redirect to a smart-merge
-survivor); ordinary sync tombstones keep the prior temporal fallback — a
-deleted or discarded survivor supersedes, a longer chain or cycle conflicts —
-so late uploads land on the survivor. Bridge cleanup and the flattened ancestors' transfer, retraction
+survivor), where a deleted or discarded survivor supersedes and a longer chain
+or cycle conflicts. Any other merged target is followed to its living
+conversation and used only for audio of its time and device, else the temporal
+fallback applies — so late uploads land on the survivor. Bridge cleanup and the flattened ancestors' transfer, retraction
 and audio copy finish on the donor marker's persisted count even after the
 flag is off. Absorbs and bounded rejection reasons count in
 `omi_conversation_smart_merge_flatten_total`; the audit sibling carries the
