@@ -68,3 +68,40 @@ describe('insights day buckets', () => {
     expect(summary?.currentStreak).toBe(2);
   });
 });
+
+function tagged(tag: string, daysAgo: number, count: number): Memory[] {
+  const at = new Date();
+  at.setDate(at.getDate() - daysAgo);
+  return Array.from(
+    { length: count },
+    (_, index) =>
+      ({ ...memory(at, `${tag}-${daysAgo}-${index}`), tags: [tag] } as unknown as Memory),
+  );
+}
+
+describe('insights tags', () => {
+  it('lists a topic that was not mentioned at all this month as fading', () => {
+    const { fadingTags } = computeInsights([
+      ...tagged('guitar', 45, 4),
+      ...tagged('tea', 1, 1),
+    ]);
+    expect(fadingTags.map((tag) => tag.tag)).toEqual(['guitar']);
+    expect(fadingTags[0]).toMatchObject({ recentCount: 0, priorCount: 4, change: -100 });
+  });
+
+  it.each([
+    ['startup', 'work'],
+    ['friends', 'social'],
+    ['team meeting', 'work'],
+    ['work_trip', 'work'],
+    ['ai', 'learning'],
+  ])('puts %s in %s', (tag, category) => {
+    const { lifeBalance } = computeInsights(tagged(tag, 1, 1));
+    expect(lifeBalance.find((row) => row.rawCount > 0)?.category).toBe(category);
+  });
+
+  it.each(['email', 'smart', 'personal', 'homework'])('leaves %s out', (tag) => {
+    const { lifeBalance } = computeInsights(tagged(tag, 1, 1));
+    expect(lifeBalance.every((row) => row.rawCount === 0)).toBe(true);
+  });
+});

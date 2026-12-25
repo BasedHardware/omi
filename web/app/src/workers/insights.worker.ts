@@ -191,7 +191,12 @@ function categorizeTag(tag: string): LifeCategory | null {
 
   for (const [category, keywords] of Object.entries(LIFE_CATEGORIES)) {
     for (const keyword of keywords) {
-      if (lowerTag.includes(keyword.toLowerCase())) {
+      // Whole words only, so "art" does not match "startup" or "ai" match "email".
+      const word = new RegExp(
+        `(?<![\\p{L}\\p{N}])${keyword.toLowerCase()}(s|es|ing)?(?![\\p{L}\\p{N}])`,
+        'u',
+      );
+      if (word.test(lowerTag)) {
         return category as LifeCategory;
       }
     }
@@ -374,7 +379,8 @@ function computeInsights(memories: Memory[]) {
     daysSinceLastMention?: number;
   }> = [];
 
-  for (const [tag, recentCount] of recentTagCounts.entries()) {
+  for (const tag of new Set([...recentTagCounts.keys(), ...priorTagCounts.keys()])) {
+    const recentCount = recentTagCounts.get(tag) || 0;
     const priorCount = priorTagCounts.get(tag) || 0;
     const totalCount = tagCounts.get(tag) || 0;
 
