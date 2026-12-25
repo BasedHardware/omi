@@ -1,0 +1,4 @@
+{
+  "change": "When a task linked to Apple Reminders is changed in both apps, the Reminders version now wins, and un-ticking a finished reminder reopens its task in Omi",
+  "platforms": ["ios"]
+}
