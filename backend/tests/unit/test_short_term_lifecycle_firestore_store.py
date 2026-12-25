@@ -6,7 +6,6 @@ from jobs.short_term_lifecycle_worker import (
     FirestoreShortTermLifecycleTransitionStore,
     ShortTermLifecycleTransitionRecord,
     fetch_expired_short_term_memory_items_firestore,
-    fetch_expiry_urgent_short_term_memory_items_firestore,
     run_short_term_lifecycle_firestore,
 )
 import jobs.short_term_lifecycle_worker as lifecycle_worker
@@ -378,55 +377,6 @@ def test_fetch_expired_short_term_memory_items_firestore_applies_bounded_limit_b
     assert payload['memory_item_id'] == 'a-stale-short-term'
     assert payload['default_access_allowed'] is False
     assert payload['archive_default_visible'] is False
-
-
-def test_fetch_expiry_urgent_short_term_items_is_global_policy_ordered_and_bounded():
-    db_client = _FirestoreFake()
-    now = datetime(2026, 6, 19, 12, 0, tzinfo=timezone.utc)
-    deadline = now + timedelta(hours=24)
-    earliest = _memory_item(
-        'earliest',
-        captured_at=now - timedelta(hours=36),
-        uid='u2',
-        expires_at=now + timedelta(hours=4),
-    )
-    legacy_policy_expiry = _memory_item(
-        'legacy-policy-expiry',
-        captured_at=now - timedelta(hours=25),
-        expires_at=now + timedelta(days=29),
-    )
-    not_urgent = _memory_item('not-urgent', captured_at=now - timedelta(hours=1))
-    blocked_with_terminal_review = _memory_item(
-        'blocked-with-terminal-review',
-        captured_at=now - timedelta(hours=40),
-        processing_state=ProcessingState.blocked,
-        promotion={'route': 'review'},
-    )
-    db_client.docs = {
-        f'users/{item.uid}/memory_items/{item.memory_id}': _stored_item(item)
-        for item in (not_urgent, blocked_with_terminal_review, legacy_policy_expiry, earliest)
-    }
-
-    items = fetch_expiry_urgent_short_term_memory_items_firestore(
-        db_client=db_client,
-        deadline=deadline,
-        limit=2,
-    )
-
-    assert [(item.uid, item.memory_id) for item in items] == [
-        ('u2', 'earliest'),
-        ('u1', 'legacy-policy-expiry'),
-    ]
-    assert db_client.stream_order_fields == [['expires_at', 'memory_id'], ['captured_at', 'memory_id']]
-    assert db_client.stream_selected_fields == [
-        ('uid', 'memory_id', 'tier', 'status', 'processing_state', 'captured_at', 'expires_at'),
-        ('uid', 'memory_id', 'tier', 'status', 'processing_state', 'captured_at', 'expires_at'),
-    ]
-    assert all(
-        ('processing_state', 'in', [ProcessingState.pending.value, ProcessingState.processed.value]) in filters
-        for filters in db_client.stream_filters
-    )
-    assert all(limit == 2 for limit in db_client.stream_limits)
 
 
 def test_ineligible_earlier_ids_cannot_starve_expired_short_term_work_at_the_query_cap():

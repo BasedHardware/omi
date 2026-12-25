@@ -360,13 +360,6 @@ _driver(
     serving=False,
 )
 _driver(
-    'jobs.short_term_lifecycle_worker.fetch_expiry_urgent_short_term_memory_items_firestore',
-    base={'deadline': T1},
-    neutrals={'limit': LIMIT},
-    profile='maintenance-global-expiry',
-    serving=False,
-)
-_driver(
     'utils.memory.canonical_graph._read_canonical_graph_page_once',
     base={'uid': UID, 'limit': 25},
     domains={'cursor': [None, 'resumed']},
