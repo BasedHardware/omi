@@ -69,7 +69,7 @@ Always get consent when recording others, and be mindful of local recording laws
 | Hinges | For frame assembly | Standard glasses hinges |
 
 <Note>
-The current design does not include a switch. See the contribution section for how you can help improve this.
+The parts list does not include a power button, but the firmware expects one: a momentary button between A0 (GPIO1) and ground. Hold it for 2 seconds to turn the device off, and press it to wake it.
 </Note>
 
 ## Software setup
@@ -157,7 +157,8 @@ The current design does not include a switch. See the contribution section for h
        https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
        ```
     3. Go to **Tools → Board → Boards Manager**
-    4. Search for `esp32` and install the latest version
+    4. Search for `esp32` and install the core version given in the [firmware readme](https://github.com/BasedHardware/omi/blob/main/omiGlass/firmware/readme.md#install-the-board). Newer major versions do not build this code.
+    5. Install the two Opus libraries listed in the same readme
   </Step>
   <Step title="Select board and port">
     1. Select port (likely COM3 or higher) at the top of Arduino IDE

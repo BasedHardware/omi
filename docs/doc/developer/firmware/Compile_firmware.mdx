@@ -42,9 +42,10 @@ Build firmware from source to customize your Omi device. To install the latest r
   </Step>
 
   <Step title="Open the application" icon="folder-open">
-    1. Open the **nRF Connect Extension** panel in VS Code
-    2. Click **Open an existing application**
-    3. Navigate to `omi/firmware/omi` (consumer) or `omi/firmware/devkit` (DevKit)
+    1. Open the `omi/firmware` folder in VS Code. From the repository root, nRF Connect does not find the custom CV1 board.
+    2. Open the **nRF Connect Extension** panel
+    3. Click **Open an existing application**
+    4. Navigate to `omi/firmware/omi` (consumer) or `omi/firmware/devkit` (DevKit)
   </Step>
 
   <Step title="Add build configuration" icon="sliders">
@@ -71,11 +72,14 @@ Build firmware from source to customize your Omi device. To install the latest r
     and turn **sysbuild** on. The preset sets the board and `CONF_FILE=omi.conf`;
     it does not enable sysbuild.
 
-    Or, from the west workspace `omi/firmware/v2.9.0`, after
-    `cp ../omi/omi.conf ../omi/prj.conf`:
+    Or build from a west workspace at `omi/firmware/v2.9.0`. The workspace is
+    not in the repository; [BUILD.md](https://github.com/BasedHardware/omi/blob/main/omi/firmware/omi/BUILD.md) shows how to create it.
+    Do not copy `omi.conf` to `prj.conf`: the copy goes stale when you edit `omi.conf`.
+    From that folder, run:
 
     ```bash
-    west build -b omi/nrf5340/cpuapp ../omi --sysbuild -d build --pristine always -- -DBOARD_ROOT=..
+    west build -b omi/nrf5340/cpuapp ../omi --sysbuild -d build --pristine always \
+      -- -DBOARD_ROOT="$(cd .. && pwd)" -Domi_CONF_FILE="$(cd ../omi && pwd)/omi.conf"
     ```
     </Warning>
 
@@ -105,7 +109,13 @@ Build firmware from source to customize your Omi device. To install the latest r
   </Step>
 
   <Step title="Flash the device" icon="bolt">
-    For CV1, prefer the OTA package. For authorized wired recovery, use the
+    For CV1, prefer the OTA package. In the Omi app, connect the device, open
+    **Settings → Developer Settings → Flash Custom Firmware**, and pick your
+    `dfu_application.zip`. Do not raise the firmware version for a test build:
+    the bootloader then refuses every lower version over Bluetooth. See the
+    [version rules](https://github.com/BasedHardware/omi/blob/main/omi/firmware/omi/BUILD.md#version--downgrade-rules-iterating-over-ble-without-swd).
+
+    For authorized wired recovery, use the
     validated release app-core image with its qualified bootloader; back up
     first and verify readback. Do not use the IDE's all-domain Flash command. For DevKit, use the UF2 output.
     Follow the [Flash Device](/doc/get_started/Flash_device) guide for your device.

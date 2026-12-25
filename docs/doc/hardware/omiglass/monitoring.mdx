@@ -1,314 +1,99 @@
 ---
 title: "Monitoring and testing"
 icon: "chart-line"
-description: "Monitor serial logs and test your omiGlass device"
+description: "Read the serial log and test your omiGlass device"
 ---
 
-After flashing the firmware, you can monitor your device's activity, check battery status, and test functionality using the serial monitor.
+After you flash the firmware, use the serial monitor to check that the device starts, connects, and reads its battery.
 
 ## Connect to the serial monitor
 
-Use PlatformIO's device monitor to view real-time logs from your omiGlass:
+Run PlatformIO's device monitor from `omiGlass/firmware`:
 
 ```bash
 platformio device monitor --baud 115200
 ```
 
-<Info>
-The serial monitor connects to your device and displays debug logs, status messages, and allows you to send commands.
-</Info>
-
-**Alternative: specify the port**
-
-If you have multiple devices connected:
+If you have more than one device connected, list the ports and pick one:
 
 ```bash
-# macOS/Linux
-platformio device monitor -p /dev/cu.usbserial-XXXX -b 115200
-
-# Or shorter version
-pio device monitor --baud 115200
+platformio device list
+platformio device monitor -p <port> -b 115200
 ```
 
 <Tip>
-To exit the serial monitor, press `Ctrl+C`
+To exit the serial monitor, press `Ctrl+C`.
 </Tip>
 
-## Available serial commands
+The log is output only. The firmware does not read serial commands, so typing in the monitor does nothing.
 
-Once connected to the serial monitor, you can type these commands to interact with your device:
+## What the log shows
 
-### Quick status check
+| Line | Meaning |
+|------|---------|
+| `BLE initialized and advertising started.` | The device can be found by the app |
+| `Setup complete.` | Startup finished |
+| `>>> BLE Client connected.` | The app connected |
+| `Camera initialized successfully.` | The camera started. The camera and microphone run only while the app is connected. |
+| `Photo captured: <n> bytes.` | A photo was taken. Photos use the fixed interval in `config.h`. |
+| `Battery: <v>V (<n>%)` | Battery reading, repeated about every 20 seconds |
 
-```
-status
-```
-
-Shows current battery level, connection status, and device state.
-
-**Example output:**
-```
-Battery: 85% (4.1V)
-Status: Connected
-Camera: Ready
-BLE: Active
-```
-
-### Battery monitoring commands
-
-<CardGroup cols={2}>
-  <Card title="Charging status" icon="battery-bolt">
-    Monitor charging progress in real time
-  </Card>
-  <Card title="Runtime calculator" icon="clock">
-    See how long your glasses will last
-  </Card>
-</CardGroup>
-
-#### Charging status monitor
-
-```
-charging
-```
-
-Takes 10 readings over 20 seconds and displays charging status:
-
-- **CHARGING** (>4.1V): Actively charging
-- **CHARGED** (3.9-4.1V): Good charge level
-- **LOW** (3.7-3.9V): Needs charging
-- **CRITICAL** (&lt;3.7V): Check connections
-
-**Example output:**
-```
-Reading 1/10: 4.15V - CHARGING
-Reading 2/10: 4.18V - CHARGING
-Reading 3/10: 4.20V - CHARGING
-...
-Average: 4.18V - Battery is charging normally
-```
-
-#### Battery runtime calculator
-
-```
-runtime
-```
-
-Shows estimated runtime for different usage scenarios based on current charge level.
-
-**Example output:**
-```
-Current Battery: 85% (4.1V)
-
-Estimated Runtime:
-- Heavy Use (continuous photos): 5-6 hours
-- Normal Use (mixed usage): 7-9 hours
-- Light Use (mostly idle): 10-12 hours
-```
-
-#### Charge time calculator
-
-```
-chargetime
-```
-
-Calculates estimated time to reach full charge from current level.
-
-**Example output:**
-```
-Current Battery: 45% (3.85V)
-
-Estimated Charging Time:
-- To 80%: 25 minutes
-- To 90%: 45 minutes
-- To 100%: 60 minutes
-```
-
-#### Continuous monitor
-
-```
-monitor
-```
-
-Enables continuous monitoring with readings every 5 seconds. Type any command to stop.
-
-**Example output:**
-```
-[12:30:45] Battery: 82% (4.08V) | Status: Connected
-[12:30:50] Battery: 82% (4.08V) | Status: Connected
-[12:30:55] Battery: 83% (4.09V) | Status: Connected
-...
-```
-
-<Note>
-Press any key and hit Enter to stop continuous monitoring.
-</Note>
-
-## Battery status reference
-
-### Voltage levels and charging times
-
-| Voltage Range | Battery % | Status | Time to Full (USB) |
-|---------------|-----------|--------|-------------------|
-| 4.2V - 4.3V | 100% | Fully charged | 0 minutes |
-| 4.0V - 4.2V | 80-100% | Good charge | 15-20 minutes |
-| 3.8V - 4.0V | 20-80% | Moderate | 30-60 minutes |
-| 3.7V - 3.8V | 0-20% | Low battery | 60-90 minutes |
-| 3.5V - 3.7V | Critical | Very low | 90+ minutes |
-| Under 3.5V | Critical | Unsafe | Check hardware |
-
-<Warning>
-Do not let the battery drop below 3.5V as it may damage the Li-ion cells.
-</Warning>
-
-### Battery life estimates
-
-Based on dual 250mAh batteries (500mAh total):
-
-| Usage Pattern | Runtime | Description |
-|---------------|---------|-------------|
-| **Heavy use** | **6-7 hours** | Continuous photo capture, always active |
-| **Normal use** | **8-10 hours** | Mixed usage: 60% active, 30% standby, 10% sleep |
-| **Light use** | **12-15 hours** | Mostly connected but idle, occasional photos |
-
-**Current consumption:**
-- Active mode: ~80mA (camera + BLE + processing)
-- Standby mode: ~40mA (BLE connected, camera off)
-- Sleep mode: ~2mA (deep sleep, button wake-up)
-
-## Testing your device
-
-### Basic functionality test
+## Test your device
 
 <Steps>
-  <Step title="Connect to the serial monitor">
-    ```bash
-    platformio device monitor --baud 115200
-    ```
-  </Step>
-
-  <Step title="Check status">
-    Type `status` in the serial monitor and verify:
-    - Battery percentage is displayed
-    - Device reports as ready
-    - BLE status shows as active
-  </Step>
-
-  <Step title="Test battery monitoring">
-    Type `charging` to verify battery readings are accurate and stable.
+  <Step title="Check startup">
+    Open the serial monitor, press the reset button on the board, and wait for `Setup complete.`
   </Step>
 
   <Step title="Connect to the app">
-    Open the Omi app and verify:
-    - Device appears in Bluetooth scan
-    - Connection is successful
-    - Battery level displays in app
+    Open the Omi app and connect. The status LED blinks slowly while disconnected and stays on while connected.
+  </Step>
+
+  <Step title="Check the camera and battery">
+    Confirm that the log shows `Camera initialized successfully.` and a battery reading close to the voltage on your multimeter. The app shows the same percentage.
   </Step>
 </Steps>
 
-## Charging your omiGlass
+## Battery reading
 
-### Hardware setup
+The firmware reads the battery through a voltage divider on pin **A1 (GPIO2)**. Pin A0 is the power button, so do not wire the divider there.
 
-- **Batteries:** Dual 250mAh Li-ion batteries (500mAh total, 3.7V-4.3V range)
-- **Charging method:** Connect USB-C cable to ESP32-S3 board
-- **Charging LED:** On-board LED indicates status
+`VOLTAGE_DIVIDER_RATIO` in [`config.h`](https://github.com/BasedHardware/omi/blob/main/omiGlass/firmware/src/config.h) converts the pin voltage to the battery voltage. Set it for your own resistors, then compare the log with a multimeter. If the ratio is too high, the device always shows 100%.
 
-### Charging process
+The percentage is a straight line between `BATTERY_MIN_VOLTAGE` (0%) and `BATTERY_MAX_VOLTAGE` (100%) in the same file.
 
-<Steps>
-  <Step title="Connect the USB-C cable">
-    Plug the USB-C cable into the ESP32-S3 board and your computer or charger.
-  </Step>
+<Warning>
+The firmware does not turn the device off when the battery is low. Charge it before it runs down, or use a battery with a protection circuit.
+</Warning>
 
-  <Step title="Check the LED status">
-    - **Red LED** = Charging in progress
-    - **Green LED** = Fully charged
-  </Step>
-
-  <Step title="Monitor progress">
-    Use the `charging` command to verify charging is progressing normally:
-    ```
-    charging
-    ```
-  </Step>
-
-  <Step title="Charging time">
-    - USB 2.0 port: ~1-1.5 hours full charge
-    - USB 3.0 port: ~45-60 minutes
-    - USB-C port: ~30-45 minutes
-  </Step>
-</Steps>
+To charge, connect a USB-C cable to the XIAO board.
 
 ## Troubleshooting
 
 <AccordionGroup>
   <Accordion title="No serial output">
-    **Problem:** Serial monitor connects but shows no output.
-
-    **Solutions:**
-    - Verify baud rate is 115200
-    - Press the reset button on the ESP32 to restart
-    - Try a different USB port or cable
-    - Check the firmware flashed successfully
+    - Press the reset button on the board to restart it
+    - Try a different USB port, or a cable that carries data
+    - Check that the firmware flashed successfully
   </Accordion>
 
-  <Accordion title="Battery shows 0% or 100% always">
-    **Problem:** Battery percentage doesn't change or shows incorrect values.
-
-    **Solutions:**
-    - Check voltage divider connections (A0 pin)
-    - Verify battery is properly connected
-    - Use `status` command to check raw voltage reading
-    - Ensure resistor values are correct (169kΩ and 110kΩ)
+  <Accordion title="Battery always shows 0% or 100%">
+    - Check that the voltage divider is on A1 (GPIO2), not A0
+    - Check that `VOLTAGE_DIVIDER_RATIO` matches your resistors
+    - Compare the voltage in the log with a multimeter
   </Accordion>
 
   <Accordion title="Device won't charge">
-    **Problem:** Battery voltage doesn't increase when connected to charger.
-
-    **Solutions:**
-    - Verify USB cable supports data and charging
-    - Check charging LED on ESP32-S3 board
-    - Try different USB port or charger
-    - Verify battery connections are secure
-    - Use `charging` command to monitor voltage over time
+    - Try a different USB cable, port, or charger
+    - Check the battery connections
+    - Watch the voltage in the serial log over time
   </Accordion>
 
-  <Accordion title="Inconsistent readings">
-    **Problem:** Battery readings fluctuate significantly.
-
-    **Solutions:**
-    - Check for loose connections in voltage divider circuit
-    - Verify A0 pin is properly connected
-    - Use `charging` command to take multiple readings
-    - Ensure battery is properly secured
+  <Accordion title="Battery readings jump around">
+    - Check the voltage divider for loose connections
+    - Check that the battery is secure
   </Accordion>
 </AccordionGroup>
-
-## Best practices
-
-### Charging best practices
-
-- **Charge when battery drops below 20%** (3.8V)
-- **Don't let battery go below 3.5V** (damages Li-ion cells)
-- **Charge in moderate temperatures** (10°C-40°C)
-- **Use quality USB-C charger** (5V, 1A minimum)
-
-### Battery life optimization
-
-- **Avoid complete discharge** (stop using at 3.7V)
-- **Charge regularly** (don't leave dead for days)
-- **Store at 50% charge** if not using for weeks
-- **Optimize usage patterns:**
-  - Use light sleep mode when possible
-  - Reduce photo frequency for all-day use
-  - Disconnect when not needed to save power
-
-### Monitoring schedule
-
-- **Before use:** Quick `status` check
-- **During long sessions:** Periodic `status` checks
-- **While charging:** Use `charging` command to verify progress
-- **For troubleshooting:** Use `monitor` for continuous tracking
 
 ## Next steps
 

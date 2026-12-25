@@ -63,7 +63,7 @@ The Omi Consumer is fully open source. All design files needed to study, modify,
 | [`mechanical/assemblies/`](https://github.com/BasedHardware/omi/tree/main/omi/hardware/consumer/mechanical/assemblies) | Full device and charger assembly |
 | [`mechanical/parts/`](https://github.com/BasedHardware/omi/tree/main/omi/hardware/consumer/mechanical/parts) | Individual parts by process |
 | [`mechanical/drawings/`](https://github.com/BasedHardware/omi/tree/main/omi/hardware/consumer/mechanical/drawings) | 2D technical drawings |
-| [`assembly/`](https://github.com/BasedHardware/omi/tree/main/omi/hardware/consumer/assembly) | Assembly photos and instructions |
+| [`assembly/`](https://github.com/BasedHardware/omi/tree/main/omi/hardware/consumer/assembly) | Assembly photos |
 | [`packaging/`](https://github.com/BasedHardware/omi/tree/main/omi/hardware/consumer/packaging) | Retail packaging CAD and photos |
 
 ## Build journey
@@ -131,10 +131,10 @@ The Omi Consumer is fully open source. All design files needed to study, modify,
     Follow the [assembly reference](/doc/hardware/consumer/assembly) to combine PCB, battery, enclosure, and magnets into the final device.
   </Step>
   <Step title="Flash and test">
-    Flash firmware via SWD debug port using a J-Link or nRF DK. Follow the [firmware compilation guide](/doc/developer/firmware/Compile_firmware).
+    Flash firmware through the SWD debug port with a J-Link. Follow the [CV1 bootloader procedure](https://github.com/BasedHardware/omi/blob/main/omi/firmware/docs/cv1-bootloader.md), not the IDE's Flash command. The release image alone is not enough for a blank board, and the repo has no public procedure for programming one.
 
     <Check>
-    **Verification checklist:** BLE advertising visible in nRF Connect app, both microphones recording audio, Wi-Fi scanning networks, IMU reporting orientation, LED cycling RGB, charger detecting dock contact.
+    **Verification checklist:** BLE advertising visible in nRF Connect app, both microphones recording audio, LED lit, charger detecting dock contact. The current firmware does not enable Wi-Fi or motion reporting, so you cannot check those with it.
     </Check>
   </Step>
 </Steps>

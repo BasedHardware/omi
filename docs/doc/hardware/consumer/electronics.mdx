@@ -86,7 +86,7 @@ The Omi uses three interconnected PCBs:
 
 ## How to order PCBs
 
-Upload the Gerber ZIP to any PCB manufacturer. Use the exact specs below per board:
+Upload the Gerber ZIP to any PCB manufacturer. For the mainboard, use `omi2-mainboard-v1.2-gerbers.zip`; the other ZIP in that folder is an earlier export. Use the exact specs below per board:
 
 | Parameter | Mainboard | Charger Board | FPC |
 |-----------|-----------|---------------|-----|
@@ -100,7 +100,7 @@ Upload the Gerber ZIP to any PCB manufacturer. Use the exact specs below per boa
 | Copper Weight | 1 oz outer, 1/3 oz inner | 1 oz | 1 oz |
 
 <Warning>
-The mainboard has blind vias (L1-L2, L3-L4) and buried vias (L2-L3). Confirm your fab supports these before ordering. Total 414 drill hits including 159 blind + 55 buried vias.
+The mainboard has blind vias (L1-L2, L3-L4) and buried vias (L2-L3). Confirm your fab supports these before ordering. Total 414 drill hits including 176 blind + 55 buried vias.
 </Warning>
 
 <Tip>
@@ -118,15 +118,19 @@ Use **ENIG** surface finish for all boards. HASL causes bridging on the nRF5340 
     Check for solder bridges on QFN pads with a microscope or loupe. Verify all passives are placed correctly (check orientation of polarized capacitors).
   </Step>
   <Step title="Power rails">
-    Connect bench supply (set to 3.7V, current limit 100mA). Measure VBAT (3.7V at battery input), VDD_nRF (1.0V for nRF5340 core), and VDDH (3.3V for nRF5340 I/O).
+    Connect bench supply (set to 3.7V, current limit 100mA). Measure VBAT (3.7V at battery input) and VDD_3V3 (3.3V at TP10). VDD_3V3 feeds both the VDD and VDDH pins of the nRF5340.
 
     <Warning>If current draw exceeds 50mA before firmware flash, disconnect immediately. This is likely a short.</Warning>
   </Step>
   <Step title="Flash firmware">
-    Connect SWD debugger (J-Link or nRF DK). Flash using nRF Connect SDK. See [firmware guide](/doc/developer/firmware/Compile_firmware).
+    Connect a J-Link to the SWD pads. Follow the [CV1 bootloader procedure](https://github.com/BasedHardware/omi/blob/main/omi/firmware/docs/cv1-bootloader.md).
+
+    <Warning>
+    Do not use the nRF Connect Flash command or flash a stock bootloader or raw build output. The release image alone is not enough for a blank board, and the repo has no public procedure for programming one.
+    </Warning>
   </Step>
   <Step title="Verify BLE">
-    Open nRF Connect mobile app. The device should appear advertising as "Omi". If not, check 32MHz crystal and antenna matching network.
+    Open nRF Connect mobile app. The device should appear as `Omi XXXX`, where `XXXX` is the end of its serial number. If not, check 32MHz crystal and antenna matching network.
   </Step>
 </Steps>
 
@@ -137,10 +141,10 @@ Use **ENIG** surface finish for all boards. HASL causes bridging on the nRF5340 
     Check BQ25101 output (3.7-4.2V). Verify TPS628438 buck converter has correct input. Look for solder bridges on QFN pads with microscope. Measure resistance between VCC and GND. It should be more than 1k ohm before power.
   </Accordion>
   <Accordion title="No BLE advertising" icon="bluetooth">
-    Verify 32MHz crystal is soldered (not just tacked). Check 32.768kHz crystal for RTC. Measure nRF5340 VDDH (should be 3.3V) and VDD (1.0V). Check antenna trace and matching network.
+    Verify 32MHz crystal is soldered (not just tacked). Check 32.768kHz crystal for RTC. Measure VDD_3V3 at TP10 (should be 3.3V). Check antenna trace and matching network.
   </Accordion>
   <Accordion title="No Wi-Fi scan results" icon="wifi">
-    nRF7002 requires its own 40MHz crystal. Check BUCKA/BUCKB rails. Verify SPI connection between nRF5340 and nRF7002. Wi-Fi requires firmware support enabled.
+    nRF7002 requires its own 40MHz crystal. Check the VDD_BUCK rail. Verify the QSPI connection between nRF5340 and nRF7002. The current firmware does not enable Wi-Fi, so no results is normal.
   </Accordion>
   <Accordion title="Poor or no audio" icon="microphone">
     T5838 microphones are top-port. Verify sound inlet faces the enclosure acoustic holes. Check PDM clock (1-3.25MHz) and data lines. Both mics must be in the correct PDM channel (L/R).

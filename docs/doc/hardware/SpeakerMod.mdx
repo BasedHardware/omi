@@ -143,7 +143,7 @@ ones:
 
 | Symbol | Status | Notes |
 | :--- | :--- | :--- |
-| `CONFIG_I2S`, `CONFIG_I2S_NRFX` | Exists (Zephyr) | The I2S driver. Used by the DevKit 2 build. |
+| `CONFIG_I2S`, `CONFIG_I2S_NRFX` | Exists (Zephyr) | The I2S driver. Enabled in the DevKit 2 and CV1 builds, but only DevKit 2 uses it. |
 | `CONFIG_AUDIO` | Exists (Zephyr) | Audio subsystem. In Omi it is used for **microphone capture**, not playback. |
 | `CONFIG_OMI_ENABLE_SPEAKER` | Exists (Omi) | Omi's own speaker switch, defined in the firmware `Kconfig`. This is the option to enable, not `CONFIG_SPEAKER`. |
 | `CONFIG_AUDIO_CODEC_NONE` | **Does not exist** | Not present anywhere in the firmware tree. Ignore it if you encounter it in older drafts of this page. |

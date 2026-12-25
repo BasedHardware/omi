@@ -79,10 +79,10 @@ The device consists of these main assemblies:
       <Step title="Install the PCB into the frame">
         Place the mainboard PCB into the SLA frame on the mounting posts. Board should sit flat with no rocking. Connect the FPC cable to the board-to-board connector.
 
-        <Warning>The FPC connector is fragile. Lift the latch before inserting, then press down firmly to lock. Do not force it.</Warning>
+        <Warning>The board-to-board connector is fragile and has no latch. Line it up, then press straight down. Do not force it.</Warning>
       </Step>
       <Step title="Connect the battery and motor">
-        Plug in the 150mAh LiPo battery. Route the cable to avoid pinching. Attach the vibration motor with double-sided tape.
+        Solder the 150mAh LiPo battery leads to the board. There is no battery connector. Positive goes to TP12 and negative to TP13, side by side on the front of the board. Solder the vibration motor leads to TP6 and TP7, and attach the motor with double-sided tape. Route the wires to avoid pinching.
 
         <Warning>**Battery polarity is critical.** Reversed polarity will destroy the BQ25101 charger IC and may cause thermal runaway. Verify polarity with a multimeter before connecting.</Warning>
       </Step>
@@ -107,13 +107,13 @@ The device consists of these main assemblies:
       <Step title="Final device QA">
         Power on the device and run through the verification checklist:
         - BLE advertising visible in nRF Connect
-        - Both microphones recording (test with firmware audio loopback)
-        - Wi-Fi scanning networks
-        - IMU reporting orientation changes
-        - LED cycling RGB colors
-        - Charger dock making contact and charging
+        - Both microphones recording (record in the Omi app and listen back)
+        - LED lit: red when disconnected, blue when connected (red blinks until the app has set the clock)
+        - Charger dock making contact and charging (green light)
 
-        <Check>All 6 checks must pass before packaging.</Check>
+        <Check>All checks must pass before packaging.</Check>
+
+        The current firmware does not enable Wi-Fi or motion reporting, so it cannot test those parts.
       </Step>
       <Step title="Package the device">
         Place device in foam insert, close the packaging case. The foam inserts protect the device during shipping.

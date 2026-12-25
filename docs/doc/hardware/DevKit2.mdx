@@ -10,7 +10,7 @@ description: "The second Omi dev kit: a Xiao nRF52840 necklace with a removable 
 
 ## Overview
 
-DevKit 2 is a necklace-form-factor dev kit built on the Seeed Xiao nRF52840 (Sense). It streams audio to the Omi app over BLE and, unlike DevKit 1, can record standalone to a **removable microSD card** (FAT/exFAT; bring your own card) and sync through the app afterwards. It has a small speaker and a 250 mAh 1S LiPo battery charged over USB-C.
+DevKit 2 is a necklace-form-factor dev kit built on the Seeed Xiao nRF52840 (Sense). It streams audio to the Omi app over BLE and, unlike DevKit 1, can record standalone to a **removable microSD card** (FAT/exFAT; bring your own card) and sync through the app afterwards. The DevKit 2 firmware does not finish starting without a card, so insert one before you power it on. It has a small speaker and a 250 mAh 1S LiPo battery charged over USB-C.
 
 | Component | Specification |
 |-----------|---------------|
@@ -65,20 +65,20 @@ Boot briefly blinks red, green, blue, then white.
 
 ## Testing device storage over BLE
 
-Standalone recordings land on the microSD card as `audio/a01.txt`, `audio/a02.txt`, and so on. The app imports them automatically when it reconnects. To read or clear them yourself, use the storage service:
+Standalone recordings are appended to one file on the microSD card, `audio/a01.txt`. The app imports them automatically when it reconnects. To read or clear them yourself, use the storage service:
 
 | Characteristic | UUID | Use |
 |----------------|------|-----|
 | Command | `30295781-4301-EABD-2904-2849ADFEAE43` | Subscribe to notifications, then write commands |
-| File sizes | `30295782-4301-EABD-2904-2849ADFEAE43` | Read two little-endian 32-bit file sizes (8 bytes) |
+| File size | `30295782-4301-EABD-2904-2849ADFEAE43` | Read two little-endian 32-bit values (8 bytes): the size of file 1, then the saved read offset |
 
-Commands are 6 bytes, `[command, file, offset_1, offset_2, offset_3, offset_4]`, with a big-endian byte offset. A 2-byte `[command, file]` form leaves the offset at zero. File numbers start at 1.
+Commands are 6 bytes, `[command, file, offset_1, offset_2, offset_3, offset_4]`, with a big-endian byte offset. A 2-byte `[command, file]` form leaves the offset at zero. The file number must be `1` in every command, including the ones that ignore it.
 
 | Command | Code | Meaning |
 |---------|------|---------|
-| Read | `0` | Stream file `n` from the offset, rounded down to a multiple of 440 bytes |
-| Clear | `1` | Clear file 1. The firmware ignores the file number. |
-| Clear all | `2` | Clear the audio directory |
+| Read | `0` | Stream file 1 from the offset, rounded down to a multiple of 440 bytes. Read the file size first and keep the offset below it: the firmware does not check. |
+| Clear | `1` | Clear file 1 |
+| Clear all | `2` | Does not delete recordings: it returns `0` but only resets the saved offset. Use Clear. |
 | Stop | `3` | Stop the current transfer |
 | Heartbeat | `50` | Keep the session alive while reading |
 
@@ -87,18 +87,16 @@ Replies arrive as notifications on the command characteristic. A one-byte notifi
 | Status | Meaning |
 |--------|---------|
 | `0` | Command accepted |
-| `100` | Transfer finished |
+| `100` | Transfer finished. Not sent if the file is empty. |
 | `200` | File cleared |
 | `3` | File number out of range |
-| `4` | File is empty |
-| `5` | Offset is past the end of the file |
 | `6` | Invalid command |
 
 Helper scripts for discovery, listing, downloading, decoding, and deleting live in [`omi/firmware/scripts/devkit/`](https://github.com/BasedHardware/omi/tree/main/omi/firmware/scripts/devkit). Button events over the button characteristic are `1` single tap, `2` double tap, and `5` release. A long press powers the device off and is not reported.
 
 ## Getting a DevKit 2
 
-DevKit 2 is no longer sold. For new hardware see [Omi (CV1)](/doc/hardware/OmiConsumer) or build a [DevKit 1](/doc/assembly/Build_the_device) from parts.
+DevKit 2 is no longer sold. For new hardware see [Omi (CV1)](/doc/hardware/OmiConsumer) or build one from parts: a [DevKit 1](/doc/assembly/Build_the_device) or a [DevKit 2](https://github.com/BasedHardware/omi/blob/main/omi/hardware/triangle%20v2%20w%20memory/README.md).
 
 ## Related documentation
 

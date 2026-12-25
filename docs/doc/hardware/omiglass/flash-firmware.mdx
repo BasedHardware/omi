@@ -126,8 +126,10 @@ The firmware supports two build environments:
 
     **Solutions (macOS/Linux):**
     ```bash
-    sudo chmod 666 /dev/tty.usbserial-*
+    sudo chmod 666 <port>
     ```
+
+    Use the port shown by `platformio device list`.
 
     **Or add your user to the dialout group (Linux):**
     ```bash

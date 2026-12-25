@@ -1,7 +1,7 @@
 ---
 title: "Omi DevKit 1"
 icon: "circuit-board"
-description: "A necklace-style device with a rechargeable battery that streams audio to your phone over Bluetooth. It runs on a Xiao nRF52840."
+description: "A necklace-style device with a rechargeable battery that streams audio to your phone over Bluetooth. It runs on a Xiao nRF52840 Sense."
 ---
 
 <Warning>
@@ -13,7 +13,7 @@ description: "A necklace-style device with a rechargeable battery that streams a
 DevKit 1 is the original Omi wearable device in a necklace form factor. It connects via Bluetooth to your phone to stream audio data for real-time transcription.
 
 <CardGroup cols={3}>
-  <Card title="Xiao nRF52840" icon="microchip">
+  <Card title="Xiao nRF52840 Sense" icon="microchip">
     Low-power Bluetooth SoC
   </Card>
   <Card title="Rechargeable battery" icon="battery-full">
@@ -65,7 +65,7 @@ The recommended way to update your device is through the Omi app's built-in OTA 
   <Accordion title="Download pre-built firmware" icon="download">
     Download a pre-built firmware version from the [Omi GitHub Releases](https://github.com/BasedHardware/omi/releases?q=release_firmware+DK1).
 
-    Look for releases tagged with `DK1` for DevKit 1 compatibility.
+    DevKit 1 releases are tagged `Friend_v<version>`, with `DK1` in the title. Do not flash a `DK2` release on a DevKit 1.
   </Accordion>
   <Accordion title="Compile firmware yourself" icon="code">
     For advanced users who want to customize the firmware:
