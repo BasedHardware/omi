@@ -38,7 +38,7 @@ func seedDetail(t *testing.T, b docstoretest.Bench, id string, fields map[string
 	}
 }
 
-func TestReadDetailDeniesTombstonesAndOtherTenants(t *testing.T) {
+func TestReadDetailDeniesDeletedRowsAndOtherTenants(t *testing.T) {
 	t.Parallel()
 	b := docstoretest.Open(t)
 	store := New(b.Store, crypt.New(""))
@@ -55,13 +55,11 @@ func TestReadDetailDeniesTombstonesAndOtherTenants(t *testing.T) {
 		t.Fatalf("other tenant: got %v, want ErrMissing", err)
 	}
 	if _, err := store.ReadDetail(t.Context(), owner, "note", true); err != nil {
-		t.Fatalf("owner's read before tombstone: %v", err)
+		t.Fatalf("owner's read before the delete: %v", err)
 	}
-	if _, err := b.Raw.Doc("users/"+ownerID+"/deleted_conversations/note").Set(t.Context(), map[string]any{"reason": "fixture"}); err != nil {
-		t.Fatal(err)
-	}
+	seedDetail(t, b, "note", map[string]any{"deleted": true})
 	if _, err := store.ReadDetail(t.Context(), owner, "note", true); !errors.Is(err, ErrMissing) {
-		t.Fatalf("tombstoned row: got %v, want ErrMissing", err)
+		t.Fatalf("deleted row: got %v, want ErrMissing", err)
 	}
 	b.Mark(t, ownerID, map[string]any{"wipe_status": "pending"})
 	if _, err := store.ReadDetail(t.Context(), owner, "note", true); !errors.Is(err, docstore.ErrOwnerDeleting) {

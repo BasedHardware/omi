@@ -43,7 +43,3 @@ func filterScan(f conversations.Filter, limit, offset int) docstore.GroupScan {
 func boolField(fields map[string]any, key string) bool {
 	return fields[key] == true
 }
-
-func hasTombstone(tx docstore.TenantReadTx, id string) (bool, error) {
-	return tx.Get([]string{"deleted_conversations", id}, &struct{}{})
-}

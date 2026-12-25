@@ -12,7 +12,7 @@ import (
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
 
-// CheckMove uses the same tenant fence, exact path, tombstone and access rules
+// CheckMove uses the same tenant fence, exact path and access rules
 // as One. The membership transaction rechecks the row before changing it.
 func (s *Store) CheckMove(ctx context.Context, call apix.Call, id string) error {
 	owner := call.Tenant()

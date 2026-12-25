@@ -28,7 +28,7 @@ func (s *Store) mcpIngest(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery
 		return nil, err
 	}
 	pos := ingestPosition{V: 1, Started: q.Now.UTC()}
-	scan := docstore.GroupScan{Collection: "conversations", Fields: strings.Fields(mcpCardMask), Orders: []docstore.ScanOrder{{Field: "arrival_at"}}, Filters: []docstore.Filter{{Field: "arrival_at", Operator: ">=", Value: *q.Ingested}}, Limit: 250}
+	scan := docstore.GroupScan{Collection: "conversations", Fields: strings.Fields(mcpCardMask), Orders: []docstore.ScanOrder{{Field: "arrival_at"}}, Filters: []docstore.Filter{{Field: "arrival_at", Operator: ">=", Value: *q.Ingested}}, Limit: mcpScanCeiling}
 	if err = s.startIngest(&scan, &pos, q.Cursor, uid, aad); err != nil {
 		return nil, err
 	}
@@ -38,10 +38,7 @@ func (s *Store) mcpIngest(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery
 		if e != nil {
 			return e
 		}
-		rows, e := visibleMCPCards(tx, window, q)
-		if e != nil {
-			return e
-		}
+		rows := visibleMCPCards(window, q)
 		selected, pending, more := ingestWindow(rows, &pos, q.Limit)
 		more = more || len(window) == scan.Limit
 		cards, e := s.mcpCards(tx, uid, selected, q, budget)

@@ -112,7 +112,7 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 	store := New(b.Store, crypt.New(""))
 	call := apitest.CallForTest(t, ownerID)
 	seedDetail(t, b, "visible", map[string]any{"user_title": "Old title"})
-	seedDetail(t, b, "tombstoned", nil)
+	seedDetail(t, b, "deleted", map[string]any{"deleted": true})
 	seedDetail(t, b, "protected", map[string]any{
 		"data_protection_level": "enhanced", "transcript_segments": "unreadable",
 	})
@@ -121,10 +121,6 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, setErr := b.Raw.Doc("users/"+ownerID+"/deleted_conversations/tombstoned").Set(t.Context(), map[string]any{"reason": "fixture"}); setErr != nil {
-		t.Fatal(setErr)
-	}
-
 	err = b.Store.ReadTenant(t.Context(), call, func(tx docstore.TenantReadTx) error {
 		rows, scanErr := tx.ScanChildren(nil, pageScan(conversationScan(10, 0)))
 		if scanErr != nil {
@@ -136,7 +132,7 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 		opts := pageOptions{archive: true, budget: budget}
 		for _, row := range rows {
 			var detail Detail
-			listErr := visibleCandidate(tx, row, opts, true)
+			listErr := visibleCandidate(row, opts)
 			if listErr == nil {
 				detail, listErr = store.listCandidate(tx, ownerID, row, opts)
 			}
@@ -145,9 +141,9 @@ func TestListProjectionKeepsSnapshotVersionAndVisibility(t *testing.T) {
 				if listErr != nil || detail.Title != "Old title" || !detail.UpdatedAt.Equal(old.UpdateTime) {
 					t.Errorf("snapshot projection = %+v, %v", detail, listErr)
 				}
-			case "tombstoned":
+			case "deleted":
 				if !errors.Is(listErr, ErrMissing) || detail.ID != "" {
-					t.Errorf("tombstoned list projection = %+v, %v", detail, listErr)
+					t.Errorf("deleted list projection = %+v, %v", detail, listErr)
 				}
 			case "protected":
 				// Python's list read shows an enhanced transcript it cannot open as empty.

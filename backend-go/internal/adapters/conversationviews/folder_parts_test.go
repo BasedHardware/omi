@@ -82,16 +82,16 @@ func TestMoveAndFolderApplyManualAssignmentsOnce(t *testing.T) {
 	if err != nil || p.before != 0 || p.reads.Load() != 2 {
 		t.Fatalf("Move precheck=%d total parts=%d err=%v", p.before, p.reads.Load(), err)
 	}
-	// Two snapshots each read the fence, tombstone and parent. Only the response reads parts.
-	if n := p.total.Swap(0); n != 8 {
-		t.Fatalf("Move views used %d reads, want 8", n)
+	// Two snapshots each read the fence and parent. Only the response reads parts.
+	if n := p.total.Swap(0); n != 6 {
+		t.Fatalf("Move views used %d reads, want 6", n)
 	}
 	page, err := f.store.InFolder(t.Context(), call, "folder", folders.Page{Limit: 1})
 	if err != nil || len(page) != 1 || p.reads.Load() != 4 {
 		t.Fatalf("folder parts=%d err=%v", p.reads.Load()-2, err)
 	}
-	if n := p.total.Swap(0); n != 5 {
-		t.Fatalf("folder page used %d reads, want 5", n)
+	if n := p.total.Swap(0); n != 4 {
+		t.Fatalf("folder page used %d reads, want 4", n)
 	}
 	for _, v := range []folders.View{view, page[0]} {
 		body, ok := v.Body.(map[string]any)
@@ -108,7 +108,7 @@ func TestMoveAndFolderApplyManualAssignmentsOnce(t *testing.T) {
 			}
 		}
 	}
-	f.store.list.cfg.MaxDocuments = 3
+	f.store.list.cfg.MaxDocuments = 2
 	if v, err := f.store.One(t.Context(), call, "row"); !errors.Is(err, readmodel.ErrBudgetExhausted) || v.Body != nil || p.reads.Load() != 4 {
 		t.Fatalf("over-budget detail: %v, reads=%d", err, p.reads.Load())
 	}
@@ -133,12 +133,13 @@ func TestFolderPartBudgetSpansRows(t *testing.T) {
 		manifest["conversation_id"] = id
 		seedDetail(t, f.bench, id, fields)
 	}
-	// Two parents, one tombstone probe, then one part for each parent.
+	// Two parents, then one part for each parent.
+	f.store.list.cfg.MaxDocuments = 3
 	page := folders.Page{Limit: 2}
 	if rows, err := f.store.InFolder(t.Context(), call, "folder", page); !errors.Is(err, readmodel.ErrBudgetExhausted) || rows != nil || p.reads.Load() != 1 {
 		t.Fatalf("partial page: rows=%d parts=%d err=%v", len(rows), p.reads.Load(), err)
 	}
-	f.store.list.cfg.MaxDocuments = 5
+	f.store.list.cfg.MaxDocuments = 4
 	if rows, err := f.store.InFolder(t.Context(), call, "folder", page); err != nil || len(rows) != 2 || p.reads.Load() != 3 {
 		t.Fatalf("exact budget: rows=%d parts=%d err=%v", len(rows), p.reads.Load(), err)
 	}
@@ -172,10 +173,8 @@ func TestMovePrecheckVisibility(t *testing.T) {
 	if err := f.store.CheckMove(t.Context(), apitest.CallForTest(t, "other"), "row"); err == nil {
 		t.Fatal("other tenant")
 	}
-	if _, err := f.bench.Raw.Doc("users/"+ownerID+"/deleted_conversations/row").Set(t.Context(), map[string]any{"deleted": true}); err != nil {
-		t.Fatal(err)
-	}
+	seedDetail(t, f.bench, "row", map[string]any{"deleted": true})
 	if err := f.store.CheckMove(t.Context(), call, "row"); err == nil || p.reads.Load() != 0 {
-		t.Fatal("tombstone or part read")
+		t.Fatal("deleted row or part read")
 	}
 }

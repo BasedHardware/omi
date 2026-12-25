@@ -68,6 +68,8 @@ func mcpPosition(r docstore.ScanRow) mcpDoc {
 	return mcpDoc{"ts": t.UTC().Format(time.RFC3339Nano), "id": r.Path[strings.LastIndexByte(r.Path, '/')+1:]}
 }
 
+const mcpScanCeiling = 500 // Python MCP_CARD_PAGE_SCAN_BUDGET
+
 // MCPList follows the hosted card scan's 500-document ceiling. Ask only
 // for the missing visible slots plus one lookahead, never a count query.
 func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) (map[string]any, error) {
@@ -81,7 +83,7 @@ func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) 
 	if err != nil {
 		return nil, err
 	}
-	if q.Offset+q.Limit >= 250 {
+	if q.Offset+q.Limit >= mcpScanCeiling {
 		return nil, mcpoauth.ReadError(400, "Use a smaller limit and page with cursor instead of offset.")
 	}
 	var result mcpDoc
@@ -109,18 +111,13 @@ func (s *Store) MCPList(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) 
 func mcpPage(tx docstore.TenantReadTx, scan docstore.GroupScan, q mcpoauth.ReadQuery) ([]docstore.ScanRow, mcpDoc, error) {
 	var rows []docstore.ScanRow
 	skip := q.Offset
-	// Reserve one tombstone lookup per scanned candidate within the 500-read ceiling.
-	for left := 250; left > 0; {
+	for left := mcpScanCeiling; left > 0; {
 		scan.Limit = min(left, skip+q.Limit+1-len(rows))
 		window, err := tx.ScanChildren(nil, scan)
 		if err != nil {
 			return nil, nil, err
 		}
-		visible, err := visibleMCPCards(tx, window, q)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, r := range visible {
+		for _, r := range visibleMCPCards(window, q) {
 			if skip > 0 {
 				skip--
 				continue
@@ -146,28 +143,14 @@ func mcpPage(tx docstore.TenantReadTx, scan docstore.GroupScan, q mcpoauth.ReadQ
 	return rows, nil, nil
 }
 
-// A live parent may survive an interrupted deletion. Read its tombstone
-// in the same snapshot and before counting it toward the visible offset.
-func visibleMCPCards(tx docstore.TenantReadTx, window []docstore.ScanRow, q mcpoauth.ReadQuery) ([]docstore.ScanRow, error) {
-	var ids []string
-	var candidates []docstore.ScanRow
+func visibleMCPCards(window []docstore.ScanRow, q mcpoauth.ReadQuery) []docstore.ScanRow {
+	var out []docstore.ScanRow
 	for _, r := range window {
 		if listedMCP(r, q) {
-			ids = append(ids, r.Path[strings.LastIndexByte(r.Path, '/')+1:])
-			candidates = append(candidates, r)
+			out = append(out, r)
 		}
 	}
-	markers, err := tx.GetMany("deleted_conversations", ids)
-	if err != nil {
-		return nil, err
-	}
-	out := candidates[:0]
-	for i, marker := range markers {
-		if !marker.Exists {
-			out = append(out, candidates[i])
-		}
-	}
-	return out, nil
+	return out
 }
 
 func listedMCP(r docstore.ScanRow, q mcpoauth.ReadQuery) bool {
@@ -375,13 +358,6 @@ func (s *Store) readMCPDetail(tx docstore.TenantReadTx, uid string, q mcpoauth.R
 		return storedDetail{}, nil, e
 	}
 	if len(rows) != 1 || rows[0].Path != target || playback.Quarantined(rows[0].Fields) {
-		return storedDetail{}, nil, ErrMissing
-	}
-	deleted, err := hasTombstone(tx, q.ID)
-	if err != nil {
-		return storedDetail{}, nil, err
-	}
-	if deleted {
 		return storedDetail{}, nil, ErrMissing
 	}
 	if q.Query != "" && rows[0].Fields["processing_deferred"] == true {

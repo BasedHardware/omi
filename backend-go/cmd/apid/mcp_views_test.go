@@ -83,9 +83,9 @@ func TestMCPRPCTranscriptViews(t *testing.T) {
 	for _, id := range []string{"c", "gone", "locked"} {
 		r := mcpSpeechFixture(id, now)
 		r["is_locked"] = id == "locked"
+		r["deleted"] = id == "gone"
 		f.write(root+"conversations/"+id, r)
 	}
-	f.write(root+"deleted_conversations/gone", rpcDoc{"deleted_at": now})
 	out := f.call(f.key, "get_conversations", `{"include_transcript":true,"format":"segments","max_chars":4}`)
 	checkMCPView(t, out, []string{"spok", "transcript_next_cursor", "paid_plan_required"}, []string{"spoken locked", "Local gone", "isError"})
 	out = f.call(f.oauth, "get_conversations_by_ids", `{"conversation_ids":["c","c","gone","locked","missing"]}`)
@@ -126,9 +126,9 @@ func TestMCPRPCConversationSearch(t *testing.T) {
 	for _, id := range []string{"c", "gone", "foreign", "locked"} {
 		r := mcpSpeechFixture(id, now)
 		r["is_locked"] = id == "locked"
+		r["deleted"] = id == "gone"
 		f.write(root+"conversations/"+id, r)
 	}
-	f.write(root+"deleted_conversations/gone", rpcDoc{"deleted_at": now})
 	out := f.call(f.key, "search_conversations", `{"query":"spoken"}`)
 	checkMCPView(t, out, []string{"Local c", "keyword_only", "spoken c"}, []string{"index-secret", "Local gone", "Local foreign", "isError"})
 	out = f.call(f.oauth, "search_transcripts", `{"query":"spoken","limit":1}`)

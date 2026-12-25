@@ -70,7 +70,7 @@ func loadHit(tx *docstore.Tx, uid string, h Hit, q devtail.Search, now time.Time
 		return doc{}, nil
 	}
 	if q.Conversations {
-		return card(tx, uid, h.ID, d, q)
+		return card(h.ID, d, q), nil
 	}
 	if !eligible(d) || d["uid"] != uid || d["memory_id"] != h.ID || text(d["content"]) == "" {
 		return doc{}, nil
@@ -105,24 +105,15 @@ func earliest(d doc, key string) any {
 	return first
 }
 
-func card(tx *docstore.Tx, uid, id string, d doc, q devtail.Search) (devtail.Document, error) {
-	tomb, err := rowRef(uid, "deleted_conversations", id)
-	if err != nil {
-		return nil, err
-	}
-	var marker doc
-	gone, err := tx.Get(tomb, &marker)
-	if err != nil {
-		return nil, err
-	}
+func card(id string, d doc, q devtail.Search) devtail.Document {
 	date, ok := d["created_at"].(time.Time)
-	if gone || d["discarded"] == true || !ok || q.Start != nil && date.Before(*q.Start) || q.End != nil && date.After(*q.End) {
-		return doc{}, nil
+	if d["discarded"] == true || !ok || q.Start != nil && date.Before(*q.Start) || q.End != nil && date.After(*q.End) {
+		return doc{}
 	}
 	out := project(d, "created_at started_at finished_at updated_at language arrival_at")
 	out["id"], out["structured"], out["discarded"] = id, summary(d, false), false
 	out["participants_included"], out["participants"], out["person_ids"] = true, []any{}, []string{}
-	return out, nil
+	return out
 }
 
 func envelope(q devtail.Search, r Results, rows []doc) doc {

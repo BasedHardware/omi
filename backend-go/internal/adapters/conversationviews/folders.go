@@ -106,8 +106,6 @@ func (s *Store) fillPage(tx docstore.TenantReadTx, owner string, scan docstore.G
 	if visibleOffset || scan.Offset > 500 {
 		skip, scan.Offset = scan.Offset, 0
 	}
-	// Python's list query reads no tombstones: a deleted row carries `deleted`. Folder pages keep the check.
-	check := opts.folder
 	refills := 0
 	scan.Limit = min(500, limit+min(skip, 500))
 	for {
@@ -115,13 +113,7 @@ func (s *Store) fillPage(tx docstore.TenantReadTx, owner string, scan docstore.G
 		if err != nil {
 			return err
 		}
-		if check && scan.AfterPath == "" {
-			check, err = pageNeedsTombstoneChecks(tx, len(rows), opts.budget)
-			if err != nil {
-				return err
-			}
-		}
-		done, err := s.consumeWindow(tx, owner, rows, opts, check, &skip, page, limit)
+		done, err := s.consumeWindow(tx, owner, rows, opts, &skip, page, limit)
 		if err != nil || done {
 			return err
 		}
@@ -151,14 +143,14 @@ func (opts pageOptions) refill(previous, limit, refills int, page *conversations
 	return min(500, next)
 }
 
-func (s *Store) consumeWindow(tx docstore.TenantReadTx, owner string, rows []docstore.ScanRow, opts pageOptions, check bool, skip *int, page *conversations.Page, limit int) (bool, error) {
+func (s *Store) consumeWindow(tx docstore.TenantReadTx, owner string, rows []docstore.ScanRow, opts pageOptions, skip *int, page *conversations.Page, limit int) (bool, error) {
 	visibleOffset := opts.archive && !opts.folder
 	for _, candidate := range rows {
 		if !visibleOffset && *skip > 0 {
 			*skip--
 			continue
 		}
-		err := visibleCandidate(tx, candidate, opts, check)
+		err := visibleCandidate(candidate, opts)
 		if err == nil && *skip > 0 {
 			*skip--
 			continue
@@ -177,21 +169,6 @@ func (s *Store) consumeWindow(tx docstore.TenantReadTx, owner string, rows []doc
 		}
 	}
 	return false, nil
-}
-
-// An empty tombstone collection in this snapshot rules out every marker on the page.
-// Limit the probe to one document so an owner with tombstones adds at most one read.
-func pageNeedsTombstoneChecks(tx docstore.TenantReadTx, scanned int, budget *viewBudget) (bool, error) {
-	if scanned < 2 {
-		return true, nil
-	}
-	if err := budget.charge(1); err != nil {
-		return false, err
-	}
-	rows, err := tx.ScanChildren(nil, docstore.GroupScan{
-		Collection: "deleted_conversations", Fields: []string{"__name__"}, Limit: 1,
-	})
-	return len(rows) != 0, err
 }
 
 const hiddenLimit = 512 // Python _HIDDEN_ROW_PAGE_SKIP_CAP
@@ -221,7 +198,7 @@ func (opts pageOptions) hidden(fields map[string]any) bool {
 	return dreamDuplicate(fields) || row.pending(opts.now) || row.ruleDiscard()
 }
 
-func visibleCandidate(tx docstore.TenantReadTx, candidate docstore.ScanRow, opts pageOptions, check bool) error {
+func visibleCandidate(candidate docstore.ScanRow, opts pageOptions) error {
 	fields := candidate.Fields
 	merged, ok := fields["sync_merged_into"].(string)
 	if playback.Quarantined(fields) || fields["deleted"] == true || ok && merged != "" {
@@ -229,18 +206,6 @@ func visibleCandidate(tx docstore.TenantReadTx, candidate docstore.ScanRow, opts
 	}
 	if !opts.folder && opts.hidden(fields) {
 		return ErrMissing
-	}
-	if check {
-		if err := opts.budget.charge(1); err != nil {
-			return err
-		}
-		deleted, err := hasTombstone(tx, path.Base(candidate.Path))
-		if err != nil {
-			return err
-		}
-		if deleted {
-			return ErrMissing
-		}
 	}
 	return nil
 }

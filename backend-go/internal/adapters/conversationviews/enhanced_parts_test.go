@@ -167,9 +167,8 @@ func TestEnhancedPartsFailClosed(t *testing.T) {
 	fields["is_locked"] = true
 	seedDetail(t, f.bench, "row", fields)
 	assertEnhancedFailure(t, f, ErrLocked)
-	if _, err := f.bench.Raw.Doc("users/"+ownerID+"/deleted_conversations/row").Set(t.Context(), map[string]any{"deleted": true}); err != nil {
-		t.Fatal(err)
-	}
+	fields["deleted"] = true
+	seedDetail(t, f.bench, "row", fields)
 	assertEnhancedFailure(t, f, ErrMissing)
 }
 

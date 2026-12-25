@@ -21,8 +21,8 @@ import (
 
 var errDeferredSpeech = errors.New("transcript search deferred")
 
-// MCPLiteral reads transcript text only from the caller's snapshot. Reserve
-// half of the 50 document budget for marker reads and charge part reads too.
+// MCPLiteral reads transcript text only from the caller's snapshot. The 50
+// document budget covers the scanned rows and their transcript parts.
 func (s *Store) MCPLiteral(ctx context.Context, c apix.Call, q mcpoauth.ReadQuery) (map[string]any, error) {
 	ctx, cancel, budget := s.viewContext(ctx)
 	defer cancel()
@@ -109,21 +109,17 @@ func (s *Store) scanSpeech(tx docstore.TenantReadTx, uid string, q mcpoauth.Read
 	if err != nil {
 		return nil, err
 	}
-	if err = b.charge(2 * len(rows)); err != nil {
-		return nil, err
-	}
-	ids, markers, err := speechMarkers(tx, rows)
-	if err != nil {
+	if err = b.charge(len(rows)); err != nil {
 		return nil, err
 	}
 	matches := []mcpDoc{}
 	examined, unreadable := 0, 0
-	for i, r := range rows {
+	for _, r := range rows {
 		if len(matches) >= q.Limit || !b.clk.Now().Before(b.ReadDeadline) {
 			break
 		}
-		q.ID = ids[i]
-		if markers[i].Exists || !speechVisible(r, q) {
+		q.ID = mcpValue[string](mcpPosition(r)["id"])
+		if !speechVisible(r, q) {
 			examined++
 			continue
 		}
@@ -322,13 +318,4 @@ func (s *Store) keywordCard(tx docstore.TenantReadTx, uid string, q mcpoauth.Rea
 
 func speechVisible(r docstore.ScanRow, q mcpoauth.ReadQuery) bool {
 	return r.Fields["status"] == "completed" && r.Fields["discarded"] == false && listedMCP(r, q) && r.Fields["is_locked"] != true && r.Fields["processing_deferred"] != true
-}
-
-func speechMarkers(tx docstore.TenantReadTx, rows []docstore.ScanRow) ([]string, []docstore.Snapshot, error) {
-	ids := make([]string, len(rows))
-	for i, r := range rows {
-		ids[i] = mcpValue[string](mcpPosition(r)["id"])
-	}
-	markers, err := tx.GetMany("deleted_conversations", ids)
-	return ids, markers, err
 }

@@ -20,7 +20,7 @@ import (
 const mcpDetailMask = mcpCardMask + " structured.sections transcript_segments transcript_segments_compressed manual_speaker_assignments manual_speaker_assignments_compressed has_transcript_corrections transcript_correction_overlay processing_deferred"
 
 // All detail-bearing views use the same owner snapshot, visibility and
-// transcript preparation. The caller checks the tombstone before entry.
+// transcript preparation.
 func (s *Store) prepareMCPDetail(tx docstore.TenantReadTx, uid string, q mcpoauth.ReadQuery, r docstore.ScanRow, budget *viewBudget) (storedDetail, mcpDoc, error) {
 	row, err := storedProjection(r.Fields)
 	if err != nil {
@@ -251,13 +251,9 @@ func mcpByIDs(tx docstore.TenantReadTx, uid string, ids []string) (map[string]do
 	if err != nil {
 		return nil, err
 	}
-	markers, err := tx.GetMany("deleted_conversations", ids)
-	if err != nil {
-		return nil, err
-	}
 	rows := map[string]docstore.ScanRow{}
 	for i, d := range docs {
-		if d.Exists && !markers[i].Exists {
+		if d.Exists {
 			rows[ids[i]] = docstore.ScanRow{Path: "users/" + uid + "/conversations/" + ids[i], Fields: d.Fields, UpdateTime: d.UpdateTime}
 		}
 	}

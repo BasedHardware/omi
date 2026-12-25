@@ -128,7 +128,7 @@ type storedNote struct {
 	Overview    string  `firestore:"overview"`
 }
 
-// ReadDetail reads the deletion marker, tombstone and conversation in one snapshot.
+// ReadDetail reads the account deletion marker and conversation in one snapshot.
 func (s *Store) ReadDetail(ctx context.Context, call apix.Call, id string, includeDiscarded bool) (Detail, error) {
 	return s.readDetail(ctx, call, conversations.DetailQuery{ID: id, IncludeDiscarded: includeDiscarded})
 }
@@ -138,8 +138,8 @@ func (s *Store) readDetail(ctx context.Context, call apix.Call, query conversati
 	owner := call.Tenant()
 	ctx, cancel, budget := s.viewContext(ctx)
 	defer cancel()
-	// Reserve the tombstone and parent before opening the read-only snapshot.
-	if err := budget.charge(2); err != nil {
+	// Reserve the parent before opening the read-only snapshot.
+	if err := budget.charge(1); err != nil {
 		return Detail{}, err
 	}
 	var detail Detail
@@ -275,13 +275,6 @@ func (row storedDetail) hasMalformedEnhancedTranscript() bool {
 func readOwnerRow(tx docstore.TenantReadTx, owner, id string, fields ...string) (storedDetail, time.Time, error) {
 	_, err := docstore.Doc("users", owner, "conversations", id)
 	if err != nil {
-		return storedDetail{}, time.Time{}, ErrMissing
-	}
-	deleted, err := hasTombstone(tx, id)
-	if err != nil {
-		return storedDetail{}, time.Time{}, err
-	}
-	if deleted {
 		return storedDetail{}, time.Time{}, ErrMissing
 	}
 	// TenantReadTx.Get omits the snapshot version. Seek directly to the ID

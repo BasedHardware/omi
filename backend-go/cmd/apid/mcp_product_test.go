@@ -317,7 +317,7 @@ func TestMCPRPCMemoryPolicyAndPaging(t *testing.T) {
 	}
 }
 
-func TestMCPRPCTombstoneAndProtection(t *testing.T) {
+func TestMCPRPCDeletedAndProtected(t *testing.T) {
 	f := newRPC(t)
 	root := "users/" + f.uid + "/"
 	now := time.Now().UTC()
@@ -326,9 +326,9 @@ func TestMCPRPCTombstoneAndProtection(t *testing.T) {
 		if id == "protected" {
 			row["data_protection_level"] = "e2ee"
 		}
+		row["deleted"] = id == "deleted"
 		f.write(root+"conversations/"+id, row)
 	}
-	f.write(root+"deleted_conversations/deleted", rpcDoc{"deleted_at": now})
 	out := f.call(f.key, "get_conversations", `{"limit":1}`)
 	if !strings.Contains(out, "title-live") || strings.Contains(out, "title-deleted") || strings.Contains(out, "title-protected") {
 		t.Fatal(out)

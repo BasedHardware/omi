@@ -1,12 +1,12 @@
 # Conversation detail storage reader
 
-The draft reads the tenant marker, conversation tombstone and parent in one
+The draft reads the tenant marker and the conversation in one
 Firestore snapshot. It decodes reviewed standard transcript shapes and exposes
 a partial typed read model. The wire renderer and both folder views are pending.
 
 | Rule | Test |
 | --- | --- |
-| Tenant scope, conversation tombstones and the account marker gate the read | `TestReadDetailDeniesTombstonesAndOtherTenants` |
+| Tenant scope, a deleted row and the account marker gate the read | `TestReadDetailDeniesDeletedRowsAndOtherTenants` |
 | Legacy defaults, overrides, inline segments and Python-written compressed bytes decode | `TestReadDetailDecodesStoredStandardTranscripts` |
 | Protected and external transcript forms, locks and processing refuse without returning a partial row | `TestReadDetailRejectsUnsupportedStorage` |
 | The capture poll is served through the read components (`capture.go`), equal to every recorded capture case, billing no more Firestore reads than Python | `TestCorpusCapturePoll` |
