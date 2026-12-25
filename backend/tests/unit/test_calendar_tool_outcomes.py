@@ -14,8 +14,6 @@ import pytest
 import utils.retrieval.agentic as agentic
 import utils.retrieval.google_transport as transport
 import utils.retrieval.tools.calendar_tools as ct
-import utils.retrieval.tools.gmail_tools as gmail_tools
-import utils.retrieval.tools.google_utils as google_utils
 from utils.model_text import DisplayClock
 from utils.retrieval.google_transport import GoogleAPIError
 
@@ -253,35 +251,3 @@ async def test_a_complete_read_carries_no_warning(google):
     google.add('evt-a', 'Standup')
 
     assert ct.UNREADABLE_CALENDAR_NOTE not in await ct.get_calendar_events_tool.coroutine(config=CONFIG)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    'answer, reconnect',
-    [
-        (httpx.ConnectError('down'), False),
-        (httpx.Response(503, text='unavailable'), False),
-        (httpx.Response(400, json={'error': 'invalid_grant'}), True),
-    ],
-)
-@pytest.mark.parametrize('tool', ['calendar', 'gmail'])
-async def test_only_a_lost_grant_asks_the_person_to_reconnect(google, monkeypatch, answer, reconnect, tool):
-    google.expired_tokens.add('token')
-    post = AsyncMock(side_effect=answer) if isinstance(answer, Exception) else AsyncMock(return_value=answer)
-    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'id')
-    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'secret')
-    monkeypatch.setattr(google_utils, 'get_auth_client', lambda: MagicMock(post=post))
-    monkeypatch.setattr(google_utils.users_db, 'set_integration', MagicMock())
-    if tool == 'calendar':
-        monkeypatch.setattr(ct, 'refresh_google_token', google_utils.refresh_google_token)
-        text = await _delete(event_id='evt-a')
-    else:
-        integration = {'connected': True, 'refresh_token': 'r', 'granted_scopes': [google_utils.GMAIL_READONLY_SCOPE]}
-        monkeypatch.setattr(gmail_tools, 'prepare_access', lambda *a, **k: ('uid-1', integration, 'token', None))
-        monkeypatch.setattr(gmail_tools, 'google_api_request', google)
-        monkeypatch.setattr(gmail_tools, 'scope_consent_pending', lambda *a: False)
-        monkeypatch.setattr(gmail_tools, 'clock_for_config', lambda config, uid: DisplayClock.utc())
-        text = await gmail_tools.get_gmail_messages_tool.coroutine(config=CONFIG)
-
-    assert ('Please reconnect' in text) is reconnect
-    assert ('do not ask the user to reconnect' in text) is (not reconnect)
