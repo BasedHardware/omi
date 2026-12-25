@@ -9,7 +9,7 @@ Run: firebase emulators:exec --only firestore --project demo-deleted-effects \\
 """
 
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -72,7 +72,9 @@ def persist(arm, cid, **fields):
 
 async def card(arm, monkeypatch):
     """One conversation built by the real pass. It owes its summary and, after that, its created event."""
-    arm.coll.document('recording').set(recording('recording', DAY, 20))
+    # Its words are ready now. A card whose words waited for over a day is saved without a delivery.
+    now = datetime.now(timezone.utc)
+    arm.coll.document('recording').set(recording('recording', DAY, 20, v3_pending_since=now))
     await arm.run(monkeypatch)
     (cid,) = [d.id for d in arm.coll.stream() if d.to_dict().get('v3_derived')]
     row = store.decode_row(arm.user.id, arm.coll.document(cid).get())
