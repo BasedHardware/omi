@@ -343,6 +343,7 @@ def _action_item_reminder_delivery(
         status=data.get('status'),
         deleted=bool(data.get('deleted')),
         batch=data['batch'],
+        read_at=data['read_at'],
     )
     return None
 
@@ -357,6 +358,7 @@ def dispatch_action_item_reminder(
     status: Optional[str] = None,
     deleted: bool = False,
     batch: Sequence[dict[str, Any]] = (),
+    read_at: Optional[datetime] = None,
 ) -> NotificationDispatchOutcome:
     intent = NotificationIntent(
         user_id=user_id,
@@ -372,6 +374,7 @@ def dispatch_action_item_reminder(
             'status': status,
             'deleted': deleted,
             'batch': batch,
+            'read_at': read_at,
         },
     )
     return NotificationDispatcher(

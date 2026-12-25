@@ -370,3 +370,27 @@ def test_developer_list_shares_budget_and_returns_honest_partial_array():
     assert response.status_code == 200
     assert response.headers['X-Omi-List-Truncated'] == 'true'
     assert [row['id'] for row in response.json()] == ['verified']
+
+
+def test_developer_batch_reminders_carry_the_time_before_the_tasks_were_read():
+    due = datetime(2030, 1, 1, 12, tzinfo=timezone.utc)
+    rows = [{**_valid(aid), 'due_at': due} for aid in ('a1', 'a2')]
+    read_started = []
+
+    def read(uid, ids):
+        read_started.append(datetime.now(timezone.utc))
+        return rows
+
+    with (
+        patch.object(action_items_db, 'create_action_items_batch', return_value=['a1', 'a2']),
+        patch.object(action_items_db, 'get_action_items_by_ids', side_effect=read),
+        patch.object(developer_module, 'send_action_item_data_message') as send,
+    ):
+        body = {'action_items': [{'description': 'one', 'due_at': due.isoformat()}, {'description': 'two'}]}
+        response = _build().post('/v1/dev/user/action-items/batch', json=body)
+
+    assert response.status_code == 200
+    assert send.call_count == 2
+    for sent in send.call_args_list:
+        assert sent.kwargs['batch'] == rows
+        assert sent.kwargs['read_at'] <= read_started[0]

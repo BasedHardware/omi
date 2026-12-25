@@ -1037,6 +1037,7 @@ def create_action_items_batch(
     created_ids = action_items_db.create_action_items_batch(uid, action_items_data)
 
     # Fetch all created items in a single batch query
+    read_at = datetime.now(timezone.utc)
     created_items_list = action_items_db.get_action_items_by_ids(uid, created_ids)
 
     # Send FCM messages for items with due dates
@@ -1051,6 +1052,7 @@ def create_action_items_batch(
                 status=item.get('status'),
                 deleted=bool(item.get('deleted')),
                 batch=created_items_list,
+                read_at=read_at,
             )
 
     # Convert to response objects

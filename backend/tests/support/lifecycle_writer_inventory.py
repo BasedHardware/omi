@@ -4674,7 +4674,7 @@ FIELD_SITES = {
             'dispatch_action_item_reminder',
             'status',
             'status',
-            ('action_item_id', 'batch', 'completed', 'deleted', 'description', 'due_at', 'status'),
+            ('action_item_id', 'batch', 'completed', 'deleted', 'description', 'due_at', 'read_at', 'status'),
         )
     ],
     'utils/notifications.py': [

@@ -676,9 +676,13 @@ def _task_reminder_tag(user_id: str, action_item_id: str) -> str:
     return _generate_tag(f"{user_id}:task_reminder:{action_item_id}")
 
 
-def _sent_at() -> str:
-    """When a reminder message was sent, in milliseconds: the app ignores one older than the last it applied."""
-    return str(time.time_ns() // 1_000_000)
+def _sent_at(read_at: Optional[datetime] = None) -> str:
+    """How current a reminder message is, in milliseconds: the app ignores one older than the last it applied.
+
+    Now, for state just written. A message built from rows read earlier passes the time from before that read, or
+    it would outrank a cancellation sent in between and set a finished task's reminder again.
+    """
+    return str(int(read_at.timestamp() * 1000) if read_at else time.time_ns() // 1_000_000)
 
 
 # FCM rejects data payloads over 4096 bytes; leave headroom for keys and envelope.
@@ -726,6 +730,7 @@ def send_action_item_data_message(
     status: Optional[str] = None,
     deleted: bool = False,
     batch: Sequence[Dict[str, Any]] = (),
+    read_at: Optional[datetime] = None,
 ):
     """
     Sends a data-only FCM message for action item reminder scheduling.
@@ -733,9 +738,11 @@ def send_action_item_data_message(
 
     ``batch``: the tasks created together with this one. Each still gets its own message, which is all that
     older apps read; newer apps set every reminder from whichever message arrives.
+    ``read_at``: taken just before the tasks were read. Without it the batch is not carried, because the app
+    could not tell an old copy of a task from a newer cancellation.
     """
     if not should_schedule_action_item_reminder(completed=completed, due_at=due_at, status=status, deleted=deleted):
-        send_action_item_deletion_message(user_id=user_id, action_item_id=action_item_id)
+        send_action_item_deletion_message(user_id=user_id, action_item_id=action_item_id, read_at=read_at)
         return
     logger.info(f'send_action_item_data_message to user {user_id}')
     data = {
@@ -743,9 +750,10 @@ def send_action_item_data_message(
         'action_item_id': action_item_id,
         'description': description,
         'due_at': due_at,
-        'sent_at': _sent_at(),
+        'sent_at': _sent_at(read_at),
     }
-    data = _with_batch_reminders(data, batch)
+    if read_at is not None:
+        data = _with_batch_reminders(data, batch)
     _send_to_user(user_id, _task_reminder_tag(user_id, action_item_id), data=data, is_background=True, priority='high')
 
 
@@ -868,7 +876,9 @@ def send_merge_completed_message(
     _send_to_user(user_id, tag, data=data, is_background=True, priority='high')
 
 
-def send_action_item_update_message(user_id: str, action_item_id: str, description: str, due_at: str):
+def send_action_item_update_message(
+    user_id: str, action_item_id: str, description: str, due_at: str, *, read_at: Optional[datetime] = None
+):
     """
     Sends a data-only FCM message when an action item is updated.
     The app receives this and reschedules the local notification.
@@ -879,12 +889,12 @@ def send_action_item_update_message(user_id: str, action_item_id: str, descripti
         'action_item_id': action_item_id,
         'description': description,
         'due_at': due_at,
-        'sent_at': _sent_at(),
+        'sent_at': _sent_at(read_at),
     }
     _send_to_user(user_id, _task_reminder_tag(user_id, action_item_id), data=data, is_background=True, priority='high')
 
 
-def send_action_item_deletion_message(user_id: str, action_item_id: str):
+def send_action_item_deletion_message(user_id: str, action_item_id: str, *, read_at: Optional[datetime] = None):
     """
     Sends a data-only FCM message when an action item is deleted.
     The app receives this and cancels the scheduled local notification.
@@ -893,7 +903,7 @@ def send_action_item_deletion_message(user_id: str, action_item_id: str):
     data = {
         'type': 'action_item_delete',
         'action_item_id': action_item_id,
-        'sent_at': _sent_at(),
+        'sent_at': _sent_at(read_at),
     }
     _send_to_user(user_id, _task_reminder_tag(user_id, action_item_id), data=data, is_background=True, priority='high')
 
@@ -907,6 +917,7 @@ def sync_action_item_reminder(
     *,
     status: Optional[str] = None,
     deleted: bool = False,
+    read_at: Optional[datetime] = None,
 ):
     """Reconcile the client-scheduled reminder after an action item is created or updated (#5085).
 
@@ -915,16 +926,22 @@ def sync_action_item_reminder(
     completed, explicitly non-active, deleted, or undated; only an active (or legacy status-absent)
     task with a due date is (re)scheduled. Reusing send_action_item_deletion_message is intentional: the client treats it as
     "cancel the scheduled local notification by id", not as a task deletion.
+
+    ``read_at``: when the state comes from an earlier read rather than a write just made; see ``_sent_at``.
     """
     if not should_schedule_action_item_reminder(completed=completed, due_at=due_at, status=status, deleted=deleted):
-        send_action_item_deletion_message(user_id=user_id, action_item_id=action_item_id)
+        send_action_item_deletion_message(user_id=user_id, action_item_id=action_item_id, read_at=read_at)
         return
     # The shared admission predicate requires a due date; retain that narrowing
     # for the datetime/string transport below without duplicating its policy.
     assert due_at is not None
     due_iso: str = due_at.isoformat() if isinstance(due_at, datetime) else due_at
     send_action_item_update_message(
-        user_id=user_id, action_item_id=action_item_id, description=description or '', due_at=due_iso
+        user_id=user_id,
+        action_item_id=action_item_id,
+        description=description or '',
+        due_at=due_iso,
+        read_at=read_at,
     )
 
 

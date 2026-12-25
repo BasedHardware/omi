@@ -11,6 +11,7 @@ from config.action_item_reminder_policy import should_schedule_action_item_remin
 from config.action_item_reminder_triggers import ACTION_ITEM_REMINDER_FIELDS, action_item_write_affects_reminder
 from utils import notifications
 
+READ_AT = datetime(2027, 1, 10, 9, 0, tzinfo=timezone.utc)
 DUE = datetime(2027, 1, 15, 9, 0, tzinfo=timezone.utc)
 
 
@@ -168,7 +169,7 @@ def _batch(count, description='Synthetic task'):
 def _send_batch(batch):
     for item in batch:
         notifications.send_action_item_data_message(
-            'test-user', item['id'], item['description'], item['due_at'].isoformat(), batch=batch
+            'test-user', item['id'], item['description'], item['due_at'].isoformat(), batch=batch, read_at=READ_AT
         )
 
 
@@ -194,7 +195,9 @@ def test_batch_carries_only_tasks_that_should_remind(reminder_transports):
     batch[2]['deleted'] = True
     batch[3]['due_at'] = None
     batch[4]['status'] = 'cancelled'
-    notifications.send_action_item_data_message('test-user', 'task-0', 'Only', DUE.isoformat(), batch=batch)
+    notifications.send_action_item_data_message(
+        'test-user', 'task-0', 'Only', DUE.isoformat(), batch=batch, read_at=READ_AT
+    )
 
     assert 'items' not in reminder_transports.fcm[0]['data']
 
@@ -226,3 +229,22 @@ def test_bulk_deletion_says_when_it_was_sent(reminder_transports):
     notifications.send_action_items_batch_deletion_message('test-user', ['task-1', 'task-2'])
 
     assert int(reminder_transports.fcm[0]['data']['sent_at']) > 0
+
+
+def test_a_batch_without_the_time_it_was_read_is_not_carried(reminder_transports):
+    notifications.send_action_item_data_message('test-user', 'task-0', 'Only', DUE.isoformat(), batch=_batch(2))
+
+    assert 'items' not in reminder_transports.fcm[0]['data']
+
+
+@pytest.mark.parametrize('completed', [False, True])
+@pytest.mark.parametrize('method', ['sync', 'create'])
+def test_every_message_built_from_an_earlier_read_carries_its_time(reminder_transports, method, completed):
+    if method == 'sync':
+        notifications.sync_action_item_reminder('test-user', 'task-1', 'Task', completed, DUE, read_at=READ_AT)
+    else:
+        notifications.send_action_item_data_message(
+            'test-user', 'task-1', 'Task', DUE.isoformat(), completed=completed, read_at=READ_AT
+        )
+
+    assert reminder_transports.fcm[0]['data']['sent_at'] == str(int(READ_AT.timestamp() * 1000))

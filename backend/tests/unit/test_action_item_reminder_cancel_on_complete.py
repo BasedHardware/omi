@@ -84,7 +84,7 @@ def _is_imported(rel):
 def test_helper_cancels_on_completed_or_no_due():
     for completed, due_at in [(True, datetime(2027, 1, 15, tzinfo=timezone.utc)), (False, None)]:
         cancel, reschedule = _call(completed, due_at)
-        cancel.assert_called_once_with(user_id="u1", action_item_id="a1")
+        cancel.assert_called_once_with(user_id="u1", action_item_id="a1", read_at=None)
         reschedule.assert_not_called()
 
 

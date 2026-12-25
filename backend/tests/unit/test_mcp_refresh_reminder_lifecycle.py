@@ -4,10 +4,11 @@ All heavy service leaves are fixture-scoped stubs. The policy, MCP response
 cleaner, notification helpers, dispatcher, and refresh orchestrator are real.
 """
 
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 
@@ -75,6 +76,7 @@ def world(monkeypatch):
             dispatcher=dispatcher,
             refresh=refresh,
             sent=sent,
+            notifications=notifications,
             external=external,
         )
 
@@ -229,5 +231,28 @@ def test_refresh_passes_saved_lifecycle_to_dispatcher(world, monkeypatch):
             'status': 'active',
             'deleted': False,
             'batch': [saved],
+            'read_at': ANY,
         }
     ]
+
+
+def test_refresh_messages_never_outrank_a_cancellation_sent_in_between(world, monkeypatch):
+    def pending_rows(*_args):
+        time.sleep(0.003)
+        return [task('a', status='active'), task('b', status='active')]
+
+    world.refresh_db.pending_rows.side_effect = pending_rows
+    sent = []
+
+    def deliver(uid, tag, *, data, **_kwargs):
+        sent.append(data)
+        if len(sent) == 1:
+            time.sleep(0.003)
+            world.notifications.send_action_item_deletion_message('synthetic-owner', 'a')
+
+    monkeypatch.setattr(world.notifications, '_send_to_user', deliver)
+    world.refresh._deliver('synthetic-owner', 'conversation-1', [task('a'), task('b')])
+
+    assert [data['type'] for data in sent] == ['action_item_reminder', 'action_item_delete', 'action_item_reminder']
+    assert '"id":"a"' in sent[2]['items']
+    assert int(sent[2]['sent_at']) < int(sent[1]['sent_at'])

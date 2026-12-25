@@ -14,6 +14,7 @@ from utils.sync import processing_hold
 from utils.conversations.summary_delivery import ACCEPT_CONTEXT, PROCESS_CONTEXT
 from utils.llm import structure_flex
 from utils.processing_backlog import defer_estimate
+import functools
 import os
 import time
 import json
@@ -2352,6 +2353,8 @@ def _deliver_written_action_items(
         },
     )
 
+    read_at = datetime.now(timezone.utc)
+    sync_read_reminder = functools.partial(sync_action_item_reminder, read_at=read_at)
     try:
         saved_items = action_items_db.get_action_items_by_ids(uid, action_item_ids)
     except Exception:
@@ -2367,7 +2370,7 @@ def _deliver_written_action_items(
         )
         saved_items = []
     for action_item in saved_items:
-        if identity.reconcile_kept_reminder(uid, action_item['id'], action_item, sync_action_item_reminder):
+        if identity.reconcile_kept_reminder(uid, action_item['id'], action_item, sync_read_reminder):
             continue
         if action_item.get('due_at'):
             send_action_item_data_message(
@@ -2379,6 +2382,7 @@ def _deliver_written_action_items(
                 status=action_item.get('status'),
                 deleted=bool(action_item.get('deleted')),
                 batch=saved_items,
+                read_at=read_at,
             )
 
     created_items = [{"id": aid, **data} for aid, data in zip(action_item_ids, identity.items)]

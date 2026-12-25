@@ -239,7 +239,7 @@ def test_refresh_reminder_uses_existing_silent_transport():
     assert calls == [
         (
             ('synthetic', 'task', 'Synthetic task', '2026-10-03T00:00:00+00:00'),
-            {'completed': False, 'status': None, 'deleted': False, 'batch': ()},
+            {'completed': False, 'status': None, 'deleted': False, 'batch': (), 'read_at': None},
         )
     ]
 

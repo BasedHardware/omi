@@ -11,10 +11,12 @@ Same class as #15041 (conversation delete), #15043 (developer API delete), #1498
 (checking a task off inside a conversation) and #15028/#15029 (MCP task writes).
 """
 
+import json
 import os
+import time
 from datetime import datetime, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call
+from unittest.mock import ANY, MagicMock, call
 
 import pytest
 
@@ -23,6 +25,7 @@ os.environ.setdefault(
     "omi_ZwB2ZNqB2HHpMK6wStk7sTpavJiPTFg7gXUHnc4tFABPU6pZ2c2DKgehtfgi4RZv",
 )
 
+from utils import notifications
 from utils.conversations import process_conversation
 
 DUE = datetime(2026, 9, 21, 9, tzinfo=timezone.utc)
@@ -121,6 +124,7 @@ def test_a_kept_task_is_rescheduled_once_and_only_dropped_rows_are_cancelled(mon
             due_at=DUE,
             status='active',
             deleted=False,
+            read_at=ANY,
         ),
     ]
     writer.send_action_item_data_message.assert_not_called()
@@ -171,6 +175,7 @@ def test_created_reminders_use_saved_lifecycle_not_extraction(monkeypatch, write
         status=status,
         deleted=deleted,
         batch=[saved],
+        read_at=ANY,
     )
 
 
@@ -197,3 +202,39 @@ def test_failed_post_create_reminder_read_does_not_fail_committed_processing(mon
         reason='other',
         outcome='degraded',
     )
+
+
+@pytest.mark.parametrize('kept', [False, True], ids=['new', 'kept'])
+def test_a_later_message_of_the_batch_never_outranks_a_cancellation_sent_in_between(monkeypatch, writer, kept):
+    """Each message copies the tasks as they were read, so it must not claim to be newer than the cancellation."""
+    rows = [{'id': i, 'description': i, 'completed': False, 'status': 'active', 'due_at': DUE} for i in ('a', 'b')]
+
+    def read(uid, ids):
+        time.sleep(0.003)
+        return rows
+
+    sent = []
+
+    def deliver(uid, tag, *, data, **_kwargs):
+        sent.append(data)
+        if len(sent) == 1:  # both tasks are deleted now, before the second message is built
+            time.sleep(0.003)
+            notifications.send_action_items_batch_deletion_message('uid-1', ['a', 'b'])
+
+    monkeypatch.setattr(writer.action_items_db, 'get_action_items_by_ids', read)
+    monkeypatch.setattr(notifications, '_send_to_user', deliver)
+    monkeypatch.setattr(writer, 'send_action_item_data_message', notifications.send_action_item_data_message)
+    monkeypatch.setattr(writer, 'sync_action_item_reminder', notifications.sync_action_item_reminder)
+    identity = writer.ReplacementPlan(rows, None, ['added', 'added'], {'b': True} if kept else {}, False)
+    writer._deliver_written_action_items('uid-1', _conversation(), identity, ['a', 'b'])
+
+    assert [data['type'] for data in sent] == [
+        'action_item_reminder',
+        'action_item_batch_delete',
+        'action_item_update' if kept else 'action_item_reminder',
+    ]
+    finished = int(sent[1]['sent_at'])
+    assert int(sent[0]['sent_at']) < finished
+    assert int(sent[2]['sent_at']) < finished
+    if not kept:
+        assert [item['id'] for item in json.loads(sent[2]['items'])] == ['a']

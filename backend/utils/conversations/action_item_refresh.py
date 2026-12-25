@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 from config.action_item_identity import action_item_refresh_preserve_enabled
@@ -67,6 +68,7 @@ def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vecto
 
 
 def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at=None) -> None:
+    read_at = datetime.now(timezone.utc)
     rows = [
         row
         for row in refresh_db.pending_rows(uid, conversation_id, [item['id'] for item in rows])
@@ -88,6 +90,7 @@ def _deliver(uid: str, conversation_id: str, rows: list[dict], ended_at=None) ->
                 status=row.get('status'),
                 deleted=bool(row.get('deleted')),
                 batch=rows,
+                read_at=read_at,
             )
     if skip_old_export('refresh', conversation_id, ended_at, rows):
         return  # The tasks stay in Omi; an old conversation never writes into the task app.
