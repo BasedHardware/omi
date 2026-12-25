@@ -79,13 +79,16 @@ held recordings keep their own status. The Sync action and its confirmation are
 unchanged. Diagnostics export carries the same answer as `transcription_mode`
 and `automatic_upload`, never the provider name or a key.
 
-With automatic upload on, a recording made while the user's own transcription
+While an own provider or on-device transcription is selected, every recording without a
+yes waits. With automatic upload on, a recording made while the user's own transcription
 provider was selected still waits for a Sync (`OwnProviderHold`). It gets its mark
 (`Wal.ownProviderAt`) when it is saved on the phone. The phone keeps the periods of
 that choice (`OwnProviderPeriods`) over sign-out and account changes; they decide
 the mark, and they alone decide for rows saved before marks existed. A period without
 an end covers every recording whatever its date, and an end in the future counts as
-over when the app notices it, because a phone clock can be corrected. A pendant clock
+over when the app notices it, because a phone clock can be corrected. With a phone
+clock behind the server's (`ClockSkewDetector.secondsBehind`) the end is taken from the
+server's time. A pendant clock
 can be wrong: once the pendant was seen empty after the last period, what it sends
 is Omi's whatever its date; before that, only sound dated after the period is. The
 question names recordings, and a yes approves exactly those (`Wal.syncApproval`), also
