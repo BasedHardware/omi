@@ -507,7 +507,10 @@ async def test_a_claim_that_names_no_lasting_time_hides_no_neighbour(monkeypatch
     held = lambda cid, a, b: {'conversation_id': cid, 'start': when(a), 'end': when(b)}
     cards = {
         cid: card(cid, ['phone'], {'phone': []}, started_at=at(a), finished_at=at(b), v3_derived=True)
-        | {'structured': {'title': 'A title', 'overview': 'An overview'}}
+        | {
+            'structured': {'title': 'A title', 'overview': 'An overview'},
+            'transcript_segments': [{'id': 'line', 'text': 'a line', 'start': 0.0, 'end': float(b - a)}],
+        }
         for cid, a, b in (('gone', 10, 10), ('kept', 40, 50))
     }
     shared = {**phone(), 'recording': True, 'v3_pending': False}
