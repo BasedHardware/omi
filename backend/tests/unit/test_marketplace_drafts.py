@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.datetime_helpers import DatetimeWithNanoseconds
 
-from database import apps, marketplace_drafts as drafts, persona_sources, redis_db
+from database import _client, apps, marketplace_drafts as drafts, persona_sources, redis_db
 from routers import apps as routes
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore, StrictFirestoreSnapshot
 from utils import apps as service
@@ -38,7 +38,7 @@ def db(monkeypatch):
     monkeypatch.setattr(
         StrictFirestoreSnapshot, 'update_time', DatetimeWithNanoseconds.from_rfc3339(STAMP), raising=False
     )
-    monkeypatch.setattr(apps, 'get_firestore_client', lambda: db)
+    monkeypatch.setattr(_client, '_firestore_client', db)
     monkeypatch.setattr(service, 'get_app_by_id_db', lambda key: deepcopy(db.rows.get(('plugins_data', key))))
     monkeypatch.setattr(service, 'account_deletion_blocks_user_work', lambda uid, *, fresh=False: False)
     monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
@@ -257,7 +257,6 @@ def test_batch_deletion_checks_use_data_plane_and_require_a_reply(monkeypatch):
 
 
 def test_persona_notification_edit_waits_for_review(db, monkeypatch):
-    monkeypatch.setattr(persona_sources, 'get_firestore_client', lambda: db)
     monkeypatch.setattr(routes, 'upsert_app_payment_link', Mock())
     monkeypatch.setattr(routes, '_invalidate_catalog_update', Mock())
     db.rows[PARENT].update(capabilities=['persona'], persona_prompt='original')
@@ -272,8 +271,7 @@ def test_persona_notification_edit_waits_for_review(db, monkeypatch):
     assert db.rows[PARENT]['persona_prompt'] == 'rebuilt'
 
 
-def test_persona_scope_only_rejection_keeps_approved_scopes(db, monkeypatch):
-    monkeypatch.setattr(persona_sources, 'get_firestore_client', lambda: db)
+def test_persona_scope_only_rejection_keeps_approved_scopes(db):
     original = {'scopes': ['user_chat']}
     db.rows[PARENT].update(capabilities=['persona', 'proactive_notification'], proactive_notification=original)
     changed = {'scopes': ['user_chat', 'user_context']}
