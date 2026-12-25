@@ -5510,6 +5510,9 @@ environments:
               value: 'on'
               category: config
             CONVERSATIONS_V3_HEAD_SET_ASIDE: {value: 'on', category: rollout}
+            CONVERSATIONS_V3_MULTIPART_RECLAIM:
+              value: 'on'
+              category: config
             BATCH_PIPELINE_RECORD_PROTOCOL_READY: {value: 'true', category: rollout}
             BATCH_ADMISSION_GUARDED_UNIT_PROVIDER_ENABLED:
               value: 'true'
