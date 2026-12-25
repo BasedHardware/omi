@@ -13281,10 +13281,13 @@ class AppLocalizationsSr extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Snimajte svoje telefonske pozive uz Omi';
+
+  @override
   String get paywallTrialHeadline => 'Evo kako funkcioniše vaša besplatna proba.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited rezimea, zauvek sačuvani';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited rezimea, uvek otvorena uz Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16107,6 +16110,39 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'На сигурном · обрада је паузирана';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Старије белешке: $count',
+      one: '1 старија белешка',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Старије од 30 дана · није избрисано';
+
+  @override
+  String get olderNotesTitle => 'Старије од 30 дана';
+
+  @override
+  String get olderNotesPlan => 'Бесплатни план приказује белешке из последњих 30 дана. Pro поново приказује старије.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'За старије белешке биће потребан Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Од $date бесплатни план приказује белешке из последњих $days дана. Старије белешке су сакривене, а не избрисане. Pro поново приказује све. Све можете извести у било ком тренутку у подешавањима, у одељку „$page“.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Ништа није избрисано. Све можете извести у подешавањима, у одељку „$page“.';
+  }
 
   @override
   String get homeTakingLonger => 'Траје дуже него обично';

@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "The older-notes wording and the notice appear only when the server sends them. That is behind the free-history-30d rule, which does not exist, so no reader sees a change."
+}

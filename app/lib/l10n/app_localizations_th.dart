@@ -13210,10 +13210,13 @@ class AppLocalizationsTh extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'บันทึกการโทรของคุณด้วย Omi';
+
+  @override
   String get paywallTrialHeadline => 'นี่คือวิธีการทำงานของการทดลองใช้ฟรีของคุณ';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'สรุปไม่จำกัด เก็บไว้ตลอดไป';
+  String get paywallTrialSlideSummariesTitle => 'สรุปไม่จำกัด เปิดดูได้เสมอบน Pro';
 
   @override
   String get paywallTrialSlideSummariesBody => 'ทุกการสนทนาจะถูกสรุปอย่างชัดเจนพร้อมขั้นตอนต่อไป เพื่อไม่ให้พลาดสิ่งใด';
@@ -16025,6 +16028,39 @@ class AppLocalizationsTh extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'เก็บไว้อย่างปลอดภัย · หยุดประมวลผลชั่วคราว';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'โน้ตเก่า $count รายการ',
+      one: 'โน้ตเก่า 1 รายการ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'เกิน 30 วัน · ไม่ได้ถูกลบ';
+
+  @override
+  String get olderNotesTitle => 'เก่ากว่า 30 วัน';
+
+  @override
+  String get olderNotesPlan => 'แพ็กเกจฟรีแสดงโน้ตจาก 30 วันที่ผ่านมา Pro จะแสดงโน้ตที่เก่ากว่าอีกครั้ง';
+
+  @override
+  String get freeHistoryNoticeTitle => 'โน้ตเก่าจะต้องใช้ Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'ตั้งแต่ $date แพ็กเกจฟรีจะแสดงโน้ตจาก $days วันที่ผ่านมา โน้ตที่เก่ากว่าจะถูกซ่อน ไม่ได้ถูกลบ Pro จะแสดงทั้งหมดอีกครั้ง คุณส่งออกทั้งหมดได้ทุกเมื่อในการตั้งค่า ในหัวข้อ $page';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'ไม่มีสิ่งใดถูกลบ คุณส่งออกทั้งหมดได้ในการตั้งค่า ในหัวข้อ $page';
+  }
 
   @override
   String get homeTakingLonger => 'ใช้เวลานานกว่าปกติ';
