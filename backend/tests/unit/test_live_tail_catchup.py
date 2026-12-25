@@ -5,7 +5,8 @@ the 26 s live tail. Before this change the tail pump drained it at exactly the
 endpoint rate: ``_next_audio_slot`` discards every missed slot and the pump
 never runs ahead of 1x, so a near-full prefix left the leg a permanent 15-25 s
 backlog, every later pump slip added to it for good, and the next client burst
-overflowed the tail bound while the vendor socket was healthy. The pump now drains at the catch-up rate
+tripped the tail bound (``send_queue_full``) while the vendor socket was
+healthy. The pump now drains at the catch-up rate
 (``LISTEN_LIVE_TAIL_CATCHUP_RATE``, default 1.5x; ``1`` restores the exact-rate
 tail) while the tail holds more than TAIL_CATCHUP_FLOOR_SECONDS of audio, then
 returns to the sustained rate.
@@ -17,7 +18,6 @@ independent of the pump, so a stalled pump finds every packet it missed.
 """
 
 import asyncio
-import itertools
 from collections import deque
 from types import SimpleNamespace
 
@@ -34,12 +34,11 @@ from tests.unit.fixtures.replay_clock import virtual_clock  # noqa: F401
 from tests.unit.test_live_replay_provider_pairs import Transport, stop
 from utils.stt import soniox as soniox_module
 from utils.stt import streaming as st
-from utils.stt.live_metrics import REPLAY_SKIPPED, TAIL_CATCHUP
+from utils.stt.live_metrics import TAIL_CATCHUP
 from utils.stt.replay_delivery import (
     LIVE_TAIL_SECONDS,
     TAIL_CATCHUP_CEILINGS,
     TAIL_CATCHUP_FLOOR_SECONDS,
-    TAIL_SHED_SECONDS,
     BirthLedger,
     ReplayPacer,
     ReplayTailSocket,
@@ -72,10 +71,6 @@ def tail_host():
 
 def catchup_seconds(successor='modulate'):
     return TAIL_CATCHUP.labels(successor=successor)._value.get()
-
-
-def skipped_seconds():
-    return sum(s.value for m in REPLAY_SKIPPED.collect() for s in m.samples if s.name.endswith('_total'))
 
 
 class SlippingPacer(ReplayPacer):
@@ -241,8 +236,8 @@ async def test_near_full_prefix_backlog_drains_at_catch_up_and_returns_to_realti
         assert counted > HOLD_SECONDS
         assert counted <= len(leg.transport.pcm) / BYTES_PER_SECOND
 
-        # A later 3 s client burst, which overflows the 1x leg (see the kill
-        # switch case), is absorbed and drained.
+        # A later 3 s client burst, which killed the 1x leg (see the kill
+        # switch case), is now absorbed and drained.
         assert leg.burst(3.0)
         await leg.capture(until=settled_by + 3.0 / (DEFAULT_LIVE_TAIL_CATCHUP_RATE - 1.0) + 3.0)
         leg.assert_alive()
@@ -255,8 +250,9 @@ async def test_near_full_prefix_backlog_drains_at_catch_up_and_returns_to_realti
 @pytest.mark.asyncio
 async def test_kill_switch_keeps_the_exact_rate_tail_and_the_permanent_backlog(monkeypatch, virtual_clock):
     """``LISTEN_LIVE_TAIL_CATCHUP_RATE=1`` is the pre-change tail: the backlog
-    a near-full prefix leaves is carried for the rest of the leg, so a 3 s
-    client burst passes the 26 s bound and the oldest waiting audio is shed."""
+    a near-full prefix leaves is carried for the rest of the leg, and a 3 s
+    client burst trips the 26 s bound as ``send_queue_full`` while the vendor
+    socket is healthy and draining at 1x."""
     monkeypatch.setenv(LIVE_TAIL_CATCHUP_RATE_ENV, '1')
     leg = Leg(virtual_clock, recovery=True, packet_seconds=0.5)
     counted_before = catchup_seconds()
@@ -271,46 +267,10 @@ async def test_kill_switch_keeps_the_exact_rate_tail_and_the_permanent_backlog(m
         assert catchup_seconds() == counted_before
         assert leg.raw._writer_pace.rate == 1.0
 
-        before = skipped_seconds()
-        assert leg.burst(3.0)
-        leg.assert_alive()
-        assert leg.backlog_seconds <= LIVE_TAIL_SECONDS
-        assert skipped_seconds() - before >= TAIL_SHED_SECONDS
-    finally:
-        await leg.close()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('piece_seconds', [0.1, 1.0, 120.0])
-async def test_outage_burst_larger_than_the_tail_sheds_the_oldest_and_keeps_the_leg(
-    monkeypatch, virtual_clock, piece_seconds
-):
-    """A client that held 120 s through an outage sends it at once, in small
-    frames or as one message. The leg lives, the wire stays ordered with no
-    repeat, and the audio next to live is what the provider hears."""
-    monkeypatch.delenv(LIVE_TAIL_CATCHUP_RATE_ENV, raising=False)
-    leg = Leg(virtual_clock, recovery=False, packet_seconds=0.03, write_wait_seconds=2.0)
-    before = skipped_seconds()
-    # Live markers restart above the held ones, so each held second stays recognisable.
-    leg._count = 1000
-    held = b''.join((second + 1).to_bytes(2, 'little') * SAMPLE_RATE for second in range(120))
-    try:
-        leg.delivery.start_tail()
-        size = int(piece_seconds * BYTES_PER_SECOND)
-        for offset in range(0, len(held), size):
-            assert leg.emit(held[offset : offset + size])
-            assert leg.backlog_seconds <= LIVE_TAIL_SECONDS
-        leg._due = virtual_clock.now + leg.packet_seconds
-        await leg.capture(until=virtual_clock.now + 100.0)
-
-        leg.assert_alive()
-        assert leg.backlog_seconds <= FLOOR + 0.5
-        samples = memoryview(bytes(leg.transport.pcm)).cast('H')
-        heard = [value for value, _ in itertools.groupby(value for value in samples if value <= 120)]
-        assert heard == sorted(set(heard))
-        # At most one packet may already be mid-write when the shed starts.
-        assert set(range(101, 121)) <= set(heard) and len(heard) <= LIVE_TAIL_SECONDS + 1
-        assert skipped_seconds() - before == pytest.approx(120 - len(heard), abs=1.0)
+        assert not leg.burst(3.0)
+        assert leg.delivery.is_connection_dead
+        assert leg.delivery.typed_death_reason == 'send_queue_full'
+        assert not leg.raw.is_connection_dead
     finally:
         await leg.close()
 

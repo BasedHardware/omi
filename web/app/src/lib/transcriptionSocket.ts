@@ -18,7 +18,7 @@ export interface TranscriptSegment {
 export interface OutageReport {
   outcome: 'recovered' | 'expired' | 'refused' | 'stopped';
   outageSeconds: number;
-  /** Held in memory and queued for sending once the server was ready again. */
+  /** Held in memory and sent once the server was ready again. */
   deliveredSeconds: number;
   /** Never sent: past the memory limit, or still held when the recording ended. */
   unsavedSeconds: number;
@@ -96,15 +96,8 @@ export class TranscriptionSocket {
   // Chunks handed to the browser that may still be in its send buffer.
   private inFlight: Int16Array[] = [];
   private inFlightBytes = 0;
-  // Set while held audio is still going out; live audio queues behind it.
-  private replayTimer: ReturnType<typeof setInterval> | null = null;
+  private static readonly MAX_HELD_SECONDS = 120;
   private static readonly MAX_OUTAGE_MS = 5 * 60 * 1000;
-  // The whole outage and some margin. At most 10.6 MB at 16 kHz.
-  private static readonly MAX_HELD_SECONDS = 330;
-  // Held audio leaves as 5 s at once, then 1.43x real time with live audio included. The
-  // server hands audio to live transcription at 1.5x and holds 26 s; faster loses words.
-  private static readonly REPLAY_BURST_SECONDS = 5;
-  private static readonly REPLAY_TICK_MS = 700;
   private static readonly CONNECTION_TIMEOUT_MS = 15000; // 15 seconds
   private static readonly TOKEN_REFRESH_INTERVAL_MS = 50 * 60 * 1000; // 50 minutes (tokens expire at 60 min)
 
@@ -194,7 +187,6 @@ export class TranscriptionSocket {
     this.isAuthenticated = false;
     this.isRefreshing = false;
     this.isBuffering = true;
-    this.stopReplay();
     this.audioBuffer = this.inFlight.concat(this.audioBuffer);
     this.inFlight = [];
     this.inFlightBytes = 0;
@@ -259,30 +251,7 @@ export class TranscriptionSocket {
     this.retryTimer = null;
   }
 
-  private stopReplay(): void {
-    if (this.replayTimer !== null) clearInterval(this.replayTimer);
-    this.replayTimer = null;
-  }
-
-  /** Everything held is sent. An uplink slower than speech can still have cost audio. */
-  private finishReplay(): void {
-    this.stopReplay();
-    if (this.droppedSamples === 0) return;
-    this.beginOutage();
-    this.endOutage('recovered', 0);
-  }
-
-  /** Send up to `seconds` of held audio, oldest first. */
-  private sendHeld(seconds: number): void {
-    let budget = seconds * (this.options.sampleRate || 16000);
-    while (budget > 0 && this.audioBuffer.length > 0) {
-      const chunk = this.audioBuffer.shift()!;
-      budget -= chunk.length;
-      this.transmit(chunk);
-    }
-  }
-
-  /** Send held audio in order at a pace the server can take, then stream directly. */
+  /** Send everything held, in order, then stream directly. */
   private goLive(): void {
     // The account can change between sign-in and `ready`.
     if (this.holdsAudio && auth.currentUser?.uid !== this.ownerUid) {
@@ -295,18 +264,9 @@ export class TranscriptionSocket {
     this.isBuffering = false;
     this.wasLive = true;
     this.endOutage('recovered', 0);
-    // Kill switch off-path: a short pre-connect buffer, sent at once.
-    this.sendHeld(
-      this.options.surviveOutages ? TranscriptionSocket.REPLAY_BURST_SECONDS : Infinity,
-    );
-    if (this.audioBuffer.length === 0) return;
-    this.replayTimer = setInterval(() => {
-      // A slow uplink: keep the audio here, where it is bounded and counted.
-      const burst = TranscriptionSocket.REPLAY_BURST_SECONDS;
-      if (this.seconds((this.ws?.bufferedAmount || 0) / 2) > burst) return;
-      this.sendHeld(1);
-      if (this.audioBuffer.length === 0) this.finishReplay();
-    }, TranscriptionSocket.REPLAY_TICK_MS);
+    const held = this.audioBuffer;
+    this.audioBuffer = [];
+    held.forEach((chunk) => this.sendAudio(chunk));
   }
 
   private clearConnectionTimeout(): void {
@@ -348,7 +308,6 @@ export class TranscriptionSocket {
 
     // Buffer audio during reconnection
     this.isBuffering = true;
-    this.stopReplay();
 
     // Token and device lookup happen before the socket timeout starts. Bound the
     // entire gap, but keep a normal refresh silent unless audio was lost.
@@ -692,7 +651,6 @@ export class TranscriptionSocket {
     // Buffer if not connected or not authenticated yet
     if (
       this.isBuffering ||
-      this.replayTimer !== null ||
       this.state !== 'connected' ||
       !this.ws ||
       !this.isAuthenticated
@@ -710,11 +668,7 @@ export class TranscriptionSocket {
       this.audioBuffer.push(pcmData);
       return;
     }
-    this.transmit(pcmData);
-  }
 
-  private transmit(pcmData: Int16Array): void {
-    if (!this.ws) return;
     try {
       // Send as binary
       this.ws.send(pcmData.buffer);
@@ -731,11 +685,6 @@ export class TranscriptionSocket {
   disconnect(): void {
     // Back online but still waiting for `ready`: hand over held audio before closing.
     if (this.holdsAudio && this.isBuffering && this.isAuthenticated) this.goLive();
-    if (this.replayTimer !== null) {
-      // Stopped mid-replay: the browser delivers the rest before the close completes.
-      this.sendHeld(Infinity);
-      this.finishReplay();
-    }
     this.endOutage('stopped', this.heldSamples());
     this.clearRetry();
     this.isRefreshing = false;

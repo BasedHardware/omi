@@ -19,6 +19,7 @@ from config.live_stt_replay import (
 from utils.stt.live_metrics import REPLAY_SKIPPED, TAIL_CATCHUP
 from utils.stt.live_reason import (
     LOCAL_DELIVERY_EXPIRED,
+    LOCAL_DELIVERY_SEND_QUEUE_FULL,
     normalize_live_stt_reason,
 )
 from utils.stt.send_queue import audio_send_deadline
@@ -41,9 +42,6 @@ TAIL_CATCHUP_CEILINGS = {'soniox': 2.0, 'modulate': 2.0, 'deepgram': 2.0, 'parak
 # this; below it the pump returns to the sustained rate, so the residual lag
 # after a drain is at most this plus one packet.
 TAIL_CATCHUP_FLOOR_SECONDS = 1.0
-# A full tail sheds this much at once: one gap of a few seconds, not a fragment
-# cut out of every sentence while a client keeps sending faster than the pump.
-TAIL_SHED_SECONDS = 5.0
 clock = time.monotonic
 sleep = asyncio.sleep
 logger = logging.getLogger(__name__)
@@ -615,13 +613,11 @@ class ReplayTailSocket:
     """Keep live input ordered and paced after prefix admission, without a lock.
 
     The receiver's supervisor owns the tail task. At real-time input, <=26s
-    PCM is retained here, and no accepted packet may wait past the hard
-    residence bound. A client burst larger than the bound sheds its oldest
-    audio: it is lost to this leg, never a provider death, so the session and
-    its stored audio survive. A leg that stops writing still dies on its write
-    deadline. While the tail holds more than TAIL_CATCHUP_FLOOR_SECONDS of
-    audio the pump drains it at the pacer's catch-up rate, so audio held through
-    a dial, a prefix, a client burst or a missed slot is recovered, not carried as a
+    PCM is retained here; overload rejects the leg instead of dropping audio,
+    and no accepted packet may wait past the hard residence bound. While the
+    tail holds more than TAIL_CATCHUP_FLOOR_SECONDS of audio the pump drains
+    it at the pacer's catch-up rate, so audio held through a dial, a prefix,
+    a client burst or a missed slot is recovered instead of carried as a
     permanent lag until the bound is hit.
     """
 
@@ -672,6 +668,12 @@ class ReplayTailSocket:
             getattr(self.connection, 'death_reason', None),
         )
 
+    def mark_tail_full(self) -> None:
+        # The local tail buffer (not the provider) hit its live-residence
+        # bound; a local queue, never destination capacity.
+        self._dead = True
+        self._local_reason = LOCAL_DELIVERY_SEND_QUEUE_FULL
+
     def _tail_bound_bytes(self) -> float:
         return LIVE_TAIL_SECONDS * self.pacer.sample_rate * 2
 
@@ -684,34 +686,17 @@ class ReplayTailSocket:
         suffix — one expired interval is audio loss, not provider death."""
         now = clock()
         while self.tail and now - self.tail[0].received > TAIL_RESIDENCE_SECONDS:
-            self._skip(self.tail.popleft())
-
-    def _skip(self, packet: TailPacket) -> None:
-        self._tail_bytes -= len(packet.data)
-        end = packet.start + len(packet.data) // 2
-        removed = self._retire_interval(end) if self._retire_interval is not None else 0
-        dropped = max(len(packet.data), removed)
-        if dropped:
-            REPLAY_SKIPPED.labels(source=self.source, successor=family(self.connection)).inc(
-                dropped / (2 * self.pacer.sample_rate)
-            )
-        if self._birth is not None:
-            self._birth.prune_before(end)
-
-    def _make_room(self, incoming: int) -> None:
-        """Shed the oldest waiting audio when ``incoming`` bytes would pass the bound.
-
-        The head packet may be mid-write, so its pump owns it: skip from the one behind it.
-        """
-        bound = self._tail_bound_bytes()
-        if self._tail_bytes + incoming <= bound:
-            return
-        target = bound - TAIL_SHED_SECONDS * self.pacer.sample_rate * 2
-        head = self.tail.popleft() if self.tail and self._pumping else None
-        while self.tail and self._tail_bytes + incoming > target:
-            self._skip(self.tail.popleft())
-        if head is not None:
-            self.tail.appendleft(head)
+            expired = self.tail.popleft()
+            self._tail_bytes -= len(expired.data)
+            end = expired.start + len(expired.data) // 2
+            removed = self._retire_interval(end) if self._retire_interval is not None else 0
+            dropped = max(len(expired.data), removed)
+            if dropped:
+                REPLAY_SKIPPED.labels(source=self.source, successor=family(self.connection)).inc(
+                    dropped / (2 * self.pacer.sample_rate)
+                )
+            if self._birth is not None:
+                self._birth.prune_before(end)
 
     def send(self, data: bytes, start_sample: int | None = None) -> bool:
         if self._closing or self.is_connection_dead:
@@ -721,15 +706,13 @@ class ReplayTailSocket:
         if start_sample is None:
             start_sample = 0
         self._retire_expired()
+        if self._tail_bytes + len(data) > self._tail_bound_bytes():
+            self.mark_tail_full()
+            return False
+        assert start_sample is not None
         received = self._birth.note(start_sample, start_sample + len(data) // 2) if self._birth is not None else clock()
-        # One client message can hold minutes of audio: queue it in pieces of at
-        # most 1 s, so only what exceeds the bound is shed.
-        piece = self.pacer.sample_rate * 2
-        for offset in range(0, len(data), piece):
-            packet = TailPacket(start_sample + offset // 2, data[offset : offset + piece], received)
-            self._make_room(len(packet.data))
-            self.tail.append(packet)
-            self._tail_bytes += len(packet.data)
+        self.tail.append(TailPacket(start_sample, data, received))
+        self._tail_bytes += len(data)
         if not self._pumping:
             self._start_pump()
         return True
@@ -741,7 +724,9 @@ class ReplayTailSocket:
             return False  # No capture proof: never accept bytes without queuing them.
         if self._closing or self.is_connection_dead:
             return False
-        self._make_room(len(data))
+        if self._tail_bytes + len(data) > self._tail_bound_bytes():
+            self.mark_tail_full()
+            return False
         offset = 0
         for start, length in spans:
             packet = data[offset * 2 : (offset + length) * 2]

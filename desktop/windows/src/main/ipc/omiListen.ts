@@ -142,10 +142,10 @@ export function isSocketStale(
 // ── Reconnect buffer (conversation /v4/listen only) ──────────────────────────
 const PCM_BYTES_PER_SECOND = 16000 * 2
 // Replay pace. The first few seconds go at once, so a short drop recovers as before;
-// the rest goes at 1.43x real time, live audio included. The server hands audio to live
-// transcription at 1.5x and holds 26s, so anything faster loses words there.
+// the rest goes at twice real time, the rate the server itself catches up at. Sent all
+// at once, a long outage would overrun the server's 90s transcription replay window.
 const REPLAY_BURST_BYTES = PCM_PENDING_MAX_BYTES
-const REPLAY_TICK_MS = 700
+const REPLAY_TICK_MS = 500
 const REPLAY_TICK_BYTES = PCM_BYTES_PER_SECOND
 
 type Session = {
