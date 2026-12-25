@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from collections.abc import Mapping
+from enum import StrEnum
 import re
 from typing import Any, Literal, Optional, Sequence
 
@@ -10,6 +11,25 @@ from config.refactor_modes import default_on
 OwnerTrust = Literal["unique_owner", "no_owner", "multi_owner", "no_speaker_ids"]
 ClusterKey = tuple[Optional[str], Any]
 OWNER_MATCH_SOURCES = frozenset(('conversation_voice', 'speaker_evidence_v2'))
+
+
+class OwnerSubjectReason(StrEnum):
+    """``omi_memory_owner_subject_total{reason}``: the first guard that decided a candidate owner fact (SCA-10895)."""
+
+    ATTRIBUTED = 'attributed'
+    THIRD_PARTY = 'third_party'
+    # The quote is not usable as a self-reference.
+    UNGROUNDED_QUOTE = 'ungrounded_quote'
+    PARTIAL_SEGMENT_QUOTE = 'partial_segment_quote'
+    UNLISTED_FIRST_PERSON_FORM = 'unlisted_first_person_form'
+    NO_FIRST_PERSON_OPENING = 'no_first_person_opening'
+    # The quote is a self-reference, but not proven to be the owner's.
+    NO_SPEAKER_IDS = 'no_speaker_ids'
+    NO_OWNER = 'no_owner'
+    MULTI_OWNER = 'multi_owner'
+    OWNER_UNCONFIRMED = 'owner_unconfirmed'
+    QUOTE_NOT_OWNER_SPEECH = 'quote_not_owner_speech'
+    UNKNOWN = 'unknown'
 
 
 def _field(row: Any, key: str, default: Any = None) -> Any:
@@ -284,23 +304,68 @@ def quote_source_attribution(
     return 'third_party' if sources == {'other'} else 'unknown'
 
 
+def self_reference_failure(quotes: Sequence[str], segments: Sequence[Any]) -> Optional[OwnerSubjectReason]:
+    """The first check that stops these quotes from being an explicit self-reference, or None when all pass."""
+    matched = grounded_quote_segments(quotes, segments)
+    if not matched:
+        return OwnerSubjectReason.UNGROUNDED_QUOTE
+    if any(
+        normalized_evidence_quote(quote) != normalized_evidence_quote(_field(row, 'text', ''))
+        for quote, row in zip(quotes, matched)
+    ):
+        # A first-person fragment inside the owner's report of another person's
+        # words is not an explicit self-reference by the owner.
+        return OwnerSubjectReason.PARTIAL_SEGMENT_QUOTE
+    for quote in quotes:
+        if not re.match(
+            r"\s*i(?:['’]m\b|\s+(?:am|was|have|own|live|prefer|want|need|will|plan|work|feel)\b)", quote, re.IGNORECASE
+        ):
+            # One rejection, two causes to size: an English "I ..." the list omits, or any other wording or language.
+            return (
+                OwnerSubjectReason.UNLISTED_FIRST_PERSON_FORM
+                if re.match(r"\s*i\b", quote, re.IGNORECASE)
+                else OwnerSubjectReason.NO_FIRST_PERSON_OPENING
+            )
+    return None
+
+
 def explicitly_self_referential(quotes: Sequence[str], segments: Sequence[Any]) -> bool:
     """A conservative sufficient signal, never a language-based rejection rule.
 
     Other languages stay retained with unknown aboutness unless a later semantic
     authority resolves them. A speaker identity alone cannot establish a subject.
     """
-    matched = grounded_quote_segments(quotes, segments)
-    if not matched or any(
-        normalized_evidence_quote(quote) != normalized_evidence_quote(_field(row, 'text', ''))
-        for quote, row in zip(quotes, matched)
-    ):
-        # A first-person fragment inside the owner's report of another person's
-        # words is not an explicit self-reference by the owner.
-        return False
-    return all(
-        re.match(
-            r"\s*i(?:['’]m\b|\s+(?:am|was|have|own|live|prefer|want|need|will|plan|work|feel)\b)", quote, re.IGNORECASE
-        )
-        for quote in quotes
-    )
+    return self_reference_failure(quotes, segments) is None
+
+
+def _owner_speech_failure(quotes: Sequence[str], segments: Sequence[Any]) -> OwnerSubjectReason:
+    """Why quotes that failed the owner-speech check are not the recognised owner's words."""
+    trust = OwnerAttributionEvidence.from_segments(segments).trust
+    if trust == 'no_speaker_ids':
+        return OwnerSubjectReason.NO_SPEAKER_IDS
+    if trust == 'no_owner':
+        return OwnerSubjectReason.NO_OWNER
+    if trust == 'multi_owner':
+        return OwnerSubjectReason.MULTI_OWNER
+    roles = speaker_role_map(segments)
+    unproven = [
+        row for row in grounded_quote_segments(quotes, segments) or () if roles.for_segment(row).role != 'primary_user'
+    ]
+    if any(_field(row, 'is_user', False) for row in unproven):
+        return OwnerSubjectReason.OWNER_UNCONFIRMED
+    return OwnerSubjectReason.QUOTE_NOT_OWNER_SPEECH
+
+
+def owner_subject_reason(resolved: str, quotes: Sequence[str], segments: Sequence[Any]) -> OwnerSubjectReason:
+    """Name the first guard that decides a candidate owner fact, in the capture path's order. Decides nothing.
+
+    ``resolved`` is the speaker-bound ``SubjectAttribution`` value before the self-reference and owner-speech guards run.
+    """
+    failure = self_reference_failure(quotes, segments)
+    if failure is not None:
+        return failure
+    if resolved == 'third_party':
+        return OwnerSubjectReason.THIRD_PARTY
+    if not owner_spoken_for_quotes(quotes, segments):
+        return _owner_speech_failure(quotes, segments)
+    return OwnerSubjectReason.ATTRIBUTED if resolved == 'user' else OwnerSubjectReason.UNKNOWN
