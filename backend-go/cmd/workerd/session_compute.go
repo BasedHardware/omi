@@ -361,10 +361,9 @@ func (s sessionGPU) complete(ctx context.Context, a queue.Admitting, key session
 func (s sessionGPU) keep(ctx context.Context, a queue.Admitting, held sessionstore.Lease, ref session.ObjectRef, result session.Result, receipt *batch.SettlementReceipt) error {
 	c := held.Chunk
 	if result.Payload != nil {
-		if refused, err := s.refuseDeleted(ctx, a, held); refused {
+		if refused, err := s.refuseDeleted(ctx, a, held, ref); refused {
 			// The worker drops a stale result without another report.
 			receipt.Disposition = rules.ComputeStale
-			s.reportCleanup(s.objects.DeleteResult(ctx, a, c.Key, ref))
 			return err
 		}
 	}
@@ -378,42 +377,6 @@ func (s sessionGPU) keep(ctx context.Context, a queue.Admitting, held sessionsto
 	}
 	s.reportCleanup(errors.Join(s.releaseStaged(ctx, a, c), s.objects.DeleteResult(ctx, a, c.Key, ref)))
 	return nil
-}
-
-// All reads of one report end well inside batchComputeTimeout.
-const (
-	gpuResultReads = 3
-	gpuResultPause = 300 * time.Millisecond
-)
-
-// refuseDeleted keeps a deleted card's words out of the store and out of usage.
-// The audio never left our own GPU, so only a proven deletion closes the chunk.
-// A partial or unclear cut settles, and publication handles it. The worker does
-// not repeat a refused report, so a failed read is tried again while it waits.
-// If none succeeds, the attempt is given back and the chunk is transcribed later.
-func (s sessionGPU) refuseDeleted(ctx context.Context, a queue.Admitting, held sessionstore.Lease) (bool, error) {
-	var err error
-	var deleted bool
-	for tries := 1; ; tries++ {
-		err = s.store.CheckVendorSend(ctx, a, held.Chunk.Key, sessionstore.BeforeGPUResult)
-		deleted = errors.Is(err, session.ErrDeleted)
-		if err == nil || !deleted && sessionstore.UnsettledDeletion(err) {
-			return false, nil
-		}
-		if deleted || tries == gpuResultReads {
-			break
-		}
-		select {
-		case <-time.After(gpuResultPause):
-		case <-ctx.Done():
-			return true, ctx.Err()
-		}
-	}
-	err = s.store.RefuseVendor(ctx, a, held, err, sessionstore.BeforeGPUResult)
-	if err == nil && deleted {
-		s.reportCleanup(s.releaseStaged(ctx, a, held.Chunk))
-	}
-	return true, err
 }
 
 // publishable refuses a transcript that publication could not read back.

@@ -29,6 +29,7 @@ func TestGPUResultAfterDeletion(t *testing.T) {
 	}{
 		"live":         {"conversations/bound", map[string]any{"deleted": false}, "allow", session.Complete},
 		"mark":         {"deleted_conversations/bound", map[string]any{"deleted": true}, "deleted", session.Failed},
+		"audio":        {"deleted_conversations/bound", map[string]any{"deleted": true}, "deleted", session.Failed},
 		"row":          {"conversations/bound", map[string]any{"deleted": true}, "deleted", session.Failed},
 		"cut":          {"conversations/bound", cut(99, 111), "deleted", session.Failed},
 		"partial cut":  {"conversations/bound", cut(104, 106), "span_overlap", session.Complete},
@@ -38,7 +39,7 @@ func TestGPUResultAfterDeletion(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			k := newKeptAudio(t, true)
+			k := newKeptAudio(t, name != "audio")
 			reg := prometheus.NewRegistry()
 			k.gpu.store.ObserveDeletion = newDeletionMetrics(reg)
 			k.exec("UPDATE sessions SET conversation_id='bound'")
@@ -72,7 +73,14 @@ func TestGPUResultAfterDeletion(t *testing.T) {
 			if got := audioMeter(t, reg, "omi_session_vendor_deletion_checks_total"); !maps.Equal(got, wantChecks) {
 				t.Fatalf("checks %v, want %v", got, wantChecks)
 			}
-			if got := k.bucket.names(); got != k.prefix+"audio" {
+			var total float64
+			for _, n := range wantChecks {
+				total += n
+			}
+			if got := deletionTimes(t, reg); !maps.Equal(got, map[string]float64{"gpu_result/find": total, "gpu_result/read": total}) {
+				t.Fatalf("times %v, want %v each", got, total)
+			}
+			if got := k.bucket.names(); got != map[bool]string{true: k.prefix + "audio"}[name != "audio"] {
 				t.Fatalf("a spent result object stays, or the source is gone: %q", got)
 			}
 			k.wantUsage(tc.state == session.Complete)
@@ -101,6 +109,91 @@ func TestGPUResultAfterDeletion(t *testing.T) {
 			k.wantUsage(true)
 		})
 	}
+}
+
+// A report without an answer gives its attempt back, however the check ended.
+func TestGPUResultWithoutAnAnswer(t *testing.T) {
+	if worst := gpuResultReads * (350*time.Millisecond + gpuResultPause); worst > batchComputeTimeout/2 {
+		t.Fatalf("%v of reads leave a report too little of its %v", worst, batchComputeTimeout)
+	}
+	cases := map[string]struct {
+		limit time.Duration
+		hang  bool
+		lost  string // what happens to the row while the check runs
+	}{
+		"hanging read": {limit: batchComputeTimeout, hang: true},
+		"out of time":  {limit: 200 * time.Millisecond},
+		"lease lost":   {limit: batchComputeTimeout, lost: "reservation='another'"},
+		"no grant":     {limit: batchComputeTimeout, lost: "authorized_at=NULL"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			k := newKeptAudio(t, true)
+			k.exec("UPDATE sessions SET conversation_id='bound'")
+			report := k.transcribed()
+			reads := 0
+			k.gpu.store.ReadDeletion = func(ctx context.Context, _ docstore.Live, _ []docstore.DeletionBinding) (bool, error) {
+				if reads++; tc.lost != "" && reads == 1 {
+					k.exec("UPDATE session_chunks SET " + tc.lost)
+				}
+				if tc.hang {
+					<-ctx.Done()
+				}
+				return false, errors.New("unreadable")
+			}
+			row := func() (out string) {
+				if err := k.pool.QueryRow(t.Context(), "SELECT concat_ws(' ',state,attempts,reservation IS NULL,authorized_at IS NULL,paid,result IS NULL,ready_at>now()) FROM session_chunks").Scan(&out); err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), tc.limit)
+			defer cancel()
+			began := time.Now()
+			_, err := k.gpu.Settle(ctx, report)
+			if took := time.Since(began); took > time.Second {
+				t.Errorf("held a connection for %v", took)
+			}
+			if tc.lost != "" {
+				want := map[string]string{"lease lost": "reserved 1 f f f t f", "no grant": "reserved 1 f t f t f"}[name]
+				if got := row(); got != want || !errors.Is(err, session.ErrLease) || reads != gpuResultReads {
+					t.Fatalf("row %q, want %q, after %d reads: %v", got, want, reads, err)
+				}
+				return
+			}
+			if got, want := row(), "pending 0 t t f t t"; got != want || reads != 1 {
+				t.Fatalf("row %q, want %q, after %d reads: %v", got, want, reads, err)
+			}
+			if got := k.bucket.names(); got != k.prefix+"audio" {
+				t.Fatalf("a spent result object stays, or the source is gone: %q", got)
+			}
+		})
+	}
+}
+
+// deletionTimes counts the measured checks by stage and part. A part that took no time is missing.
+func deletionTimes(t *testing.T, reg *prometheus.Registry) map[string]float64 {
+	t.Helper()
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]float64{}
+	for _, family := range families {
+		if family.GetName() != "omi_session_vendor_deletion_check_seconds" {
+			continue
+		}
+		for _, metric := range family.GetMetric() {
+			labels := map[string]string{}
+			for _, label := range metric.GetLabel() {
+				labels[label.GetName()] = label.GetValue()
+			}
+			if h := metric.GetHistogram(); h.GetSampleSum() > 0 {
+				out[labels["stage"]+"/"+labels["part"]] = float64(h.GetSampleCount())
+			}
+		}
+	}
+	return out
 }
 
 // wantUsage checks that words, usage and the paid mark exist together or not at all.
