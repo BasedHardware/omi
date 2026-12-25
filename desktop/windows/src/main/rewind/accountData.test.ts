@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'fs'
 import { mkdir, mkdtemp, readdir, rm, symlink, utimes, writeFile } from 'fs/promises'
 import { tmpdir } from 'os'
 import { dirname, join, sep } from 'path'
@@ -7,9 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => ({
   userData: '',
   imagePaths: [] as string[],
+  heldPaths: [] as string[],
+  /** Runs before each file operation; may throw. */
+  onFile: (_op: 'write' | 'rename', _path: string): unknown => undefined,
   wipeUserData: vi.fn(async () => {}),
   holdRewindRows: vi.fn<(file: string, ownerDir: string, accountsPrefix: string) => void>(),
-  restoreRewindRows: vi.fn<(file: string, afterId: number, limit: number) => number | null>(),
+  restoreRewindRows:
+    vi.fn<
+      (file: string, afterId: number, limit: number, dir: string, prefix: string) => number | null
+    >(),
   pruneHeldRewindRows: vi.fn(),
   deleteRewindRows: vi.fn(),
   isHeldFileDamaged: vi.fn<(file: string) => boolean>(),
@@ -24,8 +30,23 @@ vi.mock('../ipc/db', () => ({
   restoreRewindRows: h.restoreRewindRows,
   pruneHeldRewindRows: h.pruneHeldRewindRows,
   deleteRewindRows: h.deleteRewindRows,
-  isHeldFileDamaged: h.isHeldFileDamaged
+  isHeldFileDamaged: h.isHeldFileDamaged,
+  heldRewindImagePaths: () => h.heldPaths
 }))
+vi.mock('fs/promises', async (original) => {
+  const real = await original<typeof import('fs/promises')>()
+  return {
+    ...real,
+    writeFile: async (path: string, ...rest: [string, 'utf-8']) => {
+      await h.onFile('write', path)
+      return real.writeFile(path, ...rest)
+    },
+    rename: async (from: string, to: string) => {
+      await h.onFile('rename', from)
+      return real.rename(from, to)
+    }
+  }
+})
 vi.mock('./captureService', () => ({
   getRewindSettings: () => h.settings,
   updateRewindSettings: (next: typeof h.settings) => (h.settings = next)
@@ -38,14 +59,13 @@ vi.mock('./frameFile', async (original) => {
 
 import {
   clearAccountData,
-  emptyRewindTrash,
-  finishPendingErase,
-  hasHeldRewind,
   isAccountChange,
   pruneInactiveRewind,
   restoreAccountData
 } from './accountData'
-import { mayReadRewindPath, rewindAccountDir, rewindFramePath, rewindRoot } from './paths'
+import { emptyRewindTrash, finishErase } from './eraseHistory'
+import { hasHeldRewind } from './heldFile'
+import { rewindAccountDir, rewindFramePath, rewindRoot } from './paths'
 import { setRewindAccount } from './rewindAccount'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -66,6 +86,8 @@ const unreadable = (uid: string): string[] =>
 beforeEach(async () => {
   h.userData = await mkdtemp(join(tmpdir(), 'omi-account-data-'))
   h.imagePaths = []
+  h.heldPaths = []
+  h.onFile = () => undefined
   h.settings = { retentionDays: 14, captureEnabled: true }
   vi.clearAllMocks()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -82,6 +104,12 @@ afterEach(async () => {
 function writeSync(file: string): void {
   writeFileSync(file, 'rows')
 }
+function fail(code: string): never {
+  throw Object.assign(new Error(code), { code })
+}
+const erasePending = (): boolean => existsSync(join(h.userData, 'rewind-erase.json'))
+const trash = async (): Promise<string[]> =>
+  (await readdir(rewindRoot())).filter((n) => n.startsWith('.trash-'))
 
 describe('sign-out', () => {
   it("erases this account's files and nothing else", async () => {
@@ -124,9 +152,8 @@ describe('sign-out', () => {
     await expect(clearAccountData('a', 'sign-out')).rejects.toThrow('locked')
     expect(existsSync(mine)).toBe(false)
 
-    finishPendingErase() // the same account signs in again
-    expect(h.deleteRewindRows).toHaveBeenCalledTimes(1)
-    finishPendingErase()
+    expect(await finishErase('a')).toBe(true) // the same account signs in again
+    expect(await finishErase('a')).toBe(false)
     expect(h.deleteRewindRows).toHaveBeenCalledTimes(1)
   })
 
@@ -137,8 +164,106 @@ describe('sign-out', () => {
     await clearAccountData('a', 'switch') // another account signs in
     expect(h.holdRewindRows).not.toHaveBeenCalled()
     expect(h.wipeUserData).toHaveBeenCalledTimes(2)
-    finishPendingErase()
+    await finishErase('b')
     expect(h.deleteRewindRows).not.toHaveBeenCalled()
+  })
+
+  it('keeps history away from its account until held rows are erased', async () => {
+    const mine = await frame('a')
+    h.imagePaths = [mine]
+    writeSync(heldDb('a'))
+    h.isHeldFileDamaged.mockImplementation(() => fail('SQLITE_BUSY'))
+    await clearAccountData('a', 'sign-out')
+    expect(h.wipeUserData).toHaveBeenCalledTimes(1)
+    expect(erasePending()).toBe(true)
+    await expect(finishErase('a')).rejects.toThrow()
+
+    await finishErase('b') // another account is not held up, and its rows are left alone
+    expect(h.deleteRewindRows).not.toHaveBeenCalled()
+
+    h.isHeldFileDamaged.mockReturnValue(false)
+    await finishErase('a')
+    await emptyRewindTrash()
+    expect([mine, heldDb('a')].map(existsSync)).toEqual([false, false])
+    expect(erasePending()).toBe(false)
+  })
+
+  it('erases later what a full disk or a quit left behind', async () => {
+    const files = [await frame('a'), await oldLayoutFrame(1)]
+    h.imagePaths = files
+    h.onFile = (op, path) => op === 'write' && path.includes('files.json') && fail('ENOSPC')
+    await clearAccountData('a', 'sign-out')
+    expect(erasePending()).toBe(true)
+    h.onFile = () => undefined
+    h.imagePaths = [] // the rows are gone
+    await finishErase(null) // the next launch
+    await emptyRewindTrash()
+    expect(files.map(existsSync)).toEqual([false, false])
+    expect(erasePending()).toBe(false)
+  })
+
+  it('erases older files that only the rows waiting to be restored name', async () => {
+    const older = await oldLayoutFrame(1)
+    const other = await frame('b')
+    await frame('a')
+    writeSync(heldDb('a'))
+    h.heldPaths = [older, other]
+    await clearAccountData('a', 'sign-out')
+    await emptyRewindTrash()
+    expect([older, other].map(existsSync)).toEqual([false, true])
+  })
+
+  it("leaves another account's file alone when a row names it", async () => {
+    const other = await frame('b')
+    h.imagePaths = [other]
+    await clearAccountData('a', 'sign-out')
+    await emptyRewindTrash()
+    expect(existsSync(other)).toBe(true)
+  })
+
+  it('still clears the rows when nothing can be written down', async () => {
+    writeFileSync(rewindRoot(), 'not a folder')
+    await mkdir(join(h.userData, 'rewind-erase.json.tmp'))
+    h.imagePaths = [join(rewindRoot(), '2027-01-01', '1.jpg')]
+    await clearAccountData('a', 'sign-out').catch(() => {})
+    expect(h.wipeUserData).toHaveBeenCalledTimes(1)
+  })
+
+  it('removes a file that would not move, and moves the rest', async () => {
+    const [busy, free] = [await frame('a', NOW), await frame('a', NOW + 1)]
+    h.imagePaths = [busy, free]
+    const from = rewindAccountDir('a')
+    h.onFile = (op, path) => {
+      const inUse = [from, dirname(busy), busy].includes(path)
+      if (op === 'rename' && inUse) fail('EPERM')
+    }
+    await clearAccountData('a', 'sign-out')
+    await emptyRewindTrash()
+    expect([busy, free].map(existsSync)).toEqual([false, false])
+    expect(await trash()).toEqual([])
+  })
+
+  it('does not empty the trash while it is being filled', async () => {
+    const older = await oldLayoutFrame(1)
+    h.imagePaths = [older]
+    h.onFile = (op, path) => op === 'write' && path.includes('files.json') && emptyRewindTrash()
+    await clearAccountData('a', 'sign-out')
+    await emptyRewindTrash()
+    expect(erasePending()).toBe(false)
+    expect(existsSync(older)).toBe(false)
+  })
+
+  it('unlinks an account folder or trash that is a link, and nothing behind it', async () => {
+    const outside = await put(join(h.userData, 'outside', 'held.db'))
+    const deeper = await put(join(h.userData, 'outside', 'account', 'doc.txt'))
+    await mkdir(rewindRoot(), { recursive: true })
+    const type = process.platform === 'win32' ? 'junction' : 'dir'
+    await symlink(dirname(outside), rewindAccountDir('a'), type)
+    await symlink(dirname(outside), join(rewindRoot(), '.trash-1'), type)
+    await clearAccountData('a', 'sign-out')
+    await emptyRewindTrash()
+    expect(existsSync(rewindAccountDir('a'))).toBe(false)
+    expect([outside, deeper].map(existsSync)).toEqual([true, true])
   })
 
   it('tries a file that is in use again, and still removes the rest', async () => {
@@ -190,7 +315,13 @@ describe('another account signs in after a session ended', () => {
     await restoreAccountData('b')
     expect(h.restoreRewindRows).not.toHaveBeenCalled()
     await restoreAccountData('a')
-    expect(h.restoreRewindRows).toHaveBeenCalledWith(heldDb('a'), 0, expect.any(Number))
+    expect(h.restoreRewindRows).toHaveBeenCalledWith(
+      heldDb('a'),
+      0,
+      expect.any(Number),
+      rewindAccountDir('a') + sep,
+      join(rewindRoot(), 'account-')
+    )
     expect(hasHeldRewind('a')).toBe(false)
     expect(existsSync(mine)).toBe(true)
   })
@@ -236,6 +367,32 @@ describe('another account signs in after a session ended', () => {
     expect(h.settings).toEqual({ retentionDays: 30, captureEnabled: true })
   })
 
+  it("applies the owner's setting once, even when the rows are damaged", async () => {
+    h.imagePaths = [await frame('a')]
+    h.settings.retentionDays = 30
+    await clearAccountData('a', 'switch')
+    h.isHeldFileDamaged.mockReturnValue(true)
+    await restoreAccountData('a')
+    expect(h.settings.retentionDays).toBe(30)
+    h.settings = { ...h.settings, retentionDays: 90 } // changed by the owner later
+    await restoreAccountData('a')
+    expect(h.settings.retentionDays).toBe(90)
+    const old = await frame('a', NOW - 60 * DAY)
+    await pruneInactiveRewind(NOW)
+    expect(existsSync(old)).toBe(true)
+  })
+
+  it("notes the owner's setting again when they leave before their rows are back", async () => {
+    h.imagePaths = [await frame('a')]
+    await clearAccountData('a', 'switch')
+    h.settings = { ...h.settings, retentionDays: 60 }
+    h.imagePaths = []
+    await clearAccountData('a', 'switch')
+    const note = readFileSync(join(rewindAccountDir('a'), 'held-retention.json'), 'utf-8')
+    expect(JSON.parse(note)).toEqual({ retentionDays: 60 })
+    expect(h.holdRewindRows).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps the held rows when they cannot be restored', async () => {
     h.imagePaths = [await frame('a')]
     await clearAccountData('a', 'switch')
@@ -260,15 +417,6 @@ describe('requests', () => {
     setRewindAccount(null)
     expect(isAccountChange('b', 'switch')).toBe(true)
   })
-
-  it("may read this account's images and the older shared ones", () => {
-    const path = (uid: string): string => rewindFramePath(uid, NOW)
-    expect(mayReadRewindPath('a', path('a'))).toBe(true)
-    expect(mayReadRewindPath('a', path('b'))).toBe(false)
-    expect(mayReadRewindPath('a', path('b').replace('account-', 'ACCOUNT-'))).toBe(false)
-    expect(mayReadRewindPath(null, path('a'))).toBe(false)
-    expect(mayReadRewindPath('a', join(rewindRoot(), '2027-01-01', '1.jpg'))).toBe(true)
-  })
 })
 
 describe('retention for accounts that are not signed in', () => {
@@ -282,7 +430,8 @@ describe('retention for accounts that are not signed in', () => {
     const active = await frame('b', NOW - 20 * DAY)
     setRewindAccount('b')
 
-    await pruneInactiveRewind(NOW, 1)
+    h.settings = { ...h.settings, retentionDays: 1 }
+    await pruneInactiveRewind(NOW)
 
     expect(existsSync(recent)).toBe(true)
     expect(existsSync(old)).toBe(false)
@@ -298,11 +447,28 @@ describe('retention for accounts that are not signed in', () => {
     const damaged = await put(join(rewindAccountDir('a'), 'held-unreadable-1.db'))
     await utimes(damaged, 1, 1)
     setRewindAccount('a')
-    await pruneInactiveRewind(NOW, 14)
+    await pruneInactiveRewind(NOW)
     expect(existsSync(old)).toBe(false)
     expect(existsSync(h.imagePaths[0])).toBe(true)
     expect(existsSync(damaged)).toBe(false)
     expect(h.pruneHeldRewindRows).toHaveBeenCalledWith(heldDb('a'), NOW - 14 * DAY)
+  })
+
+  it('starts over with the right setting when the owner returns on the way', async () => {
+    const mine = await frame('a', NOW - 20 * DAY)
+    h.imagePaths = [mine]
+    h.settings.retentionDays = 30
+    await clearAccountData('a', 'switch')
+    h.settings = { ...h.settings, retentionDays: 1 }
+    setRewindAccount('b')
+    // Another waiting account sorts first in the pass; the owner returns meanwhile.
+    writeSync(await put(join(rewindRoot(), `account-${'0'.repeat(32)}`, 'held.db')))
+    h.pruneHeldRewindRows.mockImplementationOnce(() => {
+      setRewindAccount('a')
+      void restoreAccountData('a')
+    })
+    await pruneInactiveRewind(NOW)
+    expect(existsSync(mine)).toBe(true)
   })
 
   it('does not follow a link', async () => {
@@ -311,14 +477,14 @@ describe('retention for accounts that are not signed in', () => {
     const type = process.platform === 'win32' ? 'junction' : 'dir'
     await symlink(dirname(outside), join(rewindAccountDir('a'), '2026-01-02'), type)
     await symlink(dirname(outside), join(rewindRoot(), '2026-01-03'), type)
-    await pruneInactiveRewind(NOW, 14)
+    await pruneInactiveRewind(NOW)
     expect(existsSync(outside)).toBe(true)
   })
 
   it('prunes old day dirs without a known owner by age', async () => {
     const old = await oldLayoutFrame(NOW - 15 * DAY)
     const other = await put(join(rewindRoot(), '2027-01-01', 'notes.txt'))
-    await pruneInactiveRewind(NOW, 14)
+    await pruneInactiveRewind(NOW)
     expect(existsSync(old)).toBe(false)
     expect(existsSync(other)).toBe(true)
   })

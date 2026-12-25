@@ -34,7 +34,7 @@ import { cancelStartupRescan } from './fileIndex/indexer'
 import { registerMemoryImportHandlers } from './ipc/memoryImport'
 import { registerMemoryExportHandlers } from './ipc/memoryExport'
 import { registerChatFilesHandlers } from './ipc/chatFiles'
-import { registerKgHandlers, withKgGraphCleared } from './ipc/kg'
+import { registerKgHandlers } from './ipc/kg'
 import { registerAuthHandlers } from './ipc/auth'
 import { registerIntegrationsHandlers } from './ipc/integrations'
 import { registerLocalGraphHandlers } from './ipc/localGraph'
@@ -127,14 +127,8 @@ import { startTaskPromotionService } from './assistants/tasks/promotionService'
 import { registerGoalGeneration } from './assistants/goals/register'
 import { startRendererServer, rendererBaseUrl } from './rendererServer'
 import { startRewindCapture } from './rewind/captureService'
-import { getRewindAccount, setRewindAccount } from './rewind/rewindAccount'
-import {
-  clearAccountData,
-  finishPendingErase,
-  isAccountChange,
-  restoreAccountData,
-  type AccountChange
-} from './rewind/accountData'
+import { setRewindAccount } from './rewind/rewindAccount'
+import { registerRewindAccountHandlers } from './rewind/accountIpc'
 import {
   startRewindForegroundCaptureTrigger,
   stopRewindForegroundCaptureTrigger
@@ -865,27 +859,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('db:recordVoiceTurnFailure', async (_e, idempotencyKey: string, error: string) =>
     recordVoiceTurnFailure(idempotencyKey, error)
   )
-  // Sign-out teardown: clear every user-scoped table so a second account on this
-  // machine can't see the prior user's local data (renderer authTeardown.ts).
-  // Capture and graph writes stop first so neither can add rows after the wipe.
-  ipcMain.handle('db:wipeUserData', async (e, uid: string | null, change: AccountChange) => {
-    if (e.sender !== mainWindow?.webContents || !isAccountChange(uid, change)) {
-      throw new Error('account change refused')
-    }
-    setRewindAccount(null)
-    await withKgGraphCleared(() => clearAccountData(uid, change))
-  })
-  // The signed-in account, sent by the main window once its local data is ready.
-  ipcMain.handle('rewind:setAccount', async (e, uid: string | null) => {
-    if (uid && e.sender !== mainWindow?.webContents) return
-    if (uid === getRewindAccount()) return
-    if (uid) finishPendingErase()
-    setRewindAccount(uid)
-    if (!uid) return
-    void restoreAccountData(uid).catch((err: NodeJS.ErrnoException) =>
-      console.warn('[rewind] could not restore history:', err.code ?? err.name)
-    )
-  })
+  registerRewindAccountHandlers(() => mainWindow?.webContents)
   registerOmiListenHandlers((ownerId) => {
     const captureWc = getCaptureWc()
     const mainWc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null

@@ -32,12 +32,14 @@ vi.mock('../usage/nativeForeground', () => ({
 }))
 vi.mock('../ocr/helperProcess', () => ({ helperProcess: { windowInfo: h.windowInfo, ocr: h.ocr } }))
 vi.mock('../ipc/db', () => ({ insertRewindFrame: h.insertRewindFrame }))
-vi.mock('./paths', () => ({ rewindFramePath: (uid: string, ts: number) => `/rewind/${uid}/${ts}.jpg` }))
+vi.mock('./paths', () => ({
+  rewindFramePath: (uid: string, ts: number) => `/rewind/${uid}/${ts}.jpg`
+}))
 vi.mock('./ocrPersist', () => ({ persistFrameOcr: h.persistFrameOcr }))
 vi.mock('./ocrService', () => ({ signalRewindOcrPending: h.signalRewindOcrPending }))
 vi.mock('./captureSignal', () => ({ markRewindCaptured: vi.fn() }))
 vi.mock('./rewindSettings', () => ({
-  getPersistedRewindSettings: vi.fn(),
+  getPersistedRewindSettings: () => ({ captureEnabled: true, excludedApps: [] }),
   persistRewindSettings: vi.fn()
 }))
 

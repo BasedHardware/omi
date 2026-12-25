@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { REWIND_EMBEDDING_DDL } from './rewindEmbeddingSchema'
 import {
   deleteRewindRowsOn,
+  heldImagePathsOn,
   holdRewindRowsOn,
+  isDamageReported,
   pruneHeldRewindRowsOn,
   restoreRewindRowsOn
 } from './rewindHoldSql'
@@ -32,11 +34,11 @@ let dir: string
 let file: string
 let db: DatabaseSync
 
-const hold = (target = file): void =>
-  holdRewindRowsOn(db, target, '/rewind/account-a/', '/rewind/account-')
+const OWNER = ['/rewind/account-a/', '/rewind/account-'] as const
+const hold = (target = file): void => holdRewindRowsOn(db, target, ...OWNER)
 function restore(limit = 200): void {
   let last: number | null = 0
-  while (last !== null) last = restoreRewindRowsOn(db, file, last, limit)
+  while (last !== null) last = restoreRewindRowsOn(db, file, last, limit, ...OWNER)
 }
 
 function add(ts: number, text: string, path = `/rewind/${ts}.jpg`): number {
@@ -132,7 +134,7 @@ describe('holding Rewind rows', () => {
     for (let ts = 1; ts <= 5; ts++) add(ts, `text${ts}`)
     hold()
     wipe()
-    expect(restoreRewindRowsOn(db, file, 0, 2)).not.toBeNull()
+    expect(restoreRewindRowsOn(db, file, 0, 2, ...OWNER)).not.toBeNull()
     add(6, 'text6')
     hold()
     wipe()
@@ -150,6 +152,32 @@ describe('holding Rewind rows', () => {
     restore()
     expect((frames() as { ts: number }[]).map((f) => f.ts)).toEqual([1000, 2000])
     expect(all('SELECT hash FROM rewind_embedding_vectors')).toHaveLength(2)
+  })
+
+  it("does not bring back a row that names another account's file", () => {
+    add(1000, 'mine')
+    hold()
+    wipe()
+    const held = new DatabaseSync(file)
+    held.exec(`INSERT INTO rewind_frames (ts, ocr_text, image_path)
+               VALUES (2000, 'other', '/rewind/account-b/2000.jpg')`)
+    expect(heldImagePathsOn(held)).toEqual(['/rewind/1000.jpg', '/rewind/account-b/2000.jpg'])
+    held.close()
+    restore()
+    expect((frames() as { ts: number }[]).map((f) => f.ts)).toEqual([1000])
+  })
+
+  it('takes only a report of damage for damage', () => {
+    const fail = (code: string) => (): never => {
+      throw Object.assign(new Error(code), { code })
+    }
+    expect(isDamageReported(() => 'ok')).toBe(false)
+    expect(isDamageReported(() => 'row 3 missing from index')).toBe(true)
+    expect(isDamageReported(fail('SQLITE_CORRUPT'))).toBe(true)
+    expect(isDamageReported(fail('SQLITE_NOTADB'))).toBe(true)
+    for (const code of ['SQLITE_BUSY', 'SQLITE_CANTOPEN', 'EPERM']) {
+      expect(() => isDamageReported(fail(code))).toThrow(code)
+    }
   })
 
   it('deletes every Rewind row with its search text and vectors', () => {

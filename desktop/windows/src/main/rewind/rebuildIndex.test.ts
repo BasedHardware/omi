@@ -22,12 +22,14 @@ const db = vi.hoisted(() => ({
 }))
 const electron = vi.hoisted(() => ({ nativeImage: { createFromBuffer: vi.fn() } }))
 const paths = vi.hoisted(() => ({ rewindAccountDir: vi.fn((_uid: string) => ROOT) }))
+const held = vi.hoisted(() => ({ isRewindWaiting: vi.fn(() => false) }))
 const ocr = vi.hoisted(() => ({ signalRewindOcrPending: vi.fn() }))
 
 vi.mock('fs/promises', () => fsMock)
 vi.mock('../ipc/db', () => db)
 vi.mock('electron', () => electron)
-vi.mock('./paths', () => paths)
+vi.mock('./paths', async (original) => ({ ...(await original<object>()), ...paths }))
+vi.mock('./heldFile', () => held)
 vi.mock('./ocrService', () => ocr)
 
 import { rebuildRewindIndexFromDisk } from './rebuildIndex'
@@ -55,7 +57,7 @@ function seed(opts: {
   const unreadSet = new Set(unreadable)
 
   fsMock.readdir.mockImplementation(async (dir: string) => {
-    if (dir === ROOT) return Object.keys(days)
+    if (dir === ROOT) return Object.keys(days).map((name) => ({ name, isDirectory: () => true }))
     for (const [day, files] of Object.entries(days)) {
       if (dir === join(ROOT, day)) return files
     }
@@ -237,5 +239,22 @@ describe('rebuildRewindIndexFromDisk', () => {
     // been released, not stuck (which would make later rebuilds silent no-ops).
     await rebuildRewindIndexFromDisk()
     expect(fsMock.readdir.mock.calls.length).toBeGreaterThan(afterFirst)
+  })
+
+  it('waits while rows are on their way back: they carry the text', async () => {
+    seed({ days: { '2026-07-14': ['1000.jpg'] } })
+    held.isRewindWaiting.mockReturnValueOnce(true)
+    expect(await rebuildRewindIndexFromDisk()).toBe(0)
+    expect(db.insertRewindFrame).not.toHaveBeenCalled()
+  })
+
+  it('does not compare files with rows of another account', async () => {
+    seed({ days: { '2026-07-14': ['1000.jpg'] } })
+    fsMock.stat.mockImplementationOnce(async () => {
+      setRewindAccount('b')
+      return { mtimeMs: 1_700_000_000_000 }
+    })
+    expect(await rebuildRewindIndexFromDisk()).toBe(0)
+    expect(db.rewindImagePathsBetween).not.toHaveBeenCalled()
   })
 })

@@ -23,7 +23,9 @@ import { captureError } from '../sentry'
 import { wipeUserDataOn } from './dbWipe'
 import {
   deleteRewindRowsOn,
+  heldImagePathsOn,
   holdRewindRowsOn,
+  isDamageReported,
   pruneHeldRewindRowsOn,
   restoreRewindRowsOn,
   type HoldDb
@@ -1602,8 +1604,15 @@ export function holdRewindRows(file: string, ownerDir: string, accountsPrefix: s
   holdRewindRowsOn(get() as unknown as HoldDb, file, ownerDir, accountsPrefix)
 }
 
-export function restoreRewindRows(file: string, afterId: number, limit: number): number | null {
-  return restoreRewindRowsOn(get() as unknown as HoldDb, file, afterId, limit)
+export function restoreRewindRows(
+  file: string,
+  afterId: number,
+  limit: number,
+  ownerDir: string,
+  accountsPrefix: string
+): number | null {
+  const d = get() as unknown as HoldDb
+  return restoreRewindRowsOn(d, file, afterId, limit, ownerDir, accountsPrefix)
 }
 
 export function deleteRewindRows(): void {
@@ -1623,12 +1632,13 @@ function withHeldFile<T>(file: string, fn: (held: Database.Database) => T): T {
 /** True only when SQLite reports the file itself as damaged. Throws on anything else,
  *  such as a file that is in use. */
 export function isHeldFileDamaged(file: string): boolean {
-  try {
-    return withHeldFile(file, (held) => held.pragma('quick_check(1)', { simple: true }) !== 'ok')
-  } catch (e) {
-    if (isCorruptionError(e)) return true
-    throw e
-  }
+  return isDamageReported(() =>
+    withHeldFile(file, (held) => held.pragma('quick_check(1)', { simple: true }))
+  )
+}
+
+export function heldRewindImagePaths(file: string): string[] {
+  return withHeldFile(file, (held) => heldImagePathsOn(held as unknown as HoldDb))
 }
 
 export function pruneHeldRewindRows(file: string, cutoffTs: number): void {

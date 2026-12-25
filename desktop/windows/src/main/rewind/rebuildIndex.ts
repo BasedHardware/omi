@@ -1,7 +1,8 @@
 import { readdir, stat, readFile } from 'fs/promises'
 import { join } from 'path'
 import { nativeImage } from 'electron'
-import { rewindAccountDir } from './paths'
+import { DAY_DIR_RE, realSubdirs, rewindAccountDir } from './paths'
+import { isRewindWaiting } from './heldFile'
 import { getRewindAccount, getRewindAccountEpoch } from './rewindAccount'
 import { rewindImagePathsBetween, insertRewindFrame } from '../ipc/db'
 import { deriveKeepSetWindow, parseFrameTs } from './orphanSelection'
@@ -34,8 +35,6 @@ import { signalRewindOcrPending } from './ocrService'
  *
  * Pure selection lives in rebuildSelection.ts.
  */
-
-const DAY_DIR_RE = /^\d{4}-\d{2}-\d{2}$/
 
 async function rebuildDayDir(dir: string, epoch: number): Promise<number> {
   let entries: string[]
@@ -125,15 +124,11 @@ export function rebuildRewindIndexFromDisk(): Promise<number> {
 
 async function runRebuild(): Promise<number> {
   const account = getRewindAccount()
-  if (account === null) return 0
+  // Rows on their way back carry the text: an empty row in their place would lose it.
+  if (account === null || isRewindWaiting(account)) return 0
   const epoch = getRewindAccountEpoch()
   const root = rewindAccountDir(account)
-  let dayNames: string[]
-  try {
-    dayNames = (await readdir(root)).filter((n) => DAY_DIR_RE.test(n))
-  } catch {
-    return 0 // no frames ever captured
-  }
+  const dayNames = (await realSubdirs(root)).filter((n) => DAY_DIR_RE.test(n))
   let total = 0
   for (const day of dayNames) total += await rebuildDayDir(join(root, day), epoch)
   if (total > 0) {

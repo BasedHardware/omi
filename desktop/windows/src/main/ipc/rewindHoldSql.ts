@@ -2,6 +2,8 @@
 // file, and back when that account returns. Driver-agnostic like dbWipe.ts, so it is
 // unit-testable with node:sqlite.
 
+import { isCorruptionError } from './dbRecovery'
+
 export interface HoldDb {
   exec(sql: string): unknown
   prepare(sql: string): { run(...params: unknown[]): unknown; all(...params: unknown[]): unknown[] }
@@ -75,11 +77,17 @@ function copy(d: HoldDb, from: Schema, to: Schema, where: string, params: unknow
   ).run(...params)
 }
 
-/**
- * Copy the Rewind rows into `file`. The caller clears the main tables afterwards.
- * Files live either in one account's dir (`<accountsPrefix>…`) or in the older shared
- * layout. A row that points into another account's dir is not this owner's: it stays out.
- */
+/** Files live either in one account's dir (`<accountsPrefix>…`) or in the older shared
+ *  layout. A row that points into another account's dir is not this owner's. */
+const OWNED = '(substr(f.image_path, 1, length(?)) <> ? OR substr(f.image_path, 1, length(?)) = ?)'
+const ownedParams = (ownerDir: string, accountsPrefix: string): string[] => [
+  accountsPrefix,
+  accountsPrefix,
+  ownerDir,
+  ownerDir
+]
+
+/** Copy the owner's Rewind rows into `file`. The caller clears the main tables afterwards. */
 export function holdRewindRowsOn(
   d: HoldDb,
   file: string,
@@ -96,13 +104,7 @@ export function holdRewindRowsOn(
       }
     }
     d.exec('CREATE INDEX IF NOT EXISTS held.idx_held_frames_ts ON rewind_frames(ts)')
-    copy(
-      d,
-      'main',
-      'held',
-      '(substr(f.image_path, 1, length(?)) <> ? OR substr(f.image_path, 1, length(?)) = ?)',
-      [accountsPrefix, accountsPrefix, ownerDir, ownerDir]
-    )
+    copy(d, 'main', 'held', OWNED, ownedParams(ownerDir, accountsPrefix))
   })
 }
 
@@ -112,7 +114,9 @@ export function restoreRewindRowsOn(
   d: HoldDb,
   file: string,
   afterId: number,
-  limit: number
+  limit: number,
+  ownerDir: string,
+  accountsPrefix: string
 ): number | null {
   return withHeld(d, file, () => {
     if (columns(d, 'held', 'rewind_frames').length === 0) return null
@@ -121,9 +125,32 @@ export function restoreRewindRowsOn(
       .all(afterId, limit) as { id: number }[]
     if (ids.length === 0) return null
     const last = ids[ids.length - 1].id
-    copy(d, 'held', 'main', 'f.id > ? AND f.id <= ?', [afterId, last])
+    copy(d, 'held', 'main', `f.id > ? AND f.id <= ? AND ${OWNED}`, [
+      afterId,
+      last,
+      ...ownedParams(ownerDir, accountsPrefix)
+    ])
     return last
   })
+}
+
+/** `check` runs SQLite's quick_check. True only when SQLite reports damage: anything else,
+ *  such as a file that is in use, is thrown. */
+export function isDamageReported(check: () => unknown): boolean {
+  try {
+    return check() !== 'ok'
+  } catch (e) {
+    if (isCorruptionError(e)) return true
+    throw e
+  }
+}
+
+/** The files named by the rows in a held file. */
+export function heldImagePathsOn(held: HoldDb): string[] {
+  const rows = held.prepare('SELECT image_path FROM rewind_frames').all() as {
+    image_path: string
+  }[]
+  return rows.map((r) => r.image_path)
 }
 
 /** Delete rows older than `cutoffTs`, with their derived text and vectors. `held` is a

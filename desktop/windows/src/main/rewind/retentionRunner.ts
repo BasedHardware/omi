@@ -23,7 +23,7 @@ export async function pruneRewindOnce(): Promise<number> {
       })
     )
   )
-  await pruneInactiveRewind(now, retentionDays)
+  await pruneInactiveRewind(now)
   return removed.length
 }
 

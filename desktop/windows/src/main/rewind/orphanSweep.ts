@@ -1,7 +1,9 @@
-import { readdir, stat, unlink } from 'fs/promises'
+import { readdir, stat } from 'fs/promises'
 import { join } from 'path'
-import { rewindAccountDir } from './paths'
-import { emptyRewindTrash, hasHeldRewind } from './accountData'
+import { DAY_DIR_RE, realSubdirs, rewindAccountDir, rewindRoot } from './paths'
+import { emptyRewindTrash, finishErase } from './eraseHistory'
+import { removeRewindFrame } from './frameFile'
+import { hasHeldRewind, reason } from './heldFile'
 import { getRewindAccount, getRewindAccountEpoch } from './rewindAccount'
 import { rewindImagePathsBetween } from '../ipc/db'
 import {
@@ -28,8 +30,6 @@ import {
 const SWEEP_INTERVAL_MS = 6 * 60 * 60 * 1000 // every 6h
 /** Delay the first sweep so it never competes with launch. */
 const SWEEP_STARTUP_DELAY_MS = 60_000
-
-const DAY_DIR_RE = /^\d{4}-\d{2}-\d{2}$/
 
 async function sweepDayDir(dir: string, nowMs: number, epoch: number): Promise<number> {
   let entries: string[]
@@ -66,7 +66,7 @@ async function sweepDayDir(dir: string, nowMs: number, epoch: number): Promise<n
   let removed = 0
   for (const p of orphans) {
     try {
-      await unlink(p)
+      await removeRewindFrame(rewindRoot(), p)
       removed++
     } catch {
       /* best-effort: file may already be gone */
@@ -81,12 +81,7 @@ export async function sweepOrphanedFramesOnce(nowMs = Date.now()): Promise<numbe
   if (account === null || hasHeldRewind(account)) return 0
   const epoch = getRewindAccountEpoch()
   const root = rewindAccountDir(account)
-  let dayNames: string[]
-  try {
-    dayNames = (await readdir(root)).filter((n) => DAY_DIR_RE.test(n))
-  } catch {
-    return 0 // no frames captured yet
-  }
+  const dayNames = (await realSubdirs(root)).filter((n) => DAY_DIR_RE.test(n))
   let total = 0
   for (const day of dayNames) total += await sweepDayDir(join(root, day), nowMs, epoch)
   return total
@@ -94,7 +89,9 @@ export async function sweepOrphanedFramesOnce(nowMs = Date.now()): Promise<numbe
 
 export function startOrphanSweep(): void {
   const run = (): void => {
-    void emptyRewindTrash()
+    void finishErase(null)
+      .catch((e) => console.warn('[rewind] an earlier erase is not finished:', reason(e)))
+      .then(emptyRewindTrash)
     void sweepOrphanedFramesOnce()
       .then((n) => {
         if (n > 0) console.log(`[rewind] orphan sweep removed ${n} stale JPEG(s)`)
