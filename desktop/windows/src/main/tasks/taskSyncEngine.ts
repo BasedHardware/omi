@@ -72,6 +72,7 @@ import {
   getSessionEpoch,
   type BackendSession
 } from '../assistants/core/session'
+import { HttpError, withTimeout } from '../assistants/core/request'
 import type {
   ActionItemRecord,
   SyncActionItem,
@@ -219,13 +220,6 @@ export function mapBackendItem(item: BackendActionItem, now: number): SyncAction
 
 // --- HTTP helpers ------------------------------------------------------------
 
-class HttpError extends Error {
-  constructor(readonly status: number) {
-    super(`HTTP ${status}`)
-    this.name = 'HttpError'
-  }
-}
-
 /** Worth sending again later: no answer, or an answer about the moment (expired
  *  sign-in, rate limit, server trouble) rather than about this change. */
 function isTransient(e: unknown): boolean {
@@ -240,26 +234,6 @@ function isTransient(e: unknown): boolean {
 function errName(e: unknown): string {
   if (e instanceof HttpError) return `HTTP ${e.status}`
   return e instanceof Error ? e.name : 'Error'
-}
-
-// Shared AbortController + timer dance: caps a hung request, and composes the
-// session's abort signal so a sign-out kills every in-flight request at once.
-async function withTimeout<T>(
-  ms: number,
-  fn: (signal: AbortSignal) => Promise<T>,
-  external?: AbortSignal
-): Promise<T> {
-  const ctrl = new AbortController()
-  const onExternalAbort = (): void => ctrl.abort()
-  const timer = setTimeout(() => ctrl.abort(), ms)
-  if (external?.aborted) ctrl.abort()
-  else external?.addEventListener('abort', onExternalAbort, { once: true })
-  try {
-    return await fn(ctrl.signal)
-  } finally {
-    clearTimeout(timer)
-    external?.removeEventListener('abort', onExternalAbort)
-  }
 }
 
 // electron net.fetch uses Chromium's network stack (proxy/TLS aware) — same path

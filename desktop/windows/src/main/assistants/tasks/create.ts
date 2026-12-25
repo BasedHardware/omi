@@ -26,6 +26,7 @@
 import { BrowserWindow, net } from 'electron'
 import { insertLocalStagedTask, markSyncedStagedTask, syncTaskActionItems } from '../../ipc/db'
 import { generateEmbeddingForTask } from '../../tasks/taskEmbeddingService'
+import { HttpError, withTimeout } from '../core/request'
 import {
   getAbortSignal,
   getBackendSession,
@@ -59,13 +60,6 @@ function contextOf(task: ExtractedTask): TaskExtractionContext {
 
 // --- HTTP helpers (mirrored from taskSyncEngine.ts) --------------------------
 
-class HttpError extends Error {
-  constructor(readonly status: number) {
-    super(`HTTP ${status}`)
-    this.name = 'HttpError'
-  }
-}
-
 /** name/status only — never a raw body (repo logging-security rule): a JSON parse
  *  error can echo a fragment of a user-data response. */
 function errName(e: unknown): string {
@@ -76,26 +70,6 @@ function toEpochMs(iso: string | null | undefined): number | null {
   if (!iso) return null
   const t = Date.parse(iso)
   return Number.isNaN(t) ? null : t
-}
-
-// Shared AbortController + timer dance: caps a hung request, and composes the
-// session's abort signal so a sign-out kills every in-flight request at once.
-async function withTimeout<T>(
-  ms: number,
-  fn: (signal: AbortSignal) => Promise<T>,
-  external?: AbortSignal
-): Promise<T> {
-  const ctrl = new AbortController()
-  const onExternalAbort = (): void => ctrl.abort()
-  const timer = setTimeout(() => ctrl.abort(), ms)
-  if (external?.aborted) ctrl.abort()
-  else external?.addEventListener('abort', onExternalAbort, { once: true })
-  try {
-    return await fn(ctrl.signal)
-  } finally {
-    clearTimeout(timer)
-    external?.removeEventListener('abort', onExternalAbort)
-  }
 }
 
 // electron net.fetch uses Chromium's network stack (proxy/TLS aware) — same path
