@@ -1218,5 +1218,17 @@
   "backend/utils/conversations/merge_conversations.py:get_conversation_raw_snapshot": {
     "policy": "both",
     "reason": "Merge custody: reads only the Go session binding, scoped to the owner, to decide whether a merged source keeps its redirect. Never returned on product reads."
+  },
+  "backend/utils/playback_check.py:collection": {
+    "policy": "storage",
+    "reason": "Playback repair and its daily check: reads audio metadata and lifecycle fields only, skips deleted, discarded and sync-off rows, and returns no conversation to a product surface."
+  },
+  "backend/utils/playback_check.py:collection_group": {
+    "policy": "storage",
+    "reason": "Playback repair and its daily check: reads audio metadata and lifecycle fields only, skips deleted, discarded and sync-off rows, and returns no conversation to a product surface."
+  },
+  "backend/utils/record_projection_rebuild.py:collection": {
+    "policy": "storage",
+    "reason": "Playback repair and its daily check: reads audio metadata and lifecycle fields only, skips deleted, discarded and sync-off rows, and returns no conversation to a product surface."
   }
 }

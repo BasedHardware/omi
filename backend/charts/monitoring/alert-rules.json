@@ -41513,5 +41513,803 @@
       ]
     },
     "record": null
+  },
+  {
+    "uid": "omi-playback-share-above-baseline",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Playback repair",
+    "title": "Recordings with missing playback are above the baseline",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 604800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=~\"no_player|missing_audio\"}[7d])) / (sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=\"checked\"}[7d])) > 0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "expression": "$A > 0.005",
+          "type": "math",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "expression": "C",
+          "reducer": "last",
+          "type": "reduce",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D"
+        }
+      }
+    ],
+    "updated": "2026-12-25T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "Recordings that cannot be played in full have risen above the 0.3% baseline.",
+      "threshold": "More than 0.5% of checked recordings over 7 days, for 5m, by result. The baseline is 0.3%, so a doubling to 0.6% fires.",
+      "user_impact": "Some finished recordings have saved audio that the person cannot play.",
+      "scope": "A daily random check of about 1,000 finished recordings with cloud audio on, whether or not they have a repair marker. Results are summed over 7 days.",
+      "verification": "Read the results field of the event=record_projection_rebuild, mode=check log line for the last few days.",
+      "safe_next_action": "Check that the repair pass is running and what its dispositions are. Then read omi_pusher_close_refresh_retries_total and event=playback_refresh_failed in Pusher for a new cause. Never edit a list by hand.",
+      "evaluated_bad": "Synthetic: 40 of 7,000 recordings in 7 days have no player (0.57%).",
+      "evaluated_good": "Synthetic: 21 of 7,000 (0.3%, the baseline measured on 2026-12-25).",
+      "runbook": "backend/docs/runbooks/playback-repair.md",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "batch-pipeline",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "alert_identity": "omi-playback-share-above-baseline",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "margin"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-playback-share-above-limit",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Playback repair",
+    "title": "More than 1% of recordings have missing playback",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 604800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=~\"no_player|missing_audio|card_without_player|words_without_audio\"}[7d])) / (sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=\"checked\"}[7d])) > 0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "expression": "$A > 0.01",
+          "type": "math",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "expression": "C",
+          "reducer": "last",
+          "type": "reduce",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D"
+        }
+      }
+    ],
+    "updated": "2026-12-25T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "More than 1% of finished recordings cannot be played in full.",
+      "threshold": "More than 1% of checked recordings over 7 days, for 5m, by result.",
+      "user_impact": "Some finished recordings have saved audio that the person cannot play.",
+      "scope": "A daily random check of about 1,000 finished recordings with cloud audio on, whether or not they have a repair marker. Results are summed over 7 days.",
+      "verification": "Read the results field of the event=record_projection_rebuild, mode=check log line for the last few days.",
+      "safe_next_action": "Check that the repair pass is running and what its dispositions are. Then read omi_pusher_close_refresh_retries_total and event=playback_refresh_failed in Pusher for a new cause. Never edit a list by hand.",
+      "evaluated_bad": "Synthetic: 77 of 7,000 recordings in 7 days miss saved audio (1.1%).",
+      "evaluated_good": "Synthetic: 63 of 7,000 (0.9%).",
+      "runbook": "backend/docs/runbooks/playback-repair.md",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "batch-pipeline",
+      "impact": "product",
+      "severity": "critical",
+      "instatus_component": "speech-processing",
+      "alert_identity": "omi-playback-share-above-limit",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "margin"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "30s",
+      "group_interval": "5m",
+      "repeat_interval": "4h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-playback-repair-stalled",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Playback repair",
+    "title": "The playback repair has not finished a pass for 30 minutes",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 86400,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "time() - max(max_over_time(omi_projection_rebuild_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\"}[1d]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "expression": "$A > 1800",
+          "type": "math",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "expression": "C",
+          "reducer": "last",
+          "type": "reduce",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D"
+        }
+      }
+    ],
+    "updated": "2026-12-25T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "No playback repair pass has ended without an error for 30 minutes.",
+      "threshold": "Last good pass more than 1,800 s ago, for 5m.",
+      "user_impact": "New recordings whose last playback refresh failed stay without their full audio.",
+      "scope": "The record-projection-consume CronJob runs every minute. Silent when the job has never run or has been off for a day.",
+      "verification": "Read event=record_projection_rebuild, mode=consume: outcome, dispositions and exception_type.",
+      "safe_next_action": "Fix the cause and let the next minute run. The queue keeps its place. recordProjectionRebuild.enabled=false stops the job safely.",
+      "evaluated_bad": "Synthetic: the last good pass ended 40 minutes ago.",
+      "evaluated_good": "Synthetic: the last good pass ended 2 minutes ago.",
+      "runbook": "backend/docs/runbooks/playback-repair.md",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "batch-pipeline",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "alert_identity": "omi-playback-repair-stalled",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "margin"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-playback-repair-waiting",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Playback repair",
+    "title": "New playback repairs have waited more than a day",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(max_over_time(omi_projection_rebuild_recent_wait_seconds{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\"}[15m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "expression": "$A > 86400",
+          "type": "math",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "expression": "C",
+          "reducer": "last",
+          "type": "reduce",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D"
+        }
+      }
+    ],
+    "updated": "2026-12-25T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "15m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "The repair is more than a day behind on recent recordings.",
+      "threshold": "More than 86,400 s, for 15m.",
+      "user_impact": "Recent recordings with missing audio are not being repaired in time.",
+      "scope": "How long the newest unvisited stretch of the queue has waited. During the first walk of the last 14 days it is the age of that walk.",
+      "verification": "Compare markers and document_reads per pass in the job log with new markers per day.",
+      "safe_next_action": "Look for slow listings or a pass limit reached in the log. Do not raise the read limit without approval.",
+      "evaluated_bad": "Synthetic: 30 hours.",
+      "evaluated_good": "Synthetic: 18 hours, the expected length of the first walk.",
+      "runbook": "backend/docs/runbooks/playback-repair.md",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "batch-pipeline",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "alert_identity": "omi-playback-repair-waiting",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "margin"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-playback-repair-budget-stopped",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Playback repair",
+    "title": "The playback repair stopped at its spending limit",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(max_over_time(omi_projection_rebuild_budget_stopped{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\"}[15m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "expression": "$A > 0",
+          "type": "math",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "expression": "C",
+          "reducer": "last",
+          "type": "reduce",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D"
+        }
+      }
+    ],
+    "updated": "2026-12-25T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "5m",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "The playback repair reached its daily read limit or its total cost limit and stopped.",
+      "threshold": "The job reports a stop, for 5m.",
+      "user_impact": "Recordings with missing audio stay unrepaired until the limit resets or is raised.",
+      "scope": "The job stops before a pass could cross 5M Firestore reads in a UTC day or $35 in total.",
+      "verification": "Read day_reads and spent_usd in the job log.",
+      "safe_next_action": "The daily limit resets at 00:00 UTC. The total needs a new approval; do not edit the saved spending.",
+      "evaluated_bad": "Synthetic: the gauge is 1.",
+      "evaluated_good": "Synthetic: the gauge is 0.",
+      "runbook": "backend/docs/runbooks/playback-repair.md",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "batch-pipeline",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "alert_identity": "omi-playback-repair-budget-stopped",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "margin"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
+  },
+  {
+    "uid": "omi-playback-check-silent",
+    "orgID": 1,
+    "folderUID": "betdycdziadc0e",
+    "ruleGroup": "Playback repair",
+    "title": "The daily playback check has stopped reporting",
+    "condition": "D",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 172800,
+          "to": 0
+        },
+        "datasourceUid": "gmp-cloud-run",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "gmp-cloud-run"
+          },
+          "expr": "max(count_over_time(omi_projection_rebuild_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\"}[1h] offset 2d)) unless on() (sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=\"checked\"}[2d])) > 0)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "expression": "$A > 0",
+          "type": "math",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C"
+        }
+      },
+      {
+        "refId": "D",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "D"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "expression": "C",
+          "reducer": "last",
+          "type": "reduce",
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "D"
+        }
+      }
+    ],
+    "updated": "2026-12-25T00:00:00Z",
+    "noDataState": "OK",
+    "execErrState": "KeepLast",
+    "for": "1h",
+    "keep_firing_for": "0s",
+    "annotations": {
+      "summary": "The repair has run for two days but the daily playback check has not reported.",
+      "threshold": "No check sample for 2 days while the repair runs, for 1h.",
+      "user_impact": "A rise in recordings that cannot be played in full would go unnoticed.",
+      "scope": "The record-projection-check CronJob runs at 09:20 UTC.",
+      "verification": "Read event=record_projection_rebuild, mode=check for its outcome.",
+      "safe_next_action": "Fix the cause and run the CronJob once by hand through Release.",
+      "evaluated_bad": "Synthetic: the repair ran two days ago and there is no check sample since.",
+      "evaluated_good": "Synthetic: one check sample in the last two days.",
+      "runbook": "backend/docs/runbooks/playback-repair.md",
+      "dashboard_url": "https://monitor.omi.me/d/omi-core-features"
+    },
+    "labels": {
+      "component": "batch-pipeline",
+      "impact": "product",
+      "severity": "warning",
+      "instatus_component": "speech-processing",
+      "alert_identity": "omi-playback-check-silent",
+      "tier": "agent",
+      "audience": "agent",
+      "owner": "margin"
+    },
+    "isPaused": false,
+    "notification_settings": {
+      "receiver": "Omi - Services Alerting (Telegram)",
+      "group_by": [
+        "alertname"
+      ],
+      "group_wait": "5m",
+      "group_interval": "1h",
+      "repeat_interval": "24h",
+      "mute_time_intervals": [
+        "omi-tier-silent"
+      ]
+    },
+    "record": null
   }
 ]

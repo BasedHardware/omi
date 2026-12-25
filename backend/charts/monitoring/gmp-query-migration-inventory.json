@@ -2361,6 +2361,85 @@
       "scope": "normalized-omi-consumer-source-review"
     },
     {
+      "expression": "sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=~\"no_player|missing_audio\"}[7d])) / (sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=\"checked\"}[7d])) > 0)",
+      "file": "alerts/playback-repair.json",
+      "issues": [],
+      "metrics": [
+        "omi_playback_check_recordings"
+      ],
+      "owner_title": "Recordings with missing playback are above the baseline",
+      "owner_uid": "omi-playback-share-above-baseline",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=~\"no_player|missing_audio|card_without_player|words_without_audio\"}[7d])) / (sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=\"checked\"}[7d])) > 0)",
+      "file": "alerts/playback-repair.json",
+      "issues": [],
+      "metrics": [
+        "omi_playback_check_recordings"
+      ],
+      "owner_title": "More than 1% of recordings have missing playback",
+      "owner_uid": "omi-playback-share-above-limit",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "time() - max(max_over_time(omi_projection_rebuild_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\"}[1d]))",
+      "file": "alerts/playback-repair.json",
+      "issues": [],
+      "metrics": [
+        "omi_projection_rebuild_last_pass_timestamp_seconds"
+      ],
+      "owner_title": "The playback repair has not finished a pass for 30 minutes",
+      "owner_uid": "omi-playback-repair-stalled",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(max_over_time(omi_projection_rebuild_recent_wait_seconds{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\"}[15m]))",
+      "file": "alerts/playback-repair.json",
+      "issues": [],
+      "metrics": [
+        "omi_projection_rebuild_recent_wait_seconds"
+      ],
+      "owner_title": "New playback repairs have waited more than a day",
+      "owner_uid": "omi-playback-repair-waiting",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(max_over_time(omi_projection_rebuild_budget_stopped{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\"}[15m]))",
+      "file": "alerts/playback-repair.json",
+      "issues": [],
+      "metrics": [
+        "omi_projection_rebuild_budget_stopped"
+      ],
+      "owner_title": "The playback repair stopped at its spending limit",
+      "owner_uid": "omi-playback-repair-budget-stopped",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
+      "expression": "max(count_over_time(omi_projection_rebuild_last_pass_timestamp_seconds{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\"}[1h] offset 2d)) unless on() (sum(sum_over_time(omi_playback_check_recordings{project_id=\"based-hardware\",cluster=\"prod-omi-gke\",namespace=\"prod-omi-backend\",result=\"checked\"}[2d])) > 0)",
+      "file": "alerts/playback-repair.json",
+      "issues": [],
+      "metrics": [
+        "omi_playback_check_recordings",
+        "omi_projection_rebuild_last_pass_timestamp_seconds"
+      ],
+      "owner_title": "The daily playback check has stopped reporting",
+      "owner_uid": "omi-playback-check-silent",
+      "panel": null,
+      "pointer": "/data/0/model/expr",
+      "scope": "normalized-omi-consumer-source-review"
+    },
+    {
       "expression": "(sum by (component) (increase(omi_recovery_failed_total{job=\"omi-cloud-run-application-metrics\",component!=\"summary_auto_retry\"}[30m])) >= 3) and (sum by (component) (increase(omi_recovery_failed_total{job=\"omi-cloud-run-application-metrics\",component!=\"summary_auto_retry\"}[30m])) >= 0.5 * sum by (component) (increase(omi_recovery_attempted_total{job=\"omi-cloud-run-application-metrics\",component!=\"summary_auto_retry\"}[30m]))) and (sum by (component) (increase(omi_recovery_attempted_total{job=\"omi-cloud-run-application-metrics\",component!=\"summary_auto_retry\"}[30m])) > 0)",
       "file": "alerts/processing-recovery.json",
       "issues": [],
@@ -7633,7 +7712,7 @@
   ],
   "counts": {
     "explicit_bridge": 10,
-    "query_consumers": 494
+    "query_consumers": 500
   },
   "schema_version": 1,
   "source": "repository, not live Grafana export"

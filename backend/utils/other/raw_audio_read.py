@@ -117,7 +117,9 @@ def list_packs(
     strict_cache = strict or refusals is not None
     with _index_lock:
         cached = _indexes.get(key)
-        if not source_metadata and not fresh and not strict_cache and cached and cached[0] > time.monotonic():
+        # The remembered index does not know what it left out.
+        reusable = skipped is None and not source_metadata and not fresh and not strict_cache
+        if reusable and cached and cached[0] > time.monotonic():
             return cached[1]
     packs = []
     gapped_enabled = raw_live_gapped_packs_enabled()

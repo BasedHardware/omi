@@ -696,10 +696,6 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         'Deletes a GCS blob (storage.py:2000).',
     ),
-    'backend/utils/record_projection_rebuild.py::run': _writer(
-        NOT_LIVE,
-        'Updates and deletes projection-rebuild marker docs (record_projection_rebuild.py:68,95). It rebuilds playback metadata only.',
-    ),
     'backend/utils/stt/diarization_eval.py::aggregate_scorecards': _writer(
         NOT_LIVE,
         'A pure scorecard dict (diarization_eval.py:338).',

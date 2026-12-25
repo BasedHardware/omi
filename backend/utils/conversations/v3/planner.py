@@ -799,6 +799,62 @@ def _apply_capture_time_provenance(
     return all_untrusted, sources
 
 
+def recording_audio(rid, recording, spans, *, left=None, right=None, blocked=None):
+    """The pieces of ``recording``'s audio files inside ``spans``, and the card's alias of each file used."""
+    pieces, files = [], []
+    for af in recording.get('audio_files') or []:
+        origin = playback_origin(af, recording)
+        duration = float(af.get('duration') or 0)
+        file_pieces = []
+        for start_at, end_at in spans:
+            first = start_at if left is None else max(left, start_at)
+            last = end_at if right is None else min(right, end_at)
+            a = max(0.0, (first - origin).total_seconds())
+            b = min(duration, (last - origin).total_seconds())
+            file_pieces.extend(_unowned_spans(a, b, (blocked or {}).get(af['id'], ())))
+        if file_pieces:
+            pieces.extend(
+                {'recording_id': rid, 'audio_file_id': af['id'], 'start': a, 'end': b} for a, b in file_pieces
+            )
+            files.append(
+                {
+                    **af,
+                    'id': str(uuid5(NAMESPACE_URL, rid + ':' + af['id'])),
+                    'recording_id': rid,
+                    'recording_file_id': af['id'],
+                }
+            )
+    return pieces, files
+
+
+def card_audio(card, rid, recording, spans):
+    """``card``'s audio fields once ``recording`` lists more audio, or None when nothing changes.
+
+    For a repaired recording: no builder pass runs, so notes, title, transcript and Home place stay as they are.
+    It only adds audio inside the card's own claims. A piece whose file the recording no longer lists cannot play,
+    so it goes.
+    """
+    held = {rid: recording}
+    pieces, files = recording_audio(rid, recording, spans)
+    old_pieces, old_files = card.get('recording_pieces') or [], card.get('audio_files') or []
+    mine = [p for p in old_pieces if p.get('recording_id') == rid and _source_file_current(held, p)]
+    others = [p for p in old_pieces if p.get('recording_id') != rid]
+    fresh = {af['id'] for af in files}
+    kept = [
+        af
+        for af in old_files
+        if af.get('recording_id') != rid
+        or af['id'] not in fresh
+        and _source_file_current(held, {'recording_id': rid, 'audio_file_id': af.get('recording_file_id') or af['id']})
+    ]
+    merged = [*others, *nonoverlapping_pieces([*mine, *pieces])]
+    order = lambda piece: (piece['recording_id'], piece['audio_file_id'], piece['start'])
+    # A file that grows gets a new id, so unchanged pieces mean unchanged audio.
+    if not pieces or sorted(merged, key=order) == sorted(old_pieces, key=order):
+        return None
+    return {'recording_pieces': merged, 'audio_files': [*kept, *files]}
+
+
 def build(
     uid,
     window,
@@ -862,27 +918,10 @@ def build(
             if left == right and not any(a <= left < b for a, b in blocked_claims):
                 spans = [(left, right)]
         claims[rid] = [{'start': a, 'end': b} for a, b in spans]
-        for af in recording.get('audio_files') or []:
-            origin = playback_origin(af, recording)
-            duration = float(af.get('duration') or 0)
-            blocked = occupied.get('files', {}).get(af['id'], ())
-            file_pieces = []
-            for start_at, end_at in spans:
-                a = max(0.0, (max(left, start_at) - origin).total_seconds())
-                b = min(duration, (min(right, end_at) - origin).total_seconds())
-                file_pieces.extend(_unowned_spans(a, b, blocked))
-            if file_pieces:
-                pieces.extend(
-                    {'recording_id': rid, 'audio_file_id': af['id'], 'start': a, 'end': b} for a, b in file_pieces
-                )
-                files.append(
-                    {
-                        **af,
-                        'id': str(uuid5(NAMESPACE_URL, rid + ':' + af['id'])),
-                        'recording_id': rid,
-                        'recording_file_id': af['id'],
-                    }
-                )
+        blocked = occupied.get('files', {})
+        added, sources = recording_audio(rid, recording, spans, left=left, right=right, blocked=blocked)
+        pieces.extend(added)
+        files.extend(sources)
     if existing is not None and retained:
         # Finished copies own user edits and mixed-source merge speech. Append
         # new recorded lines rather than rebuilding away those edits/windows.

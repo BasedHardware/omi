@@ -1,6 +1,7 @@
 """Socket-independent playback discovery and bounded original validation; no custody authority."""
 
 import logging
+import math
 import time
 from typing import Literal
 
@@ -9,6 +10,7 @@ from prometheus_client import Counter
 from config import audio_archive, sync_playback_audio_files
 from database import conversations as conversations_db, conversation_tombstones, record_projection_rebuild as jobs
 from database._client import get_firestore_client
+from utils.conversations.merge_skipped_audio import unreadable_reasons
 from utils.other import storage, raw_audio_read
 from utils.other.relay_archive_recovery import validated_uncovered_packs
 from utils.other.relay_recovery_metrics import SAMPLES
@@ -21,6 +23,7 @@ SYNC_PLAYBACK_AUDIO_FILES = Counter(
     ['outcome'],
 )
 SYNC_PLAYBACK_WAKE_KEY = 'sync-playback:'
+MISSING_SLACK_SECONDS = 0.5  # Rounding between a chunk's own times and a merged span.
 
 
 def projection_owner_gone(uid: str, conversation_id: str) -> bool:
@@ -42,7 +45,9 @@ class RawProjectionInvalid(ValueError):
     """Strict validation refused retained raw audio for playback projection."""
 
 
-def projected_chunks(uid, cid, chunks, *, validate_raw=False, diagnostics=None, reuse_manifest_bodies=False):
+def projected_chunks(
+    uid, cid, chunks, *, validate_raw=False, diagnostics=None, reuse_manifest_bodies=False, skipped=None
+):
     if not audio_archive.admitted(uid, 'READ'):
         return chunks
     if validate_raw:
@@ -55,7 +60,11 @@ def projected_chunks(uid, cid, chunks, *, validate_raw=False, diagnostics=None, 
             diagnostics['samples'] = sum(item['span']['samples'] for item in raw)
         return sorted([*chunks, *raw], key=lambda chunk: chunk['timestamp'])
     packs = storage.list_packs(
-        storage.get_private_cloud_sync_bucket(), uid, cid, reuse_manifest_bodies=reuse_manifest_bodies
+        storage.get_private_cloud_sync_bucket(),
+        uid,
+        cid,
+        reuse_manifest_bodies=reuse_manifest_bodies,
+        **({'skipped': skipped} if skipped is not None else {}),
     )
     return sorted([*chunks, *raw_audio_read.uncovered_raw_packs(packs, chunks)], key=lambda chunk: chunk['timestamp'])
 
@@ -70,8 +79,12 @@ def discover(
     diagnostics=None,
     reuse_manifest_bodies=False,
     on_listing=None,
+    unreadable: set | None = None,
 ):
-    """Snapshot before LIST; share the full rebuild with pusher's live cache."""
+    """Snapshot before LIST; share the full rebuild with pusher's live cache.
+
+    ``unreadable`` receives why stored pieces were left out whose time nothing listed covers.
+    """
     owner = conversations_db.get_conversation_raw_snapshot(uid, cid, field_paths=['audio_files', 'deleted'])
     if owner is None or owner.get('deleted'):
         return None
@@ -82,11 +95,18 @@ def discover(
             on_listing()  # The raw packs are a listing of their own.
     chunks = storage.list_audio_chunks(uid, cid, source_identity=True, include_archive=False)
     raw_complete = True
+    skipped = [] if unreadable is not None else None
     try:
         listed = (
             projected_chunks(uid, cid, chunks, validate_raw=True, diagnostics=diagnostics)
             if validate_raw
-            else projected_chunks(uid, cid, chunks, reuse_manifest_bodies=reuse_manifest_bodies and not strict_raw)
+            else projected_chunks(
+                uid,
+                cid,
+                chunks,
+                reuse_manifest_bodies=reuse_manifest_bodies and not strict_raw,
+                skipped=skipped,
+            )
         )
     except Exception:
         if strict_raw:
@@ -100,36 +120,68 @@ def discover(
                 reason='other',
                 outcome='degraded',
             )
+    if unreadable is not None and skipped:
+        unreadable.update(unreadable_reasons(listed, skipped))
     files = conversations_db.create_audio_files_from_chunks(uid, cid, listed_chunks=listed)
     return expected, chunks, files, raw_complete
 
 
-def has_retained_raw_conversation_objects(uid: str, conversation_id: str, *, timeout: float) -> bool:
-    """Fail closed on inventory errors and include older object generations."""
-    primary = storage.get_private_cloud_sync_bucket()
-    regional = audio_archive.derived_audio_bucket()
-    buckets = [primary]
-    if regional and regional != primary.name:
-        buckets.append(primary.client.bucket(regional))
-    for bucket in buckets:
-        for prefix in ('chunks', 'audio', 'raw-live', 'merged', 'playback', 'audio-outbox'):
-            blobs = bucket.list_blobs(
-                prefix=f'{prefix}/{uid}/{conversation_id}/',
-                versions=True,
-                max_results=1,
-                timeout=timeout,
-                retry=None,
-            )
-            if next(iter(blobs), None) is not None:
-                return True
-    return False
+def _interval(part):
+    """``(start, end)`` pairs of a listed audio file on the capture clock."""
+    return [(float(span['start']), float(span['end'])) for span in part.get('chunk_spans') or []]
 
 
-def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wake_pending', 'too_large'] | None:
+def missing_seconds(parts, listed) -> float:
+    """Seconds of audio in ``parts`` that ``listed`` does not have. Audio without usable times counts as infinite."""
+    stamps = {round(float(stamp), 3) for part in listed for stamp in part.get('chunk_timestamps') or []}
+    covered = sorted(pair for part in listed for pair in _interval(part))
+    missing = 0.0
+    for part in parts:
+        own = [round(float(stamp), 3) for stamp in part.get('chunk_timestamps') or []]
+        if own and stamps.issuperset(own):
+            continue  # The same stored pieces.
+        spans = _interval(part)
+        if not spans:
+            return math.inf
+        for start, end in spans:
+            for left, right in covered:
+                if right <= start or left >= end:
+                    continue
+                missing += max(0.0, left - start)
+                start = min(end, right)
+            missing += end - start
+    return missing
+
+
+def classify(
+    uid: str, cid: str, *, unreadable: set | None = None
+) -> Literal['gone', 'empty', 'complete', 'incomplete', 'deferred']:
+    """Compare the saved list with stored audio, from object metadata only. The caller checked consent.
+
+    ``unreadable`` receives why a stored piece is in neither the list nor the comparison.
+    """
+    if not audio_archive.admitted(uid, 'READ'):
+        return 'deferred'  # Raw pieces would be invisible, not absent.
+    discovery = discover(uid, cid, unreadable=unreadable)
+    if discovery is None:
+        return 'gone'
+    expected, chunks, files, raw_complete = discovery
+    if not raw_complete:
+        return 'deferred'
+    if not files:
+        return 'deferred' if chunks else 'complete' if expected else 'empty'
+    lost = missing_seconds([file.model_dump() for file in files], expected)
+    return 'incomplete' if lost > MISSING_SLACK_SECONDS else 'complete'
+
+
+def rebuild(
+    uid: str, cid: str, *, repair: bool = False
+) -> bool | Literal['no_objects', 'unchanged', 'wake_pending', 'too_large', 'would_shorten'] | None:
     """Full metadata rebuild with deletion/privacy and prior projection CAS.
 
     None retains debt for incomplete discovery. Uncovered originals are decoded
-    under fixed budgets; no audio object is created, rewritten or deleted.
+    under fixed budgets; no audio object is created, rewritten or deleted. ``repair`` (the queue job) also updates
+    the finished cards' players and refuses a list that would drop audio the saved one has.
     """
     if projection_owner_gone(uid, cid):
         return False
@@ -143,13 +195,17 @@ def rebuild(uid: str, cid: str) -> bool | Literal['no_objects', 'unchanged', 'wa
         expected, chunks, files, _ = discovery
         if not files:
             return 'no_objects' if not chunks and audio_archive.admitted(uid, 'READ') else None
+        payload = [af.model_dump() for af in files]
+        if repair and missing_seconds(expected, payload) > MISSING_SLACK_SECONDS:
+            return 'would_shorten'
         try:
             applied = jobs.apply_projection(
                 uid,
                 cid,
-                {'audio_files': [af.model_dump() for af in files]},
+                {'audio_files': payload},
                 expected_audio_files=expected,
                 skip_unchanged=True,
+                cards=repair,
             )
             if applied is True:
                 SAMPLES.labels(stage='recovered').inc(diagnostics.get('samples', 0))
