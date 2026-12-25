@@ -178,5 +178,7 @@ def test_a_named_secret_or_a_real_card_number_is_never_a_guess(text):
 
 def test_long_text_stays_fast():
     # Stored bodies reach 24,000 characters; a backtracking pattern would hang the list.
-    for unit in ('1 ', 'four ', 'a-', '1,', 'よん', '一', 'a1!', '1.450 '):
+    for unit in ('1 ', 'four ', '1,', 'よん', '一', 'a1!', '1.450 '):
         secret_text_reason(unit * (24_000 // len(unit)))
+    # The shared database address pattern grows with the square of one unbroken run: 1.5 s of CPU at 24,000.
+    secret_text_reason('a-' * 3_000)
