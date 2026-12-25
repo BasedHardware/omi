@@ -56,6 +56,7 @@ class OmiBleConnectionPolicyTest < Minitest::Test
       .gsub('canDrainAfterRelaunch(uuid)', 'canDrainAfterRelaunch(uuid, defaults: reconnectDefaults)')
       .gsub('DispatchWorkItem', 'TestWorkItem')
       .gsub('DispatchQueue.main.asyncAfter', 'self.queue.asyncAfter')
+      .gsub('DispatchQueue.main.async {', 'self.queue.async {')
       .gsub('ProcessInfo.processInfo.systemUptime', 'self.queue.now')
       .gsub('reconnectClock()', '(self.queue.now + self.queue.slept)')
       .gsub('.now()', 'self.queue.now').gsub('.milliseconds(200)', '0.2')

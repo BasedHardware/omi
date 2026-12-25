@@ -2259,7 +2259,14 @@ extension OmiBleManager: CBCentralManagerDelegate {
         adoptionHoldTimeout = nil
         let task = adoptionHoldTask
         adoptionHoldTask = .invalid
-        if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+        guard task != .invalid else { return }
+        if uuid == nil {
+            UIApplication.shared.endBackgroundTask(task)
+        } else {
+            // Dart's connect is sent later in this same main-thread turn. iOS can suspend the app 0.1 s after
+            // the task ends, and then nothing would be left with the OS.
+            DispatchQueue.main.async { UIApplication.shared.endBackgroundTask(task) }
+        }
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {

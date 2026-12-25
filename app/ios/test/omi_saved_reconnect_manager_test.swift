@@ -45,6 +45,8 @@ final class TestQueue {
     func asyncAfter(deadline: TimeInterval, execute: @escaping () -> Void) {
         asyncAfter(deadline: deadline, execute: TestWorkItem(block: execute))
     }
+    /// Runs in the next main-thread turn: here, the next `advance`.
+    func async(execute: @escaping () -> Void) { asyncAfter(deadline: now, execute: execute) }
     func advance(_ seconds: TimeInterval) {
         let end = now + seconds
         while let next = tasks.enumerated().filter({ $0.element.0 <= end }).min(by: { $0.element.0 < $1.element.0 }) {
@@ -482,7 +484,16 @@ final class ManagerHarness {
                      "a headless relaunch can be suspended before Dart takes the pendant")
         manager.endAdoptionHold(adopted: UUID().uuidString)
         precondition(TestApplication.ended == 0, "another device released the pendant's hold")
+        let pendant = manager.peripherals[uuid]!
+        pendant.state = .disconnected
+        manager.centralManager(manager.testCentral, didDisconnectPeripheral: pendant, error: nil)
+        manager.dartConnectionTargets.insert(uuid)
         manager.endAdoptionHold(adopted: uuid)
+        // On 2026-12-25 iOS suspended the app 0.1 s after this, and Dart's connect was never sent.
+        precondition(TestApplication.ended == 0, "the runtime was given back before Dart's connect was sent")
+        manager.issueConnect(pendant, uuid: uuid, source: "manage_device")
+        precondition(manager.testCentral.startDelays == [0] && TestApplication.ended == 0)
+        manager.queue.advance(0)
         precondition(TestApplication.ended == 1, "the hold outlived Dart managing the pendant")
         manager.queue.advance(OmiHeadlessAdoptionHold.limit)
         precondition(TestApplication.ended == 1, "the limit released a finished hold again")
