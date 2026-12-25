@@ -17,8 +17,8 @@ later. A conversation took its sound only from the recordings that own its words
   only conversation was deleted, so before it lends it reads the claims and deletions of the recordings of that time
   (`database/conversations_v3_nearby.py`: one query per conversation that borrows, at most 301 rows, no transcript, one
   attempt of 5 seconds). When that read fails or finds too many rows, the conversation is lent only what it already
-  played before the pass, and the pass does not ask again. A deletion that names no time counts for the whole time of
-  its recording.
+  played before the pass, and that plan does not ask again (a pass can plan a few times). A deletion that names no
+  time counts for the whole time of its recording.
   Nothing is lent while a named recording is not loaded, or from sound with an untrusted clock, another lock state or
   another protection level.
 - **Return.** Lent sound is not owned. When late words or another recording give the moment to another conversation,
@@ -34,7 +34,9 @@ also marks what the conversation plays there, so lent sound goes with the conver
 replaced since, or that names no time, that is the time the conversation claims on any of its recordings. Time another
 conversation claims stays, as before. A conversation shows no title and no line across a deletion on a recording it
 names, so lent sound is not marked inside the whole time of another living conversation that claims part of the same
-recording. No conversation plays that sound afterwards, but the recording itself still holds it.
+recording. The recording still holds that sound, and the neighbour can play it if it later gets live words around it,
+as before. A mark needs a start before its end: a claim on a single instant or without a time marks no sound.
+The deletion now reads those neighbours in its transaction, so it retries when a builder writes one at the same moment.
 
 **Not covered.** Sound under a recording the conversation does not name; sound that was never saved; the clock of a
 copy that runs seconds off the live one, which moves the lent sound by as much; a deletion on a recording that began

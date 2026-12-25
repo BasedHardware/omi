@@ -3168,6 +3168,11 @@ def _surviving(intervals, protected):
     return [] if any(edge is None for span in protected for edge in span) else _outside(intervals, protected)
 
 
+def _lasting(spans):
+    """The spans that name a time and last. Everything on a recording is hidden by a mark on it that does neither."""
+    return [(start, end) for start, end in spans if start is not None and end is not None and start < end]
+
+
 def _played(row, rid, recording, claimed):
     """When the conversation plays this recording. A piece that says no time, or whose file was replaced since, may be
     all the time it ``claimed``."""
@@ -3232,13 +3237,13 @@ def release_claims(uid, row, *, firestore_client=None):
             ]
             for rid, snapshot in snapshots
         }
-        claimed = [span for own in removed.values() for span in own]
+        claimed = _lasting(span for own in removed.values() for span in own)
         # The sound a conversation plays goes with it, also where it owns no words of this recording.
         lent = {
             rid: [
                 part
                 for played in _played(current, rid, snapshot.to_dict() or {}, claimed)
-                for part in _surviving([played], removed[rid] or [(row['started_at'], row['finished_at'])])
+                for part in _surviving(_lasting([played]), removed[rid] or [(row['started_at'], row['finished_at'])])
             ]
             for rid, snapshot in snapshots
         }
@@ -3281,7 +3286,8 @@ def release_claims(uid, row, *, firestore_client=None):
                 },
             )
 
-    remove(client.transaction())
+    # It also reads the neighbours, which a builder may be writing: a read that collides is tried again.
+    run_preloaded_transaction_with_contention_retry(client, remove)
 
 
 # Fields the backfill conversion (and the claim/purge machinery that follows it) may write on a

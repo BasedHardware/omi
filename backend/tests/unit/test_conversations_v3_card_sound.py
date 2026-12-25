@@ -506,6 +506,13 @@ async def test_nothing_is_lent_while_a_named_recording_is_not_loaded():
     assert settled is row
 
 
+async def test_lent_sound_is_returned_while_the_other_recording_is_not_loaded():
+    lent = [{'recording_id': 'live', 'audio_file_id': 'file', 'start': 0.0, 'end': 60.0}]
+    gone = live(deleted_spans=[{'conversation_id': 'gone', 'start': at(30), 'end': at(40)}])
+    [settled] = settle([card(pieces=lent)], gone)
+    assert played(settled) == [('live', 0.0, 30.0), ('live', 40.0, 60.0)]
+
+
 async def test_a_copy_that_cannot_say_where_its_sound_is_silences_nothing(project):
     unknown = saved((0, 20), (40, 60))
     unknown.pop('chunk_spans')

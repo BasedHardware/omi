@@ -54,7 +54,8 @@ def settle(uid, rows, recordings, lines=(), existing=None):
     ``existing`` the stored conversations by id."""
     lending, settled, taken = card_sound_enabled(), [], _Taken(uid, rows, recordings, lines, existing or {})
     for row in rows:
-        if not row.get('deleted') and row.get('_v3_claims') and len(_named(row, recordings)) > 1:
+        # A recording that did not load still counts: the row may play sound that it lent, and must return it.
+        if not row.get('deleted') and row.get('_v3_claims') and len(row.get('v3_recording_ids') or ()) > 1:
             try:
                 row = _returned(row, recordings, taken)
                 row = (_settled(row, recordings, taken) if lending else None) or row
