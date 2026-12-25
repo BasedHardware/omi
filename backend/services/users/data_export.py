@@ -9,6 +9,7 @@ from typing import IO, Any, Collection, Generator, Iterable, Iterator, Mapping, 
 
 from database import chat as chat_db
 from database.conversation_disclosure import Disclosure, disclose
+from utils.conversations.deleted_copies import DeletedCopies
 from utils.conversations.media_disclosure import project_card
 from database import conversations as conversations_db
 from database.action_items import iter_all_action_items
@@ -350,6 +351,7 @@ def _iter_user_data_export_from_spool(
     claim_status_cache: dict[str, str] = {}
     anchor_by_device: dict[str, datetime | None] = {}
     whole_conv_ids: list[str] = []
+    deleted_copies = DeletedCopies(uid, conversations_db.db)
 
     def _anchor_for_row(row: Mapping[str, Any]) -> datetime | None:
         raw_device = row.get("client_device_id") or row.get("device_key")
@@ -416,6 +418,15 @@ def _iter_user_data_export_from_spool(
             elif isinstance(conv_id, str) and conv_id:
                 claim_status_cache[conv_id] = 'active'
             visible = disclose(uid, conv)
+            if conv.get('recording') and visible.row is not None:
+                visible = deleted_copies.leave_out(conv, visible)
+                if (
+                    audio is not None
+                    and isinstance(conv_id, str)
+                    and visible.row is not conv
+                    and not visible.incomplete
+                ):
+                    audio.block(conv_id, 'deleted')
             if visible.row is not conv:
                 restricted = True
             if visible.row is not None and conv.get('v3_recording_ids') not in (None, []) and not conv.get('recording'):
