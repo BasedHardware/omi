@@ -6,7 +6,6 @@ app: non-prod
 covers:
   - desktop/macos/Desktop/Sources/DesktopAutomationBridge.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/ChatErrorCard.swift
-  - desktop/macos/Desktop/Sources/MainWindow/Components/DailyTaskCreationSheet.swift
   - desktop/macos/Desktop/Sources/MainWindow/Pages/TasksPage.swift
   # The composer's screen-frame capability (recent-frames menu, card handoff,
   # send-time fallback) has its own flow — `screen-frame-attach.yaml` — whose
