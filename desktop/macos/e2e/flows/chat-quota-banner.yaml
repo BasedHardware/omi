@@ -12,6 +12,7 @@ description: >-
   ChatBudgetPauseTests separately exercise and render the backend pause goldens.
 app: non-prod
 covers:
+  - desktop/macos/Desktop/Sources/Chat/ChatPause.swift
   - desktop/macos/Desktop/Sources/MainWindow/Components/ChatQuotaBanner.swift
   - desktop/macos/Desktop/Sources/MainWindow/Components/ChatQuotaBannerView.swift
   - desktop/macos/Desktop/Sources/MainWindow/Components/ChatBudgetPauseView.swift
