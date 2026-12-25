@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('../ipc/db', () => ({ deleteRewindFramesOlderThan: () => state.removed }))
 vi.mock('./captureService', () => ({ getRewindSettings: () => ({ retentionDays: 30 }) }))
+vi.mock('./accountData', () => ({ pruneInactiveRewind: vi.fn() }))
 vi.mock('./paths', () => ({ rewindRoot: () => state.root }))
 
 import { pruneRewindOnce } from './retentionRunner'

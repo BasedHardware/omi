@@ -126,7 +126,8 @@ async function refreshCurrentScreen(
  * `epoch` is the account epoch when the frame arrived.
  */
 export async function ingestRewindFrame(jpeg: Buffer, epoch: number): Promise<IngestResult> {
-  if (getRewindAccount() === null) return { captured: false, reason: 'signed-out' }
+  const account = getRewindAccount()
+  if (account === null) return { captured: false, reason: 'signed-out' }
   if (epoch !== getRewindAccountEpoch()) return { captured: false, reason: 'account-changed' }
   if (!settings.captureEnabled) return { captured: false, reason: 'disabled' }
   if (!isRewindFrameSizeAllowed(jpeg.length)) return { captured: false, reason: 'frame-too-large' }
@@ -186,7 +187,7 @@ export async function ingestRewindFrame(jpeg: Buffer, epoch: number): Promise<In
 
   try {
     const ts = nowMs
-    const path = rewindFramePath(ts)
+    const path = rewindFramePath(account, ts)
     writeFileSync(path, jpeg)
     const { width, height } = image.getSize()
     const id = insertRewindFrame({

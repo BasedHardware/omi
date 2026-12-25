@@ -22,6 +22,12 @@ import {
 import { captureError } from '../sentry'
 import { wipeUserDataOn } from './dbWipe'
 import {
+  holdRewindRowsOn,
+  pruneHeldRewindRowsOn,
+  restoreRewindRowsOn,
+  type HoldDb
+} from './rewindHoldSql'
+import {
   dropLegacyProfile,
   readNewestLegacyProfile,
   type LegacyProfileRow
@@ -1582,6 +1588,28 @@ export function rewindImagePathsBetween(fromMs: number, toMs: number): string[] 
       toMs
     ) as { image_path: string }[]
   ).map((r) => r.image_path)
+}
+
+export function allRewindImagePaths(): string[] {
+  return (
+    cachedStmt(get(), 'SELECT image_path FROM rewind_frames').all() as { image_path: string }[]
+  ).map((r) => r.image_path)
+}
+
+/** Copy the Rewind rows to `file` before a wipe (see rewind/accountData.ts). */
+export function holdRewindRows(file: string): void {
+  holdRewindRowsOn(get() as unknown as HoldDb, file)
+}
+
+/** Copy them back. Flushed to disk before returning, because `file` is deleted next. */
+export function restoreRewindRows(file: string): void {
+  const d = get()
+  restoreRewindRowsOn(d as unknown as HoldDb, file)
+  d.pragma('wal_checkpoint(FULL)')
+}
+
+export function pruneHeldRewindRows(file: string, cutoffTs: number): void {
+  pruneHeldRewindRowsOn(get() as unknown as HoldDb, file, cutoffTs)
 }
 
 export function deleteRewindFramesOlderThan(cutoffTs: number): RewindFrame[] {

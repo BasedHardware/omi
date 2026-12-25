@@ -128,6 +128,7 @@ import { registerGoalGeneration } from './assistants/goals/register'
 import { startRendererServer, rendererBaseUrl } from './rendererServer'
 import { startRewindCapture } from './rewind/captureService'
 import { setRewindAccount } from './rewind/rewindAccount'
+import { clearAccountData, restoreAccountData, type AccountChange } from './rewind/accountData'
 import {
   startRewindForegroundCaptureTrigger,
   stopRewindForegroundCaptureTrigger
@@ -463,7 +464,6 @@ import {
   pruneOrphanedRewindEmbeddings,
   getDbRecoveryStatus,
   initDatabase,
-  wipeUserData
 } from './ipc/db'
 import {
   beginUpload,
@@ -862,13 +862,20 @@ app.whenReady().then(async () => {
   // Sign-out teardown: clear every user-scoped table so a second account on this
   // machine can't see the prior user's local data (renderer authTeardown.ts).
   // Capture and graph writes stop first so neither can add rows after the wipe.
-  ipcMain.handle('db:wipeUserData', async () => {
+  ipcMain.handle('db:wipeUserData', async (_e, uid: string | null, change: AccountChange) => {
     setRewindAccount(null)
-    await withKgGraphCleared(wipeUserData)
+    await withKgGraphCleared(() => clearAccountData(uid, change))
   })
   // The signed-in account, sent by the main window once its local data is ready.
   ipcMain.handle('rewind:setAccount', async (e, uid: string | null) => {
     if (uid && e.sender !== mainWindow?.webContents) return
+    if (uid) {
+      try {
+        restoreAccountData(uid)
+      } catch (err) {
+        console.warn('[rewind] could not restore history:', (err as Error).message)
+      }
+    }
     setRewindAccount(uid)
   })
   registerOmiListenHandlers((ownerId) => {

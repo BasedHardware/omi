@@ -97,7 +97,7 @@ export async function signOutUser(): Promise<void> {
   // DELETE drops the matching backend enrollment so this account isn't left
   // "enrolled" with no keys (which would 403 its own next requests). Best-effort.
   const token = await auth.currentUser?.getIdToken().catch(() => undefined)
-  await teardownUserData()
+  await teardownUserData(auth.currentUser?.uid ?? null, 'sign-out')
   if (token) {
     try {
       await window.omi.byokDeactivate(token)

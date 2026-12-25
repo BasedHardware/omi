@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { join } from 'path'
 import type { RewindFrame } from '../../shared/types'
 
-const ROOT = join('C:', 'fake', 'userData', 'rewind')
+const ROOT = join('C:', 'fake', 'userData', 'rewind', 'account-a')
 
 const fsMock = vi.hoisted(() => ({
   readdir: vi.fn(),
@@ -21,7 +21,7 @@ const db = vi.hoisted(() => ({
   insertRewindFrame: vi.fn((_f: Omit<RewindFrame, 'id'>) => 1)
 }))
 const electron = vi.hoisted(() => ({ nativeImage: { createFromBuffer: vi.fn() } }))
-const paths = vi.hoisted(() => ({ rewindRoot: vi.fn(() => ROOT) }))
+const paths = vi.hoisted(() => ({ rewindAccountDir: vi.fn((_uid: string) => ROOT) }))
 const ocr = vi.hoisted(() => ({ signalRewindOcrPending: vi.fn() }))
 
 vi.mock('fs/promises', () => fsMock)
@@ -31,6 +31,7 @@ vi.mock('./paths', () => paths)
 vi.mock('./ocrService', () => ocr)
 
 import { rebuildRewindIndexFromDisk } from './rebuildIndex'
+import { setRewindAccount } from './rewindAccount'
 
 /** A decodable 640x480 image. Buffers that aren't this are treated as undecodable. */
 const GOOD = Buffer.from('good-jpeg')
@@ -84,7 +85,10 @@ function insertedRows(): Omit<RewindFrame, 'id'>[] {
   return db.insertRewindFrame.mock.calls.map((c) => c[0])
 }
 
-beforeEach(() => vi.clearAllMocks())
+beforeEach(() => {
+  vi.clearAllMocks()
+  setRewindAccount('a')
+})
 
 describe('rebuildRewindIndexFromDisk', () => {
   it('inserts a row with indexed=0 for each orphan JPEG, carrying real dimensions', async () => {
@@ -173,6 +177,30 @@ describe('rebuildRewindIndexFromDisk', () => {
     fsMock.readdir.mockRejectedValue(new Error('ENOENT'))
     const n = await rebuildRewindIndexFromDisk()
     expect(n).toBe(0)
+    expect(db.insertRewindFrame).not.toHaveBeenCalled()
+  })
+
+  it('reads nothing while signed out', async () => {
+    setRewindAccount(null)
+    seed({ days: { '2026-07-14': ['1000.jpg'] } })
+    expect(await rebuildRewindIndexFromDisk()).toBe(0)
+    expect(fsMock.readdir).not.toHaveBeenCalled()
+  })
+
+  it("reads only the signed-in account's dir", async () => {
+    seed({ days: { '2026-07-14': ['1000.jpg'] } })
+    await rebuildRewindIndexFromDisk()
+    expect(paths.rewindAccountDir).toHaveBeenCalledWith('a')
+    for (const [dir] of fsMock.readdir.mock.calls) expect(dir.startsWith(ROOT)).toBe(true)
+  })
+
+  it('stops when the account changes while a file is read', async () => {
+    seed({ days: { '2026-07-14': ['1000.jpg', '2000.jpg'] } })
+    fsMock.readFile.mockImplementation(async () => {
+      setRewindAccount('b')
+      return GOOD
+    })
+    expect(await rebuildRewindIndexFromDisk()).toBe(0)
     expect(db.insertRewindFrame).not.toHaveBeenCalled()
   })
 
