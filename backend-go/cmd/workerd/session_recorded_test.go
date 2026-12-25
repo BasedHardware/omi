@@ -72,10 +72,11 @@ func TestAPhoneKeepsAudioThatWasAlreadyRecorded(t *testing.T) {
 			if status, _ := f.status(other); status.Reason == "allowance_held" || status.Failed != 0 {
 				t.Fatalf("the other clip = %+v", status)
 			}
-			// A failed transcription and a deleted recording are over for the phone all the same.
+			// A failure, before the vendor or after, and a deleted recording are over for the phone all the same.
 			const repeated = ` WHERE session_id IN (SELECT session_id FROM session_chunks WHERE metadata ? 'already_recorded')`
 			for over, undo := range map[string]string{
 				`UPDATE session_chunks SET reservation='r',reserved_at=now(),authorized_at=now()`: `UPDATE session_chunks SET reservation=NULL,reserved_at=NULL,authorized_at=NULL`,
+				`UPDATE session_chunks SET allowance_deadline=NULL`:                               `UPDATE session_chunks SET allowance_deadline=settled_at`,
 				`UPDATE sessions SET deleted_at=now()`:                                            `UPDATE sessions SET deleted_at=NULL`,
 			} {
 				f.exec(over + repeated)

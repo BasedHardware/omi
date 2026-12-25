@@ -23,9 +23,10 @@ import (
 const alreadyRecorded = `COALESCE((c.metadata->>'already_recorded')::float8>0,false)`
 
 // setAside is a repeat that a release closed. Its upload reads as held, not failed, so
-// the phone keeps its copy and does not send it again. One that was transcribed after all
-// and failed is a failure: a release that does not know the key reopens the chunk with it.
-const setAside = `(c.state='failed' AND c.authorized_at IS NULL AND ` + alreadyRecorded + `)`
+// the phone keeps its copy and does not send it again. One that was taken up after all and
+// failed is a failure: a release that does not know the key reopens the chunk with it, which
+// clears the deadline.
+const setAside = `(c.state='failed' AND c.authorized_at IS NULL AND c.allowance_deadline IS NOT NULL AND ` + alreadyRecorded + `)`
 
 // setAsideSQL settles repeats as an ended hold does, so that nothing waits for them.
 // Unlike an ended hold they stay closed.
@@ -121,8 +122,8 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 			if err := tx.StreamChildren(docstore.Stream{
 				Collection: "conversations",
 				Fields: []string{"started_at", "source", "has_content", "record_sealed_at", "record_units_landed_seal_at",
-					"has_merged_sources", "audio_files", "record_audio_closed", "record_upload_sessions", "record_upload_failed",
-					"record_audio_partial", "record_transcription_empty"},
+					"sync_merged_from", "smart_merge", "external_data.merge_metadata", "audio_files", "record_audio_closed",
+					"record_upload_sessions", "record_upload_failed", "record_audio_partial", "record_transcription_empty"},
 				Filters: []docstore.Filter{{Field: "started_at", Operator: ">=", Value: moment(w.start)}, {Field: "started_at", Operator: "<=", Value: moment(w.end)}},
 				Orders:  []docstore.ScanOrder{{Field: "started_at"}},
 			}, func(row docstore.ScanRow) (bool, error) {
@@ -149,13 +150,16 @@ func (p *PlanReader) recordedAudio(ctx context.Context, a queue.Admitting, windo
 // deleted or merged into another. Stored audio is no proof of words: a unit can wait for
 // allowance while its recording already counts as having content. The proof is that every
 // unit of the last seal landed with words, as units_landed in capture_end.py reads it, and
-// that no audio came after that seal, as seal_barrier does. A merged survivor also lists the
-// audio of others, which prove their own.
+// that no audio came after that seal, as seal_barrier does. A merged survivor, as _merged in
+// go_session_audio.py reads it, also lists audio of others that its own proof says nothing about.
 func conversationAudio(row docstore.ScanRow) (source string, spans []span) {
 	f := row.Fields
 	sealed, _ := epoch(f["record_sealed_at"])
 	landed, _ := epoch(f["record_units_landed_seal_at"])
-	if sealed <= 0 || landed != sealed || f["has_content"] != true || f["has_merged_sources"] == true {
+	if sealed <= 0 || landed != sealed || f["has_content"] != true {
+		return "", nil
+	}
+	if f["smart_merge"] != nil || len(as[[]any](f["sync_merged_from"])) > 0 || as[map[string]any](f["external_data"])["merge_metadata"] != nil {
 		return "", nil
 	}
 	if f["record_audio_closed"] != true || f["record_upload_failed"] == true || f["record_audio_partial"] == true ||
