@@ -592,3 +592,10 @@ def test_no_output_identifies_a_user_in_any_mode():
         assert "uid-privacy" not in rendered
         assert "mem-privacy" not in rendered
         assert "content-" not in rendered
+
+
+def test_apply_reaches_the_operator_credential_check(monkeypatch):
+    """--apply crashed on a missing import before it could check anything."""
+    monkeypatch.delenv('GCP_AGENT_TIER', raising=False)
+    argv = ['--project', 'based-hardware', '--apply', '--max-writes', '1', '--marker', f'remediation={MARKER}']
+    assert restore_tool.main(argv) == 2
