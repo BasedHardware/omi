@@ -98,6 +98,15 @@ def _tombstone_payload(conversation_id: str, row: dict) -> dict:
     }
 
 
+def _refuse_changed_target(transaction: Any, client: Any, conversation_id: str, snapshot: Any) -> None:
+    """A delete must not be confirmed for a row whose words now live in another conversation."""
+    from database.conversation_merge_jobs import holds_words_of
+
+    row = snapshot.to_dict() or {}
+    if not snapshot.exists or row.get('sync_merged_into') or holds_words_of(transaction, client, row):
+        raise ConversationDeleteTargetChanged(conversation_id)
+
+
 @cache_writer('tombstone_negative_cache')
 def accept_deletion(
     uid: str,
@@ -149,14 +158,16 @@ def accept_deletion(
                 'sync_merged_from',
                 'sync_merged_into',
                 'status',
+                'merge_job_id',
+                'transcript_corrections_moved_to',
                 GO_SESSION_BINDING,
             ],
             transaction=transaction,
         )
         # If undo removed or a concurrent merge absorbed a row this request already
         # observed, refuse to tombstone or erase a redirect donor.
-        if expected_exists and (not row_snapshot.exists or (row_snapshot.to_dict() or {}).get('sync_merged_into')):
-            raise ConversationDeleteTargetChanged(conversation_id)
+        if expected_exists:
+            _refuse_changed_target(transaction, client, conversation_id, row_snapshot)
         tombstone = tombstone_ref.get(transaction=transaction)
         tombstone_exists = tombstone.exists
         owed = obligation_ref.get(transaction=transaction) if arm_erasure else None
@@ -345,8 +356,8 @@ def record_deletion(uid: str, conversation_id: str, *, expected_exists: bool = F
         def body(transaction):
             row_snapshot = conversation_ref.get(transaction=transaction)
             row = row_snapshot.to_dict() or {}
-            if expected_exists and (not row_snapshot.exists or row.get('sync_merged_into')):
-                raise ConversationDeleteTargetChanged(conversation_id)
+            if expected_exists:
+                _refuse_changed_target(transaction, db, conversation_id, row_snapshot)
             tombstone = tombstone_ref.get(transaction=transaction)
             # A merged source is on the list of the conversation it merged into.
             owes_audio = deferred is not None and not row.get('sync_merged_into')

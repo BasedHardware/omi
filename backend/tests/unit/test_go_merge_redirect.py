@@ -236,6 +236,7 @@ def test_a_merge_asks_for_later_erasures_only_where_they_are_dispatched(monkeypa
     delete_row = MagicMock()
     monkeypatch.setattr(merge.conversations_db, 'delete_conversation', delete_row)
     monkeypatch.setattr(merge, 'is_conversation_batch_purge_dispatch_configured', lambda: configured)
+    monkeypatch.setattr(merge.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     merge._delete_document('u', 'source', 'merged')
     merge._delete_document('u', 'source', None)
     asked = {'erase_later': True} if configured else {}
@@ -262,6 +263,7 @@ def test_only_a_deletion_tombstones_the_donor_of_an_earlier_merge(monkeypatch, m
     cleanup, record, delete_row = MagicMock(), MagicMock(), MagicMock()
     monkeypatch.setattr(merge, '_delete_conversation_and_related_data', cleanup)
     monkeypatch.setattr(merge.conversation_tombstones, 'record_deletion', record)
+    monkeypatch.setattr(merge.conversation_tombstones, 'is_deleted', lambda uid, cid: False)
     monkeypatch.setattr(merge.conversations_db, 'delete_conversation', delete_row)
     monkeypatch.setattr(merge.conversations_db, 'get_conversation_raw_snapshot', lambda *a, **k: row)
 

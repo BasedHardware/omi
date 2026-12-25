@@ -1133,6 +1133,10 @@ def _erase_later() -> Dict[str, bool]:
 def _delete_document(uid: str, conversation_id: str, merged_into: Optional[str]) -> None:
     if merged_into:
         conversations_db.delete_conversation(uid, conversation_id, merged_into=merged_into, **_erase_later())
+        # Its owner deleted the merged conversation, and these words with it, before it listed this source.
+        # Late audio must find that out. A delete that comes later finds the source on the list.
+        if conversation_tombstones.is_deleted(uid, merged_into):
+            conversation_tombstones.record_deletion(uid, conversation_id)
     else:
         conversations_db.delete_conversation(uid, conversation_id)
 

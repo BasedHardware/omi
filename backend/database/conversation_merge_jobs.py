@@ -68,6 +68,18 @@ def merged_away(uid: str, conversation_id: str, *, firestore_client: Any = None)
     return merged and not tombstone.get(timeout=10).exists
 
 
+def holds_words_of(transaction: Any, client: Any, row: dict) -> bool:
+    """Whether a merge that still runs has copied this row's words and only has to replace the row.
+
+    A cleanup that gave up does not count: its sources stay visible, and their owner may delete them.
+    """
+    job_id = row.get('merge_job_id')
+    if not job_id or not row.get('transcript_corrections_moved_to'):
+        return False
+    job = client.collection(COLLECTION).document(job_id).get(transaction=transaction).to_dict() or {}
+    return job.get('phase') == 'source_cleanup' and job.get('status') in {'queued', 'leased'}
+
+
 def admit(uid: str, conversation_ids: list[str], reprocess: bool, *, firestore_client: Any = None) -> dict | None:
     if not 2 <= len(conversation_ids) <= 100 or len(set(conversation_ids)) != len(conversation_ids):
         raise ValueError('merge requires 2 to 100 distinct sources')

@@ -29,3 +29,7 @@ Found by checking every order of events in a conversation's life. See the
 - A manual merge whose notes could not be written shows its first words as a title and owes its notes, so the ordinary
   summary repair writes them. It used to end without a title or notes, and nothing looked for it again. A merged v3 card
   whose notes pass could not begin goes back to the v3 sweep. It used to say "writing" for ever.
+- Deleting while a manual merge runs has one answer. A source deleted before the merge takes its words stops the merge.
+  Once the merge has them, the delete answers 409 and the app tries again; it used to say "deleted" while the words stayed
+  in the merged conversation. Deleting the merged conversation during the cleanup now also marks the sources that the
+  cleanup had not reached, so late audio of a deleted conversation no longer brings a new one.

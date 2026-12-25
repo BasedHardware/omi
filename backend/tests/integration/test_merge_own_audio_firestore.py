@@ -10,7 +10,7 @@ from uuid import uuid4
 
 import pytest
 
-from database import conversation_merge_jobs, conversation_tombstones, conversations
+from database import conversation_merge_jobs, conversation_tombstones, conversations, review_overlay_merge
 from database._client import get_firestore_client
 from models.structured import ActionItem, Structured
 from tests.unit.test_merge_own_audio import RATE, CaptureSegment, Storage, World
@@ -185,3 +185,59 @@ def test_a_merge_whose_notes_failed_owes_them(world, monkeypatch, kind):
         assert (row['tile_state'], bool(row.get('v3_process_pending'))) == (
             ('writing', True) if never_began else ('failed', False)
         )
+
+
+def test_a_source_cannot_be_deleted_once_a_running_merge_holds_its_words(world, monkeypatch):
+    for cid, offset in (('a', 0), ('b', 100)):
+        world.ordinary(cid, (offset, 10, 1))
+    world.seed()
+    cleanup, refused = merge._delete_conversation_and_related_data, []
+
+    def delete_first(uid, cid, **kwargs):
+        for write in (conversation_tombstones.record_deletion, conversation_tombstones.accept_deletion):
+            with pytest.raises(
+                conversation_tombstones.ConversationDeleteTargetChanged
+            ):  # The app gets 409 and retries.
+                write(uid, cid, expected_exists=True)
+            refused.append(cid)
+        cleanup(uid, cid, **kwargs)
+
+    monkeypatch.setattr(merge, '_delete_conversation_and_related_data', delete_first)
+    world.merge('a', 'b')
+    assert refused == ['a', 'a', 'b', 'b']
+
+
+def test_a_merge_does_not_take_words_whose_owner_deleted_them_while_it_ran(world, monkeypatch):
+    for cid, offset in (('a', 0), ('b', 100)):
+        world.ordinary(cid, (offset, 10, 1))
+    world.seed()
+    seal = review_overlay_merge.transfer
+
+    def delete_after_the_last_checkpoint(*args, **kwargs):
+        marks = world.documents.parent.collection(conversation_tombstones.COLLECTION)
+        marks.document('a').set({'conversation_id': 'a'})  # The row itself is removed later in the request.
+        return seal(*args, **kwargs)
+
+    monkeypatch.setattr(review_overlay_merge, 'transfer', delete_after_the_last_checkpoint)
+    job = conversation_merge_jobs.admit(world.uid, ['a', 'b'], False)
+    assert asyncio.run(coordinator.run(job['job_id'], job['dispatch_generation'])) != 'completed'
+    assert not world.documents.document('a').get().to_dict().get('transcript_corrections_moved_to')
+
+
+def test_deleting_the_merged_conversation_during_cleanup_also_deletes_the_sources_left(world, monkeypatch):
+    for cid, offset in (('a', 0), ('b', 100)):
+        world.ordinary(cid, (offset, 10, 1))
+    world.seed()
+    cleanup = merge._delete_conversation_and_related_data
+
+    def delete_target_after_a(uid, cid, **kwargs):
+        if cid == 'b':
+            merge.delete_conversation_with_sync_sources(uid, kwargs['merged_into'])
+            conversation_tombstones.record_deletion(uid, kwargs['merged_into'])
+        cleanup(uid, cid, **kwargs)
+
+    monkeypatch.setattr(merge, '_delete_conversation_and_related_data', delete_target_after_a)
+    job = conversation_merge_jobs.admit(world.uid, ['a', 'b'], False)
+    asyncio.run(coordinator.run(job['job_id'], job['dispatch_generation']))
+    assert not any(world.documents.document(cid).get().exists for cid in ('a', 'b', job['merge_target_id']))
+    assert all(conversation_tombstones.is_deleted(world.uid, cid) for cid in ('a', 'b'))

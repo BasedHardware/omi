@@ -73,7 +73,8 @@ def transfer(
                 source.get('merge_job_id') != merge_job_id or source.get('status') != 'merging'
             ):
                 raise store.ReviewConflict('Merge source binding changed')
-            if source.get('deleted') or source.get('is_locked'):
+            mark = owner.collection('deleted_conversations').document(source_id).get(transaction=tx)
+            if mark.exists or source.get('deleted') or source.get('is_locked'):
                 raise store.ReviewConflict('Merge source unavailable')
             if source.get('transcript_corrections_moved_to'):
                 raise store.ReviewConflict('Correction anchors already moved by another merge')
