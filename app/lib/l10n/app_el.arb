@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Δεν έχουν ενεργοποιηθεί εφαρμογές συνομιλίας.\nΠατήστε \"Ενεργοποίηση εφαρμογών\" για προσθήκη.",
     "disable": "Απενεργοποίηση",
     "photoLibrary": "Βιβλιοθήκη φωτογραφιών",
+    "taskAppNotDefault": "Η επιλογή σας αποθηκεύτηκε, αλλά το {appName} δεν λαμβάνει ακόμη τις εργασίες σας.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Επιλογή αρχείου",
     "connectAiAssistantsToYourData": "Συνδέστε βοηθούς AI με τα δεδομένα σας",
     "oAuth": "OAuth",

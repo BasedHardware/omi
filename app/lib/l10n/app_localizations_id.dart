@@ -5619,6 +5619,14 @@ class AppLocalizationsId extends AppLocalizations {
   String get photoLibrary => 'Galeri Foto';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Pilihan Anda tersimpan, tetapi $appName belum menerima tugas Anda.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Pilih File';
 
   @override

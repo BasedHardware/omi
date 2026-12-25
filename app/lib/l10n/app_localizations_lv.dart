@@ -5622,6 +5622,14 @@ class AppLocalizationsLv extends AppLocalizations {
   String get photoLibrary => 'Fotoattēlu bibliotēka';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Jūsu izvēle ir saglabāta, bet $appName vēl nesaņem jūsu uzdevumus.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Izvēlēties failu';
 
   @override

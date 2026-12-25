@@ -5620,6 +5620,14 @@ class AppLocalizationsMr extends AppLocalizations {
   String get photoLibrary => 'फोटो लायब्रेरी';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'तुमची निवड जतन झाली आहे, पण $appName ला अजून तुमची कार्ये मिळत नाहीत.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'फाइल निवडा';
 
   @override

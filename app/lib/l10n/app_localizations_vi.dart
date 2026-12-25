@@ -5621,6 +5621,14 @@ class AppLocalizationsVi extends AppLocalizations {
   String get photoLibrary => 'Thư viện ảnh';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Lựa chọn của bạn đã được lưu, nhưng $appName chưa nhận được công việc của bạn.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Chọn tệp';
 
   @override

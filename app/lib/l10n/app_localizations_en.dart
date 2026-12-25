@@ -5610,6 +5610,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get photoLibrary => 'Photo Library';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Your choice is saved, but $appName isn\'t getting your tasks yet.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Choose File';
 
   @override

@@ -5610,6 +5610,14 @@ class AppLocalizationsSk extends AppLocalizations {
   String get photoLibrary => 'Knižnica fotografií';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Vaša voľba je uložená, ale $appName zatiaľ nedostáva vaše úlohy.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Vybrať súbor';
 
   @override

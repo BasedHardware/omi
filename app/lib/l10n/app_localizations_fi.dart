@@ -5613,6 +5613,14 @@ class AppLocalizationsFi extends AppLocalizations {
   String get photoLibrary => 'Kuvakirjasto';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Valintasi on tallennettu, mutta $appName ei vielä saa tehtäviäsi.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Valitse tiedosto';
 
   @override

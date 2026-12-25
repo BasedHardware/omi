@@ -5615,6 +5615,14 @@ class AppLocalizationsSv extends AppLocalizations {
   String get photoLibrary => 'Bildbibliotek';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Ditt val är sparat, men $appName får inte dina uppgifter än.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Välj fil';
 
   @override

@@ -6678,6 +6678,8 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
+    "taskAppNotDefault": "మీ ఎంపిక సేవ్ అయింది, కానీ {appName} ఇంకా మీ పనులను అందుకోవడం లేదు.",
+    "chooseAList": "Choose a list",
     "chooseFile": "ఫైల్ ఎంచుకోండి",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"

@@ -5583,6 +5583,14 @@ class AppLocalizationsTh extends AppLocalizations {
   String get photoLibrary => 'คลังภาพ';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'บันทึกตัวเลือกของคุณแล้ว แต่ $appName ยังไม่ได้รับงานของคุณ';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'เลือกไฟล์';
 
   @override

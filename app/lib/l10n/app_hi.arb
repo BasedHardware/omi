@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "कोई चैट ऐप सक्षम नहीं है।\nकुछ जोड़ने के लिए \"ऐप्स सक्षम करें\" पर टैप करें।",
     "disable": "अक्षम करें",
     "photoLibrary": "फोटो लाइब्रेरी",
+    "taskAppNotDefault": "आपकी पसंद सहेज ली गई है, लेकिन {appName} को अभी आपके कार्य नहीं मिल रहे हैं।",
+    "chooseAList": "Choose a list",
     "chooseFile": "फ़ाइल चुनें",
     "connectAiAssistantsToYourData": "AI सहायकों को अपने डेटा से जोड़ें",
     "oAuth": "OAuth",

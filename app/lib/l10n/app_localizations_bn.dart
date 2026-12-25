@@ -5618,6 +5618,14 @@ class AppLocalizationsBn extends AppLocalizations {
   String get photoLibrary => 'ফটো লাইব্রেরি';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'আপনার পছন্দ সংরক্ষিত হয়েছে, কিন্তু $appName এখনও আপনার কাজগুলো পাচ্ছে না।';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'ফাইল নির্বাচন করুন';
 
   @override

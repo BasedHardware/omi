@@ -5610,6 +5610,14 @@ class AppLocalizationsEt extends AppLocalizations {
   String get photoLibrary => 'Fotokogu';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Sinu valik on salvestatud, kuid $appName ei saa veel sinu ülesandeid.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Vali fail';
 
   @override

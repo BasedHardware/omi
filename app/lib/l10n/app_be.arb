@@ -6678,6 +6678,8 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
+    "taskAppNotDefault": "Ваш выбар захаваны, але {appName} пакуль не атрымлівае вашы задачы.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Абраць файл",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"

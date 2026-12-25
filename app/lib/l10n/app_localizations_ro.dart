@@ -5640,6 +5640,14 @@ class AppLocalizationsRo extends AppLocalizations {
   String get photoLibrary => 'Bibliotecă foto';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Alegerea ta este salvată, dar $appName nu primește încă sarcinile tale.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Alege fișier';
 
   @override

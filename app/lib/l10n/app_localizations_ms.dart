@@ -5628,6 +5628,14 @@ class AppLocalizationsMs extends AppLocalizations {
   String get photoLibrary => 'Pustaka Foto';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Pilihan anda disimpan, tetapi $appName belum menerima tugasan anda.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Pilih Fail';
 
   @override

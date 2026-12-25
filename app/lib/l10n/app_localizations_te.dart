@@ -5644,6 +5644,14 @@ class AppLocalizationsTe extends AppLocalizations {
   String get photoLibrary => 'ఫోటో లైబ్రరీ';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'మీ ఎంపిక సేవ్ అయింది, కానీ $appName ఇంకా మీ పనులను అందుకోవడం లేదు.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'ఫైల్ ఎంచుకోండి';
 
   @override

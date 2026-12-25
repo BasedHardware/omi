@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Geen chat-apps ingeschakeld.\nTik op \"Apps inschakelen\" om toe te voegen.",
     "disable": "Uitschakelen",
     "photoLibrary": "Fotobibliotheek",
+    "taskAppNotDefault": "Je keuze is opgeslagen, maar {appName} ontvangt je taken nog niet.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Bestand kiezen",
     "connectAiAssistantsToYourData": "Verbind AI-assistenten met je gegevens",
     "oAuth": "OAuth",

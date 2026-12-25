@@ -5655,6 +5655,14 @@ class AppLocalizationsEl extends AppLocalizations {
   String get photoLibrary => 'Βιβλιοθήκη φωτογραφιών';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Η επιλογή σας αποθηκεύτηκε, αλλά το $appName δεν λαμβάνει ακόμη τις εργασίες σας.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Επιλογή αρχείου';
 
   @override

@@ -133,6 +133,7 @@ class OmiSettingsRow extends StatelessWidget {
     super.key,
     required this.title,
     this.leading,
+    this.status,
     this.subtitle,
     this.value,
     this.trailing,
@@ -152,6 +153,7 @@ class OmiSettingsRow extends StatelessWidget {
     this.subtitle,
   })  : toggleValue = value,
         onToggle = onChanged,
+        status = null,
         value = null,
         trailing = null,
         onTap = null,
@@ -163,6 +165,9 @@ class OmiSettingsRow extends StatelessWidget {
   /// Usually an [Icon] (20pt [OmiColors.textTertiary] by default through [IconTheme]); an app
   /// avatar (32pt) also fits.
   final Widget? leading;
+
+  /// A status line under the title, above [subtitle].
+  final Widget? status;
 
   final String? subtitle;
 
@@ -228,6 +233,7 @@ class OmiSettingsRow extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(title, style: OmiType.body.copyWith(color: titleColor)),
+                      if (status != null) ...[const SizedBox(height: 2), status!],
                       if (subtitle != null) ...[
                         const SizedBox(height: 2),
                         Text(subtitle!, style: OmiType.footnote.copyWith(color: OmiColors.textTertiary)),

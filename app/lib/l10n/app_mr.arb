@@ -6678,6 +6678,8 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
+    "taskAppNotDefault": "तुमची निवड जतन झाली आहे, पण {appName} ला अजून तुमची कार्ये मिळत नाहीत.",
+    "chooseAList": "Choose a list",
     "chooseFile": "फाइल निवडा",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"

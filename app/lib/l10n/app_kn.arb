@@ -6678,6 +6678,8 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
+    "taskAppNotDefault": "ನಿಮ್ಮ ಆಯ್ಕೆಯನ್ನು ಉಳಿಸಲಾಗಿದೆ, ಆದರೆ {appName} ಇನ್ನೂ ನಿಮ್ಮ ಕಾರ್ಯಗಳನ್ನು ಪಡೆಯುತ್ತಿಲ್ಲ.",
+    "chooseAList": "Choose a list",
     "chooseFile": "ಫೈಲ್ ಆರಿಸಿ",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"

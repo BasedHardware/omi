@@ -5517,6 +5517,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get photoLibrary => '照片库';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return '您的选择已保存，但 $appName 还没有收到您的任务。';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => '选择文件';
 
   @override

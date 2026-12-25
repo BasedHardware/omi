@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "No hay apps de chat habilitadas.\nToca \"Habilitar apps\" para agregar algunas.",
     "disable": "Deshabilitar",
     "photoLibrary": "Biblioteca de fotos",
+    "taskAppNotDefault": "Tu elección se ha guardado, pero {appName} aún no recibe tus tareas.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Elegir archivo",
     "connectAiAssistantsToYourData": "Conecta asistentes de IA a tus datos",
     "oAuth": "OAuth",

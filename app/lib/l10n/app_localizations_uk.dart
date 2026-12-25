@@ -5619,6 +5619,14 @@ class AppLocalizationsUk extends AppLocalizations {
   String get photoLibrary => 'Бібліотека фото';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Ваш вибір збережено, але $appName поки не отримує ваші завдання.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Обрати файл';
 
   @override

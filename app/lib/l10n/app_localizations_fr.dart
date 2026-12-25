@@ -5665,6 +5665,14 @@ class AppLocalizationsFr extends AppLocalizations {
   String get photoLibrary => 'Photothèque';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Votre choix est enregistré, mais $appName ne reçoit pas encore vos tâches.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Choisir un fichier';
 
   @override

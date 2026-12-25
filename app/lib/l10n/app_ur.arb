@@ -6678,6 +6678,8 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
+    "taskAppNotDefault": "آپ کا انتخاب محفوظ ہو گیا ہے، لیکن {appName} کو ابھی آپ کے کام نہیں مل رہے۔",
+    "chooseAList": "Choose a list",
     "chooseFile": "فائل منتخب کریں",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"

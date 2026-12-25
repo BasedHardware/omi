@@ -5613,6 +5613,14 @@ class AppLocalizationsSr extends AppLocalizations {
   String get photoLibrary => 'Библиотека фотографија';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Ваш избор је сачуван, али $appName још не прима ваше задатке.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Одаберите датотеку';
 
   @override

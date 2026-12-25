@@ -7,7 +7,6 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:omi/gen/assets.gen.dart';
 import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/l10n_extensions.dart';
 
 /// A chat app's brand mark.
 class ChatAppLogo extends StatelessWidget {
@@ -289,43 +288,6 @@ class ChatAppsSheetHeading extends StatelessWidget {
           style: OmiType.subhead.copyWith(color: OmiColors.textSecondary),
         ),
       ],
-    );
-  }
-}
-
-/// The "Connected" capsule with a green dot.
-class ChatAppsConnectedChip extends StatelessWidget {
-  const ChatAppsConnectedChip({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: OmiSpacing.sm,
-        vertical: 6,
-      ),
-      decoration: BoxDecoration(
-        color: OmiColors.surface2,
-        borderRadius: OmiRadius.pillAll,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 6,
-            height: 6,
-            decoration: BoxDecoration(
-              color: OmiColors.success,
-              shape: BoxShape.circle,
-            ),
-          ),
-          const SizedBox(width: 6),
-          Text(
-            context.l10n.connected,
-            style: OmiType.footnote.copyWith(fontWeight: FontWeight.w500),
-          ),
-        ],
-      ),
     );
   }
 }

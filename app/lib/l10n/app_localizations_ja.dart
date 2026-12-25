@@ -5525,6 +5525,14 @@ class AppLocalizationsJa extends AppLocalizations {
   String get photoLibrary => 'フォトライブラリ';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return '選択内容は保存されましたが、$appNameにはまだタスクが送信されていません。';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'ファイルを選択';
 
   @override

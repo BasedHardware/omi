@@ -6678,6 +6678,8 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
+    "taskAppNotDefault": "আপনার পছন্দ সংরক্ষিত হয়েছে, কিন্তু {appName} এখনও আপনার কাজগুলো পাচ্ছে না।",
+    "chooseAList": "Choose a list",
     "chooseFile": "ফাইল নির্বাচন করুন",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"

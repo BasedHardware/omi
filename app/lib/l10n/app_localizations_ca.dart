@@ -5642,6 +5642,14 @@ class AppLocalizationsCa extends AppLocalizations {
   String get photoLibrary => 'Biblioteca de fotos';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'La teva elecció s\'ha desat, però $appName encara no rep les teves tasques.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Triar fitxer';
 
   @override

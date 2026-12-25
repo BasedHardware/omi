@@ -5526,6 +5526,14 @@ class AppLocalizationsKo extends AppLocalizations {
   String get photoLibrary => '사진 라이브러리';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return '선택 사항이 저장되었지만 $appName에서 아직 작업을 받지 못하고 있습니다.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => '파일 선택';
 
   @override

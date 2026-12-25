@@ -5605,6 +5605,14 @@ class AppLocalizationsCs extends AppLocalizations {
   String get photoLibrary => 'Knihovna fotek';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Vaše volba je uložená, ale $appName zatím nedostává vaše úkoly.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Vybrat soubor';
 
   @override

@@ -383,6 +383,8 @@
     "checkingNextSevenDays": "Tikrinamos ateinančios 7 dienos",
     "checksForAudioFiles": "Patikrina garso failus SD kortelėje",
     "chooseAnyFileType": "Pasirinkti bet kokį failo tipą",
+    "taskAppNotDefault": "Jūsų pasirinkimas išsaugotas, bet {appName} dar negauna jūsų užduočių.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Pasirinkti failą",
     "chooseFromGallery": "Pasirinkti iš galerijos",
     "chooseSummarizationApp": "Pasirinkite santraukos programėlę",

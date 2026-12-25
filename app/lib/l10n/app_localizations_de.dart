@@ -5655,6 +5655,14 @@ class AppLocalizationsDe extends AppLocalizations {
   String get photoLibrary => 'Fotomediathek';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Deine Auswahl ist gespeichert, aber $appName erhält deine Aufgaben noch nicht.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Datei auswählen';
 
   @override

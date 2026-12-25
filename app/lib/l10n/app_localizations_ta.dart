@@ -5658,6 +5658,14 @@ class AppLocalizationsTa extends AppLocalizations {
   String get photoLibrary => 'புகைப்பட நூலகம்';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'உங்கள் தேர்வு சேமிக்கப்பட்டது, ஆனால் $appName இன்னும் உங்கள் பணிகளைப் பெறவில்லை.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'கோப்பைத் தேர்ந்தெடுக்கவும்';
 
   @override

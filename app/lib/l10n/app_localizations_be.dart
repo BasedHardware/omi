@@ -5626,6 +5626,14 @@ class AppLocalizationsBe extends AppLocalizations {
   String get photoLibrary => 'Бібліятэка фотаў';
 
   @override
+  String taskAppNotDefault(String appName) {
+    return 'Ваш выбар захаваны, але $appName пакуль не атрымлівае вашы задачы.';
+  }
+
+  @override
+  String get chooseAList => 'Choose a list';
+
+  @override
   String get chooseFile => 'Абраць файл';
 
   @override

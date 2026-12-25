@@ -6678,6 +6678,8 @@
     "@photoLibrary": {
         "description": "Action sheet option to select from photo library"
     },
+    "taskAppNotDefault": "உங்கள் தேர்வு சேமிக்கப்பட்டது, ஆனால் {appName} இன்னும் உங்கள் பணிகளைப் பெறவில்லை.",
+    "chooseAList": "Choose a list",
     "chooseFile": "கோப்பைத் தேர்ந்தெடுக்கவும்",
     "@chooseFile": {
         "description": "Action sheet option to choose a file"

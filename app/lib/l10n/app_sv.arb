@@ -1732,6 +1732,8 @@
     "noChatAppsEnabled": "Inga chattappar aktiverade.\nTryck på \"Aktivera appar\" för att lägga till.",
     "disable": "Inaktivera",
     "photoLibrary": "Bildbibliotek",
+    "taskAppNotDefault": "Ditt val är sparat, men {appName} får inte dina uppgifter än.",
+    "chooseAList": "Choose a list",
     "chooseFile": "Välj fil",
     "connectAiAssistantsToYourData": "Anslut AI-assistenter till dina data",
     "oAuth": "OAuth",
