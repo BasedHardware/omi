@@ -143,7 +143,7 @@ func (r *recordView) authority(tx *docstore.Tx) error {
 	if err != nil {
 		return err
 	}
-	if user == nil || user["migration_status"] != nil || user["private_cloud_sync_enabled"] == false || user["legal_hold"] == true {
+	if user == nil || user["private_cloud_sync_enabled"] == false || user["legal_hold"] == true {
 		return api.ErrPrivacyBlocked
 	}
 	if _, _, err = targetPolicy(tx, user, uid, ""); err != nil {

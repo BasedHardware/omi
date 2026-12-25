@@ -44,7 +44,6 @@ from utils.batch_pipeline.intake_support import (
     next_unit,
     select_intake_route,
     source_decode_context,
-    sync_unavailable_response,
     start_response,
     upload_decoder,
 )
@@ -53,7 +52,11 @@ from utils.rollout.runtime_percent import warm_go_intake
 from utils.executors import db_executor, run_blocking, sync_executor
 from utils.observability import batch_rollout
 from utils.sync import designed_refusal
-from utils.sync.admission_responses import privacy_blocked_response, sync_content_in_progress_response
+from utils.sync.admission_responses import (
+    privacy_blocked_response,
+    sync_content_in_progress_response,
+    sync_unavailable_response,
+)
 from utils.sync.legacy_dark import LegacySyncMode
 from utils.sync.record_token_lease import receipt_replayed
 

@@ -131,6 +131,9 @@ func custodyChanges(item uploadFixture) []custodyChange {
 		{"sync-disabled", "", "users/" + uploadOwner, map[string]any{"private_cloud_sync_enabled": false}, 409},
 		{"privacy-blocked", "", "batch_pipeline_privacy/" + hash, map[string]any{"generation": 1, "go_batch_custody": true, "go_deleting": true}, 409},
 		{"account-deletion", "", "", nil, 409},
+		// Both end by themselves, so the phone must keep the file and come back.
+		{"protection-purge", "", "batch_pipeline_privacy/" + hash, map[string]any{"generation": 1, "go_batch_custody": true, "purging": true}, 503},
+		{"protection-migration", "", "users/" + uploadOwner, map[string]any{"migration_status": map[string]any{"status": "in_progress"}}, 503},
 		{"conversation-deleted", "?conversation_id=a", "users/" + uploadOwner + "/deleted_conversations/a", map[string]any{"deleted": true}, 409},
 		{"concurrent-handback", "", "batch_pipeline_prod_owners/" + hash, map[string]any{"go_batch_external": true, "batch_engine_epoch": 2, "batch_engine": "to_python"}, 503},
 		{"prior-python-receipt", "", "users/" + uploadOwner + "/sync_content_ledger/" + item.Content, map[string]any{"status": "completed"}, 503},

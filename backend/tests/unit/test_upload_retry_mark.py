@@ -14,12 +14,15 @@ from database.legal_holds import DestructiveOperationInProgress
 from routers import sync
 from tests.unit.test_sync_poll_limit import poll_client, poll_lua, poll_redis  # noqa: F401
 from utils.batch_pipeline import go_session, go_session_intake, live_upload
-from utils.batch_pipeline.intake_support import sync_unavailable_response
 from utils.multipart import MultipartMaxPartSizeRoute, max_part_size
 from utils.other.account_gate_app import register_account_gate_handlers
 from utils.sync import capture_manifest, record_token_lease
 from utils.sync import upload_response_attribution as attribution, upload_retry_mark as mark
-from utils.sync.admission_responses import privacy_blocked_response, sync_finalization_retrying
+from utils.sync.admission_responses import (
+    privacy_blocked_response,
+    sync_finalization_retrying,
+    sync_unavailable_response,
+)
 
 SYNC, SPARSE = '/v2/sync-local-files', '/v2/capture-receipts/upload'
 DEVICE = 'android_abcdef01'

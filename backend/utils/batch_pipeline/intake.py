@@ -88,7 +88,6 @@ from utils.batch_pipeline.intake_support import (
     next_unit,
     select_intake_route,
     source_decode_context,
-    sync_unavailable_response,
     start_response as start_response,
     upload_capture_trust,
     upload_decoder,
@@ -125,6 +124,7 @@ from utils.observability.stt_cap_dispatch import BATCH_ADMISSION_STAGE_SECONDS
 from utils.sync.admission_responses import (
     owner_cancelled_response,
     privacy_blocked_response,
+    sync_unavailable_response,
     sync_content_in_progress_response,
 )
 from utils.sync.stage import current_stage
