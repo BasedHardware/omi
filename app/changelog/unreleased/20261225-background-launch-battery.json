@@ -1,0 +1,3 @@
+{
+  "change": "Omi no longer keeps checking on finished uploads when it runs in the background without having been opened"
+}
