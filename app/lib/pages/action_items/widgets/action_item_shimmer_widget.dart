@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:omi/ui/ui.dart';
 import 'package:omi/widgets/shimmer_with_timeout.dart';
 
 class ActionItemShimmerWidget extends StatelessWidget {
@@ -8,12 +9,12 @@ class ActionItemShimmerWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ShimmerWithTimeout(
-      baseColor: Colors.grey[800]!,
-      highlightColor: Colors.grey[600]!,
+      baseColor: OmiColors.surface1,
+      highlightColor: OmiColors.surface3,
       child: Container(
         height: 60,
         width: double.infinity,
-        decoration: BoxDecoration(color: Colors.grey[800], borderRadius: BorderRadius.circular(16)),
+        decoration: BoxDecoration(color: OmiColors.surface1, borderRadius: BorderRadius.circular(16)),
       ),
     );
   }
