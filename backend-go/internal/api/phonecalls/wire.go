@@ -117,7 +117,7 @@ func encodeToken(t Token) apix.Output {
 const twimlContentType = "text/xml; charset=utf-8"
 
 // encodeTwiML writes the document as it is. Output.Body is JSON only, so the XML goes
-// through Stream (docs/ports/phone-calls/requests/apix-signed-body-and-raw-output.md).
+// through Stream.
 func encodeTwiML(document string) apix.Output {
 	return apix.Output{
 		Header: map[string]string{"Content-Type": twimlContentType},

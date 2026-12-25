@@ -98,7 +98,7 @@ func (q *query) refusal() *apix.Error {
 
 // invalidBody turns the rules' violations into FastAPI's 422. A body that is empty is
 // "missing". For one that is not JSON the offset is the shell's to compute; until it does,
-// this passes zero (docs/ports/integration/answers/folders-apix-and-registration.md).
+// this passes zero.
 func invalidBody(data []byte, violations []rules.Violation) *apix.Error {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return apix.Invalid(apix.Issue{Type: rules.TypeMissing, Loc: []any{"body"}})

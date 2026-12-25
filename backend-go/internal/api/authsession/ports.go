@@ -65,8 +65,7 @@ type Minter interface {
 	Mint(ctx context.Context, call apix.Call, uid string) (string, error)
 }
 
-// Referrals is the referral program's hook into sign-in. The default does nothing
-// (docs/ports/authsession/requests/referral-claim-port.md).
+// Referrals is the referral program's hook into sign-in. The default does nothing.
 type Referrals interface {
 	// Claim grants a referral carried by a stored grant to a newly created account.
 	Claim(ctx context.Context, call apix.Call, uid, code string) error

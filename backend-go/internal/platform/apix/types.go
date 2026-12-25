@@ -5,8 +5,7 @@
 // order: request id, panic recovery, body bound, deadline, authentication, the
 // account-deletion gate, request fences, the rate limit, the unit's handler, error mapping,
 // one metric observation and one log line. A unit never sees net/http: Input, Output and Call are the
-// boundary. The reasons, the Python lines each response reproduces and the crash and race
-// table are in docs/ports/apix/DESIGN.md.
+// boundary.
 package apix
 
 import (

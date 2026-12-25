@@ -108,9 +108,9 @@ func (p *ProductEvents) FeedbackSubmitted(ctx context.Context, call apix.Call, r
 	}
 }
 
-// NoNotices is the Notices port until the flags unit provides the maintenance_notice rule
-// (docs/ports/telemetry/requests/omi-flags-port.md): the rule is off for everyone, which
-// is also what Python does when the flag store has no such rule.
+// NoNotices is the Notices port until the flags unit provides the maintenance_notice rule:
+// the rule is off for everyone, which is also what Python does when the flag store has no
+// such rule.
 type NoNotices struct{}
 
 // Rule reports no rule.
