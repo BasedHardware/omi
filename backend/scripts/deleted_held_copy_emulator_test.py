@@ -810,6 +810,21 @@ def upload_purged_before_its_hold_names_it(owner):
             assert owner.kept_reason(name) == 'merged', (name, owner.kept_reason(name))
 
 
+def upload_purged_before_its_hold_names_it_with_a_living_part(owner):
+    """The person deletes one of the two parts that are left, and the other has its words already."""
+    owner.conversation('live')
+    for purge in (Owner.delete, manual_merge):
+        name = purge.__name__
+        donor, gone = merged_and_deleted(owner, name)
+        path = owner.held(name, state='held')
+        hand_over(owner, name, f'bp_{name}', [donor, gone, 'live'], lambda: purge(owner, donor))  # noqa: B023
+        owner.transcribed(f'bp_{name}-2')
+        owner.delete(gone)
+        owner.sweep(slow_pass_arrived=True)
+        owner.assert_kept(path)
+        assert owner.kept_reason(name) == 'merged', (name, owner.kept_reason(name))
+
+
 def recovery_that_dies_before_its_hold_names_the_upload(owner):
     """The purge has landed, and the worker dies. The next one finds the upload and names it."""
     for purge in (Owner.delete, manual_merge):
@@ -1745,6 +1760,7 @@ CASES = (
     transcribed_part_that_also_names_an_earlier_deletion,
     merged_part_of_an_upload_that_completes_later,
     upload_purged_before_its_hold_names_it,
+    upload_purged_before_its_hold_names_it_with_a_living_part,
     recovery_that_dies_before_its_hold_names_the_upload,
     purge_that_dies_before_the_hold_names_the_upload,
     upload_purged_before_its_hold_names_it_completes_later,
