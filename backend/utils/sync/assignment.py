@@ -406,7 +406,7 @@ def assign_in_transaction(
     # Check retry lineage independently of client hints: changing a target must
     # never allow an absorbed chunk to resurrect its user-deleted survivor.
     own_id, own_anchor = resolve(incoming['id'], one_hop=flatten)
-    target = load(target_id) if target_id else None
+    target: dict | None = load(target_id) if target_id else None
     if target_id and (left := mark(target_id)) is not None:
         moved_to = merge_trail.marked_target(left)
         if moved_to is None:

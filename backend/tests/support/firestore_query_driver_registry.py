@@ -5619,6 +5619,10 @@ for _entry in (
         base={'uid': UID, 'conversation_id': 'conv-1'},  # No source row: only then does it query the jobs.
     ),
     DriverEntry(
+        'database.merge_trail.merged_target',
+        base={'transaction': ref_transaction(), 'uid': UID, 'conversation_id': 'conv-1'},
+    ),
+    DriverEntry(
         'database.raw_live_route_writes.delete_conversation_routes',
         base={'uid': UID, 'cid': 'conv-1'},
     ),
