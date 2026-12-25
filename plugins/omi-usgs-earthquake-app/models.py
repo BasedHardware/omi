@@ -4,16 +4,7 @@ Typed Pydantic models for USGS Earthquake Omi Integration.
 
 from typing import Any, Dict, Optional
 
-try:
-    from pydantic import BaseModel, Field
-except ImportError:
-    class BaseModel:
-        def __init__(self, **kwargs):
-            for key, value in kwargs.items():
-                setattr(self, key, value)
-
-    def Field(default=None, **kwargs):
-        return default
+from pydantic import BaseModel, Field
 
 
 class ChatToolResponse(BaseModel):

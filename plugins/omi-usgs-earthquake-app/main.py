@@ -24,37 +24,12 @@ try:
         RecentEarthquakesRequest,
     )
 except ImportError:
-    try:
-        from models import (
-            ChatToolResponse,
-            EarthquakeDetailsRequest,
-            NearbyEarthquakesRequest,
-            RecentEarthquakesRequest,
-        )
-    except ImportError:
-        from pydantic import BaseModel
-
-        class ChatToolResponse(BaseModel):
-            success: bool
-            message: str
-            data: Optional[Dict[str, Any]] = None
-
-        class RecentEarthquakesRequest(BaseModel):
-            hours: Optional[int] = 24
-            min_magnitude: Optional[float] = 2.5
-            limit: Optional[int] = 5
-            orderby: Optional[str] = "time"
-
-        class NearbyEarthquakesRequest(BaseModel):
-            latitude: float
-            longitude: float
-            radius_km: Optional[float] = 250.0
-            hours: Optional[int] = 168
-            min_magnitude: Optional[float] = 2.5
-            limit: Optional[int] = 5
-
-        class EarthquakeDetailsRequest(BaseModel):
-            event_id: str
+    from models import (
+        ChatToolResponse,
+        EarthquakeDetailsRequest,
+        NearbyEarthquakesRequest,
+        RecentEarthquakesRequest,
+    )
 
 
 USGS_QUERY_URL = os.getenv(
