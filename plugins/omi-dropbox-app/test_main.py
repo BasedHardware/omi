@@ -9,6 +9,7 @@ Covers:
 5. Timezone-aware datetime (no deprecated utcnow)
 6. JSON payload type guards present on /tools/* endpoints
 """
+import asyncio
 import importlib.util
 import io
 import sys
@@ -17,7 +18,7 @@ import unittest
 import wave
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -283,6 +284,38 @@ class TestTimezoneAwareDatetime(unittest.TestCase):
         parsed = datetime.strptime(expires_at, "%Y-%m-%dT%H:%M:%SZ")
         delta = abs((parsed.replace(tzinfo=timezone.utc) - datetime.now(timezone.utc)).total_seconds() - expires_in)
         self.assertLess(delta, 5)
+
+
+class TestEmptyFolderName(unittest.TestCase):
+    """An empty "Folder Name" box means the default folder, not the Dropbox root."""
+
+    def test_empty_box_is_saved_as_the_default_folder(self):
+        for typed, saved in (("", "Omi Conversations"), ("  ", "Omi Conversations"), (" Notes ", "Notes")):
+            request = Mock(form=AsyncMock(return_value={"folder_name": typed}))
+            with patch.object(dropbox_main, "require_session"), \
+                 patch.object(dropbox_main, "store_user_settings") as store:
+                asyncio.run(dropbox_main.update_settings(request, uid="u1"))
+            self.assertEqual(store.call_args.args[1]["folder_name"], saved)
+
+    def test_empty_name_saved_earlier_still_saves_conversations(self):
+        now = datetime(2026, 1, 25, tzinfo=timezone.utc)
+        conversation = types.SimpleNamespace(
+            structured=types.SimpleNamespace(title="Standup", overview="", action_items=[]),
+            discarded=False,
+            transcript_segments=[],
+            plugins_results=[],
+            created_at=now,
+            finished_at=now,
+        )
+        client = Mock()
+        client.ensure_folder_exists.return_value = (True, None)
+        client.create_folder.return_value = ({}, None)
+        with patch.object(dropbox_main, "get_valid_access_token", return_value="tok"), \
+             patch.object(dropbox_main, "get_user_settings",
+                          return_value={"folder_name": "", "save_summary": False, "save_audio": False}), \
+             patch.object(dropbox_main, "DropboxClient", return_value=client):
+            asyncio.run(dropbox_main.on_conversation_created(conversation, uid="u1"))
+        client.ensure_folder_exists.assert_called_once_with("/Omi Conversations")
 
 
 class TestJSONPayloadGuards(unittest.TestCase):

@@ -289,7 +289,7 @@ def get_home_page_html(
     uid_q = quote(uid or "", safe="")
     display_name_h = html.escape(display_name or "")
     email_h = html.escape(email or "")
-    folder_name_h = html.escape(str(settings.get("folder_name", "Omi Conversations")))
+    folder_name_h = html.escape(str(settings.get("folder_name") or "Omi Conversations"))
 
     if connected:
         return f"""
@@ -584,7 +584,7 @@ async def update_settings(request: Request, uid: str = Query(...)):
     form_data = await request.form()
 
     settings = {
-        "folder_name": form_data.get("folder_name", "Omi Conversations"),
+        "folder_name": (form_data.get("folder_name") or "").strip() or "Omi Conversations",
         "save_summary": "save_summary" in form_data,
         "save_transcript": "save_transcript" in form_data,
         "save_audio": "save_audio" in form_data,
@@ -631,7 +631,7 @@ async def on_conversation_created(
 
     # Get user settings
     settings = get_user_settings(uid)
-    folder_name = settings.get("folder_name", "Omi Conversations")
+    folder_name = settings.get("folder_name") or "Omi Conversations"
     save_summary = settings.get("save_summary", True)
     save_transcript = settings.get("save_transcript", True)
     save_audio = settings.get("save_audio", True)
@@ -863,7 +863,7 @@ async def tool_list_dropbox(request: Request):
 
         # Get user settings for default folder
         settings = get_user_settings(uid)
-        default_folder = settings.get("folder_name", "Omi Conversations")
+        default_folder = settings.get("folder_name") or "Omi Conversations"
 
         # Use default folder if none specified
         if not folder:
