@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/widgets.dart';
 
@@ -24,6 +26,11 @@ PaymentConnectionState getPaymentConnectionState(String state) {
 }
 
 class PaymentMethodProvider extends ChangeNotifier {
+  PaymentMethodProvider({Future<bool> Function()? stripeOnboardingComplete})
+      : _stripeOnboardingComplete = stripeOnboardingComplete ?? isStripeOnboardingComplete;
+
+  final Future<bool> Function() _stripeOnboardingComplete;
+  Timer? _stripePollTimer;
   PaymentMethodType? _activeMethod;
   bool _isStripePolling = false;
   bool _isLoading = false;
@@ -142,29 +149,24 @@ class PaymentMethodProvider extends ChangeNotifier {
 
   Future<bool> checkStripeConnectionStatus() async {
     final generation = _sessionGeneration;
-    var res = await isStripeOnboardingComplete();
+    var res = await _stripeOnboardingComplete();
     if (generation != _sessionGeneration) return false;
     _stripeConnectionState = res ? PaymentConnectionState.connected : PaymentConnectionState.inComplete;
+    if (res) stopStripePolling();
     notifyListeners();
     return res;
   }
 
   void startStripePolling() {
+    _stripePollTimer?.cancel();
     _isStripePolling = true;
+    _stripePollTimer = Timer(const Duration(seconds: 5), startStripePolling);
     checkStripeConnectionStatus();
-    if (_isStripePolling && _stripeConnectionState != PaymentConnectionState.connected) {
-      Future.delayed(const Duration(seconds: 5), () {
-        if (_isStripePolling) {
-          startStripePolling();
-        }
-      });
-    } else {
-      _isStripePolling = false;
-    }
     notifyListeners();
   }
 
   void stopStripePolling() {
+    _stripePollTimer?.cancel();
     _isStripePolling = false;
     notifyListeners();
   }
@@ -187,7 +189,7 @@ class PaymentMethodProvider extends ChangeNotifier {
   @override
   void dispose() {
     _sessionGeneration++;
-    _isStripePolling = false;
+    _stripePollTimer?.cancel();
     super.dispose();
   }
 }
