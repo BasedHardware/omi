@@ -24,9 +24,10 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_batch_pipeline_projection_donor_dedupe import batch_projection  # noqa: F401
 from tests.unit.test_conversations_v3_review import builder, source  # noqa: F401
 from tests.unit.test_reliability_experiment_outline_keep_stored import passes  # noqa: F401
+from utils import app_integrations
 from utils.batch_pipeline import go_session, go_usage
 from utils.conversations import home_step
-from utils.conversations.v3 import service, triggers
+from utils.conversations.v3 import memory, policy, service, summary, triggers
 
 UID = 'synthetic-owner'
 CASES = json.loads((Path(__file__).parents[1] / 'fixtures/go_v3_upload_rows.json').read_text())
@@ -142,6 +143,36 @@ async def test_late_words_reach_the_cards_python_gives_and_a_repeated_publish_ch
     (landed,) = [row for row in cards if 'budget' in _text(row)]
     assert landed['v3_process_pending'] and card['id'] in {row['id'] for row in cards}
     assert _seen(cards) == _seen((await run({'go': _python_row(late)}, existing=existing))[4])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    'name,age,loud', [('fresh', timedelta(hours=2), True), ('over_72_hours', timedelta(days=4), False)]
+)
+async def test_the_card_of_an_upload_over_three_days_old_reaches_nobody(
+    passes, monkeypatch, name, age, loud
+):  # noqa: F811
+    """No notes, tasks, push, app or webhook for it (late_rollover sends old speech only because of this)."""
+    run, prompts, _ = passes
+    words = (0, 60, 'planning words of the meeting ' * 40, 'final:batch:a')
+    (card,) = (await run({'go': _go_row(name, datetime.now(timezone.utc) - age, words)}))[4]
+    assert 'planning words' in _text(card) and not card.get('recording')
+    # Notes come first: tasks, the push and the created delivery all follow from them.
+    assert bool(card.get('v3_process_pending')) is loud
+    assert summary.summary_eligible(card) is loud
+    assert not loud or prompts
+    done = {**card, 'status': 'completed', 'v3_notes_written': True}
+    assert policy.created_eligible(done) is loud
+
+    extract, asked = Mock(), Mock(return_value=True)
+    monkeypatch.setattr(memory, 'extract_memories', extract)
+    monkeypatch.setattr(app_integrations, 'account_deletion_blocks_user_work', asked)
+    if not loud:
+        memory._extract(UID, card['id'], done)
+    delivered = SimpleNamespace(discarded=False, is_locked=False, processing_tier=card.get('processing_tier'))
+    assert await app_integrations.trigger_external_integrations(UID, delivered) == []
+    extract.assert_not_called()
+    assert asked.called is loud  # the first step of a delivery
 
 
 @pytest.mark.asyncio
