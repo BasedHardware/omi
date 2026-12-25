@@ -3,6 +3,7 @@
 // backend does: newest first, hidden rows included in the offset.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { useEffect } from 'react'
 import { MemoryRouter, useNavigate } from 'react-router-dom'
 import type { LocalConversation } from '../../../shared/types'
 
@@ -182,9 +183,12 @@ const local = (over: Partial<LocalConversation>): LocalConversation =>
   }) as LocalConversation
 let locals: LocalConversation[] = []
 
-let go: (path: string) => void
+const nav = { go: (_path: string): void => {} }
 function Nav(): null {
-  go = useNavigate()
+  const navigate = useNavigate()
+  useEffect(() => {
+    nav.go = navigate
+  }, [navigate])
   return null
 }
 const open = async (): Promise<void> => {
@@ -533,14 +537,14 @@ describe('changes to an older row', () => {
     server.rows = make(150)
     await open()
     await scrollThrough()
-    act(() => go('/conversations/c140'))
+    act(() => nav.go('/conversations/c140'))
     act(() => {
       notifyConversationRowChange('c140', null)
       notifyConversationRowChange('c141', { title: 'Renamed' })
       server.rows = server.rows.filter((r) => r.id !== 'c140')
       invalidateConversationsCache()
     })
-    act(() => go('/conversations'))
+    act(() => nav.go('/conversations'))
     await settled()
     expect(titles()).toHaveLength(149)
     expect(titles()).toContain('Renamed')
@@ -564,4 +568,16 @@ describe('changes to an older row', () => {
     await waitFor(() => expect(titles()).toContain('Merged talk'))
     expect(titles()).toHaveLength(149)
   })
+})
+
+it('asks once for an older page or a search, so a failure shows without a long wait', async () => {
+  // apiClient's interceptor gives up once this count passes its maximum of 5 retries.
+  const { omiApi } = await import('../lib/apiClient')
+  server.rows = make(150)
+  await open()
+  await scrollToEnd()
+  await settled()
+  await searchFor('Talk')
+  expect(vi.mocked(omiApi.get).mock.lastCall?.[1]).toMatchObject({ __retryCount: 5 })
+  expect(vi.mocked(omiApi.post).mock.lastCall?.[2]).toMatchObject({ __retryCount: 5 })
 })

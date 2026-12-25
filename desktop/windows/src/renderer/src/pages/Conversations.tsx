@@ -106,15 +106,14 @@ function syncBadgeFor(c: LocalConversation): 'pending' | 'failed' | undefined {
   return undefined
 }
 
-// apiClient gives up after 5 retries. Starting its count here leaves one retry (or none),
-// so a person waiting for a page or a search is told within seconds that it failed.
-const ONE_RETRY = { __retryCount: 4 }
+// apiClient gives up after 5 retries, which takes half a minute. Starting its count at 5
+// tells a person who waits for an older page or a search at once, and they can try again.
 const NO_RETRY: AxiosRequestConfig & { __retryCount: number } = { __retryCount: 5 }
 
 const fetchListPage: FetchPage = (params) =>
   omiApi.get<CloudConversation[]>('/v1/conversations', { params })
 const fetchOlderListPage: FetchPage = (params) =>
-  omiApi.get<CloudConversation[]>('/v1/conversations', { params, ...ONE_RETRY })
+  omiApi.get<CloudConversation[]>('/v1/conversations', { params, ...NO_RETRY })
 
 // Older pages read longer ago than this are read again when the page is opened.
 const OLDER_PAGES_MAX_AGE_MS = 10 * 60_000
@@ -902,7 +901,11 @@ export function Conversations(): React.JSX.Element {
         subtitle={
           loading
             ? 'Loading…'
-            : `${visible.length}${isTotal ? '' : '+'} conversation${visible.length === 1 && isTotal ? '' : 's'}`
+            : visible.length === 0 && !isTotal
+              ? cloudFailed
+                ? 'Unavailable'
+                : 'Loading…'
+              : `${visible.length}${isTotal ? '' : '+'} conversation${visible.length === 1 && isTotal ? '' : 's'}`
         }
         actions={
           <button
