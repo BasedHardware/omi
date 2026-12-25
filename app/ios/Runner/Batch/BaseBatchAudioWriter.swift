@@ -1,5 +1,66 @@
 import Foundation
 
+/// Free space on a volume. Counting purgeable space asks the CacheDelete service, so that
+/// happens only when the plain figure is close to the floors that stop capture or start cleanup.
+enum OmiFreeDiskSpace {
+    static let nearFloorBytes: Int64 = 4 * 1024 * 1024 * 1024
+
+    /// Call off the main thread.
+    static func bytes(at url: URL) -> Int64? {
+        // omi-perf-allow: swift-sync-disk-space-on-main -- both callers run on a utility queue
+        let plain = (try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity
+        if let plain, Int64(plain) >= nearFloorBytes { return Int64(plain) }
+        // omi-perf-allow: swift-sync-disk-space-on-main -- both callers run on a utility queue
+        let withPurgeable = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return withPurgeable?.volumeAvailableCapacityForImportantUsage ?? plain.map(Int64.init)
+    }
+}
+
+/// Preferences read on every BLE packet, re-read only after a defaults write.
+/// `didChangeNotification` is posted synchronously on the writing thread, so a
+/// reader that runs after a write in this process always sees that write.
+final class DefaultsSnapshot<Value> {
+    private let defaults: UserDefaults
+    private let read: (UserDefaults) -> Value
+    private let lock = NSLock()
+    private var revision = 0
+    private var cached: (revision: Int, value: Value)?
+    private var observer: NSObjectProtocol?
+
+    init(defaults: UserDefaults, read: @escaping (UserDefaults) -> Value) {
+        self.defaults = defaults
+        self.read = read
+        observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+        ) { [weak self] _ in self?.invalidate() }
+    }
+
+    deinit { observer.map(NotificationCenter.default.removeObserver) }
+
+    var value: Value {
+        lock.lock()
+        let current = revision
+        if let cached, cached.revision == current {
+            lock.unlock()
+            return cached.value
+        }
+        lock.unlock()
+        // Read outside the lock. A write that lands meanwhile moves the revision,
+        // so this value is used once and never served as current afterwards.
+        let fresh = read(defaults)
+        lock.lock()
+        cached = (current, fresh)
+        lock.unlock()
+        return fresh
+    }
+
+    private func invalidate() {
+        lock.lock()
+        revision &+= 1
+        lock.unlock()
+    }
+}
+
 /// The persistent capture authorization shared by every live native batch sink.
 ///
 /// Flutter writes this as JSON so native capture can continue making the
@@ -37,18 +98,23 @@ struct CaptureAdmissionPolicy: Equatable {
     /// for clients that have not started writing it yet. Once the canonical
     /// key exists, every malformed or unsupported value denies new capture.
     static func load(from defaults: UserDefaults, decoder: CaptureAdmissionPolicyDecoder? = nil) -> CaptureAdmissionPolicy {
-        let durable = durablePolicy(from: defaults, decoder: decoder)
-        processLock.lock()
-        defer { processLock.unlock() }
+        durablePolicy(from: defaults, decoder: decoder).latched()
+    }
+
+    /// This durable policy under the current process mute latch. Callers that cache the
+    /// durable value still call this for every packet.
+    func latched() -> CaptureAdmissionPolicy {
+        Self.processLock.lock()
+        defer { Self.processLock.unlock() }
         // A native mute remains authoritative until an explicit unmute command
         // is accepted. This covers a failed SharedPreferences write: the old
         // durable value may still be unmuted while this process remains muted.
-        if let latched = processLatch, latched.muted {
-            return CaptureAdmissionPolicy(muted: true, revision: max(latched.revision, durable.revision))
+        if let latch = Self.processLatch, latch.muted {
+            return CaptureAdmissionPolicy(muted: true, revision: max(latch.revision, revision))
         }
         // The latch is deny-only. When it is clear, the durable preference
         // remains authoritative, including malformed/muted fail-closed state.
-        return durable
+        return self
     }
 
     /// Apply a process-lifetime native transition. Mute is applied before the
@@ -114,7 +180,7 @@ struct CaptureAdmissionPolicy: Equatable {
         return sharedDecodes
     }
 
-    private static func durablePolicy(from defaults: UserDefaults, decoder: CaptureAdmissionPolicyDecoder? = nil) -> CaptureAdmissionPolicy {
+    static func durablePolicy(from defaults: UserDefaults, decoder: CaptureAdmissionPolicyDecoder? = nil) -> CaptureAdmissionPolicy {
         let value = defaults.object(forKey: defaultsKey)
         guard value != nil else {
             return CaptureAdmissionPolicy(
@@ -248,7 +314,9 @@ class BaseBatchAudioWriter {
     private var recovered = false
     private var closeSyncFailed = false
 
-    private let fsyncIntervalMs: Int64 = 2_000
+    /// Longest stretch of written audio a crash may lose. Subclasses may relax it
+    /// while another device still holds the same audio.
+    var fsyncIntervalMs: Int64 { 2_000 }
     private let minFreeBytes: Int64 = 200 * 1024 * 1024 // stop below 200 MB free
     let partSuffix = "part"
 
@@ -510,11 +578,7 @@ class BaseBatchAudioWriter {
     // MARK: - Helpers
 
     private func freeBytes(at dir: URL) -> Int64 {
-        if let vals = try? dir.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]),
-            let cap = vals.volumeAvailableCapacityForImportantUsage {
-            return cap
-        }
-        return Int64.max
+        OmiFreeDiskSpace.bytes(at: dir) ?? Int64.max
     }
 
     private func setStorageFullFlag(_ full: Bool) {

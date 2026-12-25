@@ -121,9 +121,20 @@ NIGHTLY_ONLY_WORKFLOWS = {
 # Repo Checks' metadata job moved to the event-only workflow above; it must not
 # run from the pinned nightly reusable call that has no PR body or labels.
 REMOVED_NIGHTLY_JOBS = {
-    "mobile-app-checks.yml": {"admit"},
+    "mobile-app-checks.yml": {
+        # Paid-runner admission, removed with the paid runners.
+        "admit",
+        # Merge-queue copies; the workflow has no merge_group trigger.
+        "merge-group-scope",
+        "generated-files-merge-group",
+        "analyze-and-test-merge-group",
+        "journeys-hermetic-merge-group",
+        "ios-compile-check-merge-group",
+    },
     "repo-checks.yml": {"metadata-preflight"},
     "backend-hermetic-e2e.yml": {"replay-harness-phase0a-gauntlet"},
+    # Ran on main pushes only, where its one output was always false.
+    "backend-go-checks.yml": {"port-tasks"},
 }
 ADDED_NIGHTLY_JOBS = {
     "repo-checks.yml": {"main-push-manifest"},
@@ -199,8 +210,6 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "pipeline-lab-scenarios", "timeout-minutes"): "30",
     # Lane 8 adds a port-map job to the reusable workflow. It is skipped on
     # the pinned nightly, and its PR and main-push budget is fixed here.
-    ("backend-go-checks.yml", "port-tasks", "runs-on"): "ubuntu-latest",
-    ("backend-go-checks.yml", "port-tasks", "timeout-minutes"): "90",
     ("backend-go-checks.yml", "port-task-tests", "runs-on"): "ubuntu-latest",
     # SCA-9085: the scope job's 15-minute ceiling no longer covers its 10-minute
     # checkout, the 10-minute hydration recovery that follows it, and the scope
@@ -308,18 +317,8 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("backend-hermetic-e2e.yml", "listen-pusher-stack-gauntlet-merge-group", "timeout-minutes"): "30",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "runs-on"): "ubuntu-latest",
     ("backend-hermetic-e2e.yml", "sync-cloud-tasks-stack-gauntlet-merge-group", "timeout-minutes"): "30",
-    # Mobile merge-group lanes use their own scope resolution after checkout,
-    # and start only when one slim merge-group-scope runner selected them or
-    # could not decide (SCA-9202: 96 of 120 groups selected no mobile lane).
-    ("mobile-app-checks.yml", "merge-group-scope", "runs-on"): SLIM_RUNNER,
-    ("mobile-app-checks.yml", "merge-group-scope", "timeout-minutes"): "15",
-    ("mobile-app-checks.yml", "generated-files-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "generated-files-merge-group", "timeout-minutes"): "20",
-    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "runs-on"): "ubuntu-latest",
-    # Kept in sync with analyze-and-test's measured ceiling.
-    ("mobile-app-checks.yml", "analyze-and-test-merge-group", "timeout-minutes"): "65",
-    ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "runs-on"): "ubuntu-latest",
-    ("mobile-app-checks.yml", "journeys-hermetic-merge-group", "timeout-minutes"): "30",
+    # The Android merge-group copies never start (the workflow has no
+    # merge_group trigger); test_android_maven_mirror.py still reads them.
     ("mobile-app-checks.yml", "android-compile-smoke-merge-group", "runs-on"): "ubuntu-latest",
     # SCA-6903: Gradle's Maven Central 429 retry window is shared by every
     # Android job (app/android/gradle.properties: 6 attempts from 10 s, 310 s)
@@ -335,8 +334,6 @@ INTENTIONAL_BUDGET_CHANGES = {
     ("mobile-app-checks.yml", "android-unit-tests-merge-group", "timeout-minutes"): "35",
     ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "runs-on"): "ubuntu-latest",
     ("mobile-app-checks.yml", "android-emulator-checks-merge-group", "timeout-minutes"): "35",
-    ("mobile-app-checks.yml", "ios-compile-check-merge-group", "runs-on"): "macos-26",
-    ("mobile-app-checks.yml", "ios-compile-check-merge-group", "timeout-minutes"): "50",
     # Linux package smoke: the apt runtime-deps step budget is 20m (cold
     # cache on a degraded mirror measured ~40-45 KB/s pool throughput in
     # jobs 120062237675 and 120074210159 — ~14.4 min of pure download), and
