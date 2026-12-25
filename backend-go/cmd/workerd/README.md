@@ -393,8 +393,9 @@ besides those of all expired audio:
   not. The chunk stays as it is, counted as `unsealed`, and every such call compares it again: once that recording is
   sealed with its words, it is set aside. `already_recorded` = `0` releases it.
 - If it names no single iPhone: no recording was deleted since it was recorded whose time Go does not know.
-A chunk that fails the first, second or last rule stays closed and is counted as `unproven`. The bucket is not asked about
-it, so its copy may be gone, and an old one can be in `not_considered` too.
+A chunk that fails the first, second or last rule stays closed, and a dry run counts it as `unproven`. The bucket is not
+asked about it, so its copy may be gone, and an old one can be in `not_considered` too. The count reads all of the owner's
+chunks once more, so a real release has no `unproven`: the dry run before it says how many stay closed that way.
 A chunk reopened in a finished epoch is marked `epoch_over`, so that waiting there it does not open the rest of its epoch.
 
 To roll workerd back, first stop sending `older`, then wait until no chunk with `epoch_over` is `pending` or `reserved`:
@@ -455,7 +456,7 @@ the ones that stay closed would use up every call's reads. One that is already r
 The owner's own Process button and a free month's minutes (`releaseHeldSQL`) do not compare.
 `POST /internal/batch/session-cover-due` lists the owners to check, under the backend's identity. No index covers
 failed chunks, so a call looks at the next `limit` owners (at most 200) after `after` and answers where to go on in `next`.
-The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit","already_recorded","unsealed"}`, 410 for an erased owner
+The release answers `{"version":1,"state","chunks","seconds","reopened","over_limit","already_recorded","unsealed","not_considered"}`, 410 for an erased owner
 or one being deleted (final: Python stops retrying) and 503 for a store or storage error. `omi_go_batch_paid_release_total{state}` counts the answers.
 `"dry_run": true` answers the same, rolls the release back and is not counted.
 

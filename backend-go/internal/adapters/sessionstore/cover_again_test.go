@@ -47,7 +47,7 @@ func TestOldExpiredAudioComesBackOnlyUnderAHold(t *testing.T) {
 			}
 			f.bucket.held = true
 			f.exec(`UPDATE session_chunks SET metadata=COALESCE(metadata,'{}')||'{"untrusted_capture":true}'`)
-			if got := f.release("guessed", fullCover, false); got != (PaidRelease{State: "none", Unproven: 1}) {
+			if got := f.release("guessed", fullCover, true); got != (PaidRelease{State: "none", Unproven: 1}) {
 				t.Fatalf("with a guessed time = %+v", got)
 			}
 			f.exec(`UPDATE session_chunks SET metadata=metadata-'untrusted_capture'`)

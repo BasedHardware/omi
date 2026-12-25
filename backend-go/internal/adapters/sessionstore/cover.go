@@ -134,7 +134,7 @@ type coverPick struct {
 // next call.
 func pickCovered(ctx context.Context, tx pgx.Tx, uid string, limit float64, copies expiredCopies, recorded map[session.IdempotencyKey]float64) (coverPick, PaidRelease, error) {
 	var pick coverPick
-	out := PaidRelease{Gone: int64(len(copies.gone)), NotConsidered: copies.unread, Unproven: copies.unproven}
+	out := PaidRelease{Gone: int64(len(copies.gone)), NotConsidered: copies.unread}
 	done, err := otherAudio(ctx, tx, uid)
 	if err != nil {
 		return pick, out, err
@@ -213,6 +213,9 @@ func (s *Store) releaseCovered(ctx context.Context, a queue.Admitting, key strin
 	})
 	if dryRun && errors.Is(err, errDryRun) {
 		err = nil
+		if older {
+			err = s.pool.QueryRow(ctx, unprovenSQL, uid).Scan(&out.Unproven)
+		}
 	}
 	return out, err
 }

@@ -66,7 +66,8 @@ const expiredSQL = `WITH ` + ownerSeal + `, stored AS MATERIALIZED (
 const oldBehindSQL = `SELECT greatest(count(*)-$2,0)` + oldExpired
 
 // unprovenSQL counts the older chunks that no call opens because nothing shows that they are
-// nowhere else. Nobody asks the bucket for them, so the copy of an old one may be gone.
+// nowhere else. Nobody asks the bucket for them, so the copy of an old one may be gone. It walks
+// the owner's chunks once more, so only a dry run pays for it.
 const unprovenSQL = `WITH ` + ownerSeal + ` SELECT count(*)` + ownerChunks + expiredHold + ` AND NOT ` + copyGone + `
  AND ` + sameOwnerPrivacy + ` AND NOT ` + erasedTime + ` AND ` + olderAudio + ` AND ` + unproven + ` AND ` + openable
 
@@ -107,7 +108,6 @@ type expiredCopies struct {
 	again []session.Chunk
 	// waiting were left for the next call. unread were not considered and no call is asked for them.
 	waiting, unread int64
-	unproven        int64 // of older audio, not looked up (unprovenSQL)
 }
 
 // expiredCopies looks up the stored copies of the owner's expired chunks. A row can
@@ -150,11 +150,6 @@ func (s *Store) expiredCopies(ctx context.Context, a queue.Admitting, older bool
 		out.waiting -= int64(len(batch))
 		if len(out.keys) > 0 {
 			break
-		}
-	}
-	if older {
-		if err := s.pool.QueryRow(ctx, unprovenSQL, a.Tenant()).Scan(&out.unproven); err != nil {
-			return out, err
 		}
 	}
 	return out, s.pool.QueryRow(ctx, oldBehindSQL, a.Tenant(), oldChecks, older).Scan(&out.unread)

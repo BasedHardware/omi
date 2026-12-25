@@ -149,6 +149,10 @@ func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
 			if code, got := release(); code != http.StatusOK || !strings.Contains(got, `"state":"none"`) {
 				t.Fatalf("not asked for = %d %s", code, got)
 			}
+			body = `{"key":"cover-release:a","older":true,"dry_run":true}`
+			if code, got := release(); code != http.StatusOK || !strings.Contains(got, `"reopened":1`) || !strings.Contains(got, `"unproven":0`) {
+				t.Fatalf("dry run = %d %s", code, got)
+			}
 			body = `{"key":"cover-release:a","older":true}`
 		}
 		k.bucket.down = true
@@ -162,7 +166,7 @@ func TestPaidReleaseReopensOnlyAudioTheBucketStillHas(t *testing.T) {
 			delete(k.bucket.objects, k.prefix+"audio")
 			state, answer = session.Failed, `"state":"none"`
 		}
-		if code, body := release(); code != http.StatusOK || !strings.Contains(body, answer) || !strings.Contains(body, `"not_considered":0`) || !strings.Contains(body, `"unproven":0`) {
+		if code, body := release(); code != http.StatusOK || !strings.Contains(body, answer) || !strings.Contains(body, `"not_considered":0`) || strings.Contains(body, "unproven") {
 			t.Fatalf("%s: %d %s", name, code, body)
 		}
 		k.want(state, session.GPU)
