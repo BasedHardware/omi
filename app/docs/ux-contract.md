@@ -356,6 +356,24 @@ guidance.
 - Permanently denied → the row says so and offers **Open Settings** (`l10n.openSettings`).
 - Ask when a feature needs the permission ("Always" location only when a feature requires it).
 
+### Connect-first onboarding
+
+`onboarding_connect_first` ([retention-tuning.md](retention-tuning.md)) puts an account in it (`DeviceGateFlow`).
+Everyone else keeps the previous order.
+
+- Order: permissions, language, Connect, the button training, the first recording, then what is not needed
+  to record (name, about you, how did you find us, AI tools). Back goes one page back and never out of the
+  flow; nothing after the first recording leads back into it.
+- A new account goes past Connect only with an Omi connected. **Don't have your Omi yet?** opens the waiting
+  room (get one, or wait for the parcel), kept across launches until an Omi connects.
+- **Not Now** there is only for a reader who already connected an Omi on this phone, for an account that
+  already uses Omi, and for everyone once the switch is off. A server that did not answer says nothing about
+  the account: the step asks again until it does.
+- A held reader keeps **Help** (plan, support, sign-out, deletion): Settings is behind Home.
+- A page that explains something waits for Continue ("What the light means"); only a page that watches the
+  Omi goes on by itself.
+- Its pages, sign-in and the data notice are drawn with `omi_fresh.dart` (`OmiFreshPage`), always light.
+
 ## 16. Accessibility
 
 - Every icon-only control has a label (`OmiIconButton` requires one); decorative icons are excluded
