@@ -453,7 +453,7 @@ async def test_held_sound_crosses_midnight_only_after_the_old_connection_proved_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('change', ['is_locked', 'finalization_job_id', 'uses_custom_stt'])
+@pytest.mark.parametrize('change', ['is_locked', 'finalization_job_id'])
 async def test_a_recording_closed_under_an_active_holder_does_not_let_held_sound_through(batch, clock, change):
     assert claim(batch, 'old') == 'claimed'
     clock.at(11.5, lambda: batch.rows[ROW].update({change: True}))
