@@ -137,13 +137,44 @@ def test_failed_cas_keeps_work(store):
     assert ref.path in store.rows
 
 
-def test_missing_generation_and_account_wipe(store):
-    ref = waiting(store, state='ready', ids=['source'])
+@pytest.mark.parametrize('partial', [True, False])
+def test_missing_generation_and_account_wipe(store, partial):
+    ref = waiting(store, state='ready', ids=['source'], partial=partial)
+    ref.delete = Mock(side_effect=lambda *, option: store.rows.pop(ref.path))
     b, blob = bucket()
     blob.reload.side_effect = NotFound('gone')
     follow.deliver(store, b, snapshot(ref))
     assert ref.path not in store.rows
+    blob.patch.assert_not_called()
+    blob.delete.assert_not_called()
     assert ('sync_archive_links', 'owner', ()) in owner_data_registry.owner_stores()
+
+    client = Mock()
+    links.register('owner', 'bundle', PATH, None, firestore_client=client)
+    collection = client.collection.return_value
+    collection.document.assert_called_once_with(ref.id)
+    registration = collection.document.return_value.create.call_args.args[0]
+    assert registration['state'] == 'waiting'
+    assert list(registration['paths'].values) == [PATH]
+
+
+def test_missing_partial_path_preserves_and_labels_sibling(store):
+    sibling = PATH + '-new'
+    ref = waiting(store, state='ready', ids=['source'], partial=True, paths=[sibling, PATH], offset=1)
+    ref.update = Mock(side_effect=lambda fields, *, option: store.rows[ref.path].update(fields))
+    b, blob = bucket()
+    blob.reload.side_effect = NotFound('gone')
+    follow.deliver(store, b, snapshot(ref))
+    assert store.rows[ref.path]['paths'] == [sibling]
+    assert store.rows[ref.path]['offset'] == 0
+    assert store.rows[ref.path]['due'] <= follow.time.time()
+    blob.patch.assert_not_called()
+    b, present = bucket()
+    present.name = sibling
+    follow.deliver(store, b, snapshot(ref))
+    b.blob.assert_called_once_with(sibling, generation=None)
+    assert links.final_ids(present.metadata) == {'source'}
+    present.patch.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -413,13 +444,16 @@ def test_full_coverage_without_ledger(store, ids):
     assert any(r.get('state') == ('missed' if ids else 'covered') for r in store.rows.values())
 
 
-def test_unresolved_registration_grace(store):
-    ref = waiting(store, state='unresolved', registered=follow.time.time(), ids=['source'])
+@pytest.mark.parametrize('state', ['unresolved', 'waiting'])
+def test_unresolved_registration_grace(store, state):
+    ref = waiting(store, state=state, registered=follow.time.time(), ids=['source'], partial=True)
+    before = ref.get().to_dict()
     b, blob = bucket()
     blob.reload.side_effect = NotFound('registration in progress')
     with pytest.raises(NotFound):
         follow.deliver(store, b, snapshot(ref))
-    assert ref.path in store.rows
+    assert store.rows[ref.path] == before
+    blob.patch.assert_not_called()
 
 
 @pytest.mark.parametrize('version,expected', [(None, links.LEGACY), (1, 'true')])

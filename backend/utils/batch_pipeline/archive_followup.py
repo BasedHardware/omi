@@ -153,8 +153,7 @@ def deliver(client, bucket, snapshot):
     except NotFound:
         if time.time() - row.get('registered', row['since']) < 600:
             raise
-        settle(client, snapshot, blob, set(), {}, False, False, row.get('partial', False))
-        return
+        eligible = False
     if not eligible:
         remaining = [path for path in row['paths'] if path != name]
         if remaining:
