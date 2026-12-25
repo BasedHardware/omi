@@ -47,7 +47,11 @@ def client(monkeypatch):
 
 
 def rows(client):
-    return {snap.reference.path: snap.to_dict() for snap in client.collection_group('conversations').stream()}
+    # The client stamps every write that changes a list with a new version.
+    return {
+        snap.reference.path: {key: value for key, value in snap.to_dict().items() if key != 'home_source_version'}
+        for snap in client.collection_group('conversations').stream()
+    }
 
 
 def run(capsys, *argv):
