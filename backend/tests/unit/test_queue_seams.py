@@ -4,9 +4,12 @@ Reads the shipped config and source of both sides, so a new producer cannot pass
 """
 
 import ast
+import asyncio
 from functools import cache
 from pathlib import Path
 import re
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
 import yaml
@@ -105,13 +108,25 @@ def test_every_production_scheduler_job_calls_a_route():
     assert not {name: uri for name, uri in ours.items() if not served(uri)}
 
 
-def test_the_enrichment_consumer_knows_every_kind_that_is_sent_to_it():
-    route = (BACKEND / 'routers/enrichment.py').read_text()
-    # Go sends every task of these payload types to the enrichment queue; Python sends its own summary wake.
+def test_the_enrichment_consumer_accepts_every_kind_that_go_sends(monkeypatch):
+    from routers import enrichment
+
+    async def consumed(*_args):
+        return 'consumed'
+
+    for consumer in ('_deliver_task', '_save_go_session_audio', '_wake_v3'):
+        monkeypatch.setattr(enrichment, consumer, consumed)
+    row_task = {'key': 'a' * 64, 'task_token': 'b' * 32}
+    fields = {
+        'go_session_audio': {'uid': 'owner', 'session': 'bss_' + 'a' * 64},
+        'v3_wake': {'uid': 'owner', 'conversation_id': 'conversation'},
+    }
     sent = set(re.findall(r'(?:task|audio)Payload\{Kind: "(\w+)"', GO_SUMMARY_WRITERS[1].read_text()))
-    sent |= set(re.findall(r"payload = \{'kind': '(\w+)'", (BACKEND / 'utils/enrichment/outbox.py').read_text()))
     assert {'sync_reprocess', 'v3_wake', 'go_session_audio'} <= sent
-    assert not {kind for kind in sent if f"'{kind}'" not in route}
+    for kind in sent:
+        payload = {'kind': kind, **fields.get(kind, row_task)}
+        request = SimpleNamespace(json=AsyncMock(return_value=payload))
+        assert asyncio.run(enrichment._run_enrichment(request, SimpleNamespace())) == 'consumed', kind
 
 
 def test_every_enrichment_row_writer_sets_what_the_consumer_reads():
@@ -135,9 +150,19 @@ def test_every_enrichment_row_writer_sets_what_the_consumer_reads():
     }
     assert {'uid', 'conversation_id', 'due_at', 'task_token', 'task_due_at', 'version'} <= required
 
-    python_writer = ast.unparse(readers['mark_update'])
-    python_sets = set(re.findall(r"row\['(\w+)'\] = |(?<=[(, ])(\w+)=|'(\w+)': ", python_writer))
-    assert not required - {name for match in python_sets for name in match}
+    write = outbox.mark_update(
+        'owner',
+        'conversation',
+        'en',
+        current=1000.0,
+        settle_at=1120.0,
+        coalesce='min',
+        effects_only=False,
+        batch=False,
+        new_dispatch=lambda: {'queue': 'enrichment'},
+    )
+    row, _ = write(None)
+    assert not required - set(row), 'the Python summary writer leaves these unset'
 
     go_writer = '\n'.join(path.read_text() for path in GO_SUMMARY_WRITERS)
     go_sets = {

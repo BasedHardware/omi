@@ -123,8 +123,7 @@ OWNERSHIP_RECHECK_INTERVAL = timedelta(hours=1)
 # Bound transport failures separately from accepted worker claims. Holding the
 # job leaves its latest task valid; transport failure is not processing failure.
 MAX_UNCLAIMED_REPLAY_DISPATCHES = 5
-# How long a job that spent that budget waits before it gets a new one.
-REPLAY_DISPATCH_SUSPENSION = timedelta(hours=24)
+REPLAY_DISPATCH_SUSPENSION = timedelta(hours=24)  # A job that spent that budget then gets a new one.
 SYNC_REVISION_QUIET_SECONDS = 30
 SYNC_REVISION_MAX_REDISPATCHES = 3
 SYNC_REVISION_MAX_WAIT_SECONDS = 600

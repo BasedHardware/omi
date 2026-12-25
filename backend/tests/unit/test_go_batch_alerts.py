@@ -51,4 +51,4 @@ def test_a_partly_transcribed_recording_is_reported():
 
     rule = RULES['omi-go-native-record-partial']
     assert 'omi_batch_pipeline_go_native_record_total{outcome="completed_partial"}' in expr(rule)
-    assert "'completed_partial'" in Path(go_native_record.__file__).read_text()
+    assert 'completed_partial' in go_native_record.OUTCOMES
