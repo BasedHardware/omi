@@ -12,6 +12,7 @@ from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 import pytest
 
+from database import action_items
 from database import conversation_merge_jobs as merges
 from database import conversations
 from utils.conversations import merge_conversations as worker
@@ -193,8 +194,29 @@ def test_a_source_deleted_after_the_last_check_keeps_its_text_out_of_the_merge(w
         for cid in ('a', 'b')
     )
     monkeypatch.setattr(merges, '_now', lambda: datetime.now(timezone.utc) + merges.LEASE + timedelta(seconds=1))
-    assert merges.begin_recovery(job['job_id'], firestore_client=client)['recovery'] == 'rollback'
-    assert marker.get().exists
+    # The merged conversation got its notes before the transfer, so it has tasks of its own.
+    tasks = user.collection('action_items')
+    for task, cid in (('merged-task', target.id), ('own-task-a', 'a'), ('own-task-b', 'b')):
+        now = datetime.now(timezone.utc)
+        tasks.document(task).set(
+            {'description': 'synthetic', 'conversation_id': cid, 'completed': False, 'created_at': now}
+        )
+    monkeypatch.setattr(action_items, 'db', client)
+    monkeypatch.setattr(conversations, 'db', client)
+    for name in (
+        'MemoryService',
+        'delete_conversation_audio_files',
+        'delete_vector',
+        'delete_action_item_vectors_batch',
+    ):
+        monkeypatch.setattr(worker, name, Mock())
+    monkeypatch.setattr(worker, '_erase_later', dict)
+    assert coordinator.reconcile(job['job_id'], firestore_client=client) == 'rolled_back'
+    assert not target.get().exists and marker.get().exists
+    assert {task.id for task in tasks.stream()} == {'own-task-a', 'own-task-b'}
+    assert user.collection('conversations').document('b' if deleted == 'a' else 'a').get().to_dict()['status'] == (
+        'completed'
+    )
 
 
 def test_preexisting_partial_merge_receipt_fences_new_admission(world):

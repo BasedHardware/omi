@@ -393,3 +393,30 @@ def test_retained_merge_cleanup_skips_donor_prefixes_and_row():
         merge_mod._delete_conversation_and_related_data('owner', 'donor', merged_into='successor')
     delete_prefixes.assert_not_called()
     delete_source.assert_not_called()
+
+
+@pytest.mark.parametrize('fails', ['nothing', 'tasks', 'row'])
+def test_a_rollback_is_not_complete_while_a_task_or_the_row_of_the_target_is_left(fails):
+    from utils.conversations import merge_conversations as merge_mod
+
+    broken = lambda name: RuntimeError('store unavailable') if fails == name else None
+    tasks = MagicMock()
+    tasks.get_action_items_by_conversation.return_value = [{'id': 'task', 'due_at': 'tomorrow', 'completed': False}]
+    tasks.delete_action_items_for_conversation.side_effect = broken('tasks')
+    with (
+        patch.dict(sys.modules, {'database.action_items': tasks}),
+        patch.object(sys.modules['database'], 'action_items', tasks, create=True),
+        patch.object(merge_mod, 'MemoryService', return_value=MagicMock()),
+        patch.object(merge_mod, 'delete_conversation_audio_files'),
+        patch.object(merge_mod, 'delete_vector'),
+        patch.object(merge_mod, 'delete_action_item_vectors_batch') as task_vectors,
+        patch.object(merge_mod, '_sync_source_task_reminder') as reminder,
+        patch.object(merge_mod.conversations_db, 'delete_conversation', side_effect=broken('row')) as delete_row,
+    ):
+        assert merge_mod.cleanup_failed_merge_target('u', 'merged') is (fails == 'nothing')
+    tasks.delete_action_items_for_conversation.assert_called_once_with('u', 'merged')
+    # The row leads the next attempt to the tasks, so it goes last.
+    assert delete_row.called is (fails != 'tasks')
+    if fails != 'tasks':
+        task_vectors.assert_called_once_with('u', ['task'])
+        assert reminder.call_args.kwargs['action_item_id'] == 'task' and reminder.call_args.kwargs['completed']

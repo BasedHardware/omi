@@ -1098,6 +1098,30 @@ def _cancel_open_dated_task_reminders(uid: str, items: List[Dict]) -> None:
             )
 
 
+def _delete_conversation_tasks(uid: str, conversation_id: str) -> None:
+    """Delete a conversation's tasks with their reminders and vectors. Raises only if a task may still be there."""
+    # Import here to avoid circular imports
+    import database.action_items as action_items_db
+
+    # Read them first: a deleted row can still own a client-scheduled reminder, and the client only cancels
+    # it on the deletion data message (#5085), so the merge has to send one per open dated task, like the
+    # conversation delete path does.
+    items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
+    action_items_db.delete_action_items_for_conversation(uid, conversation_id)
+    try:
+        _cancel_open_dated_task_reminders(uid, items)
+    except Exception as e:
+        logger.error(f"Error cancelling task reminders for {conversation_id}: {e}")
+    # The rows are gone from Firestore but their Pinecone vectors would survive as ghosts:
+    # find_similar_action_items feeds the extraction prompt so the LLM can suppress duplicate
+    # tasks, and a deleted task's vector makes a real new task look like a duplicate.
+    try:
+        if items:
+            delete_action_item_vectors_batch(uid, [item['id'] for item in items])
+    except Exception as e:
+        logger.error(f"Error deleting task vectors for {conversation_id}: {e}")
+
+
 def retract_sync_bridge_source(uid: str, source_id: str) -> None:
     """Retract derived data, retaining redirect/audio; propagate failures for retry."""
     _delete_conversation_and_related_data(uid, source_id, retain_capture=True)
@@ -1209,9 +1233,6 @@ def _delete_conversation_and_related_data(
         retain_capture = fence_record_audio_removal(
             uid, conversation_id, **({'merge_claim': merge_claim} if merge_claim else {})
         )
-    # Import here to avoid circular imports
-    import database.action_items as action_items_db
-
     try:
         memory_service = MemoryService(db_client=firestore_db)
         skip_retraction = retraction_can_be_skipped(
@@ -1249,29 +1270,11 @@ def _delete_conversation_and_related_data(
         raise
 
     try:
-        # Delete action items from standalone collection. Read them first: a deleted
-        # row can still own a client-scheduled reminder, and the client only cancels
-        # it on the deletion data message (#5085), so the merge has to send one per
-        # open dated task, like the conversation delete path does.
-        source_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-        action_items_db.delete_action_items_for_conversation(uid, conversation_id)
+        _delete_conversation_tasks(uid, conversation_id)
     except Exception as e:
         logger.error(f"Error deleting action items for {conversation_id}: {e}")
         if retain_capture:
             raise
-    else:
-        try:
-            _cancel_open_dated_task_reminders(uid, source_items)
-        except Exception as e:
-            logger.error(f"Error cancelling task reminders for {conversation_id}: {e}")
-        # The rows are gone from Firestore but their Pinecone vectors would survive as ghosts:
-        # find_similar_action_items feeds the extraction prompt so the LLM can suppress duplicate
-        # tasks, and a deleted task's vector makes a real new task look like a duplicate.
-        try:
-            if source_items:
-                delete_action_item_vectors_batch(uid, [item['id'] for item in source_items])
-        except Exception as e:
-            logger.error(f"Error deleting task vectors for {conversation_id}: {e}")
 
     if retain_capture:
         # Sync bridges retain redirect tombstones and original audio: another
@@ -1326,10 +1329,11 @@ def _delete_conversation_and_related_data(
 
 
 def cleanup_failed_merge_target(uid: str, merged_conversation_id: str) -> bool:
-    """Retract merged-target memories and remove its artifacts.
+    """Retract merged-target memories and remove its tasks and artifacts.
 
     Returns True when cleanup completed. Canonical retraction failure aborts
-    artifact deletion so live memories cannot be left dangling.
+    artifact deletion so live memories cannot be left dangling. Nor does it
+    complete while a task or the row is left: the caller tries again.
     """
     try:
         MemoryService(db_client=firestore_db).retract_conversation_memories(uid, merged_conversation_id)
@@ -1342,6 +1346,13 @@ def cleanup_failed_merge_target(uid: str, merged_conversation_id: str) -> bool:
                 "error": str(e),
             },
         )
+        return False
+
+    try:
+        # They repeat what the sources said, also one that its owner has deleted meanwhile.
+        _delete_conversation_tasks(uid, merged_conversation_id)
+    except Exception as e:
+        logger.error(f"Error deleting merged conversation tasks for {merged_conversation_id}: {e}")
         return False
 
     try:
@@ -1360,6 +1371,7 @@ def cleanup_failed_merge_target(uid: str, merged_conversation_id: str) -> bool:
         conversations_db.delete_conversation(uid, merged_conversation_id, **_erase_later())
     except Exception as e:
         logger.error(f"Error deleting merged conversation {merged_conversation_id}: {e}")
+        return False
     return True
 
 
