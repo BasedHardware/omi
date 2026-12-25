@@ -16,6 +16,7 @@ import 'package:omi/services/devices/models.dart';
 import 'package:omi/services/devices.dart';
 import 'package:omi/services/devices/fully_charged_alert_gate.dart';
 import 'package:omi/services/devices/transports/device_transport.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/services/services.dart';
 
 class _ChargingTransport implements DeviceTransport {
@@ -251,6 +252,40 @@ void main() {
 
     transport.batteryNotifications.add([80]);
     expect(provider.settingsBatteryLevel, 80);
+  });
+
+  testWidgets('the low-battery alert fires below 20%, or below the tuned percent', (tester) async {
+    final transport = _ChargingTransport()..value = [0];
+    final provider = _provider(transport, []);
+    addTearDown(transport.notifications.close);
+    addTearDown(transport.batteryNotifications.close);
+    addTearDown(provider.dispose);
+    addTearDown(() async {
+      await SharedPreferencesUtil().remove('uid');
+      await SharedPreferencesUtil().remove(RetentionTuning.cacheKey);
+      RetentionTuning.resetForTesting();
+    });
+    provider.connectedDevice = _device();
+    provider.setIsConnected(true);
+    await provider.initiateChargingStatusListener();
+    await provider.initiateBleBatteryListener();
+    await tester.pump();
+
+    transport.batteryNotifications.add([40]);
+    transport.batteryNotifications.add([20]);
+    expect(provider.hasLowBatteryAlertedForTesting, isFalse);
+    transport.batteryNotifications.add([19]);
+    expect(provider.hasLowBatteryAlertedForTesting, isTrue);
+
+    await SharedPreferencesUtil().saveString('uid', 'owner');
+    RetentionTuning.resetForTesting();
+    RetentionTuning.apply({'low_battery_percent': 10}, report: (_) {});
+    transport.batteryNotifications.add([40]);
+    expect(provider.hasLowBatteryAlertedForTesting, isFalse);
+    transport.batteryNotifications.add([12]);
+    expect(provider.hasLowBatteryAlertedForTesting, isFalse);
+    transport.batteryNotifications.add([9]);
+    expect(provider.hasLowBatteryAlertedForTesting, isTrue);
   });
 
   testWidgets('charging again drops an in-flight check and restarts the settle wait', (tester) async {
