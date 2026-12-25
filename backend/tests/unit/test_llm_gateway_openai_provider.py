@@ -524,7 +524,15 @@ def test_no_provider_normalizer_hardcodes_created():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('body', [b'{"error":{"code":"private-text"}}', b'{"error":{"code":[]}}', b'{"error":'])
+@pytest.mark.parametrize(
+    'body',
+    [
+        b'{"error":{"code":"private-text"}}',
+        b'{"error":{"code":[]}}',
+        b'{"error":',
+        pytest.param(b'{"error":{"code":"\xff"}}', id='invalid-utf8'),
+    ],
+)
 async def test_flex_429_diagnostics_drop_unsafe_values(monkeypatch, body):
     monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
 
