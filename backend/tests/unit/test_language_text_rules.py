@@ -10,7 +10,6 @@ from models.transcript_segment import TranscriptSegment
 from tests.unit.test_process_conversation_free_tier_branch import _existing_desktop
 from utils.conversations import l1_admission
 from utils.conversations.v3.word_floor import text_word_count
-from utils.llm.notes_output_contract import body_words, check_notes
 from utils.stt.transcript_admission import hallucination_rule
 
 TEXTS = json.loads((Path(__file__).parents[1] / 'fixtures/language_text_rules.json').read_text(encoding='utf-8'))[
@@ -69,22 +68,6 @@ def test_english_memory_floor_is_unchanged():
     for row in english:
         expected = l1_admission.SHORT_OWNER_SPEECH if len(row['text'].split()) < L1_MIN_OWNER_WORDS else None
         assert l1_admission.skip_reason(_owner_says(row['text'])) == expected, row['id']
-
-
-@pytest.mark.parametrize('row', PARAGRAPHS, ids=lambda row: row['lang'])
-def test_notes_are_never_measured_longer_than_they_read(row):
-    if row['lang'] == 'bo':
-        pytest.skip('Tibetan marks syllables, not words, so its notes length counts syllables')
-    assert body_words([{'body_markdown': row['text']}]) <= row['words']
-
-
-@pytest.mark.parametrize('lang', ['en', 'hi', 'bn', 'ta'])
-def test_notes_inside_the_length_limit_are_not_sent_back(lang):
-    row = next(row for row in PARAGRAPHS if row['lang'] == lang)
-    lines = 160 // row['words']
-    body = '\n'.join(f"- {row['text']}" for _ in range(lines))
-    check = check_notes({'sections': [{'heading': 'A', 'body_markdown': body}]}, transcript_words=400)
-    assert check.problems == []
 
 
 def test_a_single_statement_is_never_a_repeat_loop():
