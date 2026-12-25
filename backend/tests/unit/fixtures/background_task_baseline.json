@@ -365,6 +365,13 @@
       "why": "reviewed safe: best-effort playback cache warming"
     },
     {
+      "path": "utils/sync/stuck_people.py",
+      "function": "_observe",
+      "kind": "submit_with_context",
+      "count": 1,
+      "why": "Stuck-people bookkeeping (SCA-6004, 2026-12-23): one bounded Redis write after the upload answer is decided. Not awaited so it cannot slow or change the answer. Losing it at SIGKILL, or a Redis error, only skews a measurement: a lost refusal is recorded again at the next retry; a lost acceptance of a previously refused file can leave its owner counted until 24 h after that file's last refusal. No audio or job state depends on it."
+    },
+    {
       "path": "utils/sync/wal_audio_coverage.py",
       "function": "_submit_orphan_cleanup",
       "kind": "submit_with_context",

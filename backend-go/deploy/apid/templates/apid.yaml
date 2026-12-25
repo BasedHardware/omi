@@ -62,7 +62,7 @@
 {{- end }}
 {{- end }}
 {{- if has "mcp-hosted" $allowlist }}
-{{- $envNames = concat $envNames (list "APID_MCP_FALLBACK_ORIGIN" "OMI_PINECONE_ENABLED") }}
+{{- $envNames = concat $envNames (list "APID_MCP_FALLBACK_ORIGIN" "OMI_PINECONE_ENABLED" "OMI_GO_MCP_SEARCH_FORWARD") }}
 {{- $origin := "https://backend-integration-hhibjajaja-uc.a.run.app" }}
 {{- $found := false }}
 {{- range $canary.env }}{{- if and (eq .name "APID_MCP_FALLBACK_ORIGIN") (eq .value $origin) }}{{- $found = true }}{{- end }}{{- end }}

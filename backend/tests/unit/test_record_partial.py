@@ -115,6 +115,7 @@ def test_partial_is_distinct_from_complete_and_api_exposes_it(source):
     model = Conversation(**{**row, 'created_at': row['started_at']})
     assert model.model_dump()['record_audio_partial']['reason'] == 'tail_lagging'
     assert pending(source)['state'] == 'record_pending'
+    assert pending(source)['enqueued_at'] == NOW
     assert pending(source)['partial_reason'] == 'tail_lagging'
     assert finish(source) == 'already_partial'
     assert repair.seal_refusal(pending(source), row) == 'already_partial'
@@ -362,6 +363,16 @@ def test_initial_partial_rejects_invalid_alignment_on_both_clocks(source, invali
     assert [(s['start'], s['end']) for s in added] == [(0, 1)]
     assert row['transcript_segments'] == []
     assert incoming['transcript_segments'][0] == {**segment, 'id': 'invalid', 'text': 'Cannot place', **invalid}
+
+
+@pytest.mark.parametrize('enqueued_at', [NOW - 100, 0, None])
+def test_partial_finish_preserves_existing_admission_even_when_undated(source, enqueued_at):
+    assert live.register_recording('synthetic', source[1].rows[ROW], store=source[0], now=NOW - 100, server_flags=FLAGS)
+    job = pending(source)
+    job['enqueued_at'] = enqueued_at
+    source[0].run(lambda tx: tx.put('jobs', job['segment_id'], job))
+    assert finish(source) == 'partial_finished'
+    assert pending(source)['enqueued_at'] == enqueued_at
 
 
 @pytest.mark.parametrize('state', ['record_pending', 'partial_retired'])

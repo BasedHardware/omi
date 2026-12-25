@@ -62,6 +62,8 @@ def exclusions(counts: Mapping[str, int | dict[str, int]], *, audio: bool, stagi
         if missing:
             missing[0] = missing[0][0].upper() + missing[0][1:]
             lines.append("- " + ", ".join(missing) + ".")
+    if len(lines) > 2:
+        lines.append("- The categories above are left out for now. They have not been deleted from your account.")
     if "nested_records" not in counts:
         lines.append("- Intermediate transcription results from speech recognition services.")
     if audio and not staging:

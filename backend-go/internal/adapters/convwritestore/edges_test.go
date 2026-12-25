@@ -170,8 +170,15 @@ func TestDelete(t *testing.T) {
 			f := open(t, nil)
 			start := time.Unix(90, 0).UTC()
 			f.seed(t, "id", row{"started_at": start, "sync_merged_from": []string{"donor"}})
+			part := "users/owner/conversations/id/transcript_parts/live"
+			if _, err := f.bench.Raw.Doc(part).Set(t.Context(), row{"blob": []byte("part")}); err != nil {
+				t.Fatal(err)
+			}
 			f.ports.outcome = outcome
 			out := f.send(t, "DELETE", "id?cascade=true", "", 204)
+			if f.bench.Exists(t, part) != (outcome != "tombstoned") {
+				t.Fatalf("transcript part kept=%t after %s", f.bench.Exists(t, part), outcome)
+			}
 			if out["outcome"] != outcome || !f.bench.Exists(t, "users/owner/deleted_conversations/id") || !f.bench.Exists(t, "users/owner/test_obligations/id") {
 				t.Fatal(out)
 			}

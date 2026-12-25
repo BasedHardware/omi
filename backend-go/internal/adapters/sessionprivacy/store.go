@@ -48,11 +48,15 @@ func New(pool *pgxpool.Pool) Store { return Store{pool: pool} }
 // Migrate installs the session privacy schema.
 func (s Store) Migrate(ctx context.Context) error {
 	return pg.InTx(ctx, s.pool, func(tx pgx.Tx) error {
+		// Bound the advisory lock and every DDL wait. A queued trigger change also stalls new writers.
+		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '500ms'; SET LOCAL statement_timeout = '120s'"); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1347375698, 2)"); err != nil {
 			return err
 		}
-		// Every run replays all of this. Give up on a busy table instead of queueing uploads behind the lock.
-		return pg.ApplyMigration(ctx, tx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema+purgeWaitSchema)
+		_, err := tx.Exec(ctx, schema+refreshSchema+purgeSchema+refusedStagingSchema+publicationSchema+publicationParkedSchema+purgeWaitSchema)
+		return err
 	})
 }
 

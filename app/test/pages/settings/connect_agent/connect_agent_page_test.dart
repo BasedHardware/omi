@@ -168,6 +168,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('add_agent_continue')));
     await settle(tester);
     expect(find.text('Connect Muse'), findsOneWidget);
+    expect(find.text('Paste the prompt into Muse'), findsOneWidget);
+    expect(find.byKey(const ValueKey('connect_muse_show_setup')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('connect_muse_copy_prompt')));
     await settle(tester);
     await tester.tap(find.byKey(const ValueKey('connect_muse_copy_client_id')));
@@ -185,12 +187,32 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('connect_agent_muse')));
     await settle(tester);
     expect(find.text('Muse Is Connected'), findsOneWidget);
+    expect(find.text('Paste the prompt into Muse'), findsNothing);
+    expect(find.textContaining('Connect yourself to my Omi account'), findsNothing);
+    expect(find.byKey(const ValueKey('connect_muse_copy_prompt')), findsNothing);
+    expect(find.byKey(const ValueKey('connect_muse_copy_client_id')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('connect_muse_disconnect')));
     await settle(tester);
     await tester.tap(find.text('Disconnect').last);
     await settle(tester);
     expect(backend.revokedGrants, ['grant-muse']);
     expect(find.text('Connected'), findsNothing);
+  });
+
+  testWidgets('connected Muse shows its setup again only when asked', (tester) async {
+    final copied = captureClipboard(tester);
+    final backend = await pumpPage(tester, FakeAgentBackend(museConnected: true));
+    await tester.tap(find.byKey(const ValueKey('connect_agent_muse')));
+    await settle(tester);
+    await tester.tap(find.byKey(const ValueKey('connect_muse_show_setup')));
+    await settle(tester);
+    expect(find.text('Paste the prompt into Muse'), findsOneWidget);
+    expect(find.byKey(const ValueKey('connect_muse_show_setup')), findsNothing);
+    expect(find.byKey(const ValueKey('connect_muse_disconnect')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('connect_muse_copy_prompt')));
+    await settle(tester);
+    expect(copied.single, contains('Client ID: meta-muse'));
+    expect(backend.revokedGrants, isEmpty);
   });
 
   testWidgets('Copy Key Instead copies the secret only after confirming', (tester) async {

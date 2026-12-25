@@ -72,7 +72,7 @@ func newResendFixture(t *testing.T) *resendFixture {
 }
 
 func clipAt(start float64) session.Audio {
-	return session.Audio{Bytes: []byte("clip"), CaptureStart: start, Duration: 10, Route: session.GPU, Metadata: json.RawMessage(`{"engine_epoch":1}`)}
+	return session.Audio{Bytes: []byte("clip"), CaptureStart: start, Duration: 10, Route: session.GPU, Metadata: json.RawMessage(`{"engine_epoch":1,"client_device_id":"ios_0123abcd"}`)}
 }
 
 func (f *resendFixture) send(left int64, clips ...session.Audio) (session.UploadReceipt, error) {
@@ -175,7 +175,7 @@ func TestExpiredHoldIsTranscribedWhenSentAgainWithMinutes(t *testing.T) {
 	f.expireHolds()
 	old := f.want(session.Failed, session.GPU).Object.Generation
 	// Released phones retry on this answer, and the receipt must let the retry through.
-	if status, withheld := f.status(handle); status.Status != "failed" || status.Reason != "" || !withheld {
+	if status, withheld := f.status(handle); status.Status != "failed" || status.Reason != "allowance_expired" || !withheld {
 		t.Fatalf("expired: %+v withheld %t", status, withheld)
 	}
 	if got := f.reserved(); got != 0 {
@@ -371,7 +371,7 @@ func TestResendKeepsOtherFailuresOfHeldAudioClosed(t *testing.T) {
 				t.Fatalf("resend: %+v %v, replaced %d, reserved %v", receipt, err, f.objects.replaced, f.reserved())
 			}
 			f.want(session.Failed, session.GPU)
-			if status, withheld := f.status(handle); status.Status != "failed" || withheld || f.transcribe() != 0 {
+			if status, withheld := f.status(handle); status.Status != "failed" || status.Reason != "" || withheld || f.transcribe() != 0 {
 				t.Fatalf("status %+v withheld %t", status, withheld)
 			}
 		})

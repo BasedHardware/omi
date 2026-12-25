@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_ci_budget import inventory, refresh, totals, validate
+from check_ci_budget import inventory, refresh, totals, trigger_widened, validate
 
 WORKFLOW = """name: Fixture
 on:
@@ -56,6 +56,17 @@ class BudgetTests(unittest.TestCase):
         self.assertIn("stale triggers", " ".join(validate(self.root, self.base)))
         refresh(self.root)
         self.assertIn("rationale change", " ".join(validate(self.root, self.base)))
+
+    def test_removing_only_optional_call_inputs_does_not_widen_triggers(self):
+        optional = {"type": "boolean", "default": "false"}
+        required = {"type": "string", "required": "true"}
+        before = {"workflow_call": {"inputs": {"flag": optional, "ref": required}}}
+        after = {"workflow_call": {"inputs": {"ref": required}}}
+        self.assertFalse(trigger_widened(before, after))
+        self.assertTrue(trigger_widened(after, before))
+        self.assertTrue(trigger_widened(before, {"workflow_call": {"inputs": {"flag": optional}}}))
+        self.assertTrue(trigger_widened(before, {"workflow_call": {"inputs": {"ref": optional}}}))
+        self.assertTrue(trigger_widened(before, {**after, "push": {}}))
 
     def test_dispatch_help_refresh_keeps_reviewed_job_budget(self):
         workflow = WORKFLOW.replace(

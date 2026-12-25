@@ -55,8 +55,9 @@ List<String> _voiceControlSteps(String mcpUrl) {
   final inbox = '${_origin(mcpUrl)}/v1/mcp/voice-inbox';
   return [
     'Read $inbox/guide and choose the delivery that fits where you run: a webhook if you have a public HTTPS URL, or a lightweight background long-poll listener if you run locally. If you need my preference, ask me in our own chat.',
-    'Wire it up so it survives a restart, then run `POST $inbox/test` with your Omi API key to check that a test message reaches you.',
-    'Tell me when voice control is ready.',
+    'Wire it up so it survives a restart, then run `POST $inbox/test` (POST, not GET) with your Omi API key. `{"ok": true}` only means Omi sent the test, not that you received it.',
+    'Check that the test reached your live webhook or listener handler, then reply to me right in our own chat, quoting the test text or test ID your handler received.',
+    'Tell me voice control is ready only after I can see that reply. If the test did not arrive, fix the handler and test again.',
   ];
 }
 
@@ -66,7 +67,7 @@ List<String> _voiceControlSteps(String mcpUrl) {
 /// (OAuth), then the key in a saved MCP client config, then the key over plain HTTPS, then the key
 /// pasted by hand into a vault.
 ///
-/// [includeVoiceControl] adds Omi Pendant Voice Control (TestFlight only).
+/// [includeVoiceControl] adds Omi Pendant Voice Control (TestFlight only, for agents that can listen).
 String buildMcpKeyPrompt(String apiBase, String agentLink, {bool includeVoiceControl = false}) {
   final url = hostedMcpUrl(apiBase);
   final origin = _origin(url);
@@ -135,11 +136,17 @@ Rules:
 ${_bullets(_dataRules)}''';
 }
 
-/// Sets up Omi Pendant Voice Control for an agent that already holds an Omi API key.
-String buildVoiceControlAddonPrompt(String mcpUrl, {required String agentName}) =>
-    '''$agentName, set up Omi Pendant Voice Control, so you receive what I say to my Omi pendant and reply to me in our own chat.
-Use the Omi API key you already have (Authorization: Bearer <key>). Do not ask me for a new one, and never print it.
+/// Sets up Omi Pendant Voice Control for an agent that already holds an Omi API key. [keyPrefix] is
+/// the shown part of that key (`omi_mcp_0123...cdef`): voice is set up per key, so an agent holding
+/// two would otherwise set up one while the person picks the other.
+String buildVoiceControlAddonPrompt(String mcpUrl, {required String agentName, String? keyPrefix}) {
+  final key = keyPrefix == null || keyPrefix.isEmpty
+      ? 'Use the Omi API key you already have (Authorization: Bearer <key>).'
+      : "Use your Omi API key starting with `$keyPrefix` (Authorization: Bearer <key>; the middle is hidden here). If you're using a different Omi API key, configure that one and tell me its exact name so I can select it as Lead Agent.";
+  return '''$agentName, set up Omi Pendant Voice Control, so you receive what I say to my Omi pendant and reply to me in our own chat.
+$key Do not ask me for a new one, and never print it.
 ${_numbered(_voiceControlSteps(mcpUrl))}''';
+}
 
 /// A short prompt for an agent that connects through Omi's sign-in with a client ID the person
 /// types (Muse asks for one). [mcpUrl] is the hosted MCP server URL.

@@ -2968,6 +2968,52 @@ class CaptureHealthWiringTests(unittest.TestCase):
         self.assertEqual(written["status"], "halted")
         self.assertEqual(written["versionCodes"], ["1698"])
 
+    def test_parked_train_halts_for_real_under_both_play_review_modes(self):
+        """Build 1927, 2026-12-24: the park sent the emergency halt held and Play refused it."""
+        base = {"name": "1.0.618", "versionCodes": ["1877"], "status": "completed"}
+        staged = {
+            "name": "1.0.621 (daily rollout)", "versionCodes": ["1927"], "status": "inProgress", "userFraction": 0.10,
+        }
+        tracks = {
+            "internal": {"track": "internal", "releases": []},
+            "alpha": {"track": "alpha", "releases": []},
+            "production": {"track": "production", "releases": [staged, base]},
+        }
+        verdict = train.release_health.HealthVerdict("android", "1927", "hop", "halt", "anr_installs=1/28", ())
+        refusals = {
+            False: "Changes are sent for review automatically. The query parameter changesNotSentForReview "
+            "must not be set.",
+            True: "Changes cannot be sent for review automatically. Please set the query parameter "
+            "changesNotSentForReview to true.",
+        }
+        for play_requires_held, outcome, commits in ((False, "^AUTO_HALTED:", 1), (True, "^AUTO_HALT_QUEUED:", 2)):
+
+            def commit(**kwargs):
+                request = Mock()
+                if kwargs.get("changesNotSentForReview", False) is not play_requires_held:
+                    error = RuntimeError(refusals[play_requires_held])
+                    error.resp = Mock(status=400)
+                    request.execute.side_effect = error
+                return request
+
+            client = Mock()
+            client.edits.return_value.commit.side_effect = commit
+            with self.subTest(play_requires_held=play_requires_held), patch.dict(
+                train.os.environ, {"TRAIN_ANDROID_AUTO_SUBMIT": "false"}
+            ), patch.object(promote, "play_edit", return_value=(client, "edit")) as play_edit, patch.object(
+                promote, "play_track", side_effect=lambda c, e, name: tracks[name]
+            ), patch.object(train, "evaluate_rollout_health", return_value=verdict):
+                with self.assertRaisesRegex(train.TrainError, outcome):
+                    train.run_android(dry_run=False, release_date="2026-12-24", advance_only=True)
+                play_edit.assert_called_once_with(release_lifecycle=True)
+                self.assertEqual(client.edits().commit.call_count, commits)
+                client.edits().tracks().update.assert_called_once()
+                halted, retained = client.edits().tracks().update.call_args.kwargs["body"]["releases"]
+                self.assertEqual((halted["status"], halted["versionCodes"]), ("halted", ["1927"]))
+                self.assertEqual(halted["userFraction"], 0.10)
+                self.assertEqual(retained, base)
+
+
 class AscKeyNormalizationTest(unittest.TestCase):
     """The REST signer must read the integration key in every shape CI stores it in.
 

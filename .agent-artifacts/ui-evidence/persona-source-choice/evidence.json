@@ -14,6 +14,48 @@
       "description": "Edit App on mobile web with a prompt written by Omi",
       "captured_by": "agent",
       "source": "playwright-e2e"
+    },
+    {
+      "file": "003-mobile-ios-home-question-light.png",
+      "platform": "mobile-ios",
+      "description": "Home question for a public persona in light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "004-mobile-ios-home-question-dark.png",
+      "platform": "mobile-ios",
+      "description": "Home question for a public persona in dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "005-mobile-ios-publish-question-light.png",
+      "platform": "mobile-ios",
+      "description": "Source choice when publishing from App Details in light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "006-mobile-ios-publish-question-dark.png",
+      "platform": "mobile-ios",
+      "description": "Source choice when publishing from App Details in dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "007-mobile-ios-settings-public-only-light.png",
+      "platform": "mobile-ios",
+      "description": "Data & Privacy after choosing public sources in light mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
+    },
+    {
+      "file": "008-mobile-ios-settings-public-only-dark.png",
+      "platform": "mobile-ios",
+      "description": "Data & Privacy after choosing public sources in dark mode",
+      "captured_by": "agent",
+      "source": "visual-audit"
     }
   ]
 }

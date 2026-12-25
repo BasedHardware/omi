@@ -459,3 +459,5 @@ tests/unit/test_conversations_v3_end_requests.py::test_the_stamps_are_written_on
 tests/unit/test_batch_go_engine.py::test_two_hour_capture_uses_bounded_posts_with_one_upload_handle
 # Scans every backend source file for producer-proof call sites and pods readers (~0.7s CPU), as the image probe does.
 tests/unit/test_producer_proof_contract_probe.py::test_probe_static_scan_passes_on_current_tree
+# Parses every backend source file to prove each subcollection is declared for the data export (~20s CPU).
+tests/unit/test_data_export_registry.py::test_every_subcollection_in_the_backend_is_declared

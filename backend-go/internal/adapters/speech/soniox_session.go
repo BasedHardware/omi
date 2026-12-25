@@ -27,6 +27,7 @@ const sonioxOrigin = "https://api.soniox.com/v1"
 // SonioxStaging durably holds each remote Soniox path until its DELETE is
 // confirmed, so a crash or database outage cannot strand the vendor copy.
 type SonioxStaging interface {
+	CheckSonioxPost(ctx context.Context, a queue.Admitting, key string) error
 	RecordSonioxStaging(ctx context.Context, path string) error
 	ForgetSonioxStaging(ctx context.Context, path string) error
 	// RecordVendorJob saves the paid job on its chunk, so another call can resume it.
@@ -91,7 +92,7 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	if in.Job != "" {
 		return s.resumeJob(ctx, call, in)
 	}
-	fileID, err := s.stageFile(ctx, call, in.Audio)
+	fileID, err := s.stageFile(ctx, call, a, in)
 	if err != nil {
 		return Transcript{}, err
 	}
@@ -119,7 +120,7 @@ func (s *ReservedSoniox) SendReserved(ctx context.Context, a queue.Admitting, in
 	// No transport retry around this paid POST, even if its reply is lost.
 	var transcription sonioxState
 	// Only an explicit unbilled 429 rate-limit refusal may retry within the call budget.
-	sendErr := s.createTranscription(call, payload, &transcription)
+	sendErr := s.createTranscription(call, a, in, payload, &transcription)
 	if sendErr != nil {
 		return Transcript{}, sendErr
 	}
@@ -168,7 +169,7 @@ func (s *ReservedSoniox) resumeJob(ctx, call context.Context, in Request) (Trans
 
 // stageFile uploads the audio and persists the remote path before anything can
 // lose it. Without the record it removes the upload; no paid call was made.
-func (s *ReservedSoniox) stageFile(ctx, call context.Context, audio []byte) (uuid.UUID, error) {
+func (s *ReservedSoniox) stageFile(ctx, call context.Context, a queue.Admitting, in Request) (uuid.UUID, error) {
 	var framing bytes.Buffer
 	form := multipart.NewWriter(&framing)
 	if _, err := form.CreateFormFile("file", "capture.wav"); err != nil {
@@ -178,8 +179,11 @@ func (s *ReservedSoniox) stageFile(ctx, call context.Context, audio []byte) (uui
 	if err := form.Close(); err != nil {
 		return uuid.Nil, unbilledSendError{failure(CauseInput)}
 	}
-	body := io.MultiReader(bytes.NewReader(framing.Bytes()[:prefix]), bytes.NewReader(audio),
+	body := io.MultiReader(bytes.NewReader(framing.Bytes()[:prefix]), bytes.NewReader(in.Audio),
 		bytes.NewReader(framing.Bytes()[prefix:]))
+	if err := s.staging.CheckSonioxPost(call, a, in.ChunkKey); err != nil {
+		return uuid.Nil, unbilledSendError{err}
+	}
 	var file sonioxState
 	if err := s.call(call, http.MethodPost, "/files", form.FormDataContentType(), body, &file); err != nil {
 		return uuid.Nil, unbilledSendError{err}
@@ -219,9 +223,12 @@ func pollAgain(err error) bool {
 	return isRateLimited(err) || errors.As(err, &lost)
 }
 
-func (s *ReservedSoniox) createTranscription(call context.Context, payload []byte, dst *sonioxState) error {
+func (s *ReservedSoniox) createTranscription(call context.Context, a queue.Admitting, in Request, payload []byte, dst *sonioxState) error {
 	delay := time.Second
 	for {
+		if err := s.staging.CheckSonioxPost(call, a, in.ChunkKey); err != nil {
+			return unbilledSendError{err}
+		}
 		err := s.call(call, http.MethodPost, "/transcriptions", "application/json", bytes.NewReader(payload), dst)
 		if err == nil || !isRateLimited(err) || ReservedSendMayBePaid(err) {
 			return err

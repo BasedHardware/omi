@@ -241,6 +241,35 @@ void main() {
     expect([parked('a'), waits.isUnexplainedPark('wal:a')], [true, false]);
   });
 
+  test('a refusal still waiting for its proof, or that never gets one, is never asked about', () async {
+    await parkedByOldBuild(['old']);
+    restart();
+    expect(await waits.parkRefusal(owner, {'wal:new', 'wal:old'}, fingerprints: const {}), {'wal:new'});
+    // The app can die here, before the hash ends: the stored rows alone must already say the reason is known.
+    for (var start = 0; start < 2; start++) {
+      expect([waits.isExplainedPark('wal:new'), waits.isExplainedPark('wal:old')], [true, true]);
+      await recheck([file('new'), file('old')]);
+      now = now.add(const Duration(days: 2));
+      restart();
+    }
+    await waits.attachProof(owner, {'wal:new'}, {'wal:new': id('proof')});
+    restart();
+    expect([waits.isExplainedPark('wal:new'), waiting('new')], [true, false], reason: 'the proof allows its own check');
+    await recheck([file('new'), file('old')]);
+    expect(asked, isEmpty);
+  });
+
+  test('an allowed answer tells a running drain to look again; a refused one does not', () async {
+    for (final reply in [SyncPrivacyAnswer.refused, SyncPrivacyAnswer.allowed]) {
+      await parkedByOldBuild(['a']);
+      restart();
+      answer = (_) async => reply;
+      final before = gate.recordingWaitReleases;
+      await recheck([file('a')]);
+      expect(gate.recordingWaitReleases > before, reply == SyncPrivacyAnswer.allowed);
+    }
+  });
+
   test('nothing is asked before cloud sync is confirmed on, while held, or with the switch off', () async {
     await parkedByOldBuild(['a']);
     restart(confirmed: false);

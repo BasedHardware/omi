@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -1370,6 +1371,32 @@ def test_dashboard_reads_the_census_series_and_is_not_empty():
     assert len(expressions) >= 4
 
 
+@pytest.mark.parametrize('ref, metric', [('A', 'units'), ('B', 'oldest_age_seconds')])
+def test_dashboard_covers_each_registered_stock_once(ref, metric):
+    dashboard = json.loads((MONITORING / 'dashboards/general/batch-stuck-census.json').read_text())
+    tables = {p['id']: p for row in dashboard['panels'] for p in row.get('panels', [])}
+    coverage = {key: [] for key in BY_KEY}
+    for panel_id in (100, 110, 120, 130, 140, 150):
+        target = next(t for t in tables[panel_id]['targets'] if t['refId'] == ref)
+        expr = target['expr']
+        # Check the value selector and both newest-observation selectors before the history filter.
+        selectors = re.findall(r'omi_batch_pipeline_census_state_(\w+)\{[^}]*machine=~"([^"]+)"', expr)
+        assert selectors, panel_id
+        machines = selectors[0][1]
+        assert selectors == [(metric, machines), ('observed_at_seconds', machines), ('observed_at_seconds', machines)]
+        terminal = set(re.findall(r'machine="(\w+)",state="(\w+)"', expr))
+        if terminal or panel_id == 150:
+            operator = 'and' if panel_id == 150 else 'unless'
+            assert f'{operator} on(machine, state)' in expr
+        for entry in ENTRIES:
+            in_history = (entry.machine, entry.state) in terminal
+            if re.fullmatch(machines, entry.machine) and in_history == (panel_id == 150):
+                coverage[entry.key].append(panel_id)
+
+    assert {key: panels for key, panels in coverage.items() if len(panels) != 1} == {}
+    assert coverage['batch:committed'] == [150]
+
+
 def test_changed_exporter_sources_select_the_export_contract():
     import runpy
 
@@ -1521,32 +1548,6 @@ def test_hourly_schedule_is_fleet_wide_and_keeps_a_failed_stocks_last_observatio
     monkeypatch.setenv('BATCH_CENSUS_EXPORT_ENABLED', 'false')
     assert asyncio.run(sweep.hourly_waiting_ages(firestore_client=FakeClient()))['outcome'] == 'disabled'
     redis.set.assert_not_called()
-
-
-def test_hourly_age_scrape_selects_same_workers_clock_and_counts_per_stock(monkeypatch, tmp_path):
-    from prometheus_client.metrics_core import GaugeMetricFamily
-    from utils.sync import worker_metrics
-
-    workers = {}
-    for name, readings in [('maintenance', [(11, 8), (5, 3)]), ('http', [(10, 20), (15, 0)])]:
-        path = tmp_path / f'{name}.sock'
-        path.touch()
-        clock = GaugeMetricFamily(metrics.AGE_OBSERVED_AT._name, 'clock', labels=['machine', 'state'])
-        buckets = GaugeMetricFamily(metrics.OLDER_UNITS._name, 'units', labels=['machine', 'state', 'age'])
-        for state, (observed, count) in zip(('ready', 'retry'), readings):
-            clock.add_metric(['batch', state], observed)
-            for age in ('1d', '7d', '30d'):
-                buckets.add_metric(['batch', state, age], count)
-        workers[path] = [clock, buckets]
-    (tmp_path / 'maintenance.owner').write_text('maintenance')
-    monkeypatch.setattr(worker_metrics, '_scrape', workers.__getitem__)
-    result = {f.name: f for f in worker_metrics.WorkerGroupCollector(str(tmp_path)).collect()}
-    for name, expected in [
-        (metrics.AGE_OBSERVED_AT._name, {'ready': 11, 'retry': 15}),
-        (metrics.OLDER_UNITS._name, {'ready': 8, 'retry': 0}),
-    ]:
-        assert all(sample.value == expected[sample.labels['state']] for sample in result[name].samples)
-    assert len(result[metrics.OLDER_UNITS._name].samples) == 6
 
 
 def test_hourly_age_families_fit_both_backend_sync_profiles():

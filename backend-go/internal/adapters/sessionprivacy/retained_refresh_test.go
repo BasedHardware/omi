@@ -26,7 +26,7 @@ func TestRefreshFindsLostRefusalForRetainedAudio(t *testing.T) {
 			SELECT uid,'chunk','s',1,2,
 				CASE uid WHEN 'failed' THEN 'failed' ELSE 'complete' END,now(),'gs://fixture/'||uid,
 				CASE uid WHEN 'resent' THEN (extract(epoch FROM now())*1000000)::bigint ELSE 7 END,
-				CASE WHEN uid IN ('expired','resent') THEN now()-interval '16 days' ELSE now() END FROM queue_tenants`); err != nil {
+				CASE WHEN uid IN ('expired','resent') THEN now()-interval '23 days' WHEN uid='sync-off' THEN now()-interval '20 days' ELSE now() END FROM queue_tenants`); err != nil {
 		t.Fatal(err)
 	}
 	for uid, refused := range map[string]bool{"sync-off": true, "e2ee": true, "failed": true, "resent": true, "erased": false, "allowed": false} {

@@ -16,6 +16,7 @@ from unittest.mock import MagicMock, patch, call
 import pytest
 from pydantic import ValidationError
 
+from database import conversation_markers
 import database.redis_db as redis_db
 import routers.action_items as action_items_router
 from routers.action_items import (
@@ -108,8 +109,9 @@ class TestPublicGetEndpoint:
             except Exception as e:
                 assert e.status_code == 404
 
-    def test_public_endpoint_only_exposes_description_and_due(self):
+    def test_public_endpoint_only_exposes_description_and_due(self, monkeypatch):
         """Public endpoint must NOT leak conversation_id or internal fields."""
+        monkeypatch.setattr(conversation_markers, 'deleted_ids', lambda *a, **kw: set())
         with patch("routers.action_items.redis_db") as mock_redis, patch(
             "routers.action_items.action_items_db"
         ) as mock_db:
@@ -759,3 +761,71 @@ class TestSyncBatchSkipsLocked:
             status='active',
             deleted=False,
         )
+
+
+def test_shared_preview_and_accept_use_senders_live_markers(monkeypatch):
+    store = MagicMock()
+    share = MagicMock()
+    share.get_task_share.return_value = {'uid': 'sender', 'task_ids': ['linked', 'own'], 'display_name': 'Sender'}
+    share.try_accept_task_share.return_value = True
+    store.get_action_item.side_effect = lambda uid, key: {
+        'linked': {'description': 'hidden', 'conversation_id': 'removed'},
+        'own': {'description': 'visible'},
+    }[key]
+    store.create_action_items_batch.return_value = ['copy']
+    monkeypatch.setattr(action_items_router, 'redis_db', share)
+    monkeypatch.setattr(action_items_router, 'action_items_db', store)
+    monkeypatch.setattr(action_items_router, 'account_deletion_blocks_user_work', lambda uid: False)
+    markers = MagicMock(return_value={'removed'})
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', markers)
+
+    assert get_shared_action_items('token')['tasks'] == [{'description': 'visible', 'due_at': None}]
+    assert accept_shared_action_items(AcceptSharedTasksRequest(token='token'), uid='recipient')['count'] == 1
+    recipient, copies = store.create_action_items_batch.call_args.args
+    assert recipient == 'recipient'
+    assert [(task['description'], task['shared_from']['original_task_id']) for task in copies] == [('visible', 'own')]
+    assert markers.call_args_list == [call('sender', ['removed'], budget=None)] * 2
+    action_items_router.upsert_action_item_vector.assert_called_once_with('recipient', 'copy', 'visible')
+
+
+@pytest.mark.parametrize('unavailable', [False, True])
+def test_share_rechecks_markers_after_accept_claim_and_undoes_empty_claim(monkeypatch, unavailable):
+    store = MagicMock()
+    share = MagicMock()
+    share.get_task_share.return_value = {'uid': 'sender', 'task_ids': ['linked'], 'display_name': 'Sender'}
+    share.try_accept_task_share.return_value = True
+    store.get_action_item.return_value = {'description': 'hidden', 'conversation_id': 'removed'}
+    monkeypatch.setattr(action_items_router, 'redis_db', share)
+    monkeypatch.setattr(action_items_router, 'action_items_db', store)
+    monkeypatch.setattr(action_items_router, 'account_deletion_blocks_user_work', lambda uid: False)
+    second = conversation_markers.ConversationMarkersUnavailable() if unavailable else {'removed'}
+    markers = MagicMock(side_effect=[set(), second])
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', markers)
+
+    with pytest.raises(action_items_router.HTTPException) as error:
+        accept_shared_action_items(AcceptSharedTasksRequest(token='token'), uid='recipient')
+    assert error.value.status_code == (503 if unavailable else 402)
+    assert markers.call_args_list == [call('sender', ['removed'], budget=None)] * 2
+    share.undo_accept_task_share.assert_called_once_with('token', 'recipient')
+    store.create_action_items_batch.assert_not_called()
+    action_items_router.upsert_action_item_vector.assert_not_called()
+
+
+def test_marked_only_share_cannot_claim_a_token(monkeypatch):
+    share = MagicMock()
+    share.get_task_share.return_value = {'uid': 'sender', 'task_ids': ['linked'], 'display_name': 'Sender'}
+    monkeypatch.setattr(action_items_router, 'redis_db', share)
+    monkeypatch.setattr(action_items_router, 'account_deletion_blocks_user_work', lambda uid: False)
+    original = {'description': 'hidden', 'conversation_id': 'removed'}
+    monkeypatch.setattr(action_items_router.action_items_db, 'get_action_item', lambda uid, key: original)
+    markers = MagicMock(return_value={'removed'})
+    monkeypatch.setattr(conversation_markers, 'deleted_ids', markers)
+    assert get_shared_action_items('token')['tasks'] == []
+    with pytest.raises(action_items_router.HTTPException) as error:
+        accept_shared_action_items(AcceptSharedTasksRequest(token='token'), uid='recipient')
+    assert error.value.status_code == 404
+    share.try_accept_task_share.assert_not_called()
+    markers.side_effect = conversation_markers.ConversationMarkersUnavailable()
+    with pytest.raises(action_items_router.HTTPException) as unavailable:
+        get_shared_action_items('token')
+    assert unavailable.value.status_code == 503

@@ -271,7 +271,7 @@ def test_developer_default_memory_adapter_keeps_expired_unadjudicated_short_term
     assert result.read_decision == MemoryReadDecision.USE_MEMORY
     assert result.fallback_reason is None
     results = result.memories
-    assert db_client.collection_paths == ['users/u1/memory_items']
+    assert db_client.collection_paths == ['users/u1/memory_items', 'users']
     assert [item['id'] for item in results] == ['fresh-short-term', 'long-term', 'stale-short-term']
     assert [item['content'] for item in results] == [
         'coffee fresh short term',

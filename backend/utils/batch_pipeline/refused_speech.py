@@ -224,7 +224,8 @@ def launch(*, store, uid, sid, cid, source, device, content_id, clock, paths) ->
 
     Synchronous on purpose: with no await, a cancelled request cannot stop between taking the slot and handing the
     files over. The future's callback then owns cleanup, and it also runs when the pool drops the task at shutdown.
-    ``backend_server`` removes the links of a killed worker. Links that cannot be made skip the file; nothing is copied.
+    A killed process leaves its links to die with its container's disk; if they survive, the next launch removes them.
+    Links that cannot be made skip the file; nothing is copied.
     """
     if not refused_speech_selected(content_id) or not device:
         return

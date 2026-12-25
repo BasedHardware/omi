@@ -9,6 +9,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/experiments/experimental_design.dart';
 import 'package:omi/services/on_device/on_device_runner.dart';
+import 'package:omi/services/on_device/on_device_capability_telemetry.dart';
 import 'package:omi/services/on_device/on_device_transcription_controller.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/time_zone_sync.dart';
@@ -39,9 +40,11 @@ import 'package:omi/pages/action_items/action_items_page.dart';
 import 'package:omi/pages/chat/chat_route.dart';
 import 'package:omi/pages/chat/page.dart';
 import 'package:omi/pages/action_items/widgets/task_selection_action_bar.dart';
+import 'package:omi/pages/apps/widgets/persona_sources_sheet.dart';
 import 'package:omi/pages/conversations/widgets/merge_action_bar.dart';
 import 'package:omi/pages/home/home_content.dart';
 import 'package:omi/pages/home/widgets/home_tab_switcher.dart';
+import 'package:omi/pages/home/widgets/cloud_window_ending_row.dart';
 import 'package:omi/pages/home/widgets/pendant_stop_question.dart';
 import 'package:omi/pages/home/home_widgets_publisher.dart';
 import 'package:omi/pages/home/plan_refresh_on_resume.dart';
@@ -137,6 +140,7 @@ class _HomePageProductState extends State<_HomePageProduct> {
   void initState() {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (mounted) {
+        unawaited(NotificationUtil.clearLaunchBadge());
         context.read<DeviceProvider>().initiateConnection('HomePageWrapper', boundDeviceOnly: true);
       }
       unawaited(TimeZoneSync.instance.syncIfChanged());
@@ -679,9 +683,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
   }
 
   Future<void> _maybeOfferHomePrompts() async {
+    _maybeOpenCloudWindowPage();
+    await _maybeAskPersonaSources();
     await _maybeAskRecapNotifications();
     // Already queued from an earlier open that Home was covered for: try them again now.
     PromptQueue.instance.pump();
+  }
+
+  /// The first open on the last day of a new Omi's cloud week shows what ends and what continues,
+  /// once per window ([CloudWindowEnding]); Home's row opens it again.
+  void _maybeOpenCloudWindowPage() {
+    if (!mounted) return;
+    CloudWindowEnding.openOnce(
+      context,
+      canShowNow: _homeIsVisible,
+      onShown: () => _homePromptShownThisOpen = true,
+    );
   }
 
   /// The in-context notification ask: the first open after a daily recap exists while
@@ -704,6 +721,27 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         if (outcome == RecapNotificationOutcome.viewRecap) {
           await routeToPage(context, DailySummaryDetailPage(summaryId: check.recap.id, summary: check.recap));
         }
+      },
+    );
+  }
+
+  /// Asks the owner of a public persona what it may use, once ([PersonaSourcesAsk]).
+  Future<void> _maybeAskPersonaSources() async {
+    final ask = PersonaSourcesAsk.instance;
+    final uid = SharedPreferencesUtil().uid;
+    final persona = await ask.check();
+    if (persona == null || !mounted) return;
+    PromptQueue.instance.enqueue(
+      PersonaSourcesAsk.promptId,
+      PromptPriority.low + 2,
+      canShowNow: _homeIsVisible,
+      show: (_) async {
+        // It may have waited behind a recording: the owner can have answered in Settings since.
+        final current = await ask.check();
+        if (current == null || !mounted || SharedPreferencesUtil().uid != uid || _homePromptShownThisOpen) return;
+        if (!_homeIsVisible() || PromptQueue.instance.blocked()) return;
+        _homePromptShownThisOpen = true;
+        await ask.show(context, current);
       },
     );
   }
@@ -875,6 +913,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       usage.onPhoneChoiceChanged = () => unawaited(capture.onTranscriptionSettingsChanged());
       _overflowEntitlementListener = () {
         updateEntitlement();
+        unawaited(OnDeviceCapabilityTelemetry.instance.report(usage.subscription));
         if (mounted) _freemiumHandler.checkAndShowPaywall(context, _captureProvider!);
       };
       usage.addListener(_overflowEntitlementListener!);
@@ -882,6 +921,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
         if (!mounted) return;
         updateEntitlement();
         unawaited(usage.refreshIfCloudHeldMissed());
+        unawaited(OnDeviceCapabilityTelemetry.instance.report(usage.subscription));
         // Phone-first: audio the server kept on this phone needs the runner even for readers who
         // never chose on-device transcription.
         if (!onDevice.isActive && !onDevice.phoneFirstActive) return;
@@ -1179,6 +1219,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       'device-tutorial',
       'firmware-announcements',
       'recap-notifications',
+      CloudWindowEnding.promptId,
+      PersonaSourcesAsk.promptId,
       PendantStopQuestion.promptId,
     ]) {
       PromptQueue.instance.remove(id);

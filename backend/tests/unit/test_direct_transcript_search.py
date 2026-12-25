@@ -34,6 +34,7 @@ def row(index, **extra):
 def data(monkeypatch):
     rows = [row(i) for i in range(65)]
     query = CountingQuery(rows)
+    monkeypatch.setattr(store, 'deleted_ids', lambda uid, ids, **kwargs: set())
     monkeypatch.setattr(store, 'get_firestore_client', lambda: query)
     monkeypatch.setattr(store, 'prepare_conversation_for_read', lambda value, *a, **k: value)
     monkeypatch.setenv('ENCRYPTION_SECRET', 'test-transcript-search-cursor-secret')
@@ -59,10 +60,10 @@ def test_raw_page_is_bounded_and_hidden_rows_advance_without_decryption(data, mo
     prepared = []
     monkeypatch.setattr(store, 'prepare_conversation_for_read', lambda value, *a, **k: prepared.append(value) or value)
     page = store.read_transcript_search_page('u1', 'invoice', budget=budget())
-    assert len(page.rows) == 50
+    assert len(page.rows) == 25
     assert all(entry.conversation is None for entry in page.rows[:5])
-    assert len(prepared) == 45
-    assert query.counts['reads'] == 50
+    assert len(prepared) == 20
+    assert query.counts['reads'] == 25
     assert not page.exhausted
     assert query.counts['offsets'] == []
     assert query.counts['streams'][0]['timeout'] <= 10
@@ -72,11 +73,14 @@ def test_cursor_covers_old_history_and_survives_deleted_bookmark_and_new_arrival
     rows, _ = data
     page = store.read_transcript_search_page('u1', 'invoice', budget=budget())
     token = page.rows[-1].cursor
-    rows.pop(49)
+    rows.pop(24)
     rows.insert(0, row(-1))
     rest = store.read_transcript_search_page('u1', 'invoice', cursor=token, budget=budget())
-    assert [entry.conversation['id'] for entry in rest.rows] == [f'c{i:03}' for i in range(50, 65)]
-    assert rest.exhausted
+    assert [entry.conversation['id'] for entry in rest.rows] == [f'c{i:03}' for i in range(25, 50)]
+    assert not rest.exhausted
+    last = store.read_transcript_search_page('u1', 'invoice', cursor=rest.rows[-1].cursor, budget=budget())
+    assert [entry.conversation['id'] for entry in last.rows] == [f'c{i:03}' for i in range(50, 65)]
+    assert last.exhausted
 
 
 def test_continuation_keeps_exact_subsecond_date_bounds(data):
@@ -140,8 +144,10 @@ def test_no_match_page_can_continue_to_old_unindexed_fact(data):
     assert 'No matching transcript excerpts on this page' in first
     assert 'Search incomplete' in first
     second = service.search_saved_transcripts_text('u1', 'invoice', cursor=continuation(first)['transcript_cursor'])
-    assert '107 dollars' in second
-    assert 'Source conversation:c060' in second
+    assert 'Search incomplete' in second
+    third = service.search_saved_transcripts_text('u1', 'invoice', cursor=continuation(second)['transcript_cursor'])
+    assert '107 dollars' in third
+    assert 'Source conversation:c060' in third
 
 
 def test_new_recording_is_searchable_without_backfill_or_vectors(data):
@@ -158,16 +164,20 @@ def test_new_recording_is_searchable_without_backfill_or_vectors(data):
     assert 'Source conversation:c-01' in out
 
 
-def test_two_misses_do_not_supply_factual_evidence_after_pushback(data):
+def test_repeated_misses_do_not_supply_factual_evidence_after_pushback(data):
     first = service.search_saved_transcripts_text('u1', 'nonexistent invoice')
     second = service.search_saved_transcripts_text(
         'u1', 'nonexistent invoice', cursor=continuation(first)['transcript_cursor']
     )
-    assert 'No matching transcript excerpts' in first and 'No matching transcript excerpts' in second
-    assert 'End of this scan' in second
-    assert 'Do not invent an answer' in second
-    assert 'Source conversation:' not in second
-    assert '47 dollars' not in first + second
+    third = service.search_saved_transcripts_text(
+        'u1', 'nonexistent invoice', cursor=continuation(second)['transcript_cursor']
+    )
+    assert 'End of this scan' in third
+    for result in (first, second, third):
+        assert 'No matching transcript excerpts' in result
+        assert 'Do not invent an answer' in result
+        assert 'Source conversation:' not in result
+        assert '47 dollars' not in result
 
 
 def test_date_scope_and_exact_scope_never_escape_to_other_transcripts(data, monkeypatch):
@@ -308,3 +318,14 @@ def test_matching_deadline_resumes_before_unreturned_match(data, monkeypatch):
         'u1', 'invoice', cursor=continuation(first)['transcript_cursor'], source_sink=rest
     )
     assert rest[0]['source_id'] == 'c001'
+
+
+def test_marker_hides_speech_and_preserves_the_cursor(data, monkeypatch):
+    rows, _ = data
+    monkeypatch.setattr(store, 'deleted_ids', lambda uid, ids, **kwargs: {rows[0]['id']})
+    page = store.read_transcript_search_page('u1', 'invoice', budget=budget())
+    assert page.rows[0].conversation is None and page.rows[0].cursor
+    sources = []
+    result = service.search_saved_transcripts_text('u1', 'invoice', source_sink=sources, limit=1)
+    assert '47 dollars' not in result and '48 dollars' in result
+    assert [source['source_id'] for source in sources] == [rows[1]['id']]

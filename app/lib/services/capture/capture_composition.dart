@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ffi' as ffi;
 import 'package:path_provider/path_provider.dart';
-import 'package:disk_space_2/disk_space_2.dart';
+import 'package:omi/utils/free_disk_space.dart';
 import 'package:omi/services/agent_connect/lead_agent_state.dart';
 import 'package:omi/services/capture/lead_agent_voice_capture.dart';
 import 'package:omi/services/wals/silence_arm.dart';
@@ -338,18 +338,8 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
     final buffer = MobileBatchBuffer(
         directory: directory,
         // The budget bounds audio the server has not acknowledged; synced copies kept by retention don't count.
-        pendingPublishedUsage: phone is LocalWalSyncImpl
-            ? () {
-                if (!phone.fleetInventoryReady) return null;
-                var files = 0, bytes = 0;
-                for (final wal in phone.unacknowledgedDiskWals()) {
-                  if (!MobileBatchBuffer.isBatchAudioPath(wal.filePath ?? '')) continue;
-                  files++;
-                  bytes += wal.storageTotalBytes;
-                }
-                return (files: files, bytes: bytes);
-              }
-            : null,
+        pendingPublishedUsage:
+            phone is LocalWalSyncImpl ? () => phone.fleetInventoryReady ? phone.unacknowledgedBatchUsage : null : null,
         onSealed: hold.sealed,
         onPublishFailed: hold.forget,
         publish: (wal) async {
@@ -369,10 +359,7 @@ Future<void> _installMobileStandardBatch(CaptureProvider provider) async {
       loadVad: SileroMobileBatchVad.load,
       onSilenceChanged: hold.silenceChanged,
       hasCommittedIndexedEndPrefix: phone is LocalWalSyncImpl ? phone.hasCommittedIndexedEndPrefix : (_) => false,
-      freeDiskBytes: () async {
-        final mb = await DiskSpace.getFreeDiskSpaceForPath(directory.path);
-        return mb == null ? null : (mb * 1024 * 1024).round();
-      },
+      freeDiskBytes: () => FreeDiskSpace.instance.bytes(directory.path),
       visibility: ListenClientState.instance,
       ownerUid: () => SharedPreferencesUtil().uid,
       now: DateTime.now,

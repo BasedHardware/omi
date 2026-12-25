@@ -22,6 +22,7 @@ class FakeAgentBackend {
     this.claudeConnected = false,
     this.museConnected = false,
     Map<String, DateTime?> keys = const {},
+    Set<String> manualKeys = const {},
     this.failLoad = false,
     this.chatGptScopes,
     this.channel = AppChannel.store,
@@ -31,7 +32,8 @@ class FakeAgentBackend {
           for (final entry in keys.entries)
             'key-${entry.key}': McpApiKey.fromJson({
               'id': 'key-${entry.key}',
-              'name': '${entry.key} (Omi app)',
+              // [manualKeys] were made in Settings or on the web, so they carry no suffix.
+              'name': manualKeys.contains(entry.key) ? entry.key : '${entry.key} (Omi app)',
               'key_prefix': 'omi_mcp_ab',
               'created_at': '2026-10-14T09:00:00Z',
               if (entry.value != null) 'last_used_at': entry.value!.toUtc().toIso8601String(),

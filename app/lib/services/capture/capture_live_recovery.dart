@@ -394,7 +394,7 @@ extension _CaptureLiveRecovery on CaptureController {
     if (_liveRecovery.deviceStoppedByCaller || _pendantSuspension != null) return;
     final staged = _capture.stagedReadModel;
     if (staged.phase != CapturePhase.idle || staged.phoneOwnsCapture || staged.callActive) return;
-    await streamDeviceRecording(device: device);
+    await streamDeviceRecording(device: device, userInitiated: true);
   }
 }
 

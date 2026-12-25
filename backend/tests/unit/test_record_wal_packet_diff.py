@@ -304,11 +304,11 @@ def strict(monkeypatch, tmp_path):
         },
     )
 
-    def answer(state):
+    def answer(state, *seconds, capture_start=None):
         def verdict(*_args, **_kwargs):
             verdicts.append(state)
             order.append('diff')
-            return pd.PacketDiff(state)
+            return pd.PacketDiff(state, *seconds, capture_start=capture_start)
 
         monkeypatch.setattr(pd, 'verdict', verdict)
 
@@ -389,12 +389,25 @@ async def test_enforce_match_answers_without_the_pcm_check(strict, monkeypatch):
     assert strict.order == ['diff']
 
 
+async def test_a_packet_match_keeps_what_an_audit_of_the_release_needs(strict, monkeypatch):
+    monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'enforce')
+    strict.answer('matched', 84.92, 0.0, capture_start=1000.0)
+    assert (await strict.upload()).status_code == 202
+    assert strict.store.rows[('content', 'u1/wal')]['packet_match'] == {
+        'capture_start': 1000.0,
+        'file_seconds': 84.92,
+        'matched_seconds': 84.92,
+    }
+
+
 async def test_enforce_miss_still_gets_the_pcm_check(strict, monkeypatch):
     monkeypatch.setenv('RECORD_WAL_PACKET_DIFF_MODE', 'enforce')
-    strict.answer('partial')
+    strict.answer('partial', 59.0, 1.0)
     strict.pcm.covered = True
     assert (await strict.upload()).status_code == 202
     assert strict.order == ['diff', 'pcm']
+    # Decoded sound released this copy, so the row must not claim a packet match.
+    assert 'packet_match' not in strict.store.rows[('content', 'u1/wal')]
 
 
 @pytest.mark.parametrize('changes', [{'device': None}, {'envelope_allowed': False}])
@@ -932,7 +945,7 @@ def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_
         called_factory = True
         return artifacts
 
-    enforce_state = asyncio.run(
+    enforced = asyncio.run(
         pd.evaluate(
             mode='enforce',
             uid=uid,
@@ -946,7 +959,7 @@ def test_check_time_derived_slices_match_intake_attestation_and_respect_overlap_
             artifacts_factory=_trace_factory,
         )
     )
-    assert enforce_state == 'matched'
+    assert enforced.state == 'matched'
     assert called_factory is True
 
     # Enforce still refuses when jobs are uncommitted, overlap-masked or coalesced,
@@ -1281,8 +1294,8 @@ async def test_shadow_counts_matched_partial_unmatched_separately_and_exports_sc
         } <= matched_names
 
 
-def test_shadow_expiry_extended_and_defaults_stay_shadow_at_10_percent(monkeypatch):
-    assert packet_diff_config.SHADOW_EXPIRES[packet_diff_config.PACKET_DIFF_MODE_ENV] == '2027-01-06'
+def test_shadow_expires_after_seven_days_and_defaults_to_shadow_at_10_percent(monkeypatch):
+    assert packet_diff_config.SHADOW_EXPIRES[packet_diff_config.PACKET_DIFF_MODE_ENV] == '2026-12-16'
     monkeypatch.setenv('OMI_ENV_STAGE', 'dev')
     monkeypatch.setenv('K_SERVICE', 'backend-sync')
     monkeypatch.delenv('RECORD_WAL_PACKET_DIFF_MODE', raising=False)
@@ -1291,7 +1304,7 @@ def test_shadow_expiry_extended_and_defaults_stay_shadow_at_10_percent(monkeypat
     class _ClockBefore(datetime):
         @classmethod
         def now(cls, tz=None):
-            return datetime(2026, 12, 31, 12, 0, tzinfo=tz or timezone.utc)
+            return datetime(2026, 12, 15, 12, 0, tzinfo=tz or timezone.utc)
 
     monkeypatch.setattr(packet_diff_config, 'datetime', _ClockBefore)
     modes = [packet_diff_config.packet_diff_mode(f'user-{i}') for i in range(200)]
@@ -1302,7 +1315,7 @@ def test_shadow_expiry_extended_and_defaults_stay_shadow_at_10_percent(monkeypat
     class _ClockExpired(datetime):
         @classmethod
         def now(cls, tz=None):
-            return datetime(2027, 1, 6, 0, 0, tzinfo=tz or timezone.utc)
+            return datetime(2026, 12, 16, 0, 0, tzinfo=tz or timezone.utc)
 
     monkeypatch.setattr(packet_diff_config, 'datetime', _ClockExpired)
     assert all(packet_diff_config.packet_diff_mode(f'user-{i}') == 'off' for i in range(50))
@@ -1918,8 +1931,8 @@ async def test_overlapping_manifest_is_repeatably_unproven_only_on_strict_upload
     )
     original = strict.wal_path.read_bytes()
     for _ in range(2):
-        assert await pd.evaluate(mode='enforce', **args) == 'frame_overlap'
-    assert await pd.evaluate(mode='shadow', **args) == 'check_failed'
+        assert (await pd.evaluate(mode='enforce', **args)).state == 'frame_overlap'
+    assert (await pd.evaluate(mode='shadow', **args)).state == 'check_failed'
     assert strict.wal_path.read_bytes() == original
 
 

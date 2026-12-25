@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/services/experiments/phone_first_gate.dart';
+import 'package:omi/services/wals/sync_rate_limiter.dart';
 import 'package:omi/services/wals/wal.dart';
 
 /// Phone-first free tier (SCA-6157 C, David 2026-12-01).
@@ -58,6 +59,8 @@ abstract final class PhoneFirst {
     _evaluated = true;
     _active = active;
     _capable = active && capable;
+    // An upload sent before this answer went without [header] and may have been refused for the plan.
+    if (_capable) SyncRateLimiter.instance.clearPlanRefusal();
   }
 
   static int _sessionGeneration = 0;

@@ -264,7 +264,11 @@ void main() {
     final routes = _Routes();
     await pumpRow(tester, observer: routes, body: HomeLockedRowView(row: lockedDay(1)));
     expect(find.text('1 recording waiting'), findsOneWidget);
-    expect(find.text('Kept safe · upgrade to process'), findsOneWidget);
+    expect(find.text('Kept safe · processing paused'), findsOneWidget);
+    expect(find.textContaining(RegExp('upgrade', caseSensitive: false)), findsNothing);
+    final shell = tester.widget<HomeRowShell>(find.byType(HomeRowShell));
+    expect(shell.onTap, isNull);
+    expect(shell.trailing, isNull);
     expect(find.text('Unlock'), findsNothing);
     final before = routes.pushed.length;
     await tester.tap(find.text('1 recording waiting'));

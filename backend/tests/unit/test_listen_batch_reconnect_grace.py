@@ -641,8 +641,8 @@ async def test_finalized_row_cannot_ack_another_recordings_receipt(batch, late_p
     row.update(status='completed', finalization_job_id='job')
     commit = live_audio_archive.commit_capture
 
-    def wrong_receipt(*args):
-        return replace(commit(*args), conversation_id='other')
+    def wrong_receipt(*args, **kwargs):
+        return replace(commit(*args, **kwargs), conversation_id='other')
 
     monkeypatch.setattr(live_audio_archive, 'commit_capture', wrong_receipt)
     with pytest.raises(RuntimeError, match='late audio receipt does not match recording'):

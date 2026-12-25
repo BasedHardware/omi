@@ -127,6 +127,7 @@ def enable(monkeypatch, on):
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch):
+    monkeypatch.setattr(pages, 'deleted_ids', lambda uid, ids, **kwargs: set())
     monkeypatch.delenv('FSR_MCP_CARDS_MAX_READS', raising=False)
     monkeypatch.delenv('FIRESTORE_READ_LEVERS', raising=False)
 

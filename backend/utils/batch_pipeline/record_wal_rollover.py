@@ -195,7 +195,7 @@ def _owner_allows(view, uid, owner, unsigned):
     return not any(privacy.get(k) for k in ('go_deleting', 'go_user_refused', 'go_deletion_refused'))
 
 
-def _snapshot(view, uid, cid, source, device, content_id, origin, first, files, unsigned=None):
+def read_rollover_snapshot(view, uid, cid, source, device, content_id, origin, first, files, unsigned=None):
     # Use a live privacy walk exporting both complete rows, never the HTTP projection or owner memo.
     authority = {}
     generation = read_batch_owner_snapshot(
@@ -482,7 +482,7 @@ async def completed(
                     return packets.PacketDiff('unsupported'), None
 
         def snapshot(view):
-            return _snapshot(view, uid, cid, source, device, content_id, origin, first, files, unsigned)
+            return read_rollover_snapshot(view, uid, cid, source, device, content_id, origin, first, files, unsigned)
 
         before = store.run_read_only(snapshot, deadline=budget.deadline)
         if not before:

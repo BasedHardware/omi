@@ -77,7 +77,7 @@ from utils.capture.batch_coverage import covered_response
 from utils.batch_pipeline import go_record_wal, go_session, go_session_intake
 from utils.batch_pipeline import record_gap_fill, record_wal_handoff, record_wal_metrics, record_wal_sample
 from utils.batch_pipeline import record_wal_duplicate, record_wal_settle, record_wal_settle_shadow
-from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, refused_speech
+from utils.batch_pipeline import record_wal_packet_diff, record_wal_rollover, record_wal_rollover_shadow, refused_speech
 from utils.executors import db_executor, storage_executor, run_blocking, sync_executor
 from utils.metrics import OMI_PIPELINE_RECORD_WAIT_ANSWERS_TOTAL, OMI_PIPELINE_RECORD_WAIT_MEMO_HITS_TOTAL
 from utils.observability.reasons import ReasonFamily, reason_label
@@ -387,6 +387,10 @@ def _coverage_wait_key(uid, conversation_id, content_id, jobs, upload_identity):
 
 
 def _covered(paths, jobs, artifacts):
+    return _covered_units(decode_units(paths), jobs, artifacts, _unproven)
+
+
+def _covered_units(units, jobs, artifacts, unproven):
     # Input bundles and raw captures can have different chunk boundaries. Match
     # their actual sample intervals and bytes, never just timestamps or text.
     record = [
@@ -395,7 +399,7 @@ def _covered(paths, jobs, artifacts):
     ]
     # A long recording can have 128 units. Keep one source unit at a time and
     # fetch only intersections, rather than retaining many hours of decoded PCM.
-    for unit in decode_units(paths):
+    for unit in units:
         pcm = _pcm(unit.wav)
         consumed = 0
         for item in record:
@@ -408,20 +412,20 @@ def _covered(paths, jobs, artifacts):
             offset = round((cursor - item.capture_at) * 16000) * 2
             if offset < 0:
                 # The WAL has audio before (or between) the record's units.
-                return _unproven('wal_audio_outside_record')
+                return unproven('wal_audio_outside_record')
             source = _pcm(artifacts.fetch_audio(item))
             length = min(len(source) - offset, len(pcm) - consumed)
             if length <= 0:
-                return _unproven('record_unit_exhausted')
+                return unproven('record_unit_exhausted')
             if memoryview(source)[offset : offset + length] != memoryview(pcm)[consumed : consumed + length]:
-                return _unproven('audio_bytes_differ')
+                return unproven('audio_bytes_differ')
             consumed += length
             del source
             if consumed == len(pcm):
                 break
         if consumed != len(pcm):
             # The record ends (or has no unit) before this WAL unit does.
-            return _unproven('wal_audio_past_record')
+            return unproven('wal_audio_past_record')
     return True
 
 
@@ -1118,6 +1122,25 @@ async def _registered_record_response(
                     )
                     return response
             response = _custody_conflict(_ConflictBranch.SESSION_MISMATCH)
+            probe = await record_wal_rollover_shadow.observe(
+                *proof_args,
+                first=(binding or {}).get('conversation_id'),
+                paths=paths,
+                artifacts=lambda: artifacts_for(store),
+                covered=_covered_units,
+                excluded=bool(
+                    prior
+                    or coalesced
+                    or positioned
+                    or coverage_recovery_handle
+                    or recovery_file_ids
+                    or claims
+                    or not jobs
+                    or len(jobs) > 4
+                ),
+            )
+            if probe:
+                setattr(response, 'rollover_probe', probe)
             if proof is not None and outcome == 'not_attested':
                 setattr(response, 's1_proof', proof.reason)
             upload_response_attribution.mark_rollover(
@@ -1614,13 +1637,13 @@ async def _answer_registered_upload(
     failure_reason = RecordUploadWait.ARTIFACT_LOOKUP_FAILED
     shadow_handle = None
     try:
-        packet_state = None
+        packets = record_wal_packet_diff.PacketDiff('off')
         if packet_mode == 'shadow':
             # Read only local staged files before _covered() removes them; network diff runs detached after.
             shadow_handle = await record_wal_packet_diff.prepare_shadow(paths)
         elif packet_mode != 'off':
             # Before the PCM check: its decode removes the staged files the diff hashes.
-            packet_state = await record_wal_packet_diff.evaluate(
+            packets = await record_wal_packet_diff.evaluate(
                 mode=packet_mode,
                 uid=uid,
                 cid=conversation_id,
@@ -1633,13 +1656,13 @@ async def _answer_registered_upload(
                 artifacts_factory=lambda: artifacts_for(store),
                 coalesced=coalesced,
             )
-        covered = packet_mode == 'enforce' and packet_state == 'matched'
+        covered = packet_mode == 'enforce' and packets.state == 'matched'
         if not covered:
             artifacts = await run_blocking(storage_executor, artifacts_for, store)
             failure_reason = RecordUploadWait.COVERAGE_CHECK_FAILED
             covered = await run_blocking(sync_executor, _covered, paths, jobs, artifacts)
-            if packet_state is not None:
-                record_wal_metrics.packet_diff_pcm.labels(packet_state, 'covered' if covered else 'miss').inc()
+            if packets.state != 'off':
+                record_wal_metrics.packet_diff_pcm.labels(packets.state, 'covered' if covered else 'miss').inc()
         if shadow_handle is not None:
             record_wal_packet_diff.launch_shadow(
                 shadow_handle,
@@ -1657,7 +1680,7 @@ async def _answer_registered_upload(
             )
             shadow_handle = None
         if not covered:
-            if packet_mode == 'enforce' and packet_state in record_wal_packet_diff.RETRYABLE:
+            if packet_mode == 'enforce' and packets.state in record_wal_packet_diff.RETRYABLE:
                 # A PCM miss cannot resolve an interrupted packet proof. Keep
                 # retries possible after expiry, without a memo or coverage ticket.
                 return _pending(RecordUploadWait.COVERAGE_CHECK_FAILED, content, path='coverage', memo='off')
@@ -1686,7 +1709,7 @@ async def _answer_registered_upload(
                 'content',
                 f'{uid}/{content_id}',
                 {
-                    **original,
+                    **(original | packets.receipt()),
                     'record_content_id': content,
                     'expires_at': datetime.now(timezone.utc) + timedelta(days=LEDGER_RETENTION_DAYS),
                 },

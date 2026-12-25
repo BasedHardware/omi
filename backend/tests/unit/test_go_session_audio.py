@@ -3,6 +3,7 @@
 import asyncio
 import base64
 from datetime import datetime, timedelta, timezone
+import hashlib
 import io
 import json
 import re
@@ -220,7 +221,7 @@ def world(monkeypatch):
     monkeypatch.setattr(go_session_audio, 'artifacts_for', lambda _store: artifacts)
     monkeypatch.setattr(go_session, '_call', world.workerd)
     monkeypatch.setattr(storage, 'get_private_cloud_sync_bucket', lambda: world.bucket)
-    monkeypatch.setattr(storage, 'encode_pcm_to_opus', lambda pcm: b'opus' + pcm)
+    monkeypatch.setattr(storage, 'encode_pcm_to_opus', _encode)
     project = lambda uid, cid, _row, on_listing: (on_listing(), world.projected.append((uid, cid)))
     monkeypatch.setattr(go_session_audio, 'persist_sync_playback', project)
     return world
@@ -263,6 +264,11 @@ def test_audio_files_never_stand_in_for_the_stored_objects(world):
     assert set(world.stored) == {'1790000000.000', '1790000010.000'}
 
 
+def _encode(pcm, complexity=9):
+    """Like libopus, the bytes depend on the effort. 9 is its default."""
+    return b'opus%d' % complexity + pcm
+
+
 def _metadata(world, **changes):
     """What a save of the first piece stores, with some fields changed or, for None, missing."""
     save()
@@ -276,6 +282,7 @@ def _metadata(world, **changes):
 
 OTHER_AUDIO = {
     'other content': {'sha256': 'x', 'pcm_sha256': 'y'},
+    'other content in an older save': {'sha256': 'x', 'pcm_sha256': None},
     'a shorter recording': {'v2_samples': '80000'},
     'a longer recording': {'v2_samples': '160001'},
     'another start': {'v2_start': '1789999999.9'},
@@ -306,7 +313,12 @@ def test_an_object_without_any_metadata_is_a_conflict(world):
 
 
 def test_live_capture_audio_with_the_same_encoded_bytes_counts_as_saved(world):
-    _metadata(world, pcm_sha256=None)
+    """Live capture keeps only the hash of its own encoding, which a save makes at another effort."""
+    ours = _metadata(world, pcm_sha256=None)
+    samples = int(world.bucket.metadata[ours]['v2_samples'])
+    theirs = hashlib.sha256(_encode(b'\x01\x00' * samples)).hexdigest()
+    assert world.bucket.metadata[ours].pop('sha256') != theirs
+    world.bucket.metadata[ours]['sha256'] = theirs
     assert save() == {'present': 1, 'stored': 1, 'saved': 1}
 
 

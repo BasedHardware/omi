@@ -270,7 +270,7 @@ func TestParkedUploadExpiresBeforeStagingLifecycle(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if status.Failed != 1 || status.Reason != "" {
+		if status.Failed != 1 || status.Reason != "allowance_expired" {
 			t.Fatalf("expired park status = %+v", status)
 		}
 		held, err := s.HeldAudio(ctx, sc.Admitting())

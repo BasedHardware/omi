@@ -147,6 +147,12 @@ func (s *Store) Settle(ctx context.Context, a queue.Admitting, key session.Idemp
 	return changed && err == nil, err
 }
 
+// A closed grant can also be an expired attempt. A transcript is durable
+// only at its own revision. Silence and repeated failure reports carry no text.
+const matchingSettlement = `state=$4 AND
+    (CASE WHEN $5 THEN result IS NOT NULL AND result_revision >= 1
+          ELSE result IS NULL AND result_revision IS NULL AND speech_seconds=0 END)`
+
 const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds=$6,paid=$7,
 		metadata=CASE WHEN $8 THEN COALESCE(metadata,'{}'::jsonb) || '{"speech_detected_no_text":true}'::jsonb
 			WHEN $9<>'' THEN COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('failure_reason',$9::text) ELSE metadata END,
@@ -157,7 +163,7 @@ const settleSQL = `UPDATE session_chunks c SET state=$4,result=$5,speech_seconds
 		c.kind='external_upload' AND NOT (COALESCE(c.metadata ? 'journal_generation',false) OR COALESCE(c.metadata ? 'journal_content',false) OR COALESCE(c.metadata ? 'hold_content',false)),
 		COALESCE(c.metadata->'fresh'='true'::jsonb,false),
 		COALESCE(c.metadata->>'free_period',to_char(c.received_at AT TIME ZONE 'UTC','YYYY-MM')),COALESCE(c.metadata ? 'free_period',false),
-		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s`
+		COALESCE(c.route,''),c.capture_end_s-c.capture_start_s,COALESCE(c.metadata ? 'recovery_metered',false)`
 
 func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyKey, token string, result session.Result, handles *[]string, route *session.Route, metered *bool, audio *settledAudio) (bool, error) {
 	state := session.Complete
@@ -165,14 +171,15 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 		state = session.Failed
 	}
 	var sid string
-	var byok, ordinary, fresh bool
+	var byok, ordinary, fresh, counted bool
 	var period string
-	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, metered, &audio.route, &audio.seconds)
+	err := tx.QueryRow(ctx, settleSQL, uid, key, token, state, result.Payload, result.SpeechSeconds, result.Paid, result.SpeechDetectedNoText, result.FailureReason).Scan(route, &sid, handles, &byok, &ordinary, &fresh, &period, metered, &audio.route, &audio.seconds, &counted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var same bool
-		readErr := tx.QueryRow(ctx, `SELECT COALESCE(reservation=$3 AND settled_at IS NOT NULL,false) FROM session_chunks
-			WHERE uid=$1 AND chunk_key=$2`, uid, key, token).Scan(&same)
-		if errors.Is(readErr, pgx.ErrNoRows) || readErr == nil && !same {
+		readErr := tx.QueryRow(ctx, `SELECT EXISTS (SELECT FROM session_chunks
+			WHERE uid=$1 AND chunk_key=$2 AND reservation=$3 AND settled_at IS NOT NULL
+			  AND `+matchingSettlement+`)`, uid, key, token, state, result.Payload != nil).Scan(&same)
+		if readErr == nil && !same {
 			return false, session.ErrLease
 		}
 		return false, readErr
@@ -184,6 +191,9 @@ func settle(ctx context.Context, tx pgx.Tx, uid string, key session.IdempotencyK
 	// but owner_usage meters platform funding only. A chunk is metered once, when
 	// it completes: the owner never pays for a failed or repeated send.
 	if !byok && !result.Failed {
+		if counted {
+			result.Paid = false
+		}
 		if writeErr := meterOwner(ctx, tx, uid, result); writeErr != nil {
 			return false, writeErr
 		}

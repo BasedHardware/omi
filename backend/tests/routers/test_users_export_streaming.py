@@ -272,6 +272,8 @@ def test_disconnect_during_blocked_read_cancels_context_and_closes_source(monkey
     )
     monkeypatch.setattr(data_export, '_iter_user_subcollection', MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export, '_iter_user_nested_subcollection', MagicMock(return_value=iter([])))
+    monkeypatch.setattr(data_export, '_list_user_collections', lambda _uid: [])
+    monkeypatch.setattr(data_export, '_iter_user_child_collections', lambda *_args, **_kwargs: iter(()))
     monkeypatch.setattr(data_export.conversations_db, 'iter_all_conversation_photos', MagicMock(return_value=iter([])))
     monkeypatch.setattr(data_export.chat_db, 'iter_all_messages', MagicMock(return_value=iter([])))
 

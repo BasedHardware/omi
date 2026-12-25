@@ -44,75 +44,45 @@ This adds no Deepgram route or ordinary `soniox` pre-recorded model token.
 
 ### Flagged shared batch diarization
 
-Production stage B binds authoritative diarization for the private
-`transcription-final-pass` cohort on backend,
-backend-sync, backend-sync-backfill and pusher through the shared Gateway
-`/diarizer-batch` prefix. Sync is enabled from B onward; A disables both sync
-and live authoritative promotion. Offline/backfill recordings bypass
-pusher shadow admission, so acceptance checks the sync pipeline output. Exact env stages, caps,
-acceptance gates and rollback: [batch cohort ramp](../diarizer-batch-cohort.md).
+Production stage B binds authoritative diarization for the private `transcription-final-pass` cohort on backend, backend-sync,
+backend-sync-backfill and pusher through the shared Gateway `/diarizer-batch` prefix. Sync is enabled from B onward; A disables both sync
+and live authoritative promotion. Offline/backfill recordings bypass pusher shadow admission, so acceptance checks the sync pipeline output.
+Exact env stages, caps, acceptance gates and rollback: [batch cohort ramp](../diarizer-batch-cohort.md).
 
-`TRANSCRIPTION_FINAL_PASS_DIARIZER=legacy` preserves the current shadow and sync
-paths. `pyannote_shadow` admits the private `transcription-final-pass` cohort or
-`TRANSCRIPTION_FINAL_PASS_PERCENT`. The old UID env list is a migration
-fallback only. `TRANSCRIPTION_FINAL_PASS_BACKEND` selects
-`pyannote` (default), `legacy_ahc`, or the contract-compatible `nemotron` HTTP
-adapter. Nemotron needs its own serving endpoint and qualification.
+`TRANSCRIPTION_FINAL_PASS_DIARIZER=legacy` preserves the shadow and sync paths. `pyannote_shadow` admits the private
+`transcription-final-pass` cohort or `TRANSCRIPTION_FINAL_PASS_PERCENT`; the old UID env list is a migration fallback only.
+`TRANSCRIPTION_FINAL_PASS_BACKEND` selects `pyannote` (default), `legacy_ahc`, or the contract-compatible `nemotron` HTTP adapter, which
+needs its own serving endpoint and qualification.
 
-The shadow worker retains the already decoded registered PCM with exact silence
-padding between capture chunks; it sends no second storage download. Anonymous
-turns, overlaps, centroid evidence, embedding-space identity and provider version
-travel through one `DiarizationResult`. Community-1 exclusive turns determine each
-word by maximum overlap; midpoint breaks a tie and gaps abstain. Centroids use the
-same pinned WeSpeaker v2 space as enrollments; incompatible spaces abstain from
-naming. The roster builder preserves person entitlements. Centroid naming keeps
-conversation-resolution thresholds, evidence minimum and owner arbitration;
-public provenance uses `speaker_label_provenance.project_source`.
+The shadow worker reuses the decoded registered PCM with exact silence padding between capture chunks; it sends no second storage download.
+Turns, overlaps, centroid evidence, embedding-space identity and provider version travel through one `DiarizationResult`. Community-1
+exclusive turns determine each word by maximum overlap; midpoint breaks a tie and gaps abstain. Centroids use the same pinned WeSpeaker v2
+space as enrollments; incompatible spaces abstain from naming. The roster builder preserves person entitlements. Public provenance uses
+`speaker_label_provenance.project_source`.
 
-A sufficiently covered AHC result containing exactly one evidenced voice skips
-pyannote and uses the same assignment/naming stage. Missing/partial evidence never
-qualifies for this shortcut. Old shadow V1 comparisons remain in `transcription_shadow_results/v1`;
-v2 scalar outcomes/comparisons are separate. No private text or vectors enter metrics.
+A sufficiently covered AHC result with exactly one evidenced voice skips pyannote and uses the same assignment/naming stage; missing/partial
+evidence never qualifies. Old shadow V1 comparisons remain in `transcription_shadow_results/v1`; v2 scalar outcomes/comparisons are
+separate. No private text or vectors enter metrics.
 
-`TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED=false` independently gates sync/WAL cutover.
-When enabled for the same cohort, sync reuses its matching/storage WAV download
-and passes absolute provider word clocks through the same triage, diarizer and naming seam.
-It returns the legacy first-word origin; like legacy segments, sync intake adds the
-first word's offset back, so persisted segments use the VAD file's `started_at` origin
-(shared with its stored audio) and two-decimal clocks.
-Failure retains legacy matching; manual owner reservations remain authoritative.
-Live matching enters through an adapter preserving its clip policy unchanged.
+`TRANSCRIPTION_FINAL_PASS_SYNC_ENABLED=false` independently gates sync/WAL cutover. When enabled for the same cohort, sync reuses its
+matching/storage WAV download and passes absolute provider word clocks through the same triage, diarizer and naming seam. It returns the
+legacy first-word origin; sync intake adds the first word's offset back, so persisted segments use the VAD file's `started_at` origin and
+two-decimal clocks. Failure retains legacy matching; manual owner reservations remain authoritative. Live matching keeps its clip policy.
 
-`TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE=false` independently gates record replacement.
-Promotion requires complete audio and a current completed, unlocked conversation
-revision. A transaction rechecks rollout, deletion and revision, verifies segment
-correspondence, and changes only speaker fields on stored segments. Stored text,
-IDs, clocks, translations and structured source IDs remain unchanged. Manual
-receipts are resolved to the retained IDs; person edits and either direction of a
-bare legacy `is_user` disagreement are protected. Conflicting speakers within a
-stored segment, unsafe mappings, translation materializations and app/note derived
-references block promotion. The existing encryption boundary protects the write.
-This background speaker update does not rerun downstream memory
-or summary jobs; authoritative rollout must qualify that integration before enablement.
+`TRANSCRIPTION_FINAL_PASS_AUTHORITATIVE=false` independently gates record replacement. Promotion requires complete audio and a current
+completed, unlocked conversation revision. A transaction rechecks rollout, deletion and revision, verifies segment correspondence, and
+changes only speaker fields on stored segments. Manual receipts resolve to the retained IDs; person edits and either direction of a bare
+legacy `is_user` disagreement are protected. Conflicting speakers within a stored segment, unsafe mappings, translation materializations and
+app/note derived references block promotion. The encryption boundary protects the write. It does not rerun downstream memory or summary
+jobs; qualify that integration before enablement.
 
-Deploy the additive diarizer image first, then a separate batch Helm release
-(`batch_main:app`, `DIARIZATION_V2_ENABLED=true`) on its own GPUs, then backend
-and pusher with all cutover flags off, then a separately reviewed cohort flag PR.
-The default embedding/v1 app eagerly warms its models before TCP readiness and
-keeps concurrent legacy routes without the batch lock. The batch app warms its
-models before listening; failures abort startup. `/v2/diarization` is reached
-only through the shared internal Gateway `/diarizer-batch` prefix. Cloud Run
-cannot use ClusterIP DNS. Production batch runs on the dedicated tainted T4
-`diarizer-batch-pool`, with a one-pod David-only floor; qualify the direct per-pod
-Prometheus queue scrape and adapter rule before ramping. Exact install/metric/cohort gates: `scripts/diarization_eval/batch_install.md`. See `scripts/diarization_eval/capacity.md`
-for routing and the opt-in release overlay; verify caller reachability before
-cohort enablement.
-The lead-owned [Spot T4 apply packet](../runbooks/diarizer-batch-spot.md) adds a
-warm on-demand Deployment in the same batch release and shared Ready endpoints; its fleet
-apply and preemption qualification remain separate from a chart merge.
-Rollback: disable authoritative/sync flags first, set mode to `legacy`, then restore
-previous backend and diarizer image digests if needed. No stored-history reversal
-is automatic. Shared scorer instructions: `scripts/diarization_eval/README.md`.
+Deploy the additive diarizer image first, then a separate batch Helm release (`batch_main:app`, `DIARIZATION_V2_ENABLED=true`) on its own
+GPUs, then backend and pusher with all cutover flags off, then a separately reviewed cohort flag PR. `/v2/diarization` is reached only
+through the internal Gateway `/diarizer-batch` prefix. Production batch runs on the dedicated tainted T4 `diarizer-batch-pool`; verify
+caller reachability and the per-pod Prometheus queue scrape and adapter rule before ramping. Install/metric/cohort gates:
+`scripts/diarization_eval/batch_install.md`; routing: `scripts/diarization_eval/capacity.md`; scorer: `scripts/diarization_eval/README.md`;
+warm on-demand Deployment: [Spot T4 apply packet](../runbooks/diarizer-batch-spot.md). Rollback: disable authoritative/sync flags first, set
+mode to `legacy`, then restore previous backend and diarizer image digests if needed.
 
 ### Sync batch final-pass admission
 
@@ -133,95 +103,61 @@ Its wall/RTF scenarios remain unqualified until the lead fills the timing table.
 
 ### Protected record custody
 
-Under `to_go`, `go` or `to_python`, Python may finish native `record_pending`
-reservations for protected and external (`go_batch_external=true`) owners,
-even after the percentage closes. Admission checks the owner, conversation,
-privacy generation, canonical record identity and current seal, then claims
-the ledger with the jobs. Partial pages also check the parent ledger.
-Under `go` and `to_python`, only native results may append to the Python log.
-Ordinary sync and WAL fences remain in force. During `to_python`, ordinary
+Under `to_go`, `go` or `to_python`, Python may finish native `record_pending` reservations for protected and external
+(`go_batch_external=true`) owners, even after the percentage closes. Admission checks the owner, conversation, privacy generation, canonical
+record identity and current seal, then claims the ledger with the jobs; partial pages also check the parent ledger. Under `go` and
+`to_python`, only native results may append to the Python log. Ordinary sync and WAL fences remain in force. During `to_python`, ordinary
 Python admission and merge wait for sealed handback to complete.
 
-Protected owners require the allowlist and `GO_BATCH_NATIVE_RECORD_ROUTE=on`.
-`GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE=on` admits fresh sealed GPU captures in the external sync bucket.
-Before external cohort checks the caller waits up to 1.25 seconds for a shared control refresh.
-`GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED=false` disables this wait. Neither path may use an expired grant.
-With `GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their first claim after an authenticated native readiness probe.
-The pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding.
-Switch off to stop new claims. Keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies retain Go custody.
-Presence of `retained_without_transcription_at`, including null or false, stops Python Record admission and fallback. Pushd checks existing token transactions. Native publication and summary recheck the conversation. Finish, GPU grants and summary dispatch share the Postgres retention fence. Storage may still accept audio between checks.
+Protected owners require the allowlist and `GO_BATCH_NATIVE_RECORD_ROUTE=on`. `GO_BATCH_EXTERNAL_NATIVE_RECORD_ROUTE=on` admits fresh sealed
+GPU captures in the external sync bucket. Before external cohort checks the caller waits up to 1.25 seconds for a shared control refresh
+(`GO_BATCH_NATIVE_RECORD_WARM_RAMP_ENABLED=false` disables this wait). Neither path may use an expired grant. With
+`GO_BATCH_SESSION_NATIVE_RECORD=on`, live-only owners can enroll on their first claim after an authenticated native readiness probe; the
+pin, privacy marker and sealed claim commit together. BYOK requires validated registration and matching active funding. Switch off to stop
+new claims, but keep status available for marked jobs. A single request rejected with `503 epoch_sealed` hands back. Ambiguous replies
+retain Go custody.
 
-Late uploads keep receipts. Python rechecks retention through dispatch and projection.
-[Drain before tagging](../runbooks/retain-closed-captures.md#python-dispatch-drain).
+Presence of `retained_without_transcription_at`, including null or false, stops Python Record admission and fallback. Pushd checks existing
+token transactions. Native publication and summary recheck the conversation; Finish, GPU grants and summary dispatch share the Postgres
+retention fence. Storage may still accept audio between checks. Late uploads keep receipts. Python rechecks retention through dispatch and
+projection. [Drain before tagging](../runbooks/retain-closed-captures.md#python-dispatch-drain).
 
 ### Batch projection summary custody
 
-A completed batch-live projection with a landed transcript and no summary may
-arm `summary_due_at` in the same conversation commit. A valid numeric
-`summary_first_pending_at` at or before projection acceptance retains its
-original clock when the due field is missing. Invalid or future pending clocks
-use projection acceptance. Existing due clocks remain unchanged; expired creation or pending
-clocks do not acquire new debt. Row-level `summary_title_provenance` does not
-change `structured.title_provenance` or suppress later derived effects.
+A completed batch-live projection with a landed transcript and no summary may arm `summary_due_at` in the same conversation commit. A valid
+numeric `summary_first_pending_at` at or before projection acceptance retains its clock when the due field is missing; invalid or future
+pending clocks use projection acceptance. Existing due clocks remain unchanged; expired clocks do not acquire new debt. Row-level
+`summary_title_provenance` does not change `structured.title_provenance`.
 
-When the row has `finalization_job_id`, the projection reads that job in its
-transaction before any writes. Matching owner, conversation, positive revision,
-completed status, successful terminal outcome, completed fanout and no immutable
-BYOK obligation permit storing the internal `summary_projection_finalization`
-map with `job_id` and `revision` fields alongside the transcript and debt.
-A new job ID or revision restores the finalizer fence. Invalid ID types or
-embedded path separators refuse debt admission without aborting projection.
-Unbound records
-retain the pre-existing projection-debt policy without minting this proof;
-canonical orphan completion deliberately supports records without a finalizer.
-The ordinary lifecycle, privacy, manual, local-only and summary-budget guards
-still apply to both paths.
+When the row has `finalization_job_id`, the projection reads that job in its transaction before any writes. Matching owner, conversation,
+positive revision, completed status, successful terminal outcome, completed fanout and no immutable BYOK obligation permit storing the
+internal `summary_projection_finalization` map (`job_id`, `revision`) alongside the transcript and debt. A new job ID or revision restores
+the finalizer fence. Invalid ID types or embedded path separators refuse debt admission without aborting projection. Unbound records keep
+the projection-debt policy without minting this proof. Lifecycle, privacy, manual, local-only and summary-budget guards apply to both paths.
 
-`SUMMARY_PROJECTION_DEBT_ENABLED` defaults on. False stops new arming and pauses
-repair admission through stored proofs while retaining their debt metadata.
-Ordinary already-enqueued enrichment continues independently. Re-enabling
-restores proof admission only while the other eligibility and age guards pass;
-an aged residue requires fresh review, not a clock reset. The independent repair
-enablement remains unchanged. Projection adds no new task producer: repair and
-normal enrichment share the conversation-keyed outbox and its lease fences.
-
-See [the custody change note](changes/2026-11-18-batch-live-summary-custody.md)
-for the failure, read boundary and verification. No historical enrollment or
-runtime activation is implied by this contract.
+`SUMMARY_PROJECTION_DEBT_ENABLED` defaults on. False stops new arming and pauses repair admission through stored proofs while retaining
+their debt metadata; already-enqueued enrichment continues. Re-enabling restores proof admission only while the other eligibility and age
+guards pass; an aged residue requires fresh review, not a clock reset. Projection adds no task producer: repair and enrichment share the
+conversation-keyed outbox and its lease fences. See [the custody change note](changes/2026-11-18-batch-live-summary-custody.md).
 
 ### Dormant batch pull protocol
 
 `BATCH_PIPELINE_PYTHON_SCHEDULER_ENABLED=false` (restart-only, default true) runs only Go GPU flights: [activation and rollback](changes/2026-12-17-go-only-gpu-worker.md).
 
-[Batch pipeline worker](../batch-pipeline-worker.md) defines a separate default-off
-pull queue with 64 owner-hash scheduler shards and per-owner ordered result log.
-Its [stage profiler](../batch-pipeline-worker.md#stage-profiling-metrics-only) exposes
-content-free worker/IO/model and lease wall times, enabled by default in dev;
-profiling changes no admission, ordering, model precision or result semantics.
-The sync route selects it only with `BATCH_PIPELINE_ENABLED` plus owner
-allowlist/percentage; an atomic content-ledger protocol seal prevents a legacy
-twin. Admission rollback leaves accepted work draining with 20s heartbeats.
-Compute failures retain the ordered head and retry with a 600s backoff cap;
-historical dead heads can be redriven by authenticated internal RPC or owner
-polling. Privacy-fenced recovery is isolated without clearing deletion fences.
-Model VAD ends are cropped to the actual sample buffer, and ASR window clocks
-use the integer slice origin. When detected speech has no owned ASR words,
-the Parakeet worker retries once on the entire capture, as a single-item batch
-with 2s of synthetic silence on each edge (at least 8s total). This removes VAD
-cuts and core ownership from the retry; clocks are rebased to the original
-capture and synthetic-padding words are excluded. The padded retry must fit
-both 120s and the configured padded budget; larger units are retained whole
-for fenced legacy recovery, never truncated. Remaining empty ASR is an
-observable failure, never silence; safe reason/count diagnostics are specified
-in the [worker runtime](../../diarizer/batch_pipeline_runtime.md).
-The scheduler quarantines exhausted failures while preserving their audio and
-content claim. The default-off, owner-allowlisted fenced legacy recovery path
-is defined in [serving settings](../batch-pipeline-serving.md); the worker retry
-does not dispatch legacy STT or change its enablement.
-Late captures receive 202, retain their original clock and append after the
-committed tail; no unsupported 409 or capture-watermark regression occurs.
-Conversation projection, deletion, indexes READY and GPU qualification remain
-rollout gates. See [serving settings](../batch-pipeline-serving.md).
+[Batch pipeline worker](../batch-pipeline-worker.md) defines a separate default-off pull queue with 64 owner-hash scheduler shards and
+per-owner ordered result log. Its [stage profiler](../batch-pipeline-worker.md#stage-profiling-metrics-only) exposes content-free wall times
+only. The sync route selects the queue only with `BATCH_PIPELINE_ENABLED` plus owner allowlist/percentage; an atomic content-ledger protocol
+seal prevents a legacy twin. Admission rollback leaves accepted work draining with 20s heartbeats. Compute failures retain the ordered head
+and retry with a 600s backoff cap; historical dead heads can be redriven by authenticated internal RPC or owner polling. Privacy-fenced
+recovery is isolated without clearing deletion fences.
+
+Model VAD ends are cropped to the actual sample buffer, and ASR window clocks use the integer slice origin. When detected speech has no
+owned ASR words, the Parakeet worker retries once on the entire capture, as a single-item batch with 2s of synthetic silence on each edge
+(at least 8s total); clocks are rebased and synthetic-padding words are excluded. The padded retry must fit both 120s and the configured
+padded budget; larger units are retained whole for fenced legacy recovery, never truncated. Remaining empty ASR is an observable failure,
+never silence ([worker runtime](../../diarizer/batch_pipeline_runtime.md)). The scheduler quarantines exhausted failures while preserving
+their audio and content claim; [serving settings](../batch-pipeline-serving.md) own the default-off legacy recovery path. Late captures
+receive 202, retain their original clock and append after the committed tail; no unsupported 409 or capture-watermark regression occurs.
 
 ### Dark batch-worker GPU and compaction boundaries (PR 21674)
 
@@ -256,25 +192,15 @@ selection; the lead owns deployment and live contention qualification.
 
 ### Batch projection contention and replay
 
-`BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED=false` is a dark control on integration.
-When it and `BATCH_PIPELINE_SERVING_ENABLED=true` are enabled, the authenticated
-batch metrics route only refreshes queue gauges on the database executor. It no
-longer runs cleanup, enrichment repair, lease recovery, ordered merge or projection
-on each scrape. The supervised serving loop and explicit reconcile RPC retain those
-obligations, including after admission rollback. Without the serving switch, the
-metrics route retains its legacy drain so this control cannot silently remove the
-only configured drain. Replica/revision overlap still requires Firestore fences and
-owner claims; this control does not serialize the remaining reconcilers.
+`BATCH_PIPELINE_READ_ONLY_METRICS_ENABLED=false` is a dark control on integration. When it and `BATCH_PIPELINE_SERVING_ENABLED=true` are
+enabled, the authenticated batch metrics route only refreshes queue gauges on the database executor; the supervised serving loop and
+explicit reconcile RPC own cleanup, repair, lease recovery, merge and projection, including after admission rollback. Without the serving
+switch the metrics route retains its legacy drain. Replica/revision overlap still requires Firestore fences and owner claims.
 
-`BATCH_PIPELINE_PROJECTION_TIMING_ENABLED=false` independently enables static,
-content-free `event=batch_projection_phase` start/finish/error logs around read,
-assignment, bridge, private playback, enrichment scheduling, accounting, completion
-and publication. Durations use the monotonic clock. No owner, segment, conversation,
-payload, or exception message is logged. A started phase without its terminal event
-helps locate a stalled RPC or process shutdown; it is not a completed latency sample.
-First-summary eligibility is permanent and remains independent of batch admission
-rollback. Debt repair retains its separate control.
-These controls do not bypass predecessor ordering or the all-sibling completion fence.
+`BATCH_PIPELINE_PROJECTION_TIMING_ENABLED=false` independently enables content-free `event=batch_projection_phase` start/finish/error logs
+per projection phase on the monotonic clock. No owner, segment, conversation, payload, or exception message is logged. A started phase
+without its terminal event helps locate a stalled RPC; it is not a completed latency sample. First-summary eligibility and debt repair stay
+independent of batch admission rollback. These controls do not bypass predecessor ordering or the all-sibling completion fence.
 
 `BATCH_PIPELINE_PROJECTION_CONTENTION_ENABLED=false` is the dark default on every serving role.
 Enable it on integration to coalesce concurrent projection per owner using an advisory Redis
@@ -307,41 +233,28 @@ HTTP 422 adds an optional, fixed `X-Omi-Session-Rejection-Detail` for
 [diagnostics](changes/2026-12-19-go-session-422.md). Sync still returns 503
 with `Retry-After: 30`.
 
-For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at
-flight admission. Every enforced ASR microbatch and recovery dispatch uses
-`POST /internal/batch/compute/recheck` with the same lease identity. A missing
-decision holds the work. A recheck cannot authorize an unpaid reservation.
-The worker reads the lease language for generation-pinned session WAVs under
-`batch-pipeline/<namespace>/session-staging/owners/<sha256(owner)>/<segment>/audio`
-and the legacy `sessions/<segment>/audio` suffix.
+For Go session GPU leases, call `POST /internal/batch/compute/authorize` once at flight admission. Every enforced ASR microbatch and
+recovery dispatch uses `POST /internal/batch/compute/recheck` with the same lease identity. A missing decision holds the work, and a recheck
+cannot authorize an unpaid reservation. The worker reads the lease language for generation-pinned session WAVs under
+`batch-pipeline/<namespace>/session-staging/owners/<sha256(owner)>/<segment>/audio` and the legacy `sessions/<segment>/audio` suffix.
 
-Deploy workerd with both recheck and authorized GPU defer before Python workers.
-Roll back the workers first. A funding hold or missing decision stops ASR. Only
-transport and 5xx failures get up to two short recheck retries while the lease
-allows. A denial or 404 stops dispatch immediately. Never repeat authorization.
+Deploy workerd with both recheck and authorized GPU defer before Python workers. Roll back the workers first. A funding hold or missing
+decision stops ASR. Only transport and 5xx failures get up to two short recheck retries while the lease allows. A denial or 404 stops
+dispatch immediately. Never repeat authorization.
 
-For a live authorized Go `gpu` reservation, `defer` clears the grant and token,
-refunds the attempt and retains audio in `pending` without adding a paid call.
-The worker passes the policy delay or 60 seconds for a held dispatch. A fresh
-claim and grant are required. Initial, ungranted Go deferrals use ordinary
-release and keep the claim attempt. Deletion and privacy refusal are terminal
-for this dispatch and block both authorized defer and retryable GPU failure.
+For a live authorized Go `gpu` reservation, `defer` clears the grant and token, refunds the attempt and retains audio in `pending` without
+adding a paid call. The worker passes the policy delay or 60 seconds for a held dispatch, and a fresh claim and grant are required. Initial,
+ungranted Go deferrals use ordinary release and keep the claim attempt. Deletion and privacy refusal are terminal for this dispatch and
+block both authorized defer and retryable GPU failure.
 
-On a 409 from authorized defer (including older workerd), the worker requests
-a retry via `fail` with the same token and no terminal evidence. This consumes
-an attempt and uses Go's bounded failure backoff. At the cap it can dead-letter.
-The worker logs a failed settlement. An authorized lease left unsettled can
-still expire failed and count as paid for platform-funded work.
+On a 409 from authorized defer (including older workerd), the worker requests a retry via `fail` with the same token and no terminal
+evidence. This consumes an attempt and uses Go's bounded failure backoff; at the cap it can dead-letter. An authorized lease left unsettled
+can still expire failed and count as paid for platform-funded work.
 
-The Python scheduler's GPU refusals use a durable backoff of 30, 60, 120, 240 then 300
-seconds, while honoring longer policy retry delays through 24 hours. Both the
-initial admission and the pre-ASR recheck retain those delays. A successful
-authorization alone does not reset the streak; a completed worker result does.
-Refusals refund the provider attempt and retain audio. Shutdown/GPU-abort refunds
-do not increment the streak. Unevaluated authority removes a stale prior allow
-and stays BLIND. The worker's explicit metrics registry exposes fixed
-`admission_policy_deferred` and `admission_unevaluated_deferred` event counts
-only after a fenced defer commits; no identities or dynamic reason labels.
+The Python scheduler's GPU refusals use a durable backoff of 30, 60, 120, 240 then 300 seconds, while honoring longer policy retry delays
+through 24 hours. A completed worker result resets the streak; a successful authorization alone does not. Refusals refund the provider
+attempt and retain audio. Unevaluated authority removes a stale prior allow and stays BLIND. `admission_policy_deferred` and
+`admission_unevaluated_deferred` count only after a fenced defer commits.
 
 ### Dark worker empty-ASR silence disposition
 
@@ -361,21 +274,11 @@ or paid-call authorization. Rollback sets the worker flag to `false`.
 `omi_fallback_event` records `batch` → `none` / `recovered` at the same boundary.
 
 Private user rollout membership on Cloud Run, listen and pusher uses the shared
-[Firestore cohort cache](../runbooks/rollout-cohorts.md). `OMI_ENV_STAGE` selects the
-separate dev/prod membership maps in the customer data plane. Cloud Run manifests
-omit private UID keys so live env survives a merge; Helm keeps every legacy
-allowlist until a separate removal PR after live seed and verification.
-OIDC sync tasks and delayed inline sync work await the first/expired cohort read
-before selecting lineage routing. Dream pass and model-turn admission, pusher
-shadow finalization and
-live-demand handovers also warm membership before deciding; warm checks make
-zero reads. Live audio archive snapshots each phase decision for an admitted connection
-to avoid packet gaps at cache expiry; cohort changes apply to that archive
-connection on reconnect. Membership changes do not require a Helm env override. Seed the intended members
-in their original environment before deploying the cohort-aware image and its
-matching manifest/chart together. Preserve dev absent-lineage allow-all and
-the live iMessage policy. Cutover order is seed, verify, switch reads, then
-remove env in a separate PR.
+[Firestore cohort cache](../runbooks/rollout-cohorts.md). `OMI_ENV_STAGE` selects the separate dev/prod membership maps in the customer data
+plane. Cloud Run manifests omit private UID keys so live env survives a merge; Helm keeps every legacy allowlist until a separate removal
+PR. OIDC sync tasks, delayed inline sync work, Dream pass and model-turn admission, pusher shadow finalization and live-demand handovers
+await the cohort read before deciding; warm checks make zero reads. Live audio archive admission is snapshotted per connection. Preserve dev
+absent-lineage allow-all and the live iMessage policy. Cutover order is seed, verify, switch reads, then remove env in a separate PR.
 
 ### Deterministic batch worker validation disposition
 
@@ -417,25 +320,19 @@ See [source reuse rollout and compatibility](../runbooks/sync-source-reuse.md).
 
 ### Batch worker artifact IO and fenced publication
 
-The dedicated worker prepares a lane's first fetch/decode before acquiring the
-GPU lock, within one shared 1800-admitted-audio-second budget across pump lanes.
-Oversize units retain ordinary locked decode. Prepared audio, language and
-capture-stream context belong to the exact lease attempt; a replacement attempt
-cannot consume an older context. Stop and lost renewal cancel queued preparation
-and drain bounded running IO before renewal ends. The waiting-lane watcher is
-joined before GPU dispatch; a dispatched bounded chain drains normally.
-The lease fence refunds cancelled waiting attempts even after renewal recovers.
+The worker prepares a lane's first fetch/decode before acquiring the GPU lock, within one shared 1800-admitted-audio-second budget across
+pump lanes; oversize units keep locked decode. Prepared audio, language and capture-stream context belong to the exact lease attempt; a
+replacement attempt cannot consume an older context. Stop and lost renewal cancel queued preparation and drain bounded running IO before
+renewal ends. The lease fence refunds cancelled waiting attempts even after renewal recovers.
 
-The calling thread keeps exclusive ownership of model calls and CUDA quiescence.
-After GPU release, the worker renews through encrypted persistence and fenced publication.
-Each result must finish writing before publication. Per-unit errors retain retry and recovery.
-Fatal CUDA and SIGTERM drain outstanding IO. The shared pool uses
-`BATCH_PIPELINE_WORKER_IO_CONCURRENCY=5` (Helm `worker.ioConcurrency`). Set `1` and restart
-for serial IO without preparation. Restore the prior image with `3` for the previous overlap.
+The calling thread keeps exclusive ownership of model calls and CUDA quiescence. After GPU release, the worker renews through encrypted
+persistence and fenced publication. Each result must finish writing before publication. Per-unit errors retain retry and recovery. Fatal
+CUDA and SIGTERM drain outstanding IO. The shared pool uses `BATCH_PIPELINE_WORKER_IO_CONCURRENCY=5` (Helm `worker.ioConcurrency`). Use `1`
+and restart for serial IO without preparation, or restore the prior image with `3` for the previous overlap.
 
-Retry-to-ready wakeups emit `requeued`. Only worker failures count as `retry`. Fenced completion reports capture seconds for success and silence.
-CPU-only strict-VAD shadow measures CPU cost and strict-silent/Pyannote-nonempty disagreements without changing GPU calls, dispositions, wire format or schema.
-See the [worker runtime](../../diarizer/batch_pipeline_runtime.md) and [worker contract](../batch-pipeline-worker.md) for rollback.
+Retry-to-ready wakeups emit `requeued`. Only worker failures count as `retry`. Fenced completion reports capture seconds for success and
+silence. The CPU-only strict-VAD shadow never changes GPU calls, dispositions, wire format or schema. See the [worker
+runtime](../../diarizer/batch_pipeline_runtime.md) and [worker contract](../batch-pipeline-worker.md) for rollback.
 
 ### Batch upload intake silence
 
@@ -477,104 +374,49 @@ Details: [worker runtime](../../diarizer/batch_pipeline_runtime.md).
 
 ### Independent language-guarded batch recovery
 
-The worker's `unsupported_language` handoff covers unsupported and unknown
-language routes; Parakeet never runs on those windows. CPU quarantine recovery
-uses Modulate, then at most one independent Soniox async `stt-async-v6` attempt
-when Modulate returns valid empty or fails. Shadow recovery preserves the typed
-worker reason and uses the same independent route and measured disposition,
-without writing transcripts or user usage. This does not change general
-prerecorded/PTT routing. No existing exact-window legacy transcript adapter is
-available here; a live preview cannot substitute for the transcript of record.
+Unsupported and unknown language routes hand off as `unsupported_language`; Parakeet never runs on those windows. CPU quarantine recovery
+uses Modulate, then at most one independent Soniox async `stt-async-v6` attempt when Modulate returns valid empty or fails. Shadow recovery
+uses the same route and measured disposition without writing transcripts or user usage. General prerecorded/PTT routing is unchanged, and a
+live preview cannot substitute for the transcript of record. The [language recovery runbook](../runbooks/batch-language-recovery.md) owns
+receipts, costs, the exact-scope redrive, stop conditions and rollback.
 
-Only two validated empty recognizers and fewer than 512 original 16 kHz samples
-(32 ms strict VAD) authorize silence. Zero-VAD guarded windows also require both
-recognizers. Unknown VAD, either provider error, a full positive frame, or words
-contradicting zero VAD retain custody. Receipts include provider, outcome, word
-count (null for unobserved) and original measured VAD seconds; T2 retains the
-maximum prior/new measured held value. A later CPU zero cannot erase positive
-worker evidence; per-provider receipts still retain their own local measurements.
-The retained census also gates silence and saved-silence settlement/replay.
-This applies to ordinary recovery, paid redrive, silent-only/terminal operator
-disposition and shadow settlement/reaping. A validated saved result supplies its
-measurement to the atomic fence; prior positive speech is never cleared by a
-later zero. Ordinary VAD-only silence needs a measured zero, and guarded units
-cannot bypass independent recovery through the legacy no-provider tools.
-The 32 ms boundary is a conservative Silero frame-resolution
-proposal supported by synthetic tests, not labeled evidence about held audio.
+- **Silence evidence.** Only two validated empty recognizers and fewer than 512 original 16 kHz samples (32 ms strict VAD) authorize
+  silence. Zero-VAD guarded windows also require both recognizers. Unknown VAD, either provider error, a full positive frame, or words
+  contradicting zero VAD retain custody. Receipts include provider, outcome, word count (null for unobserved) and original measured VAD
+  seconds; T2 retains the maximum prior/new held value, so a later CPU zero cannot erase positive worker evidence. This census gates
+  ordinary recovery, paid redrive, operator disposition, saved-silence replay and shadow settlement/reaping. Guarded units cannot bypass
+  independent recovery through the legacy no-provider tools.
+- **Switch.** `BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED` defaults on in code; explicit deployment overrides still apply, and
+  both dev/prod CPU recovery manifests are off under ruling 404ca5. The worker chart pins `worker.independentLanguageRecoveryEnabled=false`;
+  an approved config change must align both controls ([rollout note](changes/2026-12-18-independent-language-recovery-rollout.md)). Provider
+  attempts that exhaust candidates with `empty_validated` enter quarantine `held`. Either `worker_failure.reason` or
+  `stt_route.provider_reason` equal to `unsupported_language` identifies a guarded job. `false` restores immediate worker `failed_held` and
+  stops new Soniox calls without substituting another Modulate attempt.
+- **Spend.** `BATCH_PIPELINE_INDEPENDENT_RECOVERY_MAX_SECONDS` defaults to 60 and can only lower that hard per-unit cap. Company-funded
+  allowance, privacy, original ledger and single paid-intent fences apply. Recovery HTTP requests have at most three attempts with 1s/2s
+  backoff within the 120s deadline. A paid transcription POST retries only an explicit 429 refusal; a transport error or 5xx on it is
+  uncertain and remains held. Uploads and reads may retry transient 429/5xx/transport errors; polls keep the same transcription id.
+  Credit/authentication refusals and malformed responses do not retry.
+- **Epochs.** The result may register its artifact only under the running epoch-3 Soniox intent for the guarded Modulate route; legacy
+  multilingual redrive retains its epoch-2 contract. Both require the current privacy generation, owner and exact intent token. Existing
+  held units require an explicit new `--independent-language --paid-epoch 3` plan digest. Epoch 1 and any spent Modulate epoch 2 remain
+  immutable evidence; an automatic Soniox claim forbids another operator Soniox call.
+- **Key.** `config/prerecorded_stt.py` owns the Soniox model/key requirement for runtime and deployment validation. A missing
+  `SONIOX_API_KEY` refuses before the independent claim and cannot consume that attempt; the GPU worker never receives it. Temporary vendor
+  resources have best-effort cleanup and may persist to the documented 30-day expiry after a crash.
 
-`BATCH_PIPELINE_INDEPENDENT_LANGUAGE_RECOVERY_ENABLED` defaults on in code;
-explicit deployment overrides still apply. Unsupported-language provider attempts
-that exhaust candidates with `empty_validated` enter quarantine `held` for bounded
-recovery. Either `worker_failure.reason` or `stt_route.provider_reason` equal to
-`unsupported_language` identifies a guarded job. `false` restores immediate
-worker `failed_held` and stops new Soniox calls without substituting another
-Modulate attempt.
-`BATCH_PIPELINE_INDEPENDENT_RECOVERY_MAX_SECONDS` defaults to 60 and can only
-lower that hard per-unit cap. Company-funded allowance, privacy, original
-ledger and single paid-intent fences apply. Recovery HTTP requests have at most
-three attempts with 1s/2s backoff within the existing 120s deadline. A paid
-transcription POST retries only an explicit 429 refusal; a transport error or
-5xx on that POST is uncertain and remains held. Uploads and reads may retry
-transient 429/5xx/transport errors; polls keep the same transcription id.
-Credit/authentication refusals and malformed responses do not retry. The result
-may register its artifact only under the running epoch-3 Soniox intent
-for the language-guarded Modulate recovery route. Legacy multilingual redrive
-retains its epoch-2 contract. Both paths require the current privacy generation,
-owner and exact intent token; enabling independent recovery does not require the
-legacy multilingual flag.
+When strict CPU VAD finds no spans in a guarded window longer than the 60-second limit, recovery records an `independent_duration_limit`
+refusal and enters `failed_held` before any paid start. Encrypted audio, worker VAD evidence and the maximum held speech census remain
+intact; no words, silence or no-recoverable-speech result is invented. Successful upload siblings may complete as partial. The paid-redrive
+tool requires a previously started intent and cannot adopt this no-spend refusal. The refusal rechecks the immutable audio URI and the
+inspector's 0.1-second job-duration tolerance transactionally. A disabled setting, lower runtime cap or temporary allowance refusal for an
+otherwise eligible window keeps retrying.
 
-When strict CPU VAD finds no spans in a guarded window longer than the fixed
-60-second independent limit, recovery records an `independent_duration_limit`
-refusal and enters `failed_held` before any paid start. This stops repeated
-downloads and inspections of an impossible prepared intent. Encrypted audio,
-worker VAD evidence and the maximum held speech census remain intact; no words,
-silence or no-recoverable-speech result is invented. Successful upload siblings
-may complete as partial while this audio remains retained for a separately
-reviewed recovery plan. The existing paid-redrive tool requires a previously
-started intent and cannot adopt this no-spend refusal; the independent duration
-limit still applies. This custody change does not transcribe those longer units.
-The refusal records the validated WAV duration, checks the same immutable audio
-URI, and rechecks the inspector's 0.1-second job-duration tolerance transactionally.
-A disabled recovery setting, lower runtime cap or temporary allowance refusal
-for an otherwise eligible window keeps its existing retry behavior.
-
-A retained-audio manifest that fails structural validation (not JSON, a
-malformed shape, binding mismatch, no references, a reference without its
-owner-scoped path or generation, an empty or overlapping slice, or a slice
-beyond its source or capture) can never materialize, so a retry rereads the
-same bytes. Recovery records an `invalid_retained_manifest` refusal and enters `failed_held` before
-any paid start, and the delivery answers 2xx. The unit leaves the recovery
-candidate set, so neither a Cloud Tasks retry nor the sweep re-wakes it. The
-manifest and its sources stay in place. A changed source digest, a reference
-outside the configured buckets, or any other download error keeps its existing
-retry behavior.
-
-The Soniox incremental public-rate estimate is $0.000556/20 s or $0.001667/60 s; actual
-token-based vendor billing is authoritative. Temporary vendor resources have
-best-effort cleanup and may persist to documented 30-day expiry after a crash.
-
-`config/prerecorded_stt.py` owns the Soniox model/key requirement shared by
-runtime and deployment validation. The CPU recovery audience requires a bound
-`SONIOX_API_KEY` when this path is enabled. A missing key refuses before the
-independent claim; it cannot consume that attempt. Both
-dev/prod CPU recovery manifests and code remain off under ruling 404ca5.
-The worker chart also pins `worker.independentLanguageRecoveryEnabled=false`,
-keeping the separately deployed reader aligned. The approved config change must
-align both controls; no new Soniox credential is exposed to the GPU worker.
-Approval and canary plan: [rollout note](changes/2026-12-18-independent-language-recovery-rollout.md).
-
-The serving coordinator awaits Soniox requests and polling outside the shared
-sync executor, using the shared async STT client and releasing its semaphore
-between requests. Short fenced continuations use the existing executor; no
-transaction stays open across the independent provider wait. The private
-operator CLI retains a synchronous driver in its own process.
-
-Existing held units require an explicit new `--independent-language --paid-epoch 3`
-plan digest. Epoch 1 and any spent Modulate epoch 2 remain immutable evidence;
-an automatic Soniox claim forbids another operator Soniox call. Deploy this CPU
-role and the operator CLI from the reviewed source, not just the GPU worker.
-See [language recovery runbook](../runbooks/batch-language-recovery.md) for costs,
-receipts, exact-scope redrive, stop conditions and rollback.
+A retained-audio manifest that fails structural validation (not JSON, malformed shape, binding mismatch, no references, a reference without
+its owner-scoped path or generation, an empty or overlapping slice, or a slice beyond its source or capture) records an
+`invalid_retained_manifest` refusal and enters `failed_held` before any paid start; the delivery answers 2xx and nothing re-wakes the unit.
+The manifest and its sources stay in place. A changed source digest, a reference outside the configured buckets, or any other download error
+keeps its retry behavior.
 
 ### Sync upload tail GPU priority
 
@@ -632,7 +474,7 @@ Once the six-hour job sweep repairs a `provider_running` row, both sweeps retry 
 Each sweep attempts up to `BATCH_PIPELINE_RECOVERY_DISPATCH_BATCH_SIZE` candidates across cohorts
 (1–64, default 16 even for malformed input). Held rows and dispatch errors count against the budget.
 The global query cursor and rotating allowlisted cohorts keep later work discoverable.
-Set the batch size to 1 to restore the former all-admitted dispatch rate. `RecoveryStore.start` still fences paid intent
+`RecoveryStore.start` still fences paid intent
 and ordered merge controls per-owner result order.
 
 A quarantined unit with recovery state `held`, `prepared`, or `running` polls
@@ -641,155 +483,84 @@ Terminal quarantine states such as `failed_held` report `failed`.
 Privacy-blocked polls, uploads and re-uploads of purged units
 (`erased_receipt.py`) get 409 `sync_batch_privacy_blocked`.
 
-`BATCH_PIPELINE_RECOVERY_TASKS_ENABLED` defaults to `true`. The 20-second
-serving reconciliation loop prepares the existing fenced recovery intent and
-queues a named HTTP task on `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` (falling back
-to `SYNC_TASKS_QUEUE` when unset), using `SYNC_TASKS_INVOKER_SA`. Production
-integration declares `batch-quarantine-recovery`; the existing backend deploy
-action reads its queue settings from the production ops file before the integration revision. It allows 64 concurrent
-dispatches, eight dispatches/second and five attempts. This keeps accepted-work
-recovery independent of legacy sync queue saturation without changing the paid
-intent or provider budget. Dev retains its existing queue. To roll back queue
-isolation, clear `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` on integration; keep
-request-based recovery enabled. Queued wakes in either queue remain fenced.
-The maintenance leader can also hand recently admitted, still-held units to the same recovery path
-oldest first. Set `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) and admit the account to `recovery_fresh_dispatch` to enable this pass. The optional `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to the seven-day held expiry, draining older work in batches of one eighth the configured dispatch size; both windows default to off while the ordinary sweep keeps serving other units. Past the catch-up window the sweep parks a dormant `held` unit (`quarantine_parked`), except a language-guarded unit with no recovery attempt, a recovery-enabled policy and staged input that still exists (#27930), which it dispatches, since language recovery is still its path (#28410). `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED` (default off) with `_OWNERS` (uids or `*`) or `_UNITS` returns such parked units to `quarantined`/`held` with a fresh held deadline, one eighth of a dispatch pass at a time; see [language recovery](../runbooks/batch-language-recovery.md#parked-never-attempted-units). `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED` (default off) with `_OWNERS` (`sha256(uid)[:12]` tags or `*`) or `_UNITS` and `_MAX_PER_HOUR` (default 200) returns parked, never-attempted non-language `empty_asr` holds to `quarantined`/`held`; see [parked empty_asr recovery](../runbooks/batch-language-recovery.md#parked-non-language-empty_asr-units).
+`BATCH_PIPELINE_RECOVERY_TASKS_ENABLED` defaults to `true`. The 20-second serving loop prepares the fenced recovery intent and queues a
+named HTTP task on `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` (falling back to `SYNC_TASKS_QUEUE` when unset), using `SYNC_TASKS_INVOKER_SA`.
+Production integration declares `batch-quarantine-recovery` (64 concurrent dispatches, eight/second, five attempts), so legacy sync
+saturation cannot block recovery; dev uses its own queue. To roll back queue isolation, clear `BATCH_PIPELINE_RECOVERY_TASKS_QUEUE` on
+integration.
 
-The target is `BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE` (integration's own HTTPS
-origin, declared separately from the worker audience in dev and prod) plus
-`/v2/batch-pipeline/recover-quarantine`; the audience must be an HTTPS origin.
-The handler awaits the sole provider call and result persistence before replying,
-so ordinary Cloud Run revision draining sees an active request. Background sweeps
-enqueue prepared work or reconcile running artifacts. Any dispatch failure
-(including missing configuration or a lost enqueue acknowledgement) falls back
-to inline recovery with the same token. The task and inline path race through
-the same transactional start fence, so at most one can invoke paid STT. The
-shared fallback metric records this degraded inline execution. A disabled
-handler host or owner cohort returns retryable HTTP 503, never a successful ack.
-Each prepared intent has at most one outstanding wake task. The sweep leases a
-wake on the job (`recovery_wake`, default 600 seconds,
-`BATCH_PIPELINE_RECOVERY_WAKE_LEASE_SECONDS`) and names the task by intent token
-and wake sequence (`-w<seq>`); while the lease is live the sweep reports
-`pending` and enqueues nothing. At lease expiry the sweep probes the previous
-task (`named_task_exists`, BASIC view): a task still waiting in a saturated queue
-keeps its lease, and only an authoritative NotFound mints the next sequence.
-Three consecutive failed probes mint one anyway, so a broken probe cannot strand
-the intent. A delivery of that same wake that leaves the intent
-prepared, or a failed enqueue, re-arms a 120-second wake; a stale delivery never
-shortens a newer wake. `0` restores the legacy two-minute wake-name generation on
-every sweep. Neither path authorizes a second provider call. Existing privacy, lease, content ownership and intent-token
-fences apply to every delivery, including duplicates and admission rollback.
+The maintenance leader can also hand recently admitted, still-held units to the same path, oldest first:
 
-Integration declares a 3,600-second Cloud Run request timeout in both manifests,
-above the 1,500-second task dispatch deadline and application path timeout.
-Modulate has a 300-second client budget. If the application returns 504,
-cancelling the ASGI await does not stop its executor thread: that thread may
-still persist the result while its instance survives. A retry adopts the same
-`running` token and only reconciles artifacts; it never starts a second paid
-call. Ordinary drain protection ends with the request; a timeout followed by
-instance death can still leave uncertain work held (including the existing
-900-second abandonment fence). This is not permission to reset the token.
+- `BATCH_PIPELINE_RECOVERY_FRESH_WINDOW_SECONDS` (60 seconds to six hours) plus account admission to `recovery_fresh_dispatch` enable this
+  pass. `BATCH_PIPELINE_RECOVERY_CATCHUP_WINDOW_SECONDS` must exceed the fresh window and may extend to the seven-day held expiry, draining
+  older work in batches of one eighth the dispatch size. Both default to off; the ordinary sweep keeps serving other units.
+- Past the catch-up window the sweep parks a dormant `held` unit (`quarantine_parked`), except a language-guarded unit with no recovery
+  attempt, a recovery-enabled policy and staged input that still exists, which it dispatches.
+- `BATCH_PIPELINE_PARKED_LANGUAGE_RECOVERY_ENABLED` (default off) with `_OWNERS` (uids or `*`) or `_UNITS` returns such parked units to
+  `quarantined`/`held` with a fresh held deadline, one eighth of a dispatch pass at a time; see [language
+  recovery](../runbooks/batch-language-recovery.md#parked-never-attempted-units).
+- `BATCH_PIPELINE_PARKED_EMPTY_ASR_RECOVERY_ENABLED` (default off) with `_OWNERS` (`sha256(uid)[:12]` tags or `*`) or `_UNITS` and
+  `_MAX_PER_HOUR` (default 200) returns parked, never-attempted non-language `empty_asr` holds to `quarantined`/`held`; see [parked
+  empty_asr recovery](../runbooks/batch-language-recovery.md#parked-non-language-empty_asr-units).
 
-Kill switch: set `BATCH_PIPELINE_RECOVERY_TASKS_ENABLED=false` to restore inline
-sweeping. Already enqueued tasks still use the same intent fence. No historical
-`failed_held` intent is reset. An exceptional instance kill can still leave an
-uncertain paid call held; this requires provider result reconciliation or an
-explicit new epoch, never blind retry. Do not weaken the quarantine-to-completion
-gate or exclude censored held work to hide this residual obligation.
+The target is `BATCH_PIPELINE_RECOVERY_TASK_AUDIENCE` (integration's own HTTPS origin, separate from the worker audience) plus
+`/v2/batch-pipeline/recover-quarantine`. The handler awaits the sole provider call and result persistence before replying. Any dispatch
+failure falls back to inline recovery with the same token through the same transactional start fence, so at most one path can invoke paid
+STT; the shared fallback metric records it. A disabled handler host or owner cohort returns retryable HTTP 503, never a successful ack.
+Privacy, lease, content ownership and intent-token fences apply to every delivery.
+
+Each prepared intent has at most one outstanding wake task. The sweep leases a wake on the job (`recovery_wake`, default 600 seconds,
+`BATCH_PIPELINE_RECOVERY_WAKE_LEASE_SECONDS`) and names the task by intent token and wake sequence (`-w<seq>`); a live lease reports
+`pending` and enqueues nothing. At expiry the sweep probes the previous task (`named_task_exists`, BASIC view): only an authoritative
+NotFound, or three consecutive failed probes, mints the next sequence. A delivery of that same wake that leaves the intent prepared, or a
+failed enqueue, re-arms a 120-second wake; a stale delivery never shortens a newer wake. `0` restores the legacy two-minute wake-name
+generation on every sweep.
+
+Integration declares a 3,600-second Cloud Run request timeout in both manifests, above the 1,500-second task dispatch deadline; Modulate has
+a 300-second client budget. After an application 504 the executor thread may still persist the result; a retry adopts the same `running`
+token and only reconciles artifacts, never a second paid call. Instance death can leave uncertain work held (including the 900-second
+abandonment fence). That is not permission to reset the token: it requires provider result reconciliation or an explicit new epoch, never
+blind retry.
+
+Kill switch: `BATCH_PIPELINE_RECOVERY_TASKS_ENABLED=false` restores inline sweeping; enqueued tasks still use the same intent fence and no
+historical `failed_held` intent is reset.
 
 ### Projection discovery progress
 
-`BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED` defaults to `true` (kill switch:
-`false` restores oldest-100 discovery). Assignment and async follow-ups each
-advance their own bounded 100-row keyset scan. Assignment scans pending
-results; async follow-ups scan persisted/ready results by default. The cursor
-uses `(committed_at, document ID)`, so equal timestamps
-and deletion of the cursor row cannot pin a page. End-of-scan wraps to the head;
-restart begins at the head without dropping any durable obligations. Follow-ups
-launch the whole bounded page before fetching the next one. Discovery order is
-only a hint: existing transactional predecessor, privacy, all-sibling readiness,
-receipt replay and paid-intent fences remain authoritative.
+The [serving doc](../batch-pipeline-serving.md#projection-discovery-progress) owns the scan, page-sharing and hold-hint rules. Switches, all
+default `true`:
 
-`BATCH_PIPELINE_PROJECTION_FOLLOWUP_PAGE_ENABLED` defaults to `true`.
-Follow-up discovery uses only the persisted/ready result page, plus one job
-read per receipt for its pinned policy. It no longer fetches each result twice
-after the query. Synchronous receipts are filtered before queueing so they
-cannot delay async recovery wakeups. Legacy unpinned policies still use the
-existing privacy-aware resolution; execution rechecks policy and receipt
-fences. Setting the switch to `false` restores the mixed page and
-per-candidate reads. Pagination's separate kill switch still controls rotation.
-Pending partial assignments and quarantine-held rows do not enter the finish
-page; recovery and repair still return them through pending assignment to
-persisted/ready. Unchanged finishable receipts are retried each cycle: a sibling
-or destination can unblock them without changing their own result version.
-Already-ready siblings in one discovered page share a content-completion
-probe for their exact immutable binding. With the default-on
-`BATCH_PIPELINE_FOLLOWUP_EARLY_COALESCE_ENABLED`, a duplicate can skip the
-read-only session check after a successful same-process, same-page probe.
-Its ready receipt and pinned policy must match, the first live deletion and
-privacy walk must cover all of its inputs and outputs, and a fresh privacy
-token must match the token revision in that walk. The proof expires within
-60 seconds. Any uncertainty runs the full check. Set the switch to `false`
-to restore the original check order. Persisted rows still finish their own
-side effects and probe completion. Failed/cancelled probes clear their marker. Each new
-discovery page gets a fresh probe; an older page keeps its marker until its
-queued/running rows finish. Priority/owed recovery work bypasses sharing,
-including owed rows also found by discovery or woken before their probe. Thus an
-unchanged ready row gets a fresh probe each cycle even when its dependency
-changed elsewhere. No cooldown or version cache is used. When the existing
-quarantine-hold transaction finds a quarantined sibling, it uses its existing
-read set to settle all matching ready siblings' discovery hints together.
-It verifies their full binding, owner and segment identity before any write;
-persisted side effects and receipt payloads are untouched. This prevents ready
-siblings leaving discovery one per later pass. The same kill switch restores
-single-row hold hints as well as independent completion probes.
-With the default-on `BATCH_PIPELINE_PROJECTION_HOLD_UNCHANGED_SKIP_ENABLED`,
-the hold leaves an already-ready row with a finite follow-up due stamp
-unwritten unless its state, finish clock or backoff step would change, and a
-repair of those keeps the stamp: a stamp at or before now is already due and a
-later one is a deferral. A sibling hint without a job bound to the upload
-makes the precheck take the full path. `false`
-restores the unconditional update. With the default-on
-`BATCH_PIPELINE_FOLLOWUP_SIBLING_PRECHECK_ENABLED`, a periodically discovered
-attempt on a ready async row returns `incomplete` before its session check when
-sibling hints show that accounting would stop and the hold would write
-nothing. Same-page siblings share one verdict per binding, wakes and owed or
-outbox attempts never use it, and the exit seeds no durable due-clock
-preimage. While the durable follow-up due clock is active the precheck stands
-down, so the full path defers the row from its validated snapshot. `false`
-restores the full attempt (#27410).
+- `BATCH_PIPELINE_PROJECTION_PAGINATION_ENABLED`: assignment (pending results) and async follow-ups (persisted/ready results) each advance a
+  bounded 100-row keyset scan on `(committed_at, document ID)`, wrapping at the end. `false` restores oldest-100 discovery. Discovery order
+  is only a hint: transactional predecessor, privacy, all-sibling readiness, receipt replay and paid-intent fences remain authoritative.
+- `BATCH_PIPELINE_PROJECTION_FOLLOWUP_PAGE_ENABLED`: follow-ups use only the persisted/ready page plus one job read per receipt for its
+  pinned policy; `false` restores the mixed page and per-candidate reads. Pending partial assignments and quarantine-held rows do not enter
+  this page. Unchanged finishable receipts are retried each cycle.
+- `BATCH_PIPELINE_FOLLOWUP_EARLY_COALESCE_ENABLED`: an already-ready sibling with the same immutable binding and pinned policy can skip the
+  read-only session check after a successful same-process, same-page probe. The first live deletion and privacy walk must cover all of its
+  inputs and outputs, and a fresh privacy token must match that walk's revision. The proof expires within 60 seconds. Any uncertainty runs
+  the full check. Priority/owed work bypasses sharing.
+- `BATCH_PIPELINE_PROJECTION_HOLD_UNCHANGED_SKIP_ENABLED`: the hold leaves an already-ready row with a finite follow-up due stamp unwritten
+  unless its state, finish clock or backoff step would change, and a repair of those keeps the stamp (at or before now is due; later is a
+  deferral). A sibling hint without a job bound to the upload makes the precheck take the full path. `false` restores the unconditional
+  update.
+- `BATCH_PIPELINE_FOLLOWUP_SIBLING_PRECHECK_ENABLED`: a periodically discovered attempt on a ready async row returns `incomplete` before its
+  session check when sibling hints show that accounting would stop and the hold would write nothing. Same-page siblings share one verdict
+  per binding, wakes and owed or outbox attempts never use it, and the exit seeds no durable due-clock preimage. While the durable follow-up
+  due clock is active the precheck stands down. `false` restores the full attempt.
 
-The execution read origin `task:batch_projection_followup` covers these row
-fences and sibling completion scans; candidate discovery runs in its caller's
-origin. Measure them separately: reducing candidate reads alone does not
-establish a reduction in the execution-origin read counter.
-
-The query reuses the declared prod/dev results composite index:
-`projection_state ASC, committed_at ASC, __name__ ASC` in
-`database/sync_pipeline_indexes.py` and the generated `firestore.indexes.json`.
-No new index or production index mutation is needed.
-
-With accepted-work serving enabled, committed pending/persisted/ready debt is
-rediscovered automatically after deployment; no one-time kick is needed for the
-page deadlock. `quarantine_held` obligations still require their ordinary fenced
-recovery to succeed; pagination neither retries uncertain paid intents nor
-resolves genuine held quarantines. Monitor falling pending age/count and durable
-content/client completion on the deployed release before expanding admission.
-
-
+Read origin `task:batch_projection_followup` covers row fences and sibling completion scans; candidate discovery runs in its caller's
+origin, so measure both. The query uses the composite index `projection_state ASC, committed_at ASC, __name__ ASC`
+(`database/sync_pipeline_indexes.py`, generated `firestore.indexes.json`). `quarantine_held` obligations still require their ordinary fenced
+recovery to succeed.
 
 ### Terminal batch assignment supersession
 
-When sync assignment raises `SyncAssignmentSuperseded`, the batch projector
-persists a ready part receipt with `disposition=superseded` and zero speech usage.
-It writes no conversation content and schedules no playback or enrichment for
-that part. Multipart and sibling completion still use the ordered cursor and
-content ledger; successful parts retain their usage. Completed client results
-include `superseded_segments` with zero failures, rather than reporting silence.
-A fresh transaction rechecks privacy/deletion fences, immutable binding and
-ledger ownership before settlement; a concurrently committed assignment receipt
-wins. Account/protection revocation still follows the existing erasure path.
-
+When sync assignment raises `SyncAssignmentSuperseded`, the batch projector persists a ready part receipt with `disposition=superseded` and
+zero speech usage, with no conversation content, playback or enrichment for that part. Multipart and sibling completion still use the
+ordered cursor and content ledger; successful parts retain their usage. Client results include `superseded_segments` with zero failures,
+rather than reporting silence. A fresh transaction rechecks privacy/deletion fences, immutable binding and ledger ownership before
+settlement; a concurrently committed assignment receipt wins. Account/protection revocation still follows the erasure path.
 
 ## Batch projection ambiguity custody
 
@@ -824,89 +595,51 @@ note](changes/2026-12-13-missing-live-target-placement.md).
 
 ## Batch empty-ASR custody
 
-Batch projection also isolates recognized non-deletion privacy refusals in a
-versioned held ordering receipt. Account/protection/generation/recording fences
-and redirect/budget failures cannot strand unrelated later captures. Settlement
-reproduces the refusal transactionally and keeps binding, ledger ownership and
-predecessor checks; it writes batch control metadata only. Worker results,
-audio and part progress stay retained, follow-ups are fenced, and no user
-ledger, usage, conversation or derived content is written through a refusal.
-Holds remain in the unfinished-obligation age metric. Repair uses the ordinary
-fully fenced projector, retains once-only accounting, and never rewinds later
-ordering. See [serving](../batch-pipeline-serving.md) for the protocol/repair rules.
+Batch projection also isolates recognized non-deletion privacy refusals in a versioned held ordering receipt, so they cannot strand
+unrelated later captures. Settlement reproduces the refusal transactionally and keeps binding, ledger ownership and predecessor checks; it
+writes batch control metadata only. Worker results, audio and part progress stay retained, follow-ups are fenced, and no user ledger, usage,
+conversation or derived content is written through a refusal. Holds remain in the unfinished-obligation age metric. Repair uses the ordinary
+fully fenced projector, retains once-only accounting, and never rewinds later ordering. See [serving](../batch-pipeline-serving.md) for the
+protocol/repair rules.
 
-`BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED` ships on (set `false` on the
-batch worker and CPU recovery roles to roll back). Parakeet output with no
-words, or fewer than two alphanumeric characters for at least one second of
-measured VAD speech, gets one bounded retry. It prepends the contiguous same
-owner/device/privacy-generation predecessor's onset-aware tail when available;
-otherwise it starts one second before the first VAD onset. Prefix words never
-belong to the current unit. This replaces the existing padded retry rather
-than adding a second GPU attempt; the 120-second quantum and dispatch-time
-funding checks still apply. Oversize retries go to fenced prerecorded recovery.
+`BATCH_PIPELINE_EMPTY_ASR_SAFETY_NET_ENABLED` ships on (set `false` on the batch worker and CPU recovery roles to roll back). Parakeet
+output with no words, or fewer than two alphanumeric characters for at least one second of measured VAD speech, gets one bounded retry. It
+prepends the contiguous same owner/device/privacy-generation predecessor's onset-aware tail when available; otherwise it starts one second
+before the first VAD onset. Prefix words never belong to the current unit. This replaces the padded retry rather than adding a second GPU
+attempt; the 120-second quantum and dispatch-time funding checks still apply. Oversize retries go to fenced prerecorded recovery.
 
-An empty result from the independent multilingual recovery cannot terminally
-dispose positive-VAD audio while the switch is on, including sub-second
-speech. It stays `failed_held` with encrypted audio and the original paid intent
-intact; only strict-VAD silence may complete without words. Operator redrive
-uses the same boundary. Previously persisted results reconcile without another
-provider call. The switch does not enable new batch admission or bypass a
-recovery policy, allowance, consent or privacy fence.
+An empty result from the independent multilingual recovery cannot terminally dispose positive-VAD audio while the switch is on, including
+sub-second speech. It stays `failed_held` with encrypted audio and the original paid intent intact; only strict-VAD silence may complete
+without words. Operator redrive uses the same boundary. The switch does not bypass a recovery policy, allowance, consent or privacy fence.
 
-`BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED` (default off, read per call
-on the CPU recovery roles) narrows that boundary for one case. When Modulate
-and the second recovery provider both return a validated empty answer for the
-same unit, the unit settles `no_recoverable_speech` with both
-`recognizer_receipts` and the existing two-provider or second-chance evidence,
-so its upload completes like any other empty result. A provider error, a
-refusal, a missing receipt or words from either recognizer keep it
-`failed_held`. Language-guarded units keep their own rule, and the
-single-recognizer padded-empty path is unchanged. The switch adds no provider
-call and needs `BATCH_PIPELINE_TERMINAL_EMPTY_DISPOSITION_ENABLED`; the shadow
-lane reports the same outcome. Units already `failed_held` are not revisited.
+Two independent switches (default off, read per call on the CPU recovery roles) narrow that boundary. Each settles a unit
+`no_recoverable_speech` when Modulate and the second recovery provider both return a validated empty answer for it; neither opens the
+other's case:
 
-`BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED` (default off, read per
-call on the CPU recovery roles) is the same rule for language-guarded units
-(`unsupported_language`: Parakeet never ran). When Modulate and the
-independent Soniox call both return a validated empty answer for a guarded
-unit whose strict VAD found speech, the unit settles `no_recoverable_speech`
-with both `recognizer_receipts` and the language-guard evidence. The two
-switches are independent: neither opens the other's case. The settlement
-fence accepts a guarded `no_recoverable_speech` result only while this switch
-is on and the job holds both empty receipts, which is the evidence the
-operator terminal disposition already requires. A provider error, words, a
-missing receipt or a refused Soniox call keep the unit `failed_held`; a
-guarded unit above the 60-second independent ceiling is never asked of Soniox,
-so it stays held. The sub-threshold silence rule is unchanged. The settlement
-counter reports these closes as `language_guarded="true"`,
-`result="no_recoverable_speech"`.
+- `BATCH_PIPELINE_TWO_RECOGNIZER_EMPTY_CLOSE_ENABLED` covers unguarded units, with both `recognizer_receipts` and the two-provider or
+  second-chance evidence. It adds no provider call and needs `BATCH_PIPELINE_TERMINAL_EMPTY_DISPOSITION_ENABLED`; the shadow lane reports
+  the same outcome. Units already `failed_held` are not revisited, and the single-recognizer padded-empty path is unchanged.
+- `BATCH_PIPELINE_LANGUAGE_GUARDED_EMPTY_CLOSE_ENABLED` covers language-guarded units (`unsupported_language`: Parakeet never ran) whose
+  strict VAD found speech, with both receipts and the language-guard evidence. The settlement fence accepts a guarded
+  `no_recoverable_speech` only while this switch is on and the job holds both empty receipts. A unit above the 60-second independent ceiling
+  is never asked of Soniox, so it stays held. The settlement counter reports these closes as `language_guarded="true"`,
+  `result="no_recoverable_speech"`.
 
-Recovery exception boundaries, including the async independent Soniox call,
-emit `event=batch_recovery_stage_failure` with bounded stage/reason and the
-exception type name only. These intermediate warnings do not imply terminal
-failure; another provider may succeed. Logging errors preserve the same
-`RecoveryFailure`, and terminal `event=batch_recovery_failure` is unchanged.
+A provider error, a refusal, a missing receipt or words from either recognizer keep a unit `failed_held` under both. The sub-threshold
+silence rule is unchanged.
 
-Worker recovery/validation handoffs and CPU recovery failure settlements carry
-`measured_held_vad_speech_seconds` on the job. This is the validated, unpadded
-VAD union, never captured duration or transcript length. A pre-VAD failure
-records `null` (unavailable); observers must hold the ramp on unknown evidence
-and never interpret it as measured zero. Existing historical units need a
-separately approved receipt/redrive; deploying this change does not repair them.
-Worker handoffs also carry a separate `worker_vad_receipt` with `version: 1`,
-`state: measured`, integer `speech_samples`/`captured_samples`,
-`sample_rate_hz: 16000` and `input_uri_sha256` binding the staged input URI.
-The lease CAS validates its input, duration and agreement with measured seconds
-before storing it. `worker_empty_evidence` retains its existing exact shape.
+Recovery exception boundaries, including the async independent Soniox call, emit `event=batch_recovery_stage_failure` with bounded
+stage/reason and the exception type name only. They do not imply terminal failure (`event=batch_recovery_failure`).
 
-Migration qualification for these custody/evidence rules is shared across the
-Firestore emulator, Postgres and simulator in
-`tests/integration/test_recovery_custody_conformance.py` (PL-049/050). Run with
-`OMI_REQUIRE_STORE_BACKENDS=all`; a skipped store does not establish parity.
-The suite exercises the real scheduler and recovery coordinator with synthetic
-provider/audio/artifact boundaries. Postgres customer documents use the existing
-harness-only tables; this does not qualify the serving cross-database A4 bridge
-or real ASR quality. The emulator proof runner includes these tests.
+Worker recovery/validation handoffs and CPU recovery failure settlements carry `measured_held_vad_speech_seconds` on the job: the validated,
+unpadded VAD union, never captured duration or transcript length. A pre-VAD failure records `null` (unavailable); observers must hold the
+ramp on unknown evidence and never interpret it as measured zero. Worker handoffs also carry a separate `worker_vad_receipt` with
+`version: 1`, `state: measured`, integer `speech_samples`/`captured_samples`, `sample_rate_hz: 16000` and `input_uri_sha256` binding the
+staged input URI. The lease CAS validates its input, duration and agreement with measured seconds before storing it; `worker_empty_evidence`
+is unchanged.
+
+`tests/integration/test_recovery_custody_conformance.py` (PL-049/050) qualifies these custody/evidence rules across the Firestore emulator,
+Postgres and simulator. Run with `OMI_REQUIRE_STORE_BACKENDS=all`; a skipped store does not establish parity.
 
 ## Shape-only Parakeet experiment
 
@@ -918,7 +651,6 @@ POST without cancelling accepted work. Companion shape-arm metrics keep
 candidate first-text/POST observations separate from fleet measurements.
 The [g24 operator packet](../runbooks/parakeet-g24-canary.md) owns the 15-minute
 watcher, strict matched-load acceptance, ramp and drain sequence.
-
 
 ## Batch projection drain admission
 
@@ -943,7 +675,6 @@ The advisory claim and transactional ordering fences remain unchanged.
 projector/drain construction; an env-only revision is the rollback boundary.
 It adds only process-memory admission aggregates and summary logs, with no
 storage probes or scheduling changes. [Schema, bounds and readback](changes/2026-11-14-owner-drain-admission-diagnostics.md).
-
 
 ### Stale merge head skip (canary)
 
@@ -975,41 +706,26 @@ ordered-merge commit (`config/reliability_experiments.py`,
 is off, and the head wait itself is unchanged. The serving scans' pace has a
 rule of its own, `batch_scan_pace`, which is one switch for every account.
 
-Retry timer: a commit attempt refused only because a ready row is still
-inside the head wait leaves the instant that wait ends
-(`OrderedMerge.wait_due`). The GPU pump sets one in-memory timer per owner
-(at most 4,096) and drains the owner again one to three seconds after that
-instant (timers are spread, and at most two timer drains run at once in a
-process). A timer drain that fails is tried again after 2 s and after 5 s more,
-and a drain that failed after publication gets the same timer two seconds
-later. An owner held at the projection depth gets no timer: maintenance
-re-offers it every pass, and the pass that finds it no longer held sets one.
-The commit rule is the same, so the log is what it would have been. A lost
-timer leaves the owner to ready discovery.
+Retry timer: a commit refused only because a ready row is still inside the head wait leaves the instant that wait ends
+(`OrderedMerge.wait_due`). The GPU pump sets one in-memory timer per owner (at most 4,096) and drains the owner again one to three seconds
+later, with at most two timer drains at once per process. A failed timer drain is tried again after 2 s and 5 s; a drain that failed after
+publication gets one such timer. An owner held at the projection depth gets none. The commit rule is the same; a lost timer leaves the owner
+to ready discovery.
 
-Gone-head skip: a ready row commits without the head wait when every
-pending row captured before it is gone. Gone means `dead`; or `ready` / `retry`
-with `available_at` later than now plus the head wait; or admitted at least
-86,400 s ago (`MERGE_GONE_HEAD_SECONDS`), still without a result, and also that
-long on its own clock: a `ready` or `retry` row due that long ago
-(`available_at`), a `leased` row whose lease expired that long ago. Old
-admission alone never makes such a row gone. A row `leased` with a live lease,
-`provider_running` or `privacy_blocked` is never gone, and neither is a
-`vendor_held` row whose `vendor_hold.redrive_at` falls within the wait or is
-missing, or a `provider_pending` row made eligible within the last day. The
-stale-head canary (`BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST`) takes
-precedence for its listed owners, who commit through it and carry no
-`gone_head_skip`. The rows ahead are
-read once outside the commit transaction (the owner's
-33 earliest pending rows on the strict path, the 32-row fresh probe page on the
-fresh-first path; a longer backlog keeps the wait) and each passed row is read
-again inside it, so the commit locks only those rows and never the owner's
-units still in flight. The committed result row carries
-`gone_head_skip: true` and never `head_wait_bypass`; the passed rows append
-later as `late_capture`, as after an expired wait. Units of one sealed native
-recording still commit in order, and head wait off keeps strict order. A skip
-is logged as `event=batch_merge outcome=gone_head_skip` with `head_state` and
-`reason` (`dead`, `not_due`, `aged`).
+Gone-head skip: a ready row commits without the head wait when every pending row captured before it is gone. Gone means:
+
+- `dead`; or `ready` / `retry` with `available_at` later than now plus the head wait (`not_due`); or
+- `aged`: admitted at least 86,400 s ago (`MERGE_GONE_HEAD_SECONDS`), still without a result, and also that long on its own clock
+  (`available_at` for a `ready` or `retry` row, lease expiry for a `leased` row).
+
+Never gone: a live lease, `provider_running`, `privacy_blocked`, a `vendor_held` row whose `vendor_hold.redrive_at` falls within the wait or
+is missing, or a `provider_pending` row made eligible within the last day. The stale-head canary
+(`BATCH_PIPELINE_MERGE_STALE_HEAD_UID_ALLOWLIST`) takes precedence for its listed owners. The rows ahead are read once outside the commit
+transaction (33 earliest pending rows on the strict path, the 32-row probe page on the fresh-first path; a longer backlog keeps the wait)
+and each passed row is read again inside it, so the commit locks only those rows. The committed row carries `gone_head_skip: true` and never
+`head_wait_bypass`; the passed rows append later as `late_capture`. Units of one sealed native recording still commit in order, and head
+wait off keeps strict order. Skips log `event=batch_merge outcome=gone_head_skip` with `head_state` and `reason` (`dead`, `not_due`,
+`aged`).
 [Change note](changes/2026-12-01-merge-wait-timer-and-gone-head-skip.md).
 
 ### Fresh class for new audio
@@ -1049,17 +765,9 @@ compute permission. Retry discovery uses a bounded indexed capture-clock page
 and retains an oldest-due page. Stored priority, merge freshness, admission and
 capture clocks do not change.
 
-The [protected-share change note](changes/2026-11-16-protected-share.md)
-records query/claim budgets, metrics, mixed-version behavior and Release-owned
-activation prerequisites for backend Serving maintenance/recover, CPU serving
-and GPU workers. Every composite must be READY before enabling on any role.
-Activation needs a separate lead ruling with synthetic-load evidence and does
-not ride the allowance-parking roll. Release starts with one GPU and one CPU
-serving/maintenance process, then backend maintenance and the remaining CPU/GPU
-processes after a clean one-hour window; review by 2026-11-23. FRESH service/age,
-both residual classes, held/privacy exclusion and discovery/claim budgets must
-stay clean; see the change note for the complete ramp and rollback. Lease
-urgency alone does not establish a two-hour
+The [protected-share change note](changes/2026-11-16-protected-share.md) records query/claim budgets, metrics, mixed-version behavior,
+activation prerequisites, ramp and rollback. Every composite must be READY before enabling on any role. Activation needs a separate lead
+ruling with synthetic-load evidence. Lease urgency alone does not establish a two-hour
 transcript/projection/composition outcome.
 
 ### Batch vendor overflow priorities

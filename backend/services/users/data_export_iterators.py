@@ -1,9 +1,14 @@
 from __future__ import annotations
 
-from typing import IO, Any, Iterator, Mapping
+from typing import IO, Any, Collection, Iterable, Iterator, Mapping
 
 from database import _client as database_client
-from utils.other.portability_read import PortabilityReadContext, iter_portability_guarded, portability_read_scope
+from utils.other.portability_read import (
+    PortabilityReadContext,
+    check_portability_read,
+    iter_portability_guarded,
+    portability_read_scope,
+)
 
 
 class SpooledExportIterator:
@@ -128,5 +133,57 @@ def iter_user_nested_subcollection(
                     yield row
             finally:
                 child_stream.close()
+    finally:
+        parent_stream.close()
+
+
+def list_user_collections(uid: str, *, firestore_client: Any | None = None) -> list[str]:
+    """Names of the collections that exist directly under one user."""
+
+    client = firestore_client if firestore_client is not None else database_client.get_firestore_client()
+    check_portability_read()
+    return sorted(collection.id for collection in client.collection('users').document(uid).collections())
+
+
+def iter_user_child_collections(
+    uid: str,
+    parent_collection_name: str,
+    wanted: Collection[str],
+    found: set[str],
+    *,
+    parent_ids: Iterable[str] | None = None,
+    firestore_client: Any | None = None,
+) -> Iterator[tuple[str, Mapping[str, Any] | None]]:
+    """Walk each parent document's subcollections once.
+
+    ``parent_ids`` limits the walk to those documents, so nothing below a parent the export omits is read.
+    Yields ``(name, row)`` for the ``wanted`` ones and adds every name that exists to ``found``. A ``(name, None)``
+    tick follows each 100th parent so a streaming response keeps sending while there is nothing to yield.
+    """
+
+    client = firestore_client if firestore_client is not None else database_client.get_firestore_client()
+    parents = client.collection('users').document(uid).collection(parent_collection_name)
+    documents = parents.list_documents() if parent_ids is None else (parents.document(i) for i in parent_ids)
+    parent_stream = iter_portability_guarded(documents)
+    try:
+        for index, parent in enumerate(parent_stream, start=1):
+            check_portability_read()
+            for child in parent.collections():
+                found.add(f'{parent_collection_name}/{child.id}')
+                if child.id not in wanted:
+                    continue
+                child_stream = iter_portability_guarded(child.stream())
+                try:
+                    for snapshot in child_stream:
+                        payload = snapshot.to_dict()
+                        if isinstance(payload, dict):
+                            row = dict(payload)
+                            row.setdefault('id', snapshot.id)
+                            row['parent_id'] = parent.id
+                            yield child.id, row
+                finally:
+                    child_stream.close()
+            if index % 100 == 0:
+                yield '', None
     finally:
         parent_stream.close()
