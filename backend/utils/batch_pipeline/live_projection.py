@@ -91,7 +91,9 @@ def replace_record(
             (utc(s['start']).timestamp() - origin, utc(s['end']).timestamp() - origin)
             for s in current.get('deleted_spans') or ()
         ]
-        covered = replaced(covered, new, [edge - origin for edge in span.get('sound_gaps') or ()], deleted)
+        gaps = [edge - origin for edge in span.get('sound_gaps') or ()]
+        spoken = [(at - origin, word) for at, word in span.get('spoken') or ()]
+        covered = replaced(covered, new, gaps, deleted, spoken)
     if protected and covered:
         try:
             patch = remap_final_record(

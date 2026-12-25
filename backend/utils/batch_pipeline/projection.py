@@ -1225,6 +1225,10 @@ class Projector:
                             'end': item.capture_at + item.duration_seconds,
                             **({'preserve_existing': True} if binding.partial_record else {}),
                             'sound_gaps': (job or {}).get('record_sound_gaps'),
+                            'spoken': [
+                                (part.capture_at + sum(word['timestamp']) / 2, word['word'])
+                                for word in part_payload['words']
+                            ],
                             'whole_native_record': (
                                 binding.native_record and not binding.partial_record and len(binding.segment_ids) == 1
                             ),
