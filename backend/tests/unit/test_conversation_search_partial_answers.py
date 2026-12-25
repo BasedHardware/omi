@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import ServiceUnavailable
 
+from database import transcript_multipart
 from database.conversation_markers import ConversationMarkersUnavailable
 from dependencies import get_auth_with_conversations_read
 from routers import developer_read, mcp
@@ -49,7 +50,7 @@ def world(monkeypatch):
     state = {'vectors': None, 'words': None, 'transcripts': None, 'cards': None, 'words_found': ['k1'], 'reads': []}
     monkeypatch.setenv('OMI_LIST_READ_BUDGET_SECONDS', str(READ_BUDGET))
     monkeypatch.setenv('OMI_LEXICAL_RECALL_ENABLED', 'false')
-    monkeypatch.setattr(conversations, 'LIST_READ_DEFAULT_BUDGET_SECONDS', READ_BUDGET)
+    monkeypatch.setattr(conversations, '_SEARCH_TOOL_BUDGET_SECONDS', READ_BUDGET)
     monkeypatch.setattr(conversations, 'pinecone_enabled', lambda: True)
     monkeypatch.setattr(conversations, 'local_date_window', lambda *a, **k: (None, None, ZoneInfo('UTC')))
     monkeypatch.setattr(mcp, 'local_date_window', lambda *a, **k: (None, None, ZoneInfo('UTC')))
@@ -208,6 +209,37 @@ def test_first_page_of_hits_survives_a_failed_second_read(world, monkeypatch, fa
     assert response.status_code == 200, response.text
     assert [c['id'] for c in response.json()] == ['k1']
     assert response.headers['X-Omi-List-Truncated'] == 'true'
+
+
+def test_hosted_tool_gives_transcripts_a_full_read_and_the_cards_time_after_it(monkeypatch):
+    """Unscaled limits on a fake clock: the index stays silent for 5 seconds, then transcripts are slow."""
+    now, reads = [0.0], {}
+    for_request = list_budget.ListReadBudget.for_request
+    monkeypatch.setattr(
+        list_budget.ListReadBudget, 'for_request', lambda *a, **k: for_request(*a, clock=lambda: now[0], **k)
+    )
+    monkeypatch.setattr(conversations, 'pinecone_enabled', lambda: False)
+    monkeypatch.setattr(conversations, 'local_date_window', lambda *a, **k: (None, None, ZoneInfo('UTC')))
+
+    def words(*args, **kwargs):
+        now[0] += 5
+        return ['k1']
+
+    def storage(uid, ids, *, include_transcript, budget, **kwargs):
+        reads[include_transcript] = budget.remaining_seconds
+        if include_transcript:
+            now[0] += budget.remaining_seconds
+            raise list_budget.ListReadBudgetExhausted('deadline')
+        return [row(cid, transcript=False) for cid in ids]
+
+    monkeypatch.setattr(conversations, 'keyword_search_conversation_ids', words)
+    monkeypatch.setattr(conversations.conversations_db, 'get_mcp_conversations_by_id', storage)
+    result = conversations.search_conversations('synthetic-owner', {'query': 'budget'})
+    assert [c['id'] for c in result['conversations']] == ['k1']
+    assert 'transcripts' in result['unavailable_indexes']
+    assert reads[True] >= transcript_multipart.READ_ATTEMPT_SECONDS
+    assert reads[False] >= 10
+    assert now[0] + reads[False] < 50
 
 
 def test_hosted_tool_storage_down_is_unavailable_not_empty(world):

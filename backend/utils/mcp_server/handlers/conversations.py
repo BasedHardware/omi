@@ -1088,6 +1088,9 @@ def _query_configured_vectors(*args: Any, **kwargs: Any) -> List[str]:
 # A slow step leaves the rest of the request's time to the steps after it.
 _VECTOR_STEP_SHARE = 1 / 3
 _TRANSCRIPT_STEP_SHARE = 3 / 4
+# The hosted tool's request allows minutes, but many clients stop waiting at 60 seconds. After a
+# silent keyword index (5s) transcripts keep the 30s of a full read attempt, and the cards 10s.
+_SEARCH_TOOL_BUDGET_SECONDS = 46.0
 _SLOW_STORAGE = (ListReadBudgetExhausted, DeadlineExceeded, ServiceUnavailable)
 
 
@@ -1260,7 +1263,7 @@ def search_conversations(
         uid, start_date, end_date, arguments.get('timezone'), allow_datetime=True
     )
 
-    budget = ListReadBudget.for_request(None, route='', seconds=LIST_READ_DEFAULT_BUDGET_SECONDS)
+    budget = ListReadBudget.for_request(None, route='', seconds=_SEARCH_TOOL_BUDGET_SECONDS)
     hits = search_conversation_hits(uid, query, limit=limit, start_dt=start_dt, end_dt=end_dt, budget=budget)
     coverage, unavailable = search_views.search_coverage(vectors_ok=hits.vectors_ok, keyword_ok=hits.keyword_ok)
     if not hits.transcripts_ok:
