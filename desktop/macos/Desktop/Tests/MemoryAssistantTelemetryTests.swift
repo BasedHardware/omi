@@ -177,15 +177,15 @@ final class MemoryAssistantDurabilityPipelineTests: XCTestCase {
     }
     let online = MemoryAssistantDurabilityFixtureOperations(
       insertSucceeds: true, remoteSucceeds: true, markSucceeds: true)
-    await MemoryAssistantDurability.resendUnsent(
-      [record(1, createdAt: old), record(2, createdAt: now)], ownerID: "owner", now: now, operations: online)
+    await MemoryAssistantProductionDurability(operations: online).resendUnsent(
+      [record(1, createdAt: old), record(2, createdAt: now)], ownerID: "owner", now: now)
     let sent = await online.recordedCalls()
     XCTAssertEqual(sent, ["remote", "mark"], "a memory saved moments ago may still be on its way")
 
     let offline = MemoryAssistantDurabilityFixtureOperations(
       insertSucceeds: true, remoteSucceeds: false, markSucceeds: true)
-    await MemoryAssistantDurability.resendUnsent(
-      (1...10).map { record($0) }, ownerID: "owner", now: now, operations: offline)
+    await MemoryAssistantProductionDurability(operations: offline).resendUnsent(
+      (1...10).map { record($0) }, ownerID: "owner", now: now)
     let attempts = await offline.recordedCalls()
     XCTAssertEqual(attempts.count, 3)
   }

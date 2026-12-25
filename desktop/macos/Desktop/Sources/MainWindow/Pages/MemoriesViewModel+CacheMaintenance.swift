@@ -31,7 +31,8 @@ extension MemoriesViewModel {
     else { return }
     isResendingMemories = true
     defer { isResendingMemories = false }
-    await MemoryAssistantDurability.resendUnsent(unsent, ownerID: ownerID)
+    await MemoryAssistantProductionDurability(operations: MemoryAssistantLiveDurabilityOperations())
+      .resendUnsent(unsent, ownerID: ownerID)
   }
 
   /// Give stranded local-only rows a bounded fate: purge them once per launch
