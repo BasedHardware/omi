@@ -285,9 +285,10 @@ def build_digest(
             clean_label = clean_markdown_cell(meta["label"])
             # content was sanitized when the highlight row was recorded.
             preview = (content[:117] + "...") if len(content) > 120 else content
+            safe_id = clean_markdown_cell(item_id)
             lines.append(
                 f"- **{meta['emoji']} {clean_label}**: {preview} "
-                f"· _({local_dt.strftime('%Y-%m-%d %H:%M')})_ · `{item_id}`"
+                f"· _({local_dt.strftime('%Y-%m-%d %H:%M')})_ · {safe_id}"
             )
 
     time_note = f" at {offset_label}" if offset_label else " in UTC"

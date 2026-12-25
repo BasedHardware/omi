@@ -152,7 +152,8 @@ class TestMemoriesToDigest(unittest.TestCase):
         # Check Recent Highlights
         self.assertIn("## Recent Memory Highlights", md)
         self.assertIn("Spoke with design team about mobile UI refresh", md)
-        self.assertIn("mem_04_untagged", md)
+        self.assertIn("mem\\_04\\_untagged", md)
+        self.assertNotIn("`mem\\_04\\_untagged`", md)
 
     def test_highlight_content_is_escaped_once(self):
         item = {
@@ -163,9 +164,29 @@ class TestMemoriesToDigest(unittest.TestCase):
         }
         md = m2digest.build_digest({"mem_pipe": item}, now=self.now)
         highlights = [line for line in md.splitlines() if line.startswith("- **")]
-        self.assertEqual(highlights, [
-            "- **💼 Work**: a\\|b · _(2026-10-01 16:00)_ · `mem_pipe`",
-        ])
+        self.assertEqual(
+            highlights,
+            [
+                "- **💼 Work**: a\\|b · _(2026-10-01 16:00)_ · mem\\_pipe",
+            ],
+        )
+
+    def test_highlight_id_is_escaped(self):
+        item = {
+            "id": "mem|pipe*`id",
+            "content": "plain highlight",
+            "category": "work",
+            "created_at": "2026-10-01T16:00:00Z",
+        }
+        md = m2digest.build_digest({"mem|pipe*`id": item}, now=self.now)
+        highlights = [line for line in md.splitlines() if line.startswith("- **")]
+        self.assertEqual(
+            highlights,
+            [
+                "- **💼 Work**: plain highlight · _(2026-10-01 16:00)_ · mem\\|pipe\\*\\`id",
+            ],
+        )
+        self.assertNotIn("`mem|pipe*`id`", md)
 
     def test_unknown_category_and_highlight_truncation(self):
         long_content = "A" * 150
