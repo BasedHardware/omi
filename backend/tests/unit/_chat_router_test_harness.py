@@ -162,6 +162,7 @@ def wire_common_stubs(install) -> SimpleNamespace:
     chat_db.add_message = MagicMock(side_effect=lambda uid, message_data, *, voice_upload=False: message_data)
     chat_db.add_message_to_chat_session = MagicMock()
     install('database.conversations')
+    install('database.live_language_profile').get_live_language_sessions = MagicMock(return_value=[])
     apps_db = install('database.apps')
     apps_db.record_app_usage = MagicMock()
     llm_usage_db = install('database.llm_usage')

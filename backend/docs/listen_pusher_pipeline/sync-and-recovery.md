@@ -321,6 +321,13 @@ The mobile `/v2/voice-messages` route uses the same pre-recorded decode and VAD 
 finds no speech, the SSE response ends with a typed `error:` frame whose error is `no_speech` and whose outcome is `expected_silence`; it
 never completes as an empty HTTP 200, and it records no chat-quota question.
 
+Room noise can pass VAD and come back as a stock word in an unrelated language. The same `no_speech` frame ends the stream when the
+transcript is one short word (once or repeated), every letter belongs to a script the user's primary language is not written in, and
+neither their live language profile nor a longer message among their last 30 main-chat rows shows that language
+(`utils/stt/stray_language.py`). Short means at most three letters in Chinese, Japanese, Korean and Thai script, where a few letters
+hold a whole question, and eight elsewhere. Latin text is never judged. An unset or `multi` primary language keeps the question, and so
+does a failed lookup, which counts in `omi_fallback_total`.
+
 Every `/v4/listen` stream receives a durable, user-scoped `recording_session`
 resource before it creates or resumes a conversation. A client-generated
 `client_conversation_id` remains that resource's ID when present; legacy
