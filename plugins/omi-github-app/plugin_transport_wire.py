@@ -9,7 +9,11 @@ import math
 import re
 import time
 from functools import lru_cache
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl
+
+if TYPE_CHECKING:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
 ISSUER = 'omi-plugin-transport/v2'
 DELIVERY_HEADER = 'X-Omi-Plugin-Authorization'
