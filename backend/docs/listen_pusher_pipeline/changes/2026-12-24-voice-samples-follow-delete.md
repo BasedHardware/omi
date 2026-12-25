@@ -25,11 +25,13 @@ touched.
 
 If the row is already gone, the marker decides:
 
-- It says `False`: a person's delete is accepted again and the erasure runner does it. The conversations that had been
+- It says `False`: a person's delete is accepted again and the erasure runner does it (the request itself does it where
+  accepting is off). The conversations that had been
   joined to this one are no longer known then, so only the samples cut from this one go.
 - It says anything else: the answer is `already_deleted`, as before.
 - There is none: a merge by hand removes its sources without a marker. If a sample still names the conversation, the new
-  marker leaves the field out, because the words and the voices live on in the merged conversation.
+  marker leaves the field out, because the words and the voices live on in the merged conversation. The same goes for a
+  source whose row a finished merge has not removed yet (`transcript_corrections_moved_to`).
 
 An upload that arrives for a conversation that a person had deleted loses its samples too, before its row goes.
 

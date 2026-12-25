@@ -38,6 +38,7 @@ from utils.agent_capabilities.errors import TRANSCRIPT_EDIT_HTTP_ERRORS
 from database import conversation_tombstones, home_visibility_index
 from database.conversation_markers import ConversationMarkersUnavailable
 from database.conversation_disclosure import disclose
+from database.conversation_merge_policy import source_has_merge_receipt
 from database.conversation_markers import deleted_ids
 from database.conversations_v3_fence import ProcessingPersistenceFenced
 from database.legal_holds import (
@@ -2406,18 +2407,21 @@ def delete_conversation(
     deleted = conversation_tombstones.is_deleted(uid, conversation_id)
     try:
         observed_row = conversations_db.get_conversation_raw_snapshot(
-            uid, conversation_id, field_paths=['id', 'sync_merged_into']
+            uid, conversation_id, field_paths=['id', 'sync_merged_into', 'transcript_corrections_moved_to']
         )
         voice_samples_too = cascade and delete_was_tapped(http_request)
-        if not deleted and observed_row is None and has_voice_samples_taught_from(uid, conversation_id):
-            # The row is gone and nobody deleted it: a merge took it over, and its voices live on.
-            voice_samples_too = None
+        if observed_row is not None:
+            taken_over = source_has_merge_receipt(observed_row)
+        else:  # nobody deleted it, so most likely a merge removed the row
+            taken_over = not deleted and has_voice_samples_taught_from(uid, conversation_id)
+        if taken_over:
+            voice_samples_too = None  # the voices live on in the merged conversation
+        # An app removed it by itself and left the voice samples. Now a person asks.
+        asked_again = deleted and observed_row is None and voice_samples_too
+        if asked_again:
+            asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
     except Exception as error:
         raise HTTPException(status_code=503, detail='Conversation storage deletion is busy, please retry') from error
-    # An app removed it by itself and left the voice samples. Now a person asks.
-    asked_again = deleted and observed_row is None and voice_samples_too
-    if asked_again:
-        asked_again = conversation_tombstones.left_voice_samples(uid, conversation_id)
     if deleted and observed_row is None and not asked_again:
         return Response(status_code=204, headers={'X-Omi-Delete-Outcome': 'already_deleted'})
     if observed_row is not None and observed_row.get('sync_merged_into'):

@@ -384,6 +384,31 @@ def test_a_delete_waits_if_it_cannot_tell_whether_a_merge_took_the_row_over(plan
     assert _tombstone(plane, 'c1') is None and cascade.erased == []
 
 
+@pytest.mark.parametrize('road', ['at_once', 'accepted', 'held'])
+@pytest.mark.parametrize('moved', [True, False])
+@pytest.mark.usefixtures('stored_rows')
+def test_a_source_that_a_merge_has_not_removed_yet_keeps_its_voices(plane, cascade, road, moved):
+    if moved:
+        plane.docs[_conversation_path('c1')].update(status='merging', transcript_corrections_moved_to='merged')
+    if road == 'accepted':
+        plane.docs[GATE_PATH] = _gate_doc()
+    if road == 'held':
+        _hold(plane)
+    _delete_from(cascade, 'ios')
+    marker = _tombstone(plane, 'c1')
+    assert 'erases_voice_samples' not in marker if moved else marker['erases_voice_samples'] is True
+
+
+@pytest.mark.usefixtures('stored_rows')
+def test_a_repeated_tap_waits_if_it_cannot_read_what_the_first_delete_left(plane, cascade, monkeypatch):
+    _delete_from(cascade, 'windows')
+    marker = dict(_tombstone(plane, 'c1'))
+    monkeypatch.setattr(conversation_tombstones, 'left_voice_samples', MagicMock(side_effect=ConnectionError))
+    with TestClient(cascade.app) as client:
+        answer = client.delete('/v1/conversations/c1?cascade=true', headers={'X-App-Platform': 'ios'})
+    assert answer.status_code == 503 and _tombstone(plane, 'c1') == marker
+
+
 def test_busy_peer_gate_accepts_without_waiting_and_erases_nothing(plane, cascade):
     plane.docs[GATE_PATH] = _gate_doc()  # another delete of this account holds the gate
     began = time.monotonic()
