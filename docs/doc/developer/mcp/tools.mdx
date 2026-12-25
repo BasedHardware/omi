@@ -47,8 +47,8 @@ Excluded from this table (feature-flagged off and not advertised in `tools/list`
 ## Memory Tools
 
 The hosted server returns only the tools allowed by the OAuth grant or MCP key. A local
-`mcp-server-omi` stdio process currently exposes the eight memory and conversation tools
-in the first two sections below; the additional tools are hosted-server tools.
+`mcp-server-omi` stdio process exposes only the memory and conversation tools in the
+first two sections below, without `create_memories` and `get_conversations_by_ids`.
 
 <AccordionGroup>
   <Accordion title="get_memories" icon="brain">
@@ -346,8 +346,8 @@ Note that action-item deletes are **hard deletes**. A deleted item leaves no
 row and is not emitted by the feed.
 
 `GET /v1/mcp/conversations` and `GET /v1/mcp/memories` do **not** support
-`updated_since`: a valid timestamp returns HTTP `400` with detail
-`incremental_sync_unsupported` (permanent capability gap; no `Retry-After`,
+`updated_since`: a valid timestamp returns HTTP `400` with a detail that
+starts with `incremental_sync_unsupported` (permanent capability gap; no `Retry-After`,
 do not retry). For conversations, page instead with the
 `(created_at DESC, id)` keyset cursor.
 
@@ -386,13 +386,14 @@ one of:
 | `invalid_arguments` | Bad parameter (bad date format, unknown category, malformed ID) |
 | `not_found` | Resource not found (memory or conversation doesn't exist) |
 | `paid_plan_required` | Locked content (paid plan required) |
-| `authorization_denied` | The OAuth grant is missing the tool's required scope, or policy denied the operation |
+| `authorization_denied` | Policy denied the operation |
 | `rate_limited` | Per-user rate limit hit. Retry after the current window. |
 | `unavailable` | Temporarily unavailable (e.g. a search index still building) |
 | `internal` | Unexpected server-side failure |
 
 **Protocol failures** stay JSON-RPC errors: unknown method/tool (`-32601`),
-malformed params (`-32602`), unsupported protocol version (`-32022`), and
+malformed params (`-32602`), a grant or key without the tool's required scope
+(`-32003`), unsupported protocol version (`-32022`), and
 header/body mismatches (`-32020`) never reach the tool result.
 
 **Example tool failure.** The text block mirrors the serialized
@@ -438,6 +439,8 @@ Conversation detail and search cards expose stored speaker/person mappings as
 whether those fields have transcript evidence. Transcript-free list cards do
 not infer participants from summaries.
 
-MCP REST conversation list/search dates use inclusive ISO 8601 instants instead
-of whole-day ends. Naive instants mean UTC, including mixed naive/offset date
-bounds. Date-only whole-day behavior above applies to the hosted tools.
+The REST conversation list (`GET /v1/mcp/conversations`) uses inclusive ISO 8601
+instants instead of whole-day ends. Naive instants mean UTC, including mixed
+naive/offset date bounds. REST conversation search
+(`GET /v1/mcp/conversations/search`) accepts only `YYYY-MM-DD` and covers whole
+days; an instant returns HTTP `400`.

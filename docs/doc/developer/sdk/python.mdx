@@ -95,7 +95,8 @@ The SDK requires the Opus audio codec library:
     ```python
     import asyncio
     import os
-    from omi import listen_to_omi, OmiOpusDecoder, transcribe
+    from omi import listen_to_omi, OmiOpusDecoder
+    from omi.transcribe import transcribe
     from asyncio import Queue
 
     # Configuration
@@ -127,8 +128,10 @@ The SDK requires the Opus audio codec library:
     ```
   </Step>
   <Step title="Run the Example">
+    Save the code as `main.py` with your device address in `OMI_MAC`, then run it:
+
     ```bash
-    python examples/main.py
+    python main.py
     ```
 
     The example will:
@@ -148,7 +151,7 @@ The SDK requires the Opus audio codec library:
 | `omi.print_devices()` | Scan for Bluetooth devices |
 | `omi.listen_to_omi(mac, uuid, handler)` | Connect to Omi device and receive audio |
 | `omi.OmiOpusDecoder()` | Decode Opus audio to PCM |
-| `omi.transcribe(queue, api_key)` | Real-time transcription via Deepgram |
+| `transcribe(queue, api_key)` from `omi.transcribe` | Real-time transcription via Deepgram |
 
 ### Command Line Tools
 

@@ -87,7 +87,7 @@ cd ios && pod install
   <Step title="Clone and Install">
     ```bash
     git clone https://github.com/BasedHardware/omi.git
-    cd sdks/react-native
+    cd omi/sdks/react-native
     npm install
     ```
   </Step>
@@ -142,6 +142,7 @@ import { OmiConnection, DeviceConnectionState, BleAudioCodec } from '@omiai/omi-
 const omiConnection = new OmiConnection();
 
 // Scan for devices
+// The callback receives every named Bluetooth device, so check the name yourself.
 const stopScan = omiConnection.scanForDevices((device) => {
   console.log('Found device:', device.name, device.id);
 }, 10000); // Scan for 10 seconds
@@ -159,7 +160,8 @@ async function connectToDevice(deviceId) {
     const codec = await omiConnection.getAudioCodec();
     console.log('Device audio codec:', codec);
 
-    // Start listening for audio data
+    // Start listening for audio data. The bytes are still encoded in the
+    // device's codec, without the 3-byte packet header.
     const subscription = await omiConnection.startAudioBytesListener((bytes) => {
       console.log('Received audio bytes:', bytes.length);
     });
@@ -183,14 +185,14 @@ async function connectToDevice(deviceId) {
 
 | Method | Description | Returns |
 |--------|-------------|---------|
-| `scanForDevices(onDeviceFound, timeoutMs)` | Scan for nearby Omi devices | Function to stop scanning |
+| `scanForDevices(onDeviceFound, timeoutMs)` | Scan for nearby Bluetooth devices that have a name | Function to stop scanning |
 | `connect(deviceId, onConnectionStateChanged)` | Connect to an Omi device | `Promise<boolean>` |
 | `disconnect()` | Disconnect from current device | `Promise<void>` |
 | `isConnected()` | Check connection status | `boolean` |
-| `getAudioCodec()` | Get device audio codec | `Promise<BleAudioCodec>` |
-| `startAudioBytesListener(callback)` | Start receiving audio bytes | `Promise<Subscription>` |
+| `getAudioCodec()` | Get device audio codec. Returns `PCM8` if the read fails | `Promise<BleAudioCodec>` |
+| `startAudioBytesListener(callback)` | Start receiving encoded audio bytes | `Promise<Subscription \| null>` (`null` if it fails) |
 | `stopAudioBytesListener(subscription)` | Stop receiving audio bytes | `Promise<void>` |
-| `getBatteryLevel()` | Get battery percentage | `Promise<number>` |
+| `getBatteryLevel()` | Get battery percentage | `Promise<number>` (`-1` if it fails) |
 
 ### Types
 
@@ -208,7 +210,9 @@ async function connectToDevice(deviceId) {
     ```typescript
     enum DeviceConnectionState {
       CONNECTED = 'connected',
-      DISCONNECTED = 'disconnected'
+      DISCONNECTED = 'disconnected',
+      CONNECTING = 'connecting',
+      DISCONNECTING = 'disconnecting'
     }
     ```
   </Tab>
@@ -224,7 +228,14 @@ async function connectToDevice(deviceId) {
   </Tab>
 </Tabs>
 
-## Stopping Deepgram transcription
+## Transcribing with Deepgram
+
+`createDeepgramTranscriber` takes 16 kHz mono 16-bit PCM and transcribes English
+(`en-US`). The SDK does not decode Opus, so decode the audio bytes yourself before
+you call `appendPcm`. You must also pass `createWebSocket(url, headers)`, which
+opens a socket with the `Authorization` header.
+
+### Stopping
 
 `stop()` sends Deepgram's `CloseStream` once and stops accepting audio. By
 default, it closes the socket immediately, preserving existing teardown behavior.
@@ -263,6 +274,7 @@ or setting it to `0` closes immediately. Failed terminal sends also close immedi
   <Accordion title="Transcription not working" icon="comment">
     - Ensure you have a valid Deepgram API key
     - Check that the audio listener is started before enabling transcription
+    - Decode Opus audio to PCM before you send it
     - Verify your internet connection is stable
   </Accordion>
   <Accordion title="Keyboard overlaps input fields" icon="keyboard">

@@ -6,7 +6,7 @@ description: "Build on top of Omi with official SDKs for Python, Swift, and Reac
 
 ## Omi SDKs
 
-The Omi SDKs make it easy to build applications that connect directly to Omi devices. Connect via Bluetooth, stream audio, and get real-time transcription in your preferred language.
+The Omi SDKs make it easy to build applications that connect directly to Omi devices. Connect via Bluetooth, stream audio, and transcribe it.
 
 <img src="/images/promo_banner_2.png" alt="Omi SDK Banner" />
 
@@ -48,7 +48,7 @@ The Omi SDKs make it easy to build applications that connect directly to Omi dev
 | Installation | `pip install omi-sdk` | Swift Package Manager | `npm install @omiai/omi-react-native` |
 | Transcription | Deepgram (cloud) | Whisper (local) | Deepgram (cloud) |
 | Platforms | macOS, Linux, Windows | iOS, macOS | iOS, Android |
-| Audio Codec | Opus | Opus | Opus, PCM |
+| Audio decoding | Opus | Opus | None. Your app gets the encoded bytes |
 
 ## Getting Started
 

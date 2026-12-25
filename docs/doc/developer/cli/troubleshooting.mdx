@@ -16,7 +16,9 @@ The active profile has no credentials. Either:
 - Run `omi auth login` and paste a dev key, or
 - `export OMI_API_KEY=omi_dev_...` in the current shell.
 
-Confirm with `omi auth status`.
+Confirm a stored login with `omi auth status`. It does not read `OMI_API_KEY`, so
+with the env var it still says not authenticated. Run a read such as
+`omi memory list` instead.
 
 ## "That doesn't look like an Omi developer key" (exit 1)
 
@@ -44,7 +46,8 @@ scope you need, then `omi auth login` to swap it in.
 ## "Developer Memory API access is not ready" (exit 2)
 
 ```text
-✗ Developer Memory API access is not enabled for this account
+✗ Insufficient permissions
+  {"code": "developer_memory_access_not_ready", ...}
 ```
 
 If a memory command returns `403` with code `developer_memory_access_not_ready`, the key has passed
@@ -57,20 +60,19 @@ support if it persists.
 ## "Rate limited" (exit 4)
 
 ```text
-✗ Rate limited: dev:conversations (25/hr)
-  Retry in 12s. Slow down and retry shortly.
+✗ Rate limited
+  Retry in 12s. Rate limit exceeded. Try again in 12s.
 ```
 
-The dev API enforces hourly limits per policy:
+The dev API limits reads and writes separately, per key. Batch memory writes,
+creating conversations, and reading transcripts have the lowest hourly limits, and
+memory writes also have a per-minute limit. The error does not say which limit you hit. The current numbers
+are the `dev:` entries in
+[rate_limit_config.py](https://github.com/BasedHardware/omi/blob/main/backend/utils/rate_limit_config.py).
 
-| Policy                | Limit      |
-| --------------------- | ---------- |
-| `dev:conversations`   | 25 / hour  |
-| `dev:memories`        | 120 / hour |
-| `dev:memories_batch`  | 15 / hour  |
-
-The CLI retries automatically up to 4 attempts with backoff before raising. If
-you're seeing the error code from a script, sleep for the `Retry in Ns` value
+The CLI retries up to 4 attempts, unless the server asks for a wait longer than 60
+seconds. Then it exits at once. If you're seeing the error code from a script,
+sleep for the `Retry in Ns` value
 and try again. See [For agents](/doc/developer/cli/agents) for a worked
 backoff example.
 
@@ -81,8 +83,9 @@ backoff example.
   The Omi API returned an error. Try again, then check status.omi.me.
 ```
 
-A `5xx` response from the API after retries exhausted. The CLI already retried
-4 times with backoff, so the issue is server-side. Try again in a minute; if
+The API returned a `5xx`. Reads were already tried 4 times. If the error says
+`outcome unknown`, it was a write: it was not retried and may have been saved, so
+check before you run it again. The issue is server-side. Try again in a minute; if
 the problem persists, check the Omi status page or report it.
 
 ## "No such option: --json" with the flag after the verb
@@ -95,13 +98,15 @@ omi --json memory list   # ✅ right
 Global flags must come **before** the subcommand. This is a Click framework
 constraint.
 
-## Token rolled back after a failed login verification
+## Login failed and nothing was stored
 
-If `omi auth login` succeeds but the verification round-trip returns 401, the
-CLI clears the just-stored credential. It is better to be unauthenticated than
-silently broken. The fix: regenerate the key in the Omi web app and try
-again. Network errors don't trigger the rollback (the credential is kept and
-the CLI just warns).
+The CLI checks an API key before it stores it. If the key is rejected, or the
+network fails, the login fails and your earlier credential stays as it was.
+Regenerate the key in the Omi web app, or fix the network, and try again. If the
+server only returned an error such as a `5xx`, the key is stored with a warning.
+
+With `--browser`, a rejected check clears the credential. A network error keeps it
+and prints a warning.
 
 ## OAuth: "OAuth flow timed out"
 
@@ -161,11 +166,11 @@ Permissions are owner-only (`0600` for the file, `0700` for the parent dir).
 If you ever see permissions other than these, something modified the file
 outside of `omi-cli`. Fix it with `chmod 600 ~/.omi/config.toml`.
 
-To wipe everything:
+To remove credentials:
 
 ```bash
-omi auth logout
-# or, nuclear option:
+omi auth logout   # the active profile only
+# or every profile and setting:
 rm -rf ~/.omi/
 ```
 

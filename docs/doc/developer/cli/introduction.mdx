@@ -52,9 +52,9 @@ omi --json memory list --categories work,skills | jq '.[] | {id, content}'
 # Pipe the transcript of a meeting into a new conversation:
 cat meeting_notes.md | omi conversation create --text - --text-source message
 
-# Mark every action item older than 30 days as complete:
-omi --json action-item list --open \
-  | jq -r '.[] | select(.created_at < (now - 30*86400 | todate)) | .id' \
+# Mark action items older than 30 days as complete (up to 500 at a time):
+omi --json action-item list --open --limit 500 \
+  | jq -r '.[] | select(.created_at != null and .created_at < (now - 30*86400 | todate)) | .id' \
   | xargs -I{} omi action-item complete {}
 
 # Track progress on a daily goal in a cron job:

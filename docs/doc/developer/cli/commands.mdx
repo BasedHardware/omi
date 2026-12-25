@@ -132,7 +132,7 @@ omi
 --api-base URL         Override the API base URL.
 --verbose, -v          Log HTTP traffic to stderr.
 --no-color             Disable colored output (also honors $NO_COLOR).
---timeout SECONDS      Per-request timeout for Developer API calls.
+--timeout SECONDS      Per-request timeout (default 30).
 --version              Print the version.
 --help                 Show contextual help.
 ```
@@ -154,8 +154,8 @@ omi
 | `omi auth login --api-key K`           | Force the API-key path. Exposes the key in `ps` and shell history. Prefer the prompt.    |
 | `omi auth logout`                      | Clear the active profile's credentials.                                          |
 | `omi auth status`                      | Show profile + masked credential + API base. OAuth profiles also show expiry.    |
-| `omi auth whoami`                      | Round-trip to the API to verify the credential is valid.                         |
-| `omi auth refresh`                     | Force-refresh the OAuth ID token. No-op for API-key profiles.                    |
+| `omi auth whoami`                      | Check the credential by reading one memory. Needs `memories:read`.               |
+| `omi auth refresh`                     | Force-refresh the OAuth ID token. Exits `1` for API-key profiles.                |
 
 OAuth ID tokens are auto-refreshed before each request when the cached token
 is past (or near) its expiry. You should rarely need to call `refresh` by
@@ -220,7 +220,7 @@ cat meeting_notes.md | omi conversation create --text - --text-source message
 | ------------------------------------------------------ | ------------------------------------------------------- |
 | `omi goal list [--limit N --include-inactive]`         | `GET /v1/dev/user/goals`                                |
 | `omi goal get ID`                                      | `GET /v1/dev/user/goals/{id}`                           |
-| `omi goal create TITLE --target N [--type ...] [...]`  | `POST /v1/dev/user/goals`                               |
+| `omi goal create TITLE [--target N --type ...] [...]`  | `POST /v1/dev/user/goals`                               |
 | `omi goal update ID [...]`                             | `PATCH /v1/dev/user/goals/{id}`                         |
 | `omi goal progress ID VALUE`                           | `PATCH /v1/dev/user/goals/{id}/progress`                |
 | `omi goal history ID [--days N]`                       | `GET /v1/dev/user/goals/{id}/history`                   |
@@ -230,8 +230,8 @@ Use `omi goal update ID --unit liters` to set a unit label or
 `omi goal update ID --clear-unit` to remove it. These options are mutually
 exclusive. Omitting both leaves the unit unchanged.
 
-Goal types: `boolean`, `scale`, `numeric`. Up to **3 active goals per user**;
-the oldest is deactivated automatically when you create a fourth.
+Goal types: `boolean`, `scale`, `numeric`. Omit
+`--target` for a goal without a number. Creating a goal does not change your other goals.
 
 ## `omi app`
 

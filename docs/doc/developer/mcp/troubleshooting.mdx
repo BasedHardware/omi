@@ -48,9 +48,9 @@ description: "Debug and fix common MCP connection issues"
       ```
   </Accordion>
   <Accordion title="Search returns empty results" icon="magnifying-glass">
-    - Semantic search requires conversations/memories to be indexed in the vector database
-    - New data may take a few minutes to be indexed after creation
-    - Try broader queries. Very specific queries may not match if phrased differently than the original
+    - Search matches words and common synonyms, not meaning. Use a few distinctive words, not a full question
+    - Try a synonym, a name, or the language that was spoken
+    - For something said in passing, use `search_transcripts`
     - Use `get_memories` or `get_conversations` with filters as a fallback
   </Accordion>
   <Accordion title="Rate limit errors (429)" icon="gauge-high">
@@ -58,8 +58,8 @@ description: "Debug and fix common MCP connection issues"
     - Wait a moment and retry
     - Reduce the frequency of tool calls in automated workflows
   </Accordion>
-  <Accordion title="Locked content errors (-32002)" icon="lock">
-    - Some memories and conversations are behind the paid plan
+  <Accordion title="Locked content errors (paid_plan_required)" icon="lock">
+    - Some memories and conversations are behind the paid plan. A tool returns `paid_plan_required`; the REST endpoints return `402`
     - Upgrade your plan to access all content
     - Locked memories still appear in list/search results with truncated content
   </Accordion>

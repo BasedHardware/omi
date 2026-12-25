@@ -6,7 +6,7 @@ description: "Native iOS/macOS SDK for connecting to Omi devices with local Whis
 
 ## Overview
 
-A Swift package for connecting to Omi devices. It transcribes locally with Whisper, so no cloud API is required.
+A Swift package for connecting to Omi devices. It transcribes locally with Whisper, so no cloud API is required. The bundled model understands English only. The package needs iOS 17 or macOS 14 or later.
 
 <CardGroup cols={3}>
   <Card title="Swift Package" icon="swift">
@@ -40,7 +40,8 @@ A Swift package for connecting to Omi devices. It transcribes locally with Whisp
     1. Navigate to **File → Swift Packages → Add Package Dependency...**
     2. Select your project
     3. Paste the repository URL: `https://github.com/BasedHardware/omi`
-    4. Click **Next**
+    4. Set **Dependency Rule** to **Branch** and enter `main`
+    5. Click **Next**
 
     <Tip>
     If you aren't prompted to add the package to your target, click "Add Package" again, then "Add to Target" and choose your project.
@@ -122,7 +123,7 @@ Get live transcription running:
   <Step title="Test It">
     1. Turn on your Omi device
     2. The app should connect automatically
-    3. Speak. You'll see transcription in the Xcode console
+    3. Speak. A new transcription appears in the Xcode console every 8 seconds
 
     <Note>
     There's no UI in this example. Transcription appears in the Xcode logs.
@@ -216,8 +217,8 @@ func reconnectIfDisconnects() {
 | `endScan()` | Stop scanning |
 | `connectToDevice(device)` | Connect to a discovered device |
 | `connectionUpdated(callback)` | Monitor connection state changes |
-| `getLiveTranscription(device, callback)` | Receive real-time transcription |
-| `getLiveAudio(device, callback)` | Receive audio file URLs |
+| `getLiveTranscription(device, callback)` | Receive the text of each 8-second chunk |
+| `getLiveAudio(device, callback)` | Receive a WAV file URL for each 8-second chunk |
 
 ## Streaming STT (Deepgram)
 
@@ -251,7 +252,7 @@ let deepgram = OmiDeepgramTranscriber(
 // Send PCM audio data
 deepgram.appendPcm(pcmData)
 
-// Disconnect when done
+// Disconnect when done. This closes at once, so the last words may not arrive.
 deepgram.stop()
 ```
 

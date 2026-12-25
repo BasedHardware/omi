@@ -7,7 +7,7 @@ description: "Connect your AI assistant to the Omi MCP server"
 ## Fastest path: copy a prompt for your agent
 
 Open the **Developers** page in the Omi web app ([app.omi.me/developers](https://app.omi.me/developers)),
-also reachable from **Settings → Advanced → Connect an Agent** on macOS and **Settings → Connect an
+also reachable from **Settings → AI & Automation → Connect an Agent** on macOS and **Settings → Connect an
 Agent** on mobile. It offers one copy-paste prompt per path; paste it into Claude Code, Codex, Cursor,
 ChatGPT, OpenClaw, Hermes, or any other agent and the agent configures itself and verifies the
 connection (MCP `tools/list`, then one read-only call).
@@ -51,7 +51,7 @@ key. They must be requested explicitly when the OAuth grant or key is created.
 
 ## Connect from the Omi macOS app (Recommended)
 
-On the Omi home screen, find **Use omi memory anywhere**, choose a destination, and follow
+In the Omi app, open **Apps**, scroll to **Exports**, choose a destination, and follow
 the connection card:
 
 - **ChatGPT:** choose **ChatGPT / Codex**, then add Omi from its approved ChatGPT listing.
@@ -102,7 +102,7 @@ the Omi account shown before selecting **Allow access**.
 
 <Tabs>
   <Tab title="ChatGPT" icon="robot">
-    The preferred path is **Omi → Use omi memory anywhere → ChatGPT / Codex → ChatGPT
+    The preferred path is **Omi → Apps → Exports → ChatGPT / Codex → ChatGPT
     (cloud)**. Add Omi from the directory page and approve the OAuth consent screen.
 
     For the advanced developer-mode fallback, use:
@@ -124,7 +124,7 @@ the Omi account shown before selecting **Allow access**.
       OAuth Client Secret **leave blank**
 
     Click **Add**, then **Connect**, and approve Omi's OAuth consent screen. The Omi macOS
-    app exposes the same flow under **Use omi memory anywhere → Claude / Claude Code →
+    app exposes the same flow under **Apps → Exports → Claude / Claude Code →
     Claude (cloud)**.
   </Tab>
 </Tabs>
@@ -136,9 +136,9 @@ OAuth flows.
 
 <Steps>
   <Step title="Find or create an MCP key" icon="key">
-    In the current macOS UI, open **Use omi memory anywhere**, choose Claude Code, Codex,
-    OpenClaw, or Hermes, and expand **Manual installation**. Omi generates the connection
-    key and shows a masked **Your key** row with a **Copy** button.
+    In the macOS app, open **Apps → Exports**, choose Claude Code, Codex, OpenClaw, or
+    Hermes, and expand **Manual installation**. Choose **Generate connection key** if you see
+    it, then copy the key.
 
     On the web, open [app.omi.me/developers](https://app.omi.me/developers) and choose
     **Create MCP Key & Prompt** (or **Create Key** under **MCP**). You can also use the

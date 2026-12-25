@@ -79,11 +79,14 @@ Choose 1 or 2 [1]: _
   </Tab>
 </Tabs>
 
-Confirm:
+Confirm a stored login:
 
 ```bash
 omi auth status
 ```
+
+`status` does not read `OMI_API_KEY`. If you use the env var, run a read such as
+`omi memory list` instead.
 
 ```text
           omi auth status
