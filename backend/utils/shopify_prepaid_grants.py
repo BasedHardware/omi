@@ -27,7 +27,7 @@ from database.auth import get_user_from_uid
 from database.firestore_read_scope import request_read_budget
 from database.redis_db import set_credits_invalidation_signal
 from models.users import PlanType
-from utils import prepaid_trial, subscription_mutation
+from utils import omi_buyers, prepaid_trial, subscription_mutation
 from utils.billing_reads import read_billing_db, read_billing_stripe
 from utils.email.lifecycle import LIFECYCLE_FROM_ADDRESS, RESEND_API_URL
 from utils.executors import db_executor, run_blocking, start_background_task, stripe_executor
@@ -217,11 +217,13 @@ def process_orders_paid(raw_body: bytes, hmac_header: Optional[str]) -> dict:
     order = _verified_order(raw_body, hmac_header)
     if not order.get('id'):
         raise WebhookError(400, 'invalid payload')
+    email = _order_email(order)
+    # Every order, before the grant SKU filter below ignores the ones without a prepaid month.
+    omi_buyers.note_order(order, email)
     units = eligible_units(order, mode_value)
     if not units:
         return {'status': 'ignored'}
     live = grant_config.is_live(mode_value)
-    email = _order_email(order)
     email_hash = grant_config.email_hash(email)
     order_id = str(order['id'])
     created = 0
@@ -351,6 +353,10 @@ def process_orders_refunded(raw_body: bytes, hmac_header: Optional[str]) -> dict
     payload = _verified_order(raw_body, hmac_header)
     # A refunds/create payload carries ``order_id``; an orders/* payload carries the order as ``id``.
     order_id = str(payload.get('order_id') or payload['id'])
+    if payload.get('order_id'):
+        omi_buyers.note_refund(payload)
+    else:
+        omi_buyers.note_order(payload, _order_email(payload))
     revoked = 0
     for grant_id, refund_id in _grants_to_revoke(payload, grants_db.grants_for_order(order_id)):
         previous, revoked_uid = grants_db.revoke_grant(grant_id, refund_id=refund_id)

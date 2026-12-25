@@ -1794,6 +1794,21 @@ def test_background_wipe_immediately_cancels_apps_before_plan_without_duplicate_
     account_deletion.auth.delete_account.assert_called_once_with('uid1')
 
 
+def test_background_wipe_erases_omi_buyer_rows_while_the_sign_in_record_still_names_the_emails(monkeypatch):
+    _stub_wipe_steps_after_billing(monkeypatch)
+    steps = MagicMock()
+    monkeypatch.setattr(account_deletion, 'omi_buyers', steps.omi_buyers)
+    monkeypatch.setattr(account_deletion.auth, 'delete_account', steps.delete_account)
+    assert account_deletion.background_wipe_user_data('uid1') is True
+    assert steps.mock_calls == [call.omi_buyers.erase_account('uid1'), call.delete_account('uid1')]
+
+    # Unreadable: the wipe stops with Auth in place, so the retry can still find the rows.
+    steps.reset_mock()
+    steps.omi_buyers.erase_account.side_effect = ConnectionError('auth timeout')
+    assert account_deletion.background_wipe_user_data('uid1') is False
+    steps.delete_account.assert_not_called()
+
+
 def test_background_wipe_cancels_a_second_plan_the_user_document_does_not_name(monkeypatch):
     _stub_wipe_steps_after_billing(monkeypatch)
     monkeypatch.setattr(

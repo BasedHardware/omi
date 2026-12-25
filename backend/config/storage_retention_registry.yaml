@@ -130,6 +130,7 @@ firestore_collections:
   rollout_cohorts: {"retention_class": "user_data", "owner": "code"}
   screen_frame_cleanup: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   selfheal_pilot_runs: {"retention_class": "user_data", "owner": "code"}
+  shopify_omi_orders: {"retention_class": "user_data", "owner": "code", "notes": "Keyed hashes of a Shopify order id and its buyer's email, how many Omi devices are left in the order, and when. The account wipe erases the rows of the account's verified emails"}
   shopify_prepaid_grants: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   space_keys: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}
   stripe_webhook_events: {"retention_class": "user_data", "owner": "unreviewed", "notes": "Declared from code; retention and erasure not yet reviewed"}

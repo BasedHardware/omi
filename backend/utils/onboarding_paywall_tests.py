@@ -26,6 +26,10 @@ are the rule's payload, not code:
   one that sends no readable version, is outside the test for that call: nothing is assigned and a
   stored arm is not returned, until the same account asks from a released version. A platform
   without a value has no limit.
+- ``"buyers": "open"`` beside ``arms`` lets people who already bought an Omi (``utils.omi_buyers``) past
+  a paywall with no close. A new one is stored in ``BUYER``, a group outside every arm above. One already
+  stored in a hard arm keeps it, may close the paywall from the next read on, and is marked with
+  ``BUYER_RELEASED_FIELD``. Everyone else's arm is untouched. Any other value, or no key, is off.
 
 Unlike Tests 1 and 3 it includes readers Superwall reserves: the phone moves and locks whichever
 paywall the reader gets. Where it enrolls a reader, Test 3 (the same placement question) steps aside
@@ -61,7 +65,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Callable, Optional
 
@@ -102,6 +106,11 @@ MAX_PAYWALL_ARMS = 12
 MAX_ARM_NAME_LENGTH = 40
 # Payload key: platform -> the highest released app version the test runs on.
 MAX_VERSION_KEY = 'max_version'
+# Payload key and the one value that switches it on. ``BUYER`` is stored, never declared under ``arms``.
+BUYERS_KEY = 'buyers'
+BUYERS_OPEN = 'open'
+BUYER = 'buyer'
+BUYER_RELEASED_FIELD = 'buyer_released_at'
 # What ``compare_versions`` reads exactly: 1.0.618 or 1.0.618+1890. Anything else it would read as 0.0.0.
 _APP_VERSION = re.compile(r'v?\d+(\.\d+){0,2}(\+\d+)?')
 
@@ -140,6 +149,9 @@ class PaywallArm:
     dismissible: bool
 
 
+BUYER_ARM = PaywallArm(BUYER, 0.0, POSITION_START, True)
+
+
 @dataclass(frozen=True)
 class Arms:
     """Each test's arm, or None for a reader outside it (the shipped paywall, no exposure)."""
@@ -174,6 +186,15 @@ def paywall_arms(payload: Optional[str]) -> tuple[PaywallArm, ...]:
             return ()
         arms.append(PaywallArm(name, float(weight), position, dismissible))
     return tuple(arms) if sum(arm.weight for arm in arms) > 0 else ()
+
+
+def buyers_open(payload: Optional[str]) -> bool:
+    """True only for a ``HARD_POSITION_FLAG_KEY`` rule payload that says ``"buyers": "open"``."""
+    try:
+        raw = json.loads(payload) if payload else None
+    except ValueError:
+        return False
+    return isinstance(raw, dict) and raw.get(BUYERS_KEY) == BUYERS_OPEN
 
 
 def _app_version(value: object) -> Optional[str]:
@@ -257,13 +278,14 @@ def assign(
     store: Callable[[str, dict], None],
     create: bool = True,
     paywall_plan: bool = True,
+    buyer: Callable[[], bool] = lambda: False,
     now: Optional[datetime] = None,
 ) -> Arms:
     """Each test's arm for this reader, assigning and storing one the first time an active rule
     enrolls an eligible reader. With ``create`` false only a stored arm is returned (a paywall outside
     onboarding reads the arm, it never enrolls). ``paywall_plan`` false is a build that cannot move or
-    lock the paywall: it is never assigned to the hard/soft, start/end test. Lookups are passed in and
-    run only as needed."""
+    lock the paywall: it is never assigned to the hard/soft, start/end test. ``buyer`` says whether the
+    reader bought an Omi. Lookups are passed in and run only as needed."""
     if play_client:
         return Arms()
     arms: dict[str, Optional[str]] = {}
@@ -289,6 +311,7 @@ def assign(
         facts=read_facts,
         store=store,
         create=create and paywall_plan,
+        buyer=buyer,
         now=now,
     )
     for test in TESTS:
@@ -322,6 +345,7 @@ def _hard_position(
     facts: Callable[[], new_owner_offer.Reader],
     store: Callable[[str, dict], None],
     create: bool,
+    buyer: Callable[[], bool],
     now: Optional[datetime],
 ) -> Optional[PaywallArm]:
     """This reader's arm of the hard/soft, start/end test, assigning one the first time. A stored arm
@@ -332,13 +356,23 @@ def _hard_position(
     arms = paywall_arms(rule.payload)
     if not arms:
         return None
+    buyers = buyers_open(rule.payload)
     kept = record().get(HARD_POSITION_FIELD)
     kept_name = kept.get('arm') if isinstance(kept, dict) else None
     if kept_name:
-        return next((arm for arm in arms if arm.name == kept_name), None)
+        if buyers and kept_name == BUYER:
+            return BUYER_ARM
+        arm = next((arm for arm in arms if arm.name == kept_name), None)
+        if not buyers or arm is None or arm.dismissible:
+            return arm
+        if not kept.get(BUYER_RELEASED_FIELD):
+            if not buyer():
+                return arm
+            store(HARD_POSITION_FIELD, {**kept, BUYER_RELEASED_FIELD: now or datetime.now(timezone.utc)})
+        return replace(arm, dismissible=True)
     if not create or not eligible(facts()):
         return None
-    arm = paywall_arm_for(arms, uid)
+    arm = BUYER_ARM if buyers and buyer() else paywall_arm_for(arms, uid)
     store(HARD_POSITION_FIELD, {'arm': arm.name, 'assigned_at': now or datetime.now(timezone.utc)})
     return arm
 

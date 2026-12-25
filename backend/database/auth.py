@@ -42,6 +42,19 @@ def get_user_from_uid(uid: str) -> Optional[Dict[str, Any]]:
     }
 
 
+# Sign-in providers that only hand over an address its owner proved to them.
+_VERIFYING_PROVIDERS = ('google.com', 'apple.com')
+
+
+def get_verified_emails(uid: str) -> list[str]:
+    """Every address this account proved it owns, lowercased: the account's own when verified, and each
+    Google or Apple sign-in's. Raises when the account cannot be read, unlike ``get_user_from_uid``."""
+    user = _firebase_get_user(uid)
+    emails = [user.email] if user.email_verified else []
+    emails += [provider.email for provider in user.provider_data if provider.provider_id in _VERIFYING_PROVIDERS]
+    return sorted({email.strip().lower() for email in emails if email and email.strip()})
+
+
 # Only the first profile line may declare identity. Requiring a complete name
 # bullet or an explicit "is" clause avoids treating arbitrary biography prose as
 # a name. The optional parenthesized spelling supports bilingual identities.
