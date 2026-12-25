@@ -1012,7 +1012,8 @@ protocol BleHostApi {
   func subscribeCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String, completion: @escaping (Result<Void, Error>) -> Void)
   func unsubscribeCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String) throws
   /// iOS Omi ingress recovery; Android leaves this cut disabled.
-  func setCaptureAuthorized(uuid: String, authorized: Bool) throws
+  /// [pausesAudioInSilence]: the pendant sends no audio in a quiet room, so silence is no fault.
+  func setCaptureAuthorized(uuid: String, authorized: Bool, pausesAudioInSilence: Bool) throws
   func getBluetoothState() throws -> String
   /// (Android only) Show the system "enable Bluetooth" prompt. Resolves to true
   /// once Bluetooth is on. No-op on iOS — returns whether the adapter is powered on.
@@ -1206,14 +1207,16 @@ class BleHostApiSetup {
       unsubscribeCharacteristicChannel.setMessageHandler(nil)
     }
     /// iOS Omi ingress recovery; Android leaves this cut disabled.
+    /// [pausesAudioInSilence]: the pendant sends no audio in a quiet room, so silence is no fault.
     let setCaptureAuthorizedChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.omi_pigeon.BleHostApi.setCaptureAuthorized\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
       setCaptureAuthorizedChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
         let uuidArg = args[0] as! String
         let authorizedArg = args[1] as! Bool
+        let pausesAudioInSilenceArg = args[2] as! Bool
         do {
-          try api.setCaptureAuthorized(uuid: uuidArg, authorized: authorizedArg)
+          try api.setCaptureAuthorized(uuid: uuidArg, authorized: authorizedArg, pausesAudioInSilence: pausesAudioInSilenceArg)
           reply(wrapResult(nil))
         } catch {
           reply(wrapError(error))

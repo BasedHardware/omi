@@ -1101,7 +1101,7 @@ final class OmiBleManager: NSObject {
             manuallyDisconnected.insert(uuid)
             finishReadyRequest(uuid: uuid)
         }
-        setCaptureAuthorized(uuid: uuid, authorized: false)
+        setCaptureAuthorized(uuid: uuid, authorized: false, pausesAudioInSilence: false)
         captureReconnects.removeValue(forKey: uuid)?.finish(false)
         pairingLostBlocked.remove(uuid)
         guard let peripheral = peripherals[uuid] else {
@@ -1321,9 +1321,9 @@ final class OmiBleManager: NSObject {
         }
     }
 
-    func setCaptureAuthorized(uuid: String, authorized: Bool) {
+    func setCaptureAuthorized(uuid: String, authorized: Bool, pausesAudioInSilence: Bool) {
         if !authorized { audioBatches.flush(uuid) }
-        captureSession(uuid).authorize(authorized)
+        captureSession(uuid).authorize(authorized, pausesAudioInSilence: pausesAudioInSilence)
         if !authorized {
             // End capture work without cancelling the independent link request.
             captureReconnects.removeValue(forKey: uuid)?.finish(false)

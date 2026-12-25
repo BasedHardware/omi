@@ -36,6 +36,9 @@ final class OmiCaptureHealth {
     private(set) var subscriptionConfirmed = false
     private(set) var lastAudioAt: TimeInterval?
     private(set) var reason = "inactive"
+    /// The pendant's firmware stops sending audio in a quiet room while the link stays up, so missing
+    /// audio alone is no fault. Dart decides it (`DeviceUtils.pausesAudioInSilence`) with each authorization.
+    var pausesAudioInSilence = false
     private var authorized = false
     private var connected = false
     private var fresh = false
@@ -144,10 +147,18 @@ final class OmiCaptureHealth {
     func tick(now: TimeInterval) -> Action? {
         guard authorized, connected, let deadline, now >= deadline else { return nil }
         self.deadline = nil
+        if phase == .reconnecting || phase == .actionRequired { return nil }
+        // Silence is expected once this link delivered audio, or once its subscription was renewed. A restored
+        // link that has delivered nothing still gets that one renewal, but a quiet room never costs the link.
+        if pausesAudioInSilence && subscriptionConfirmed && (hadAudio || record.spent) {
+            if !hadAudio { unverify("subscription_renewed_quiet", now: now) }
+            phase = .quiet
+            reason = hadAudio ? "audio_paused_in_silence" : "subscription_renewed_quiet"
+            return nil
+        }
         if phase == .repairing {
             return reserveReconnect(now: now)
         }
-        if phase == .reconnecting || phase == .actionRequired { return nil }
         unverify("audio_evidence_expired", now: now)
         if subscriptionConfirmed && fresh && !hadAudio && !Policy.silenceAfterFreshSubscriptionIsFailure {
             phase = .quiet

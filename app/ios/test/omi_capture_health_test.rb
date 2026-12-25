@@ -118,6 +118,42 @@ class OmiCaptureHealthTest < Minitest::Test
                 precondition(quiet.phase == .unverified && quiet.lastAudioAt == nil)
                 precondition(!quiet.subscriptionConfirmed)
 
+                // Firmware that pauses audio in silence: a quiet room after sound is no fault, however long.
+                let paused = OmiCaptureHealth { _ in true }
+                paused.pausesAudioInSilence = true
+                paused.authorize(true, now: 0)
+                paused.ready(fresh: true, now: 0)
+                paused.subscribed(true, now: 1)
+                paused.audio(now: 5)
+                for t in stride(from: 10.0, through: 7200, by: 5) { precondition(paused.tick(now: t) == nil) }
+                precondition(paused.phase == .quiet && paused.reason == "audio_paused_in_silence")
+                precondition(paused.lastAudioAt == 5 && !paused.record.spent && paused.record.unverifiedSince == nil)
+                paused.audio(now: 7201)
+                precondition(paused.phase == .flowing && paused.tick(now: 7231) == nil && paused.phase == .quiet)
+                // A subscription iOS reports lost is still repaired, and a failed repair still reconnects.
+                paused.subscribed(false, now: 7240)
+                precondition(paused.tick(now: 7240) == .repairSubscription)
+                paused.repairCompleted(success: false, now: 7250)
+                precondition(paused.tick(now: 7250) == .reconnect)
+
+                // A restored link that delivered nothing gets one subscription renewal, never a disconnect,
+                // and the next relaunch in the same quiet room touches nothing.
+                var restoredRecord = OmiCaptureHealth.Record()
+                for (start, expected) in [(0.0, OmiCaptureHealth.Action.repairSubscription), (1000, nil)] {
+                    let restored = OmiCaptureHealth(record: restoredRecord) { restoredRecord = $0; return true }
+                    restored.pausesAudioInSilence = true
+                    restored.ready(fresh: false, now: start)
+                    restored.authorize(true, now: start)
+                    restored.subscribed(true, now: start)
+                    precondition(restored.tick(now: start + 30) == expected)
+                    if expected != nil {
+                        restored.repairCompleted(success: true, now: start + 31)
+                        precondition(restored.tick(now: start + 41) == nil)
+                    }
+                    precondition(restored.phase == .quiet && restored.lastAudioAt == nil)
+                    precondition(!restoredRecord.reconnectSpent)
+                }
+
                 // Durable budget failure refuses all automatic radio work.
                 let unwritable = OmiCaptureHealth { _ in false }
                 unwritable.authorize(true, now: 0)
@@ -168,6 +204,24 @@ class OmiCaptureHealthTest < Minitest::Test
                 session.tick()
                 precondition(reconnects == 1 && session.health.phase == .inactive)
                 session.authorize(false)
+                // The session carries the pendant's silence rule to health: same silence, opposite answers.
+                for pauses in [true, false] {
+                    time = 0
+                    var repairs = 0
+                    var resets = 0
+                    let owner = OmiBleCaptureSession(
+                        health: OmiCaptureHealth { _ in true }, now: { time }, permitted: { true },
+                        repair: { repairs += 1; $0(true) }, reconnect: { resets += 1; $0(true) }, publish: { _ in }
+                    )
+                    owner.ready(fresh: true)
+                    owner.authorize(true, pausesAudioInSilence: pauses)
+                    owner.subscribed(true)
+                    owner.audio()
+                    for _ in 1...24 { time += 5; owner.tick() }
+                    precondition(repairs == (pauses ? 0 : 1) && resets == (pauses ? 0 : 1))
+                    precondition(!pauses || (owner.health.phase == .quiet && owner.health.lastAudioAt == 0))
+                    owner.authorize(false)
+                }
                 // The real store fails closed on corrupt persisted data.
                 try Data("broken".utf8).write(to: OmiCaptureHealthStore.url(uuid, directory: directory)!)
                 let corrupt = OmiCaptureHealthStore.load(uuid, directory: directory)

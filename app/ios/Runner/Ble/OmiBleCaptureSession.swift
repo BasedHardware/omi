@@ -42,7 +42,8 @@ final class OmiBleCaptureSession {
         self.publish = publish
     }
 
-    func authorize(_ active: Bool) {
+    func authorize(_ active: Bool, pausesAudioInSilence: Bool = false) {
+        health.pausesAudioInSilence = pausesAudioInSilence
         if self.active != active { revision += 1 }
         self.active = active
         health.authorize(active && permitted(), now: now())

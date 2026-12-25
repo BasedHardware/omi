@@ -1258,14 +1258,15 @@ class BleHostApi {
   }
 
   /// iOS Omi ingress recovery; Android leaves this cut disabled.
-  Future<void> setCaptureAuthorized(String uuid, bool authorized) async {
+  /// [pausesAudioInSilence]: the pendant sends no audio in a quiet room, so silence is no fault.
+  Future<void> setCaptureAuthorized(String uuid, bool authorized, bool pausesAudioInSilence) async {
     final pigeonVar_channelName = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.setCaptureAuthorized$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[uuid, authorized]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[uuid, authorized, pausesAudioInSilence]);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
 
     _extractReplyValueOrThrow(

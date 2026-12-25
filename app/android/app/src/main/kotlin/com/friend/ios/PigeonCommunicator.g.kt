@@ -1085,8 +1085,11 @@ interface BleHostApi {
   fun writeCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String, data: ByteArray, callback: (Result<Unit>) -> Unit)
   fun subscribeCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String, callback: (Result<Unit>) -> Unit)
   fun unsubscribeCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String)
-  /** iOS Omi ingress recovery; Android leaves this cut disabled. */
-  fun setCaptureAuthorized(uuid: String, authorized: Boolean)
+  /**
+   * iOS Omi ingress recovery; Android leaves this cut disabled.
+   * [pausesAudioInSilence]: the pendant sends no audio in a quiet room, so silence is no fault.
+   */
+  fun setCaptureAuthorized(uuid: String, authorized: Boolean, pausesAudioInSilence: Boolean)
   fun getBluetoothState(): String
   /**
    * (Android only) Show the system "enable Bluetooth" prompt. Resolves to true
@@ -1317,8 +1320,9 @@ interface BleHostApi {
             val args = message as List<Any?>
             val uuidArg = args[0] as String
             val authorizedArg = args[1] as Boolean
+            val pausesAudioInSilenceArg = args[2] as Boolean
             val wrapped: List<Any?> = try {
-              api.setCaptureAuthorized(uuidArg, authorizedArg)
+              api.setCaptureAuthorized(uuidArg, authorizedArg, pausesAudioInSilenceArg)
               listOf(null)
             } catch (exception: Throwable) {
               PigeonCommunicatorPigeonUtils.wrapError(exception)

@@ -193,7 +193,7 @@ final class ManagerHarness {
         reconnectIntent = OmiSavedReconnectIntent(defaults: UserDefaults(suiteName: defaultsSuite)!)
     }
     deinit { UserDefaults.standard.removePersistentDomain(forName: defaultsSuite) }
-    func setCaptureAuthorized(uuid: String, authorized: Bool) {}
+    func setCaptureAuthorized(uuid: String, authorized: Bool, pausesAudioInSilence: Bool) {}
     func shouldAutoReconnect(uuid: String, pairingLost: Bool) -> Bool { !manuallyDisconnected.contains(uuid) && !pairingLost }
     func logBle(uuid: String, event: String, detail: String) {}
     func reportSavedReconnect(_ uuid: String, result: String) {}

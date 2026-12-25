@@ -68,8 +68,9 @@ final class BleHostApiImpl: BleHostApi {
         bleManager.subscribeCharacteristic(peripheralUuid: peripheralUuid, serviceUuid: serviceUuid, characteristicUuid: characteristicUuid, completion: completion)
     }
 
-    func setCaptureAuthorized(uuid: String, authorized: Bool) throws {
-        bleManager.setCaptureAuthorized(uuid: uuid, authorized: authorized)
+    func setCaptureAuthorized(uuid: String, authorized: Bool, pausesAudioInSilence: Bool) throws {
+        bleManager.setCaptureAuthorized(
+            uuid: uuid, authorized: authorized, pausesAudioInSilence: pausesAudioInSilence)
     }
 
     func unsubscribeCharacteristic(peripheralUuid: String, serviceUuid: String, characteristicUuid: String) throws {

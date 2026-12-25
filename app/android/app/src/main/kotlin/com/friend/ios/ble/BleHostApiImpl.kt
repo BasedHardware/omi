@@ -112,7 +112,7 @@ class BleHostApiImpl(private val getActivity: () -> Activity?) : BleHostApi {
         }
     }
 
-    override fun setCaptureAuthorized(uuid: String, authorized: Boolean) {
+    override fun setCaptureAuthorized(uuid: String, authorized: Boolean, pausesAudioInSilence: Boolean) {
         // Native ingress recovery is iOS-only in this cut.
     }
 

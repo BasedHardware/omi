@@ -205,8 +205,9 @@ abstract class BleHostApi {
   void unsubscribeCharacteristic(String peripheralUuid, String serviceUuid, String characteristicUuid);
 
   /// iOS Omi ingress recovery; Android leaves this cut disabled.
-  @SwiftFunction('setCaptureAuthorized(uuid:authorized:)')
-  void setCaptureAuthorized(String uuid, bool authorized);
+  /// [pausesAudioInSilence]: the pendant sends no audio in a quiet room, so silence is no fault.
+  @SwiftFunction('setCaptureAuthorized(uuid:authorized:pausesAudioInSilence:)')
+  void setCaptureAuthorized(String uuid, bool authorized, bool pausesAudioInSilence);
 
   // State
   @SwiftFunction('getBluetoothState()')

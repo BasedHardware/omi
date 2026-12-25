@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:omi/gen/pigeon_communicator.g.dart';
 import 'package:omi/services/capture/capture_ingress_health.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/models/custom_stt_config.dart';
@@ -13,6 +14,7 @@ import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/bridges/ble_bridge.dart';
 import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/services/sockets/transcription_service.dart';
+import 'package:omi/utils/device.dart';
 
 /// Controllable external boundaries for the capture pipeline.
 ///
@@ -69,7 +71,10 @@ class BleBridgeCaptureListeners implements CaptureBleListeners, CaptureIngressPo
   @override
   Future<void> setCaptureAuthorized(String deviceId, bool authorized) async {
     if (!supportsIngressHealth) return;
-    await BleHostApi().setCaptureAuthorized(deviceId, authorized);
+    // Native keeps recovering while Dart sleeps, so it must know whether silence is normal for this pendant.
+    final saved = SharedPreferencesUtil().btDevice;
+    final pausesAudioInSilence = saved.id == deviceId && DeviceUtils.pausesAudioInSilence(saved);
+    await BleHostApi().setCaptureAuthorized(deviceId, authorized, pausesAudioInSilence);
     BleBridge.instance.setNativeIngressOwner(deviceId, authorized);
   }
 
