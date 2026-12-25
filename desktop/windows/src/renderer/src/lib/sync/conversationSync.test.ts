@@ -223,6 +223,100 @@ describe('recordings over the server segment limit', () => {
   })
 })
 
+describe('a retry pass over a backlog', () => {
+  const MINUTE = 60_000
+  const HOUR = 60 * MINUTE
+  const answer = (status?: number, headers = {}): object => ({
+    isAxiosError: true,
+    message: 'timeout of 12000ms exceeded',
+    ...(status && { response: { status, headers } })
+  })
+  const backlog = (n: number, over: Partial<LocalConversation> = {}): LocalConversation[] =>
+    Array.from({ length: n }, (_, i) => {
+      const r = row({ id: `row-${i}`, syncState: 'pending', ...over })
+      store.set(r.id, r)
+      return r
+    })
+  const rows = (): LocalConversation[] => [...store.values()]
+  const postedIds = (): string[] => post.mock.calls.map((c) => c[1].client_session_id)
+
+  it.each([429, 502, 503, 504, undefined])('ends at the first outage (%s)', async (status) => {
+    post.mockRejectedValue(answer(status))
+    await retryUnsyncedConversations(backlog(5))
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(post.mock.calls[0][2]).toMatchObject({ __maxRetries: 0 })
+  })
+
+  it('ends when the cloud list cannot be read, and asks for it once', async () => {
+    listRecent.mockRejectedValue(answer(503))
+    await retryUnsyncedConversations(backlog(3, { syncState: 'unconfirmed' }))
+    expect(listRecent).toHaveBeenCalledTimes(1)
+    expect(listRecent.mock.calls[0][1]).toMatchObject({ __maxRetries: 0 })
+    expect(post).not.toHaveBeenCalled()
+  })
+
+  it('goes on past a row the server refuses for its content', async () => {
+    post.mockRejectedValueOnce(answer(422)).mockRejectedValueOnce(answer(500))
+    await retryUnsyncedConversations(backlog(4))
+    expect(postedIds()).toEqual(['row-0', 'row-1', 'row-2', 'row-3'])
+  })
+
+  it('waits as long as the server asked before the next pass', async () => {
+    const start = Date.now()
+    post.mockRejectedValueOnce(answer(429, { 'retry-after': '600' }))
+    await retryUnsyncedConversations(backlog(2), start)
+    await retryUnsyncedConversations(rows(), start + 9 * MINUTE)
+    expect(post).toHaveBeenCalledTimes(1)
+    await retryUnsyncedConversations(rows(), start + 11 * MINUTE)
+    expect(post).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not let one row that always times out hold back the others', async () => {
+    post.mockImplementation(async (_path, req) => {
+      if (req.client_session_id === 'row-0') throw answer(504)
+      return { data: { id: `cloud-${req.client_session_id}` } }
+    })
+    const start = Date.now()
+    await retryUnsyncedConversations(backlog(3), start)
+    await retryUnsyncedConversations(rows(), start + MINUTE)
+    expect(postedIds()).toEqual(['row-0', 'row-1', 'row-2', 'row-0'])
+    expect(rows().map((r) => r.syncState)).toEqual(['failed', 'done', 'done'])
+  })
+
+  it('does not start a second pass while one is running', async () => {
+    let release = (): void => {}
+    post.mockImplementationOnce(
+      () => new Promise((resolve) => (release = () => resolve({ data: { id: 'cloud-0' } })))
+    )
+    const all = backlog(2)
+    const start = Date.now()
+    const first = retryUnsyncedConversations(all, start)
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1))
+    expect(await retryUnsyncedConversations(all, start + 2 * MINUTE)).toBe(false)
+    expect(post).toHaveBeenCalledTimes(1)
+    release()
+    expect(await first).toBe(true)
+    expect(post).toHaveBeenCalledTimes(2)
+  })
+
+  it('tries a row that gave up during an outage again, hourly while it lasts', async () => {
+    const givenUp = { syncState: 'failed', syncAttempts: 10, syncError: 'HTTP 503' } as const
+    backlog(1, givenUp)
+    post.mockRejectedValue(answer(503))
+    const start = Date.now()
+    for (const at of [0, HOUR / 2, HOUR]) await retryUnsyncedConversations(rows(), start + at)
+    expect(post).toHaveBeenCalledTimes(2)
+    post.mockResolvedValue({ data: { id: 'cloud-new' } })
+    expect(await retryUnsyncedConversations(rows(), start + 2 * HOUR)).toBe(true)
+  })
+
+  it('leaves a row alone that gave up for a reason of its own', async () => {
+    backlog(1, { syncState: 'failed', syncAttempts: 10, syncError: 'HTTP 500' })
+    await retryUnsyncedConversations(rows())
+    expect(post).not.toHaveBeenCalled()
+  })
+})
+
 describe('uploads and the account', () => {
   it('fences every retry to the account that owns the recording', async () => {
     const pending = row({})
