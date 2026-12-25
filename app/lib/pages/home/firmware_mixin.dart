@@ -296,9 +296,11 @@ mixin FirmwareMixin<T extends StatefulWidget> on State<T> {
       _fail(FirmwareUpdateFailure.download);
       return;
     }
+    // The pendant's settings hold the owner's mute, its name, mic gain and clock
+    // history. Erasing them would bring a muted pendant back recording.
     const configuration = mcumgr.FirmwareUpgradeConfiguration(
       estimatedSwapTime: Duration(seconds: 0),
-      eraseAppSettings: true,
+      eraseAppSettings: false,
       pipelineDepth: 1,
     );
 
