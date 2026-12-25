@@ -223,7 +223,7 @@ Important readiness caveat: the executable trigger surface now matches the inten
 Remaining deployment gates before enabling this contract in production:
 
 - Run `python3 backend/scripts/vector_repair_outbox_oidc_iam_proof.py --project PROJECT_ID --region REGION --execute` against the target project and attach exact JSON output before unpausing Scheduler or enabling the worker.
-- Check the target project's Firestore IAM and deployed Security Rules (clients must be denied on `memory_outbox` and `memory_control`) before enabling `vector_repair_outbox_enabled` or the worker.
+- Check the target project's Firestore IAM and deployed Security Rules (`memory_control.server_owned`: clients must be denied on `memory_outbox` and `memory_control`) before enabling `vector_repair_outbox_enabled` or the worker.
 - Production-safe uid sharding/backlog discovery and worker identity ownership model.
 - Real Pinecone delete/upsert validation with duplicate stale physical IDs and tombstone precedence in namespace `ns2`.
 - Retry/backoff/dead-letter central telemetry and alerts.
