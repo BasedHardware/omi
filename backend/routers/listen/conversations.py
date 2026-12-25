@@ -331,13 +331,17 @@ class LiveConversationController:
                 now=self.clock(),
             )
 
-        silent = self.host.receiver.silent_for(listen_producer_wait.SILENT_SECONDS)
+        needed = listen_producer_wait.SILENT_SECONDS
+        # The phone may have left this connection a moment ago: watch it for the rest of the time first.
+        if (left := needed - self.host.receiver.silence()) > 0 and await self.host.wait(left):
+            return False
+        silent = self.host.receiver.silence() >= needed
         if not await answer('closing' if silent else 'in_use'):
             return False
         if not silent:
             record_answer('in_use')
             return False
-        if not self.host.receiver.silent_for(listen_producer_wait.SILENT_SECONDS):
+        if self.host.receiver.silence() < needed:
             await answer('in_use')
             record_answer('taken_back')
             return False

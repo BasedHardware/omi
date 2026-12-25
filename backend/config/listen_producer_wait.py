@@ -6,7 +6,7 @@ import os
 TRY_AT = (1.0, 2.0, 3.5, 5.5, 8.0, 10.0, 12.5, 15.0)
 # A holder that said ``closing`` is storing its sound; any other wait ends here.
 WAIT_SECONDS = 10.0
-# A holder that received no packet for this long has lost its phone.
+# A holder that received no packet for this long has lost its phone. Asked earlier, it watches until then.
 SILENT_SECONDS = 5.0
 # A request the holder has not seen by then lapses: whoever asked has been refused.
 REQUEST_SECONDS = 15.0

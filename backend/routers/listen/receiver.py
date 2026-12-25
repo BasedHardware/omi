@@ -2674,10 +2674,10 @@ class ListenReceiver(ReplayFilterMixin):
             return None
         return datetime.fromtimestamp(self._last_packet_wall, timezone.utc)
 
-    def silent_for(self, seconds: float) -> bool:
-        """The phone sent nothing for ``seconds``, and nothing it sent is still being handled."""
+    def silence(self) -> float:
+        """Seconds since the phone sent anything; 0 while something it sent is still being handled."""
         last = self.host.state.last_activity_time
-        return bool(self._awaiting_packet and last is not None and time.time() - last >= seconds)
+        return max(0.0, time.time() - last) if self._awaiting_packet and last is not None else 0.0
 
     async def receive_data(self) -> None:
         request = self.host.request

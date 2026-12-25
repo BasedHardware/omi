@@ -70,7 +70,7 @@ class Time:
                 result = self.then.pop(second)()
                 if asyncio.iscoroutine(result):
                     await result
-        self.now = until
+        self.now = max(self.now, until)
         await asyncio.sleep(0)
         await asyncio.sleep(0)
 
@@ -98,10 +98,17 @@ def returning(db, clock, token='new', phone=None):
     return controller
 
 
-def holder(db, clock, token='old', silent=True):
+def holder(db, clock, token='old', left_at=0.0):
+    """The old connection. Its phone sent the last packet at ``left_at``, or still sends if that is None."""
     controller = controller_for(db, token)
     controller.clock = lambda: clock.time
-    controller.host.receiver.silent_for = lambda seconds: silent
+    controller.host.receiver.silence = lambda: 0.0 if left_at is None else clock.now - left_at
+
+    async def wait(seconds):
+        clock.now += seconds
+        return False
+
+    controller.host.wait = wait
     controller.host.state = SimpleNamespace(active=True, close_code=None, last_audio_received_time=None)
     return controller
 
@@ -151,12 +158,28 @@ async def test_a_silent_holder_is_asked_and_lets_go(batch, clock):
 
 
 @pytest.mark.asyncio
+async def test_a_phone_that_came_straight_back_is_not_refused_as_still_talking(batch, clock):
+    """Its last packet reached the old connection just before it returned, so that one is not silent for long yet."""
+    assert claim(batch, 'old') == 'claimed'
+    old = holder(batch, clock, left_at=9.9)
+
+    async def checks():
+        assert not await look(old, batch)
+        assert clock.now == pytest.approx(14.9)
+        release(batch, clock, 9.9)
+
+    clock.at(11, checks)
+    assert await returning(batch, clock)._claim_batch_producer('old', deepcopy(batch.rows[ROW]))
+    assert batch.rows[ROW][PRODUCER]['token'] == 'new' and not old.host.state.active
+
+
+@pytest.mark.asyncio
 async def test_a_holder_that_still_receives_sound_keeps_the_recording(batch, clock):
     assert claim(batch, 'old') == 'claimed'
-    old = holder(batch, clock, silent=False)
-    clock.at(15, lambda: look(old, batch))
+    old = holder(batch, clock, left_at=None)
+    clock.at(11.5, lambda: look(old, batch))
     await refused(returning(batch, clock), batch)
-    assert old.host.state.active and batch.rows[ROW][PRODUCER]['token'] == 'old' and clock.now == 15.5
+    assert old.host.state.active and batch.rows[ROW][PRODUCER]['token'] == 'old' and clock.now == 16.5
     # The answer describes that moment: a later connection asks again.
     clock.now = 30.0
     clock.at(31, lambda: release(batch, clock))
@@ -167,8 +190,8 @@ async def test_a_holder_that_still_receives_sound_keeps_the_recording(batch, clo
 async def test_sound_that_arrives_while_the_holder_answers_takes_the_answer_back(batch, clock):
     assert claim(batch, 'old') == 'claimed'
     old = holder(batch, clock)
-    answers = iter([True, False])
-    old.host.receiver.silent_for = lambda seconds: next(answers)
+    answers = iter([6.0, 6.0, 0.1])
+    old.host.receiver.silence = lambda: next(answers)
     clock.at(15, lambda: look(old, batch))
     await refused(returning(batch, clock), batch)
     assert old.host.state.active and batch.rows[ROW][PRODUCER]['handover']['answer'] == 'in_use'
@@ -500,7 +523,8 @@ async def test_the_real_receive_loop_stores_early_sound_once_at_the_time_it_came
             phone.speaks(b'\x07\x00' * 1600)
             phone.leaves()
         await asyncio.wait_for(loop, 5)
-        assert stored[:3] == [(frame, CONV1, at) for frame, at in zip(frames, (100.0, 100.1, 100.2))]
+        # A packet is stored where its sound began: its length before it came.
+        assert stored[:3] == [(frame, CONV1, at) for frame, at in zip(frames, (99.9, 100.0, 100.1))]
         assert len(stored) == (3 if left_while_waiting else 4)
         last = T0 + (100.2 if left_while_waiting else 105.3)
         assert stack.receiver.last_packet_at().timestamp() == pytest.approx(last)
@@ -509,9 +533,9 @@ async def test_the_real_receive_loop_stores_early_sound_once_at_the_time_it_came
         stack.restore()
 
 
-@pytest.mark.parametrize('awaiting,ago,silent', [(True, 6, True), (True, 4, False), (False, 60, False)])
-def test_a_busy_receive_loop_is_not_a_silent_phone(awaiting, ago, silent):
+@pytest.mark.parametrize('awaiting,ago,silence', [(True, 6, 6), (False, 60, 0)])
+def test_a_busy_receive_loop_is_not_a_silent_phone(awaiting, ago, silence):
     receiver = object.__new__(ListenReceiver)
     receiver.host = SimpleNamespace(state=SimpleNamespace(last_activity_time=time.time() - ago))
     receiver._awaiting_packet = awaiting
-    assert receiver.silent_for(5) is silent
+    assert receiver.silence() == pytest.approx(silence, abs=0.5)
