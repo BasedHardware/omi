@@ -118,7 +118,11 @@ def test_real_listen_enqueue_filters_before_either_queue(monkeypatch, v2):
     exec(compile(code, str(path), 'exec'), namespace)
     host = SimpleNamespace(state=SimpleNamespace(capture_timeline_v2=v2), request=SimpleNamespace(uid=''))
     processor = SimpleNamespace(
-        host=host, media_admission=AdmissionState(), segment_buffer=deque(maxlen=4), _v2_legacy_fallback=deque(maxlen=4)
+        host=host,
+        media_admission=AdmissionState(),
+        segment_buffer=deque(maxlen=4),
+        _v2_legacy_fallback=deque(maxlen=4),
+        _report_evicted_segments=lambda count: None,
     )
     monkeypatch.setenv(FLAG, 'serve')
     namespace['enqueue'](processor, [raw('[silence]'), raw('Ordinary synthetic speech.')])

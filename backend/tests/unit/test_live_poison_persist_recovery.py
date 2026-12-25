@@ -15,18 +15,8 @@ from database import conversations as db
 from models.conversation_enums import ConversationSource
 from models.transcript_segment import TranscriptSegment
 from routers.listen import conversations as controller_module, transcripts
-from tests.unit.test_live_oversized_persist_recovery import _processor as _base_processor, _raw_segments, _run_until
+from tests.unit.test_live_oversized_persist_recovery import _processor, _raw_segments, _run_until
 from tests.unit.test_manual_speaker_assignments import world, read
-
-
-def _processor(monkeypatch, *, segments, update, rollover):
-    processor, state, clock = _base_processor(monkeypatch, segments=segments, update=update, rollover=rollover)
-
-    async def escape():
-        await rollover(rollover=True)
-
-    processor.host.conversations.rollover_after_transcript_decode_failure = escape
-    return processor, state, clock
 
 
 def _nested_transcript_blob():
@@ -98,7 +88,7 @@ async def test_dict_poison_rolls_over_and_commits_entire_drain_once(world, monke
     fresh_path = (*old_path[:-1], 'fresh')
     original = deepcopy(store.rows[old_path])
     attempts, probes, commits = [], [], []
-    retained = _raw_segments(8)  # Above the oversized shrink floor: lose no tail.
+    retained = _raw_segments(8)  # Lose no tail.
 
     async def update(_conversation, segments, _photos, _finished, _started):
         owner = state.current_conversation_id
@@ -109,7 +99,7 @@ async def test_dict_poison_rolls_over_and_commits_entire_drain_once(world, monke
         return SimpleNamespace(id=owner), [], []
 
     async def rollover(**kwargs):
-        assert kwargs == {'rollover': True}
+        assert kwargs == {'v3_recording': False}
         probes.append((len(attempts), clock[0]))
         assert list(processor.segment_buffer) == retained
         if len(probes) == 1 and probe_fault == 'raise':

@@ -461,3 +461,6 @@ tests/unit/test_batch_go_engine.py::test_two_hour_capture_uses_bounded_posts_wit
 tests/unit/test_producer_proof_contract_probe.py::test_probe_static_scan_passes_on_current_tree
 # Parses every backend source file to prove each subcollection is declared for the data export (~20s CPU).
 tests/unit/test_data_export_registry.py::test_every_subcollection_in_the_backend_is_declared
+# Pushes 288,000 invented words (24 dense hours) through the real live write path, whose private rows are recompressed
+# and re-encrypted on every write; measured ~5s CPU locally.
+tests/unit/test_live_day_long_words.py::test_a_day_of_private_speech_is_stored_word_for_word
