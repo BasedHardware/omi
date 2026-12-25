@@ -1162,8 +1162,7 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
         claimed_again = (
             not force
             and isinstance(current.get(PROCESS_STARTED_FIELD), datetime)
-            # Parking a backfill attempt restores the old fingerprint, but its marker stays until it settles.
-            and (current.get('v3_process_fingerprint') == fingerprint or current.get('v3_backfill_process_pending'))
+            and current.get('v3_process_fingerprint') == fingerprint
         )
         patch = {
             'v3_process_fingerprint': fingerprint,
@@ -1176,13 +1175,11 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             'tile_state': 'writing',
             'status': 'processing',
             'v3_process_pending': True,
+            **({} if claimed_again else {PROCESS_STARTED_FIELD: datetime.now(timezone.utc)}),
         }
         if backfill_prior is not None:
             backfill_prior.clear()
             backfill_prior.update({key: current.get(key, firestore.DELETE_FIELD) for key in patch})
-        if not claimed_again:
-            # Not in backfill_prior: a parked attempt that is claimed again is still the same wait.
-            patch[PROCESS_STARTED_FIELD] = datetime.now(timezone.utc)
         tx.update(ref, patch)
         return True
 

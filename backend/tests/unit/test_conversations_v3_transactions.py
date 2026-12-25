@@ -1690,14 +1690,20 @@ def test_repeated_claims_of_a_stuck_conversation_still_end_as_failed(strict, old
     assert old_card.stored()['v3_process_started_at'] == AT
 
 
-def test_a_parked_backfill_attempt_keeps_the_start_of_its_wait(strict, old_card):
-    old_card.stored().update(backfilled=True, v3_backfill_process_pending=True)
-    for hours in range(3):
+def test_a_parked_backfill_attempt_leaves_no_start_behind(strict, old_card):
+    old_card.stored().update(backfilled=True, v3_backfill_process_pending=True, v3_process_pending=False)
+    before = deepcopy(old_card.stored())
+    for hours in (0, 1):
         token, prior = old_card.at(hours), {}
         assert _begin(strict, old_card, token, backfill_prior=prior)
         writers.park_backfill_processing('synthetic', 'c', token, prior, firestore_client=strict)
         leases.release('synthetic', 'summary-c', token, firestore_client=strict)
-    assert old_card.stored()['v3_process_started_at'] == AT
+        path = ('users', 'synthetic', 'conversations', 'c')  # the fake keeps a deleted field as its marker
+        strict.rows[path] = {k: v for k, v in strict.rows[path].items() if v is not firestore.DELETE_FIELD}
+        assert old_card.stored() == before
+    # Admission opens hours later. The pass that runs then is timed from then.
+    assert _begin(strict, old_card, old_card.at(8), backfill_prior={})
+    assert home_step.classify(old_card.stored()) == 'writing_notes'
 
 
 @pytest.mark.parametrize('change', ['settled', 'failed', 'words', 'retry'])
