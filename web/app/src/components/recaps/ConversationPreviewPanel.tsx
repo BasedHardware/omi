@@ -56,6 +56,7 @@ export function ConversationPreviewPanel({
   // Fetch all conversations when panel opens
   useEffect(() => {
     if (!isOpen || conversationIds.length === 0) return;
+    let current = true;
 
     const fetchAllConversations = async () => {
       setLoading(true);
@@ -63,16 +64,21 @@ export function ConversationPreviewPanel({
         const results = await Promise.all(
           conversationIds.map((id) => getConversation(id).catch(() => null)),
         );
+        if (!current) return;
         setConversations(results.filter((c): c is Conversation => c !== null));
       } catch (err) {
         console.error('Failed to fetch conversations:', err);
-        setConversations([]);
+        if (current) setConversations([]);
       } finally {
-        setLoading(false);
+        if (current) setLoading(false);
       }
     };
 
     fetchAllConversations();
+    // Another item was opened, or the panel closed: this answer is not for it.
+    return () => {
+      current = false;
+    };
   }, [conversationIds, isOpen]);
 
   // Reset when panel closes
