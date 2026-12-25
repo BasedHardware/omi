@@ -240,19 +240,22 @@ def test_account_purge_keeps_required_failure_when_hold_is_unapproved(monkeypatc
 
 @pytest.mark.parametrize('rule,parallel', [(None, False), ({'active': False}, False), ({'active': True}, True)])
 def test_the_flag_store_alone_opens_the_purge_pool(monkeypatch, rule, parallel):
-    flags = storage_mod.omi_flags
+    from utils.other import account_purge_pool as pool_mod
+
+    flags = pool_mod.omi_flags
     key = 'account_purge_parallel'
     rules = {key: flags.FlagRule(key, allow_uids=frozenset({'uid1'}), **rule)} if rule else {}
     monkeypatch.setattr(flags, 'snapshot', lambda: flags.Snapshot(1, rules))
     used = []
-    monkeypatch.setattr(storage_mod, 'submit_with_context', lambda pool, fn: used.append(pool) or fn())
+    monkeypatch.setattr(pool_mod, 'submit_with_context', lambda pool, fn: used.append(pool) or fn())
 
-    submit = storage_mod._account_purge_submit('uid1')
+    submit = pool_mod.account_purge_pool('uid1')()
     assert (submit is not None) is parallel
     if submit:
         submit(lambda: 1)
-    assert used == ([storage_mod.account_purge_executor] if parallel else [])
-    assert storage_mod._account_purge_submit('uid2') is None
+    assert used == ([pool_mod.account_purge_executor] if parallel else [])
+    assert pool_mod.account_purge_pool('uid2')() is None
+    assert pool_mod.account_purge_pool(None) is None
 
 
 def test_frame_prefix_purge_covers_both_tiers(monkeypatch):

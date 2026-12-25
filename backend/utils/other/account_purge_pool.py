@@ -1,0 +1,20 @@
+"""The pool that deletes one account wipe's stored files, while its Omi flag is on."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from functools import partial
+
+from database.account_deletion_operational_holds import PurgeSubmit
+from utils import omi_flags
+from utils.executors import account_purge_executor, submit_with_context
+
+
+def account_purge_pool(uid: str | None) -> Callable[[], PurgeSubmit | None] | None:
+    """How to run the next page. Asked before every page, so turning the flag off slows a running purge down."""
+    return partial(_submit, uid) if uid else None
+
+
+def _submit(uid: str) -> PurgeSubmit | None:
+    flag = omi_flags.resolve('account_purge_parallel', uid)
+    return partial(submit_with_context, account_purge_executor) if flag is not None and flag.enabled else None

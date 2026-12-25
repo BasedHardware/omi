@@ -30,7 +30,6 @@ import time
 import wave
 from contextlib import contextmanager, nullcontext
 from uuid import uuid4
-from functools import partial
 from dataclasses import dataclass, replace
 from config import audio_archive
 from config.record_wal_storage import canonical_regional_bucket, private_archive_bucket
@@ -58,7 +57,8 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from concurrent.futures import as_completed, wait, FIRST_COMPLETED
 
-from utils.executors import account_purge_executor, postprocess_executor, storage_executor, submit_with_context
+from utils.executors import postprocess_executor, storage_executor
+from utils.other.account_purge_pool import account_purge_pool
 from utils.other import audio_opus
 from utils.other.audio_opus import decode_opus_to_pcm, encode_pcm_to_opus
 from google.api_core.exceptions import PreconditionFailed
@@ -73,12 +73,8 @@ from database.redis_db import (
 from database.legal_holds import delegated_audio_prefixes, external_write_fence, destructive_operation_gate
 from database import audio_purge, legal_holds, live_privacy_lease
 from utils.other import audio_packs
-from database.account_deletion_operational_holds import (
-    PurgeSubmit,
-    StoragePrefixPurgeBlocked,
-    delete_owner_bucket_prefix,
-)
-from utils import encryption, omi_flags
+from database.account_deletion_operational_holds import StoragePrefixPurgeBlocked, delete_owner_bucket_prefix
+from utils import encryption
 from utils.cloud_tasks import enqueue_audio_merge_job, is_audio_merge_dispatch_enabled
 from database.audio_chunk_metadata import PRIVATE_CLOUD_EXTENSIONS
 from database.audio_timeline import (
@@ -242,14 +238,8 @@ def _delete_owner_bucket_prefix(
         account_deletion_uid=account_deletion_uid,
         object_name_allowed=object_name_allowed,
         before_page=before_page,
-        purge_submit=partial(_account_purge_submit, account_deletion_uid) if account_deletion_uid else None,
+        purge_submit=account_purge_pool(account_deletion_uid),
     )
-
-
-def _account_purge_submit(uid: str) -> PurgeSubmit | None:
-    """The shared purge pool while the Omi flag admits ``uid``; read per page, so off stops a running purge's fan-out."""
-    flag = omi_flags.resolve('account_purge_parallel', uid)
-    return partial(submit_with_context, account_purge_executor) if flag is not None and flag.enabled else None
 
 
 def _delete_direct_chat_voice_objects(bucket: Any, uid: str, before_page: Callable[[], None]) -> int:
