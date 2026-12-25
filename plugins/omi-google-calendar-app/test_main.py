@@ -13,12 +13,13 @@ production handlers are executed through the calendar_api_request seam.
 """
 import asyncio
 import importlib.util
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 import types
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
+import zoneinfo  # noqa: F401  loaded here so patch.dict(sys.modules) below does not unload it again
 
 
 class Framework:
@@ -227,11 +228,15 @@ class ListEventsInputTests(unittest.TestCase):
 class CreateEventInputTests(unittest.TestCase):
     BASE_BODY = {"uid": "u", "title": "Meet", "start": "2026-01-25T14:00:00"}
 
-    def invoke(self, body, api_return=None):
-        api_return = CREATED_EVENT if api_return is None else api_return
+    def invoke(self, body, zone="UTC"):
+        def answer(uid, method, endpoint, params=None, json_data=None):
+            if endpoint == "/calendars/primary":
+                return {"timeZone": zone} if zone else {"error": "HTTP 503", "status_code": 503}
+            return CREATED_EVENT
+
         with patch.object(gcal, "get_valid_access_token", return_value="tok"), \
              patch.object(gcal, "get_default_calendar", return_value="primary"), \
-             patch.object(gcal, "calendar_api_request", return_value=api_return) as api, \
+             patch.object(gcal, "calendar_api_request", side_effect=answer) as api, \
              patch.object(gcal, "log"):
             result = asyncio.run(gcal.tool_create_event(request_with(body)))
         return result, api
@@ -311,6 +316,39 @@ class CreateEventInputTests(unittest.TestCase):
         self.assertIsNone(result.error)
         return call_json(api)["start"]
 
+    def test_times_without_an_offset_are_in_the_calendar_time_zone(self):
+        for start, expected in (
+            ("2026-01-25T14:00:00", "2026-01-25T19:00:00"),
+            ("2026-07-25T14:00:00", "2026-07-25T18:00:00"),  # daylight saving time
+            ("2026-01-25T14:00:00+02:00", "2026-01-25T12:00:00"),
+        ):
+            with self.subTest(start=start):
+                result, api = self.invoke(dict(self.BASE_BODY, start=start), zone="America/New_York")
+                self.assertIsNone(result.error)
+                self.assertEqual(call_json(api)["start"], {"dateTime": expected, "timeZone": "UTC"})
+
+    def test_day_words_follow_the_calendar_time_zone(self):
+        # 02:00 UTC on the 2nd is still the 1st in New York.
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 1, 2, 2, tzinfo=timezone.utc).astimezone(tz)
+
+        with patch.object(gcal, "datetime", Clock):
+            _, api = self.invoke(dict(self.BASE_BODY, start="tomorrow 2pm"), zone="America/New_York")
+            self.assertEqual(call_json(api)["start"]["dateTime"], "2026-01-02T19:00:00")
+            _, api = self.invoke(dict(self.BASE_BODY, start="tomorrow"), zone="America/New_York")
+            self.assertEqual(call_json(api)["start"], {"date": "2026-01-02"})
+
+    def test_unreadable_time_zone_asks_for_an_offset_instead_of_guessing(self):
+        result, api = self.invoke(dict(self.BASE_BODY, start="2pm"), zone=None)
+        self.assertIn("Give the time with its UTC offset", result.error)
+        self.assertEqual([call.args[1] for call in api.call_args_list], ["GET"])
+
+        result, api = self.invoke(dict(self.BASE_BODY, start="2026-01-25T14:00:00-05:00"), zone=None)
+        self.assertIsNone(result.error)
+        self.assertEqual([call.args[1] for call in api.call_args_list], ["POST"])
+
     def test_date_without_a_year_is_the_coming_one(self):
         for start, expected in (("Jan 15 3pm", "2027-01-15T15:00:00"), ("Dec 24 3pm", "2026-12-24T15:00:00")):
             with self.subTest(start=start):
@@ -386,6 +424,10 @@ class UpdateEventInputTests(unittest.TestCase):
         result, sent = self.update(timed, start="2026-01-25T16:00:00-05:00")
         self.assertIsNone(result.error)
         self.assertEqual(sent["end"], {"dateTime": "2026-01-25T21:45:00", "timeZone": "UTC"})
+
+        result, sent = self.update(timed, start="2026-01-25T16:00:00")
+        self.assertIsNone(result.error)
+        self.assertEqual(sent["start"], {"dateTime": "2026-01-25T21:00:00", "timeZone": "UTC"})
 
         all_day = {"start": {"date": "2026-01-05"}, "end": {"date": "2026-01-08"}}
         result, sent = self.update(all_day, start="2026-02-10")

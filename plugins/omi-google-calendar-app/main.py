@@ -9,9 +9,11 @@ import os
 import re
 import sys
 import secrets
-from datetime import date, datetime, timedelta, timezone
-from typing import Optional, List, Any
+from datetime import date, datetime, timedelta, timezone, tzinfo
+from functools import lru_cache
+from typing import Callable, Optional, List, Any
 from urllib.parse import quote, urlencode
+from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
@@ -222,48 +224,74 @@ def calendar_api_request(uid: str, method: str, endpoint: str, params: dict = No
         return {"error": str(e)}
 
 
-def parse_datetime(dt_str: str, as_written: bool = False) -> tuple[datetime, bool]:
+def calendar_zone(uid: str, calendar_id: str) -> Callable[[], tzinfo]:
+    """The calendar's own time zone, for times given without an offset. Read once, and only when needed."""
+
+    @lru_cache(maxsize=1)
+    def read() -> tzinfo:
+        calendar = calendar_api_request(uid, "GET", f"/calendars/{calendar_id}")
+        try:
+            return ZoneInfo(calendar["timeZone"])
+        except (KeyError, TypeError, ValueError):  # ZoneInfoNotFoundError is a KeyError
+            raise ValueError(
+                "Could not read the calendar's time zone. "
+                "Give the time with its UTC offset, such as 2026-01-25T14:00:00-05:00."
+            ) from None
+
+    return read
+
+
+def parse_datetime(
+    dt_str: str, as_written: bool = False, zone: Callable[[], tzinfo] = lambda: timezone.utc
+) -> tuple[datetime, bool]:
     """
     Parse a datetime string into a datetime object.
     Returns (datetime, is_all_day).
     Handles various formats including natural language.
     as_written keeps the date the text names, for all-day events, instead of
-    converting an explicit offset to UTC, which can land on another day.
+    converting to UTC, which can land on another day. Any other time comes back
+    in UTC; text without an offset is read in the time zone that zone() returns.
     """
     if not isinstance(dt_str, str):
         raise ValueError(f"Could not parse datetime: {dt_str}")
     dt_str = dt_str.strip().lower()
-    now = datetime.now()
-    today = now.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def result(parsed: datetime) -> datetime:
+        if not as_written:
+            parsed = (parsed if parsed.tzinfo else parsed.replace(tzinfo=zone())).astimezone(timezone.utc)
+        return parsed.replace(tzinfo=None)
+
+    def local_today() -> datetime:
+        return datetime.now(zone()).replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
 
     # Handle relative dates
     if dt_str in ("today", "now"):
-        return now, False
+        return result(datetime.now(zone())), False
     elif dt_str == "tomorrow":
-        return today + timedelta(days=1), True
+        return local_today() + timedelta(days=1), True
     elif dt_str == "next week":
-        return today + timedelta(weeks=1), True
+        return local_today() + timedelta(weeks=1), True
 
     # Handle time-only strings (assume today), also after "today" or "tomorrow"
-    day, time_str = today, dt_str
+    days_ahead, time_str = 0, dt_str
     relative = re.fullmatch(r"(today|tomorrow)(?:\s+at)?\s+(.+)", dt_str)
     if relative:
         time_str = relative.group(2)
         if relative.group(1) == "tomorrow":
-            day = today + timedelta(days=1)
+            days_ahead = 1
     time_formats = ["%H:%M", "%I:%M %p", "%I:%M%p", "%I %p", "%I%p"]
     for fmt in time_formats:
         try:
             time_part = datetime.strptime(time_str, fmt)
-            return day.replace(hour=time_part.hour, minute=time_part.minute), False
         except ValueError:
             continue
+        day = local_today() + timedelta(days=days_ahead)
+        return result(day.replace(hour=time_part.hour, minute=time_part.minute)), False
 
     # Handle date formats
     date_formats = [
         "%Y-%m-%d",
         "%Y-%m-%dT%H:%M:%S",
-        "%Y-%m-%dT%H:%M:%SZ",
         "%Y-%m-%dT%H:%M:%S%z",
         "%m/%d/%Y",
         "%d/%m/%Y",
@@ -281,35 +309,31 @@ def parse_datetime(dt_str: str, as_written: bool = False) -> tuple[datetime, boo
             if "%Y" in fmt:
                 parsed = datetime.strptime(dt_str, fmt)
             else:
+                # Leap year, so that Feb 29 can be recognized before the real year is known.
+                datetime.strptime(f"2000 {dt_str}", f"%Y {fmt}")
+        except ValueError:
+            continue
+        if "%Y" not in fmt:
+            today = local_today()
+            try:
                 # Validate yearless dates against the current year, including leap days.
                 parsed = datetime.strptime(f"{today.year} {dt_str}", f"%Y {fmt}")
                 # "Jan 15" said in December means the coming one.
                 if parsed < today:
                     parsed = datetime.strptime(f"{today.year + 1} {dt_str}", f"%Y {fmt}")
-            # Normalize any explicit offset to UTC wall time before callers
-            # attach timeZone: UTC.
-            if parsed.tzinfo is not None:
-                if not as_written:
-                    parsed = parsed.astimezone(timezone.utc)
-                parsed = parsed.replace(tzinfo=None)
-            # If no time in format, it's an all-day event
-            is_all_day = "%H" not in fmt and "%I" not in fmt
-            return parsed, is_all_day
-        except ValueError:
-            continue
+            except ValueError:
+                continue
+        # If no time in format, it's an all-day event
+        if "%H" not in fmt and "%I" not in fmt:
+            return parsed, True
+        return result(parsed), False
 
     # Default: try to parse as ISO format
     try:
         parsed = datetime.fromisoformat(dt_str.replace("z", "+00:00"))
-        if parsed.tzinfo is not None and not as_written:
-            # Convert the instant to UTC wall time before dropping tzinfo so
-            # callers that attach timeZone: UTC do not shift the event.
-            parsed = parsed.astimezone(timezone.utc)
-        return parsed.replace(tzinfo=None), False
-    except Exception:
-        pass
-
-    raise ValueError(f"Could not parse datetime: {dt_str}")
+    except ValueError:
+        raise ValueError(f"Could not parse datetime: {dt_str}") from None
+    return result(parsed), False
 
 
 def _all_day_end(start: datetime, end: datetime, end_is_date: bool) -> datetime:
@@ -448,7 +472,7 @@ async def get_omi_tools_manifest():
                         },
                         "start": {
                             "type": "string",
-                            "description": "Event start time. Supports: 'tomorrow', '2pm', 'Jan 15 3pm', '2026-01-25T14:00:00'. Required."
+                            "description": "Event start time, preferably with the user's UTC offset, such as '2026-01-25T14:00:00-05:00'. A time without an offset, such as '2pm' or 'Jan 15 3pm', is read in the calendar's time zone. Required."
                         },
                         "end": {
                             "type": "string",
@@ -519,7 +543,7 @@ async def get_omi_tools_manifest():
                         },
                         "start": {
                             "type": "string",
-                            "description": "New start time."
+                            "description": "New start time, preferably with the user's UTC offset, such as '2026-01-25T14:00:00-05:00'. Without an offset it is read in the calendar's time zone."
                         },
                         "end": {
                             "type": "string",
@@ -691,8 +715,9 @@ async def tool_create_event(request: Request):
             return ChatToolResponse(error="Please connect your Google Calendar first in the app settings.")
 
         # Parse start time
+        zone = calendar_zone(uid, calendar_id)
         try:
-            start_dt, is_all_day = parse_datetime(start_str, as_written=all_day)
+            start_dt, is_all_day = parse_datetime(start_str, as_written=all_day, zone=zone)
             if all_day:
                 is_all_day = True
         except ValueError as e:
@@ -701,7 +726,7 @@ async def tool_create_event(request: Request):
         # Parse or calculate end time
         if end_str:
             try:
-                end_dt, end_is_date = parse_datetime(end_str, as_written=is_all_day)
+                end_dt, end_is_date = parse_datetime(end_str, as_written=is_all_day, zone=zone)
             except ValueError as e:
                 return ChatToolResponse(error=f"Invalid end time: {e}")
             if is_all_day:
@@ -890,10 +915,11 @@ async def tool_update_event(request: Request):
 
         start_dt = None
         end_dt = None
+        zone = calendar_zone(uid, calendar_id)
 
         if start_str:
             try:
-                start_dt, is_all_day = parse_datetime(start_str)
+                start_dt, is_all_day = parse_datetime(start_str, zone=zone)
                 if is_all_day:
                     update_data["start"] = {"date": start_dt.strftime("%Y-%m-%d")}
                 else:
@@ -904,7 +930,7 @@ async def tool_update_event(request: Request):
 
         if end_str:
             try:
-                end_dt, is_all_day = parse_datetime(end_str)
+                end_dt, is_all_day = parse_datetime(end_str, zone=zone)
                 if is_all_day:
                     end_dt += timedelta(days=1)  # Google's end date is the day after the last one
                     update_data["end"] = {"date": end_dt.strftime("%Y-%m-%d")}
