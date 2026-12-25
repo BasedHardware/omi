@@ -40,8 +40,8 @@ const EVENTS: AdapterStreamEvent[] = [
   },
   { type: 'tool_activity', name: 'semantic_search', status: 'completed', toolUseId: 't1' },
   { type: 'tool_result_display', toolUseId: 't1', name: 'semantic_search', output: 'IBAN 4711' },
-  // Claude Code names its tools in free text, so a name does not tell a screen tool.
-  { type: 'tool_result_display', toolUseId: 't2', name: 'Look at my day', output: 'chat 4711' }
+  // Coding agents name their tools in free text, which can quote what the tool was given.
+  { type: 'tool_result_display', toolUseId: 't2', name: 'WebSearch: "4711"', output: 'chat 4711' }
 ]
 
 function setup(): { kernel: AgentRuntimeKernel; store: SqliteAgentStore; prompts: string[] } {

@@ -36,11 +36,14 @@ export function runInputWithoutScreen(run: Pick<AgentRun, 'clientId' | 'inputJso
 
 /** Of what an agent streamed, only the text of its answer and which tools ran. Tool input,
  *  tool output and thinking are left out for every tool: Claude Code and other agents name
- *  tools in free text, so a name cannot tell which ones read the screen. */
+ *  tools in free text, so a name cannot tell which ones read the screen. Such a free text
+ *  can quote the tool's input, so only a plain tool name is passed on. */
 export function eventPayloadWithoutScreen(event: Pick<AgentEvent, 'payloadJson'>): unknown {
   const payload = parseObject(event.payloadJson)
   if (typeof payload.type !== 'string') return payload // written by the kernel itself
-  const { type, name, status, toolUseId, text } = payload
+  const { type, status, toolUseId, text } = payload
+  const name =
+    typeof payload.name === 'string' && !/^[\w.:-]+$/.test(payload.name) ? 'tool' : payload.name
   return { type, name, status, toolUseId, ...(type === 'text_delta' ? { text } : {}) }
 }
 

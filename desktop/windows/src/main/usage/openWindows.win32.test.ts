@@ -29,7 +29,10 @@ describe.runIf(process.platform === 'win32')('listOpenWindows on real Windows', 
     })
     expect(find('Normal')!.rect!.width).toBeGreaterThan(0)
     expect(find('Minimized')).toMatchObject({ program: 'powershell', minimized: true })
-    // Nothing on the desktop may be unreadable: one such window blocks every picture.
-    expect(listOpenWindows()!.filter((w) => !w.minimized && !w.cloaked && !w.program)).toEqual([])
+    // Nothing on the desktop may stay unreadable: one such window blocks every picture. A window
+    // that closes while the list is made can be unreadable once.
+    await expect
+      .poll(() => listOpenWindows()?.filter((w) => !w.minimized && !w.cloaked && !w.program))
+      .toEqual([])
   }, 40_000)
 })
