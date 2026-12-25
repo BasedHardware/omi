@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:intercom_flutter/intercom_flutter.dart';
 import 'package:flutter/widgets.dart';
@@ -14,6 +15,11 @@ import 'package:omi/services/connectivity_service.dart';
 import 'package:omi/utils/help_articles.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/utils/platform/platform_service.dart';
+
+/// Whose login the messenger holds, stored because the SDK's copy outlives the process.
+/// [expiresAt] is when its token runs out, 0 for a login without one. A login is [settled] once
+/// every step of it is done.
+typedef _MessengerLogin = ({String uid, int expiresAt, bool settled});
 
 typedef SupportChatTokenFetch = Future<ApiResult<SupportChatToken>> Function(String uid, {bool Function()? canSend});
 
@@ -49,7 +55,9 @@ class IntercomManager {
     return connectivity.recheck().timeout(const Duration(seconds: 3), onTimeout: () => false);
   }
 
-  static const _tokenExpiryKey = 'supportChatTokenExpiresAt';
+  static const _loginKey = 'supportChatLogin';
+  static const _noKeyPause = Duration(hours: 1);
+  static const _noAnswerPause = Duration(minutes: 5);
 
   final SupportChatTokenFetch _fetch;
   final Future<bool> Function() _online;
@@ -66,6 +74,8 @@ class IntercomManager {
 
   Completer<void> _sessionChanged = Completer<void>();
   bool _tokenRefused = false;
+  DateTime? _serverHasNoKeyUntil;
+  DateTime? _askNotBefore;
   String? _pushToken;
   AppLifecycleListener? _lifecycle;
   Timer? _renewal;
@@ -86,6 +96,7 @@ class IntercomManager {
       _nativeSession = null;
       _anonymousRevision = null;
       _tokenRefused = false;
+      _askNotBefore = null;
       _pushToken = null;
       _stopRenewal();
       _sessionChanged.complete();
@@ -93,49 +104,71 @@ class IntercomManager {
       // A native login cannot be cancelled. Logout waits behind it, before any newer login.
       unawaited(_serializeIdentity(() async {
         if (!_isIntercomEnabled) return;
-        if (identified) {
-          await _logout();
-        } else {
-          await _logoutUnlessAnonymous();
-        }
+        final login = _login;
+        // Launch reports the restored account as a change. Its login decides what to keep.
+        if (!identified && login != null && login.settled && login.uid == _auth.cachedAccountSession?.ownerUid) return;
+        if (login != null || (await _nativeUser() ?? '').isNotEmpty) await _clear();
       }).catchError((Object _) {}));
     });
   }
 
-  /// Intercom orphans an anonymous user's conversations on logout, and merges them into the
-  /// account when an identified login follows. So an anonymous native user is never logged out.
-  Future<void> _logoutUnlessAnonymous() async {
-    if (await _nativeHasUser(anonymous: false) || (_signed && !await _nativeHasUser(anonymous: true))) {
-      await _logout();
-    }
-  }
-
-  /// The SDK stores the token and sends it with every request, and Intercom rejects a request with
-  /// an expired token even where it accepts one with none. logout() alone is not enough: the SDK
-  /// keeps the last identity with its token, and restores both when the same person logs in again
-  /// without a new one. Only a different token makes it forget, and it ignores an empty string.
-  Future<void> _logout() async {
-    await intercom.logout();
-    if (!_signed) return;
+  _MessengerLogin? get _login {
+    final stored = _preferences.getString(_loginKey);
+    if (stored.isEmpty) return null;
     try {
-      await intercom.setUserJwt('none');
-      await intercom.logout();
-      await _preferences.remove(_tokenExpiryKey);
-    } catch (error) {
-      Logger.debug('Support chat token not cleared: ${error.runtimeType}');
+      if (jsonDecode(stored)
+          case {'uid': final String uid, 'expires_at': final int at, 'settled': final bool settled}) {
+        return (uid: uid, expiresAt: at, settled: settled);
+      }
+    } on FormatException {
+      // Unreadable counts as unfinished, below.
     }
-    _stopRenewal();
+    return (uid: '', expiresAt: 0, settled: false);
   }
 
-  /// When the token the SDK holds runs out, 0 when it holds none. Stored, because the SDK's copy
-  /// outlives the process.
-  int get _tokenExpiry => _preferences.getInt(_tokenExpiryKey);
-  bool get _signed => _tokenExpiry != 0;
-  bool get _tokenExpired => _now().millisecondsSinceEpoch >= _tokenExpiry;
+  Future<void> _store(String uid, {int expiresAt = 0, required bool settled}) =>
+      _preferences.saveString(_loginKey, jsonEncode({'uid': uid, 'expires_at': expiresAt, 'settled': settled}));
+
+  bool _expired(_MessengerLogin login) => _now().millisecondsSinceEpoch >= login.expiresAt;
+
+  int _expiryOf(SupportChatToken token) => _now().add(token.lifetime * 0.98).millisecondsSinceEpoch;
+
+  /// The finished login this process made for [uid], or null.
+  _MessengerLogin? _liveLogin(String uid) {
+    final session = _nativeSession;
+    final login = _login;
+    if (session == null || !_auth.isSessionSnapshotCurrent(session) || session.ownerUid != uid) return null;
+    return login != null && login.settled && login.uid == uid ? login : null;
+  }
+
+  /// Logs the messenger out and makes it forget any token. The stored login goes last, so an
+  /// interrupted clear is done again before the next login.
+  ///
+  /// The SDK sends its token with every request and keeps the last identity, token included, for
+  /// the same person's next login. It forgets both only when given a different, non-empty token.
+  Future<void> _clear() async {
+    _nativeSession = null;
+    _stopRenewal();
+    final login = _login;
+    final mayHoldToken = login != null && (login.expiresAt != 0 || !login.settled);
+    await intercom.logout();
+    if (mayHoldToken) {
+      try {
+        await intercom.setUserJwt('none');
+      } catch (error) {
+        // The account is logged out all the same, so chat can go on.
+        Logger.debug('Support chat token not cleared: ${error.runtimeType}');
+      }
+      await intercom.logout();
+    }
+    if (login != null) await _preferences.remove(_loginKey);
+  }
 
   /// Null when there is no token, whatever the reason: chat then works as it does without one.
   /// A session change ends the wait at once, and a late answer goes nowhere.
   Future<SupportChatToken?> _fetchToken(String uid, bool Function() current, Duration wait) async {
+    final paused = _serverHasNoKeyUntil;
+    if (paused != null && _now().isBefore(paused)) return null;
     if (!ConnectivityService().isConnected) return null;
     try {
       final result = await Future.any([
@@ -143,12 +176,16 @@ class IntercomManager {
         _sessionChanged.future.then((_) => null),
       ]).timeout(wait);
       if (result is ApiSuccess<SupportChatToken>) return result.data;
-      if (result is ApiFailure<SupportChatToken> && result.problem.kind == ApiProblemKind.decode) _recordDegraded();
+      if (result is ApiFailure<SupportChatToken>) {
+        if (result.problem.kind == ApiProblemKind.notFound) _serverHasNoKeyUntil = _now().add(_noKeyPause);
+        if (result.problem.kind == ApiProblemKind.decode) _recordDegraded();
+      }
     } on TimeoutException {
       Logger.debug('Support chat token timed out');
     } catch (error) {
       Logger.debug('Support chat token failed: ${error.runtimeType}');
     }
+    if (current()) _askNotBefore = _now().add(_noAnswerPause);
     return null;
   }
 
@@ -162,18 +199,22 @@ class IntercomManager {
     }
   }
 
-  Future<void> _handOver(SupportChatToken token) async {
-    // Marked first, as already expired: if this stops halfway the SDK may hold it.
-    await _preferences.saveInt(_tokenExpiryKey, 1);
+  /// Gives a live login its next token. False when the login did not take it or is no longer current.
+  Future<bool> _replaceToken(String uid, SupportChatToken token, bool Function() current) async {
     try {
       await intercom.setUserJwt(token.value);
+      if (current()) await _store(uid, expiresAt: _expiryOf(token), settled: true);
     } catch (error) {
-      Logger.debug('Support chat token not accepted by the SDK: ${error.runtimeType}');
-      return;
+      Logger.debug('Support chat token not replaced: ${error.runtimeType}');
+      return false;
     }
-    await _preferences.saveInt(_tokenExpiryKey, _now().add(token.lifetime * 0.98).millisecondsSinceEpoch);
+    if (!current()) {
+      await _clear();
+      return false;
+    }
     _renewalFailures = 0;
     _scheduleRenewal(token.lifetime * 0.9);
+    return true;
   }
 
   void _scheduleRenewal(Duration delay) {
@@ -194,31 +235,42 @@ class IntercomManager {
     _renewalFailures = 0;
   }
 
-  /// Replaces the token under a live login. Never logs out: the person may be typing in the chat.
+  /// Replaces the token under a live login, and keeps trying, less and less often, until it can.
+  /// Never logs out while the account is the same: the person may be typing in the chat.
   Future<void> _renew() async {
     final session = _nativeSession;
     if (session == null) return;
     final state = WidgetsBinding.instance.lifecycleState;
     if (state != null && state != AppLifecycleState.resumed && state != AppLifecycleState.inactive) return;
-    bool current() => identical(_nativeSession, session) && _auth.isSessionSnapshotCurrent(session);
+    final uid = session.ownerUid;
+    bool current() =>
+        identical(_nativeSession, session) && _auth.isSessionSnapshotCurrent(session) && _preferences.uid == uid;
     _renewAt = null;
-    final token = await _fetchToken(session.ownerUid, current, const Duration(seconds: 15));
-    if (!current()) return;
-    if (token == null) {
-      _scheduleRenewal(Duration(minutes: _renewalFailures < 6 ? 1 << _renewalFailures++ : 60));
-      return;
+    var renewed = false;
+    try {
+      final token = await _fetchToken(uid, current, const Duration(seconds: 15));
+      if (token != null && current()) {
+        await _serializeIdentity(() async {
+          if (current()) renewed = await _replaceToken(uid, token, current);
+        });
+      }
+    } catch (error) {
+      Logger.debug('Support chat token renewal failed: ${error.runtimeType}');
     }
-    await _serializeIdentity(() async {
-      if (current() && _signed) await _handOver(token);
-    });
+    if (renewed || !current()) return;
+    _scheduleRenewal(Duration(minutes: _renewalFailures < 6 ? 1 << _renewalFailures++ : 60));
   }
 
+  /// Who the SDK is logged in as: null for nobody, '' for an anonymous person.
   /// SDK contract: an unidentified login reports neither user_id nor email.
-  Future<bool> _nativeHasUser({required bool anonymous}) async {
-    if (!await intercom.isUserLoggedIn()) return false;
+  Future<String?> _nativeUser() async {
+    if (!await intercom.isUserLoggedIn()) return null;
     final attributes = await intercom.fetchLoggedInUserAttributes();
-    bool blank(Object? value) => value == null || '$value'.isEmpty;
-    return (blank(attributes['user_id']) && blank(attributes['email'])) == anonymous;
+    for (final key in ['user_id', 'email']) {
+      final value = attributes[key];
+      if (value != null && '$value'.isNotEmpty) return '$value';
+    }
+    return '';
   }
 
   @visibleForTesting
@@ -290,62 +342,99 @@ class IntercomManager {
       if (!current()) return;
       if (!await _identify(snapshot, uid, current)) return;
       await _updateUser(email, name, uid);
-      if (!current()) {
-        _nativeSession = null;
-        await _logout();
-      }
+      if (!current()) await _clear();
     });
   }
 
   /// Leaves the SDK logged in as [uid], signed when a token can be had and as before when not.
+  /// Every wait is followed by a check that [uid] is still signed in. Once the login has begun, a
+  /// failed check clears the messenger.
   Future<bool> _identify(AuthSessionSnapshot snapshot, String uid, bool Function() current) async {
-    final live = _nativeSession != null && _auth.isSessionSnapshotCurrent(_nativeSession!);
-    if (live && (_tokenRefused || (_signed && !_tokenExpired))) return true;
+    final live = _liveLogin(uid);
+    final now = _now();
+    if (live != null) {
+      if (_tokenRefused || (live.expiresAt != 0 && !_expired(live))) return true;
+      final resting = _askNotBefore;
+      if (live.expiresAt == 0 && resting != null && now.isBefore(resting)) return true;
+    }
     final token = _tokenRefused
         ? null
-        : await _fetchToken(uid, current, live ? const Duration(milliseconds: 1500) : const Duration(seconds: 4));
+        : await _fetchToken(
+            uid, current, live != null ? const Duration(milliseconds: 1500) : const Duration(seconds: 4));
     if (!current()) return false;
-    if (live && token != null && _signed) {
-      await _handOver(token);
-      return true;
+    if (live != null) {
+      if (token == null && live.expiresAt == 0) return true;
+      if (token != null && live.expiresAt != 0) {
+        if (await _replaceToken(uid, token, current)) return true;
+        if (!current()) return false;
+      }
     }
-    if (live && token == null && !_signed) return true;
+
     // Offline, the SDK can still open the identity it kept, but not log in anew. So keep its token,
     // even an expired one, and renew it later.
-    if (token == null && _signed && (!_tokenExpired || !await _online())) {
-      if (live) return true;
-      if (await _nativeHasUser(anonymous: false)) await intercom.logout();
-      _scheduleRenewal(const Duration(minutes: 1));
-    } else {
-      _nativeSession = null;
-      await _logoutUnlessAnonymous();
-    }
+    final stored = _login;
+    var kept = token == null && stored != null && stored.settled && stored.uid == uid && stored.expiresAt != 0;
+    if (kept && _expired(stored)) kept = !await _online();
     if (!current()) return false;
-    if (token != null) await _handOver(token);
-    var identified = await _nativeLogin(uid);
-    if (!identified && _signed && current()) {
+    if (kept && live != null) return true;
+    final nativeUser = await _nativeUser();
+    if (!current()) return false;
+    kept = kept && nativeUser == uid;
+    if (!kept && (stored != null || (nativeUser ?? '').isNotEmpty)) {
+      await _clear();
+      if (!current()) return false;
+    }
+
+    Future<bool> stillCurrent() async {
+      if (current()) return true;
+      await _clear();
+      return false;
+    }
+
+    var expiresAt = kept ? stored!.expiresAt : 0;
+    await _store(uid, settled: false);
+    if (!await stillCurrent()) return false;
+    if (kept) {
+      await intercom.logout();
+      if (!await stillCurrent()) return false;
+    }
+    var ready = true;
+    if (token != null) {
+      expiresAt = _expiryOf(token);
+      try {
+        await intercom.setUserJwt(token.value);
+      } catch (error) {
+        Logger.debug('Support chat token not accepted by the SDK: ${error.runtimeType}');
+        ready = false;
+      }
+      if (!await stillCurrent()) return false;
+    }
+    var identified = ready && await _nativeLogin(uid);
+    if (!await stillCurrent()) return false;
+    if (!identified && expiresAt != 0) {
       // Refused with the token, so try as if there were none.
       _tokenRefused = token != null;
       _recordDegraded();
-      await _logout();
+      expiresAt = 0;
+      await _clear();
       if (!current()) return false;
+      await _store(uid, settled: false);
+      if (!await stillCurrent()) return false;
       identified = await _nativeLogin(uid);
+      if (!await stillCurrent()) return false;
     }
     if (!identified) {
-      await _logoutUnlessAnonymous();
+      await _clear();
       return false;
     }
-    if (!current()) {
-      await _logout();
-      return false;
-    }
+    await _store(uid, expiresAt: expiresAt, settled: true);
+    if (!await stillCurrent()) return false;
     _nativeSession = snapshot;
     _anonymousRevision = null;
-    // Forgetting the kept identity also drops the phone's push registration.
-    if (_pushToken case final String pushToken) {
-      await intercom.sendTokenToIntercom(pushToken).catchError((Object _) {});
-    }
-    return true;
+    if (expiresAt != 0) _scheduleRenewal(token == null ? const Duration(minutes: 1) : token.lifetime * 0.9);
+    // Clearing the SDK also drops the phone's push registration.
+    await _registerPush(uid, current);
+    return _nativeSession != null && await stillCurrent();
   }
 
   /// The SDK catches PlatformException: only its callback confirms native identity.
@@ -367,12 +456,14 @@ class IntercomManager {
       if (!current() || _anonymousRevision == revision) return;
       _nativeSession = null;
       _anonymousRevision = null;
+      final nativeUser = await _nativeUser();
+      if (!current()) return;
       // The SDK keeps an anonymous user across launches; reuse it rather than orphan it.
-      if (await _nativeHasUser(anonymous: true)) {
+      if (_login == null && nativeUser == '') {
         _anonymousRevision = revision;
         return;
       }
-      await _logout();
+      await _clear();
       if (!current()) return;
       var identified = false;
       await intercom.loginUnidentifiedUser(
@@ -389,18 +480,18 @@ class IntercomManager {
   }
 
   /// Every messenger entry waits for reconciled identity; none may expose a stale SDK user.
+  /// It opens only for the account that asked.
   Future<void> displayMessenger() async {
     if (!_isIntercomEnabled) return;
-    if (_preferences.uid.isEmpty) {
+    final uid = _preferences.uid;
+    if (uid.isEmpty) {
       await loginUnidentifiedUser();
     } else {
       await syncCurrentUser();
     }
     await _serializeIdentity(() async {
-      final identified = _nativeSession != null &&
-          _nativeSession!.ownerUid == _preferences.uid &&
-          _auth.isSessionSnapshotCurrent(_nativeSession!);
-      final anonymous = _preferences.uid.isEmpty && _anonymousRevision == _sessionRevision;
+      final identified = _liveLogin(uid) != null;
+      final anonymous = uid.isEmpty && _anonymousRevision == _sessionRevision;
       if (!identified && !anonymous) throw StateError('Support identity is not ready');
       await intercom.displayMessenger();
     });
@@ -428,8 +519,8 @@ class IntercomManager {
     if (!_isIntercomEnabled) return;
     final snapshot = _auth.captureSessionSnapshot(expectedUid: _preferences.uid);
     await _serializeIdentity(() async {
-      if (snapshot == null || !_auth.isSessionSnapshotCurrent(snapshot) || _nativeSession == null) return;
-      if (!_auth.isSessionSnapshotCurrent(_nativeSession!)) return;
+      if (snapshot == null || !_auth.isSessionSnapshotCurrent(snapshot)) return;
+      if (_liveLogin(snapshot.ownerUid) == null) return;
       await intercom.updateUser(customAttributes: attributes);
     });
   }
@@ -459,14 +550,36 @@ class IntercomManager {
     );
   }
 
-  /// Waits for the login that startup leaves running, so the registration lands on this person.
+  /// Registers this phone for the messenger's notifications, for the signed-in account only.
+  /// Without a finished login the registration waits for the next one.
   Future<void> sendTokenToIntercom(String token) async {
     if (!_isIntercomEnabled) return;
     _observeSession();
+    final uid = _preferences.uid;
+    final snapshot = _auth.captureSessionSnapshot(expectedUid: uid);
+    if (snapshot == null) return;
     _pushToken = token;
-    final revision = _sessionRevision;
+    bool current() => _auth.isSessionSnapshotCurrent(snapshot) && _preferences.uid == uid;
     await _serializeIdentity(() async {
-      if (_sessionRevision == revision) await intercom.sendTokenToIntercom(token);
+      if (!current()) return;
+      await _registerPush(uid, current);
+      if (!current()) await _clear();
     });
+  }
+
+  Future<void> _registerPush(String uid, bool Function() current) async {
+    final token = _pushToken;
+    if (token == null || _liveLogin(uid) == null) return;
+    try {
+      final nativeUser = await _nativeUser();
+      if (!current()) return;
+      if (nativeUser == uid) {
+        await intercom.sendTokenToIntercom(token);
+      } else if ((nativeUser ?? '').isNotEmpty) {
+        await _clear();
+      }
+    } catch (error) {
+      Logger.debug('Support chat push registration deferred: ${error.runtimeType}');
+    }
   }
 }
