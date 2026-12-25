@@ -24,6 +24,7 @@ from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from tests.unit.test_sync_lineage_overlap import overlap_rows, straddling_rows
 from tests.unit.test_sync_recording_lineage import ORIGIN, spans, sync_chunk
 from utils.sync import assignment, recording_lineage
+from tests.support.recording_arrival import stable_recording_arrival  # noqa: F401 - autouse fixture
 
 BASE = '35238e1dbeb6bb59821e5d01e281eb26d7dfbf0d'
 SNAPSHOT = Path(__file__).parent / 'fixtures' / 'sync_lineage_main_parity.json'
@@ -415,23 +416,3 @@ def test_excluded_cohort_stays_main_even_with_both_flags_on(frozen, monkeypatch)
         outputs.append(_bytes({'result': result, 'rows': _rows(store)}))
     assert outputs[0] == outputs[1]
     assert recording_lineage.lineage_resolution_requested('u', ORIGIN, 1500, 1510) is False
-
-
-@pytest.fixture(autouse=True)
-def stable_recording_arrival(monkeypatch):
-    from datetime import datetime, timezone
-    from database import conversation_recorded_time
-
-    class ArrivalType(type):
-        def __instancecheck__(cls, value):
-            return isinstance(value, datetime)
-
-    class FixedArrival(datetime, metaclass=ArrivalType):
-        @classmethod
-        def now(cls, tz=None):
-            return datetime(2026, 10, 20, tzinfo=timezone.utc).astimezone(tz)
-
-    monkeypatch.setattr(conversation_recorded_time, 'datetime', FixedArrival)
-    from database import conversations
-
-    monkeypatch.setattr(conversations, 'datetime', FixedArrival)
