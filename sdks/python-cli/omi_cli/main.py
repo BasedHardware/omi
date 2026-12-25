@@ -39,7 +39,7 @@ from omi_cli.commands import conversation as conversation_cmd
 from omi_cli.commands import goal as goal_cmd
 from omi_cli.commands import local as local_cmd
 from omi_cli.commands import memory as memory_cmd
-from omi_cli.errors import CliError
+from omi_cli.errors import EXIT_USAGE, CliError
 from omi_cli.local_client import LocalOmiClient
 from omi_cli.output import Renderer
 
@@ -280,7 +280,8 @@ def main() -> None:
       ``exit_code``.
     * Other :class:`click.ClickException` (e.g. ``NoSuchOption`` for a typo'd
       flag) — let Click's default ``show()`` print the friendly usage message,
-      then exit with its built-in ``exit_code`` (typically 2 for Click usage).
+      then exit with ``EXIT_USAGE``. Click's own code for these is 2, which our
+      exit-code contract reserves for auth errors.
     * :class:`typer.Exit` — Typer's "clean exit at this code", e.g. from
       ``--version``. Pass through.
     * KeyboardInterrupt / EOFError — Ctrl-C / Ctrl-D. Conventional 130.
@@ -303,7 +304,7 @@ def main() -> None:
         # Click's own usage errors (unknown flag, missing argument, etc.).
         # In JSON mode, emit a structured JSON error object on stderr so
         # agents and scripts parsing stderr get valid JSON. In pretty mode,
-        # let Click format it the way users expect. Preserve exit_code.
+        # let Click format it the way users expect.
         renderer = _LAST_RENDERER or Renderer(
             json_mode="--json" in sys.argv,
         )
@@ -312,7 +313,7 @@ def main() -> None:
             renderer.error(message)
         else:
             exc.show()
-        sys.exit(exc.exit_code)
+        sys.exit(EXIT_USAGE)
     except typer.Exit as exc:
         sys.exit(exc.exit_code)
     except cfg.ConfigWriteRefused as exc:

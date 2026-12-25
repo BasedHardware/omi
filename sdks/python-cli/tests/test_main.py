@@ -220,14 +220,14 @@ def test_click_parser_errors_honor_json_error_contract(
     args: list[str], expected_err_snippet: str, monkeypatch, capsys
 ) -> None:
     """Issue #15981: Click parser errors (missing arguments, unknown options,
-    unknown commands, invalid values) must emit valid JSON with exit code 2
+    unknown commands, invalid values) must emit valid JSON with exit code 1
     when `--json` is supplied, keeping stdout empty."""
     from omi_cli.main import main
 
     monkeypatch.setattr("sys.argv", ["omi", *args])
     with pytest.raises(SystemExit) as exc:
         main()
-    assert exc.value.code == 2
+    assert exc.value.code == 1
 
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -244,7 +244,7 @@ def test_click_parser_errors_preserve_normal_output_without_json(monkeypatch, ca
     monkeypatch.setattr("sys.argv", ["omi", "ask"])
     with pytest.raises(SystemExit) as exc:
         main()
-    assert exc.value.code == 2
+    assert exc.value.code == 1
 
     captured = capsys.readouterr()
     assert captured.out == ""
@@ -253,7 +253,7 @@ def test_click_parser_errors_preserve_normal_output_without_json(monkeypatch, ca
 
 
 def test_module_entry_point_honors_json_parser_error_contract(tmp_path) -> None:
-    """`python -m omi_cli --json ask` must emit valid JSON error on stderr and exit 2."""
+    """`python -m omi_cli --json ask` must emit valid JSON error on stderr and exit 1."""
     import os
     import subprocess
     import sys
@@ -270,7 +270,7 @@ def test_module_entry_point_honors_json_parser_error_contract(tmp_path) -> None:
         cwd=str(tmp_path),
         check=False,
     )
-    assert result.returncode == 2
+    assert result.returncode == 1
     assert result.stdout == ""
     payload = json.loads(result.stderr)
     assert "error" in payload
