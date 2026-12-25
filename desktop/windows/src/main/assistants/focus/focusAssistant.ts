@@ -106,6 +106,16 @@ export class FocusAssistant implements ProactiveAssistant {
     /* intentionally empty — see above */
   }
 
+  forgetAccount(): void {
+    this.clearPendingWork()
+    this.history = []
+    this.lastStatus = null
+    this.lastNotifiedState = null
+    this.lastAnalyzedApp = null
+    this.lastAnalyzedWindowTitle = null
+    this.cooldownEndsAt = null
+  }
+
   stop(): void {
     this.stopped = true
   }

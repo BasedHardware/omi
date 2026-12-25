@@ -51,6 +51,7 @@ class TestAssistant implements ProactiveAssistant {
   switches: { departing: RewindFrame | null; app: string; title: string }[] = []
   cleared = 0
   stopped = 0
+  forgotten = 0
   shouldAnalyzeCalls: { frameNumber: number; since: number }[] = []
   shouldAnalyzeResult = true
   /** While set, analyze() hangs — that's how a test holds the in-flight slot. */
@@ -97,12 +98,16 @@ class TestAssistant implements ProactiveAssistant {
   stop(): void {
     this.stopped += 1
   }
+  forgetAccount(): void {
+    this.forgotten += 1
+  }
 }
 
 let now = T0
 let latest: RewindFrame | null = null
 let onBattery = false
 let enabled = true
+let signedIn = true
 
 function make(over: Partial<CoordinatorDeps> = {}): AssistantCoordinator {
   return new AssistantCoordinator({
@@ -115,6 +120,7 @@ function make(over: Partial<CoordinatorDeps> = {}): AssistantCoordinator {
     now: () => now,
     isOnBattery: () => onBattery,
     isScreenAnalysisEnabled: () => enabled,
+    isSignedIn: () => signedIn,
     analysisDelayMs: () => 60_000,
     ...over
   })
@@ -127,6 +133,7 @@ beforeEach(() => {
   latest = null
   onBattery = false
   enabled = true
+  signedIn = true
   vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 
@@ -666,6 +673,40 @@ describe('DB-read gate (idle burn)', () => {
     // And concretely: frame 1, then frame 3 — never a timer-driven flush during
     // the idle stretch (which would have inserted an analysis of frame 2).
     expect(gated).toEqual([1, 3])
+  })
+})
+
+describe('account change', () => {
+  it('never hands the next account a frame from the previous one', async () => {
+    const c = make()
+    const a = new TestAssistant()
+    c.register(a)
+    latest = frame({ id: 1, app: 'Slack', windowTitle: 'general' })
+    c.tick()
+    await flush()
+
+    // Signed out: the last stored row is still there, and nothing reads it.
+    signedIn = false
+    c.forgetAccount()
+    latest = frame({ id: 2, ts: T0 + 1_000, app: 'Slack', windowTitle: 'general' })
+    c.tick()
+    await flush()
+    expect(a.analyzed).toHaveLength(1)
+
+    signedIn = true
+    c.forgetAccount()
+    now = T0 + 120_000
+    latest = frame({ id: 3, ts: now, app: 'Chrome', windowTitle: 'Docs' })
+    c.tick()
+    await flush()
+    expect(a.switches).toEqual([])
+    expect(a.forgotten).toBe(2)
+    expect(a.analyzed.map((f) => f.id)).toEqual([1, 3])
+
+    now += 5_000
+    latest = frame({ id: 4, ts: now, app: 'Slack', windowTitle: 'general' })
+    c.tick()
+    expect(a.switches[0].departing?.id).toBe(3)
   })
 })
 

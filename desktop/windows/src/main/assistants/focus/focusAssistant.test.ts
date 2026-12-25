@@ -86,6 +86,35 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks())
 
+describe('forgetAccount', () => {
+  it('starts the next account without earlier verdicts', async () => {
+    const prompts: string[] = []
+    h.analyzeScreenshot.mockImplementation(async (_s: unknown, _sys: unknown, prompt: string) => {
+      prompts.push(prompt)
+      return verdict({ description: 'cats compilation' })
+    })
+    const a = new FocusAssistant()
+    await a.analyze(frame())
+    a.forgetAccount()
+    expect(a.needsFrameDuringDelay()).toBe(false)
+    await a.analyze(frame({ id: 2 }))
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).not.toContain('cats compilation')
+  })
+
+  it('drops a verdict that was still being formed', async () => {
+    let finish!: (v: ScreenAnalysis) => void
+    h.analyzeScreenshot.mockImplementation(() => new Promise((r) => (finish = r)))
+    const a = new FocusAssistant()
+    const run = a.analyze(frame())
+    await vi.waitFor(() => expect(h.analyzeScreenshot).toHaveBeenCalled())
+    a.forgetAccount()
+    finish(verdict())
+    await run
+    expect(h.persistFocusSession).not.toHaveBeenCalled()
+  })
+})
+
 describe('isEnabled — the master AND-gate', () => {
   it('is true only when BOTH focusEnabled and focusNotificationsEnabled are on', () => {
     const a = new FocusAssistant()

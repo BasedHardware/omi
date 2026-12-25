@@ -3,7 +3,7 @@ import { helperProcess } from '../ocr/helperProcess'
 import { getPrimarySourceId } from '../rewind/sourceId'
 import { getCurrentScreen, screenCacheFresh } from '../rewind/currentScreen'
 import { rewindRoot } from '../rewind/paths'
-import { getRewindAccountEpoch } from '../rewind/rewindAccount'
+import { getRewindAccount, getRewindAccountEpoch } from '../rewind/rewindAccount'
 import { readRewindFrame } from '../rewind/frameFile'
 import { latestRewindFrame } from './db'
 
@@ -81,6 +81,7 @@ async function readScreenText(): Promise<string> {
 
 export function registerScreenHandlers(): void {
   ipcMain.handle('screen:readNow', async () => {
+    if (getRewindAccount() === null) return ''
     const epoch = getRewindAccountEpoch()
     const text = await Promise.race([
       readScreenText(),

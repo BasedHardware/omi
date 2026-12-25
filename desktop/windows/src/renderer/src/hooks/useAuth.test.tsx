@@ -91,12 +91,13 @@ describe('useAuth and the Rewind account', () => {
 
   it('signs out again when local data could not be prepared', async () => {
     h.reconcile.mockRejectedValueOnce(new Error('locked'))
+    h.signOut.mockRejectedValueOnce(new Error('storage'))
     const { result } = renderHook(() => useAuth())
     await signIn('b')
     expect(rewindSetAccount).not.toHaveBeenCalled()
     expect(h.signOut).toHaveBeenCalledTimes(1)
     expect(h.toast).toHaveBeenCalledTimes(1)
-    expect(result.current.user).toBeNull()
+    expect(result.current).toEqual({ user: null, loading: false })
   })
 
   it('leaves the account to the main window', async () => {
