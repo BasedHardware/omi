@@ -2,12 +2,14 @@ import 'package:omi/services/wals/local_wal_sync.dart';
 import 'package:omi/services/devices/ring_protocol.dart';
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:version/version.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
@@ -163,7 +165,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
   }
 
   Future<BleAudioCodec> _getAudioCodec(String deviceId) async {
-    var connection = await ServiceManager.instance().device.ensureConnection(deviceId);
+    var connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(deviceId);
     if (connection == null) {
       return BleAudioCodec.pcm8;
     }
@@ -237,6 +239,13 @@ class SDCardWalSyncImpl implements SDCardWalSync {
       Logger.debug("SDCard bad state, offset > total");
       storageOffset = 0;
     }
+    // This firmware saves the offset it has sent, not what the phone kept, so
+    // after a dropped link its offset lies past audio the phone never saved.
+    // Starting there would skip that audio and then clear the card.
+    if (!_supportsTimestampMarkers()) {
+      storageOffset = math.min(
+          storageOffset, SharedPreferencesUtil().getInt(_savedOffsetKey(deviceId), defaultValue: storageOffset));
+    }
 
     final BleAudioCodec codec;
     try {
@@ -265,7 +274,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
         'SDCardWalSync: totalBytes=$totalBytes storageOffset=$storageOffset frameLengthInBytes=${codec.getFramesLengthInBytes()} fps=${codec.getFramesPerSecond()} calculatedSeconds=$seconds timerStart=$timerStart now=${DateTime.now().millisecondsSinceEpoch ~/ 1000}',
       );
 
-      var connection = await ServiceManager.instance().device.ensureConnection(deviceId);
+      var connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(deviceId);
       if (connection == null) {
         Logger.debug("SDCard: Failed to establish connection for device info");
         return wals;
@@ -381,6 +390,43 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     return _readStorageBytesToFileLegacy(wal, callback);
   }
 
+  /// Up to where the phone has saved this card, in bytes. Written before every read.
+  static String _savedOffsetKey(String deviceId) => 'sdcardSavedOffset:$deviceId';
+
+  int _legacyReads = 0;
+
+  Future<void> _setSavedOffset(Wal wal, int from, int to) async {
+    await SharedPreferencesUtil().saveInt(_savedOffsetKey(wal.device), to);
+    // A reconnect during the read lists the card again from the old offset.
+    for (final listed in {wal, ..._wals}) {
+      if (listed.device == wal.device && listed.storageOffset == from) listed.storageOffset = to;
+    }
+  }
+
+  /// Saves what arrived before a read broke off, so the next read continues
+  /// from there. If that fails, the next read starts over from the old offset.
+  Future<void> _keepPartialRead(Wal wal, List<List<int>> received, int offset) async {
+    if (received.isEmpty) return;
+    final frames = List.of(received);
+    final framesPerSecond = wal.codec.getFramesPerSecond();
+    final remaining = wal.storageTotalBytes - wal.storageOffset;
+    // Like the listing: the end of the card is about now, the start is this far back.
+    var timerStart = DateTime.now().millisecondsSinceEpoch ~/ 1000 -
+        remaining ~/ wal.codec.getFramesLengthInBytes() ~/ framesPerSecond;
+    _activeClockRun = wal.clockRun ?? Wal.newClockRun();
+    try {
+      final chunkSize = sdcardChunkSizeSecs * 100;
+      for (var i = 0; i < frames.length; i += chunkSize) {
+        final chunk = frames.sublist(i, math.min(i + chunkSize, frames.length));
+        await _flushToDisk(wal, chunk, timerStart);
+        timerStart += chunk.length ~/ framesPerSecond;
+      }
+      await _setSavedOffset(wal, wal.storageOffset, offset);
+    } catch (e) {
+      Logger.debug('SDCardWalSync: could not save the partial read: $e');
+    }
+  }
+
   Future<bool> _readStorageBytesToFileLegacy(
     Wal wal,
     Function(File f, int offset, int timerStart, int chunkFrames) callback,
@@ -394,6 +440,8 @@ class SDCardWalSyncImpl implements SDCardWalSync {
 
     List<List<int>> bytesData = [];
     var chunkSize = sdcardChunkSizeSecs * 100;
+    final read = ++_legacyReads;
+    await _setSavedOffset(wal, offset, offset);
     await _storageStream?.cancel();
     final completer = Completer<bool>();
     String? readRejection;
@@ -489,7 +537,9 @@ class SDCardWalSyncImpl implements SDCardWalSync {
       // Keep this attempt's rejection even if disconnect resets the connection
       // latch while stream cancellation is awaiting native cleanup.
       if (readRejection != null) throw StateError(readRejection!);
+      if (!sawEnd && read == _legacyReads) await _keepPartialRead(wal, bytesData, offset);
     } catch (e) {
+      if (read == _legacyReads) await _keepPartialRead(wal, bytesData, offset);
       rethrow;
     } finally {
       await _storageStream?.cancel();
@@ -497,7 +547,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     }
 
     // After download: compute accurate duration from actual frame count
-    if (!hasError && bytesData.isNotEmpty) {
+    if (sawEnd && !hasError && bytesData.isNotEmpty) {
       int totalFrames = bytesData.length;
       int accurateDuration = totalFrames ~/ wal.codec.getFramesPerSecond();
       // This firmware stores no recording time: every chunk's start is an estimate.
@@ -525,6 +575,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
         var file = await _flushToDisk(wal, chunk, timerStart);
         await callback(file, chunkOffset, timerStart, chunk.length);
       }
+      await _setSavedOffset(wal, wal.storageOffset, offset);
     }
 
     final expectedEnd = wal.storageTotalBytes;
