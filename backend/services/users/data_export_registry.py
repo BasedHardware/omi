@@ -35,6 +35,11 @@ class Export:
     # Set when rows repeat what was said. 'row': judge the whole row. 'id': the row is stored under its
     # conversation's id. Any other value names the list field whose items are judged one by one.
     speech: str = ''
+    # What happens to a row when the user deletes the conversation behind it, following the app. 'out': the row goes
+    # too. 'memory': so does the row of a memory, with every row that repeats that memory. 'unlink': the app still
+    # shows the row, so only the link and its quote go. 'prove': the row stays only while everything it cites is in
+    # the file. Unset: nothing to judge beyond ``speech``.
+    deleted: str = ''
 
 
 # Undo snapshots of a transcript, as storage bytes. The transcript has its own place in the file, and a
@@ -192,11 +197,15 @@ def without_cut_speech(entry: Export, row: Row, whole: Collection[str]) -> Optio
 
 
 _READER = Export('reader')
-_TASK = Export('task_data')
-_REVIEW_DATA = Export('memory_review_data')
-_LEDGER = Export('memory_ledger_data')
+_TASK = Export('task_data', deleted='unlink')
+_TASK_SOURCE = Export('task_data', deleted='out')
+_TASK_STATE = Export('task_data')
+_REVIEW_DATA = Export('memory_review_data', deleted='out')
+_LEDGER = Export('memory_ledger_data', deleted='out')
+_LEDGER_STATE = Export('memory_ledger_data')
+_MEMORY = Export('memory_ledger_data', deleted='memory')
 _JIT = Export('jit_data')
-_TOP = Export('top')
+_TOP = Export('top', deleted='out')
 _OTHER = Export()
 _REVIEWED = Export(decode=_review, speech='row')
 _NESTED = Export('nested_records')
@@ -220,12 +229,10 @@ _SCREEN = _UNSURE
 WITHHELD: dict[str, Export] = {
     'knowledge_nodes': _OTHER,
     'knowledge_edges': _OTHER,
-    'memory_graph_assertions': _OTHER,
     'entity_pages': Export(decode=_review),
     'daily_summaries': Export(decode=_daily_summary, speech='row'),
     'wrapped': _OTHER,
     'open_loops': Export(decode=_loop, speech='row'),
-    'dream_vocabulary': Export(decode=_review, speech='source'),
     'review_proposals': _REVIEWED,
     'review_answers': _REVIEWED,
     'review_changes': _REVIEWED,
@@ -247,14 +254,15 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'conversation_keyframe_jobs': _TOP,
     'memory_review_queue': _REVIEW_DATA,
     'memory_corrections': _REVIEW_DATA,
-    'memory_items': _LEDGER,
+    # First, because the rows after them can repeat a deleted memory without naming its conversation.
+    'memory_items': _MEMORY,
+    'memory_historical_overrides': _MEMORY,
     'memory_operations': _LEDGER,
     'memory_commits': _LEDGER,
-    'memory_deletion_receipts': _LEDGER,
+    'memory_deletion_receipts': _LEDGER_STATE,
     'memory_source_replacements': _LEDGER,
-    'memory_ledger_reopens': _LEDGER,
-    'memory_lineage': _LEDGER,
-    'memory_historical_overrides': _LEDGER,
+    'memory_ledger_reopens': _LEDGER_STATE,
+    'memory_lineage': _LEDGER_STATE,
     'memory_evidence': _LEDGER,
     'jit_trigger_feedback': _JIT,
     'jit_proactivity_events': _JIT,
@@ -264,34 +272,39 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'goals': _TASK,
     'workstreams': _TASK,
     'staged_tasks': _TASK,
-    'task_recurrence_inbox': _TASK,
-    'task_feedback': _TASK,
-    'task_outcomes': _TASK,
+    'task_recurrence_inbox': _TASK_SOURCE,
+    'task_feedback': _TASK_STATE,
+    'task_outcomes': _TASK_STATE,
     'task_interventions': _TASK,
-    'task_attention_overrides': _TASK,
-    'task_context_snapshots': _TASK,
-    'task_open_loop_snapshots': _TASK,
-    'chat_first_proactive_intents': _TASK,
-    'chat_first_dead_letters': _TASK,
-    'chat_first_deferrals': _TASK,
-    'goals/events': Export('task_data', 'goal_events'),
+    'task_attention_overrides': _TASK_STATE,
+    'task_context_snapshots': _TASK_STATE,
+    'task_open_loop_snapshots': _TASK_STATE,
+    'chat_first_proactive_intents': _TASK_SOURCE,
+    'chat_first_dead_letters': _TASK_SOURCE,
+    'chat_first_deferrals': _TASK_SOURCE,
+    'goals/events': Export('task_data', 'goal_events', deleted='unlink'),
     'goals/goal_history': Export('task_data', 'goal_history'),
-    'workstreams/events': Export('task_data', 'workstream_events'),
-    'workstreams/artifact_refs': Export('task_data', 'workstream_artifact_refs'),
-    'workstreams/continuation_checkpoints': Export('task_data', 'workstream_continuation_checkpoints'),
+    'workstreams/events': Export('task_data', 'workstream_events', deleted='unlink'),
+    'workstreams/artifact_refs': Export('task_data', 'workstream_artifact_refs', deleted='unlink'),
+    'workstreams/continuation_checkpoints': Export(
+        'task_data', 'workstream_continuation_checkpoints', deleted='unlink'
+    ),
     # Model output derived from transcripts, so it is the user's data.
-    'daily_memory_sweep_sources': _TASK,
-    'daily_memory_sweep_daily_summary_staged': _TASK,
-    'daily_memory_sweep_onboarding_staged': _TASK,
-    'daily_memory_sweep_model_invocations': _TASK,
+    'daily_memory_sweep_sources': _TASK_SOURCE,
+    'daily_memory_sweep_daily_summary_staged': _TASK_SOURCE,
+    'daily_memory_sweep_onboarding_staged': _TASK_SOURCE,
+    'daily_memory_sweep_model_invocations': _TASK_SOURCE,
     # Everything else the user made, said, connected or can see.
     'folders': _OTHER,
     'meetings': _OTHER,
     **dict.fromkeys(WITHHELD, _UNSOURCED),
     'short_term': _DERIVED,  # retired shadow of memory_items
     'files': Export(decode=_chat_file),
-    'chat_sessions': Export(drop=('shaped_context',)),  # a model-context cache
+    # A model-context cache, and the start of the last message, which has its own place in the file.
+    'chat_sessions': Export(drop=('shaped_context', 'preview')),
     'x_posts': _OTHER,
+    'memory_graph_assertions': Export(deleted='prove'),
+    'dream_vocabulary': Export(decode=_review, speech='source', deleted='prove'),
     'open_loop_cards': _DERIVED,
     'open_loop_claims': _LEASE,
     'review_do_not_redo': _REVIEWED,
@@ -330,6 +343,7 @@ USER_COLLECTIONS: dict[str, Export | str] = {
     'conversations/memory-accuracy-eval': _UNSURE,
     'conversations/analytics_markers': _INTERNAL,
     'conversations/mutation_receipts': _RECEIPT,
+    'conversations/pipeline_ledger': _INTERNAL,
     'conversations/speaker_evidence': _OTHERS,
     'speaker_recurring_voices': _OTHERS,
     'speaker_tag_prompts': _OTHERS,
@@ -427,12 +441,22 @@ USER_COLLECTIONS: dict[str, Export | str] = {
 
 # Written into every file, because the person reading it has no other place to learn what is missing.
 ABOUT = (
-    'Not included for now: topics learned from your activity, connections between topics, relationships inferred from '
-    'memories, summary pages about people and topics, yearly recaps, daily summaries, unfinished follow-ups, learned '
-    'vocabulary, suggested edits, your answers to suggestions, edit history and proactive suggestions. Their text can '
-    'come from your conversations, and this export does not yet check it against the ones you deleted. They have not '
-    'been deleted from your account. left_out lists collections your account has that this file does not carry, by '
-    'internal name.'
+    'Not included for now: topics learned from your activity, connections between topics, summary pages about '
+    'people and topics, yearly recaps, daily summaries, unfinished follow-ups, suggested edits, your answers to '
+    'suggestions, edit history and proactive suggestions. Their text can come from your conversations, and this '
+    'export does not yet check it against the ones you deleted. They have not been deleted from your account. '
+    'Memories, tasks and other records made from a conversation you deleted are left out, and so is the history '
+    'of deleted memories, including ones Omi replaced. Records Omi still shows are kept, without the link to a '
+    'deleted conversation and quotes from it. If any conversation was deleted, chat messages come without the '
+    'assistant\'s saved tool results and reasoning, which can repeat it, and without text made from them. A '
+    'conversation counts as deleted here while your account keeps a record of the deletion. Chat sessions come '
+    'without their preview, which is the start of the last message. A person\'s voice samples are left out '
+    'together when one of them came from a conversation you deleted all or part of. Relationships inferred from '
+    'memories, learned vocabulary and transcript corrections are included only when everything they cite is a '
+    'conversation, memory, task or person in this file. $source_hidden marks a record whose conversation is '
+    'hidden or only partly in this file. If a part of that conversation was deleted, links that can quote it are '
+    'left out. $undecodable marks a record that could not be read in full. left_out lists collections your '
+    'account has that this file does not carry, by internal name.'
 )
 
 # Subcollection names the backend only opens below documents outside users/{uid}.
