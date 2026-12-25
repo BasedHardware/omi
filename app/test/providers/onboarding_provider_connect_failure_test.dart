@@ -36,10 +36,7 @@ void main() {
       expect(provider.isSavedDevice(testDevice), isFalse);
 
       // Calling handleTap with an unconnectable fake device will trigger the catch block.
-      await provider.handleTap(
-        device: testDevice,
-        isFromOnboarding: false,
-      );
+      await provider.handleTap(device: testDevice, isFromOnboarding: false);
 
       // Verify state was reset properly so user can tap again
       expect(provider.isClicked, isFalse);
@@ -54,6 +51,28 @@ void main() {
       expect(provider.error, 'DEVICE_CONNECT_FAILED');
     });
 
+    test('the tapped Omi stays connectable after the Android window, whatever the scan ended with', () async {
+      const requests = 'dev.flutter.pigeon.omi_pigeon.BleHostApi';
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMessageHandler(
+        '$requests.stopScan',
+        (_) async => BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[null]),
+      );
+      messenger.setMockMessageHandler('$requests.requestCompanionDeviceAssociation', (_) async {
+        ServiceManager.instance().device.devices.clear();
+        return BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>['AA:BB:CC:DD:EE:01']);
+      });
+      addTearDown(() {
+        messenger.setMockMessageHandler('$requests.stopScan', null);
+        messenger.setMockMessageHandler('$requests.requestCompanionDeviceAssociation', null);
+      });
+      final tapped = _device(id: 'AA:BB:CC:DD:EE:01', name: 'Omi');
+
+      await OnboardingProvider().askCompanionAssociation(tapped);
+
+      expect(ServiceManager.instance().device.devices, contains(tapped));
+    });
+
     test('a connect the pairing screen stopped ends quietly and can be tapped again', () async {
       final provider = OnboardingProvider();
       provider.deviceProvider = DeviceProvider();
@@ -62,7 +81,9 @@ void main() {
       const unmanage = 'dev.flutter.pigeon.omi_pigeon.BleHostApi.unmanageDevice';
       final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMessageHandler(
-          unmanage, (_) async => BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[null]));
+        unmanage,
+        (_) async => BleHostApi.pigeonChannelCodec.encodeMessage(<Object?>[null]),
+      );
       addTearDown(() => messenger.setMockMessageHandler(unmanage, null));
 
       final tap = provider.handleTap(device: testDevice, isFromOnboarding: true, goNext: () => fail('not connected'));

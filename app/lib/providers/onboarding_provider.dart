@@ -391,6 +391,20 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
     deviceProvider = provider;
   }
 
+  @visibleForTesting
+  Future<void> askCompanionAssociation(BtDevice device) async {
+    try {
+      BleHostApi().stopScan();
+      final associatedAddress = await BleHostApi().requestCompanionDeviceAssociation(device.id);
+      Logger.debug('CompanionDeviceManager association result: $associatedAddress');
+    } catch (e) {
+      Logger.debug('CompanionDeviceManager association failed (non-fatal): $e');
+    }
+    // Every scan replaces the found list, and this one was just cut short: without this the tapped Omi can be
+    // missing from it by the time the reader answers, and the connect fails while Android holds its link.
+    ServiceManager.instance().device.addAuthorizedDevice(device);
+  }
+
   // Method to handle taps on devices
   Future<void> handleTap({required BtDevice device, required bool isFromOnboarding, VoidCallback? goNext}) async {
     VoidCallback? finishFirstChargePreparation;
@@ -410,15 +424,7 @@ class OnboardingProvider extends BaseProvider with MessageNotifierMixin implemen
       // On Android, associate via CompanionDeviceManager BEFORE GATT connection.
       // Device must still be advertising for the system chooser to find it.
       // Stop our scan first so CompanionDeviceManager's scan doesn't conflict.
-      if (Platform.isAndroid) {
-        try {
-          BleHostApi().stopScan();
-          final associatedAddress = await BleHostApi().requestCompanionDeviceAssociation(device.id);
-          Logger.debug('CompanionDeviceManager association result: $associatedAddress');
-        } catch (e) {
-          Logger.debug('CompanionDeviceManager association failed (non-fatal): $e');
-        }
-      }
+      if (Platform.isAndroid) await askCompanionAssociation(device);
 
       final resolvedDeviceType = DeviceConnectionFactory.resolveDeviceType(device);
       final firstOmiPairing = resolvedDeviceType == DeviceType.omi &&
