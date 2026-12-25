@@ -183,12 +183,7 @@ def set_undone(uid, change_id, undone):
         rows = store.require_doc(uid, overlay.get(transaction=tx).to_dict())['source']
         if not current or current.get('deleted') or current.get('is_locked'):
             raise store.ReviewConflict('Transcript no longer available')
-        if (
-            original_fingerprint(
-                uid, current, corrections=receipt['corrections'] if 'original_anchor_indices' in receipt else ()
-            )
-            != receipt['original_fingerprint']
-        ):
+        if original_fingerprint(uid, current, corrections=receipt['corrections']) != receipt['original_fingerprint']:
             raise store.ReviewConflict('Original speech changed after this correction')
         expected, destination = ('after', 'before') if undone else ('before', 'after')
         if any(

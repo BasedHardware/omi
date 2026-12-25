@@ -196,12 +196,15 @@ def _place(segment):
 
 def present_in(old_segments, *, recordings=None):
     """The append dedupe of a retained row: whether a segment (timed from the row's start) is already in it."""
+    corrected = [s for s in old_segments if s.get('original_text') not in (None, s.get('text'))]
+    # The same speech recognised again can say what was heard before or what the owner corrected it to.
+    as_corrected = [*corrected, *unsplit_lines(old_segments)] if corrected else []
     old_segments = [_as_heard(s) for s in old_segments]
     keys = {_place(s) for s in old_segments}
     # A line the batch final pass split is still present: by its id and span, or by its pieces' joined text.
     whole_lines = unsplit_lines(old_segments)
     keys.update(_place(line) for line in whole_lines)
-    comparable = old_segments + whole_lines
+    comparable = old_segments + whole_lines + as_corrected
     # A device-sync line never changes once transcribed, but sync_repeats may show it whole or trimmed (its
     # stored id with other text and span), and the kill switch can flip between the two. A finished copy keeps
     # the variant it stored (sync_repeats.stored_segments may only shrink it); appending another shows it twice.

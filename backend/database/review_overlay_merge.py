@@ -97,9 +97,13 @@ def transfer(
                 overlay = owner.collection('transcript_corrections').document(source_id).get(transaction=tx).to_dict()
                 rows = store.require_doc(uid, overlay)['source']
                 places = line_places(captured)
+                named = {segment.get(key) for segment in captured for key in ('id', 'segment_id')}
                 for row in rows:
                     line = corrected_line(captured, places, row)
                     if line is None:
+                        if not row['segment_id'] or row.get('legacy_anchor') or row['segment_id'] in named:
+                            # Its line may still be here, and the merge deletes the source with the only copy.
+                            raise store.ReviewConflict('Transcript correction anchor changed')
                         continue  # Its line is gone, so no reader showed it. It must not land on another line.
                     moved = deepcopy(row)
                     moved['segment_index'] = positions[line]

@@ -109,10 +109,31 @@ def test_a_split_line_is_found_by_its_moved_times():
     assert planner.present_in(stored)({'id': 'a', 'text': 'one two', 'start': 0.3, 'end': 3.3}, compare_text=False)
 
 
-def test_corrected_words_do_not_stand_for_what_somebody_else_said():
-    """The owner's wording is not what the recording heard, so it hides no line that really says it."""
-    stored = [{'id': 'a', 'text': 'Corby', 'original_text': 'Qorby', 'start': 0.0, 'end': 1.0}]
+@pytest.mark.parametrize('words', ['We met Qorby.', 'We met Doctor Corby.'], ids=['as-heard', 'as-corrected'])
+def test_a_corrected_line_recognised_again_under_another_id_is_stored_once(words):
+    """The new text can repeat the mishearing, or get right what the owner had to correct."""
+    own, _ = speak(random.Random(3), 0.0, 'own', ['something else was said', 'We met Qorby.', 'then the talk went on'])
+    [window] = windows(recording(own))
+    card = {**planner.build('u', window, {'r': recording(own)}), 'status': 'completed', 'v3_unlocked': False}
+    lines = card['transcript_segments']
+    shown = [{**lines[1], 'text': 'We met Doctor Corby.', 'original_text': 'We met Qorby.'}]
+    seen = {**card, 'transcript_segments': [lines[0], *shown, lines[2]]}
+    claims = [{'conversation_id': card['id'], 'start': card['started_at'], 'end': card['finished_at']}]
+    rows = {'r': recording([own[0], {**own[1], 'id': 'again', 'text': words}, own[2]], claims=claims)}
+    [window] = planner.preserve_finished_windows(
+        windows(rows['r']), {card['id']: seen}, rows, absorb_late=True, now=NOW + timedelta(hours=1)
+    )
+    stored = transcripts.originals(planner.build('u', window, rows, seen)['transcript_segments'])
+    assert [(line['id'], line['text']) for line in stored] == [(line['id'], line['text']) for line in own]
+
+
+def test_the_corrected_words_of_a_split_line_are_found_whole():
+    stored = [
+        {'id': 'a', 'text': 'We met Doctor', 'start': 0.0, 'end': 1.0},
+        {'id': split_segment_id('a', 1), 'text': 'Corby.', 'original_text': 'Qorby.', 'start': 1.0, 'end': 2.0},
+    ]
     present = planner.present_in(stored)
-    assert present({'id': 'b', 'text': 'Qorby', 'start': 0.0, 'end': 1.0})
-    assert present({'id': 'b', 'text': 'Corby', 'original_text': 'Qorby', 'start': 0.0, 'end': 1.0})
-    assert not present({'id': 'b', 'text': 'Corby', 'start': 0.0, 'end': 1.0})
+    for words, found in (('Corby', True), ('Qorby', True), ('Colby', False)):
+        assert present({'id': 'b', 'text': f'We met Doctor {words}.', 'start': 0.0, 'end': 2.0}) is found
+    # Said again later, it is new speech.
+    assert not present({'id': 'b', 'text': 'We met Doctor Corby.', 'start': 9.0, 'end': 11.0})

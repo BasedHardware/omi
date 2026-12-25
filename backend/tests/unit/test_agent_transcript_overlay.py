@@ -417,6 +417,8 @@ def test_a_line_its_id_cannot_name_is_found_by_place_and_start(ids):
         'kind': 'transcript',
     }
     assert [line['text'] for line in transcripts.apply_entries(lines, [entry])] == ['Same words', 'Corrected']
+    with pytest.raises(review_store.ReviewConflict, match='anchor changed'):  # no place from the end, as in Go
+        transcripts.apply_entries(lines, [{**entry, 'segment_index': -1}])
     with pytest.raises(review_store.ReviewConflict, match='anchor changed'):
         transcripts.apply_entries([{**line, 'start': line['start'] + 1} for line in lines], [entry])
     # The line before it is gone, so its place is too.
@@ -479,6 +481,20 @@ def test_undo_of_an_old_edit_in_the_speech_sees_a_newer_correction_that_moved(st
     )
     with pytest.raises(review_store.ReviewConflict, match='dependent newer correction'):
         review_changes.set_undone(UID, 'old', True)
+
+
+def test_a_line_named_only_by_its_segment_id_is_followed():
+    entry = {
+        'undone': False,
+        'segment_index': 0,
+        'segment_id': 'old',
+        'start': 0.0,
+        'before': 'Qorby',
+        'after': 'Corby',
+        'kind': 'transcript',
+    }
+    lines = [{'start': 0.0, 'end': 2.0, 'text': 'x'}, {'segment_id': 'old', 'start': 7.0, 'end': 9.0, 'text': 'Qorby'}]
+    assert [line['text'] for line in transcripts.apply_entries(lines, [entry])] == ['x', 'Corby']
 
 
 def test_a_line_without_times_answers_with_a_conflict_not_an_error():

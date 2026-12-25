@@ -258,6 +258,42 @@ def test_merge_leaves_out_a_correction_whose_line_is_gone(store, monkeypatch):
     assert store.rows[('users', UID, 'conversations', 'one')]['transcript_corrections_moved_to'] == 'merged'
 
 
+@pytest.mark.parametrize('how', ['two-lines-one-id', 'no-id', 'no-id-by-agent'])
+def test_merge_refuses_a_correction_whose_line_may_still_be_here(store, monkeypatch, how):
+    """The merge deletes the source, so leaving the correction out would lose the only copy."""
+    from database.review_overlay_merge import transfer
+    from google.cloud import firestore
+
+    setup(store, monkeypatch)
+    source = store.rows[('users', UID, 'conversations', 'one')]
+    twins = how == 'two-lines-one-id'
+    line = {'start': 0.0, 'end': 5.0, 'text': 'Qorby plans.', **({'id': 'twin'} if twins else {})}
+
+    def keep(lines):
+        source.update(conversations.encode_conversation_for_write(UID, {'transcript_segments': lines}, 'enhanced'))
+
+    keep([line])
+    if how == 'no-id-by-agent':
+        now = conversations.prepare_conversation_for_read(source, UID)
+        monkeypatch.setattr(tools, 'proposal_record', lambda uid, ref, snapshot: now)
+        tools.apply_edit(UID, correction('conversations/one'), {'conversations/one': now}, authority='user')
+    else:
+        name = 'twin' if twins else transcripts.legacy_conversation_segment_id('one', 0)
+        edited = conversations.update_conversation_segment_text(
+            UID, 'one', name, 'Corby plans.', firestore_client=store
+        )
+        assert edited == 'ok'
+    moved = {**line, 'start': 7.0, 'end': 12.0}
+    keep([{'id': 'earlier', 'start': 1.0, 'end': 2.0, 'text': 'Hello.'}, moved, *([moved] if twins else [])])
+    merged = {**deepcopy(source), 'id': 'merged', 'has_transcript_corrections': False}
+    merged.pop('transcript_correction_overlay', None)
+    store.rows[('users', UID, 'conversations', 'merged')] = merged
+    monkeypatch.setattr(firestore, 'transactional', lambda fn: fn)
+    with pytest.raises(review_store.ReviewConflict, match='anchor changed'):
+        transfer(UID, ['one'], 'merged', firestore_client=store)
+    assert 'transcript_corrections_moved_to' not in source
+
+
 def test_dynamic_kill_short_cache_and_outage_preserve_an_observed_stop(monkeypatch):
     from config import dream_control
 
