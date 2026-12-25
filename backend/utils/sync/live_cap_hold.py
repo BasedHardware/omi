@@ -403,7 +403,7 @@ class LiveHeldAudio:
         ):
             # Settle before acquiring, so a block of tiny clips cannot exhaust the month.
             if not self._capacity_uncertain:
-                await self._refund_capacity()
+                await self._refund_capacity(self.capacity)
             self.capacity = None
         if self.capacity is None:
             from uuid import uuid4
@@ -426,10 +426,10 @@ class LiveHeldAudio:
                 raise
             self.capacity_identity = None
 
-    async def _refund_capacity(self) -> None:
+    async def _refund_capacity(self, capacity: live_cap_capacity.Capacity) -> None:
         try:
             async with asyncio.timeout(REFUND_SECONDS):
-                await run_blocking(db_executor, live_cap_capacity.release, self.capacity)
+                await run_blocking(db_executor, live_cap_capacity.release, capacity)
             self.capacity = None
         except Exception as error:
             # Audio already has durable custody. A failed or slow quota refund cannot
@@ -733,7 +733,7 @@ class LiveHeldAudio:
         try:
             await self.flush(force=True, final=True)
             if self.capacity is not None and not self._capacity_uncertain:
-                await self._refund_capacity()
+                await self._refund_capacity(self.capacity)
             await self.notice()
             _ACTIVE.discard(self)
             return True
