@@ -21,7 +21,7 @@ from models.memory_promotion import (
     canonical_graph_entity_id,
 )
 from models.product_memory import MemoryItemStatus, MemoryTier, ProcessingState, MemoryItem
-from utils.memory.graph_enrichment import GraphEnrichmentStatus, prepare_graph_enrichment
+from tests.support.graph_enrichment import GraphEnrichmentStatus, prepare_graph_enrichment
 
 
 def _evidence():

@@ -454,10 +454,6 @@ def prepare_graph_enrichment(
     )
 
 
-def validate_graph_enrichment(**kwargs: Any) -> GraphEnrichmentResult:
-    return prepare_graph_enrichment(**kwargs)
-
-
 __all__ = [
     "GRAPH_ENRICHMENT_PLAN_VERSION",
     "GRAPH_ENRICHMENT_RECEIPT_VERSION",
@@ -468,5 +464,4 @@ __all__ = [
     "GraphEnrichmentStatus",
     "SNAKE_CASE_PREDICATE",
     "prepare_graph_enrichment",
-    "validate_graph_enrichment",
 ]
