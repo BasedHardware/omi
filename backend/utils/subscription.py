@@ -1139,6 +1139,35 @@ def _find_active_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscripti
     return _first_active_paid(uid, subs)
 
 
+async def _paid_on_checkout_customer(uid: str) -> Optional[Tuple[Subscription, Any]]:
+    """A first purchase whose webhook has not landed. Until it does, only the checkout names the customer."""
+    customer_id = await read_billing_db(users_db.get_checkout_customer_id, uid)
+    if not customer_id:
+        return None
+    subs = await read_billing_stripe(
+        stripe_read,
+        stripe.Subscription.list,
+        'subscriptions',
+        'list',
+        customer=customer_id,
+        status='all',
+        limit=100,
+    )
+    for sub in subs.data:
+        metadata = sub.get('metadata') or {}
+        if (
+            sub.get('status') not in stripe_uid_heal.LIVE_STATUSES
+            or sub.get('customer') != customer_id
+            or metadata.get('uid') != uid
+            or metadata.get('app_id')
+        ):
+            continue
+        found = _first_active_paid(uid, [sub])
+        if found and not _stored_paid_period_lapsed(found[0]):
+            return found
+    return None
+
+
 def _verified_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscription, Any]]:
     """An active or trialing paid subscription on any Stripe customer, with that customer (#27876)."""
     try:
@@ -2056,6 +2085,10 @@ async def reconcile_basic_plan_with_stripe(
 
         customer_id = await read_billing_db(users_db.get_stripe_customer_id, uid)
         if not customer_id:
+            bought = await _paid_on_checkout_customer(uid)
+            if bought:
+                await read_billing_db(_persist_reconciled_subscription, uid, *bought)
+                return bought[0]
             return subscription
         active = await read_billing_stripe(_find_active_paid_subscription_for_customer, uid, customer_id)
         if active:
@@ -2130,6 +2163,10 @@ async def _reconcile_verified_binding(
             active = await read_billing_stripe(
                 _find_active_paid_subscription_for_customer, uid, customer_id, verify_customer=True
             )
+        if not active and not customer_id:
+            bought = await _paid_on_checkout_customer(uid)
+            if bought:
+                active, replacement_customer = bought
         # Search only for a known customer or a verified historical Stripe relationship.
         if not active and (customer_id or verified_history) and await read_billing_db(stripe_uid_heal.claim, uid):
             elsewhere = await read_billing_stripe(_verified_paid_subscription_by_uid, uid)

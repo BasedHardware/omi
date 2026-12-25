@@ -208,3 +208,70 @@ def test_off_preserves_basic_without_a_new_customer_search(missing_customer, bin
     assert _heal(missing_customer) is missing_customer.prior
     assert missing_customer.reads == [OLD]
     assert not missing_customer.hits and not missing_customer.claimed
+
+
+@pytest.fixture
+def first_purchase(monkeypatch, store, missing_customer):
+    """Paid on the customer the checkout made, and the webhook that would link it has not landed."""
+    case = missing_customer
+    case.prior = Subscription()
+    case.new['customer'] = 'cus-checkout'
+    case.lists = []
+    store.rows[USER] = {
+        'subscription': case.prior.model_dump(),
+        'stripe_checkout_intent': {'customer': 'cus-checkout', 'session': 'cs-paid'},
+    }
+
+    def subscriptions(**kwargs):
+        case.lists.append(kwargs['customer'])
+        rows = [case.new] if kwargs['status'] in ('all', case.new['status']) else []
+        return SimpleNamespace(data=[stripe.Subscription.construct_from(row, 'fixture') for row in rows])
+
+    monkeypatch.setattr(stripe.Subscription, 'list', subscriptions)
+    return case
+
+
+@pytest.mark.parametrize('status', ['active', 'trialing'])
+@pytest.mark.parametrize('guard', ['on', 'off'])
+def test_first_purchase_without_a_webhook_is_granted_on_app_open(
+    store, first_purchase, binding_guard, monkeypatch, status, guard
+):
+    if guard == 'off':
+        binding_guard.rows.clear()
+        row = store.rows[USER]
+        monkeypatch.setattr(users_db, 'set_stripe_customer_id', lambda _, cus: row.update(stripe_customer_id=cus))
+        monkeypatch.setattr(users_db, 'update_user_subscription', lambda _, sub: row.update(subscription=sub))
+    first_purchase.new['status'] = status
+    assert _heal(first_purchase).plan == PlanType.unlimited_v2
+    assert store.rows[USER]['subscription']['stripe_subscription_id'] == CURRENT
+    assert store.rows[USER]['stripe_customer_id'] == 'cus-checkout'
+    assert not first_purchase.claimed
+
+
+@pytest.mark.parametrize('risk', ['canceled', 'past_due', 'other-owner', 'no-owner', 'marketplace', 'ended', 'deleted'])
+def test_checkout_customer_grants_only_this_owners_running_plan(store, first_purchase, risk):
+    new = first_purchase.new
+    if risk in ('canceled', 'past_due'):
+        new['status'] = risk
+    elif risk == 'other-owner':
+        new['metadata'] = {'uid': 'other'}
+    elif risk == 'no-owner':
+        new['metadata'] = {}
+    elif risk == 'marketplace':
+        new['metadata'] = {'uid': UID, 'app_id': 'shop'}
+    elif risk == 'ended':
+        new['current_period_end'] = 1
+    else:
+        store.rows[ACCOUNT_DELETION_COLLECTION, UID] = {'wipe_status': 'pending'}
+    assert _heal(first_purchase) is first_purchase.prior
+    assert first_purchase.lists == ['cus-checkout']
+    assert store.rows[USER]['subscription'] == first_purchase.prior.model_dump()
+    assert 'stripe_customer_id' not in store.rows[USER]
+
+
+def test_a_linked_customer_is_never_replaced_by_the_checkout_one(store, first_purchase, monkeypatch):
+    store.rows[USER]['stripe_customer_id'] = 'cus-linked'
+    monkeypatch.setattr(stripe_uid_heal, 'claim', lambda uid: False)
+    first_purchase.new['status'] = 'canceled'
+    assert _heal(first_purchase) is first_purchase.prior
+    assert first_purchase.lists == ['cus-linked']

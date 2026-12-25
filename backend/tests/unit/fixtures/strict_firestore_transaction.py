@@ -169,6 +169,7 @@ class StrictFirestoreDocument:
             if supported_field_paths not in (
                 ['retained_without_transcription_at'],
                 ['stripe_checkout_state'],
+                ['stripe_checkout_intent'],
                 ['stripe_checkout_intent', 'stripe_customer_id'],
                 ['subscription', 'stripe_checkout_state'],
                 ['subscription', 'paid_since', 'first_week_trialing', 'first_week_pending_paid_start'],

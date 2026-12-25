@@ -46,6 +46,7 @@ from database.batch_account_authority import (
     mutate_account_authority,
     write_account_authority,
 )
+from database.checkout_intents import CHECKOUT_INTENT_FIELD
 from database.conversation_effect_fence import (
     ConversationEffectFenced,
     ConversationEffectSource,
@@ -1889,6 +1890,13 @@ def get_stripe_customer_id(uid: str) -> Optional[str]:
         user_data = user_doc.to_dict()
         return user_data.get('stripe_customer_id')
     return None
+
+
+def get_checkout_customer_id(uid: str) -> Optional[str]:
+    """The Stripe customer a guarded checkout made. It becomes the billing customer only once a payment is seen."""
+    intent = (user_snapshot(uid, db, [CHECKOUT_INTENT_FIELD]).to_dict() or {}).get(CHECKOUT_INTENT_FIELD)
+    customer = intent.get('customer') if isinstance(intent, dict) else None
+    return customer if isinstance(customer, str) else None
 
 
 def set_stripe_customer_id(uid: str, customer_id: str):

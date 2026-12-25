@@ -146,7 +146,8 @@ def user_snapshot(uid, client, fields=None):
             key = (uid, ('user_snapshot', plane_id(client)))
             if key not in holder.values:
                 _event('request_read_dedupe', 'snapshot_miss')
-                projection = ['subscription', 'byok', 'stripe_customer_id', 'stripe_renewal_state', PROMO_FIELD]
+                projection = ['subscription', 'byok', 'stripe_customer_id', 'stripe_renewal_state']
+                projection.extend(['stripe_checkout_intent', PROMO_FIELD])
                 if observe:
                     projection.extend(
                         ['cloud_admission_grace', 'support_transcription_credit', 'first_device_paired_at']
