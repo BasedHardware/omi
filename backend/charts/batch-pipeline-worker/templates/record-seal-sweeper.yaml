@@ -31,6 +31,10 @@ roleRef:
 apiVersion: batch/v1
 kind: CronJob
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: record-seal-sweeper
 spec:
   schedule: "0 * * * *"
@@ -46,6 +50,10 @@ spec:
       backoffLimit: 0
       template:
         metadata:
+          {{- with $.Values.chartSourceCommit }}
+          annotations:
+            omi.ai/chart-source-commit: {{ . | quote }}
+          {{- end }}
           labels:
             app.kubernetes.io/name: record-seal-sweeper
             service_name: record-seal-sweeper

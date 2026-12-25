@@ -16,6 +16,10 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
+  {{- with $.Values.chartSourceCommit }}
+  annotations:
+    omi.ai/chart-source-commit: {{ . | quote }}
+  {{- end }}
   name: record-seal-worker
 spec:
   # HPA owns replicas after creation; do not reset its count during upgrades.
@@ -25,6 +29,10 @@ spec:
     rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
   template:
     metadata:
+      {{- with $.Values.chartSourceCommit }}
+      annotations:
+        omi.ai/chart-source-commit: {{ . | quote }}
+      {{- end }}
       labels: {app.kubernetes.io/name: record-seal-worker, service_name: record-seal-worker}
     spec:
       serviceAccountName: {{ required "existing worker KSA required" .Values.serviceAccountName }}
