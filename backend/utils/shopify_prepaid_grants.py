@@ -11,7 +11,6 @@ import asyncio
 import json
 import logging
 import os
-import time
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -19,7 +18,6 @@ import httpx
 import stripe
 
 from config import shopify_prepaid_grant as grant_config
-from config.subscription_promo import PROMO_FIELD
 from database import action_items as action_items_db
 from database import conversations as conversations_db
 from database import memories as memories_db
@@ -29,21 +27,17 @@ from database.auth import get_user_from_uid
 from database.firestore_read_scope import request_read_budget
 from database.redis_db import set_credits_invalidation_signal
 from models.users import PlanType
-from utils import checkout_guard, prepaid_trial, stripe_uid_heal, subscription_mutation
+from utils import prepaid_trial, subscription_mutation
 from utils.billing_reads import read_billing_db, read_billing_stripe
 from utils.email.lifecycle import LIFECYCLE_FROM_ADDRESS, RESEND_API_URL
 from utils.executors import db_executor, run_blocking, start_background_task, stripe_executor
 from utils.log_sanitizer import sanitize
-from utils.other.list_budget import ListReadBudget
 from utils.subscription import get_plan_display_name
 
 logger = logging.getLogger(__name__)
 
 # Bound per line item: a Shopify order never needs more units than this for a gift purchase.
 MAX_UNITS_PER_LINE = 10
-
-# The card check on a plan read never takes more of that read's time than this.
-CARD_CHECK_SECONDS = 6.0
 
 INVALID_TOKEN = 'invalid_token'
 ALREADY_CLAIMED = 'already_claimed'
@@ -417,40 +411,10 @@ def _protect_grant(uid: str, grant_id: str) -> None:
         logger.error('prepaid_trial_recovery uid=%s receipt=%s error=%s', uid, grant_id, type(error).__name__)
 
 
-def _has_plan(uid: str, user: dict, trial: Optional[dict], *, close: bool) -> bool:
-    """A plan stored here or paid for by card that this grant must not be spent on top of. ``trial`` may overlap."""
-    now = datetime.now(timezone.utc)
-    if grant_config.has_live_paid_plan(None if trial else user.get('subscription'), user.get(PROMO_FIELD), now):
-        return True
-
-    def counts(sub: Any) -> bool:
-        return sub.get('status') in stripe_uid_heal.LIVE_STATUSES and not (trial and sub.get('id') == trial['id'])
-
-    return checkout_guard.already_bought(uid, user, counts, close=close)
-
-
-async def _has_plan_now(uid: str, trial: Optional[dict]) -> bool:
-    """For a claim nobody tapped: a checkout the person may be paying stays open, and the grant waits for it.
-
-    Runs on a budget of its own, so a slow Stripe never costs the person their plan screen."""
-    user = await read_billing_db(grants_db.get_owner, uid)
-    outer = request_read_budget.get()
-    seconds = CARD_CHECK_SECONDS if outer is None else min(CARD_CHECK_SECONDS, outer.remaining_seconds / 2)
-    token = request_read_budget.set(ListReadBudget(deadline_monotonic=time.monotonic() + seconds))
-    try:
-        return await read_billing_stripe(_has_plan, uid, user, trial, close=False)
-    finally:
-        request_read_budget.reset(token)
-
-
 def _claim(uid: str, grant_id: str, grant: dict, method: str) -> tuple[str, Optional[int]]:
     try:
         with subscription_mutation.claim_lock(uid):
-            trial = None
-            if grant.get('status') == grant_config.STATUS_UNCLAIMED:
-                trial = prepaid_trial.find(uid)
-                if _has_plan(uid, grants_db.get_owner(uid), trial, close=True):
-                    return grants_db.HAS_PLAN, None
+            trial = prepaid_trial.find(uid) if grant.get('status') == grant_config.STATUS_UNCLAIMED else None
             result = grants_db.claim_grant(grant_id, uid, method=method, trial=trial)
             if result[0] in (grants_db.CLAIMED, grants_db.ALREADY_MINE) and subscription_mutation.trial_overlap_enabled(
                 uid
@@ -564,8 +528,6 @@ async def _auto_locked(uid: str, rows: list[tuple[str, dict]]) -> bool:
                     await read_billing_db(prepaid_trial.verify_owner, uid, trial)
             except prepaid_trial.PlanConflict:
                 return False
-            if await _has_plan_now(uid, trial):
-                return False
             outcome = await read_billing_db(_commit_auto, uid, grant_id, trial)
             if outcome == grants_db.CLAIMED and not trial:
                 return True
@@ -591,10 +553,9 @@ async def auto_claim_for_user(uid: str) -> bool:
         # Cancellation of the HTTP waiter must not release the lock during a transaction or Stripe write.
         task = start_background_task(_auto_locked(uid, rows), name='shopify-auto-claim')
         return await asyncio.shield(task)
-    rows = [row for row in rows if row[1].get('status') == grant_config.STATUS_UNCLAIMED]
-    if not rows or await _has_plan_now(uid, None):
-        return False
-    for grant_id, _ in rows:
+    for grant_id, grant in rows:
+        if grant.get('status') != grant_config.STATUS_UNCLAIMED:
+            continue
         outcome = await read_billing_db(_commit_auto, uid, grant_id, None)
         if outcome in (grants_db.CLAIMED, grants_db.HAS_PLAN):
             return outcome == grants_db.CLAIMED

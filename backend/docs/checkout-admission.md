@@ -65,21 +65,6 @@ for entitlement healing.
 Regression contract: `backend/tests/unit/test_checkout_first_subscription.py`.
 Read-only drift reporting: [billing reconciliation](runbooks/billing-reconciliation.md).
 
-## Prepaid codes and free months next to a checkout
-
-Before a prepaid code or a Shopify free month is used, `checkout_guard.already_bought`
-asks Stripe whether this person has just paid by card. It reads the session kept in
-`stripe_checkout_intent`, the last day's sessions on the known customers, and then
-searches by user ID. A paid checkout refuses with `has_plan`; an unanswered question
-refuses with `try_again`. Neither uses anything up.
-
-An unpaid checkout is closed when the person redeems a code or taps a claim link, so
-it cannot be paid next to the prepaid plan. A free month matched by email on a plan
-read closes nothing. It waits until that checkout is paid or expires.
-
-Search can lag a payment by about a minute. A checkout with no kept session and no
-known customer (the guard off) can therefore still be missed in that minute.
-
 ## Checkout before webhook delivery
 
 The data-plane document `ops_kill_switches/stripe_checkout_guard` is read

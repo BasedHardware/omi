@@ -17,7 +17,6 @@ from google.cloud.firestore_v1 import FieldFilter, transactional
 from config import shopify_prepaid_grant as grant_config
 from config.subscription_promo import PROMO_FIELD
 from database import go_paid_release, redis_db
-from database.checkout_intents import CHECKOUT_INTENT_FIELD
 from database._client import get_firestore_client, run_transactional
 from database.fsr_read_cache import writing
 
@@ -70,12 +69,6 @@ def replace_grant(grant_id: str, document: dict, *, firestore_client: Any | None
 def get_grant(grant_id: str, *, firestore_client: Any | None = None) -> Optional[dict]:
     snapshot = _grants(_client(firestore_client)).document(grant_id).get()
     return snapshot.to_dict() if snapshot.exists else None
-
-
-def get_owner(uid: str, *, firestore_client: Any | None = None) -> dict:
-    """The stored plan, promotion, Stripe customer and started checkout, read before a grant is used."""
-    ref = _client(firestore_client).collection('users').document(uid)
-    return ref.get(field_paths=[*USER_FIELDS, CHECKOUT_INTENT_FIELD]).to_dict() or {}
 
 
 def rotate_claim_token(grant_id: str, token_hash: str, *, firestore_client: Any | None = None) -> bool:

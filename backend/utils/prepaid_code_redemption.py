@@ -21,11 +21,10 @@ import stripe
 from config import prepaid_code_redeem as prepaid_config
 from config.subscription_promo import PROMO_FIELD, promo_subscription_payload
 from database import promotion_redemptions as redemptions_db
-from database.checkout_intents import CHECKOUT_INTENT_FIELD
 from database import play_subscriptions as play_subscriptions_db
 from database import users as users_db
 from models.users import PlanType, SubscriptionStatus
-from utils import checkout_guard, monthly_coupon, play_stripe_guard, prepaid_trial, subscription_mutation
+from utils import monthly_coupon, play_stripe_guard, prepaid_trial, subscription_mutation
 from utils import stripe as stripe_utils
 from utils.log_sanitizer import sanitize
 from utils.subscription import (
@@ -166,8 +165,7 @@ def _play_live(uid: str):
 def _has_live_plan(
     uid: str, now: int, own_promotion_code_id: Optional[str] = None, trial: Optional[dict] = None
 ) -> bool:
-    """A live Play row or purchase, a live paid stored row, or any Stripe subscription that can still bill,
-    including one paid for by card moments ago. An unpaid checkout is closed once nothing else is in the way.
+    """A live Play row or purchase, a live paid stored row, or any Stripe subscription that can still bill.
     With ``own_promotion_code_id`` (a resumed redemption), the prepaid subscription this same code
     created is not counted, so the reader's own half-finished plan never blocks its resume."""
     play_live, current = _play_live(uid)
@@ -184,32 +182,12 @@ def _has_live_plan(
             return True
     if other_open:
         return True
-    if (
+    return bool(
         current is not None
         and is_paid_plan(current.plan)
         and current.status == SubscriptionStatus.active
         and (current.current_period_end or 0) >= now
         and current.stripe_subscription_id not in own_ids
-    ):
-        return True
-
-    def counts(sub) -> bool:
-        return not (
-            sub.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES
-            or sub.get('id') in own_ids
-            or _made_by_code(sub, own_promotion_code_id)
-        )
-
-    fields = (CHECKOUT_INTENT_FIELD, 'stripe_customer_id')
-    user = users_db.get_existing_user_subscription_and_fields(uid, fields)[1]
-    return checkout_guard.already_bought(uid, user, counts, close=True)
-
-
-def _made_by_code(sub, promotion_code_id: Optional[str]) -> bool:
-    return bool(
-        promotion_code_id
-        and prepaid_config.is_prepaid_subscription(sub)
-        and (sub.get('metadata') or {}).get('redeemed_promotion_code_id') == promotion_code_id
     )
 
 
@@ -232,7 +210,11 @@ def _open_stripe_subscriptions(
             if not prepaid_trial.matches(uid, trial, sub):
                 return True, set()
             own_ids.add(trial['id'])
-        elif _made_by_code(sub, own_promotion_code_id):
+        elif (
+            own_promotion_code_id
+            and prepaid_config.is_prepaid_subscription(sub)
+            and metadata.get('redeemed_promotion_code_id') == own_promotion_code_id
+        ):
             own_ids.add(sub.get('id'))
         else:
             other_open = True

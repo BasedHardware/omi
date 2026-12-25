@@ -1040,14 +1040,12 @@ def prepaid_route(monkeypatch):
     """POST /v1/payments/prepaid-code/redeem over the prepaid suite's fake Stripe and ledger."""
     from routers import redeem_code
     from tests.unit import test_prepaid_code_redemption as prepaid_suite
-    from utils import checkout_guard, stripe_uid_heal
     from utils import prepaid_code_redemption as redemption
 
     state = SimpleNamespace(
         stripe=prepaid_suite.FakeStripe([prepaid_suite.promo(prepaid_suite.BUNDLE)]), ledger=prepaid_suite.FakeLedger()
     )
-    for module in (redemption, checkout_guard, stripe_uid_heal):
-        monkeypatch.setattr(module, 'stripe', state.stripe)
+    monkeypatch.setattr(redemption, 'stripe', state.stripe)
     for name in ('claim', 'get', 'release', 'set_subscription'):
         monkeypatch.setattr(redemption.redemptions_db, name, getattr(state.ledger, name))
     monkeypatch.setattr(redemption.users_db, 'get_stripe_customer_id', lambda uid: None)
@@ -1097,10 +1095,8 @@ def test_prepaid_redemption_for_a_no_history_buyer_matches_main_with_added_reads
     monkeypatch.setattr(prepaid_route.redemption, '_has_live_plan', base)
     assert _redeem(prepaid_route) == head
     assert head[0] == 200
-    # The last read is the Play re-check right before the Stripe create (same document, no Google call here).
-    assert prepaid_route.reads == ['user', 'user']
-    # One more than main: the checkout this person may have just paid.
-    assert head_reads == ['user', 'user', 'user']
+    # The second read is the Play re-check right before the Stripe create (same document, no Google call here).
+    assert head_reads == prepaid_route.reads == ['user', 'user']
 
 
 def test_prepaid_redemption_for_a_play_history_buyer_on_hold_or_unreadable(prepaid_route, monkeypatch):

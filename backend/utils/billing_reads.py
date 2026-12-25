@@ -2,7 +2,6 @@
 
 import asyncio
 import os
-from operator import attrgetter
 from typing import Any, Awaitable, Callable, ParamSpec, TypeVar
 
 import stripe
@@ -136,7 +135,7 @@ def stripe_read(
         raise stripe.AuthenticationError('No Stripe API key configured')
     client, timeout_error = _stripe_client(min(timeout, max_timeout or timeout), key)
     try:
-        read = attrgetter(f'{service}.{operation}')(client)
+        read = getattr(getattr(client, service), operation)
         result = read(*args, params=params or None)
     except stripe.APIConnectionError as exc:
         if isinstance(exc.__cause__, timeout_error) and (max_timeout is None or timeout <= max_timeout):
