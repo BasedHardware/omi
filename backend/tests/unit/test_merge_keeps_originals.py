@@ -63,9 +63,11 @@ class UploadRows:
 
     def stream(self):
         listed = [
-            row for key, row in self.rows.items() if key[0] == self.table and self.path in row['raw_capture_paths']
+            (key[1], row)
+            for key, row in self.rows.items()
+            if key[0] == self.table and self.path in row['raw_capture_paths']
         ]
-        return [SimpleNamespace(to_dict=lambda row=row: row) for row in listed]
+        return [SimpleNamespace(id=job, to_dict=lambda row=row: row) for job, row in listed]
 
     def document(self, key):
         return SimpleNamespace(get=lambda: SimpleNamespace(to_dict=lambda: self.rows.get((self.table, key))))
@@ -471,7 +473,8 @@ def test_a_failed_purge_of_a_joined_conversations_originals_fails_the_delete(wor
 
 @pytest.mark.parametrize('label', ['a', 'multiple'])
 @pytest.mark.parametrize('links', ['{', 'null'])
-def test_an_original_whose_links_cannot_be_read_is_kept_and_the_purge_fails(world, monkeypatch, label, links):
+def test_an_original_whose_links_cannot_be_read_is_kept_and_its_own_purge_fails(world, monkeypatch, label, links):
+    """If its label does not say whose it is, no purge fails: it would be every purge of the account, for good."""
     world.original('unclear', conversation_id=label, conversation_ids=links)
     world.original('only-a', conversation_id='a')
     kept = {'unclear': (label, links)}
@@ -479,7 +482,7 @@ def test_an_original_whose_links_cannot_be_read_is_kept_and_the_purge_fails(worl
     regional = world.client.bucket('regional')
     for prefix in ('record-wal', 'raw-live', 'audio-outbox'):
         regional.blob(f'{prefix}/{UID}/a/1').upload_from_string('speech')
-    with pytest.raises(StoragePrefixPurgeError, match='2 kept'):
+    with pytest.raises(StoragePrefixPurgeError, match='2 kept') if label == 'a' else nullcontext():
         storage.delete_conversation_audio_files(UID, 'a')
     assert world.labels() == kept and list(regional.list_blobs('')) == []  # Everything else is gone.
     storage.delete_conversation_audio_files(UID, 'a', merged_into='m1')  # Nothing erases it, so a merge goes on.

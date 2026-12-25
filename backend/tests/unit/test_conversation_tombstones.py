@@ -4,6 +4,7 @@ The router graph is import-heavy; compile its actual function body with isolated
 collaborators rather than importing network clients or asserting source strings.
 """
 
+from datetime import datetime, timezone
 import ast
 import asyncio
 from contextlib import ExitStack, nullcontext
@@ -203,6 +204,14 @@ def test_tombstone_contains_only_identity_and_point_lookup_is_owner_scoped(store
     assert tombstones.is_deleted('u', 'c')
     assert not tombstones.is_deleted('other-user', 'c')
     assert tombstones.deleted_by_owner('u', 'c') and not tombstones.deleted_by_owner('other-user', 'c')
+
+
+@pytest.mark.parametrize('value, counts', [(True, True), (False, False), ('yes', False), (None, False)])
+def test_a_recording_that_its_owner_cleared_counts_as_deleted_by_them(store, value, counts):
+    marker = tombstones.cleared_recording('r', {}, datetime(2026, 12, 25, tzinfo=timezone.utc))
+    assert 'client_session_id' not in marker and marker['owner_deleted_recording'] is True
+    store.rows['users/u/deleted_conversations/r'] = {**marker, 'owner_deleted_recording': value}
+    assert tombstones.deleted_by_owner('u', 'r') is counts
 
 
 @pytest.mark.parametrize('with_row', [True, False])

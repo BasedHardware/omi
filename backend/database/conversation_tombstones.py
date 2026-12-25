@@ -18,6 +18,7 @@ from database import live_privacy_lease
 from database.privacy_negative_cache import decide
 
 COLLECTION = 'deleted_conversations'
+OWNER_DELETED_RECORDING = 'owner_deleted_recording'
 # True only if a person started the delete. Without it the voice samples taught from the conversation stay. False says
 # that a delete left them, so a later tap can still take them. The marker of a merged source says nothing.
 ERASES_VOICE_SAMPLES = 'erases_voice_samples'
@@ -115,6 +116,15 @@ def owner_deletion(conversation_id: str, row: dict, now: datetime, voice_samples
     }
 
 
+def cleared_recording(recording_id: str, row: dict, now: datetime) -> dict:
+    """The marker of a recording whose last conversation a person deleted, and of the ones joined to it.
+
+    Its times are those of the whole recording. A person deleted only what they saw of it, so it has no
+    ``client_session_id``.
+    """
+    return {**deletion_metadata(recording_id, row, now), OWNER_DELETED_RECORDING: True}
+
+
 def deleted_by_owner(uid: str, conversation_id: str) -> bool:
     """Whether a person deleted this conversation, so its audio must go too, even audio that arrives later.
 
@@ -124,9 +134,10 @@ def deleted_by_owner(uid: str, conversation_id: str) -> bool:
     if not is_deleted(uid, conversation_id):
         return False
     user = db.collection('users').document(uid)
-    if 'client_session_id' in (user.collection(COLLECTION).document(conversation_id).get().to_dict() or {}):
+    marker = user.collection(COLLECTION).document(conversation_id).get().to_dict() or {}
+    if 'client_session_id' in marker or marker.get(OWNER_DELETED_RECORDING) is True:
         return True
-    # A recording whose last conversation was deleted has an older marker without it. Its row says that audio is owed.
+    # An older marker of such a recording has neither. Its row says that audio is owed.
     row = user.collection('conversations').document(conversation_id).get(field_paths=['v3_audio_erased'])
     return (row.to_dict() or {}).get('v3_audio_erased') is True
 

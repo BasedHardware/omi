@@ -130,6 +130,7 @@ EMULATOR_PROOF_PATHS = (
     "backend/tests/integration/test_replay_harness_privacy_firestore.py",
     "backend/tests/integration/test_screen_sync_frame_queue_emulator.py",
     "backend/tests/integration/test_session_audio_purge_emulator.py",
+    "backend/tests/integration/test_upload_originals_emulator.py",
     "backend/tests/integration/test_store_conformance.py",
     "backend/tests/integration/test_summary_debt_repair_firestore.py",
     "backend/tests/integration/test_sync_reprocess_emulator.py",

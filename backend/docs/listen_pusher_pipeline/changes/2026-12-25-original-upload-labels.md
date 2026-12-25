@@ -4,10 +4,14 @@ The phone's original uploads (`raw-sync/`, `raw-mobile-batch/`) are stored befor
 their speech goes to. Each stored file carries a label with the conversations that use it.
 
 **The rule:** an original is erased only when a person has deleted every conversation linked to it. When in doubt it
-is kept. A marker that says a person deleted the conversation counts (`conversation_tombstones.deleted_by_owner`), or
-the row of a recording whose last conversation was deleted. An upload that still has speech to place keeps its files,
-because nobody can name all its conversations yet. A missing row, a merge, a rollback or the automatic
-removal of an empty live session does not count.
+is kept.
+
+- **Counts as a person's delete** (`conversation_tombstones.deleted_by_owner`): the marker of their delete, which has
+  `client_session_id`, and the marker (`owner_deleted_recording`) or the row (`v3_audio_erased`) of a recording whose last
+  conversation they deleted. That recording's marker has the times of the whole recording, so it does not carry
+  `client_session_id`.
+- **Does not count:** a missing row, a merge, a rollback or the automatic removal of an empty live session.
+- **An upload that still has speech to place** keeps its files, because nobody can name all its conversations yet.
 
 ## When the label is written
 

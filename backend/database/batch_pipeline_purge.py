@@ -73,31 +73,38 @@ def placed_in(result: dict) -> set[str]:
     return {cid for cid in found if cid}
 
 
-def upload_users(path: str) -> set[str] | None:
-    """The conversations that hold speech of the unfinished uploads that list this stored file.
+def _users_of(client: Any, namespace: str, upload: dict) -> set[str] | None:
+    if upload.get(INTAKE_ORIGINALS_LINKED):
+        return set()
+    results = [
+        result_document(client, namespace, unit).get().to_dict() or {} for unit in upload.get('segment_ids') or ()
+    ]
+    states = {result.get('projection_state') for result in results}
+    if states - {'ready'} and not (upload.get('expires_at') or 'completed' in states):
+        return None
+    return set(upload.get(INTAKE_ORIGINALS_USED_BY) or ()).union(*map(placed_in, results))
 
-    None: one of these uploads has speech left to place, so nobody can name them all yet. A finished one adds none,
-    because the label of the file names them.
+
+def upload_users(path: str, seen: dict | None = None) -> set[str] | None:
+    """The conversations that hold speech of the uploads that list this stored file, unless its label names them.
+
+    None: one of these uploads has speech left to place, so nobody can name them all yet.
+    ``seen`` keeps what one purge has read of an upload, because an upload lists many files.
     """
     client = get_data_plane_firestore_client()
+    seen = {} if seen is None else seen
     users: set[str] = set()
     for namespace in NAMESPACES:
         listed = client.collection(f'{namespace}_intakes').where(
             filter=FieldFilter('raw_capture_paths', 'array_contains', path)
         )
-        for upload in (snapshot.to_dict() or {} for snapshot in listed.stream()):
-            if upload.get('expires_at'):
-                continue
-            results = [
-                result_document(client, namespace, unit).get().to_dict() or {}
-                for unit in upload.get('segment_ids') or ()
-            ]
-            states = {result.get('projection_state') for result in results}
-            if 'completed' in states:
-                continue
-            if states - {'ready'}:
+        for upload in listed.stream():
+            key = namespace, upload.id
+            if key not in seen:
+                seen[key] = _users_of(client, namespace, upload.to_dict() or {})
+            if seen[key] is None:
                 return None
-            users |= set(upload.get(INTAKE_ORIGINALS_USED_BY) or ()).union(*map(placed_in, results))
+            users |= seen[key]
     return users
 
 
@@ -120,6 +127,8 @@ INTAKE_SEGMENT_JSON_MAP = 'frame_outcome_runs_v1'  # JSON {segment_id: runs} (fr
 INTAKE_SEGMENT_ALIGNED = 'record_ranges'  # [{start, end}] in segment_ids order (record/live intakes)
 # The conversations that an upload's purged units went to and that still need its files (utils.batch_pipeline.upload_originals).
 INTAKE_ORIGINALS_USED_BY = 'originals_also_used_by'
+# Set when the upload is finished and the labels of its files name every conversation. A row from before has none.
+INTAKE_ORIGINALS_LINKED = 'originals_linked'
 INTAKE_RECORD_WAL_KINDS = frozenset({'record_wal_file', 'record_wal_reservation'})
 
 
@@ -438,9 +447,12 @@ def purge_batch_owner(
     deleted = 0
     from utils.batch_pipeline import upload_originals
 
+    purged = [conversation_id] if conversation_id is not None else []
+    # The files outlive every purge but that of the account.
+    keeps_originals = conversation_id is not None or reason == 'data_protection'
     for namespace in namespaces:
         segments = set()
-        units: dict[str, tuple[dict, dict]] = {}
+        units: dict[str, tuple[str | None, set[str]]] = {}
         for table in (
             'jobs',
             'results',
@@ -479,20 +491,22 @@ def purge_batch_owner(
                         # erase those units from it; the other conversations' units keep it.
                         # (An owner purge matches every row, so it never takes this branch.)
                         used = upload_originals.still_needed_by(
-                            client, namespace, uid, data, segments, [conversation_id], units=units
+                            client, namespace, uid, data, segments, purged, units=units
                         )
                         erase_intake_segments(client, namespace, snapshot.reference, segments, also_used_by=used)
                         deleted += 1
                         continue
                     if table in {'jobs', 'results'}:
                         segments.add(snapshot.id)
-                    if conversation_id is not None and table == 'jobs':
-                        units[snapshot.id] = (data, result)
-                    elif conversation_id is not None and table == 'results' and snapshot.id not in units:
+                    if keeps_originals and table == 'jobs':
+                        units[snapshot.id] = upload_originals.unit_use(data, result, purged)
+                    elif keeps_originals and table == 'results' and snapshot.id not in units:
                         # An attempt that stopped has erased the rest of this unit.
-                        units[snapshot.id] = ({'conversation_id': conversation_id}, data)
-                    if conversation_id is not None and table == 'intakes':
-                        upload_originals.link_before_purge(client, namespace, uid, data, [conversation_id], units=units)
+                        units[snapshot.id] = upload_originals.unit_use(
+                            {'conversation_id': conversation_id}, data, purged
+                        )
+                    if keeps_originals and table == 'intakes':
+                        upload_originals.link_before_purge(client, namespace, uid, data, purged, units=units)
                     if table == 'artifacts':
                         _erase_artifact(uid, namespace, snapshot, data, delete_uri)
                         deleted += 1

@@ -18,7 +18,7 @@ from database.legal_holds import DestructiveOperationInProgress
 from tests.unit.test_audio_purge_gate import UID, db  # noqa: F401 (fixture)
 from tests.unit.test_merge_keeps_originals import BY_OWNER, lost_connection, marker, world  # noqa: F401 (fixtures)
 from tests.unit.test_merge_own_audio import world as audio_world  # noqa: F401 (fixture)
-from utils.batch_pipeline import retention, upload_originals
+from utils.batch_pipeline import owner_cancel_erase, retention, upload_originals
 from utils.batch_pipeline.contracts import ProjectionBinding
 from utils.batch_pipeline.projection import Projector
 from utils.other import storage
@@ -86,7 +86,7 @@ def phone(world, monkeypatch, tmp_path):  # noqa: F811
         binding = ProjectionBinding(UID, job, 'content', ('unit-0', 'unit-1'))
         result = {'outcome': 'success', 'new_memories': list(new), 'updated_memories': list(updated), **fields}
         done = projector.publish_completion(binding, result, policy=None)
-        rows[f'{NAMESPACE}_intakes', job]['expires_at'] = 'later'
+        rows[f'{NAMESPACE}_intakes', job].update(expires_at='later', originals_linked=True)
         return done
 
     def purge(job, *deleted):
@@ -294,7 +294,7 @@ def test_a_purge_names_every_conversation_of_the_upload(phone):
     assert phone.world.run_later() == ['erased'] and phone.label(path) == ('multiple', '["kept", "next"]')
 
 
-@pytest.mark.parametrize('other', ['has no rows', 'is not placed', 'is finished', 'and this one are silent'])
+@pytest.mark.parametrize('other', ['has no rows', 'is not placed', 'and this one are silent'])
 def test_a_purge_that_cannot_tell_every_conversation_leaves_the_file_and_counts_it(phone, met, other):
     (path,) = phone.upload('job', 1000)
     phone.rows[marker('deleted')] = {}
@@ -304,12 +304,43 @@ def test_a_purge_that_cannot_tell_every_conversation_leaves_the_file_and_counts_
         phone.rows[f'{NAMESPACE}_results', 'unit-1'] = {'projection_state': 'pending'}
     elif other != 'has no rows':
         phone.place(unit_1=part())
-    if other == 'is finished':
-        # Its files were linked when it finished.
-        phone.rows[f'{NAMESPACE}_results', 'unit-1']['projection_state'] = 'completed'
     phone.purge('job', 'deleted')
-    assert phone.label(path) == NONE and phone.world.run_later() == []
-    assert met() == ({} if other == 'is finished' else {'unnamed': 1})
+    assert phone.label(path) == NONE and phone.world.run_later() == [] and met() == {'unnamed': 1}
+
+
+@pytest.mark.parametrize('sign', ['its rows expire', 'a unit is completed'])
+def test_a_purge_links_the_files_of_an_upload_that_finished_before_uploads_were_linked(phone, sign):
+    (path,) = phone.upload('job', 1000, conversation_id='deleted')
+    phone.rows[marker('deleted')] = BY_OWNER
+    phone.world.linked('next')
+    phone.place(unit_0=part('deleted', size_rollover_outputs=[part('deleted'), part('next')]))  # Unit 1 has expired.
+    if sign == 'its rows expire':
+        phone.rows[f'{NAMESPACE}_intakes', 'job']['expires_at'] = 'later'
+    else:
+        phone.rows[f'{NAMESPACE}_results', 'unit-0']['projection_state'] = 'completed'
+    phone.purge('job', 'deleted')
+    assert phone.label(path) == ('multiple', '["deleted", "next"]')
+    assert phone.world.run_later() == ['erased'] and phone.label(path) == ('next', '["next"]')
+
+
+def test_a_purge_leaves_the_files_of_a_linked_upload(phone, monkeypatch):
+    (path,) = phone.upload('job', 1000)
+    phone.finish('job', 'conversation')
+    monkeypatch.setattr(upload_originals, 'link', Mock(side_effect=AssertionError('already linked')))
+    phone.purge('job', 'conversation')
+    assert phone.label(path) == ('conversation', '["conversation"]')
+
+
+def test_a_file_that_lost_its_links_gets_none_back_from_another_upload(phone, met):
+    (path,) = phone.upload('job', 1000, conversation_id='deleted')
+    phone.rows[marker('deleted')] = BY_OWNER
+    phone.place(unit_0=part('deleted'))
+    phone.purge('job', 'deleted')  # Nobody can say where the speech of unit 1 went.
+    assert phone.label(path) == ('multiple', '[]') and met() == {'unnamed': 1}
+    assert phone.upload('again', 1000) == [path]
+    phone.finish('again', 'conversation')
+    phone.delete('conversation')
+    assert phone.label(path) == ('multiple', '[]')
 
 
 @pytest.fixture
@@ -354,16 +385,50 @@ def test_an_upload_that_is_placed_but_never_finishes_names_its_conversations(pho
     assert phone.label(unfinished) is None
 
 
-@pytest.mark.parametrize('sign', ['its rows expire', 'a unit is completed', 'it has no units'])
+@pytest.mark.parametrize('sign', ['its files are linked', 'it has no units'])
 def test_a_finished_upload_does_not_keep_a_file(phone, unfinished, sign):
-    if sign == 'its rows expire':
-        phone.rows[f'{NAMESPACE}_intakes', 'job']['expires_at'] = 'later'
-    elif sign == 'it has no units':
-        phone.rows[f'{NAMESPACE}_intakes', 'job']['segment_ids'] = []
-    else:
-        phone.rows[f'{NAMESPACE}_results', 'unit-1'] = {'projection_state': 'completed'}
+    change = {'originals_linked': True} if sign == 'its files are linked' else {'segment_ids': []}
+    phone.rows[f'{NAMESPACE}_intakes', 'job'].update(change)
     phone.delete('named')
     assert phone.label(unfinished) is None
+
+
+@pytest.mark.parametrize('sign', ['its rows expire', 'a unit is completed'])
+def test_an_upload_that_finished_before_uploads_were_linked_still_names_its_conversations(phone, unfinished, sign):
+    """The label names only the conversation that the phone asked for."""
+    if sign == 'its rows expire':
+        phone.rows[f'{NAMESPACE}_intakes', 'job']['expires_at'] = 'later'
+    else:
+        phone.rows[f'{NAMESPACE}_results', 'unit-0']['projection_state'] = 'completed'
+    phone.delete('named')
+    assert phone.label(unfinished) == ('next', '["next"]')
+    phone.delete('next')
+    assert phone.label(unfinished) is None
+
+
+def test_a_purge_reads_the_units_of_an_upload_once_for_all_its_files(phone, monkeypatch):
+    paths = phone.upload('job', 1000, 2000, 3000, conversation_id='named')
+    phone.place(unit_0=part('named'), unit_1=part('named'))
+    real, read = batch_pipeline_purge.result_document, []
+    monkeypatch.setattr(
+        batch_pipeline_purge, 'result_document', lambda client, ns, unit: read.append(unit) or real(client, ns, unit)
+    )
+    storage.delete_conversation_originals(UID, ['named'])
+    assert [phone.label(path) for path in paths] == [None] * 3 and read == ['unit-0', 'unit-1']
+
+
+@pytest.mark.parametrize('deleted', [True, False])
+def test_a_cancelled_upload_owes_the_file_that_waited_for_it(phone, deleted):
+    (path,) = phone.upload('job', 1000, conversation_id='conversation')
+    phone.finish('job', 'conversation')
+    assert phone.upload('again', 1000) == [path]  # The same recording, and not placed yet.
+    if deleted:
+        phone.delete('conversation')
+    assert phone.label(path) == ('conversation', None)
+    owner_cancel_erase.FirestoreEraser(NAMESPACE).erase_archives(UID, 'bp_again', (path,))
+    phone.rows[f'{NAMESPACE}_intakes', 'again']['raw_capture_paths'] = []
+    assert phone.world.run_later() == (['erased'] if deleted else [])
+    assert (phone.label(path) is None) is deleted
 
 
 def test_a_file_stays_if_its_upload_cannot_be_read(phone, unfinished, monkeypatch, met):

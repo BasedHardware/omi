@@ -677,7 +677,7 @@ def test_conversation_purge_covers_raw_links_and_regional_objects(monkeypatch, b
         keep.metadata = {'conversation_ids': '["other"]'}
     rows = StrictFirestore({('users', 'owner', 'conversations', 'shared'): {}})
     monkeypatch.setattr(storage, 'get_firestore_client', lambda: rows)
-    monkeypatch.setattr('database.batch_pipeline_purge.upload_users', lambda _path: set())
+    monkeypatch.setattr('database.batch_pipeline_purge.upload_users', lambda *_args: set())
     deleted = {'conversation'}
     monkeypatch.setattr(storage.conversation_merge_jobs, 'merge_target', lambda uid, cid: None)
     monkeypatch.setattr(storage.conversation_tombstones, 'deleted_by_owner', lambda uid, cid: cid in deleted)

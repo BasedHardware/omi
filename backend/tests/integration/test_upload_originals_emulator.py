@@ -87,6 +87,7 @@ def test_the_conversation_appears_after_the_upload_and_takes_its_file_when_delet
     lane.finish(batch, 1)
     assert lane.projector.project(batch.ids[1])['new_memories'] == [row['id']]
     assert phone.label(path) == (row['id'], f'["{row["id"]}"]')
+    assert lane.projector.store.ref('intakes', batch.binding.job_id).get().to_dict()['originals_linked'] is True
     assert phone.run_later() == set()
     phone.delete(row['id'])
     assert phone.label(path) is None
@@ -254,6 +255,41 @@ def test_a_purge_of_the_conversation_the_phone_named_links_where_the_speech_went
     phone.delete('named')
     assert not lane.projector.store.ref('intakes', batch.binding.job_id).get().exists
     assert phone.label(path) == (row['id'], f'["{row["id"]}"]') and met()['linked'] == 1
+
+
+@pytest.mark.parametrize('waiting', [False, True])
+def test_a_new_protection_level_links_the_file_before_it_removes_the_upload(lane, phone, waiting):  # noqa: F811
+    """The conversations and their audio stay, and nothing lists the file any more."""
+    batch = lane.seed(('a', 'b'), capture_at=1180.0)  # Each part belongs to its own conversation.
+    path = phone.upload(batch, batch.items[0].conversation_id)
+    lane.finish(batch, 0)
+    lane.projector.project(batch.ids[0])
+    if not waiting:
+        placed = {'projection_state': 'ready', 'projection': {'conversation_id': 'second'}}
+        lane.projector.store.ref('results', batch.ids[1]).set(placed)
+    lane.user.collection('conversations').document('second').set({'id': 'second'})
+    batch_pipeline_purge.purge_batch_owner(
+        lane.uid,
+        reason='data_protection',
+        firestore_client=lane.client,
+        namespaces=(lane.store.namespace,),
+        delete_uri=lambda *_: None,
+    )
+    assert not lane.projector.store.ref('intakes', batch.binding.job_id).get().exists
+    named = batch.items[0].conversation_id
+    # Nobody can say where a waiting part would have gone, so nothing erases the file.
+    assert phone.label(path) == ('multiple', '[]' if waiting else json.dumps(sorted([named, 'second'])))
+    phone.delete(named)
+    assert phone.label(path) == (('multiple', '[]') if waiting else ('second', '["second"]'))
+
+
+def test_the_end_of_an_account_links_nothing(lane, phone):  # noqa: F811
+    batch = lane.seed()
+    path = phone.upload(batch)
+    batch_pipeline_purge.purge_batch_owner(
+        lane.uid, firestore_client=lane.client, namespaces=(lane.store.namespace,), delete_uri=lambda *_: None
+    )
+    assert phone.label(path) == NONE
 
 
 @pytest.mark.parametrize('marked', [True, False])

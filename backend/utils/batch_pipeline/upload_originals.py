@@ -93,21 +93,31 @@ def link_refused(store: Any, binding: Any) -> None:
         logger.warning('event=batch_projection action=link_refused exception_type=%s', type(error).__name__)
 
 
-def _unit(client: Any, namespace: str, segment_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+def owe_waiting(uid: str, paths: Collection[str]) -> None:
+    """The owner cancelled an upload that lists these files. Owe what waited for its end.
+
+    Another upload can have linked them to a conversation that is deleted by now. The caller holds the account gate,
+    so no label changes here.
+    """
+    bucket = storage.get_private_cloud_sync_bucket()
+    for cid in audio_purge.link_originals(bucket, uid, paths, set(), holder=str, write_gate=None):
+        if conversation_tombstones.deleted_by_owner(uid, cid):
+            session_audio_purge_jobs.owe_originals(uid, cid)
+
+
+def unit_use(job: dict[str, Any], result: dict[str, Any], deleted: Collection[str]) -> tuple[str | None, set[str]]:
+    """How far one unit got, and its conversations. A purge takes a unit even before its speech is placed."""
+    placed = {**job, 'projection': result.get('projection')}
+    named = {cid for cid in deleted if batch_pipeline_purge.row_belongs(placed, cid)}
+    return result.get('projection_state'), named | batch_pipeline_purge.placed_in(result)
+
+
+def _unit_use(client: Any, namespace: str, segment_id: str, deleted: Collection[str]) -> tuple[str | None, set[str]]:
     job, result = (
         client.collection(f'{namespace}_{table}').document(segment_id).get().to_dict() or {}
         for table in ('jobs', 'results')
     )
-    return job, result
-
-
-def _used(unit: tuple[dict[str, Any], dict[str, Any]], deleted: Collection[str]) -> set[str]:
-    """The conversations of one purged unit. The purge takes a unit even before its speech is placed."""
-    job, result = unit
-    placed = {**job, 'projection': result.get('projection')}
-    return {cid for cid in deleted if batch_pipeline_purge.row_belongs(placed, cid)} | batch_pipeline_purge.placed_in(
-        result
-    )
+    return unit_use(job, result, deleted)
 
 
 def link_before_purge(
@@ -117,26 +127,25 @@ def link_before_purge(
     intake: dict[str, Any],
     deleted: Collection[str],
     *,
-    units: Mapping[str, tuple[dict[str, Any], dict[str, Any]]] | None = None,
+    units: Mapping[str, tuple[str | None, set[str]]] | None = None,
 ) -> None:
-    """Link the files of an unfinished upload, before the purge of ``deleted`` removes the only row that lists them.
+    """Link the files of an upload, before a purge removes the only row that lists them.
 
-    ``units``: the job and the result of units whose rows this purge has removed already.
+    ``deleted``: the conversations it purges, none if they all stay.
+    ``units``: the ``unit_use`` of units whose rows this purge has removed already.
     """
     paths = intake.get('raw_capture_paths')
-    if not paths:
+    if not paths or intake.get(batch_pipeline_purge.INTAKE_ORIGINALS_LINKED):
         return
+    uses = [
+        (units or {}).get(segment_id) or _unit_use(client, namespace, segment_id, deleted)
+        for segment_id in intake.get('segment_ids') or ()
+    ]
+    finished = intake.get('expires_at') or any(state == 'completed' for state, _ in uses)
+    if not finished and any(state != 'ready' and not users for state, users in uses):
+        return link(uid, paths, None)  # Nobody can say where that unit's speech went, or will go.
     used = set(intake.get(batch_pipeline_purge.INTAKE_ORIGINALS_USED_BY) or ())
-    for segment_id in intake.get('segment_ids') or ():
-        unit = (units or {}).get(segment_id) or _unit(client, namespace, segment_id)
-        state = unit[1].get('projection_state')
-        if state == 'completed':
-            return  # Finished: linked then, or from before uploads were linked.
-        users = _used(unit, deleted)
-        if state != 'ready' and not users:
-            return link(uid, paths, None)  # Nobody can say where this unit's speech went, or will go.
-        used |= users
-    link(uid, paths, used)
+    link(uid, paths, used.union(*(users for _, users in uses)))
 
 
 def still_needed_by(
@@ -147,7 +156,7 @@ def still_needed_by(
     purged: Collection[str],
     deleted: Collection[str],
     *,
-    units: Mapping[str, tuple[dict[str, Any], dict[str, Any]]] | None = None,
+    units: Mapping[str, tuple[str | None, set[str]]] | None = None,
 ) -> set[str]:
     """Who else needs the files of an upload that loses only the ``purged`` units, to be kept on its row.
 
@@ -159,5 +168,6 @@ def still_needed_by(
         return set()
     used: set[str] = set()
     for segment_id in {*(intake.get('segment_ids') or ())} & {*purged}:
-        used |= _used((units or {}).get(segment_id) or _unit(client, namespace, segment_id), deleted)
+        _, users = (units or {}).get(segment_id) or _unit_use(client, namespace, segment_id, deleted)
+        used |= users
     return used

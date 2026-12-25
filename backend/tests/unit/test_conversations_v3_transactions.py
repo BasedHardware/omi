@@ -539,7 +539,9 @@ def test_purge_invalidates_custody_and_erases_intakes_before_audio(strict, purge
         assert purge_world == [('intakes', 'r'), ('erase', 'r', {})]
     assert _purge_count('custody_invalidated') == before + 1
     # The intake purge reads the tombstone the claim wrote with the custody clear.
-    assert 'client_session_id' in strict.rows['users', 'synthetic', 'deleted_conversations', 'r']
+    marker = strict.rows['users', 'synthetic', 'deleted_conversations', 'r']
+    # It has the times of the whole recording, and a person deleted only what they saw of it.
+    assert marker['owner_deleted_recording'] is True and 'client_session_id' not in marker
 
 
 def test_purge_without_custody_is_unchanged(strict, purge_world):

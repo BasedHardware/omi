@@ -87,7 +87,8 @@ def delete_linked_originals(bucket, uid, conversation_ids, *, holder, upload_use
     does not name them all yet. It is None while such an upload has speech left to place. Then the file stays as it is,
     and the end of that upload owes its erasure.
     Returns how many originals were left as they are because one of these or their links cannot be read. The purge must
-    run again for those.
+    run again for those. An original that names several conversations, but not which, is kept and not counted: it would
+    fail every delete of the account.
     """
     unreadable = 0
     for blob, linked in _originals(bucket, uid, set(conversation_ids)):
@@ -103,7 +104,7 @@ def delete_linked_originals(bucket, uid, conversation_ids, *, holder, upload_use
         except Exception as error:
             logger.warning('event=audio_purge_original outcome=unreadable exception_type=%s', type(error).__name__)
         if outcome == 'unreadable':
-            unreadable += 1
+            unreadable += linked is not None or blob.metadata.get('conversation_id') != 'multiple'
         elif outcome == 'still_used':
             holds.assert_destructive_gate_still_ours(uid, holds.AUDIO_GATE_KIND)
             _relink(blob, others)
@@ -138,6 +139,7 @@ def link_originals(bucket, uid, paths, conversation_ids, *, holder, write_gate):
     """Add conversations to the links of one upload's stored originals and return all links. Safe to repeat.
 
     ``conversation_ids`` is None if nobody can say who needs the files: they lose their links, and nothing erases them.
+    They get none back from another upload of the same files, which knows only its own conversations.
     ``holder`` tells which conversation now holds what a linked one recorded. Its label takes that one's place.
     """
     found = set()
@@ -148,8 +150,9 @@ def link_originals(bucket, uid, paths, conversation_ids, *, holder, write_gate):
         if blob is None:
             continue
         linked, readable = _links(blob)
-        if not readable:
-            ORIGINALS.labels('unreadable').inc()
+        lost = not linked and (blob.metadata or {}).get('conversation_id') == 'multiple'
+        if lost or not readable:
+            ORIGINALS.labels('unnamed' if readable else 'unreadable').inc()
             continue
         links = set() if conversation_ids is None else {holder(cid) for cid in linked | conversation_ids}
         if links != linked:

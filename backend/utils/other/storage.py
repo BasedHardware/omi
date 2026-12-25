@@ -1361,6 +1361,7 @@ def delete_conversation_originals(uid: str, conversation_ids: List[str]) -> int:
     from database.batch_pipeline_purge import upload_users
 
     bucket = get_private_cloud_sync_bucket()
+    uploads = {}
 
     @functools.cache
     def holder(cid: str) -> str | None:
@@ -1381,7 +1382,7 @@ def delete_conversation_originals(uid: str, conversation_ids: List[str]) -> int:
             uid,
             conversation_ids,
             holder=holder,
-            upload_users=upload_users,
+            upload_users=lambda path: upload_users(path, uploads),
             real_gcs=uses_real_gcs_bucket(bucket),
         )
 

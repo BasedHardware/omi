@@ -32,6 +32,7 @@ from config.record_wal_storage import canonical_archive_buckets
 from database import rpc_deadline
 from database import batch_pipeline_privacy_queries as queries
 from database.batch_pipeline_privacy import BatchPrivacyBlocked, assert_batch_write_allowed, privacy_owner_key
+from database.batch_pipeline_purge import INTAKE_ORIGINALS_LINKED
 from database.batch_privacy_attempt import current_attempt
 from database import privacy_check_metrics
 from database.batch_pipeline_leader import LeaseGuard, LeaseLost
@@ -471,7 +472,8 @@ def stage_completion_expiry(
     job_patch['expires_at'] = result_patch['expires_at'] = expires
     touched.extend([('jobs', segment_id), ('results', segment_id)])
     if intake_ref is not None and intake is not None and intake.exists:
-        transaction.update(intake_ref, {'expires_at': expires})
+        # The files of an upload are linked before its first unit gets here.
+        transaction.update(intake_ref, {'expires_at': expires, INTAKE_ORIGINALS_LINKED: True})
         touched.append(('intakes', str(intake_id)))
     touched.extend(('artifacts', artifact.id) for artifact in artifacts)
     for artifact in artifacts:
