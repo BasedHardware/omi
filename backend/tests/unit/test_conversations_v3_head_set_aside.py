@@ -478,6 +478,33 @@ async def test_a_head_is_never_named_beside_an_open_window(monkeypatch, minute, 
     assert service._quarantine_park(error, None, UnlockedPage()) == {}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize('minute', [0, 1])
+@pytest.mark.parametrize('heavy', [False, True])
+async def test_a_window_closed_since_the_last_commit_does_not_hide_the_head(monkeypatch, minute, heavy):
+    """A parked owner commits nothing, so its lease still points at the window that was open when it parked."""
+    rows = {}
+    heavy_head(rows)
+    open_window(rows, heavy=heavy)
+    rows[C + 'do']['status'] = 'completed'
+    error = await overflow(monkeypatch, rows, minute)
+    assert error.head == 'a'
+
+
+@pytest.mark.parametrize('owed', [False, True])
+def test_a_closed_window_is_loaded_only_for_a_recording_that_still_owes_it(monkeypatch, owed):
+    rows = {}
+    healthy(rows)
+    open_window(rows, heavy=False)
+    rows[C + 'do']['status'] = 'completed'
+    rows[C + 'o'].update(v3_pending=owed, v3_pending_since=AT)
+    monkeypatch.setattr(store, 'account_deletion_blocks_user_work', lambda *a: False)
+    page = UnlockedPage()
+    _, existing, _ = store.load('u', firestore_client=MemoryQuery(rows), unlocked_page=page)
+    assert set(existing) == ({'dc', 'do'} if owed else {'dc'})
+    assert page.independent == frozenset()
+
+
 def test_a_head_is_named_only_when_the_other_lane_loaded_nothing():
     assert service._pinned(Conflict(BUDGET), 'a', True).head == 'a'
     assert service._pinned(Conflict(BUDGET), 'a', False).head is None

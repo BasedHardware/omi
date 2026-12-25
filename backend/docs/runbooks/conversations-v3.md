@@ -469,7 +469,8 @@ list also takes a pending recording whose own closure keeps tripping a closure b
 `v3_source_closure_budget`) at the head of an owner's backlog:
 - **Attribution.** The pass's lane with that one pending seed overflowed the budget while it held nothing
   but the seed's closure, and the same pass's lane without a pending seed loaded nothing at all: no open
-  window, no unlocked row. Beside an open window no head is named and the owner parks as before. Owners on
+  window, no unlocked row. Beside an open window no head is named and the owner parks as before. A window that
+  the self-heal sweep closed while the owner was parked no longer counts as open. Owners on
   the locked-closure allowlist are never set aside. No extra load is made.
 - **Run.** `v3_blocked_head` on the builder lease holds the run (`id`, `reason`, `passes`, `since`). The head
   is due on the fifth park pinned on it for the same reason, once the first is 75 minutes old: the backoff

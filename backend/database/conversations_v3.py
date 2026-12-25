@@ -1586,7 +1586,10 @@ def load(
         existing[opened['id']] = opened
     elif state.get('open_id') and not conversation_id:
         opened = _decode_builder_candidate(uid, coll.document(state['open_id']).get(), defer_multipart=defer_multipart)
-        if opened:
+        # Only a commit moves the pointer, so a parked owner's can outlive its window. A window closed since is no
+        # root of the pass: its closure would count against every seed, and no head is ever named beside a root.
+        # A recording it still owes brings it in through its own claims and time.
+        if opened and not locked_claimant(opened):
             existing[opened['id']] = opened
             if unlocked_page is not None:
                 unlocked_page.independent = _direct_documents(opened)
