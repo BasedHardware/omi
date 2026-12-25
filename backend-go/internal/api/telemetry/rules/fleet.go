@@ -330,7 +330,7 @@ func fleetInstantShape(text string) bool {
 // fleetBacklog reads the snapshot's registered amounts and ring observations. The schema
 // has already bounded them; this refuses a non-finite number, as Python does.
 func fleetBacklog(snapshot map[string]any, registry FleetBacklogRegistry) (*FleetBacklog, bool) {
-	out := &FleetBacklog{Amounts: map[string]float64{}}
+	out := &FleetBacklog{Amounts: map[string]float64{}, UploadFiles: fleetUploadFiles(snapshot)}
 	for name := range registry.Amounts {
 		if raw, present := snapshot[name]; present {
 			value, ok := numeric(raw)
@@ -338,14 +338,6 @@ func fleetBacklog(snapshot map[string]any, registry FleetBacklogRegistry) (*Flee
 				return nil, false
 			}
 			out.Amounts[name] = value
-		}
-	}
-	if files, reported := snapshot["upload_files"].(map[string]any); reported {
-		out.UploadFiles = map[string]float64{}
-		for state, raw := range files {
-			if value, ok := numeric(raw); ok {
-				out.UploadFiles[state] = value
-			}
 		}
 	}
 	ring, present := snapshot["ring"].(map[string]any)
@@ -372,6 +364,21 @@ func fleetBacklog(snapshot map[string]any, registry FleetBacklogRegistry) (*Flee
 		}
 	}
 	return out, true
+}
+
+// fleetUploadFiles reads the refused recording files by state; nil when the phone sent none.
+func fleetUploadFiles(snapshot map[string]any) map[string]float64 {
+	files, reported := snapshot["upload_files"].(map[string]any)
+	if !reported {
+		return nil
+	}
+	out := map[string]float64{}
+	for state, raw := range files {
+		if value, ok := numeric(raw); ok {
+			out[state] = value
+		}
+	}
+	return out
 }
 
 // fleetCounts enforces unique keys, integer and monotone counts and the absurd total, then

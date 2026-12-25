@@ -189,16 +189,22 @@ func (m *Metrics) FleetAccepted(summary rules.FleetSummary, buildBand string) {
 			m.passes.WithLabelValues(platform, channel, ring.DrainCohort, ring.FwBand, outcome).Add(count)
 		}
 	}
-	if files := summary.Backlog.UploadFiles; files != nil {
-		m.fileReports.WithLabelValues(platform, channel).Inc()
-		for state, count := range files {
-			if count > 0 {
-				m.files.WithLabelValues(platform, channel, state).Add(count)
-				m.filePhones.WithLabelValues(platform, channel, state).Inc()
-			}
+	m.uploadFiles(summary.Backlog.UploadFiles, platform, channel)
+	m.snapshots.WithLabelValues(platform, channel, buildBand).Inc()
+}
+
+// uploadFiles counts one phone's refused recording files; nil means the phone did not report.
+func (m *Metrics) uploadFiles(files map[string]float64, platform, channel string) {
+	if files == nil {
+		return
+	}
+	m.fileReports.WithLabelValues(platform, channel).Inc()
+	for state, count := range files {
+		if count > 0 {
+			m.files.WithLabelValues(platform, channel, state).Add(count)
+			m.filePhones.WithLabelValues(platform, channel, state).Inc()
 		}
 	}
-	m.snapshots.WithLabelValues(platform, channel, buildBand).Inc()
 }
 
 // HomeRows is observe_home_rows: the owner's peak for the UTC day of now, pod-local and at
