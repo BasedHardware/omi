@@ -30,6 +30,11 @@ from utils.observability.fallback import record_fallback
 from utils.conversations.fragment_visibility import is_relevance_discarded
 
 
+def _marker_ids(conversation_id, row):
+    """A deletion marker counts under the document id and under the stored id, as in the list."""
+    return list(dict.fromkeys([conversation_id, row.get('id') or conversation_id]))
+
+
 def _current_conversation(uid, conversation_id):
     seen = set()
     while conversation_id not in seen and len(seen) < 16:
@@ -38,7 +43,7 @@ def _current_conversation(uid, conversation_id):
         if not row:
             break
         if not row.get('deleted'):
-            if is_relevance_discarded(row) or deleted_ids(uid, [conversation_id]):
+            if is_relevance_discarded(row) or deleted_ids(uid, _marker_ids(conversation_id, row)):
                 raise LookupError('Conversation not found')
             return dict(row, id=conversation_id)
         conversation_id = row.get('sync_merged_into')
@@ -96,13 +101,13 @@ def _lineage(uid, anchor, extra_scopes):
         # Indexed membership is necessary but insufficient: old renames may
         # have indexed only c0/c2 while leaving an invisible c1 behind.
         coverage = 'complete' if set(ids) <= indexed else 'partial'
-        rows = [
-            dict(row, id=cid)
-            for cid in ids
-            if (row := read_product_conversation(conversations_db.get_conversation, uid, cid))
-        ]
+        rows, marker_ids = [], {}
+        for cid in ids:
+            if row := read_product_conversation(conversations_db.get_conversation, uid, cid):
+                marker_ids[cid] = _marker_ids(cid, row)
+                rows.append(dict(row, id=cid))
     else:
-        ids, rows = [conversation_id], [anchor]
+        ids, rows, marker_ids = [conversation_id], [anchor], {}
     check_budget(len(ids), sum(len(row.get('transcript_segments') or []) for row in rows))
     rows = [
         row
@@ -111,11 +116,11 @@ def _lineage(uid, anchor, extra_scopes):
     ]
     others = [row['id'] for row in rows if row['id'] != conversation_id]
     try:
-        gone = deleted_ids(uid, others)
+        gone = deleted_ids(uid, [key for cid in others for key in marker_ids[cid]])
     except ConversationMarkersUnavailable:
         # The open conversation is already checked; naming its lines still works without the others.
         gone = set(others)
-    rows = [row for row in rows if row['id'] not in gone]
+    rows = [row for row in rows if row['id'] == conversation_id or gone.isdisjoint(marker_ids[row['id']])]
     if len(rows) != len(ids) or any(row.get(SCOPE_INDEX_AT_CREATION_FIELD) is not True for row in rows):
         coverage = 'partial'
     return rows, coverage

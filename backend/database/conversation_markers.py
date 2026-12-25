@@ -40,6 +40,13 @@ class PartialMarkerCheck(ConversationMarkersUnavailable):
         self.deleted = deleted
 
 
+def deleted_in(transaction, user_ref, conversation_id: str, stored_id: object = None) -> bool:
+    """Whether a marker exists, under the document id or the stored id, in a transaction before it writes."""
+    markers = user_ref.collection('deleted_conversations')
+    ids = {conversation_id, stored_id or conversation_id}
+    return any(markers.document(marker_id).get(transaction=transaction).exists for marker_id in ids)
+
+
 def has_markers(uid: str, *, client=None, budget=None, timeout_limit: float = 2.0) -> bool:
     """Probe before reusing responses that no longer carry source references."""
     from database._client import db

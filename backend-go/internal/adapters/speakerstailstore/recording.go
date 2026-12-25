@@ -154,21 +154,26 @@ func (rec *recording) expand(tx *docstore.Tx, uid string, root docstore.Ref, anc
 	return nil
 }
 
-// removed names the conversations among rows that no longer exist for their owner.
+// removed names the conversations among rows that no longer exist for their
+// owner. A marker counts under the document id and under the stored id.
 func removed(tx *docstore.Tx, uid string, root docstore.Ref, rows []docstore.ScanRow) (map[string]bool, error) {
 	if len(rows) == 0 {
 		return map[string]bool{}, nil
 	}
-	ids := make(map[docstore.Ref]string, len(rows))
+	ids := make(map[docstore.Ref][]string, len(rows))
 	refs := make([]docstore.Ref, 0, len(rows))
 	for _, doc := range rows {
 		id := path.Base(doc.Path)
-		ref, err := docstore.Doc("users", uid, "deleted_conversations", id)
-		if err != nil {
-			return nil, err
+		for _, key := range markerIDs(id, doc.Fields) {
+			ref, err := docstore.Doc("users", uid, "deleted_conversations", key)
+			if err != nil {
+				return nil, err
+			}
+			if ids[ref] == nil {
+				refs = append(refs, ref)
+			}
+			ids[ref] = append(ids[ref], id)
 		}
-		ids[ref] = id
-		refs = append(refs, ref)
 	}
 	found, err := tx.ExistingChildren(root, "deleted_conversations", refs)
 	if err != nil {
@@ -176,9 +181,19 @@ func removed(tx *docstore.Tx, uid string, root docstore.Ref, rows []docstore.Sca
 	}
 	gone := make(map[string]bool, len(found))
 	for ref := range found {
-		gone[ids[ref]] = true
+		for _, id := range ids[ref] {
+			gone[id] = true
+		}
 	}
 	return gone, nil
+}
+
+// markerIDs lists the ids a deletion marker of this conversation can have.
+func markerIDs(id string, m row) []string {
+	if stored := str(m["id"]); stored != "" && stored != id {
+		return []string{id, stored}
+	}
+	return []string{id}
 }
 
 // Transcript projects recording members in chronological order.

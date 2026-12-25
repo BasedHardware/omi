@@ -217,11 +217,14 @@ def shown_text(response):
     }
 
 
+@pytest.mark.parametrize('stored', ['c1', 'older-id'])
 @pytest.mark.parametrize('v3', [False, True])
-def test_an_open_conversation_that_no_longer_exists_is_not_found(recording, v3):
+def test_an_open_conversation_that_no_longer_exists_is_not_found(recording, v3, stored):
+    row = recording.rows[('users', 'u', 'conversations', 'c1')]
+    row['id'] = stored
     if v3:
-        recording.rows[('users', 'u', 'conversations', 'c1')]['v3_derived'] = True
-    recording.rows[('users', 'u', 'deleted_conversations', 'c1')] = {'id': 'c1'}
+        row['v3_derived'] = True
+    recording.rows[('users', 'u', 'deleted_conversations', stored)] = {'id': stored}
     before = deepcopy(recording.rows)
     with speakers_client() as client:
         view = client.get('/v1/conversations/c1/recording-speakers')
@@ -231,9 +234,62 @@ def test_an_open_conversation_that_no_longer_exists_is_not_found(recording, v3):
     assert recording.rows == before
 
 
-def check_only_living_neighbours(store):
+ASSIGN = '/v1/conversations/c1/'
+RENAMES = {
+    'segment': ('patch', ASSIGN + 'segments/0/assign?assign_type=person_id&value=new', None),
+    'speaker': ('patch', ASSIGN + 'assign-speaker/4?assign_type=person_id&value=new', None),
+    'bulk': (
+        'patch',
+        ASSIGN + 'segments/assign-bulk',
+        {'assign_type': 'person_id', 'value': 'new', 'segment_ids': ['c1-s']},
+    ),
+    'reject': ('post', ASSIGN + 'speakers/4/reject', {'kind': 'not_me'}),
+}
+
+
+@pytest.mark.parametrize('stored', ['c1', 'older-id'])
+@pytest.mark.parametrize('route', list(RENAMES))
+def test_every_rename_route_needs_an_existing_conversation(recording, route, stored):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers import conversations as conversation_routes, speaker_labels
+
+    app = FastAPI()
+    for module in (conversation_routes, speaker_labels):
+        app.include_router(module.router)
+        app.dependency_overrides[module.auth.get_current_user_uid] = lambda: 'u'
+    recording.rows[('users', 'u', 'conversations', 'c1')]['id'] = stored
+    recording.rows[('users', 'u', 'deleted_conversations', stored)] = {'id': stored}
+    before = deepcopy(recording.rows)
+    method, url, body = RENAMES[route]
+    with TestClient(app) as client:
+        response = client.request(method, url, json=body)
+    assert response.status_code == 404 and 'Synthetic speech' not in response.text
+    assert recording.rows == before
+
+
+def test_a_neighbour_that_goes_away_during_the_rename_is_not_edited(recording, monkeypatch):
+    commit = service.commit_manual_assignment
+
+    def goes_away_first(uid, cid, **kwargs):
+        if cid == 'c2':
+            recording.rows[('users', 'u', 'deleted_conversations', 'c2')] = {'id': 'c2'}
+        return commit(uid, cid, **kwargs)
+
+    monkeypatch.setattr(service, 'commit_manual_assignment', goes_away_first)
+    before = deepcopy(recording.rows[('users', 'u', 'conversations', 'c2')])
+    result = edit('u', 'c1', request(), None)
+    assert result['coverage'] == 'partial' and result['applied_count'] == 2
+    assert [row for row in result['conversations'] if row.get('error')] == [
+        {'conversation_id': 'c2', 'applied_count': 0, 'error': 'stale_speaker'}
+    ]
+    assert recording.rows[('users', 'u', 'conversations', 'c2')] == before
+
+
+def check_only_living_neighbours(store, stored='c2'):
     rename_body = request().model_dump()
-    store.rows[('users', 'u', 'deleted_conversations', 'c2')] = {'id': 'c2'}
+    store.rows[('users', 'u', 'conversations', 'c2')]['id'] = stored
+    store.rows[('users', 'u', 'deleted_conversations', stored)] = {'id': stored}
     before = deepcopy(store.rows[('users', 'u', 'conversations', 'c2')])
     with speakers_client() as client:
         view = client.get('/v1/conversations/c1/recording-speakers')
@@ -247,8 +303,9 @@ def check_only_living_neighbours(store):
     assert store.rows[('users', 'u', 'conversations', 'c2')] == before
 
 
-def test_the_view_returns_only_neighbours_that_still_exist(recording):
-    check_only_living_neighbours(recording)
+@pytest.mark.parametrize('stored', ['c2', 'older-id'])
+def test_the_view_returns_only_neighbours_that_still_exist(recording, stored):
+    check_only_living_neighbours(recording, stored)
 
 
 def test_legacy_neighbours_are_returned_only_while_they_exist(legacy_recording):
