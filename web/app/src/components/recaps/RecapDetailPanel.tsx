@@ -36,6 +36,7 @@ import { TasksSection } from './sections/TasksSection';
 import { InsightsSection } from './sections/InsightsSection';
 import { LocationsSection } from './sections/LocationsSection';
 import { ConversationPreviewPanel } from './ConversationPreviewPanel';
+import { formatLocationTime, useJourneyLocations } from './journeyLocations';
 
 interface RecapDetailPanelProps {
   recapId: string;
@@ -69,32 +70,6 @@ function formatDuration(minutes: number): string {
   return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
 }
 
-// Format time for journey timeline (12-hour AM/PM format)
-function formatJourneyTime(timeString: string): string {
-  if (!timeString) return '';
-
-  // Try parsing as full date/time first
-  let date = new Date(timeString);
-
-  // If invalid, try parsing as time-only string (e.g., "14:30" or "14:30:00")
-  if (isNaN(date.getTime())) {
-    const timeMatch = timeString.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-    if (timeMatch) {
-      const [, hours, minutes] = timeMatch;
-      date = new Date();
-      date.setHours(parseInt(hours, 10), parseInt(minutes, 10), 0, 0);
-    } else {
-      return timeString; // Fallback to raw string
-    }
-  }
-
-  return date.toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  });
-}
-
 // Journey Timeline component for expanded map view
 interface JourneyTimelineProps {
   locations: LocationPin[];
@@ -103,92 +78,16 @@ interface JourneyTimelineProps {
   onLocationClick?: (index: number) => void; // Click to jump to location
 }
 
-// Parse time string to comparable value (handles both full datetime and time-only strings)
-function parseTimeValue(timeString: string): number {
-  if (!timeString) return 0;
-
-  // Try parsing as full date/time first
-  const date = new Date(timeString);
-  if (!isNaN(date.getTime())) {
-    return date.getTime();
-  }
-
-  // Try parsing as time-only string (e.g., "14:30" or "14:30:00")
-  const timeMatch = timeString.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-  if (timeMatch) {
-    const [, hours, minutes, seconds = '0'] = timeMatch;
-    // Convert to seconds since midnight for comparison
-    return (
-      parseInt(hours, 10) * 3600 + parseInt(minutes, 10) * 60 + parseInt(seconds, 10)
-    );
-  }
-
-  return 0;
-}
-
 function JourneyTimeline({
   locations,
   onConversationClick,
   currentIndex = -1,
   onLocationClick,
 }: JourneyTimelineProps) {
-  const [conversationCache, setConversationCache] = useState<
-    Record<string, { title: string; emoji: string }>
-  >({});
-  const [loading, setLoading] = useState(true);
+  const { sortedLocations, loading, getLocationDisplay } = useJourneyLocations(locations);
 
   // Determine if we're in progressive mode
   const isProgressiveMode = currentIndex >= 0;
-
-  // Sort locations by time (memoized to avoid infinite re-renders)
-  const sortedLocations = useMemo(() => {
-    return [...locations].sort((a, b) => parseTimeValue(a.time) - parseTimeValue(b.time));
-  }, [locations]);
-
-  // Fetch conversation details
-  useEffect(() => {
-    const fetchConversations = async () => {
-      const uniqueIds = [
-        ...new Set(
-          sortedLocations
-            .map((loc) => loc.conversation_id)
-            .filter((id): id is string => !!id),
-        ),
-      ];
-
-      if (uniqueIds.length === 0) {
-        setLoading(false);
-        return;
-      }
-
-      const results = await Promise.all(
-        uniqueIds.map(async (id) => {
-          try {
-            const conv = await getConversation(id);
-            return { id, title: conv.structured.title, emoji: conv.structured.emoji };
-          } catch {
-            return null;
-          }
-        }),
-      );
-
-      const cache: Record<string, { title: string; emoji: string }> = {};
-      results.forEach((r) => {
-        if (r) cache[r.id] = { title: r.title ?? '', emoji: r.emoji ?? '' };
-      });
-      setConversationCache(cache);
-      setLoading(false);
-    };
-
-    fetchConversations();
-  }, [sortedLocations]);
-
-  const getLocationDisplay = (loc: LocationPin) => {
-    if (loc.conversation_id && conversationCache[loc.conversation_id]) {
-      return conversationCache[loc.conversation_id];
-    }
-    return { title: loc.address, emoji: '📍' };
-  };
 
   return (
     <div className="flex h-full flex-col">
@@ -277,7 +176,7 @@ function JourneyTimeline({
                           isCurrent ? 'text-white' : 'text-white/70',
                         )}
                       >
-                        {formatJourneyTime(loc.time)}
+                        {formatLocationTime(loc.time)}
                       </p>
                       {/* Title */}
                       <div className="mt-0.5 flex items-center gap-1.5">

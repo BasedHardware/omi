@@ -1,17 +1,11 @@
 'use client';
 
-import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Play, Pause, RotateCcw } from 'lucide-react';
 import type { LocationPin } from '@/types/recap';
-import { getConversation } from '@/lib/api';
 import { StaticMapPreview } from '@/components/ui/StaticMapPreview';
-
-// Conversation info cache type
-interface ConversationInfo {
-  title: string;
-  emoji: string;
-}
+import { formatLocationTime, useJourneyLocations } from '../journeyLocations';
 
 interface LocationMapProps {
   locations: LocationPin[];
@@ -42,9 +36,6 @@ export default function LocationMap({
   const [internalPlaying, setInternalPlaying] = useState(false);
   const [internalIndex, setInternalIndex] = useState(-1); // -1 means show all
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
-  const [conversationCache, setConversationCache] = useState<
-    Record<string, ConversationInfo>
-  >({});
   const [showTitleCard, setShowTitleCard] = useState(false);
   const [isHovering, setIsHovering] = useState(false);
   const playbackRef = useRef<NodeJS.Timeout | null>(null);
@@ -91,67 +82,10 @@ export default function LocationMap({
     [isControlled, onIndexChange],
   );
 
-  // Parse time string to comparable value (handles both full datetime and time-only strings)
-  const parseTimeValue = (timeString: string): number => {
-    if (!timeString) return 0;
-
-    // Try parsing as full date/time first
-    let date = new Date(timeString);
-    if (!isNaN(date.getTime())) {
-      return date.getTime();
-    }
-
-    // Try parsing as time-only string (e.g., "14:30" or "14:30:00")
-    const timeMatch = timeString.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-    if (timeMatch) {
-      const [, hours, minutes, seconds = '0'] = timeMatch;
-      // Convert to minutes since midnight for comparison
-      return (
-        parseInt(hours, 10) * 3600 + parseInt(minutes, 10) * 60 + parseInt(seconds, 10)
-      );
-    }
-
-    return 0;
-  };
-
-  // Sort locations by time for playback order
-  const sortedLocations = useMemo(() => {
-    return [...locations].sort((a, b) => parseTimeValue(a.time) - parseTimeValue(b.time));
-  }, [locations]);
-
-  // Background prefetch conversation titles
-  useEffect(() => {
-    if (!showPlayback || sortedLocations.length === 0) return;
-
-    const fetchConversations = async () => {
-      const uniqueIds = [
-        ...new Set(
-          sortedLocations
-            .map((loc) => loc.conversation_id)
-            .filter((id): id is string => !!id),
-        ),
-      ];
-
-      const results = await Promise.all(
-        uniqueIds.map(async (id) => {
-          try {
-            const conv = await getConversation(id);
-            return { id, title: conv.structured.title, emoji: conv.structured.emoji };
-          } catch {
-            return null;
-          }
-        }),
-      );
-
-      const cache: Record<string, ConversationInfo> = {};
-      results.forEach((r) => {
-        if (r) cache[r.id] = { title: r.title ?? '', emoji: r.emoji ?? '' };
-      });
-      setConversationCache(cache);
-    };
-
-    fetchConversations();
-  }, [sortedLocations, showPlayback]);
+  const { sortedLocations, getLocationDisplay } = useJourneyLocations(
+    locations,
+    showPlayback,
+  );
 
   // Playback logic
   useEffect(() => {
@@ -188,45 +122,6 @@ export default function LocationMap({
       if (playbackRef.current) clearTimeout(playbackRef.current);
     };
   }, [isPlaying, currentIndex, sortedLocations.length, playbackSpeed]);
-
-  // Format time with fallback for invalid dates
-  const formatTime = (timeString: string) => {
-    if (!timeString) return '';
-
-    // Try parsing as full date/time first
-    let date = new Date(timeString);
-
-    // If invalid, try parsing as time-only string (e.g., "14:30" or "14:30:00")
-    if (isNaN(date.getTime())) {
-      // Check if it looks like a time string (HH:MM or HH:MM:SS)
-      const timeMatch = timeString.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-      if (timeMatch) {
-        const [, hours, minutes] = timeMatch;
-        date = new Date();
-        date.setHours(parseInt(hours, 10), parseInt(minutes, 10), 0, 0);
-      } else {
-        return timeString; // Fallback to raw string if still can't parse
-      }
-    }
-
-    return date.toLocaleTimeString('en-US', {
-      hour: 'numeric',
-      minute: '2-digit',
-      hour12: true,
-    });
-  };
-
-  // Get display info for a location
-  const getLocationDisplay = useCallback(
-    (loc: LocationPin) => {
-      if (loc.conversation_id && conversationCache[loc.conversation_id]) {
-        const info = conversationCache[loc.conversation_id];
-        return { title: info.title, emoji: info.emoji };
-      }
-      return { title: loc.address, emoji: '📍' };
-    },
-    [conversationCache],
-  );
 
   // Playback controls
   const handlePlay = () => {
@@ -328,7 +223,7 @@ export default function LocationMap({
                     {currentDisplay.title}
                   </p>
                   <p className="text-xs text-text-tertiary">
-                    {formatTime(currentLocation.time)}
+                    {formatLocationTime(currentLocation.time)}
                   </p>
                 </div>
               </div>
@@ -400,7 +295,7 @@ export default function LocationMap({
               {currentLocation && (
                 <div className="mt-2 text-center">
                   <span className="text-xs font-medium text-text-primary">
-                    {formatTime(currentLocation.time)}
+                    {formatLocationTime(currentLocation.time)}
                   </span>
                 </div>
               )}
