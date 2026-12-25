@@ -288,7 +288,7 @@ from utils.sync.lanes import CaptureTimeTrust, SyncLane, classify_sync_lane
 from utils.sync import legacy_dark, stage as sync_stage
 from utils.sync.provenance import capture_matches_server_conversation as _capture_matches_server_conversation
 
-from utils.sync import batch_census, cap_hold_redrive, stuck_people
+from utils.sync import batch_census, cap_hold_redrive, stuck_people, waiting_uploads
 
 logger = logging.getLogger(__name__)
 
@@ -1116,15 +1116,10 @@ async def sync_local_files_v2(
         pass
 
     if not lane_decision.automatic_recovery_allowed and repair_identity is None:
-        future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
-        return JSONResponse(
-            status_code=422,
-            content={
-                'code': 'backfill_lookback_exceeded',
-                'detail': 'Recording is older than the automatic recovery window; local audio was not consumed',
-                'lane': lane_decision.lane.value,
-            },
-        )
+        past_limit = await run_blocking(db_executor, waiting_uploads.past_limit, uid, filenames, lane_decision)
+        if past_limit is not None:
+            future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
+            return past_limit
     if fresh_refused:
         future_capture_request.mark(FutureCaptureOutcome.PREFLIGHT_REFUSED)
         return await _fair_use_restriction_response(

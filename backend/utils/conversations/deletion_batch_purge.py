@@ -103,11 +103,12 @@ def reconcile_conversation_batch_purges(limit: int = 50) -> dict[str, int]:
     if not is_conversation_batch_purge_dispatch_configured():
         return {}
     marks = [_clock()]
+    # This scan drives the overdue alert even if another queue cannot be read.
+    audio = purge_jobs.due_jobs(limit=MAX_SESSION_AUDIO_PER_PASS, collection=SESSION_AUDIO_COLLECTION)
+    marks.append(_clock())
     due = purge_jobs.due_jobs(limit=limit)
     marks.append(_clock())
     erasures = purge_jobs.due_jobs(limit=limit * ERASURE_SCAN_FACTOR, collection=purge_jobs.ERASURE_COLLECTION)
-    marks.append(_clock())
-    audio = purge_jobs.due_jobs(limit=MAX_SESSION_AUDIO_PER_PASS, collection=SESSION_AUDIO_COLLECTION)
     marks.append(_clock())
     read_seconds = [end - start for start, end in zip(marks, marks[1:])]
     delayed, delayed_counts = _choose_delayed(due, erasures, limit, read_seconds)

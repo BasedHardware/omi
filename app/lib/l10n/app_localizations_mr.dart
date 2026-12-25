@@ -13277,10 +13277,13 @@ class AppLocalizationsMr extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Omi सह तुमचे फोन कॉल रेकॉर्ड करा';
+
+  @override
   String get paywallTrialHeadline => 'तुमची मोफत चाचणी कशी काम करते ते येथे आहे.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'अमर्यादित सारांश, कायमस्वरूपी जतन केलेले';
+  String get paywallTrialSlideSummariesTitle => 'अमर्यादित सारांश, Pro वर नेहमी खुले';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16105,6 +16108,39 @@ class AppLocalizationsMr extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'सुरक्षित ठेवले आहे · प्रक्रिया थांबली आहे';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count जुन्या नोंदी',
+      one: '1 जुनी नोंद',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '30 दिवसांपेक्षा जुनी · हटवलेली नाही';
+
+  @override
+  String get olderNotesTitle => '30 दिवसांपेक्षा जुन्या';
+
+  @override
+  String get olderNotesPlan => 'मोफत प्लॅन मागील 30 दिवसांच्या नोंदी दाखवतो. Pro जुन्या नोंदी पुन्हा दाखवतो.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'जुन्या नोंदींसाठी Pro लागेल';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '$date पासून मोफत प्लॅन मागील $days दिवसांच्या नोंदी दाखवेल. जुन्या नोंदी लपवल्या जातात, हटवल्या जात नाहीत. Pro त्या सर्व पुन्हा दाखवतो. तुम्ही सेटिंग्जमधील $page मधून कधीही सर्व काही एक्सपोर्ट करू शकता.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'काहीही हटवलेले नाही. तुम्ही सेटिंग्जमधील $page मधून सर्व काही एक्सपोर्ट करू शकता.';
+  }
 
   @override
   String get homeTakingLonger => 'सामान्यपेक्षा जास्त वेळ लागत आहे';

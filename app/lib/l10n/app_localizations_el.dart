@@ -13358,10 +13358,13 @@ class AppLocalizationsEl extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Ηχογραφήστε τις τηλεφωνικές σας κλήσεις με το Omi';
+
+  @override
   String get paywallTrialHeadline => 'Δείτε πώς λειτουργεί η δωρεάν δοκιμή σας.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Unlimited περιλήψεις, για πάντα';
+  String get paywallTrialSlideSummariesTitle => 'Unlimited περιλήψεις, πάντα ανοιχτές με το Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16213,6 +16216,40 @@ class AppLocalizationsEl extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'Σε ασφαλή αποθήκευση · επεξεργασία σε παύση';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count παλαιότερες σημειώσεις',
+      one: '1 παλαιότερη σημείωση',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Πάνω από 30 ημέρες · δεν διαγράφηκε';
+
+  @override
+  String get olderNotesTitle => 'Παλαιότερες από 30 ημέρες';
+
+  @override
+  String get olderNotesPlan =>
+      'Το δωρεάν πρόγραμμα εμφανίζει σημειώσεις των τελευταίων 30 ημερών. Το Pro εμφανίζει ξανά τις παλαιότερες.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Οι παλαιότερες σημειώσεις θα χρειάζονται Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Από τις $date, το δωρεάν πρόγραμμα εμφανίζει σημειώσεις των τελευταίων $days ημερών. Οι παλαιότερες σημειώσεις αποκρύπτονται, δεν διαγράφονται. Το Pro τις εμφανίζει ξανά όλες. Μπορείτε να εξαγάγετε τα πάντα ανά πάσα στιγμή στις Ρυθμίσεις, στην ενότητα $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Τίποτα δεν διαγράφηκε. Μπορείτε να εξαγάγετε τα πάντα στις Ρυθμίσεις, στην ενότητα $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Αργεί περισσότερο από το συνηθισμένο';

@@ -13315,10 +13315,13 @@ class AppLocalizationsPl extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => 'Nagrywaj swoje rozmowy telefoniczne z Omi';
+
+  @override
   String get paywallTrialHeadline => 'Oto jak działa Twój bezpłatny okres próbny.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Nielimitowane podsumowania, zachowane na zawsze';
+  String get paywallTrialSlideSummariesTitle => 'Nielimitowane podsumowania, zawsze dostępne w Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
@@ -16148,6 +16151,39 @@ class AppLocalizationsPl extends AppLocalizations {
 
   @override
   String get homeLockedSubtitleNoPlans => 'Bezpiecznie zapisane · przetwarzanie wstrzymane';
+
+  @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Starsze notatki: $count',
+      one: '1 starsza notatka',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'Ponad 30 dni · nie usunięto';
+
+  @override
+  String get olderNotesTitle => 'Starsze niż 30 dni';
+
+  @override
+  String get olderNotesPlan => 'Bezpłatny plan pokazuje notatki z ostatnich 30 dni. Pro znów pokazuje starsze.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'Starsze notatki będą wymagać Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'Od $date bezpłatny plan pokazuje notatki z ostatnich $days dni. Starsze notatki są ukryte, a nie usunięte. Pro znów pokazuje wszystkie. Wszystko możesz w każdej chwili wyeksportować w Ustawieniach, w sekcji $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'Nic nie zostało usunięte. Wszystko możesz wyeksportować w Ustawieniach, w sekcji $page.';
+  }
 
   @override
   String get homeTakingLonger => 'Trwa to dłużej niż zwykle';
