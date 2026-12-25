@@ -12,6 +12,9 @@ import { getWindowsDeviceIdHash } from './clientDevice'
 // fast as before. 401 is handled separately (refresh → retry → reauth).
 const RETRY_STATUSES = new Set([429, 503])
 const MAX_RETRIES = 5
+// A read refused with 503 met a server that is already short of capacity: ask once
+// more, not five times.
+const MAX_UNAVAILABLE_READ_RETRIES = 1
 
 // __noRetry lets a caller (e.g. the paced bulk-delete loop) own 429 handling
 // itself, so the interceptor's short backoff doesn't fight a longer rate window.
@@ -77,7 +80,9 @@ export async function responseErrorHandler(
   if (!config || config.__noRetry || status === undefined || !RETRY_STATUSES.has(status))
     return Promise.reject(error)
   config.__retryCount = (config.__retryCount ?? 0) + 1
-  if (config.__retryCount > MAX_RETRIES) return Promise.reject(error)
+  const isUnavailableRead = status === 503 && (config.method ?? 'get').toLowerCase() === 'get'
+  if (config.__retryCount > (isUnavailableRead ? MAX_UNAVAILABLE_READ_RETRIES : MAX_RETRIES))
+    return Promise.reject(error)
   const retryAfter = Number(error.response?.headers?.['retry-after'])
   const waitMs =
     Number.isFinite(retryAfter) && retryAfter > 0

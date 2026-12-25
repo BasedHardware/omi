@@ -574,6 +574,17 @@ export function updateCompletionStatusOn(
   )
 }
 
+/** One action item by backend_id, or null when this PC does not hold it. */
+export function getActionItemByBackendIdOn(
+  d: TaskStoreDb,
+  backendId: string
+): ActionItemRecord | null {
+  const row = cachedStmt(d, `SELECT ${ACTION_COLUMNS} FROM action_items WHERE backend_id = ?`).get(
+    backendId
+  ) as ActionItemRow | undefined
+  return row ? mapAction(row) : null
+}
+
 /** Optimistically edit task fields by backend_id (bumps updated_at = now). Only the
  *  provided fields change; `clearDueAt` wins over `dueAt`. */
 export function updateActionItemFieldsOn(

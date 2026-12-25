@@ -37,6 +37,7 @@ const h = vi.hoisted(() => {
     insertLocalActionItem: vi.fn(),
     updateCompletionStatus: vi.fn(),
     updateActionItemFields: vi.fn(),
+    getActionItemByBackendId: vi.fn((): ActionItemRecord | null => null),
     deleteActionItemByBackendId: vi.fn((): number[] => []),
     markSyncedActionItem: vi.fn(() => ({ merged: false, keptId: 0 })),
     syncTaskActionItems: vi.fn(() => ({ skipped: 0, adopted: 0, inserted: 0, updated: 0 })),
@@ -70,6 +71,7 @@ vi.mock('../ipc/db', () => ({
   insertLocalActionItem: h.insertLocalActionItem,
   updateCompletionStatus: h.updateCompletionStatus,
   updateActionItemFields: h.updateActionItemFields,
+  getActionItemByBackendId: h.getActionItemByBackendId,
   deleteActionItemByBackendId: h.deleteActionItemByBackendId,
   markSyncedActionItem: h.markSyncedActionItem,
   syncTaskActionItems: h.syncTaskActionItems,
@@ -173,6 +175,9 @@ beforeEach(() => {
   h.censusCompleted = []
   h.itemsById = {}
   h.appMeta.values = { tasksFullSyncCompleted_v2_u1: '1' } // full-sync flag set by default
+  h.setAppMeta.mockImplementation((key: string, value: string) => {
+    h.appMeta.values[key] = value
+  })
   h.getLocalActionItems.mockReturnValue([])
   h.getSyncedActionItemIds.mockReturnValue([])
   h.hardDeleteAbsentTasks.mockReturnValue([])
@@ -467,6 +472,188 @@ describe('optimistic update', () => {
 
     await flush()
     expect(h.updateActionItemFields).toHaveBeenCalledTimes(1) // not undone
+  })
+})
+
+describe('an edit the server did not take', () => {
+  const NOW = Date.now()
+  // One task: on a server that can be down, and in this PC's store. The store also
+  // keeps the engine's saved edits.
+  let remote: Record<string, unknown>
+  let local: Record<string, unknown>
+  let down: number
+  const patches = (): unknown[] =>
+    asCalls(h.netFetch.mock.calls)
+      .filter((c) => methodOf(c) === 'PATCH')
+      .map((c) => JSON.parse((c[1] as { body: string }).body))
+  // The fields another device changed; the server stamps the change.
+  const phoneEdits = (fields: Record<string, unknown>): void => {
+    remote = { ...remote, ...fields, updated_at: new Date().toISOString() }
+  }
+
+  beforeEach(() => {
+    remote = backendItem({ updated_at: new Date(NOW - 60_000).toISOString() })
+    local = { description: 'from server', completed: false, dueAt: null }
+    down = 503
+    h.getActionItemByBackendId.mockImplementation(() => ({ ...local }) as never)
+    h.updateActionItemFields.mockImplementation((_id: string, fields: Record<string, unknown>) => {
+      local = { ...local, ...fields }
+    })
+    h.syncTaskActionItems.mockImplementation(((items: { backendId: string }[]) => {
+      for (const item of items) if (item.backendId === 'b1') local = { ...local, ...item }
+      return { skipped: 0, adopted: 0, inserted: 0, updated: items.length }
+    }) as never)
+    h.getSyncedActionItemIds.mockReturnValue([{ backendId: 'b1', completed: false }])
+    h.netFetch.mockImplementation(
+      async (url: string, init?: { method?: string; body?: string }) => {
+        if (init?.method === 'PATCH') {
+          if (down) return h.jsonResponse({}, false, down)
+          phoneEdits(JSON.parse(init.body ?? '{}'))
+          return h.jsonResponse(remote)
+        }
+        if (String(url).includes('/ids')) {
+          return h.jsonResponse({ ids: String(url).includes('=false') ? ['b1'] : [] })
+        }
+        return h.jsonResponse(remote)
+      }
+    )
+  })
+
+  // The mocks outlive vi.clearAllMocks(), so put the shared defaults back.
+  afterEach(() => {
+    h.updateActionItemFields.mockReset()
+    h.getActionItemByBackendId.mockReset().mockReturnValue(null)
+    h.syncTaskActionItems
+      .mockReset()
+      .mockReturnValue({ skipped: 0, adopted: 0, inserted: 0, updated: 0 })
+  })
+
+  it('is sent again at the next sync, even after a restart', async () => {
+    const first = await freshEngine()
+    first.engine.updateTask('b1', { description: 'edited' })
+    first.engine.updateTask('b1', { dueAt: NOW })
+    await flush()
+    expect(patches()).toEqual([
+      { description: 'edited' },
+      { due_at: new Date(NOW).toISOString() } // each request carries only its own edit
+    ])
+    expect(remote.description).toBe('from server')
+
+    down = 0
+    const { engine } = await freshEngine()
+    await engine.scheduleBackgroundSync()
+    expect(remote.description).toBe('edited')
+    expect(remote.due_at).toBe(new Date(NOW).toISOString())
+    const sent = patches().length
+
+    const later = await freshEngine()
+    await later.engine.scheduleBackgroundSync()
+    expect(patches()).toHaveLength(sent) // delivered once
+  })
+
+  it('never overwrites a newer edit from another device', async () => {
+    const { engine } = await freshEngine()
+    engine.updateTask('b1', { description: 'edited' })
+    await flush()
+    down = 0
+    phoneEdits({ description: 'phone' })
+    await engine.scheduleBackgroundSync()
+    expect(remote.description).toBe('phone')
+    expect(local.description).toBe('phone')
+    expect(patches()).toHaveLength(1)
+    expect(h.appMeta.values.tasksPendingEdits).toBe('')
+  })
+
+  it('does not go along when the person then changes another field', async () => {
+    const { engine } = await freshEngine()
+    engine.updateTask('b1', { description: 'edited' })
+    await flush()
+    down = 0
+    phoneEdits({ description: 'phone' })
+    engine.updateTask('b1', { dueAt: NOW })
+    await flush()
+    expect(patches().at(-1)).toEqual({ due_at: new Date(NOW).toISOString() })
+    await engine.scheduleBackgroundSync()
+    expect(remote.description).toBe('phone')
+    expect(remote.due_at).toBe(new Date(NOW).toISOString())
+    expect(local.description).toBe('phone')
+  })
+
+  it('still sends the field the other device left alone', async () => {
+    const { engine } = await freshEngine()
+    engine.updateTask('b1', { description: 'edited', dueAt: NOW })
+    await flush()
+    down = 0
+    phoneEdits({ description: 'phone' })
+    await engine.scheduleBackgroundSync()
+    expect(patches().at(-1)).toEqual({ due_at: new Date(NOW).toISOString() })
+    expect(remote.description).toBe('phone')
+  })
+
+  it('keeps the last of two unsent texts, also when the first one did arrive', async () => {
+    const { engine } = await freshEngine()
+    engine.updateTask('b1', { description: 'first' })
+    engine.updateTask('b1', { description: 'second' })
+    await flush()
+    down = 0
+    phoneEdits({ description: 'first' }) // arrived, but its answer was lost
+    await engine.scheduleBackgroundSync()
+    expect(remote.description).toBe('second')
+  })
+
+  it('is not sent a second time by a sync that starts during the first save', async () => {
+    let answer = (): void => {}
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    const route = h.netFetch.getMockImplementation() as (...args: unknown[]) => Promise<unknown>
+    h.netFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (init?.method === 'PATCH') await answered
+      return route(url, init)
+    })
+    down = 0
+    const { engine } = await freshEngine()
+    engine.updateTask('b1', { description: 'edited' })
+    const sync = engine.scheduleBackgroundSync()
+    await flush()
+    expect(patches()).toHaveLength(1)
+    answer()
+    await sync
+    expect(patches()).toHaveLength(1)
+    expect(remote.description).toBe('edited')
+  })
+
+  it('waits its turn behind a tick of the same task', async () => {
+    let answer = (): void => {}
+    const answered = new Promise<void>((resolve) => (answer = resolve))
+    const route = h.netFetch.getMockImplementation() as (...args: unknown[]) => Promise<unknown>
+    h.netFetch.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (init?.method === 'PATCH') await answered
+      return route(url, init)
+    })
+    down = 0
+    const { engine } = await freshEngine()
+    engine.toggleTask('b1', true)
+    engine.updateTask('b1', { description: 'edited' })
+    await flush()
+    expect(patches()).toEqual([{ completed: true }])
+    answer()
+    await flush()
+    expect(patches()).toEqual([{ completed: true }, { description: 'edited' }])
+    expect(local).toMatchObject({ completed: true, description: 'edited' })
+  })
+
+  it('is dropped when the server refuses it for good, or on sign-out', async () => {
+    down = 422
+    const { engine } = await freshEngine()
+    engine.updateTask('b1', { description: 'edited' })
+    await flush()
+    expect(h.appMeta.values.tasksPendingEdits).toBe('')
+
+    down = 503
+    engine.updateTask('b1', { description: 'edited' })
+    await flush()
+    expect(h.appMeta.values.tasksPendingEdits).toContain('edited')
+    engine.resetPendingDeletes()
+    expect(h.appMeta.values.tasksPendingEdits).toBe('')
   })
 })
 
@@ -1064,7 +1251,11 @@ describe('explicit reconcile (strong path, tasks:reconcile)', () => {
 
     // The strong path pages both full listings for content…
     expect(listingCalls().length).toBeGreaterThanOrEqual(2)
-    expect(listingCalls().map(urlOf).every((u) => u.includes('limit=100'))).toBe(true)
+    expect(
+      listingCalls()
+        .map(urlOf)
+        .every((u) => u.includes('limit=100'))
+    ).toBe(true)
     // …censuses for the sweep keep-set (uncapped, unlike the 2000-doc listing
     // cap), and its reconciles are forced (run even at t0, where a throttled
     // call would have skipped).

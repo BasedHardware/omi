@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Task edits and recordings made while Omi's servers are busy are now sent once they recover, without undoing a newer change from another device."
+  ]
+}

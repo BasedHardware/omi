@@ -147,6 +147,39 @@ describe('responseErrorHandler — 401 handling', () => {
   })
 })
 
+describe('responseErrorHandler — a server short of capacity', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  // How often one request reaches a server that keeps answering `status`, and when.
+  async function attempts(method: string, status: number, wait?: string): Promise<number[]> {
+    const start = Date.now()
+    const sentAt = [0]
+    const config = { headers: {}, method }
+    const refused = {
+      config,
+      response: { status, headers: wait ? { 'retry-after': wait } : {} }
+    } as unknown as ErrorArg
+    const client = ((): Promise<unknown> => {
+      sentAt.push(Date.now() - start)
+      return responseErrorHandler(client as never, refused)
+    }) as unknown
+    const done = responseErrorHandler(client as never, refused).catch(() => {})
+    await vi.runAllTimersAsync()
+    await done
+    return sentAt
+  }
+
+  it('asks once more for a read answered 503, after the wait the server named', async () => {
+    expect(await attempts('get', 503, '10')).toEqual([0, 10_000])
+  })
+
+  it('keeps every retry for a write and for a rate limit', async () => {
+    expect(await attempts('post', 503)).toHaveLength(6)
+    expect(await attempts('get', 429)).toHaveLength(6)
+  })
+})
+
 describe('applyPlatformHeaders — platform identity headers', () => {
   afterEach(() => setAppVersion(undefined)) // reset the module-level version
 

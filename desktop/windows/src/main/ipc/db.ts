@@ -43,6 +43,7 @@ import {
   getRecentActiveActionItemsOn,
   getFilteredActionItemsOn,
   updateCompletionStatusOn,
+  getActionItemByBackendIdOn,
   updateActionItemFieldsOn,
   deleteActionItemByBackendIdOn,
   markSyncedActionItemOn,
@@ -1586,14 +1587,8 @@ export function rewindImagePathsBetween(fromMs: number, toMs: number): string[] 
 
 export function deleteRewindFramesOlderThan(cutoffTs: number): RewindFrame[] {
   const d = get()
-  const select = cachedStmt(
-    d,
-    `SELECT ${REWIND_COLUMNS} FROM rewind_frames WHERE ts < ?`
-  )
-  const del = cachedStmt(
-    d,
-    'DELETE FROM rewind_frames WHERE ts < ?'
-  )
+  const select = cachedStmt(d, `SELECT ${REWIND_COLUMNS} FROM rewind_frames WHERE ts < ?`)
+  const del = cachedStmt(d, 'DELETE FROM rewind_frames WHERE ts < ?')
   const pruneOlderThan = d.transaction((cutoff: number) => {
     const doomed = select.all(cutoff) as RewindFrame[]
     del.run(cutoff)
@@ -2096,6 +2091,10 @@ export function updateCompletionStatus(
   now: number = Date.now()
 ): void {
   updateCompletionStatusOn(taskStoreDb(), backendId, completed, now)
+}
+
+export function getActionItemByBackendId(backendId: string): ActionItemRecord | null {
+  return getActionItemByBackendIdOn(taskStoreDb(), backendId)
 }
 
 export function updateActionItemFields(

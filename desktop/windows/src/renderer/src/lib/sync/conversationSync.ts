@@ -55,8 +55,7 @@ async function postFromSegments(
   // A retry waits, then signs with the current account: never send to a different one,
   // or once sign-out has paused uploads.
   const config: AxiosRequestConfig & { __canSend: () => Promise<boolean> } = {
-    __canSend: async () =>
-      (await window.omi.mayUpload(ticket)) && auth.currentUser?.uid === owner
+    __canSend: async () => (await window.omi.mayUpload(ticket)) && auth.currentUser?.uid === owner
   }
   try {
     const r = await omiApi.post<{ id?: string }>(FROM_SEGMENTS_PATH, req, config)
@@ -65,7 +64,11 @@ async function postFromSegments(
     throw classifyPostError(e)
   }
   // A 2xx without an id: the server most likely created something → ambiguous.
-  if (!id) throw { ambiguous: true, message: 'from-segments returned no conversation id' } satisfies SyncFailure
+  if (!id)
+    throw {
+      ambiguous: true,
+      message: 'from-segments returned no conversation id'
+    } satisfies SyncFailure
   return { id }
 }
 
@@ -97,6 +100,19 @@ function refusedForSize(c: LocalConversation): boolean {
     (c.segments?.length ?? 0) > MAX_UPLOAD_SEGMENTS &&
     /^HTTP (413|422)\b/.test(c.syncError ?? '')
   )
+}
+
+// A server that was down or busy says nothing about the row, so running out of attempts
+// against it must not leave a recording on this PC only. Such a row is tried hourly.
+// A 500 is left out: it can be about the row itself.
+const OUTAGE_RETRY_INTERVAL_MS = 60 * 60_000
+const lastOutageRetryAt = new Map<string, number>()
+
+function dueAfterOutage(c: LocalConversation, now: number): boolean {
+  if (!/^(compacted: )?HTTP (401|408|429|502|503|504)\b/.test(c.syncError ?? '')) return false
+  if (now - (lastOutageRetryAt.get(c.id) ?? 0) < OUTAGE_RETRY_INTERVAL_MS) return false
+  lastOutageRetryAt.set(c.id, now)
+  return true
 }
 
 /** Run the outbox for one row, compacting it when it is over the segment limit. The
@@ -195,16 +211,20 @@ let lastRetryPassAt = 0
  * must see the previous row's outcome in the cloud list). Returns true when at
  * least one row reached 'done' so the caller can refresh the cloud list.
  */
-export async function retryUnsyncedConversations(locals: LocalConversation[], now = Date.now()): Promise<boolean> {
+export async function retryUnsyncedConversations(
+  locals: LocalConversation[],
+  now = Date.now()
+): Promise<boolean> {
   if (now - lastRetryPassAt < RETRY_PASS_MIN_INTERVAL_MS) return false
   lastRetryPassAt = now
   let anyDone = false
   for (const c of locals) {
     if (!isAwaitingSync(c)) continue
     const outOfAttempts = (c.syncAttempts ?? 0) >= MAX_AUTO_SYNC_ATTEMPTS
-    if (outOfAttempts && !refusedForSize(c)) continue
+    const resend = outOfAttempts && refusedForSize(c)
+    if (outOfAttempts && !resend && !dueAfterOutage(c, now)) continue
     try {
-      const out = await (outOfAttempts ? resyncConversation(c.id) : syncLocalConversation(c))
+      const out = await (resend ? resyncConversation(c.id) : syncLocalConversation(c))
       if (out?.status === 'done') anyDone = true
     } catch (e) {
       console.warn('[conv-sync] retry failed for', c.id, e)
@@ -216,4 +236,5 @@ export async function retryUnsyncedConversations(locals: LocalConversation[], no
 /** Test hook: reset the throttle (module state persists across tests). */
 export function __resetRetryThrottle(): void {
   lastRetryPassAt = 0
+  lastOutageRetryAt.clear()
 }

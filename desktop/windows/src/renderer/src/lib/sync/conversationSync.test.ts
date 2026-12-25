@@ -12,7 +12,9 @@ vi.mock('../apiClient', () => ({
     get: (...a: unknown[]) => listRecent(...a)
   }
 }))
-const firebase = vi.hoisted(() => ({ auth: { currentUser: { uid: 'a' } as { uid: string } | null } }))
+const firebase = vi.hoisted(() => ({
+  auth: { currentUser: { uid: 'a' } as { uid: string } | null }
+}))
 vi.mock('../firebase', () => firebase)
 vi.mock('../preferences', () => ({ getPreferences: () => ({ language: 'en' }) }))
 
@@ -31,7 +33,15 @@ import {
 } from './conversationSync'
 
 const SEGS: SyncSegment[] = [
-  { text: 'hi', speaker: 'SPEAKER_0', speaker_id: 0, is_user: true, person_id: null, start: 0, end: 1 }
+  {
+    text: 'hi',
+    speaker: 'SPEAKER_0',
+    speaker_id: 0,
+    is_user: true,
+    person_id: null,
+    start: 0,
+    end: 1
+  }
 ]
 
 function row(over: Partial<LocalConversation>): LocalConversation {
@@ -61,8 +71,13 @@ beforeEach(() => {
   // Default claim: real CAS semantics against the in-memory store.
   claim = vi.fn(async (id: string, reset?: boolean) => {
     const r = store.get(id)
-    if (!r || !['pending', 'failed', 'unconfirmed'].includes(r.syncState ?? 'local_only')) return false
-    store.set(id, { ...r, syncState: 'posting', syncAttempts: reset ? 1 : (r.syncAttempts ?? 0) + 1 })
+    if (!r || !['pending', 'failed', 'unconfirmed'].includes(r.syncState ?? 'local_only'))
+      return false
+    store.set(id, {
+      ...r,
+      syncState: 'posting',
+      syncAttempts: reset ? 1 : (r.syncAttempts ?? 0) + 1
+    })
     return true
   })
   vi.stubGlobal('window', {
@@ -143,7 +158,13 @@ describe('syncLocalConversation — stale-snapshot safety (C1)', () => {
   it('a crash-orphaned posting row is recovered to unconfirmed (dedupe runs before any re-post)', async () => {
     store.set('local-1', row({ syncState: 'posting' }))
     listRecent.mockResolvedValueOnce({
-      data: [{ id: 'cloud-twin', started_at: '2026-07-10T12:00:00.000Z', finished_at: '2026-07-10T12:05:00.000Z' }]
+      data: [
+        {
+          id: 'cloud-twin',
+          started_at: '2026-07-10T12:00:00.000Z',
+          finished_at: '2026-07-10T12:05:00.000Z'
+        }
+      ]
     })
     const out = await syncLocalConversation(row({ syncState: 'posting' }))
     expect(out).toMatchObject({ status: 'done', cloudId: 'cloud-twin', deduped: true })
@@ -179,7 +200,11 @@ describe('recordings over the server segment limit', () => {
     store.set('local-1', row({ segments: LONG }))
     expect(await syncLocalConversation(row({}))).toMatchObject({ status: 'done' })
     expect(postedSegments()).toHaveLength(500)
-    expect(postedSegments().map((s) => s.text).join(' ')).toBe(LONG.map((s) => s.text).join(' '))
+    expect(
+      postedSegments()
+        .map((s) => s.text)
+        .join(' ')
+    ).toBe(LONG.map((s) => s.text).join(' '))
     expect(store.get('local-1')!.segments).toHaveLength(502)
     expect(recovery.track.mock.calls[0][0]).toMatchObject({
       reason: 'segment_limit',
@@ -220,6 +245,31 @@ describe('recordings over the server segment limit', () => {
       await retryUnsyncedConversations([c])
     }
     expect(post).toHaveBeenCalledOnce()
+  })
+})
+
+describe('a row that ran out of attempts while the server was down', () => {
+  const HOUR = 60 * 60_000
+  const down = (syncError: string): LocalConversation =>
+    row({ syncState: 'failed', syncAttempts: 10, syncError })
+
+  it.each(['HTTP 503', 'HTTP 429 slow down', 'compacted: HTTP 502'])(
+    'uploads once the server is back (%s)',
+    async (syncError) => {
+      store.set('local-1', down(syncError))
+      expect(await retryUnsyncedConversations([down(syncError)])).toBe(true)
+      expect(store.get('local-1')!.syncState).toBe('done')
+    }
+  )
+
+  it('is tried at most hourly while the outage lasts', async () => {
+    post.mockRejectedValue({ isAxiosError: true, response: { status: 503 } })
+    store.set('local-1', down('HTTP 503'))
+    const start = Date.now()
+    for (const at of [0, HOUR / 2, HOUR]) {
+      await retryUnsyncedConversations([down('HTTP 503')], start + at)
+    }
+    expect(post).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -267,32 +317,38 @@ describe('uploads and the account', () => {
 })
 
 describe('Retry sync ownership', () => {
-  it.each(['manual', 'automatic'] as const)('keeps one POST when %s starts the read first', async (first) => {
-    const failed = row({ syncState: 'failed', syncAttempts: 3 })
-    store.set(failed.id, failed)
-    let release!: () => void
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    vi.mocked(window.omi.getLocalConversation).mockImplementationOnce(async () => {
-      await gate
-      return failed
-    })
-    const manual = () => resyncConversation(failed.id)
-    const automatic = () => syncLocalConversation(failed)
-    const pending = first === 'manual' ? manual() : automatic()
-    const concurrent = await (first === 'manual' ? automatic() : manual())
-    release()
-    const outcome = await pending
-    expect(post).toHaveBeenCalledOnce()
-    expect(concurrent).toBeNull()
-    expect(outcome).toMatchObject({ status: 'done', cloudId: 'cloud-new' })
-    expect(store.get(failed.id)?.syncAttempts).toBe(first === 'manual' ? 1 : 4)
-  })
+  it.each(['manual', 'automatic'] as const)(
+    'keeps one POST when %s starts the read first',
+    async (first) => {
+      const failed = row({ syncState: 'failed', syncAttempts: 3 })
+      store.set(failed.id, failed)
+      let release!: () => void
+      const gate = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      vi.mocked(window.omi.getLocalConversation).mockImplementationOnce(async () => {
+        await gate
+        return failed
+      })
+      const manual = () => resyncConversation(failed.id)
+      const automatic = () => syncLocalConversation(failed)
+      const pending = first === 'manual' ? manual() : automatic()
+      const concurrent = await (first === 'manual' ? automatic() : manual())
+      release()
+      const outcome = await pending
+      expect(post).toHaveBeenCalledOnce()
+      expect(concurrent).toBeNull()
+      expect(outcome).toMatchObject({ status: 'done', cloudId: 'cloud-new' })
+      expect(store.get(failed.id)?.syncAttempts).toBe(first === 'manual' ? 1 : 4)
+    }
+  )
 
   it('recovers an orphaned manual attempt before claiming a retry', async () => {
     store.set('local-1', row({ syncState: 'posting', syncAttempts: 10 }))
-    expect(await resyncConversation('local-1')).toMatchObject({ status: 'done', cloudId: 'cloud-new' })
+    expect(await resyncConversation('local-1')).toMatchObject({
+      status: 'done',
+      cloudId: 'cloud-new'
+    })
     expect(listRecent).toHaveBeenCalledOnce()
     expect(claim).toHaveBeenCalledWith('local-1', true)
     expect(post).toHaveBeenCalledOnce()
@@ -300,7 +356,10 @@ describe('Retry sync ownership', () => {
 
   it('does not re-open a completed row or write a stale state before claiming', async () => {
     store.set('local-1', row({ syncState: 'done', cloudId: 'cloud-existing' }))
-    expect(await resyncConversation('local-1')).toMatchObject({ status: 'done', cloudId: 'cloud-existing' })
+    expect(await resyncConversation('local-1')).toMatchObject({
+      status: 'done',
+      cloudId: 'cloud-existing'
+    })
     expect(window.omi.updateLocalConversationSync).not.toHaveBeenCalled()
     expect(post).not.toHaveBeenCalled()
   })

@@ -18,6 +18,7 @@ import {
   getRecentActiveActionItemsOn,
   getFilteredActionItemsOn,
   updateCompletionStatusOn,
+  getActionItemByBackendIdOn,
   updateActionItemFieldsOn,
   deleteActionItemByBackendIdOn,
   markSyncedActionItemOn,
@@ -162,6 +163,8 @@ describe('action_items insert + read round-trip', () => {
     expect(after.priority).toBe('low')
     expect(after.tags).toEqual(['x'])
     expect(after.updatedAt).toBe(9500)
+    expect(getActionItemByBackendIdOn(db, 'be-2')).toEqual(after)
+    expect(getActionItemByBackendIdOn(db, 'be-none')).toBeNull()
   })
 
   it('getFilteredActionItems slices by due window / no-due', () => {
