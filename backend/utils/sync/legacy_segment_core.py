@@ -42,7 +42,6 @@ from database._client import (
 )
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from pydub import AudioSegment
-from utils.batch_pipeline.projection import projection_exception_transient
 from utils.sync import cap_recovery_provider
 from utils.sync import conversation_turn as conversation_turn_lease
 from database import conversations as conversations_db
@@ -1684,6 +1683,9 @@ def _wav_bytes_to_pcm16_16k(audio_bytes: Optional[bytes]) -> Optional[bytes]:
 
 def _held_playback_retry(outcome: Optional[dict], error: BaseException) -> bool:
     """Recovery erases the held audio next: retry a passing failure, and mark a lasting one so the hold is kept."""
+    # Imported here: only a failed recovery upload needs the batch projection stack.
+    from utils.batch_pipeline.projection import projection_exception_transient
+
     if projection_exception_transient(error):
         return True
     if outcome is not None:
