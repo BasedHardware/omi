@@ -9,6 +9,7 @@ from typing import Any, List, Optional
 from database._client import db as firestore_db
 from utils.model_text import format_date, format_instant, truncation_note
 from utils.user_clock import clock_for_uid
+from utils.memory.compatibility_reads import memory_sort_key
 from utils.memory.memory_service import MemoryService
 from utils.retrieval.tool_services.conversations import parse_iso_date
 from utils.retrieval.safety import safe_isoformat
@@ -17,6 +18,8 @@ import logging
 
 logger = logging.getLogger(__name__)
 _MEMORY_TRUNCATION_RESERVE = 256
+# Old rows can carry an updated_at slightly before their created_at.
+_MEMORY_CLOCK_SLACK_SECONDS = 24 * 60 * 60
 
 
 def _memory_truncation_suffix(shown: int) -> str:
@@ -94,6 +97,10 @@ def get_memories_text(
                     continue
                 visible.append(memory)
             if len(batch) < fetch_limit:
+                break
+            # Rows come newest-updated first and are not created after their last update, so once the walk is
+            # older than start_date no later row can match. Each further page would re-read the whole prefix.
+            if start_dt and -memory_sort_key(batch[-1])[0] < start_dt.timestamp() - _MEMORY_CLOCK_SLACK_SECONDS:
                 break
         memories = visible[offset:target_end]
     except Exception as e:
