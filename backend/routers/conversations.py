@@ -173,6 +173,8 @@ from utils.llm.conversation_processing import SummaryProviderError, generate_sum
 from utils.llm.gateway_error_contract import (
     BYOK_INVALID_KEY_ERROR_DETAIL,
     BYOK_QUOTA_ERROR_DETAIL,
+    RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
+    RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS,
     reprocess_not_completed_http_exception,
     reprocess_request_budget_http_exception,
 )
@@ -830,11 +832,19 @@ def process_in_progress_conversation(
     else:
         cut_id = v3_manual_cuts.record_end(uid, ended_at=end_time, live_tail=live_tail)
     owner = (checkpoint or {}).get('conversation_id')
-    conversation = (
-        _get_valid_conversation_by_id(uid, owner, allow_recording=True)
-        if owner
-        else retrieve_in_progress_conversation(uid)
-    )
+    try:
+        conversation = (
+            _get_valid_conversation_by_id(uid, owner, allow_recording=True)
+            if owner
+            else retrieve_in_progress_conversation(uid)
+        )
+    except ConversationMarkersUnavailable as exc:
+        # The cut above is stored; the app sends the same End again on this answer.
+        raise HTTPException(
+            status_code=503,
+            detail=RETRYABLE_CONVERSATION_PROCESSING_ERROR_DETAIL,
+            headers={'Retry-After': RETRYABLE_CONVERSATION_PROCESSING_RETRY_AFTER_SECONDS},
+        ) from exc
     # Experiment end_open_conversation: with the End's live words go the recording attributes a conversation is
     # built with, so the builder can write the ended conversation before any stored text lands
     # (utils/conversations/v3/end_record.py). Off, or with no live words, nothing is written.
@@ -1411,13 +1421,14 @@ def _validate_reprocess_app_selection(uid: str, app_id: str) -> App:
     # seam (backend/docs/test_isolation.md) loads this router bare to test pure request
     # validation. A module-level import would make those suites stub a graph they never call.
     from database.apps import get_app_by_id_db
-    from utils.apps import get_available_app_model_by_id, is_user_app_enabled
+    from utils.apps import get_available_app_model_by_id, is_app_creator_deletion_blocked, is_user_app_enabled
     from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
 
     if app_id == DEFAULT_SUMMARY_APP_ID:
         return default_summary_app()
 
-    if get_app_by_id_db(app_id) is None:
+    raw_app = get_app_by_id_db(app_id)
+    if raw_app is None or is_app_creator_deletion_blocked(raw_app):
         raise HTTPException(status_code=404, detail='App not found')
 
     app = get_available_app_model_by_id(app_id, uid)
@@ -1628,21 +1639,14 @@ def get_conversations(
         )
         if home_cutoff_at is not None:
             read_mode = 'indexed'
+            index_read = dict(limit=limit, cutoff_at=home_cutoff_at, cursor_page=page, **options, **read_options)
             try:
-                raw = conversations_db.get_home_hybrid_conversations(
-                    uid,
-                    limit=limit,
-                    cutoff_at=home_cutoff_at,
-                    cursor=page_cursor,
-                    cursor_page=page,
-                    **options,
-                    **read_options,
-                )
-                return raw, page.copy(), show_held
+                raw = conversations_db.get_home_hybrid_conversations(uid, cursor=page_cursor, **index_read)
             except conversations_db.HomeCursorInvalid:
-                # Expired, tampered, or issued under another cutoff: restart at page one.
-                home_cutoff_at = None
-                page_offset, page_cursor = 0, None
+                # Expired, tampered, or issued under another cutoff: answer page one, still indexed. The app
+                # adds its rows and takes its cursor. Told `legacy`, released apps go on sending the refused one.
+                raw = conversations_db.get_home_hybrid_conversations(uid, cursor=None, **index_read)
+            return raw, page.copy(), show_held
         read_mode = 'legacy'
         if v3_home and home_visibility_index.audit_enabled(uid):
             audit_cutoff_at = home_visibility_index.cutoff(uid)

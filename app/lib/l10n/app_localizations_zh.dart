@@ -13062,6 +13062,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get paywallTrialBrand => 'Omi Pro';
 
   @override
+  String get paywallPhoneCallsHeadline => '用 Omi 录制您的电话通话';
+
+  @override
   String get paywallTrialHeadline => '您的免费试用这样运作。';
 
   @override
