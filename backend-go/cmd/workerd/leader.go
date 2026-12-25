@@ -17,10 +17,11 @@ import (
 // space is distinct from queue's bigint keys and batchshadowd's 1651733352). A dead
 // connection or a failed probe frees the lock and the replica stops reporting at once.
 type leader struct {
-	dsn  string
-	mu   sync.Mutex
-	conn *pgx.Conn
-	held bool
+	dsn      string
+	recovery bool
+	mu       sync.Mutex
+	conn     *pgx.Conn
+	held     bool
 }
 
 const leaderLockClass, leaderLockObject = 1651733353, 1
@@ -41,8 +42,12 @@ func (l *leader) Acquire(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
+	object := leaderLockObject
+	if l.recovery {
+		object++
+	}
 	var locked bool
-	if err := conn.QueryRow(bound, "SELECT pg_try_advisory_lock($1,$2)", leaderLockClass, leaderLockObject).Scan(&locked); err != nil || !locked {
+	if err := conn.QueryRow(bound, "SELECT pg_try_advisory_lock($1,$2)", leaderLockClass, object).Scan(&locked); err != nil || !locked {
 		closeConn(ctx, conn)
 		return false
 	}
