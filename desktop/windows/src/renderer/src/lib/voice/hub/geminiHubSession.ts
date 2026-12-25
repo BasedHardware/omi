@@ -21,7 +21,6 @@ import {
   type HubProvider,
   type HubSessionOptions
 } from './hubSession'
-import { GEMINI_LIVE_MODEL } from '../tokenMint'
 import type { VoiceToolDeclaration } from '../../../../../shared/types'
 import { sanitizeGeminiToolSchema } from './geminiToolSchema'
 
@@ -59,7 +58,7 @@ export class GeminiHubSession extends BaseHubSession {
     // Charon voice, sliding-window context compression, tool declarations.
     return {
       setup: {
-        model: GEMINI_LIVE_MODEL,
+        model: this.model,
         generationConfig: {
           responseModalities: ['AUDIO'],
           temperature: 0.3,

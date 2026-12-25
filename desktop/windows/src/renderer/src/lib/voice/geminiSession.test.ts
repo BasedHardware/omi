@@ -59,7 +59,12 @@ describe('createGeminiMessageHandler barge-in gate', () => {
   beforeEach(() => {
     player = makePlayer()
     cb = makeCb()
-    handle = createGeminiMessageHandler({ isStopped: () => false, getPlayer: () => player, cb })
+    handle = createGeminiMessageHandler({
+      isStopped: () => false,
+      getPlayer: () => player,
+      model: 'm',
+      cb
+    })
   })
 
   it('REGRESSION: drops the interrupted generation trailing audio, resumes on the next turn', () => {
@@ -122,7 +127,12 @@ describe('createGeminiMessageHandler barge-in gate', () => {
 
   it('ignores messages once the session is stopped', () => {
     let stopped = false
-    const h = createGeminiMessageHandler({ isStopped: () => stopped, getPlayer: () => player, cb })
+    const h = createGeminiMessageHandler({
+      isStopped: () => stopped,
+      getPlayer: () => player,
+      model: 'm',
+      cb
+    })
     stopped = true
     h(audio('after-stop'))
     expect(player.enqueuePcm16).not.toHaveBeenCalled()

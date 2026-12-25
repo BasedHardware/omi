@@ -45,8 +45,39 @@ async def test_openai_mint_returns_ephemeral_token_and_persists_no_secret(monkey
     response = await desktop_realtime.mint_session(desktop_realtime.MintRequest(provider="openai"), "user-1")
 
     assert response.status_code == 200
-    assert json.loads(response.body) == {"provider": "openai", "token": "ek_secret", "expires_at": "123"}
+    assert json.loads(response.body) == {
+        "provider": "openai",
+        "token": "ek_secret",
+        "model": "gpt-realtime-2",
+        "expires_at": "123",
+    }
     assert persisted["args"] == ("user-1", "ek_secret", "openai", "gpt-realtime-2", "123")
+
+
+@pytest.mark.asyncio
+async def test_gemini_mint_names_the_model_the_client_must_connect_with(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "platform-key")
+    monkeypatch.setattr(
+        desktop_realtime.httpx,
+        "AsyncClient",
+        lambda **_: _Client(httpx.Response(200, json={"name": "auth_tokens/synthetic"})),
+    )
+    persisted = {}
+
+    async def persist(*args):
+        persisted["args"] = args
+
+    async def run(_executor, function, *_args, **_kwargs):
+        assert function is desktop_realtime.enforce_desktop_chat_quota
+
+    monkeypatch.setattr(desktop_realtime, "_persist_session", persist)
+    monkeypatch.setattr(desktop_realtime, "run_blocking", run)
+
+    response = await desktop_realtime.mint_session(desktop_realtime.MintRequest(provider="gemini"), "user-1")
+
+    body = json.loads(response.body)
+    assert body["token"] == "auth_tokens/synthetic"
+    assert body["model"] == persisted["args"][3] == "models/gemini-3.1-flash-live-preview"
 
 
 @pytest.mark.asyncio

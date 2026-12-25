@@ -15,9 +15,7 @@ vi.mock('../firebase', () => ({ auth: { currentUser: { uid: 'u1', displayName: '
 vi.mock('../apiClient', () => ({ omiApi: { get } }))
 vi.mock('./tokenMint', () => ({
   mintRealtimeToken,
-  MintError: class MintError extends Error {},
-  OPENAI_REALTIME_MODEL: 'test-openai',
-  GEMINI_LIVE_MODEL: 'test-gemini'
+  MintError: class MintError extends Error {}
 }))
 vi.mock('./usageReport', () => ({ reportRealtimeUsage: vi.fn() }))
 vi.mock('./openaiSession', () => ({ startOpenAiSession }))
@@ -34,7 +32,7 @@ beforeEach(() => {
   get.mockReset()
   startOpenAiSession.mockReset().mockResolvedValue(handle)
   startGeminiSession.mockReset().mockResolvedValue(handle)
-  mintRealtimeToken.mockReset().mockResolvedValue({ token: 't' })
+  mintRealtimeToken.mockReset().mockResolvedValue({ token: 't', model: 'm' })
   resetAboutUserCard()
   localStorage.clear()
   setPreferences({ voiceLanguages: undefined })
@@ -50,7 +48,8 @@ describe('startVoiceSession — system instruction', () => {
     get.mockReturnValue(new Promise(() => {}))
     await startVoiceSession('openai')
     expect(startOpenAiSession).toHaveBeenCalledTimes(1)
-    const { instructions } = startOpenAiSession.mock.calls[0][0]
+    const { instructions, model } = startOpenAiSession.mock.calls[0][0]
+    expect(model).toBe('m')
     expect(instructions).toContain('You are Omi, a fast spoken-voice assistant')
     expect(instructions).toContain('Current local datetime:')
     // Nothing cached yet → no card, rather than a card that falsely claims Omi

@@ -198,6 +198,7 @@ async function warmedSession() {
   const sock = makeControllableSocket()
   const session = new TestHubSession({
     token: 'tok',
+    model: 'server-model',
     instructions: 'instr',
     socketFactory: sock.factory,
     playerFactory: async () => noopPlayer
@@ -247,6 +248,7 @@ describe('BaseHubSession.ensureWarm — connect/setup timeout', () => {
     const errors: { message: string; retryable: boolean }[] = []
     const session = new TestHubSession({
       token: 'tok',
+      model: 'server-model',
       instructions: 'instr',
       socketFactory: sock.factory,
       playerFactory: async () => noopPlayer,

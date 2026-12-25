@@ -116,7 +116,7 @@ func (p Ports) session(ctx context.Context, c apix.Call, in apix.Input) (apix.Ou
 	if s.Token == nil {
 		return response(problem(502, "provider_mint_transport_error", missing, "", true))
 	}
-	body := object{"provider": r.Provider, "token": *s.Token}
+	body := object{"provider": r.Provider, "token": *s.Token, "model": r.Model}
 	if r.Provider == "openai" && s.Expiry != nil {
 		raw, e := json.Marshal(s.Expiry)
 		if e != nil {

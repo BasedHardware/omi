@@ -17,6 +17,16 @@ describe('mintRealtimeToken — request shape', () => {
       expect.objectContaining({ __sessionPreserving: true })
     )
   })
+
+  it('takes the model from the server and falls back only when an older server names none', async () => {
+    vi.mocked(desktopApi.post).mockResolvedValue({ data: { token: 'ek_x', model: 'next-model' } })
+    expect((await mintRealtimeToken('openai')).model).toBe('next-model')
+    expect((await mintRealtimeToken('gemini')).model).toBe('next-model')
+
+    vi.mocked(desktopApi.post).mockResolvedValue({ data: { token: 'ek_x' } })
+    expect((await mintRealtimeToken('openai')).model).toBe('gpt-realtime-2')
+    expect((await mintRealtimeToken('gemini')).model).toBe('models/gemini-3.1-flash-live-preview')
+  })
 })
 
 describe('classifyMintFailure', () => {

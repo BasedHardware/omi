@@ -281,15 +281,14 @@ actor APIClient {
   }
 
   /// Phase 2 realtime hub: ask the backend to mint a short-lived ephemeral token
-  /// for `provider` ("openai"|"gemini"). The backend gates on auth + paywall.
+  /// for `provider` ("openai"|"gemini"), with the model it chose. The backend gates on auth + paywall.
   /// Credential failures are typed so the hub can recover deterministically instead
   /// of treating every failure as a silent fallback.
   func mintRealtimeToken(
     provider: String,
     expectedOwnerID: String,
     customBaseURL: String? = nil
-  ) async throws -> String {
-    struct Resp: Decodable { let token: String }
+  ) async throws -> HubAuth {
     let base = customBaseURL ?? rustBackendURL
     guard !base.isEmpty else {
       throw CredentialHealthError.backendTransient(
@@ -338,8 +337,11 @@ actor APIClient {
     provider: RealtimeHubProvider?,
     authPolicy: RequestAuthPolicy,
     retriedAuth: Bool
-  ) async throws -> String {
-    struct Resp: Decodable { let token: String }
+  ) async throws -> HubAuth {
+    struct Resp: Decodable {
+      let token: String
+      let model: String?  // absent from an older server
+    }
     try validateExpectedOwner(authPolicy)
     let (data, response) = try await session.data(for: request)
     try validateExpectedOwner(authPolicy)
@@ -359,13 +361,13 @@ actor APIClient {
         throw CredentialHealthError.requiresLogin(message: "Please sign in again to use voice responses.")
       }
       do {
-        let token = try await performRealtimeMintRequest(
+        let auth = try await performRealtimeMintRequest(
           retry,
           provider: provider,
           authPolicy: authPolicy,
           retriedAuth: true)
         log("CredentialHealth: context=realtime_mint_auth_retry failure_class=retry_succeeded")
-        return token
+        return auth
       } catch let error as RealtimeTokenMintError {
         throw error
       } catch let error as CredentialHealthError {
@@ -400,7 +402,7 @@ actor APIClient {
       throw CredentialHealthError.backendTransient(
         statusCode: httpResponse.statusCode, message: "Realtime token was empty.")
     }
-    return resp.token
+    return .ephemeral(resp.token, model: resp.model)
   }
 
   /// Report a managed realtime turn's token usage so the backend can price it and record

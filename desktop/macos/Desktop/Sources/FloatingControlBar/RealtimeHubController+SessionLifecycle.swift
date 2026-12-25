@@ -443,9 +443,9 @@ extension RealtimeHubController {
     log("RealtimeHub: minting ephemeral \(provider.displayName) token (managed)")
     Task { [weak self] in
       guard let self else { return }
-      let token: String
+      let auth: HubAuth
       do {
-        token = try await APIClient.shared.mintRealtimeToken(
+        auth = try await APIClient.shared.mintRealtimeToken(
           provider: providerParam,
           expectedOwnerID: ownerID)
       } catch let error as RealtimeTokenMintError {
@@ -534,7 +534,7 @@ extension RealtimeHubController {
       }
       self.startSession(
         provider: provider,
-        auth: .ephemeral(token),
+        auth: auth,
         ownerScope: ownerScope)
     }
   }
@@ -1459,9 +1459,9 @@ extension RealtimeHubController {
         self.ensureWarm()
         return
       }
-      let token: String
+      let auth: HubAuth
       do {
-        token = try await APIClient.shared.mintRealtimeToken(
+        auth = try await APIClient.shared.mintRealtimeToken(
           provider: providerParam,
           expectedOwnerID: ownerID)
       } catch let error as RealtimeTokenMintError {
@@ -1562,7 +1562,7 @@ extension RealtimeHubController {
       guard self.releaseMint(generation: mintGeneration, ownerScope: ownerScope) else { return }
       self.startReplacementSessionForBargeIn(
         provider: provider,
-        auth: .ephemeral(token),
+        auth: auth,
         ownerScope: ownerScope)
     }
   }

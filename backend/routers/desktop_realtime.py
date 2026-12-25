@@ -25,6 +25,7 @@ _OPENAI_CLIENT_SECRETS_URL = "https://api.openai.com/v1/realtime/client_secrets"
 # Leftover AI Studio Live token mint. Vertex Live is not wired here; this is
 # not the $1k/day Flash text bill. See backend/docs/vertex-pt-flash.md.
 _GEMINI_AUTH_TOKENS_URL = "https://generativelanguage.googleapis.com/v1alpha/auth_tokens"
+# Desktop apps connect with the model named in the mint answer, so changing it here changes it for them.
 _OPENAI_REALTIME_MODEL = "gpt-realtime-2"
 _GEMINI_LIVE_MODEL = "models/gemini-3.1-flash-live-preview"
 _SESSION_START_WINDOW_MIN = 2
@@ -201,7 +202,12 @@ async def mint_session(request: MintRequest, uid: str = Depends(get_current_user
         expires_at = json.dumps(data["expires_at"], separators=(",", ":")) if data and "expires_at" in data else None
         await _persist_session(uid, token, "openai", _OPENAI_REALTIME_MODEL, expires_at or "")
         return JSONResponse(
-            {"provider": "openai", "token": token, **({"expires_at": expires_at} if expires_at is not None else {})}
+            {
+                "provider": "openai",
+                "token": token,
+                "model": _OPENAI_REALTIME_MODEL,
+                **({"expires_at": expires_at} if expires_at is not None else {}),
+            }
         )
     if request.provider == "gemini":
         key = os.getenv("GEMINI_API_KEY", "").strip()
@@ -224,7 +230,9 @@ async def mint_session(request: MintRequest, uid: str = Depends(get_current_user
                 502, "provider_mint_transport_error", "gemini mint: no token name in response", retryable=True
             )
         await _persist_session(uid, token, "gemini", _GEMINI_LIVE_MODEL, expires_at)
-        return JSONResponse({"provider": "gemini", "token": token, "expires_at": expires_at})
+        return JSONResponse(
+            {"provider": "gemini", "token": token, "model": _GEMINI_LIVE_MODEL, "expires_at": expires_at}
+        )
     return _error(400, "bad_provider", 'provider must be "openai" or "gemini"')
 
 

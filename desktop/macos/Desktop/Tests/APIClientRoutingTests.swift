@@ -546,6 +546,16 @@ final class APIClientRoutingTests: XCTestCase {
     XCTAssertNotEqual(base, rust)
   }
 
+  func testRealtimeHubUsesTheModelNamedByTheMintAnswer() {
+    XCTAssertEqual(HubAuth.ephemeral("t", model: "server-model").serverModelID, "server-model")
+    // Gemini names carry a prefix the setup frame adds back.
+    XCTAssertEqual(HubAuth.ephemeral("t", model: "models/server-model").serverModelID, "server-model")
+    // An older server names none, and a BYOK key has no mint answer.
+    XCTAssertNil(HubAuth.ephemeral("t").serverModelID)
+    XCTAssertNil(HubAuth.ephemeral("t", model: "").serverModelID)
+    XCTAssertNil(HubAuth.byokKey("k").serverModelID)
+  }
+
   func testRealtimeMintStructuredFailurePreservesDiagnostics() async throws {
     let previousOwner = UserDefaults.standard.object(forKey: .authUserId)
     let previousOverride = UserDefaults.standard.object(forKey: .automationOwnerOverride)

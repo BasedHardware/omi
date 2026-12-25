@@ -14,7 +14,6 @@ import { acquireMicStream } from '../audio'
 import { makePipelineHandle } from '../capture/pipelineHandle'
 import { createPcmPipeline as createWorkletPipeline } from '../capture/pcmPipeline'
 import { createVoicePlayer, int16ToBase64, base64ToBytes, type VoicePlayer } from './pcmPlayer'
-import { GEMINI_LIVE_MODEL } from './tokenMint'
 import { mapGeminiUsage, usageDelta, usageTotal, type RealtimeUsageBody } from './usageReport'
 import { type ProviderSessionCallbacks, type ProviderSessionHandle } from './providerSession'
 
@@ -29,9 +28,10 @@ const UPLINK_FRAME_SAMPLES = 1024
 export function createGeminiMessageHandler(deps: {
   isStopped: () => boolean
   getPlayer: () => VoicePlayer | null
+  model: string
   cb: ProviderSessionCallbacks
 }): (msg: LiveServerMessage) => void {
-  const { isStopped, getPlayer, cb } = deps
+  const { isStopped, getPlayer, model, cb } = deps
   let turnText = ''
   let turnSeq = 0
   // Gemini's usageMetadata is a RUNNING total re-sent across messages — report
@@ -74,7 +74,7 @@ export function createGeminiMessageHandler(deps: {
       if (text.trim()) cb.onUtterance(`gemini-turn-${turnSeq++}`, text)
     }
     if (msg.usageMetadata) {
-      const cumulative = mapGeminiUsage(msg.usageMetadata, GEMINI_LIVE_MODEL)
+      const cumulative = mapGeminiUsage(msg.usageMetadata, model)
       const delta = usageDelta(cumulative, lastUsage)
       lastUsage = cumulative
       if (usageTotal(delta) > 0) cb.onUsage(delta)
@@ -84,6 +84,8 @@ export function createGeminiMessageHandler(deps: {
 
 export async function startGeminiSession(args: {
   authToken: string
+  /** The model the server minted the token for. */
+  model: string
   /** The assembled per-session system instruction (systemInstruction.ts). */
   instructions: string
   sinkId?: string
@@ -134,7 +136,7 @@ export async function startGeminiSession(args: {
     })
 
     session = await ai.live.connect({
-      model: GEMINI_LIVE_MODEL,
+      model: args.model,
       config: {
         responseModalities: [Modality.AUDIO],
         systemInstruction: args.instructions,
@@ -145,6 +147,7 @@ export async function startGeminiSession(args: {
         onmessage: createGeminiMessageHandler({
           isStopped: () => stopped,
           getPlayer: () => player,
+          model: args.model,
           cb
         }),
         onerror: (e: ErrorEvent) => fail(`Gemini live error: ${e.message || 'socket error'}`, true),

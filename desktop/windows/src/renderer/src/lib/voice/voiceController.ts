@@ -19,7 +19,7 @@ import {
 } from './sessionMachine'
 import { EchoGate, isHeadsetOutput } from './echoGate'
 import { GATE_REASSERT_MS } from '../../capture/assistantGate'
-import { mintRealtimeToken, MintError } from './tokenMint'
+import { mintRealtimeToken, MintError, type MintedToken } from './tokenMint'
 import { refreshIfStale, resolveEffectiveVoiceProvider } from './autoModelSelector'
 import { getAboutUserCard, refreshAboutUserCard } from './aboutUser'
 import { buildVoiceSystemInstruction } from './systemInstruction'
@@ -290,10 +290,10 @@ export async function startVoiceSession(preferred?: VoiceProvider): Promise<void
 
   // Mint, falling back to the other lane when THIS provider is down/unconfigured.
   let provider = preferredProvider
-  let token: string
+  let minted: MintedToken
   try {
     try {
-      token = (await mintRealtimeToken(provider)).token
+      minted = await mintRealtimeToken(provider)
     } catch (e) {
       const failure = e instanceof MintError ? e.failure : null
       if (!failure?.tryOtherProvider) throw e
@@ -307,7 +307,7 @@ export async function startVoiceSession(preferred?: VoiceProvider): Promise<void
       })
       provider = other
       if (mySeq === startSeq) dispatch({ type: 'provider-changed', provider })
-      token = (await mintRealtimeToken(provider)).token
+      minted = await mintRealtimeToken(provider)
     }
   } catch (e) {
     if (mySeq !== startSeq) return // user stopped while minting
@@ -338,14 +338,16 @@ export async function startVoiceSession(preferred?: VoiceProvider): Promise<void
     session =
       provider === 'openai'
         ? await startOpenAiSession({
-            clientSecret: token,
+            clientSecret: minted.token,
+            model: minted.model,
             instructions,
             onSpeakers: !headset,
             sinkId: sinkId || undefined,
             cb
           })
         : await startGeminiSession({
-            authToken: token,
+            authToken: minted.token,
+            model: minted.model,
             instructions,
             sinkId: sinkId || undefined,
             cb

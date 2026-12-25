@@ -86,7 +86,7 @@ function harness(fetchSeed?: () => Promise<SeedSnapshot>) {
   let seq = 0
   const controller = new HubController({
     fetchSeed,
-    mintToken: async () => 'ek_token',
+    mintToken: async () => ({ token: 'ek_token', model: 'server-model' }),
     createSession: (spec) => {
       const s = new FakeSession(`${SID}-${++seq}` as VoiceSessionID, spec.instructions, spec.events)
       sessions.push(s)

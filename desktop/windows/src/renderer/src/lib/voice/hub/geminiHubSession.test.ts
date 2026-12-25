@@ -93,6 +93,7 @@ function harness(
   }
   const session = new GeminiHubSession({
     token: 'auth_tokens/x',
+    model: 'models/server-gemini-model',
     instructions: 'INSTR',
     events,
     socketFactory,
@@ -134,6 +135,7 @@ describe('GeminiHubSession — warm config', () => {
     await tick()
     h.getSocket().spec.onOpen()
     const setup = h.getSocket().frames()[0].setup as Json
+    expect(setup.model).toBe('models/server-gemini-model')
     const ric = setup.realtimeInputConfig as Json
     const aad = ric.automaticActivityDetection as Json
     expect(aad.disabled).toBe(true)
@@ -265,6 +267,7 @@ describe('GeminiHubSession — warm config', () => {
     let openaiSocket: FakeSocket | undefined
     const oSession = new OpenAiHubSession({
       token: 'tok',
+      model: 'server-openai-model',
       instructions: 'instr',
       socketFactory: (spec) => {
         openaiSocket = new FakeSocket(spec)

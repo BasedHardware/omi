@@ -26,7 +26,6 @@ import {
   type HubProvider,
   type HubSessionOptions
 } from './hubSession'
-import { OPENAI_REALTIME_MODEL } from '../tokenMint'
 
 export class OpenAiHubSession extends BaseHubSession {
   readonly provider: HubProvider = 'openai'
@@ -61,7 +60,7 @@ export class OpenAiHubSession extends BaseHubSession {
 
   protected connectSpec(): { url: string; protocols?: string[] } {
     return {
-      url: `wss://api.openai.com/v1/realtime?model=${OPENAI_REALTIME_MODEL}`,
+      url: `wss://api.openai.com/v1/realtime?model=${encodeURIComponent(this.model)}`,
       protocols: ['realtime', `openai-insecure-api-key.${this.token}`]
     }
   }

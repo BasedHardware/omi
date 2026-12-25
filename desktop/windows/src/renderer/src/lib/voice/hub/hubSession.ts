@@ -193,6 +193,8 @@ export const HUB_WARM_TIMEOUT_MS = 10_000
 export type HubSessionOptions = {
   /** Ephemeral token minted by the backend (managed users — Windows path). */
   token: string
+  /** The model the server minted the token for. */
+  model: string
   /** Assembled per-session system instruction (A9). */
   instructions: string
   /** Output device for spoken audio ('' / undefined = system default). */
@@ -237,6 +239,7 @@ export abstract class BaseHubSession implements HubSession {
 
   protected readonly instructions: string
   protected readonly token: string
+  protected readonly model: string
   protected readonly tools: VoiceToolDeclaration[]
   private readonly events: HubSessionEvents
   private readonly socketFactory: HubSocketFactory
@@ -270,6 +273,7 @@ export abstract class BaseHubSession implements HubSession {
   constructor(opts: HubSessionOptions) {
     this.instructions = opts.instructions
     this.token = opts.token
+    this.model = opts.model
     this.tools = opts.tools ?? []
     this.events = opts.events ?? {}
     this.socketFactory = opts.socketFactory ?? defaultSocketFactory
