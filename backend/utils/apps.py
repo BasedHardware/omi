@@ -640,6 +640,22 @@ _UNREAD_APP_FIELDS = (
 )
 
 
+def _without_server_details(app: App) -> App:
+    """An app as anyone but its author sees it: without the address of its server or that server's last error."""
+    hidden: Dict[str, Any] = {'disabled_error': None}
+    if app.external_integration and app.external_integration.webhook_url:
+        # Empty, not null: older phone builds cannot read an integration whose address is null.
+        hidden['external_integration'] = app.external_integration.model_copy(update={'webhook_url': ''})
+    return app.model_copy(update=hidden)
+
+
+def app_list_item(app: App, viewer_uid: Optional[str]) -> Dict[str, Any]:
+    """One app in a list, as this person may see it. viewer_uid is None when nobody is signed in."""
+    if viewer_uid is None or app.uid != viewer_uid:
+        app = _without_server_details(app)
+    return normalize_app_numeric_fields(app.to_reduced_dict())
+
+
 def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
     """The whole App one signed-in person may read, or None if there is none for them.
 
@@ -657,6 +673,7 @@ def app_for_viewer(record: Optional[Dict[str, Any]], uid: str) -> Optional[App]:
     if app.uid != uid:
         if app.private or not app.approved:
             return None
+        app = _without_server_details(app)
         hidden['memory_prompt'] = None
         hidden['reviews'] = reviews_for_viewer(app.reviews, app_id=app.id, app_owner_uid=app.uid, viewer_uid=uid)
         if app.persona_prompt and omi_writes_prompt(record):
@@ -1588,7 +1605,11 @@ def filter_apps_by_capability(apps: List[App], capability: str) -> List[App]:
 
 
 def build_capability_groups_response(
-    grouped_apps: Dict[str, List[App]], capabilities: List[Dict[str, Any]], offset: int, limit: int
+    grouped_apps: Dict[str, List[App]],
+    capabilities: List[Dict[str, Any]],
+    offset: int,
+    limit: int,
+    viewer_uid: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Build the groups response for v2/apps endpoint grouped by capability."""
     id_to_title: Dict[Any, Any] = {c['id']: c['title'] for c in capabilities}
@@ -1613,7 +1634,7 @@ def build_capability_groups_response(
                     'id': capability_id,
                     'title': id_to_title.get(capability_id, capability_id.title().replace('_', ' ')),
                 },
-                'data': [normalize_app_numeric_fields(app.to_reduced_dict()) for app in page],
+                'data': [app_list_item(app, viewer_uid) for app in page],
                 'pagination': build_pagination_metadata(total, offset, limit, capability_id),
             }
         )
@@ -1707,7 +1728,7 @@ def group_capability_apps_by_category(apps: List[App], capability_id: str) -> Di
 
 
 def build_capability_category_groups_response(
-    grouped_apps: Dict[str, List[App]], capability_id: str
+    grouped_apps: Dict[str, List[App]], capability_id: str, viewer_uid: Optional[str] = None
 ) -> List[Dict[str, Any]]:
     """Build response for capability apps grouped by category."""
     master_categories = get_master_categories_list(capability_id)
@@ -1735,7 +1756,7 @@ def build_capability_category_groups_response(
                     'id': category_id,
                     'title': title,
                 },
-                'data': [normalize_app_numeric_fields(app.to_reduced_dict()) for app in apps],
+                'data': [app_list_item(app, viewer_uid) for app in apps],
                 'count': len(apps),
             }
         )
