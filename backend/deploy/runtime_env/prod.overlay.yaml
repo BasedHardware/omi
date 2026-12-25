@@ -2804,6 +2804,7 @@ overlay:
           BATCH_PIPELINE_API_URL:
             value: 'https://backend-sync-hhibjajaja-uc.a.run.app'
             category: service_discovery
+          BUCKET_PRIVATE_CLOUD_SYNC: {value: omi-private-cloud-sync, category: storage_retention}
           BUCKET_BATCH_PIPELINE:
             value: based-hardware-batch-pipeline-staging
           AUDIO_ARCHIVE_PERCENT:

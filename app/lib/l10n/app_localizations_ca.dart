@@ -3249,6 +3249,10 @@ class AppLocalizationsCa extends AppLocalizations {
   String get public => 'Públic';
 
   @override
+  String get transcriptEditLimitReached =>
+      'Aquesta transcripció ha arribat al límit d\'edicions. El canvi no s\'ha desat.';
+
+  @override
   String get failedToSaveCheckConnection => 'Error en desar. Comprova la connexió.';
 
   @override
