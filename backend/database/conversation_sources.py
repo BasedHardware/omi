@@ -1,12 +1,18 @@
 """Check explicit conversation references on bounded pages of derived records."""
 
 import json
+import re
 from collections.abc import Mapping
 from typing import TypeVar
 
 from database.conversation_markers import deleted_ids
 
 T = TypeVar('T')
+
+# A stored tool call keeps its input and output as text that can be cut anywhere, so it cannot be parsed.
+_TOOL_IDS = re.compile(
+    r'(?:source|conversation)_?ids?[\\"\s:\[]+([^\\"/\s,\]}]+)|\b([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\b', re.I
+)
 
 
 def _field(row, name):
@@ -67,6 +73,16 @@ def _public_sources(row):
             yield _field(entry, 'conversationId')
             if _field(entry, 'referenceKind') == 'conversation':
                 yield _field(entry, 'sourceID')
+
+
+def _tool_call_ids(row):
+    """Ids a Mac tool call mentions. Some belong to a memory or a task."""
+    for container in _block_containers(row):
+        for block in container['content_blocks']:
+            if _field(block, 'type') == 'toolCall':
+                for text in (_field(block, 'inputDetails'), _field(block, 'output')):
+                    if isinstance(text, str):
+                        yield from (named or bare for named, bare in _TOOL_IDS.findall(text))
 
 
 def memory_conversation_ids(row):
@@ -137,17 +153,44 @@ class SourceRemoved(LookupError):
     """A message refers to a conversation its owner has deleted."""
 
 
+def _source_removed(uid: str, named: set[str], mentioned: set[str], *, client) -> bool:
+    """Whether a conversation behind a public answer is gone, by its own marker or through a merge.
+
+    A merge removes a source or points it at the merged conversation, and marks neither. An id a tool
+    call only mentions may not be a conversation, so its missing row proves nothing.
+    """
+    conversations = client.collection('users').document(uid).collection('conversations')
+    required, ids, seen = set(named), named | mentioned, set()
+    while ids:
+        if deleted_ids(uid, ids, client=client):
+            return True
+        seen |= ids
+        merged_into = set()
+        refs = [conversations.document(key) for key in ids]
+        for doc in client.get_all(refs, field_paths=['deleted', 'sync_merged_into']):
+            row = (doc.to_dict() if doc.exists else None) or {}
+            if row.get('sync_merged_into'):
+                merged_into.add(row['sync_merged_into'])
+            elif row.get('deleted') or (not doc.exists and doc.id in required):
+                return True
+        required |= merged_into
+        ids = merged_into - seen
+    return False
+
+
 def filter_chat_sources(uid: str, messages: list[dict], *, client, public: bool = False) -> set[str]:
     """Preserve the answer while removing unavailable supplemental references."""
     ids = {key for msg in messages for key in memory_conversation_ids(msg) if isinstance(key, str) and key}
+    removed: set[str] = set()
     if public:
         ids.update(key for msg in messages for key in _public_sources(msg) if isinstance(key, str) and key)
         # A document id has no slash, so this names no conversation. Asking for its marker would always fail.
-        ids = {key for key in ids if '/' not in key}
-    removed = deleted_ids(uid, ids, client=client) if ids else set()
-    if removed and public:
-        # The text can quote the source, so removing the reference is not enough for a stranger.
-        raise SourceRemoved()
+        named = {key for key in ids if '/' not in key}
+        if _source_removed(uid, named, {key for msg in messages for key in _tool_call_ids(msg)}, client=client):
+            # The text can quote the source, so removing the reference is not enough for a stranger.
+            raise SourceRemoved()
+    elif ids:
+        removed = deleted_ids(uid, ids, client=client)
     hydrate = set()
     for msg in messages:
         if 'memories_id' in msg:

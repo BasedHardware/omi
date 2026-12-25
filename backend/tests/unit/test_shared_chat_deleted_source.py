@@ -49,6 +49,15 @@ MAC_RESOURCE = {
     'sourceID': 'deleted',
     'preview': 'What was said',
 }
+# What a Mac search returned, kept as text and cut at 2,000 characters on one of its two paths.
+FOUND = json.dumps({'sections': [{'name': 'conversations', 'items': [{'title': 'A talk', 'sourceId': 'deleted'}]}]})
+TOOL_CALL = {'type': 'toolCall', 'id': 'b', 'name': 'search_conversations', 'status': 'completed'}
+TOOL_CALLS = {
+    'tool-output': {**TOOL_CALL, 'output': FOUND},
+    'cut-tool-output': {**TOOL_CALL, 'output': FOUND[: FOUND.index('deleted') + len('deleted"')]},
+    'nested-tool-output': {**TOOL_CALL, 'output': json.dumps({'text': FOUND})},
+    'tool-input': {**TOOL_CALL, 'inputSummary': 'A talk', 'inputDetails': '{"conversation_id": "deleted"}'},
+}
 # Windows: useChat.ts stores the parsed evidence of knowledgeLedger.ts.
 WINDOWS_EVIDENCE = {
     'schemaVersion': 1,
@@ -71,6 +80,7 @@ KEPT_FOR_OWNER = {
         f'{name}-in-metadata': {'metadata': json.dumps({'content_blocks': [block]})}
         for name, block in MAC_BLOCKS.items()
     },
+    **{name: {'metadata': json.dumps({'content_blocks': [block]})} for name, block in TOOL_CALLS.items()},
     'edit-receipt': {'content_blocks': [EDIT_RECEIPT]},
     'attached-conversation': {'metadata': json.dumps({'resources': [MAC_RESOURCE]})},
     'windows-evidence': {'metadata': json.dumps({'evidence': WINDOWS_EVIDENCE})},
@@ -95,6 +105,9 @@ class Store(FakeFirestore):
             **references,
         }
 
+    def conversation(self, conversation_id, **fields):
+        self.docs[f'users/{UID}/conversations/{conversation_id}'] = {'id': conversation_id, **fields}
+
     def delete_conversation(self, conversation_id):
         self.docs[f'users/{UID}/deleted_conversations/{conversation_id}'] = {'id': conversation_id}
 
@@ -104,6 +117,8 @@ def store(monkeypatch):
     stream = FakeQuery.stream
     monkeypatch.setattr(FakeQuery, 'stream', lambda query: iter(stream(query)))  # as the Firestore client does
     fake = Store()
+    fake.conversation('live')
+    fake.conversation('also-live')
     monkeypatch.setattr(chat.chat_db, 'db', fake)
     monkeypatch.setattr(chat, 'account_deletion_blocks_user_work', lambda _uid: False)
     return fake
@@ -221,17 +236,41 @@ def test_an_unreadable_marker_shows_nothing(store, open_link, caplog):
     ]
 
 
-def test_a_merged_conversation_counts_as_deleted_only_with_its_own_marker(store, open_link):
-    store.docs[f'users/{UID}/conversations/merged-away'] = {'deleted': True, 'sync_merged_into': 'survivor'}
-    store.docs[f'users/{UID}/conversations/survivor'] = {'id': 'survivor'}
-    store.message('answer', memories_id=['merged-away'])
+def test_a_merged_source_follows_the_conversation_it_became(store, open_link):
+    store.conversation('first', deleted=True, sync_merged_into='second')
+    store.conversation('second', deleted=True, sync_merged_into='merged')
+    store.conversation('merged')
+    store.message('answer', memories_id=['first'])
 
     assert open_link('answer').json()['messages'] == [shown('answer')]
 
-    store.delete_conversation('merged-away')
+    store.delete_conversation('merged')
+    assert (open_link('answer').status_code, open_link('answer').json()) == (404, MISSING)
+
+
+@pytest.mark.parametrize(
+    'row',
+    [None, {'deleted': True}, {'deleted': True, 'sync_merged_into': 'erased'}],
+    ids=['erased-by-a-manual-merge', 'hidden', 'merged-into-an-erased-one'],
+)
+def test_a_source_that_is_gone_without_a_marker_closes_the_link(store, open_link, row):
+    if row:
+        store.conversation('source', **row)
+    store.message('answer', memories_id=['live', 'source'])
+
     response = open_link('answer')
 
     assert (response.status_code, response.json()) == (404, MISSING)
+
+
+def test_a_tool_call_may_mention_things_that_are_no_conversation(store, open_link):
+    memory = '5b2ff1c8-06a1-4c0e-9d1a-0c5a3f0a7b11'
+    store.message('answer', content_blocks=[{**TOOL_CALL, 'output': f'{{"sourceId": "a-task"}} {memory}'}])
+
+    assert open_link('answer').json()['messages'] == [shown('answer')]
+
+    store.delete_conversation(memory)
+    assert open_link('answer').status_code == 404
 
 
 def test_the_owner_still_reads_the_hidden_answer(store, open_link):
