@@ -40,17 +40,17 @@ func TestSyncUploadCaptureFacts(t *testing.T) {
 			t.Setenv("CONVERSATIONS_V3_STAGE", "all")
 			f := openUpload(t)
 			f.b.redis = redistest.Open(t, os.Getenv)
-			clear := func() {
+			unmark := func() {
 				if _, err := f.b.redis.Do(t.Context(), "DEL", marker); err != nil {
 					t.Fatal(err)
 				}
 			}
-			clear()
+			unmark()
 			if c.capable {
 				if _, err := f.b.redis.Do(t.Context(), "SET", marker, "1"); err != nil {
 					t.Fatal(err)
 				}
-				defer clear()
+				defer unmark()
 			}
 			if c.cohorts != nil {
 				f.put(t, "rollout_cohorts/"+uploadOwner, c.cohorts)

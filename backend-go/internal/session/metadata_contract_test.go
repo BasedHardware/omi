@@ -5,9 +5,9 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -47,11 +47,7 @@ const (
 
 func TestMetadataWritersSetWhatReadersUse(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
-	fields := map[string]string{} // JSON name to Go name
-	for f := range reflect.TypeFor[Metadata]().Fields() {
-		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-		fields[name] = f.Name
-	}
+	fields := metadataFields(t)
 	used := metadataReads(t, filepath.Join(root, "backend-go", "internal", "adapters", "batchconv"), fields)
 	for _, known := range []string{"Source", "V3", "ClientPlatform", "Language"} {
 		if !slices.Contains(used, known) {
@@ -59,9 +55,7 @@ func TestMetadataWritersSetWhatReadersUse(t *testing.T) {
 		}
 	}
 	writers := goWriters(t, root)
-	for path, set := range pythonWriters(t, root, fields) {
-		writers[path] = set
-	}
+	maps.Copy(writers, pythonWriters(t, root, fields))
 	for path, set := range writers {
 		omits, known := metadataWriters[path]
 		if !known {
@@ -83,6 +77,29 @@ func TestMetadataWritersSetWhatReadersUse(t *testing.T) {
 		}
 	}
 }
+
+// metadataFields maps the JSON name of each Metadata field to its Go name.
+func metadataFields(t *testing.T) map[string]string {
+	t.Helper()
+	fields := map[string]string{}
+	ast.Inspect(parseGo(t, "session.go"), func(n ast.Node) bool {
+		spec, ok := n.(*ast.TypeSpec)
+		if !ok || spec.Name.Name != "Metadata" {
+			return true
+		}
+		if body, ok := spec.Type.(*ast.StructType); ok {
+			for _, f := range body.Fields.List {
+				if tag := jsonName.FindStringSubmatch(f.Tag.Value); tag != nil {
+					fields[tag[1]] = f.Names[0].Name
+				}
+			}
+		}
+		return false
+	})
+	return fields
+}
+
+var jsonName = regexp.MustCompile(`json:"(\w+)`)
 
 func parseGo(t *testing.T, path string) *ast.File {
 	t.Helper()
@@ -136,15 +153,10 @@ func metadataReads(t *testing.T, dir string, fields map[string]string) []string 
 			if !ok || !names[s.Sel.Name] {
 				return true
 			}
-			switch x := s.X.(type) {
-			case *ast.SelectorExpr:
-				ok = x.Sel.Name == "Metadata"
-			case *ast.Ident:
-				ok = vars[x.Name]
-			default:
-				ok = false
-			}
-			if ok && !slices.Contains(used, s.Sel.Name) {
+			row, direct := s.X.(*ast.SelectorExpr)
+			v, local := s.X.(*ast.Ident)
+			read := direct && row.Sel.Name == "Metadata" || local && vars[v.Name]
+			if read && !slices.Contains(used, s.Sel.Name) {
 				used = append(used, s.Sel.Name)
 			}
 			return true
