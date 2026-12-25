@@ -258,6 +258,38 @@ def test_deleting_an_unfinished_merge_keeps_the_voices_of_what_it_was_merging(ta
     assert taught.store.rows == before and bucket.gone == [], 'the failed merge gives this conversation back'
 
 
+@pytest.mark.parametrize(
+    'donor_row', [None, {'deleted': True, 'sync_merged_into': 'a'}], ids=['merged_by_hand', 'joined']
+)
+def test_an_unfinished_merge_also_keeps_what_its_sources_had_absorbed(taught, bucket, delete_row, donor_row):
+    rows, conversations = taught.store.rows, taught.conversation_path[:-1]
+    del rows[taught.conversation_path]  # The first conversation is part of 'a' now.
+    if donor_row:
+        rows[taught.conversation_path] = donor_row
+    rows[(*conversations, 'a')] = {'id': 'a', 'status': 'merging'}
+    rows[(*conversations, 'b')] = {'id': 'b', 'status': 'merging'}
+    own = add_person(taught, 'own', ('merged', 'own.wav'), ('joined', 'joined.wav'))
+    bucket.files.add('joined.wav')
+    row = {
+        'sync_merged_from': ['joined'],
+        'external_data': {
+            'merge_metadata': {
+                'source_conversation_ids': ['a', 'b'],
+                'ancestor_conversation_ids': ['a', SOURCE, 'b'],
+            }
+        },
+    }
+    before = deepcopy(rows[taught.person_path])
+    delete_voice_samples_taught_from(UID, ['merged', 'joined'], **merge_conversations._merged_by_hand(row))
+    assert rows[taught.person_path] == before, "'a' comes back with everything it had absorbed"
+    assert_forgotten(taught, own)  # What was joined into the deleted conversation itself goes with it.
+
+    for source_id in ('a', 'b'):
+        rows[(*conversations, source_id)]['transcript_corrections_moved_to'] = 'merged'
+    delete_voice_samples_taught_from(UID, ['merged', 'joined'], **merge_conversations._merged_by_hand(row))
+    assert_forgotten(taught, taught.person_path)
+
+
 @pytest.mark.parametrize('field', [{'deleted': True}, {'transcript_corrections_moved_to': 'merged'}])
 def test_a_source_the_merge_has_taken_over_loses_its_voices(taught, bucket, delete_row, field):
     taught.store.rows[taught.conversation_path].update(field)
@@ -297,7 +329,9 @@ def test_a_delete_covers_every_conversation_merged_into_it(taught, monkeypatch, 
     }
     asked = []
     monkeypatch.setattr(
-        merge_conversations, 'delete_voice_samples_taught_from', lambda uid, ids: asked.append((uid, list(ids)))
+        merge_conversations,
+        'delete_voice_samples_taught_from',
+        lambda uid, ids, merge_sources, merge_ancestors: asked.append((uid, [*ids, *merge_sources, *merge_ancestors])),
     )
     merge_conversations.delete_conversation_with_sync_sources(UID, 'merged', conversation_row=row)
     assert [(uid, set(ids)) for uid, ids in asked] == [(UID, {'merged', 'first', 'older'})]

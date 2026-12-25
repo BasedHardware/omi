@@ -21,6 +21,7 @@ import uuid
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from enum import Enum
+from itertools import chain
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from google.api_core import exceptions as google_exceptions
@@ -1138,19 +1139,22 @@ def _delete_document(uid: str, conversation_id: str, merged_into: Optional[str],
         conversations_db.delete_conversation(uid, conversation_id)
 
 
-def _absorbed_ids(row: Dict) -> List[str]:
-    """Every conversation merged into this row. A voice sample names the one it was cut from."""
+def _merged_by_hand(row: Dict) -> Dict[str, List[str]]:
+    """What a merge made this row from. A voice sample names the conversation it was cut from."""
     merge = ((row.get('external_data') or {}).get('merge_metadata')) or {}
-    return [
-        *(row.get('sync_merged_from') or []),
-        *(merge.get('source_conversation_ids') or []),
-        *(merge.get('ancestor_conversation_ids') or []),
-    ]
+    return {
+        'merge_sources': merge.get('source_conversation_ids') or [],
+        'merge_ancestors': merge.get('ancestor_conversation_ids') or [],
+    }
 
 
 def _merge_ancestors(sources: List[Dict]) -> List[str]:
     """The sources of a merge and everything they had absorbed. Their own rows go when the merge ends."""
-    ids = dict.fromkeys(i for source in sources for i in (source['id'], *_absorbed_ids(source)))
+    ids: Dict[str, None] = {}
+    for source in sources:
+        merged = _merged_by_hand(source)
+        absorbed = (source.get('sync_merged_from') or [], merged['merge_sources'], merged['merge_ancestors'])
+        ids.update(dict.fromkeys([source['id'], *chain.from_iterable(absorbed)]))
     return list(ids)[:_MAX_ANCESTOR_IDS]
 
 
@@ -1187,7 +1191,8 @@ def delete_conversation_with_sync_sources(
                 merged_into=merged_into,
             )
     if not merged_into:  # a merge keeps the words, so it keeps the voices taught from them
-        delete_voice_samples_taught_from(uid, [conversation_id, *_absorbed_ids(row)])
+        joined_ids = row.get('sync_merged_from') or []
+        delete_voice_samples_taught_from(uid, [conversation_id, *joined_ids], **_merged_by_hand(row))
     _delete_document(uid, conversation_id, merged_into, merge_claim)
     record_survivor_deleted(uid, conversation_id, row)
 
