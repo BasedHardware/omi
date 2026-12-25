@@ -117,6 +117,7 @@ func (c Card) Has(token string) int { return strings.Count(c.Text, token) }
 // UploadState is what the phone reads about one piece.
 type UploadState struct {
 	Busy, Failed, Missing bool
+	Shared                bool // one state for several pieces, so Failed may mean another one
 }
 
 // View is everything a person or phone can see once the system is quiet.
@@ -125,11 +126,6 @@ type View struct {
 	Uploads map[[2]int]UploadState
 	// Again is the view after every piece that did not fail was sent once more.
 	Again *View
-}
-
-// Lacks reports that no card shows the token.
-func (v View) Lacks(token string) bool {
-	return !slices.ContainsFunc(v.Cards, func(c Card) bool { return c.Has(token) > 0 })
 }
 
 // Broken is one promise that does not hold.
@@ -184,10 +180,24 @@ func seen(v View, token string) (count int, cards []Card) {
 	return count, cards
 }
 
+// shown counts where a person can read a piece. Once they have named a speaker of a
+// recording, its provisional lines may stay as they are instead of the final words.
+func (m *Model) shown(v View, rec, n int) int {
+	count, _ := seen(v, Token(rec, n))
+	provisional, _ := seen(v, LiveToken(rec, n))
+	annotated := slices.ContainsFunc(m.edits, func(e edit) bool {
+		return strings.HasPrefix(e.token, fmt.Sprintf("rec%dpiece", rec)) || strings.HasPrefix(e.token, fmt.Sprintf("live%dpiece", rec))
+	})
+	if count > 0 || annotated {
+		return count + provisional
+	}
+	return count
+}
+
 // Words that reached the service are on exactly one card, once.
 func wordsOnce(m *Model, v View) (out []string) {
 	m.each(func(rec, n int, p *piece) {
-		count, _ := seen(v, Token(rec, n))
+		count := m.shown(v, rec, n)
 		switch {
 		case count > 1:
 			out = append(out, fmt.Sprintf("%s is shown %d times", Token(rec, n), count))
@@ -202,7 +212,7 @@ func wordsOnce(m *Model, v View) (out []string) {
 func trueReason(m *Model, v View) (out []string) {
 	m.each(func(rec, n int, p *piece) {
 		state, known := v.Uploads[[2]int{rec, n}]
-		count, _ := seen(v, Token(rec, n))
+		count := m.shown(v, rec, n)
 		if !p.accepted || !known || state.Busy {
 			return // nothingStuck owns Busy
 		}
@@ -210,9 +220,9 @@ func trueReason(m *Model, v View) (out []string) {
 		switch {
 		case state.Missing:
 			out = append(out, token+" was accepted and is unknown now")
-		case state.Failed && count > 0:
+		case state.Failed && !state.Shared && count > 0:
 			out = append(out, token+" is shown but reported as failed")
-		case state.Failed && !p.failed && !m.disturbed:
+		case state.Failed && !state.Shared && !p.failed && !m.disturbed:
 			out = append(out, token+" is reported as failed but nothing failed")
 		case !state.Failed && count == 0 && !Silent(rec, n) && !p.empty:
 			out = append(out, token+" is reported as done, has no words, and no transcriber said so")

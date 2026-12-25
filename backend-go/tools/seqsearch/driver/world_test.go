@@ -66,21 +66,23 @@ type world struct {
 	admin   *pgxpool.Pool
 	wipe    string // empties every table that a migration left empty
 	project string
-	host    string // the real emulator
+	host    string   // the real emulator
+	server  *url.URL // the real database
 	raw     *firestore.Client
 	people  convwritestore.Store
 	caller  apix.Call
 	codec   crypt.Codec
 	net     *fakeNet
-	faults  *faults
 	serial  atomic.Int64
 
 	// One worker's life.
-	rt   *sessionRuntime
-	q    *queue.Store
-	ctx  context.Context
-	stop context.CancelFunc
-	shut func() error
+	rt     *sessionRuntime
+	q      *queue.Store
+	ctx    context.Context
+	stop   context.CancelFunc
+	faults *faults
+	shut   func() error
+	unplug func() // closes the proxies
 
 	// One sequence.
 	m       *seqsearch.Model
@@ -127,9 +129,8 @@ func openWorld(t *testing.T) *world {
 	sealOff(t)
 	ctx := context.Background()
 	w := &world{t: t, base: ctx, project: fmt.Sprintf("%s-%d", project, os.Getpid()), codec: crypt.New(secret),
-		host: os.Getenv(docstoretest.HostEnv), faults: &faults{conns: map[net.Conn]struct{}{}}}
-	w.faults.onKill = func() { w.stop() }
-	w.net = &fakeNet{dead: w.faults.isDead, hear: func(piece [2]int) string {
+		host: os.Getenv(docstoretest.HostEnv)}
+	w.net = &fakeNet{dead: func() bool { return w.faults.isDead() }, hear: func(piece [2]int) string {
 		w.m.Sent(piece[0], piece[1], true)
 		how := w.behavior(piece)
 		w.m.Answered(piece[0], piece[1], how, false)
@@ -154,15 +155,6 @@ func openWorld(t *testing.T) *world {
 	w.admin = must(pgxpool.New(ctx, server.String()))
 	t.Cleanup(w.admin.Close)
 
-	pg := must(net.Listen("tcp", "127.0.0.1:0"))
-	go w.faults.servePG(pg, server.Host)
-	fs := must(net.Listen("tcp", "127.0.0.1:0"))
-	if err := w.faults.serveFirestore(fs, w.host); err != nil {
-		t.Fatal(err)
-	}
-	proxied := *server
-	proxied.Host = pg.Addr().String()
-
 	// These clients belong to people and to the voice service. They bypass the faults.
 	direct := docstore.Config{Project: w.project, Emulator: w.host}
 	w.raw = docstoretest.Raw(t, direct)
@@ -172,10 +164,10 @@ func openWorld(t *testing.T) *world {
 	credentials := t.TempDir() + "/credentials.json"
 	os.WriteFile(credentials, []byte(`{"type":"authorized_user","client_id":"synthetic","client_secret":"synthetic","refresh_token":"synthetic"}`), 0o600)
 	t.Setenv("GOOGLE_APPLICATION_CREDENTIALS", credentials)
-	t.Setenv(docstoretest.HostEnv, fs.Addr().String())
+	t.Setenv(docstoretest.HostEnv, w.host) // restores it; every worker gets its own proxy
 	w.net.install()
 	w.env = map[string]string{
-		"DATABASE_URL": proxied.String(), "FIRESTORE_PROJECT": w.project, "ENCRYPTION_SECRET": secret,
+		"FIRESTORE_PROJECT": w.project, "ENCRYPTION_SECRET": secret,
 		"GO_BATCH_SESSION_EDGE_KEY": secret, "GO_BATCH_SESSION_BUCKET": "synthetic",
 		"GO_BATCH_SESSION_NAMESPACE": "batch_pipeline_seqsearch", "GO_BATCH_COMPUTE_AUDIENCE": "https://example.com",
 		"GO_BATCH_COMPUTE_SUBJECT": "1", "MODULATE_API_KEY": "synthetic", "SONIOX_API_KEY": "synthetic",
@@ -184,17 +176,18 @@ func openWorld(t *testing.T) *world {
 		"GO_BATCH_SESSION_SUMMARY_HANDLER": "https://example.com/v2/enrichment/run",
 		"GO_BATCH_SESSION_SUMMARY_INVOKER": "tasks@example.iam.gserviceaccount.com",
 	}
-	w.env["emulator"] = fs.Addr().String()
+	w.server = server
 	for _, setting := range strings.Fields(*settings) {
 		k, v, _ := strings.Cut(setting, "=")
 		w.env[k] = v
 	}
 	w.m = seqsearch.NewModel()
-	w.openQueue()
+	w.openQueue(nil)
 	if err := errors.Join(w.q.Migrate(w.ctx), migrateSession(w.ctx, server.String())); err != nil {
 		t.Fatal(err)
 	}
 	w.q.Close()
+	w.unplug()
 	w.wipe = w.wiper()
 	return w
 }
@@ -224,10 +217,23 @@ func (w *world) config() config {
 	return must(readConfig(func(k string) (string, bool) { v, ok := w.env[k]; return v, ok }, false))
 }
 
-func (w *world) openQueue() config {
+// openQueue plugs a new worker in behind new faults. A fault that was armed for the last
+// worker and did not fire yet waits for this one.
+func (w *world) openQueue(last *faults) config {
+	w.faults = &faults{conns: map[net.Conn]struct{}{}}
+	if last != nil {
+		w.faults.armed, w.faults.left, w.faults.kill = last.armed, last.left, last.kill
+	}
+	postgres, firestore, unplug := plugIn(w.faults, w.server.Host, w.host)
+	proxied := *w.server
+	proxied.Host = postgres
+	w.env["DATABASE_URL"], w.env["emulator"], w.unplug = proxied.String(), firestore, unplug
+	os.Setenv(docstoretest.HostEnv, firestore)
+
 	cfg := w.config()
 	cfg.policy.ExtraConns = cfg.session.vendorConcurrency
 	w.ctx, w.stop = context.WithCancel(w.base)
+	w.faults.onKill = w.stop
 	registry := prometheus.NewRegistry()
 	kinds := cfg.session.profile.kinds()
 	w.q = must(queue.Open(w.ctx, cfg.databaseURL, cfg.policy, kinds, newQueueMetrics(registry, kinds, cfg.policy.GateAbandoned), clock.System{}))
@@ -236,7 +242,7 @@ func (w *world) openQueue() config {
 
 // start opens a worker the way serve does.
 func (w *world) start() {
-	cfg := w.openQueue()
+	cfg := w.openQueue(w.faults)
 	out := io.Discard
 	if w.trace {
 		out = os.Stderr
@@ -256,15 +262,24 @@ func (w *world) halt() {
 		return
 	}
 	w.stop()
-	w.shut()
-	w.rt.close()
-	w.q.Close()
+	rt, q, shut, unplug := w.rt, w.q, w.shut, w.unplug
+	release := func() {
+		shut()
+		rt.close()
+		q.Close()
+		unplug()
+	}
 	w.rt = nil
+	if w.faults.isDead() {
+		go release() // a call that a dead worker left behind may hold a connection for minutes
+	} else {
+		release()
+	}
 }
 
 func (w *world) reset() {
 	w.halt()
-	w.faults.revive(true)
+	w.faults = nil
 	w.net.reset()
 	must(w.admin.Exec(w.base, w.wipe))
 	r := must(http.NewRequest(http.MethodDelete, "http://"+w.host+"/emulator/v1/projects/"+w.project+"/databases/(default)/documents", nil))
@@ -426,7 +441,13 @@ func (w *world) vendors() {
 		for range 4 {
 			var group sync.WaitGroup
 			claimed, err := w.rt.gpu.startVendor(w.ctx, route, w.rt.vendors[route], make(chan struct{}, 1), &group)
-			group.Wait()
+			done := make(chan struct{})
+			go func() { group.Wait(); close(done) }()
+			select {
+			case <-done:
+			case <-w.ctx.Done(): // it died, and its calls with it
+				return
+			}
 			w.note("vendor", err)
 			if !claimed {
 				break
@@ -547,10 +568,7 @@ func (w *world) view() seqsearch.View {
 			failed, _ := out["failed_segments"].(float64)
 			total, _ := out["total_segments"].(float64)
 			state, _ := out["status"].(string)
-			if failed < total && !v.Lacks(seqsearch.Token(rec, piece)) {
-				failed = 0 // pieces sent together share one count, and this one has its words
-			}
-			v.Uploads[[2]int{rec, piece}] = seqsearch.UploadState{Missing: code == http.StatusNotFound, Failed: failed > 0,
+			v.Uploads[[2]int{rec, piece}] = seqsearch.UploadState{Missing: code == http.StatusNotFound, Failed: failed > 0, Shared: total > 1,
 				Busy: code == http.StatusOK && !slices.Contains([]string{"completed", "failed", "partial_failure"}, state)}
 		}
 	}
@@ -624,11 +642,12 @@ func (w *world) apply(e seqsearch.Event) {
 	case seqsearch.Crash, seqsearch.Lose:
 		w.faults.arm(e.Arg, e.N, e.Op == seqsearch.Crash)
 	}
-	w.recover(false)
+	w.recover()
 }
 
-func (w *world) recover(disarm bool) {
-	fired, died := w.faults.revive(disarm)
+// recover replaces a worker that died in the last step.
+func (w *world) recover() {
+	fired, died := w.faults.outcome()
 	if fired {
 		w.m.Disturbed()
 	}

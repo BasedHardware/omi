@@ -22,8 +22,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// faults sits between the worker and its two databases. It counts commits and can stop one
-// before it lands, or land it and lose the answer. A kill also cuts everything afterwards.
+// faults sits between one worker and its two databases. It counts commits and can stop one
+// before it lands, or land it and lose the answer. A kill also cuts everything afterwards,
+// for good: the next worker gets new faults, so nothing of a dead one can still write.
 type faults struct {
 	mu     sync.Mutex
 	armed  string // "pg-before" and so on, or empty
@@ -41,16 +42,21 @@ func (f *faults) arm(what string, n int, kill bool) {
 	f.armed, f.left, f.kill = what, max(n, 1), kill
 }
 
-// revive ends a fault and reports whether one fired and whether the worker died.
-func (f *faults) revive(disarm bool) (fired, died bool) {
+// outcome reports whether a fault fired since the last call and whether the worker died.
+func (f *faults) outcome() (fired, died bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	fired, died = f.fired, f.dead
-	f.fired, f.dead = false, false
-	if disarm {
-		f.armed = ""
-	}
-	return fired, died
+	fired, f.fired = f.fired, false
+	return fired, f.dead
+}
+
+// plugIn opens both proxies and returns their addresses and what closes them.
+func plugIn(f *faults, postgres, firestore string) (pg, fs string, stop func()) {
+	sql := must(net.Listen("tcp", "127.0.0.1:0"))
+	docs := must(net.Listen("tcp", "127.0.0.1:0"))
+	go f.servePG(sql, postgres)
+	server := must(f.serveFirestore(docs, firestore))
+	return sql.Addr().String(), docs.Addr().String(), func() { sql.Close(); server.Stop() }
 }
 
 func (f *faults) isDead() bool {
@@ -242,10 +248,10 @@ func (rawCodec) Unmarshal(data []byte, v any) error {
 	return nil
 }
 
-func (f *faults) serveFirestore(l net.Listener, upstream string) error {
+func (f *faults) serveFirestore(l net.Listener, upstream string) (*grpc.Server, error) {
 	server, err := grpc.NewClient(upstream, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	relay := func(_ any, in grpc.ServerStream) error {
 		if f.isDead() {
@@ -316,6 +322,10 @@ func (f *faults) serveFirestore(l net.Listener, upstream string) error {
 		}
 		return in.SendMsg(&reply)
 	}
-	go grpc.NewServer(grpc.ForceServerCodec(rawCodec{}), grpc.UnknownServiceHandler(commit)).Serve(l)
-	return nil
+	proxy := grpc.NewServer(grpc.ForceServerCodec(rawCodec{}), grpc.UnknownServiceHandler(commit))
+	go func() {
+		proxy.Serve(l)
+		server.Close()
+	}()
+	return proxy, nil
 }

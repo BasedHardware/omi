@@ -62,6 +62,11 @@ func (w *world) run(events []seqsearch.Event) (out seqsearch.Result) {
 			panic(r)
 		}
 	}()
+	defer func(from time.Time) {
+		if took := time.SeqReal().Sub(from); took > 10*time.Second {
+			fmt.Printf("slow: %s for %s\n", took.Round(time.Second), seqsearch.Format(events))
+		}
+	}(time.SeqReal())
 	w.reset()
 	before := w.state()
 	for _, e := range events {
@@ -101,7 +106,7 @@ func (w *world) run(events []seqsearch.Event) (out seqsearch.Result) {
 // quiet lets everything that is due happen: senders retry, recordings end, and the worker's
 // passes run while more than a day goes by, far past every backoff.
 func (w *world) quiet() {
-	w.recover(true)
+	w.faults.arm("", 0, false)
 	for range 2 {
 		w.resend(false)
 	}
