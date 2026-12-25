@@ -246,6 +246,16 @@ class OnDeviceTranscriptionController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Another account signed in: the previous one's settings are gone from storage, and leave memory too.
+  Future<void> reloadSettings() async {
+    if (!_runnerOn) return;
+    final stored = (_store ??= OnDeviceSettingsStore()).load();
+    if (stored == _settings) return;
+    _settings = stored;
+    notifyListeners();
+    await _syncNativeCustody();
+  }
+
   Future<void> updateSettings(OnDeviceSettings settings) async {
     if (settings == _settings) return;
     _settings = settings;

@@ -240,6 +240,8 @@ void main() {
     expect(row.onDeviceOnly, isTrue);
     DrainedAudioCustody.confirmCloudSync();
     prefs.uid = 'other';
+    await pumpEventQueue();
+    await prefs.saveCustomSttConfig(phone);
     expect(DrainedAudioCustody.phoneOnlyAtPersist(), isTrue);
   });
 

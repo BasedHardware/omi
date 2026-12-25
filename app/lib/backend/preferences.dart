@@ -912,6 +912,15 @@ class SharedPreferencesUtil {
   int get sttRevision => _transcription.revision;
   Future<bool> saveCustomSttConfig(CustomSttConfig value) => _transcription.save(value);
 
+  /// See [_TranscriptionPreference.admit].
+  Future<bool>? admitTranscriptionOwner(String uid) => _transcription.admit(uid);
+
+  /// See [_TranscriptionPreference.close].
+  void closeTranscriptionChoice() => _transcription.close();
+
+  /// Whether the signed-in account may read and change the stored choice.
+  bool get ownsTranscriptionChoice => !_transcription.foreign;
+
   bool get useCustomStt => customSttConfig.isEnabled;
 
   /// The user chose on-device transcription (not another custom provider). Pendant audio
@@ -1008,6 +1017,7 @@ class SharedPreferencesUtil {
 
   // Per-provider config storage
   CustomSttConfig? getConfigForProvider(SttProvider provider) {
+    if (_transcription.foreign) return null;
     final json = getString('sttConfig_${provider.name}');
     if (json.isEmpty) return null;
     try {
@@ -1018,7 +1028,8 @@ class SharedPreferencesUtil {
     }
   }
 
-  Future<bool> saveConfigForProvider(SttProvider provider, CustomSttConfig config) {
+  Future<bool> saveConfigForProvider(SttProvider provider, CustomSttConfig config) async {
+    if (_transcription.foreign) return false;
     return saveString('sttConfig_${provider.name}', jsonEncode(config.toJson()));
   }
 
@@ -2072,6 +2083,7 @@ class SharedPreferencesUtil {
 
   Future<bool> saveString(String key, String value) async {
     if (key == 'uid') {
+      unawaited(_transcription.admit(value));
       _appsListRevision++;
       if (value != uid) {
         _conversationCacheReadSession++;
@@ -2127,6 +2139,7 @@ class SharedPreferencesUtil {
     // The reconnect display cap also belongs to this installation across accounts.
     final kept = {
       ...keep,
+      ...await _transcription.eraseForSignOut(),
       ownerStampPendingKey,
       deviceIdHashKey,
       deviceIdHashPinnedKey,
