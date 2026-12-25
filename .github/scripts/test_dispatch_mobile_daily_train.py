@@ -85,12 +85,14 @@ class IdlePollTests(unittest.TestCase):
 
 class DispatchTests(unittest.TestCase):
     def test_cycle_carries_settings_and_excludes_android(self):
-        with patch.dict(os.environ, {"IOS_PHASED_JUMP_HOURS": "8", "ANDROID_THIN_LIMIT_HOURS": "16"}):
+        with patch.dict(os.environ, {"IOS_PHASED_JUMP_HOURS": "8", "ANDROID_THIN_LIMIT_HOURS": "16",
+                                     "ANDROID_HOLD_DECISION": "1950:aaa,p1"}):
             variables = dispatcher.build_payload("app", mode="ios-cycle", dry_run=False)["environment"]["variables"]
         self.assertEqual(variables["TRAIN_MODE"], "ios-cycle")
         self.assertEqual(variables["TRAIN_PIN_ANDROID"], "skip")
         self.assertEqual(variables["IOS_PHASED_JUMP_HOURS"], "8")
         self.assertEqual(variables["ANDROID_THIN_LIMIT_HOURS"], "16")
+        self.assertEqual(variables["ANDROID_HOLD_DECISION"], "1950:aaa,p1")
         with self.assertRaises(dispatcher.DispatchError):
             dispatcher.build_payload("app", mode="ios-cycle", dry_run=False, platform="android")
 
