@@ -25,6 +25,7 @@ import 'package:omi/services/notifications.dart';
 import 'package:omi/services/quiet_repeat.dart';
 import 'package:omi/startup_auth.dart';
 import 'package:omi/utils/auth/clear_user_state.dart';
+import 'package:omi/utils/auth/settle_deleted_account.dart';
 import 'package:omi/utils/auth/sign_in_failure.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/analytics/registry/events.g.dart';
@@ -164,7 +165,7 @@ class AuthenticationProvider extends BaseProvider {
     );
     if (result case ApiSuccess<AccountDeletionStatus>(:final data)) {
       if (data.answered) {
-        await _rememberDeletion(uid, data.pendingDeletion);
+        await _useDeletionAnswer(uid, data);
       } else {
         _askDeletionStatusLater(uid, check);
       }
@@ -192,6 +193,12 @@ class AuthenticationProvider extends BaseProvider {
     if (changed) await prefs.saveStringList(_pendingDeletionUidsKey, pending.toList());
   }
 
+  /// For the server's answer, at the start or later. Without one, nothing about the account's recordings changes.
+  Future<void> _useDeletionAnswer(String uid, AccountDeletionStatus answer) async {
+    await _rememberDeletion(uid, answer.pendingDeletion);
+    await settleDeletedAccount(uid, answer.standing);
+  }
+
   /// The account is in the app although the server has not said whether it is being deleted. Asks until
   /// it does, and closes the app if it is.
   void _askDeletionStatusLater(String uid, int check) {
@@ -202,7 +209,7 @@ class AuthenticationProvider extends BaseProvider {
       final result = await _askDeletionStatus(uid, allowCachedOfflineAccount: false);
       if (ended()) return;
       if (result is! ApiSuccess<AccountDeletionStatus>) return _askDeletionStatusLater(uid, check);
-      await _rememberDeletion(uid, result.data.pendingDeletion);
+      await _useDeletionAnswer(uid, result.data);
       if (!result.data.pendingDeletion || ended()) return;
       _deletionStatus = Future.value(result);
       // A new tree, so that no page of the account stays open on top.

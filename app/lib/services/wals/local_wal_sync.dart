@@ -1350,7 +1350,7 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
     final generation = _sessionGeneration;
     List<Wal> loaded;
     try {
-      _deletedOwners.addAll(await readDeletedAccountUids());
+      _deletedOwners.addAll(await readErasableAccountUids());
       await WalFileManager.init(followDiskAuthority: _headlessIndexLoad);
       loaded = !_headlessIndexLoad && _loadWalsOverride != null
           ? await _loadWalsOverride!()
@@ -3041,6 +3041,11 @@ class LocalWalSyncImpl with WidgetsBindingObserver implements LocalWalSync, WalC
   Future<int> purgeAccountWals(String uid) => _pendingRetiredMicrophone.any((w) => w.ownerUid == uid)
       ? _enqueueBuffer(() => _purgeAccountWals(uid))
       : _purgeAccountWals(uid);
+  @override
+  void accountRestored(String uid) {
+    if (_deletedOwners.remove(uid)) unawaited(_rehydrateForCurrentUser());
+  }
+
   @override
   Future<void> rehydrateForCurrentUser() => _rehydrateForCurrentUser();
 

@@ -3377,6 +3377,12 @@ class CaptureController extends ChangeNotifier
     return stopped;
   }
 
+  /// Ends the fences [clearUserData] set for a deleted account the server says is active again.
+  void accountRestored(String uid) {
+    if (_deletingCaptureOwner == uid) _deletingCaptureOwner = null;
+    _mobileStandardBatch?.buffer.allowRestoredOwner(uid);
+  }
+
   void _startMetricsTracking() {
     _metrics.start();
   }
