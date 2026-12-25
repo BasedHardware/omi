@@ -61,8 +61,8 @@ All of:
 Both are contaminated by launch-at-login. `record_user_platform` stamps
 `last_active_at` on *every authenticated request*, so an auto-launching desktop
 app keeps it warm while the user gets nothing; `App Launched` has the same
-defect, which is why the churn study reports a strict 14.1% retention next to
-its 27.4% headline. Keying "did they come back" on either signal would
+defect, which is why the churn study reports a strict retention well below
+its headline. Keying "did they come back" on either signal would
 systematically exclude the disengaged-but-still-running users this email exists
 to reach. Rule 3 uses a **value** signal instead.
 
@@ -115,12 +115,11 @@ Control receives nothing and is never contacted.
 ## Metrics
 
 **Primary — ≥1 active day in days 3–9 after enrollment.**
-Measured baseline for the eligible population: **12.1%** (43/355, PostHog
-project 302298, queried 2026-08-30).
+The measured baseline for the eligible population is private (PostHog project
+302298, queried 2026-08-30).
 
 **Secondary (monitored, not confirmatory) — day 30–44 retention**, canonical
 cohort contract, both definitions (any-explicit-event and strict non-launch).
-Measured day-14–23 proxy baseline ~13.2%.
 
 **Guardrails — stop for harm:** lifecycle unsubscribe rate, spam complaint
 rate, hard bounce rate.
@@ -154,10 +153,10 @@ Two-proportion, two-sided α=0.05, power 0.80, 50/50:
 
 | Metric (baseline) | Effect | n/arm | Total | Intake @100/wk | + maturation | Verdict |
 | --- | --- | --- | --- | --- | --- | --- |
-| Reactivation (12.1%) | +12pp (2×) | 157 | 314 | ~3 wk | +9d | **~1 month — feasible** |
+| Reactivation (private) | +12pp (2×) | 157 | 314 | ~3 wk | +9d | **~1 month — feasible** |
 | Reactivation | +6pp | 554 | 1,108 | ~11 wk | +9d | **~3 months — acceptable ceiling** |
 | Reactivation | +4pp | 1,181 | 2,362 | ~24 wk | +9d | not viable |
-| D30–44 retention (~13%) | +8pp | 345 | 691 | ~7 wk | +44d | timeline fine, but +8pp from one email is not plausible |
+| D30–44 retention (private) | +8pp | 345 | 691 | ~7 wk | +44d | timeline fine, but +8pp from one email is not plausible |
 | D30–44 retention | +5pp | 827 | 1,654 | ~17 wk | +44d | ~6 months |
 | D30–44 retention | +3pp | 2,183 | 4,366 | ~44 wk | +44d | not viable |
 

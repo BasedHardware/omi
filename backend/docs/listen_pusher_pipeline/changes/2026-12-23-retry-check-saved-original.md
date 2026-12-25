@@ -13,8 +13,7 @@ An account that turned sync off cannot look like one that never chose. `set_user
 only writer, it stores an explicit boolean, and every other write to the user document is a merge or a field update.
 Only account erasure removes the field, and it removes the recordings and their session bindings with it.
 
-On 2026-12-23, 3,110 of 179,333 accounts had the setting on, 3,548 had it off, and the rest had not chosen (one
-aggregate count of `users`).
+On 2026-12-23 few accounts had the setting on or off; most had not chosen (one aggregate count of `users`).
 
 **Saved originals.** The check refused any conversation with a separately saved phone original
 (`record_wal_original_v1`), so saving one file kept every other parked file of that recording parked. A saved

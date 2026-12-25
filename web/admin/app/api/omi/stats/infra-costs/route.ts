@@ -34,8 +34,8 @@ export const maxDuration = 3600;
 //
 //   2) A configurable monthly overhead for all the shared infra that doesn't
 //      attribute per-user (Gemini platform, Compute Engine, App Engine, Cloud
-//      Run, Storage, Networking, Logging, …). Defaults to the user's current
-//      projection of $57,447/mo. Split proportionally to each day's
+//      Run, Storage, Networking, Logging, …). Defaults to
+//      DEFAULT_OVERHEAD_MONTHLY. Split proportionally to each day's
 //      per-platform LLM share. Override via env or ?overhead_monthly=…
 //      query param.
 
@@ -202,8 +202,6 @@ const DEFAULT_SERVICE_COSTS: ServiceCostEntry[] = [
   // GCP rows — scaled to a 30-day trailing window. The team-beasts report
   // gives us MTD (Apr 1-17 = 17 days); scaling each MTD value by 30/17
   // gives the effective trailing-30-day spend at the same run rate.
-  // Totals here sum to ~$57.4K which matches the "Apr projection" column
-  // the team computes internally.
   {
     service: "Gemini API",
     cost30d: 17803,
@@ -253,8 +251,8 @@ const DEFAULT_SERVICE_COSTS: ServiceCostEntry[] = [
     mobileWeight: 0.73,
   },
   { service: "Others", cost30d: 1741, desktopWeight: 0.27, mobileWeight: 0.73 },
-  // External LLMs — 7-day daily-report total × 2 ≈ MTD actual (matches
-  // codex's ~$99K). These use actual spend rather than run-rate projection
+  // External LLMs — 7-day daily-report total × 2 ≈ MTD actual.
+  // These use actual spend rather than run-rate projection
   // so one-off spikes (e.g. Anthropic Apr 16 15x) don't blow up the total.
   // Anthropic is nearly all desktop (Claude-Opus floating bar).
   {

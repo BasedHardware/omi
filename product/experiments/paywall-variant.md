@@ -1,7 +1,6 @@
 # Pre-registration: mobile paywall A/B (`paywall-variant`)
 
-**Question.** Does a redesigned paywall raise free→paid conversion on mobile? Today about 20% of
-free mobile readers who see a paywall ever upgrade; Pocket and Plaud report around 50%.
+**Question.** Does a redesigned paywall raise free→paid conversion on mobile?
 
 **Arms** (PostHog multivariate flag `paywall-variant`, id 957521, experience continuity on):
 - `control` — the shipped `PlansSheet`, unchanged.

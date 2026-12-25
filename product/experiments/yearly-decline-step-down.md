@@ -23,8 +23,8 @@ enrolls nobody. Optional `"notice_after_attempt": M` (1 to N-1, default N-1).
 
 **Intended payload (Nik, 2026-12-12): `{"after_attempt": 7, "notice_after_attempt": 5}`.** The notice follows
 the 5th failed attempt (about day 8) and the move the 7th (about day 11.5), before Stripe's last two attempts
-(days 13 and 14). Live data: of the eligible invoices still unpaid at the 7th attempt none was later paid for
-the year; at the 5th about 13% were. So the move replaces almost no yearly payment that would have arrived.
+(days 13 and 14). By then almost no eligible invoice is later paid for
+the year, so the move replaces almost no yearly payment that would have arrived.
 
 Eligible, checked before the arm so both arms hold the same accounts: the account's own Stripe subscription is
 `past_due` with an open, attempted `subscription_cycle` invoice, a renewal or the first charge after a trial,

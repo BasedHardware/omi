@@ -32,6 +32,7 @@ Read the guide for the area you are changing. `CLAUDE.md` points here.
 
 - Use a task worktree based on current `origin/main`. `make setup` installs the repository hooks, including staged-file formatting. Keep Git identity in the user's configuration; temporary test identities use `git -c`.
 - Push PR branches to `BasedHardware/omi`, never the personal fork `Git-on-my-level/omi` (the `pr-head-repo` check fails those PRs); security fixes go to the private `omi-ghsa-*` advisory repos.
+- This repository is public. Company metrics (revenue, churn, conversion, user or customer counts, spend) never go in code, docs, commits, PRs, issues, comments or screenshots; keep them in private notes. GitHub keeps old versions of an edited PR body.
 - Upstream `main` changes land through PRs with merge commits, never squash or direct pushes. When a merge is authorized, submit the reviewed head to the merge queue with `gh pr merge <PR> --match-head-commit <SHA>`. If admission is waiting on CI, track required checks with `gh pr checks <PR> --required` and retry once eligible.
 - macOS development uses dev or `omi-*` named bundles. Do not stop or replace the production Omi or Omi Beta apps; bundle details and commands live in the macOS guide.
 - Migrate in-tree callers together rather than preserving retired APIs with compatibility wrappers. Released clients follow the compatibility contracts above.

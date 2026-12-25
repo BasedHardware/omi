@@ -903,7 +903,7 @@ class _Wrapped2025PageState extends State<Wrapped2025Page> {
     );
   }
 
-  // Calculate percentile based on actual user distribution (9,701 total users)
+  // Calculate percentile based on actual user distribution
   double _calculatePercentile(int convos) {
     if (convos >= 4000) return 0.2; // 18 users
     if (convos >= 3000) return 0.4; // 36 users

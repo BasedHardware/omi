@@ -95,18 +95,18 @@ describe("qualified activity v2", () => {
     expect(freshness(null, null, "daily", now).stale).toBe(true);
   });
   /** Regression (David, 2026-10-22): the 2026-10-15 "real snapshot" evidence
-   * recorded engagement.mau = 7,163 for [2026-09-13, 2026-10-13) from a
+   * recorded engagement.mau for [2026-09-13, 2026-10-13) from a
    * hand-built HogQL query using only the six original wire events. The wall
    * (qualified-v2-2026-10-15, commit 474c1105, shipped 12:19 UTC that day,
    * ~3h after the snapshot ran) widened the allowlist with the macOS UI events
    * (Memory List Item Clicked, search) and the mobile UI events (tab/list
    * clicks, action items, fact search); the same window under the shipped
-   * definition is 9,665 (+35%). A snapshot or reproduction query built from a
+   * definition is much higher. A snapshot or reproduction query built from a
    * reduced event set silently redefines MAU. This test pins the shipped
    * inventory and requires the definition version to move with any change. */
   it("pins the full v2 event inventory so MAU cannot silently narrow", () => {
     expect(DEFINITION_VERSION).toBe("qualified-v2-2026-10-15");
-    // The three event families that produced the 7,163 → 9,665 gap.
+    // The three event families that produced the gap.
     for (const event of [
       "Memory List Item Clicked",
       "Search Result Opened",

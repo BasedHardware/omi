@@ -538,11 +538,11 @@ it("uses the FinOps book snapshot for MRR and cross-checks the live read", async
   s.query = async () => [[0, "macos", 10]];
   s.finops = async () => ({
     mrr: {
-      "2026-10-13": { unlimited_v2: 60_000, plus: 15_610 },
-      "2026-10-14": { unlimited_v2: 61_000, plus: 15_000 },
+      "2026-10-13": { unlimited_v2: 28_000, plus: 11_000 },
+      "2026-10-14": { unlimited_v2: 28_000, plus: 12_000 },
     },
-    paying: { "2026-10-13": 3_100, "2026-10-14": 3_209 },
-    payingCustomers: { "2026-10-13": 3_050, "2026-10-14": 3_160 },
+    paying: { "2026-10-13": 1_960, "2026-10-14": 2_040 },
+    payingCustomers: { "2026-10-13": 1_950, "2026-10-14": 2_000 },
     nonUsdPaying: { "2026-10-13": 0, "2026-10-14": 0 },
     refreshed: {
       "2026-10-13": "2026-10-13T14:36:00Z",
@@ -550,7 +550,7 @@ it("uses the FinOps book snapshot for MRR and cross-checks the live read", async
     },
   });
   s.stripe = async () => ({
-    usd: 80_000,
+    usd: 42_120,
     partial: false,
     unmappedProducts: 0,
     unsupportedItems: 0,
@@ -558,10 +558,10 @@ it("uses the FinOps book snapshot for MRR and cross-checks the live read", async
   const wall = await computeWall(s, now);
   const mrr = wall.metrics.find((m) => m.id === "revenue.mrr")!;
   // The latest complete-day book (D-1 = 10-14), not today's half-written one.
-  // The denominator is distinct paying customers (3,160), not the item sum
-  // (3,209) — the two JPY-carrying multi-item payers must not double-count.
-  expect(mrr.value).toBe(76_000);
-  expect(mrr.denominator).toBe(3_160);
+  // The denominator is distinct paying customers, not the item sum: multi-item
+  // payers must not double-count.
+  expect(mrr.value).toBe(40_000);
+  expect(mrr.denominator).toBe(2_000);
   expect(String(mrr.dataThrough).slice(0, 10)).toBe("2026-10-14");
   expect(mrr.reason).toContain("FinOps Stripe book snapshot 2026-10-14");
   expect(mrr.reason).toContain("coupons applied");
@@ -623,9 +623,9 @@ it("derives software cost per paying customer with a per-plan variable breakdown
     };
   };
   s.finops = async () => ({
-    mrr: { "2026-10-14": { unlimited_v2: 76_000 } },
-    paying: { "2026-10-14": 3_209 },
-    payingCustomers: { "2026-10-14": 3_160 },
+    mrr: { "2026-10-14": { unlimited_v2: 40_000 } },
+    paying: { "2026-10-14": 2_040 },
+    payingCustomers: { "2026-10-14": 2_000 },
     nonUsdPaying: { "2026-10-14": 0 },
     refreshed: { "2026-10-14": "2026-10-14T14:36:00Z" },
   });
@@ -642,8 +642,8 @@ it("derives software cost per paying customer with a per-plan variable breakdown
     30 * (4_800 / (365.25 / 12)) +
     30 * infraDay;
   expect(perCustomer.numerator).toBeCloseTo(windowTotal);
-  expect(perCustomer.value).toBeCloseTo(windowTotal / 3_160);
-  expect(perCustomer.denominator).toBe(3_160);
+  expect(perCustomer.value).toBeCloseTo(windowTotal / 2_000);
+  expect(perCustomer.denominator).toBe(2_000);
   expect(perCustomer.reason).toContain(
     "denominator = window-end paying-customer snapshot 2026-10-14"
   );
@@ -1046,9 +1046,9 @@ it("includes the infra run rate in the software cost per paying customer", async
     infraStripeFeesCash: {},
   });
   s.finops = async () => ({
-    mrr: { "2026-10-14": { unlimited_v2: 76_000 } },
-    paying: { "2026-10-14": 3_209 },
-    payingCustomers: { "2026-10-14": 3_160 },
+    mrr: { "2026-10-14": { unlimited_v2: 40_000 } },
+    paying: { "2026-10-14": 2_040 },
+    payingCustomers: { "2026-10-14": 2_000 },
     nonUsdPaying: { "2026-10-14": 0 },
     refreshed: { "2026-10-14": "2026-10-14T14:36:00Z" },
   });
@@ -1062,7 +1062,7 @@ it("includes the infra run rate in the software cost per paying customer", async
     30 * (4_800 / (365.25 / 12)) +
     30 * 32.87;
   expect(perCustomer.numerator).toBeCloseTo(windowTotal);
-  expect(perCustomer.value).toBeCloseTo(windowTotal / 3_160);
+  expect(perCustomer.value).toBeCloseTo(windowTotal / 2_000);
 });
 
 it("labels the measured SaaS line with the producer's other partial reason verbatim", async () => {
@@ -1099,15 +1099,15 @@ it("marks MRR partial when the book carries non-USD payers (Luna P1: no yen-as-d
   const s = sources();
   s.query = async () => [[0, "macos", 10]];
   s.finops = async () => ({
-    mrr: { "2026-10-14": { unlimited_v2: 76_000 } },
-    paying: { "2026-10-14": 3_209 },
-    payingCustomers: { "2026-10-14": 3_160 },
+    mrr: { "2026-10-14": { unlimited_v2: 40_000 } },
+    paying: { "2026-10-14": 2_040 },
+    payingCustomers: { "2026-10-14": 2_000 },
     nonUsdPaying: { "2026-10-14": 2 },
     refreshed: { "2026-10-14": "2026-10-14T14:36:00Z" },
   });
   const wall = await computeWall(s, now);
   const mrr = wall.metrics.find((m) => m.id === "revenue.mrr")!;
-  expect(mrr.value).toBe(76_000);
+  expect(mrr.value).toBe(40_000);
   expect(mrr.partial).toBe(true);
   expect(mrr.reason).toContain(
     "2 non-USD paying subscriptions counted but excluded from MRR (native currency, no implicit FX)"
@@ -1137,11 +1137,11 @@ it("uses the average of daily paying customers over the cost window (Luna P1)", 
   // the average of the daily counts, never the latest snapshot alone.
   s.finops = async () => ({
     mrr: {
-      "2026-10-11": { unlimited_v2: 76_000 },
-      "2026-10-12": { unlimited_v2: 76_000 },
-      "2026-10-13": { unlimited_v2: 76_000 },
+      "2026-10-11": { unlimited_v2: 40_000 },
+      "2026-10-12": { unlimited_v2: 40_000 },
+      "2026-10-13": { unlimited_v2: 40_000 },
     },
-    paying: { "2026-10-13": 3_209 },
+    paying: { "2026-10-13": 2_040 },
     payingCustomers: {
       "2026-10-11": 3_000,
       "2026-10-12": 3_200,

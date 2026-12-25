@@ -8,10 +8,8 @@ the long trial and the US$199 first year, both as competitors do. No other price
 revenue per reader: the monthly 7-day trial, the yearly plan with 30 days free, or the first year
 at US$199?
 
-**Why.** Across platforms, about 45 to 55 distinct readers a day reached this moment (PostHog,
-Dec 1–9) and about 5 a day bought monthly there. Stripe, organic trials started Nov 8-30 (promotion-code subscriptions excluded):
-yearly trial to paid 50% (347/694), cancelled in trial 37%, first charge failed 10%; monthly trial to
-paid 64% (425/662), cancelled 29%, failed 6.5%.
+**Why.** Few of the readers who reach this moment buy monthly there, and yearly trials turn paid less
+often than monthly ones. The rates are private.
 
 **Enrollment.** Omi flag store rule `paywall-decline-offer`, read only by the backend at
 `POST /v1/payments/paywall-decline-offer`, which the app calls at the moment itself (after the fresh
@@ -53,12 +51,8 @@ covers `long_trial`'s first charge on day 30 plus its retries.
 **Secondary / guardrails.** Paid share per exposed account at day 45; trial cancels before the first
 charge; first-charge failures; refunds within 14 days; `first_year_199` renewals are out of the read.
 
-**Sample size.** Superwall reserves all iOS traffic. In Nov 26–Dec 9, 2026, 159 Android accounts
-saw the monthly fallback sheet with a trial. Of 157 with a Firestore user record, none showed
-prior billing, Play history, Play-client cohort membership or an outside new-owner window. The
-preceding Stripe Checkout was USD for 113 and another currency for 42. Two had no checkout match.
-Across paywalls the 113 USD matches estimate 8.1 eligible/day, or 2.7/arm/day at 100%.
-Within sessions with an earlier onboarding opener, the 84 matches imply 6.0/day, or 2.0/arm/day. The
+**Sample size.** Superwall reserves all iOS traffic. The daily estimate of eligible Android accounts
+is private. The
 [registry](README.md#where-the-numbers-come-from) gives the matching window and historical limits.
 
 Plan for 300–350 per arm. At the unrounded rate, reaching the 300-account decision minimum takes

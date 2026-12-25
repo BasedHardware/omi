@@ -62,8 +62,7 @@ operator must separately authorize TTL policies on both collections' expires_at
 fields; **no policy is created here**, so physical storage is not yet bounded.
 Events older than retention can execute again; review retention before activation.
 
-Estimate (not measured live): 3,000 monthly paid subscriptions imply about 100
-renewals/day. Budget conservatively for four first deliveries per renewal plus
+Planning assumption, not a live measurement: 100 renewals/day. Budget conservatively for four first deliveries per renewal plus
 churn/checkouts/changes: approximately 400 first deliveries/day before extra
 mutations. A protected subscription event uses three ledger writes (claim receipt
 then completion receipt and watermark), normally four point reads; duplicates cost one
