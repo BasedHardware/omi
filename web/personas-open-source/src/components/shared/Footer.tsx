@@ -7,8 +7,18 @@ export function Footer() {
       <div className="flex justify-between text-sm text-white/60">
         <span>Omi Chat © 2025</span>
         <div className="flex gap-4">
-          <Button variant="link" className="h-auto p-0 text-white/60 hover:text-white">
-            Terms & Conditions
+          <Button
+            asChild
+            variant="link"
+            className="h-auto p-0 text-white/60 hover:text-white"
+          >
+            <a
+              href="https://www.omi.me/pages/terms-of-service"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Terms & Conditions
+            </a>
           </Button>
           <Link
             href="https://www.omi.me/pages/privacy"

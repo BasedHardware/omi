@@ -68,16 +68,30 @@ export default function SignInPage() {
             <span>Omi Chat © 2025</span>
             <div className="flex gap-4">
               <Button
+                asChild
                 variant="link"
                 className="h-auto p-0 text-xs text-gray-500 hover:text-white"
               >
-                Terms & Conditions
+                <a
+                  href="https://www.omi.me/pages/terms-of-service"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Terms & Conditions
+                </a>
               </Button>
               <Button
+                asChild
                 variant="link"
                 className="h-auto p-0 text-xs text-gray-500 hover:text-white"
               >
-                Privacy Policy
+                <a
+                  href="https://www.omi.me/pages/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Privacy Policy
+                </a>
               </Button>
             </div>
           </div>
