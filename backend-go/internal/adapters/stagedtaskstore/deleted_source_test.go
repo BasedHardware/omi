@@ -108,6 +108,9 @@ func (b sourceBench) get(t *testing.T, handler http.Handler, target string, want
 		t.Fatalf("GET %s = %d with %d marker reads, want %d with %d: %s",
 			target, response.Code, *b.markers, wantStatus, wantMarkers, response.Body)
 	}
+	if retry := response.Header().Get("Retry-After"); (retry != "") != (wantStatus == http.StatusServiceUnavailable) {
+		t.Errorf("GET %s = %d with Retry-After %q", target, wantStatus, retry)
+	}
 	return response.Body.String()
 }
 
@@ -273,6 +276,82 @@ func TestStagedTasksHideRowsFromDeletedConversations(t *testing.T) {
 	}
 }
 
+// A Candidate can come from conversations, from old staged tasks, or from both. Every route hides
+// it only when a source is deleted and none is left.
+func TestCandidatesFromStagedTasksHideOnEveryRoute(t *testing.T) {
+	b := openSources(t)
+	b.mark(t)
+	staged := func(id string, row map[string]any) {
+		row["description"], row["created_at"] = "Fixture row-"+id, b.now
+		b.seed(t, "users/"+sourceOwner+"/staged_tasks/"+id, row)
+	}
+	staged("gone", map[string]any{"conversation_id": "deleted"})
+	staged("gone-too", map[string]any{"conversation_id": "deleted"})
+	staged("done", map[string]any{"conversation_id": "only-done", "completed": true})
+	staged("live", map[string]any{"conversation_id": "live"})
+	staged("unnamed", map[string]any{})
+	staged("invalid", map[string]any{"conversation_id": "a/b"})
+	b.seed(t, "users/"+sourceOwner+"/deleted_conversations/only-done", map[string]any{"deleted_at": b.now})
+	var shown []string
+	for age, tc := range []struct {
+		id, conversation string
+		rows             []string
+		markers          int // Distinct conversations.
+		hidden           bool
+	}{
+		{"only-row", "", []string{"gone"}, 1, true},
+		{"only-done-row", "", []string{"done"}, 1, true},
+		{"row-and-conversation", "merged", []string{"gone-too"}, 2, true},
+		{"conversation-and-missing-row", "deleted", []string{"missing"}, 1, true},
+		{"no-row", "deleted", nil, 1, true},
+		{"live-row", "", []string{"gone", "live"}, 2, false},
+		{"live-conversation", "live", []string{"gone"}, 2, false},
+		{"unnamed-row", "deleted", []string{"unnamed"}, 1, false},
+		{"invalid-row", "deleted", []string{"invalid"}, 1, false},
+		{"missing-row", "", []string{"missing"}, 0, false},
+		{"invalid-id", "", []string{"__x__"}, 0, false},
+	} {
+		var refs []any
+		if tc.conversation != "" {
+			refs = append(refs, map[string]any{"kind": "conversation", "id": tc.conversation, "scope": "canonical"})
+		}
+		for _, row := range tc.rows {
+			refs = append(refs, map[string]any{"kind": "external", "id": "legacy-staged-" + row, "scope": "canonical"})
+		}
+		b.candidate(t, tc.id, age, map[string]any{"source_surface": "legacy_staged", "evidence_refs": refs})
+		status := http.StatusNotFound
+		if !tc.hidden {
+			status, shown = http.StatusOK, append(shown, tc.id)
+		}
+		body := b.get(t, b.http, "/v1/candidates/"+tc.id, status, tc.markers)
+		if strings.Contains(body, "Fixture") == tc.hidden {
+			t.Errorf("%s answered %s", tc.id, body)
+		}
+	}
+	// Four markers: deleted, merged, only-done and live.
+	b.list(t, "status=pending", 4, false, shown...)
+	b.list(t, "surface=suggested", 4, false, shown[:5]...) // This surface shows at most five.
+
+	// This list shows neither of these, so it reads no marker for them.
+	b.candidate(t, "captured", 90, nil, "only-captured")
+	b.candidate(t, "answered", 91, map[string]any{"status": "rejected", "resolved_at": b.now, "source_surface": "legacy_staged"}, "only-answered")
+	var page struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(b.get(t, b.http, "/v1/staged-tasks", http.StatusOK, 4)), &page); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, item := range page.Items {
+		got = append(got, item.ID)
+	}
+	if !slices.Equal(got, shown) {
+		t.Errorf("staged tasks = %v, want %v", got, shown)
+	}
+}
+
 func TestCandidatesFailWhenAMarkerCannotBeRead(t *testing.T) {
 	host := os.Getenv(docstoretest.HostEnv)
 	b := openSources(t)
@@ -290,7 +369,7 @@ func TestCandidatesFailWhenAMarkerCannotBeRead(t *testing.T) {
 	})
 	handler := b.serve(t, docs)
 	for _, target := range []string{"/v1/candidates", "/v1/candidates/live", "/v1/candidates?surface=suggested", "/v1/staged-tasks"} {
-		if body := b.get(t, handler, target, http.StatusInternalServerError, 0); strings.Contains(body, "Fixture") {
+		if body := b.get(t, handler, target, http.StatusServiceUnavailable, 0); strings.Contains(body, "Fixture") {
 			t.Errorf("%s answered %s", target, body)
 		}
 	}

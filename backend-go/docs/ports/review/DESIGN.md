@@ -10,7 +10,7 @@ does not register routes in apid.
 | --- | --- | --- |
 | Unit, read-only | /v1/entities?type=project | Scan the first 500 owner workstreams by document ID, then filter by workflow generation and exclude deleted or cancelled projects. |
 | Unit, read-only | /v1/review/open-loops | Resolve request zone, profile zone, then UTC. Use the producer's recap day. Fall back one day only for a missing document. Filter empty text after taking three pending cards. |
-| ChangesUnit, staging only | /v1/review/changes | Read 31 journal records within 30 days in descending creation and ID order. Project applied, eligible changes from the first 30. Hide a change whose source conversation is deleted. Cursor follows physical row 30 even if hidden. Read up to ten such pages while every row is hidden. |
+| ChangesUnit, staging only | /v1/review/changes | Read 31 journal records within 30 days in descending creation and ID order. Project applied, eligible changes from the first 30. Hide a change whose source conversation is deleted, and leave out quoted speech that may be from one. Cursor follows physical row 30 even if hidden. Read up to ten such pages while every row is hidden. |
 | ChangesUnit, staging only | /v1/spaces/{sid}/changes | Check personal space and active owner in the directory. Read the cell floor, head, epoch, feed and current rows in a read-only repeatable-read transaction. |
 
 ## Writes
@@ -48,11 +48,10 @@ The released app offers no next page below an empty one. When every row of a pag
 
 ## Deleted conversations
 
-Go reads `deleted_conversations` in the snapshot that reads the journal: one read per distinct conversation per page, only for rows that would be shown. A failed marker read fails the request. An ID that Firestore cannot store (`/`, `..`, `__x__`) names no conversation and is not looked up.
+Go reads `deleted_conversations` in the snapshot that reads the journal: one read per distinct conversation per page, only for rows that would be shown. A failed marker read answers the retryable 503 of the deletion gate. An ID that Firestore cannot store (`/`, `..`, `__x__`) names no conversation and is not looked up.
 
 - One deleted conversation hides a change that names it in `change.refs`, `edits`, `transcript_overlay` or `memory_hygiene.edit.evidence`, because the row can quote any of them.
-- A memory that a change rewrote, merged, retired or superseded (`before`, `memory_hygiene.before`) names the conversations it came from. For a retired or superseded memory only the target counts, not the newer memory stored next to it. The row does not say which one its words are from, so only losing all of them hides the change. A rewrite of a rewritten memory names only the previous memory and stays.
-- Task, person, entity and some memory changes quote speech (`change.context`) without storing which conversation it is from. Go shows such a change without `context`, `reason` and the source title and date in `diff`. The stored row is not changed. Python shows them.
+- A change shows the words of each memory it rewrote, merged, retired or superseded and of the newer memory stored next to it (`before`, `memory_hygiene.before`). Each of these memories is judged by itself: the change is hidden when one of them has a deleted conversation and none left.
+- Task, person, entity and some memory changes quote speech (`change.context`) without storing which conversation it is from. When the owner has deleted a conversation since the change was made, Go shows such a change without `context`, `reason` and the source title and date in `diff`. The time of the change is taken a day early, because a cleanup reads its conversations before it writes. A `deleted_at` that is not a time counts as later. One more read per page finds the newest marker, only on a page with such a row. Without a later deletion the row is complete. The stored row is not changed.
 - Undo goes with the row. After a hidden `merge_conversations` the hidden duplicate stays hidden, and after a hidden `vocabulary` change the term stays active.
-- The Go merge leaves a marker on each conversation it merges away, which counts as deleted. A Python merge marks only recordings the source had itself absorbed earlier.
-- Python never had this check on the journal, and its review queue (`backend/utils/review.py`, `_task_item` and `_sources`) still lists task suggestions without one.
+- The Go merge leaves a marker on each conversation it merges away, which counts as deleted.

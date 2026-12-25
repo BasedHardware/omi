@@ -2,10 +2,13 @@ package docstore_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
 )
@@ -67,13 +70,58 @@ func TestDeletedConversations(t *testing.T) {
 	err = store.ReadTenant(ctx, &alive{tenant: "owner"}, func(tx docstore.TenantReadTx) error {
 		cancel()
 		deleted, readErr := tx.DeletedConversations([]string{"live"})
-		if readErr == nil || deleted != nil {
-			t.Errorf("unreadable marker: %v %v", deleted, readErr)
+		if newest, newestErr := tx.NewestDeletion(); newest != nil || !errors.Is(newestErr, docstore.ErrDeletionsUnread) {
+			t.Errorf("unreadable newest marker: %v %v", newest, newestErr)
+		}
+		if deleted != nil {
+			t.Errorf("unreadable marker: %v", deleted)
 		}
 		return readErr
 	})
-	if err == nil {
-		t.Error("an unreadable marker did not fail the read")
+	if !errors.Is(err, docstore.ErrDeletionsUnread) {
+		t.Errorf("an unreadable marker returned %v", err)
+	}
+}
+
+func TestNewestDeletion(t *testing.T) {
+	b := open(t)
+	store, reads := meteredStore(t, b)
+	newest := func() (paths []string) {
+		t.Helper()
+		clear(reads)
+		err := store.ReadTenant(t.Context(), &alive{tenant: "owner"}, func(tx docstore.TenantReadTx) error {
+			rows, err := tx.NewestDeletion()
+			for _, row := range rows {
+				paths = append(paths, row.Path)
+			}
+			return err
+		})
+		total := 0
+		for _, count := range reads {
+			total += count
+		}
+		if err != nil || total != 2 {
+			t.Errorf("reads %v, err %v", reads, err)
+		}
+		return paths
+	}
+	day := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	mark := func(owner, id string, at time.Time) {
+		t.Helper()
+		if _, err := b.Raw.Doc("users/"+owner+"/deleted_conversations/"+id).Set(t.Context(), map[string]any{"deleted_at": at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mark("other", "foreign", day.Add(time.Hour))
+	if got := newest(); got != nil {
+		t.Errorf("no deletion: %v", got)
+	}
+	mark("owner", "a-newest", day)
+	mark("owner", "b-newest", day)
+	mark("owner", "z-older", day.Add(-time.Hour))
+	// Equal times follow the field's direction, as the index of deleted_at alone stores them.
+	if got, want := newest(), []string{"users/owner/deleted_conversations/b-newest"}; !slices.Equal(got, want) {
+		t.Errorf("newest = %v, want %v", got, want)
 	}
 }
 

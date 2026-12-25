@@ -3,6 +3,7 @@ package stagedtaskstore
 
 import (
 	"context"
+	"errors"
 	"path"
 	"slices"
 	"time"
@@ -27,7 +28,7 @@ type Store struct{ docs *docstore.Store }
 func New(docs *docstore.Store) *Store { return &Store{docs: docs} }
 
 func (s *Store) read(ctx context.Context, call apix.Call, fn func(docstore.TenantReadTx, int64) error) error {
-	return s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
+	err := s.docs.ReadTenant(ctx, call, func(tx docstore.TenantReadTx) error {
 		var data map[string]any
 		if _, err := tx.Get([]string{controlCollection, "state"}, &data); err != nil {
 			return err
@@ -39,6 +40,11 @@ func (s *Store) read(ctx context.Context, call apix.Call, fn func(docstore.Tenan
 		}
 		return fn(tx, control.generation)
 	})
+	if errors.Is(err, docstore.ErrDeletionsUnread) {
+		return &apix.Error{Status: 503, Reason: "deletion_check_failed", Detail: "Service temporarily unavailable. Try again shortly.",
+			Header: map[string]string{"Retry-After": "2"}}
+	}
+	return err
 }
 
 // Control reads the current account generation.
@@ -71,15 +77,65 @@ func (s *Store) Candidate(ctx context.Context, call apix.Call, id string) (row s
 	return row, err
 }
 
-// sourcesDeleted reads the deletion markers of the conversations these rows cite. A row is
-// gone when it cites at least one conversation and none of them is left.
+// legacySources maps each stored historical row to its conversation, or to "" when it names none.
+type legacySources map[string]string
+
+func stringField(row map[string]any, name string) string {
+	if value, ok := row[name].(string); ok {
+		return value
+	}
+	return ""
+}
+
+// conversations lists where a Candidate comes from: the conversations it cites, and those of the
+// historical rows it stands for.
+func (l legacySources) conversations(row stagedtasks.Document) []string {
+	ids := stagedtasks.ConversationEvidence(row)
+	for _, id := range stagedtasks.LegacyIDs(row) {
+		ids = append(ids, l[id])
+	}
+	return ids
+}
+
+// gone reports whether a conversation of the Candidate is deleted and none of its sources is left.
+// A historical row whose conversation cannot be checked is still a source.
+func (l legacySources) gone(row stagedtasks.Document, deleted docstore.DeletedSet) bool {
+	return deleted.All(l.conversations(row)) && !slices.ContainsFunc(stagedtasks.LegacyIDs(row), func(id string) bool {
+		conversation, stored := l[id]
+		return stored && !deleted[conversation]
+	})
+}
+
+// sourcesDeleted reads the historical rows that these Candidates stand for and the deletion markers
+// of all their conversations. It returns which Candidates are gone.
 func sourcesDeleted(tx docstore.TenantReadTx, rows ...stagedtasks.Document) (gone func(stagedtasks.Document) bool, err error) {
 	var ids []string
 	for _, row := range rows {
-		ids = append(ids, stagedtasks.ConversationEvidence(row)...)
+		ids = append(ids, stagedtasks.LegacyIDs(row)...)
 	}
-	deleted, err := tx.DeletedConversations(ids)
-	return func(row stagedtasks.Document) bool { return deleted.All(stagedtasks.ConversationEvidence(row)) }, err
+	slices.Sort(ids)
+	ids = slices.DeleteFunc(slices.Compact(ids), func(id string) bool { return !docstore.StorableID(id) })
+	if len(ids) > maxScanRows {
+		return nil, scanLimit()
+	}
+	legacy := legacySources{}
+	for chunk := range slices.Chunk(ids, 100) {
+		found, readErr := tx.GetMany("staged_tasks", chunk)
+		if readErr != nil {
+			return nil, readErr
+		}
+		for i, row := range found {
+			if row.Exists {
+				legacy[chunk[i]] = stringField(row.Fields, "conversation_id")
+			}
+		}
+	}
+	var conversations []string
+	for _, row := range rows {
+		conversations = append(conversations, legacy.conversations(row)...)
+	}
+	deleted, err := tx.DeletedConversations(conversations)
+	return func(row stagedtasks.Document) bool { return legacy.gone(row, deleted) }, err
 }
 
 func candidateScan(generation int64) docstore.GroupScan {
@@ -192,26 +248,35 @@ func (s *Store) Projection(ctx context.Context, call apix.Call) (legacy, candida
 }
 
 // closeDeletedRows closes, in this read only, the open historical rows whose conversation is
-// deleted and the Candidates that stand for them, which do not name the conversation.
-func closeDeletedRows(tx docstore.TenantReadTx, legacy, candidates []stagedtasks.Document) error {
-	sources := make([]string, len(legacy))
-	for i, row := range legacy {
-		if source, ok := row["conversation_id"].(string); ok && row["completed"] != true {
-			sources[i] = source
-		}
-	}
-	deleted, err := tx.DeletedConversations(sources)
-	if err != nil {
-		return err
-	}
-	closed := make(map[any]bool)
-	for i, row := range legacy {
-		if deleted[sources[i]] {
-			row["completed"], closed[row["id"]] = true, true
+// deleted and the open Candidates with no source left.
+func closeDeletedRows(tx docstore.TenantReadTx, rows, candidates []stagedtasks.Document) error {
+	legacy := legacySources{}
+	var open []stagedtasks.Document
+	var conversations []string
+	for _, row := range rows {
+		conversation := stringField(row, "conversation_id")
+		legacy[stringField(row, "id")] = conversation
+		if row["completed"] != true {
+			conversations = append(conversations, conversation)
 		}
 	}
 	for _, row := range candidates {
-		if slices.ContainsFunc(stagedtasks.LegacyIDs(row), func(id string) bool { return closed[id] }) {
+		if row["status"] == "pending" && stagedtasks.Compatible(row) {
+			open = append(open, row)
+			conversations = append(conversations, legacy.conversations(row)...)
+		}
+	}
+	deleted, err := tx.DeletedConversations(conversations)
+	if err != nil {
+		return err
+	}
+	for _, row := range rows {
+		if deleted[stringField(row, "conversation_id")] {
+			row["completed"] = true
+		}
+	}
+	for _, row := range open {
+		if legacy.gone(row, deleted) {
 			row["status"] = "expired"
 		}
 	}

@@ -27,6 +27,7 @@ import (
 
 type journalBench struct {
 	store  *reviewstore.ChangesStore
+	after  map[string]func() // Runs when a read of this collection returned.
 	raw    docstoretest.Bench
 	reads  *atomic.Int64
 	writes *atomic.Int64
@@ -43,10 +44,16 @@ func openJournal(t *testing.T) journalBench {
 	t.Setenv(docstoretest.HostEnv, "")
 	project := strings.Split(raw.Raw.Doc("users/"+journalOwner).Path, "/")[1]
 	reads, writes := &atomic.Int64{}, &atomic.Int64{}
+	after := make(map[string]func())
 	docs, err := docstore.Open(t.Context(), docstore.Config{Project: project, Emulator: host}, docstore.Accounting{
 		Enabled: func(context.Context) bool { return true },
-		Read:    func(_, _, _ string, count int) { reads.Add(int64(count)) },
-		Write:   func(_, _, _ string) { writes.Add(1) },
+		Read: func(collection, _, _ string, count int) {
+			reads.Add(int64(count))
+			if then := after[collection]; then != nil {
+				then()
+			}
+		},
+		Write: func(_, _, _ string) { writes.Add(1) },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +66,7 @@ func openJournal(t *testing.T) journalBench {
 	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
 	return journalBench{
 		store: reviewstore.NewChanges(docs, clock.Fixed{T: now}, journalTestSecret(), reviewstore.DreamAudience{}),
-		raw:   raw, reads: reads, writes: writes, now: now,
+		after: after, raw: raw, reads: reads, writes: writes, now: now,
 	}
 }
 
@@ -284,7 +291,9 @@ func TestJournalHidesChangesFromDeletedConversations(t *testing.T) {
 		{"rewrite-no-source", map[string]any{"before": memory(nil)}},
 		{"merge-deleted", map[string]any{"before": []any{memory("deleted"), memory("merged")}}},
 		{"merge-sealed-deleted", seal(t, map[string]any{"before": []any{memory("deleted"), memory("merged")}})},
-		{"merge-mixed", map[string]any{"before": []any{memory("deleted"), memory("live")}}},
+		// The change shows the words of both memories.
+		{"merge-one-deleted", map[string]any{"before": []any{memory("live"), memory("deleted")}}},
+		{"merge-mixed", map[string]any{"before": []any{memory("deleted", "live"), memory("live"), memory(nil)}}},
 		{"no-source", nil},
 		// Firestore stores no conversation under these IDs, so only the other sources count.
 		{"cleanup-invalid", cleanup("conversations/a/b", "conversations/..", "conversations/__x__")},
@@ -385,5 +394,21 @@ func TestJournalFailsWhenAMarkerCannotBeRead(t *testing.T) {
 	page, err := b.page(t, "", 3)
 	if err == nil || page.Changes != nil {
 		t.Fatalf("page = %+v, err = %v; want an error and no changes", page, err)
+	}
+
+	// A read that fails is worth a retry. The page checks the marker of a conversation, then the newest one.
+	speech := func(id string) map[string]any {
+		return map[string]any{"change": map[string]any{"change_id": id, "context": map[string]any{"segments": []any{}}}}
+	}
+	b.row(t, journalOwner, "plain", b.now.Add(time.Minute), speech("plain"))
+	named := speech("unreadable")
+	named["transcript_overlay"] = map[string]any{"conversation_id": "live"}
+	b.row(t, journalOwner, "unreadable", b.now, named)
+	ctx, cancel := context.WithCancel(t.Context())
+	b.after["users/deleted_conversations"] = cancel
+	page, err = b.store.Changes(ctx, apitest.CallForTest(t, journalOwner), "")
+	refusal, refused := errors.AsType[*apix.Error](err)
+	if ctx.Err() == nil || !refused || refusal.Status != 503 || refusal.Header["Retry-After"] == "" || page.Changes != nil {
+		t.Errorf("page = %+v, err = %v; want a retryable 503", page, err)
 	}
 }

@@ -85,12 +85,15 @@ func TestJournalHidesMemoryCleanupsFromDeletedConversations(t *testing.T) {
 	cleanup("retire-gone", "retire_memory", "", closedMemory("one", "Secret retired", "gone", "gone-too"), nil)
 	cleanup("retire-mixed", "retire_memory", "", closedMemory("one", "Half retired", "gone", "live"), nil)
 	cleanup("retire-live", "retire_memory", "", closedMemory("one", "Plain retired", "live"), nil)
-	// The live source of the replacement says nothing about the memory it replaced.
+	// A supersede shows the memory it closed and the one that replaced it.
 	cleanup("supersede-gone", "supersede_memory", "memory_items/two", closedMemory("one", "Secret superseded", "gone"), map[string]any{
 		"two": closedMemory("two", "Newer", "live"),
 	})
+	cleanup("supersede-by-gone", "supersede_memory", "memory_items/two", closedMemory("one", "Older", "live"), map[string]any{
+		"two": closedMemory("two", "Secret newer", "gone"),
+	})
 	cleanup("supersede-live", "supersede_memory", "memory_items/two", closedMemory("one", "Plain superseded", "live"), map[string]any{
-		"two": closedMemory("two", "Newer", "live"),
+		"two": closedMemory("two", "Half newer", "gone", "live"),
 	})
 	// A merge and a rewrite reserve the ID of the memory they create.
 	cleanup("supersede-text-gone", "supersede_memory", "", closedMemory("one", "Secret rewritten", "gone"), map[string]any{
@@ -99,17 +102,20 @@ func TestJournalHidesMemoryCleanupsFromDeletedConversations(t *testing.T) {
 	cleanup("merge-gone", "merge_memories", "memory_items/two", closedMemory("one", "Secret merged", "gone"), map[string]any{
 		"two": closedMemory("two", "Secret twin", "gone-too"), "mem_new": nil,
 	})
-	cleanup("merge-mixed", "merge_memories", "memory_items/two", closedMemory("one", "Half merged", "gone"), map[string]any{
+	cleanup("merge-with-gone", "merge_memories", "memory_items/two", closedMemory("one", "Plain merged", "live"), map[string]any{
+		"two": closedMemory("two", "Secret other twin", "gone"), "mem_new": nil,
+	})
+	cleanup("merge-live", "merge_memories", "memory_items/two", closedMemory("one", "Half merged", "gone", "live"), map[string]any{
 		"two": closedMemory("two", "Plain twin", "live"), "mem_new": nil,
 	})
 
-	// Eight rows, the account marker and three conversations.
-	body, changes := b.wire(t, 8+1+3)
+	// Ten rows, the account marker and three conversations.
+	body, changes := b.wire(t, 10+1+3)
 	if strings.Contains(body, "Secret") {
 		t.Errorf("a deleted conversation came back: %s", body)
 	}
 	got := slices.Sorted(maps.Keys(changes))
-	if want := []string{"merge-mixed", "retire-live", "retire-mixed", "supersede-live"}; !slices.Equal(got, want) {
+	if want := []string{"merge-live", "retire-live", "retire-mixed", "supersede-live"}; !slices.Equal(got, want) {
 		t.Errorf("shown = %v, want %v", got, want)
 	}
 	sameJSON(t, changes["retire-live"], `{
@@ -121,7 +127,7 @@ func TestJournalHidesMemoryCleanupsFromDeletedConversations(t *testing.T) {
 	}`)
 }
 
-func TestJournalLeavesOutSpeechFromAnUnnamedConversation(t *testing.T) {
+func TestJournalLeavesOutUnnamedSpeechAfterADeletion(t *testing.T) {
 	b := openJournal(t)
 	at := b.now.Format(time.RFC3339)
 	change := func(id, kind, before, after string, refs ...any) map[string]any {
@@ -144,10 +150,10 @@ func TestJournalLeavesOutSpeechFromAnUnnamedConversation(t *testing.T) {
 		}
 		return []any{map[string]any{"collection": collection, "document_id": id, "before": state(before), "after": state(after)}}
 	}
-	task := map[string]any{"type": "task", "id": "t1", "label": "Call the supplier"}
+	supplier := map[string]any{"type": "task", "id": "t1", "label": "Call the supplier"}
 	person := map[string]any{"type": "person", "id": "p1", "label": "Jon"}
 	conversation := map[string]any{"type": "conversation", "id": "live", "label": "Conversation"}
-	unquoted := change("unquoted", "retire_task", "Call the supplier", "", task)
+	unquoted := change("unquoted", "retire_task", "Call the supplier", "", supplier)
 	unquoted["context"], unquoted["reason"] = nil, "Done already"
 	rows := []struct {
 		id     string
@@ -157,7 +163,7 @@ func TestJournalLeavesOutSpeechFromAnUnnamedConversation(t *testing.T) {
 			"change": change("named", "spelling", "Jon", "John", conversation), "edits": edit("conversations", "live", "language", "", ""),
 		}},
 		{"task", map[string]any{
-			"change": change("task", "retire_task", "Call the supplier", "", task),
+			"change": change("task", "retire_task", "Call the supplier", "", supplier),
 			"edits":  edit("action_items", "t1", "status", "active", "cancelled"),
 		}},
 		{"person", map[string]any{
@@ -195,42 +201,81 @@ func TestJournalLeavesOutSpeechFromAnUnnamedConversation(t *testing.T) {
 		return string(text)
 	}
 	before := stored()
-
-	// Seven rows, the account marker and one conversation. wire also asserts zero writes.
-	_, changes := b.wire(t, 7+1+1)
-	if stored() != before {
-		t.Error("the read changed the journal")
-	}
-	sameJSON(t, changes["named"], `{
-		"change_id": "named", "kind": "other", "title": "Cleanup", "reason": "Secret reason", "snippet": null,
-		"edit_kind": "spelling", "before": "Jon", "after": "John", "undone": false, "created_at": "2026-12-11T08:00:00Z",
-		"refs": [{"type": "conversation", "id": "live", "label": "Conversation"}],
-		"context": {
+	const quoted = `"context": {
 			"conversation_title": "Secret title", "conversation_date": "2026-12-01T09:00:00Z", "main_index": 1,
 			"segments": [
 				{"text": "Secret before", "speaker_label": "Ana", "is_user": false},
 				{"text": "Secret Jon speech", "speaker_label": "You", "is_user": true}
 			],
 			"quote_start": 7, "quote_end": 10
-		},
+		}`
+	const named = `{
+		"change_id": "named", "kind": "other", "title": "Cleanup", "reason": "Secret reason", "snippet": null,
+		"edit_kind": "spelling", "before": "Jon", "after": "John", "undone": false, "created_at": "2026-12-11T08:00:00Z",
+		"refs": [{"type": "conversation", "id": "live", "label": "Conversation"}], ` + quoted + `,
 		"diff": {
 			"field": "transcript", "before": "Jon", "after": "John", "occurrences": 1, "context_before": "Secret ",
 			"context_after": " speech", "target_label": "Conversation", "source_title": "Secret title",
 			"source_started_at": "2026-12-01T09:00:00Z", "group_key": "transcript|jon|john"
 		}
-	}`)
-	sameJSON(t, changes["task"], `{
-		"change_id": "task", "kind": "other", "title": "Cleanup", "reason": null, "snippet": null, "edit_kind": "retire_task",
-		"before": "Call the supplier", "after": "", "context": null, "undone": false, "created_at": "2026-12-11T08:00:00Z",
-		"refs": [{"type": "task", "id": "t1", "label": "Call the supplier"}],
-		"diff": {
-			"field": "status", "before": "active", "after": "cancelled", "occurrences": 1,
-			"target_label": "Call the supplier", "group_key": "status|active|cancelled"
+	}`
+	task := func(speech, source string) string {
+		return `{
+			"change_id": "task", "kind": "other", "title": "Cleanup", "snippet": null, "edit_kind": "retire_task",
+			"before": "Call the supplier", "after": "", "undone": false, "created_at": "2026-12-11T08:00:00Z",
+			"refs": [{"type": "task", "id": "t1", "label": "Call the supplier"}], ` + speech + `,
+			"diff": {
+				"field": "status", "before": "active", "after": "cancelled", "occurrences": 1, ` + source + `
+				"target_label": "Call the supplier", "group_key": "status|active|cancelled"
+			}
+		}`
+	}
+	whole := task(`"reason": "Secret reason", `+quoted, `"source_title": "Secret title", "source_started_at": "2026-12-01T09:00:00Z",`)
+	cut := task(`"reason": null, "context": null`, "")
+
+	unnamed := []string{"task", "person", "person-name", "memory", "invalid"}
+	marker := "users/" + journalOwner + "/deleted_conversations/other"
+	b.seed(t, "users/uid-test-foreign/deleted_conversations/theirs", map[string]any{"deleted_at": b.now})
+	for _, tc := range []struct {
+		name    string
+		deleted any // When the owner last deleted a conversation.
+		cut     []string
+	}{
+		{"nothing deleted", nil, nil},
+		{"deleted long before", b.now.Add(-48 * time.Hour), nil},
+		// Each change is compared with its own time. They are a minute apart, "task" the second.
+		{"deleted a day before some", b.now.Add(-24*time.Hour - 150*time.Second), unnamed[2:]},
+		{"deleted while the cleanup ran", b.now.Add(-time.Hour), unnamed},
+		{"deleted after", b.now.Add(time.Hour), unnamed},
+		{"deleted at an unknown time", "yesterday", unnamed},
+	} {
+		if tc.deleted != nil {
+			b.seed(t, marker, map[string]any{"deleted_at": tc.deleted})
 		}
-	}`)
-	for id, want := range map[string]string{"person": "Jon", "person-name": "Jon", "memory": "Old fact", "invalid": "Jon", "unquoted": "Done already"} {
-		if row := changes[id]; strings.Contains(row, "Secret") || strings.Contains(row, "2026-12-01") || !strings.Contains(row, want) {
-			t.Errorf("%s = %s", id, row)
+		// Seven rows, the account marker, one conversation and the newest deletion. wire also asserts zero writes.
+		_, changes := b.wire(t, 7+1+1+1)
+		sameJSON(t, changes["named"], named)
+		if slices.Contains(tc.cut, "task") {
+			sameJSON(t, changes["task"], cut)
+		} else {
+			sameJSON(t, changes["task"], whole)
 		}
+		for _, id := range unnamed {
+			row, gone := changes[id], slices.Contains(tc.cut, id)
+			for _, speech := range []string{"Secret title", "Secret Jon speech", "Secret reason", "2026-12-01"} {
+				if strings.Contains(row, speech) == gone {
+					t.Errorf("%s: %s with %q: %s", tc.name, id, speech, row)
+				}
+			}
+			if !strings.Contains(row, `"before":"`) {
+				t.Errorf("%s: %s = %s", tc.name, id, row)
+			}
+		}
+		if row := changes["unquoted"]; !strings.Contains(row, "Done already") {
+			t.Errorf("%s: unquoted = %s", tc.name, row)
+		}
+	}
+	if stored() != before {
+		t.Error("the read changed the journal")
 	}
 }

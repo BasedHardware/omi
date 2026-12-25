@@ -102,7 +102,7 @@ func (s *ChangesStore) Changes(ctx context.Context, call apix.Call, cursor strin
 		}
 		return scanErr
 	})
-	if errors.Is(err, docstore.ErrOwnerDeleting) {
+	if errors.Is(err, docstore.ErrOwnerDeleting) || errors.Is(err, docstore.ErrDeletionsUnread) {
 		return review.ChangesPage{}, review.ChangesGateBusy()
 	}
 	return page, err
@@ -199,53 +199,60 @@ func changeConversations(row map[string]any) []string {
 	return ids
 }
 
-// closedMemories lists the memories a change rewrote, merged or closed, as they were stored.
-// A cleanup also stores the newer memory that replaced its target; a live source of that one
-// says nothing about the target.
-func closedMemories(row map[string]any) []any {
-	if merged, ok := row["before"].([]any); ok {
-		return merged
+// shownMemories lists the memories whose words a change shows, as they were stored: the one it
+// rewrote or closed, each one it merged, and the one that replaced a closed one.
+func shownMemories(row map[string]any) []any {
+	memories, merged := row["before"].([]any)
+	if !merged {
+		memories = []any{row["before"]}
 	}
-	cleanup := asObject(row["memory_hygiene"])
-	edit := asObject(cleanup["edit"])
-	if edit["kind"] == "merge_memories" {
-		return objectValues(cleanup["before"])
-	}
-	_, target, _ := strings.Cut(text(edit["target"]), "/")
-	return []any{row["before"], asObject(cleanup["before"])[target]}
+	return slices.Concat(memories, objectValues(asObject(row["memory_hygiene"])["before"]))
 }
 
-// memoryConversations lists the conversations that the closed memories came from. The row
-// does not say which one its words are from, so only losing all of them hides it.
-func memoryConversations(row map[string]any) []string {
+// memoryConversations lists the conversations that a stored memory came from.
+func memoryConversations(memory any) []string {
 	var ids []string
-	for _, memory := range closedMemories(row) {
-		for _, value := range list(asObject(memory)["evidence"]) {
-			evidence := asObject(value)
-			id := text(evidence["conversation_id"])
-			if id == "" && evidence["source_type"] == "conversation" {
-				id = text(evidence["source_id"]) // A ledger write (merge, rewrite) and the legacy backfill keep only this one.
-			}
-			ids = append(ids, id)
+	for _, value := range list(asObject(memory)["evidence"]) {
+		evidence := asObject(value)
+		id := text(evidence["conversation_id"])
+		if id == "" && evidence["source_type"] == "conversation" {
+			id = text(evidence["source_id"]) // A ledger write (merge, rewrite) and the legacy backfill keep only this one.
 		}
+		ids = append(ids, id)
 	}
 	return ids
 }
 
+// sourceDeleted hides a change that names a deleted conversation, or that shows a memory with no
+// conversation left. The change shows the words of each memory, so each one is judged alone.
 func sourceDeleted(row map[string]any, deleted docstore.DeletedSet) bool {
 	return slices.ContainsFunc(changeConversations(row), func(id string) bool { return deleted[id] }) ||
-		deleted.All(memoryConversations(row))
+		slices.ContainsFunc(shownMemories(row), func(memory any) bool { return deleted.All(memoryConversations(memory)) })
 }
 
+// cleanupLead covers the time between a cleanup reading a conversation and writing its change.
+const cleanupLead = 24 * time.Hour
+
 // dropUnnamedSpeech leaves the quoted speech, its conversation's title and date, and the reason
-// that explains it out of the answer when the row does not name that conversation: nobody can
-// tell whether it is deleted. The sources of a rewritten memory do not say it either.
-func dropUnnamedSpeech(row map[string]any, checked docstore.DeletedSet) {
+// that explains it out of the answer when the change does not name that conversation and one was
+// deleted since, because it can be the same one. newest reads the latest deletion marker.
+func dropUnnamedSpeech(row map[string]any, checked docstore.DeletedSet, newest func() ([]docstore.ScanRow, error)) error {
 	change := asObject(row["change"])
-	if change["context"] != nil && !checked.Names(changeConversations(row)) {
-		delete(change, "context")
-		delete(change, "reason")
+	if change["context"] == nil || checked.Names(changeConversations(row)) {
+		return nil
 	}
+	markers, err := newest()
+	if err != nil || len(markers) == 0 {
+		return err
+	}
+	deleted, known := markers[0].Fields["deleted_at"].(time.Time)
+	created, dated := row["created_at"].(time.Time)
+	if known && dated && deleted.Before(created.Add(-cleanupLead)) {
+		return nil
+	}
+	delete(change, "context")
+	delete(change, "reason")
+	return nil
 }
 
 func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream bool) (review.ChangesPage, error) {
@@ -261,17 +268,23 @@ func projectChanges(tx docstore.TenantReadTx, rows []map[string]any, showDream b
 			continue
 		}
 		shown = append(shown, row)
-		sources = append(append(sources, changeConversations(row)...), memoryConversations(row)...)
+		sources = append(sources, changeConversations(row)...)
+		for _, memory := range shownMemories(row) {
+			sources = append(sources, memoryConversations(memory)...)
+		}
 	}
 	deleted, err := tx.DeletedConversations(sources)
 	if err != nil {
 		return review.ChangesPage{}, err
 	}
+	newest := sync.OnceValues(tx.NewestDeletion)
 	for _, row := range shown {
 		if sourceDeleted(row, deleted) {
 			continue
 		}
-		dropUnnamedSpeech(row, deleted)
+		if err := dropUnnamedSpeech(row, deleted, newest); err != nil {
+			return review.ChangesPage{}, err
+		}
 		change, err := projectChange(row)
 		if err != nil {
 			return review.ChangesPage{}, err
