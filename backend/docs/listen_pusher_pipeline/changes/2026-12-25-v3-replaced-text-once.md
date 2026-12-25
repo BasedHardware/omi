@@ -12,8 +12,9 @@ This matters most for people whose builder was parked: their waiting recordings 
 
 - The builder compares a recording's lines with the card's stored lines that no loaded recording holds any more, in
   the time a recording it could read claims. Words are aligned in order. Matching words are the same speech where the
-  two texts time them within 3 s, or where the speech lasts longer than its two times are apart: said again, it would
-  start after it ended. Each stored word answers for one new word, also across recordings that follow one another.
+  two texts time them within 3 s, or where the speech, up to the next silence of 3 s, lasts longer than its two times are
+  apart: said again, it would start after it ended. Words that the new text has at both times are said twice. Each
+  stored word answers for one new word, also across recordings that follow one another.
   Only recordings of the same moment, as from two devices, share an answer. The card's own append check no longer finds
   a stored line that has answered by its text again, so a sentence said twice stays twice.
 - A run of six or more shown words, or nearly a whole line, is not added. Words beside such a run are not added either
@@ -30,9 +31,9 @@ Stored lines are never changed or removed.
 
 - The stored wording wins where two words are spelled alike, even where the server heard better or the opposite: "can"
   stays although the server heard "can't", "safe" although it heard "unsafe".
-- Where the two texts time the same speech more than 10 s apart, or a short piece of speech more than 3 s, the words
-  show twice, as before this change. A guess at that difference from repeated phrases hid sentences people really said
-  again.
+- Where the two texts time the same speech more than 10 s apart, or a short piece of speech between two silences more
+  than 3 s, the words show twice, as before this change. A guess at that difference from repeated phrases, or from what
+  was said before or after a silence, hid sentences people really said again.
 - A sentence said twice within about 3 s shows once where the card has only the first and the new text only the second.
   In a line with a long silence the words' times are less sure, so there it can be a few seconds more.
 - Thai, Lao, Khmer and Burmese are written without spaces, so an added piece can start or end inside a word.

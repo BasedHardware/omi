@@ -983,6 +983,59 @@ def test_a_passage_said_again_with_one_more_shared_word_does_not_take_the_place_
     assert told(old, new) == {'n0': None, 'n1': f'just {passage}'}
 
 
+REFILL = 'please call the pharmacy and ask about the refill before noon'
+FLAT_VIEW = 'so what do you think about the new apartment downtown'
+
+
+@pytest.mark.parametrize('later', [60, 300])
+def test_a_line_after_a_silence_does_not_make_a_repeated_sentence_long(later):
+    """Said twice ten seconds apart, each text has one. The line much later has a pause, so its words have no sure time,
+    and the two texts could be out of step there by as much. That says nothing of a sentence before a silence."""
+    end = later + 13.6
+    old = [segment('o0', 20, 24, REFILL), segment('o1', later, later + 0.4, 'right')]
+    old.append(segment('o2', later + 10, end, FLAT_VIEW))
+    new = [segment('n0', 10, 14, REFILL), segment('n1', later, end, f'right {FLAT_VIEW}')]
+    assert told(old, new) == {'n0': REFILL, 'n1': None}
+
+
+@pytest.mark.parametrize('silence, added', [(2.0, None), (30.0, 'plis remembr tow tak thee bleu pils')])
+def test_a_wording_takes_its_time_from_a_shown_word_beside_it(silence, added):
+    """The long passage is one speech, timed eight seconds apart. After a silence that says nothing of what follows."""
+    passage, at = ' '.join(speech(60)), 24 + silence
+    old = [segment('o0', 0, 24, passage), segment('o1', at, at + 3, PILLS)]
+    new = [segment('n0', 8, 32, passage), segment('n1', at + 8, at + 11, 'plis remembr tow tak thee bleu pils')]
+    assert told(old, new) == {'n0': None, 'n1': added}
+
+
+@pytest.mark.parametrize('pause', [0.3, 0.8, 1.5])
+def test_a_sentence_said_again_at_once_is_not_another_wording_of_the_first(pause):
+    """The card has the second one, in one line with what came after it. The new text has the first, in two lines."""
+    said, start = REFILL.split(), ' '.join(speech(8))
+    second = 17 + pause
+    old = [segment('o0', 10, 13.8, start), segment('o1', second, second + 7, f'{REFILL} {FLAT_VIEW}')]
+    new = [segment('n0', 10, 13.8, start), segment('n1', 14, 15.4, ' '.join(said[:6]))]
+    new += [segment('n2', 15.4, 17, ' '.join(said[6:])), segment('n3', second + 3.2, second + 7, FLAT_VIEW)]
+    assert told(old, new) == {'n0': None, 'n1': ' '.join(said[:6]), 'n2': ' '.join(said[6:]), 'n3': None}
+
+
+@pytest.mark.parametrize('step', [3.6, 5.0, 8.0])
+def test_a_sentence_said_three_times_stays_when_each_text_missed_one(step):
+    """The two that each text has last longer than the time between them."""
+    old = [segment(f'o{i}', step * i, step * i + 3.5, REFILL) for i in (0, 1)]
+    new = [segment(f'n{i}', step * i, step * i + 3.5, REFILL) for i in (1, 2)]
+    assert told(old, new) == {'n1': None, 'n2': REFILL}
+
+
+def test_a_stored_line_belongs_to_the_recording_that_claims_its_middle():
+    """The phone and the server can time the start of a recording a second apart."""
+    old = [segment('o0', -1, 2, PILLS), segment('o1', 5, 9, FLAT)]
+    assert told(old, [segment('n0', 0, 3, PILLS)]) == {'n0': None}
+    assert told(old, [segment('n0', 0, 3, PILLS), segment('n1', 4, 5.2, 'so what do')]) == {
+        'n0': None,
+        'n1': 'so what do',
+    }
+
+
 def test_a_line_of_the_same_id_at_another_time_is_not_a_part_of_it():
     """An older version of the line: were it taken for a part added earlier, its later words would never show. Nor is a
     line of the same time with words of its own."""
