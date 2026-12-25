@@ -1322,6 +1322,10 @@ class CaptureController extends ChangeNotifier
   List<List<int>> _commandBytes = [];
   int _voiceCommandSubmissionGeneration = 0;
   bool _voiceCommandStartedDuringOnboarding = false;
+
+  /// Counts the presses the app acted on. A buzz belongs to one, and plays only while it is the newest.
+  int _buttonPress = 0;
+  _SubmittedQuestion? _submittedQuestion;
   bool _isProcessingButtonEvent = false; // Guard to prevent overlapping button operations
   bool _nativeVoiceQuestionsSending = false;
   final LiveFinalizeGate _finalizeGate = LiveFinalizeGate();
@@ -2367,7 +2371,9 @@ class CaptureController extends ChangeNotifier
         'auto_submitted': autoSubmitted,
       }),
     );
-    unawaited(_processVoiceCommandBytes(deviceId, data, allowWhenDisabled: allowWhenDisabled, stoppedByTap: tapStop));
+    final question = _submittedQuestion = _SubmittedQuestion(_buttonPress);
+    unawaited(_processVoiceCommandBytes(deviceId, data,
+        allowWhenDisabled: allowWhenDisabled, stoppedByTap: tapStop, question: question));
   }
 
   void cancelActiveVoiceSession() {
@@ -2465,7 +2471,10 @@ class CaptureController extends ChangeNotifier
         tutorial.onButtonEvent(buttonState);
         return;
       }
-      if (buttonState != 1 || tutorial.questionSent) return;
+      if (buttonState != 1 || tutorial.questionSent) {
+        _answerExtraTutorialPress(tutorial, buttonState, deviceId, link);
+        return;
+      }
       // A question started before the tutorial is not this step's question.
       if (_voiceCommandSession != null && !_voiceCommandStartedDuringOnboarding) cancelActiveVoiceSession();
     }
@@ -2493,30 +2502,12 @@ class CaptureController extends ChangeNotifier
 
       final doubleTapAction = SharedPreferencesUtil().doubleTapAction;
       // Acknowledge the gesture immediately even if Finish is still cooling down.
+      _buttonPress++;
       unawaited(_acknowledgeButton(deviceId, link));
       if (doubleTapAction != 1 && doubleTapAction != 2 && !_finalizeGate.allowsDoubleTap) return;
 
       if (doubleTapAction == 1) {
-        // Pause/resume recording
-        Logger.debug("Double tap: toggling pause/mute");
-        _isProcessingButtonEvent = true;
-        if (isPaused) {
-          PlatformManager.instance.analytics.omiDoubleTap(feature: 'unmute');
-          resumeDeviceRecording(source: CaptureMuteSource.pendantDoubleTap).then((_) {
-            _isProcessingButtonEvent = false;
-          }).catchError((e) {
-            Logger.debug("Error resuming device recording: $e");
-            _isProcessingButtonEvent = false;
-          });
-        } else {
-          PlatformManager.instance.analytics.omiDoubleTap(feature: 'mute');
-          pauseDeviceRecording(source: CaptureMuteSource.pendantDoubleTap).then((_) {
-            _isProcessingButtonEvent = false;
-          }).catchError((e) {
-            Logger.debug("Error pausing device recording: $e");
-            _isProcessingButtonEvent = false;
-          });
-        }
+        _togglePauseByDoubleTap(deviceId, link);
       } else if (doubleTapAction == 2) {
         // Star ongoing conversation (doesn't end it)
         Logger.debug("Double tap: marking conversation for starring");
@@ -2553,12 +2544,14 @@ class CaptureController extends ChangeNotifier
     if (buttonState == 1) {
       debugPrint("Single tap detected");
       if (_voiceCommandSession == null) {
-        final autoSubmittedAt = _lastVoiceCommandAutoSubmitAt;
-        if (autoSubmittedAt != null && _now().difference(autoSubmittedAt) <= _voiceCommandAutoSubmitGrace) {
+        if (_justAutoSubmitted) {
+          _acknowledgeLateStop(deviceId, link);
           _recordPendantVoiceQuestionDrop(PendantVoiceQuestionDroppedReason.autoEndGrace);
           return;
         }
+        if (_refuseUnheardQuestion(deviceId, link)) return;
         // Start voice question session (new toggle mode)
+        _buttonPress++;
         unawaited(_acknowledgeButton(deviceId, link, level: _questionStartedPulse));
         debugPrint("Starting voice question session (toggle mode)");
         // Cut off any in-flight voice playback from a prior reply so the
@@ -2577,8 +2570,11 @@ class CaptureController extends ChangeNotifier
         unawaited(DebugLogManager.logEvent('pendant_voice_question', {'phase': 'started'}));
       } else {
         debugPrint("Ending voice question session (toggle mode)");
-        // A stop is a gesture even when the first audio packet has not arrived.
-        if (_voiceCommandTrigger == _VoiceCommandTrigger.toggle && _recordingDevice?.id == deviceId) {
+        _buttonPress++;
+        // With no audio there is nothing to send, and the stop gets the failure pulse instead.
+        if (_voiceCommandTrigger == _VoiceCommandTrigger.toggle &&
+            _recordingDevice?.id == deviceId &&
+            _commandBytes.isNotEmpty) {
           unawaited(_acknowledgeButton(deviceId, link));
         }
         _endVoiceCommandSession(deviceId);
@@ -2588,6 +2584,8 @@ class CaptureController extends ChangeNotifier
 
     // Legacy support: start long press (for voice commands) - older firmware
     if (buttonState == 3 && _voiceCommandSession == null) {
+      if (_refuseUnheardQuestion(deviceId, link)) return;
+      _buttonPress++;
       debugPrint("Legacy: Long press start detected");
       _voiceCommandSession = _now();
       _voiceCommandTrigger = _VoiceCommandTrigger.legacyLongPress;
