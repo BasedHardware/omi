@@ -291,6 +291,7 @@ class _SpeakerDetailState extends State<_SpeakerDetail> {
           primary: OmiButton(
             key: const Key('review_speaker_confirm'),
             label: chosenName == null ? l10n.reviewConfirm : l10n.reviewConfirmPerson(chosenName),
+            maxLines: 2,
             onPressed: canConfirm
                 ? () => _send(
                       context,
@@ -345,6 +346,7 @@ class _TranscriptLineView extends StatelessWidget {
             ),
             child: Text(
               line.isTarget ? '?' : (label.isEmpty ? '?' : label.characters.first.toUpperCase()),
+              textScaler: TextScaler.noScaling,
               style: OmiType.footnote.copyWith(fontWeight: FontWeight.w600),
             ),
           ),
@@ -595,8 +597,12 @@ class _FieldRow extends StatelessWidget {
               children: [
                 Icon(icon, size: 18, color: OmiColors.textSecondary),
                 const SizedBox(width: OmiSpacing.sm),
-                Expanded(child: Text(title, style: OmiType.callout)),
-                Text(value, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                Expanded(
+                  child: OmiActionRow(
+                    action: Text(value, style: OmiType.subhead.copyWith(color: OmiColors.textSecondary)),
+                    child: Text(title, style: OmiType.callout),
+                  ),
+                ),
                 SizedBox(
                   width: 26,
                   child: onTap == null ? null : Icon(Icons.chevron_right, size: 20, color: OmiColors.textTertiary),

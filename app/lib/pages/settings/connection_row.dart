@@ -87,7 +87,7 @@ class ConnectionRow extends StatelessWidget {
     final action = status?.action(context);
     final end = action != null ? IntegrationStatusChip(action) : trailing;
     // Beside large text a pill leaves the name a few letters wide, so it goes underneath.
-    final stacked = end is IntegrationStatusChip && MediaQuery.textScalerOf(context).scale(1) >= 1.6;
+    final stacked = end is IntegrationStatusChip && isLargeText(context);
     return MergeSemantics(
       child: Semantics(
         button: true,

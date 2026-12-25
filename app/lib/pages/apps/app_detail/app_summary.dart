@@ -62,7 +62,8 @@ class AppDetailSummary extends StatelessWidget {
               const SizedBox(height: OmiSpacing.xs),
               GestureDetector(
                 onTap: onRatingTap,
-                child: Row(
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     if (ratingCount > 0) ...[
                       FaIcon(FontAwesomeIcons.solidStar, size: 11, color: OmiColors.textPrimary),
