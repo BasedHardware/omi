@@ -292,6 +292,16 @@ def test_due_boundary_is_inclusive_and_default_limit_applies(h):
     assert h.store.due('retry', -1.0) == []
 
 
+def test_due_records_returns_clocks_and_reads_past_seal_wakes(h):
+    clocks = {'wake-b': 0, 'wake-a': 0, 'old': 1.0, 'new': 2.0, 'future': 100.0}
+    put_all(
+        h, [('jobs', key, job(h, key, state='record_pending', available_at=clock)) for key, clock in clocks.items()]
+    )
+    assert h.store.due_records(50.0) == [('wake-a', 0), ('wake-b', 0), ('old', 1.0), ('new', 2.0)]
+    assert h.store.due_records(50.0, 1) == [('wake-a', 0)]
+    assert h.store.due_records(50.0, above=0) == [('old', 1.0), ('new', 2.0)]
+
+
 def test_due_rejects_non_recoverable_states(h):
     with pytest.raises(ValueError):
         h.store.due('ready', 1.0)

@@ -4356,6 +4356,87 @@ void main() {
     );
   });
 
+  Future<List<int>> spentRows() async {
+    final budget = jsonDecode(await File('${dir.path}/orphan_audio_recovery_budget.json').readAsString()) as Map;
+    return [
+      for (final entries in budget.values)
+        for (final entry in entries as List) entry['count'] as int,
+    ];
+  }
+
+  test('a new file during the pass costs nothing from the daily limit', () async {
+    for (var i = 0; i < 450; i++) {
+      await audio(name(now - 100 - i));
+    }
+    var recording = true, saved = 0;
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(
+      events: events,
+      scan: () async {
+        final result = await census();
+        // The pendant finishes another file between the census and the commit.
+        if (recording) await audio(name(now - saved++));
+        return result;
+      },
+    );
+    for (var i = 0; i < 3; i++) {
+      await sync.recoverOrphanAudio();
+      expect(events.last['result'], 'sources_changed');
+      expect(await spentRows(), isEmpty);
+    }
+    expect(sync.testWals.where((w) => w.recoveredOrphan), isEmpty);
+    recording = false;
+    await sync.recoverOrphanAudio();
+    await sync.recoverOrphanAudio();
+    await sync.recoverOrphanAudio();
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 400, reason: 'the full daily limit is still there');
+    expect(await spentRows(), [200, 200]);
+  });
+
+  test('the daily limit counts only the files that returned', () async {
+    final files = [for (var i = 0; i < 3; i++) await audio(name(now - i))];
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(
+      events: events,
+      scan: () async {
+        final result = await census();
+        await files.first.writeAsBytes([1, 0, 0, 0, 8, 9]);
+        return result;
+      },
+    );
+    await sync.recoverOrphanAudio();
+    expect((events.single['counts'] as Map)['changed'], 1);
+    expect(sync.testWals.where((w) => w.recoveredOrphan).length, 2);
+    expect(await spentRows(), [2]);
+  });
+
+  test('leaving the app before the commit costs nothing, a failed save keeps the reservation', () async {
+    await audio(name(now));
+    var foreground = true, reads = 0, fail = false;
+    final events = <Map<String, Object?>>[];
+    final sync = await ledger(
+      events: events,
+      foregroundProbe: () => foreground,
+      off: () async {
+        // The third read follows the durable reservation.
+        if (++reads == 3) foreground = false;
+        return false;
+      },
+      persist: (rows) async {
+        if (fail) throw const FileSystemException('synthetic index failure');
+        await WalFileManager.saveWals(rows);
+      },
+    );
+    await sync.recoverOrphanAudio();
+    expect(events.last['result'], 'background');
+    expect(await spentRows(), isEmpty);
+    foreground = fail = true;
+    await sync.recoverOrphanAudio();
+    expect(events.last['result'], 'failed');
+    expect(await spentRows(), [1], reason: 'the disk may still hold rows from a save that failed');
+    fail = false;
+  });
+
   test('a torn daily budget fails closed without publishing rows', () async {
     await audio(name(now));
     await File(

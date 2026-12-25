@@ -8,6 +8,7 @@ import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
+import 'package:omi/pages/onboarding/device_gate/device_gate_flow.dart';
 import 'package:omi/pages/onboarding/found_omi/found_omi_widget.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_onboarding_flow.dart';
 import 'package:omi/pages/onboarding/variants/pocket/pocket_pairing_step.dart';
@@ -24,6 +25,7 @@ import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/billing/play_billing.dart';
+import 'package:omi/services/retention_tuning.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/utils/analytics/analytics_adapter.dart';
 import 'package:omi/utils/analytics/analytics_manager.dart';
@@ -94,6 +96,9 @@ class _EnrollingFlagStore
         AnalyticsResolvedFlagAdapter {
   int reloads = 0;
   final events = <String>[];
+
+  /// The order each new run was shown, while both are given out.
+  final orders = <Object?>[];
   bool _initialized = false;
 
   @override
@@ -103,8 +108,10 @@ class _EnrollingFlagStore
   Future<void> init() async => _initialized = true;
 
   @override
-  void track({required String eventName, Map<String, Object>? properties}) =>
-      events.add(eventName == r'$feature_flag_called' ? '$eventName:${properties?[r'$feature_flag']}' : eventName);
+  void track({required String eventName, Map<String, Object>? properties}) {
+    if (eventName == 'Onboarding Order Shown') orders.add(properties?['order']);
+    events.add(eventName == r'$feature_flag_called' ? '$eventName:${properties?[r'$feature_flag']}' : eventName);
+  }
 
   @override
   Future<String> settleIdentity(String? identity, {required bool reset}) async => identity ?? 'anonymous';
@@ -223,14 +230,19 @@ Future<void> _boot(WidgetTester tester, _World world) async {
   await _settle(tester);
 }
 
-/// A new account on the consent screen, about to start onboarding at the Connect step.
-Future<_World> _signUp(WidgetTester tester, _World world) async {
+/// A new account on the consent screen, about to start onboarding at the Connect step, or where
+/// [stored] says.
+Future<_World> _signUp(WidgetTester tester, _World world, {Future<void> Function()? stored}) async {
   SharedPreferences.setMockInitialValues({});
   await SharedPreferencesUtil.init();
   SharedPreferencesUtil().uid = _uid;
   SharedPreferencesUtil().aiConsentGiven = false;
   SharedPreferencesUtil().onboardingCompleted = false;
-  await SharedPreferencesUtil().saveInt('onboarding/pocket/v3/resumeStep/$_uid', _pairingStep);
+  if (stored == null) {
+    await SharedPreferencesUtil().saveInt('onboarding/pocket/v3/resumeStep/$_uid', _pairingStep);
+  } else {
+    await stored();
+  }
   AnalyticsManager.resetForTesting();
   PackageInfo.setMockInitialValues(
       appName: 'Test', packageName: 'test', version: '1', buildNumber: '1', buildSignature: '');
@@ -279,7 +291,10 @@ void main() {
       // No connectivity plugin in tests; the services the pairing page reads are created first.
     }
   });
-  tearDown(AnalyticsManager.resetForTesting);
+  tearDown(() {
+    AnalyticsManager.resetForTesting();
+    RetentionTuning.resetForTesting();
+  });
 
   const resume = 'onboarding/pocket/v3/resumeStep/$_uid';
   const paywall = 'onboarding/signupPaywall/$_uid';
@@ -387,4 +402,71 @@ void main() {
       await tester.pump(const Duration(seconds: 11));
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
+
+  // Which of the two orders a run gets (`onboarding_connect_first`, a percent of accounts), after the
+  // paywall was answered.
+  group('the order given out', () {
+    final prefs = SharedPreferencesUtil();
+    final gateStep = DeviceGateFlow.resumeKey(_uid);
+    Future<void> connectFirstStep(DeviceGateFlowStep step) => prefs.saveString(gateStep, step.name);
+
+    Future<_World> start(WidgetTester tester, {required int percent, Future<void> Function()? stored}) async {
+      final world = await _signUp(tester, _World(), stored: () async {
+        await prefs.saveString(paywall, 'closed');
+        await prefs.saveBool(downsell, true);
+        await stored?.call();
+      });
+      RetentionTuning.apply({'onboarding_connect_first': percent});
+      await _agree(tester);
+      await world.events(tester);
+      return world;
+    }
+
+    Future<void> expectOrder(WidgetTester tester, _World world,
+        {required bool connectFirst, List<Object?>? shown}) async {
+      expect(find.byType(DeviceGateFlow), connectFirst ? findsOneWidget : findsNothing);
+      expect(find.byType(PocketOnboardingFlow), connectFirst ? findsNothing : findsOneWidget);
+      await world.events(tester);
+      expect(world.flags.orders, shown);
+    }
+
+    testWidgets('100: a new run starts with an Omi, and says so once', (tester) async {
+      final world = await start(tester, percent: 100);
+      await expectOrder(tester, world, connectFirst: true, shown: ['connect_first']);
+    });
+
+    testWidgets('0: the shipped order, and nothing is counted', (tester) async {
+      final world = await start(tester, percent: 0);
+      await expectOrder(tester, world, connectFirst: false, shown: []);
+    });
+
+    testWidgets('an account outside the share gets the shipped order and is counted there', (tester) async {
+      var share = 100;
+      SharedPreferences.setMockInitialValues({'uid': _uid});
+      await SharedPreferencesUtil.init();
+      while (share > 1) {
+        RetentionTuning.apply({'onboarding_connect_first': share});
+        if (!RetentionTuning.picks(RetentionKnob.onboardingConnectFirst)) break;
+        share--;
+      }
+      RetentionTuning.resetForTesting();
+      final world = await start(tester, percent: share);
+      await expectOrder(tester, world, connectFirst: false, shown: ['previous']);
+    });
+
+    testWidgets('a run that began in the shipped order ends in it, and is not counted as new', (tester) async {
+      final world = await start(tester, percent: 100, stored: () => prefs.saveInt(resume, _pairingStep));
+      await expectOrder(tester, world, connectFirst: false, shown: []);
+    });
+
+    testWidgets('a run past Connect ends in the order it began in with the switch off', (tester) async {
+      final world = await start(tester, percent: 0, stored: () => connectFirstStep(DeviceGateFlowStep.name));
+      await expectOrder(tester, world, connectFirst: true, shown: []);
+    });
+
+    testWidgets('a relaunch before Connect is the same run: not counted again', (tester) async {
+      final world = await start(tester, percent: 100, stored: () => connectFirstStep(DeviceGateFlowStep.language));
+      await expectOrder(tester, world, connectFirst: true, shown: []);
+    });
+  });
 }
