@@ -15,9 +15,8 @@ from typing import Any, Callable
 from config.action_item_identity import action_item_refresh_preserve_enabled
 from config.action_item_reminder_policy import action_item_reminder_lifecycle_allows_delivery
 from database import action_item_refresh as refresh_db
-from database import conversations as conversations_db
-from models.structured import ActionItem
 from utils.conversations.action_item_extraction import filter_extracted_items
+from utils.conversations.action_item_identity import follow_notes
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.executors import postprocess_executor, submit_with_context
 from utils.metrics import OMI_ACTION_ITEM_REFRESH_TOTAL
@@ -37,13 +36,6 @@ def _emit(counts: dict[str, int]) -> None:
         'transferred_from_donor=%d skipped_duplicate=%d disabled=%d',
         *(counts.get(outcome, 0) for outcome in OUTCOMES),
     )
-
-
-def follow_notes(uid: str, conversation: Any, lines: list | None) -> None:
-    """Carry the notes' task list that a task commit changed to the caller's copy and to search."""
-    if lines is not None:
-        conversation.structured.action_items = [ActionItem(**line) for line in lines if isinstance(line, dict)]
-        conversations_db.sync_conversation_search_index_public(uid, conversation.id)
 
 
 def preserve(uid: str, conversation: Any, items: list[dict], trigger: Any, vectors: Callable) -> bool:

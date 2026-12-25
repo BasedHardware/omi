@@ -276,9 +276,13 @@ from utils.notifications import send_action_item_data_message, sync_action_item_
 from utils.task_sync import auto_sync_action_items_batch
 from utils.conversations.task_export_age import conversation_ended_at, skip_old_creation, skip_old_export
 from utils.task_intelligence import conversation_capture
-from utils.conversations.action_item_refresh import follow_notes, preserve as preserve_refresh_tasks
+from utils.conversations.action_item_refresh import preserve as preserve_refresh_tasks
 from utils.conversations.action_item_extraction import action_items_for_write, filter_extracted_items
-from utils.conversations.action_item_identity import cancel_replaced_reminders, report as report_task_rewrite
+from utils.conversations.action_item_identity import (
+    cancel_replaced_reminders,
+    follow_notes,
+    report as report_task_rewrite,
+)
 from utils.conversations.calendar_linking import get_overlapping_calendar_event
 from utils.conversations.meeting_treatment import (
     MIN_MEETING_DURATION_SECONDS,

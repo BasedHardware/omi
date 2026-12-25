@@ -239,6 +239,8 @@ class World:
         monkeypatch.setattr(action_items_db.firestore, 'transactional', lambda fn: fn)
         for module in (refresh_db, space_store):
             monkeypatch.setattr(module, 'get_firestore_client', lambda: self.store)
+        ids = SimpleNamespace(uuid4=lambda: SimpleNamespace(hex=self.store.mint()))
+        monkeypatch.setattr(refresh_db, 'uuid', ids)
         monkeypatch.setattr(action_items_db, 'bump_action_items_list_version', lambda uid: None)
 
         pc = process_conversation

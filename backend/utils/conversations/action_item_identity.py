@@ -12,7 +12,9 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable
 
+from database import conversations as conversations_db
 from database.action_item_refresh import Rewrite
+from models.structured import ActionItem
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.metrics import OMI_ACTION_ITEM_IDENTITY_TOTAL
 
@@ -35,6 +37,13 @@ def report(result: Rewrite, trigger: object) -> None:
         *counts.values(),
         trigger.value if isinstance(trigger, ProcessingTrigger) else 'unknown',
     )
+
+
+def follow_notes(uid: str, conversation: Any, lines: list | None) -> None:
+    """Carry the notes' task list that a task commit changed to the caller's copy and to search."""
+    if lines is not None:
+        conversation.structured.action_items = [ActionItem(**line) for line in lines if isinstance(line, dict)]
+        conversations_db.sync_conversation_search_index_public(uid, conversation.id)
 
 
 def cancel_replaced_reminders(uid: str, removed: list[dict[str, Any]], cancel: Callable[..., Any]) -> None:

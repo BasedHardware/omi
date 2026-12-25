@@ -19,16 +19,17 @@ from typing import Any
 from google.cloud import firestore
 from google.cloud.firestore_v1 import FieldFilter
 
+from database import action_item_refresh_policy as policy
+from database.dream_dirty import notify
+from database.ports.action_items import ActionItemDraft
 from database.space_store import FirestoreSpaceStore
 from database.action_item_fence import fenced_action_item_commit
 from database._client import get_firestore_client, run_transactional
 from database.action_items import typed_doc
 from database.action_items import _prepare_action_item_for_write  # pyright: ignore[reportPrivateUsage]
 from database.action_items_cache import bump_action_items_list_version
-from database.action_item_refresh_policy import LIMIT, RECEIPT, enroll, follow_person, plan, remember, rewrite
-from database.dream_dirty import notify
+from database.action_item_refresh_policy import LIMIT, RECEIPT, plan
 from database.owner_edit_fields import ACTION_ITEMS_EDIT_REVISION
-from database.ports.action_items import ActionItemDraft
 
 
 class RefreshRevisionChanged(ValueError):
@@ -53,88 +54,6 @@ def task_refs(user: Any, conversation_id: str, transaction: Any) -> list[Any]:
     if len(snapshots) > LIMIT:
         raise ValueError('refresh task budget exceeded')
     return [snapshot.reference for snapshot in snapshots]
-
-
-@dataclass(frozen=True)
-class Rewrite:
-    """What one commit left behind. ``live`` rows are generated and undelivered as far as the store knows."""
-
-    live: list[dict] = field(default_factory=list[dict])
-    created: list[str] = field(default_factory=list[str])
-    removed: list[dict] = field(default_factory=list[dict])
-    kept: int = 0
-    notes: list | None = None  # The notes' own task list, when it had to follow the person.
-
-
-def _notes_patch(conversation: dict, ledger: dict[str, list[str]], rows: dict[str, dict]) -> dict[str, Any]:
-    lines = (conversation.get('structured') or {}).get('action_items')
-    if not isinstance(lines, list) or (followed := follow_person(lines, ledger, rows)) == lines:
-        return {}
-    return {'structured.action_items': followed, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex}
-
-
-def stage_rewrite(space_tx: Any, user: Any, snapshot: Any, items: list[dict], patch: dict | None = None) -> Rewrite:
-    """Stage the rewrite, its receipt and ``patch`` for the conversation in ``snapshot``.
-
-    The caller has written nothing yet. One query inside the transaction decides what each task is now,
-    so it also sees a task finished, typed or moved elsewhere while the notes were being written.
-    """
-    tasks, conversation = space_tx.action_items, typed_doc(snapshot)
-    patch, result = dict(patch or {}), Rewrite()
-    if items:
-        generation = int(tasks.read_control().get('account_generation', 0))
-        query = user.collection('action_items').where(filter=FieldFilter('conversation_id', '==', snapshot.id))
-        found = list(query.limit(LIMIT + 1).stream(transaction=space_tx.transaction))
-        rows = {row.id: typed_doc(row) for row in found}
-        prior = conversation.get(RECEIPT) or {}
-        if prior.get('full') or (rows and max(len(rows), len(items)) > LIMIT):
-            receipt = {'keys': {}, **prior, 'generation': generation, 'full': True}
-            result = Rewrite(kept=len(rows))
-        else:
-            untouched = {
-                row.id
-                for row in found
-                if row.create_time == row.update_time
-                and rows[row.id].get('source') == 'conversation'
-                and not rows[row.id].get('completed')
-                and rows[row.id].get('account_generation', 0) == generation
-            }
-            ledger, creates, stay, removed = rewrite(rows, untouched, items, prior)
-            created = {user.collection('action_items').document().id: item for item in creates}
-            enroll(ledger, created)
-            receipt = remember(prior, generation, ledger)
-            tasks.create_batch([ActionItemDraft(data=item) for item in creates], document_ids=list(created))
-            tasks.delete_documents(removed)
-            after = {**{i: row for i, row in rows.items() if i not in removed}, **created}
-            patch.update(_notes_patch(conversation, ledger, after))
-            result = Rewrite(
-                live=[{**after[task_id], 'id': task_id} for task_id in (*sorted(stay), *created)],
-                created=list(created),
-                removed=[{**rows[task_id], 'id': task_id} for task_id in removed],
-                kept=len(rows) - len(stay) - len(removed),
-                notes=patch.get('structured.action_items'),
-            )
-        if receipt != prior and (receipt['keys'] or receipt.get('full')):
-            patch[RECEIPT] = receipt
-    if patch and snapshot.exists:
-        space_tx.transaction.update(snapshot.reference, patch)
-    return result
-
-
-def replace(uid: str, conversation_id: str, items: list[dict], *, firestore_client: Any = None) -> Rewrite:
-    """Replace the conversation's untouched tasks with ``items``. All of it happens, or none."""
-    client = firestore_client if firestore_client is not None else get_firestore_client()
-    user = client.collection('users').document(uid)
-    ref = user.collection('conversations').document(conversation_id)
-
-    def write(space_tx):
-        snapshot = ref.get(field_paths=[RECEIPT, 'structured.action_items'], transaction=space_tx.transaction)
-        return stage_rewrite(space_tx, user, snapshot, items)
-
-    store = FirestoreSpaceStore(uid, firestore_client=client)
-    result = store.run_with_contention_retry(write, operation_name='action_item_batch_create')
-    notify(uid, [('action_items', task_id) for task_id in result.created])
-    return result
 
 
 def reconcile(
@@ -214,13 +133,16 @@ def reconcile(
             tasks.stage_write('update', task_id, patch)
         after = {**all_rows, **creates}
         after.update({task_id: {**after[task_id], **patch} for task_id, patch in updates.items() if task_id in after})
-        notes = _notes_patch(conversation, receipt['keys'], after)
-        transaction.update(conversation_ref, {RECEIPT: receipt, **notes})
+        transaction.update(conversation_ref, {RECEIPT: receipt})
+        if (notes := _followed_notes(conversation, receipt['keys'], after)) is not None:
+            transaction.update(
+                conversation_ref, {'structured.action_items': notes, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex}
+            )
         pending = [task_id for task_id, row in rows.items() if row.get('refresh_delivery') == 'pending']
         return {
             'counts': counts,
             'pending': [*pending, *creates],
-            'notes': notes.get('structured.action_items'),
+            'notes': notes,
         }
 
     result = FirestoreSpaceStore(uid, firestore_client=client).run(write)
@@ -284,3 +206,87 @@ def pending_rows(uid: str, conversation_id: str, task_ids: list[str], *, firesto
         if row.get('conversation_id') == conversation_id and not row.get('deleted'):
             rows.append(dict(row, id=task_id))
     return rows
+
+
+@dataclass(frozen=True)
+class Rewrite:
+    """What one commit left behind. ``live`` rows are generated and undelivered as far as the store knows."""
+
+    live: list[dict] = field(default_factory=list[dict])
+    created: list[str] = field(default_factory=list[str])
+    removed: list[dict] = field(default_factory=list[dict])
+    kept: int = 0
+    notes: list | None = None  # The notes' own task list, when it had to follow the person.
+
+
+def _followed_notes(conversation: dict, ledger: dict[str, list[str]], rows: dict[str, dict]) -> list | None:
+    """The notes' task list as the person left the tasks; None when it already says so."""
+    lines = (conversation.get('structured') or {}).get('action_items')
+    if not isinstance(lines, list) or (followed := policy.follow_person(lines, ledger, rows)) == lines:
+        return None
+    return followed
+
+
+def stage_rewrite(space_tx: Any, user: Any, snapshot: Any, items: list[dict], patch: dict | None = None) -> Rewrite:
+    """Stage the rewrite, its receipt and ``patch`` for the conversation in ``snapshot``.
+
+    The caller has written nothing yet. One query inside the transaction decides what each task is now,
+    so it also sees a task finished, typed or moved elsewhere while the notes were being written.
+    """
+    tasks, conversation = space_tx.action_items, typed_doc(snapshot)
+    patch, result = dict(patch or {}), Rewrite()
+    if items:
+        generation = int(tasks.read_control().get('account_generation', 0))
+        query = user.collection('action_items').where(filter=FieldFilter('conversation_id', '==', snapshot.id))
+        found = list(query.limit(LIMIT + 1).stream(transaction=space_tx.transaction))
+        rows = {row.id: typed_doc(row) for row in found}
+        prior = conversation.get(RECEIPT) or {}
+        if prior.get('full') or (rows and max(len(rows), len(items)) > LIMIT):
+            receipt = {'keys': {}, **prior, 'generation': generation, 'full': True}
+            result = Rewrite(kept=len(rows))
+        else:
+            untouched = {
+                row.id
+                for row in found
+                if row.create_time == row.update_time
+                and rows[row.id].get('source') == 'conversation'
+                and not rows[row.id].get('completed')
+                and rows[row.id].get('account_generation', 0) == generation
+            }
+            ledger, creates, stay, removed = policy.rewrite(rows, untouched, items, prior)
+            created = {uuid.uuid4().hex: item for item in creates}
+            policy.enroll(ledger, created)
+            receipt = policy.remember(prior, generation, ledger)
+            tasks.create_batch([ActionItemDraft(data=item) for item in creates], document_ids=list(created))
+            tasks.delete_documents(removed)
+            after = {**{i: row for i, row in rows.items() if i not in removed}, **created}
+            if (notes := _followed_notes(conversation, ledger, after)) is not None:
+                patch.update({'structured.action_items': notes, ACTION_ITEMS_EDIT_REVISION: uuid.uuid4().hex})
+            result = Rewrite(
+                live=[{**after[task_id], 'id': task_id} for task_id in (*sorted(stay), *created)],
+                created=list(created),
+                removed=[{**rows[task_id], 'id': task_id} for task_id in removed],
+                kept=len(rows) - len(stay) - len(removed),
+                notes=notes,
+            )
+        if receipt != prior and (receipt['keys'] or receipt.get('full')):
+            patch[RECEIPT] = receipt
+    if patch and snapshot.exists:
+        space_tx.transaction.update(snapshot.reference, patch)
+    return result
+
+
+def replace(uid: str, conversation_id: str, items: list[dict], *, firestore_client: Any = None) -> Rewrite:
+    """Replace the conversation's untouched tasks with ``items``. All of it happens, or none."""
+    client = firestore_client if firestore_client is not None else get_firestore_client()
+    user = client.collection('users').document(uid)
+    ref = user.collection('conversations').document(conversation_id)
+
+    def write(space_tx):
+        snapshot = ref.get(field_paths=[RECEIPT, 'structured.action_items'], transaction=space_tx.transaction)
+        return stage_rewrite(space_tx, user, snapshot, items)
+
+    store = FirestoreSpaceStore(uid, firestore_client=client)
+    result = store.run_with_contention_retry(write, operation_name='action_item_batch_create')
+    notify(uid, [('action_items', task_id) for task_id in result.created])
+    return result
