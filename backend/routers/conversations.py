@@ -3152,6 +3152,15 @@ class SendShareEmailResponse(BaseModel):
     sent_to: List[str]
 
 
+def _get_conversation_to_share(uid: str, conversation_id: str) -> dict:
+    """The conversation as other people may read it: every share path loads it here.
+
+    Stored notes can still hold transcript ids in parentheses. The owner's detail read removes
+    them, so a shared page, its Markdown and JSON copies and the summary email must too.
+    """
+    return present_generated_note_sections(_get_valid_conversation_by_id(uid, conversation_id))
+
+
 def _require_shareable_conversation(uid: str, conversation_id: str) -> None:
     try:
         if deleted_ids(uid, [conversation_id]):
@@ -3193,7 +3202,7 @@ def send_conversation_share_email(
     makes the conversation link-visible first (same contract as copying the
     share link) so the emailed link resolves.
     """
-    conversation = _get_valid_conversation_by_id(uid, conversation_id)
+    conversation = _get_conversation_to_share(uid, conversation_id)
     _require_shareable_conversation(uid, conversation_id)
     requested = share_email.normalized_recipient_emails(request.recipient_emails)
     if not requested:
@@ -3362,7 +3371,7 @@ def get_shared_conversation_by_id(conversation_id: str, response: Response):
         raise HTTPException(status_code=404, detail="Conversation is private")
 
     try:
-        conversation = _get_valid_conversation_by_id(uid, conversation_id)
+        conversation = _get_conversation_to_share(uid, conversation_id)
         conversation = media_disclosure.project_card(uid, conversation_id, conversation)
         if not conversation:
             raise HTTPException(status_code=404, detail="Conversation is private")
