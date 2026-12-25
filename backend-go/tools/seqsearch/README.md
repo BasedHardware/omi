@@ -20,6 +20,8 @@ You need Go, PostgreSQL 16 and `firebase-tools`. From `backend-go/`:
 ./scripts/with-postgres.sh ./scripts/with-firestore.sh tools/seqsearch/run.sh -r "up:1:0:1:gpu idle:0:0:0:61m"
 ```
 
+Nothing leaves the machine: every outside address goes to a fake or to a closed local port.
+
 It exits with an error when a promise broke. PostgreSQL refuses to run as root; start one as another user and set
 `TEST_DATABASE_URL`, and `with-postgres.sh` uses that one.
 
