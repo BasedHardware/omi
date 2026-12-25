@@ -21,20 +21,6 @@ DateTime weekStartOf(DateTime day, int firstDayOfWeekIndex) {
   return DateTime(d.year, d.month, d.day - back);
 }
 
-/// The local day a conversation belongs to: the day it started.
-DateTime conversationDay(ServerConversation c) => dayOnly((c.startedAt ?? c.createdAt).toLocal());
-
-/// Conversations per local day. Deleted and discarded conversations do not count.
-Map<DateTime, int> conversationCountsByDay(Iterable<ServerConversation> conversations) {
-  final counts = <DateTime, int>{};
-  for (final c in conversations) {
-    if (c.deleted || c.discarded) continue;
-    final day = conversationDay(c);
-    counts[day] = (counts[day] ?? 0) + 1;
-  }
-  return counts;
-}
-
 /// How busy a day was, 0 (nothing) to 3 (busy), for the month's heat map.
 int heatLevel(int conversations) => switch (conversations) {
       <= 0 => 0,

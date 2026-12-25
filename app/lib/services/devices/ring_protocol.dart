@@ -42,7 +42,6 @@ class RingProtocol {
   static const int cmdClear = 0x13;
   static const int cmdCustodyEnable = 0x14;
   static const int cmdAdvanceId = 0x15;
-  static const int cmdStop = 0x03;
 
   static const int ackOk = 0;
   static const int ackInvalidCommand = 6;

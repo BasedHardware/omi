@@ -18,13 +18,8 @@ import 'package:omi/backend/schema/action_item.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/daily_summary.dart';
 import 'package:omi/backend/schema/folder.dart';
-import 'package:omi/backend/schema/open_loops.dart';
-import 'package:omi/backend/schema/review.dart';
 import 'package:omi/env/env.dart';
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/models/subscription.dart';
-import 'package:omi/pages/held_audio/held_audio_views.dart';
-import 'package:omi/pages/review/widgets/review_entry_card.dart';
 import 'package:omi/pages/search/global_search.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/review_provider.dart';
@@ -71,11 +66,6 @@ Future<void> _loadFonts() async {
     await loader.load();
   }
 }
-
-final _start = DateTime(2026, 10, 27, 21, 59).millisecondsSinceEpoch ~/ 1000;
-final _recordings = [
-  for (final (i, s) in [9, 8, 10].indexed) HeldAudioRecording(id: 'r$i', startedAt: _start + i * 3600, seconds: s * 60),
-];
 
 /// Search with one short clip among the discarded rows the filter asks for.
 class _ClipSearch extends GlobalSearchSource {
@@ -165,34 +155,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     return boundary;
   }
-
-  testWidgets('Home: Questions for you, then locked recording rows', (tester) async {
-    late ReviewProvider review;
-    await tester.runAsync(() async {
-      review = ReviewProvider(
-        isEligible: () => true,
-        reportChannel: (_, {appBuild}) async => const ApiSuccess<void>(null),
-        loadItems: () async => const ApiSuccess(ReviewItemsResponse(items: [
-          ReviewItem(itemId: 'task:c1', kind: ReviewItemKind.task, task: TaskItem(candidateId: 'c1', description: 'x')),
-          ReviewItem(itemId: 'task:c2', kind: ReviewItemKind.task, task: TaskItem(candidateId: 'c2', description: 'y')),
-        ], remainingToday: 2)),
-        loadOpenLoopCards: () async => const ApiSuccess(OpenLoopCardsResponse(cards: [])),
-      );
-      await review.load();
-    });
-    final b = await pump(
-        tester,
-        ListView(children: [
-          const ReviewEntryCard(),
-          for (final (i, r) in _recordings.indexed)
-            HeldRecordingLockedRow(recording: r, more: i == _recordings.length - 1 ? 59 : 0, onPressed: () {}),
-        ]),
-        review: review);
-    expect(find.byType(HeldRecordingLockedRow), findsNWidgets(3));
-    await _snap(tester, b, '001-mobile-ios-home-locked-rows');
-    review.dispose();
-    debugDefaultTargetPlatformOverride = null;
-  });
 
   testWidgets('short clips are found in search, behind their own filter', (tester) async {
     final b = await pump(

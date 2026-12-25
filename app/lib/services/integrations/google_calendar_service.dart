@@ -36,5 +36,5 @@ class GoogleCalendarService extends BaseIntegrationService {
     knownMeetings.value = CalendarMeetingSnapshot(owner: owner, windows: List.unmodifiable(retained.take(64)));
   }
 
-  GoogleCalendarService() : super(appKey: _appKey, prefKey: _prefKey);
+  GoogleCalendarService() : super(prefKey: _prefKey, oauthAppKey: _appKey);
 }

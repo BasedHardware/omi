@@ -22,7 +22,6 @@ class DeviceToolResult {
 
   bool get ok => payload['ok'] == true;
   String? get reason => payload['reason'] as String?;
-  String? get error => payload['error'] as String?;
   String? get requiredPermission => payload['permission'] as String?;
 
   static DeviceToolResult failure(String reason, String message, {String? permission}) {
@@ -215,8 +214,6 @@ class DeviceToolSurface {
         );
     }
   }
-
-  Future<DeviceToolResult> contactsPermissionStatus() => _invoke('contactsPermissionStatus', null);
 
   Future<DeviceToolResult> cancelPendingInteraction() => _invoke('cancelPendingCompose', null);
 

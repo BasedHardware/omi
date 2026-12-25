@@ -35,10 +35,6 @@ abstract class IPureSocket {
   void onError(Object err, StackTrace trace);
 }
 
-class PureSocketMessage {
-  String? raw;
-}
-
 typedef SocketHeadersProvider = Future<Map<String, String>> Function();
 
 class PureSocket implements IPureSocket {
@@ -234,7 +230,6 @@ class PureSocket implements IPureSocket {
 
   @override
   void onMessage(dynamic message) {
-    // Logger.debug("[Socket] Message $message");
     _listener?.onMessage(message);
   }
 

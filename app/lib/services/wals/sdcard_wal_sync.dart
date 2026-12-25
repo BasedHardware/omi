@@ -893,7 +893,6 @@ class SDCardWalSyncImpl implements SDCardWalSync {
 
       wal.isSyncing = true;
       wal.syncStartedAt = DateTime.now();
-      wal.syncMethod = SyncMethod.ble;
       listener.onWalUpdated();
 
       final storageOffsetStarts = wal.storageOffset;
@@ -934,7 +933,6 @@ class SDCardWalSyncImpl implements SDCardWalSync {
         wal.syncEtaSeconds = null;
         wal.syncSpeedKBps = null;
         wal.deviceDownloadFraction = null;
-        wal.syncMethod = SyncMethod.ble;
         listener.onWalUpdated();
         _resetSyncState();
         rethrow;
@@ -945,7 +943,6 @@ class SDCardWalSyncImpl implements SDCardWalSync {
       wal.syncEtaSeconds = null;
       wal.syncSpeedKBps = null;
       wal.deviceDownloadFraction = null;
-      wal.syncMethod = SyncMethod.ble;
       listener.onWalUpdated();
     }
 
@@ -972,7 +969,6 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     var resp = SyncLocalFilesResponse(newConversationIds: [], updatedConversationIds: []);
     walToSync.isSyncing = true;
     walToSync.syncStartedAt = DateTime.now();
-    walToSync.syncMethod = SyncMethod.ble;
     listener.onWalUpdated();
 
     final storageOffsetStarts = walToSync.storageOffset;
@@ -1013,7 +1009,6 @@ class SDCardWalSyncImpl implements SDCardWalSync {
       walToSync.syncEtaSeconds = null;
       walToSync.syncSpeedKBps = null;
       walToSync.deviceDownloadFraction = null;
-      walToSync.syncMethod = SyncMethod.ble;
       listener.onWalUpdated();
       _resetSyncState();
       rethrow;
@@ -1024,7 +1019,6 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     walToSync.syncEtaSeconds = null;
     walToSync.syncSpeedKBps = null;
     walToSync.deviceDownloadFraction = null;
-    walToSync.syncMethod = SyncMethod.ble;
 
     listener.onWalUpdated();
     _resetSyncState();

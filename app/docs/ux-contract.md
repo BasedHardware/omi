@@ -251,7 +251,7 @@ participant lists, the speaker filter and every copied, shared or exported trans
 - **Colour** `OmiColors`: `surface0` (black in dark mode, grouped #F2F2F7 in light mode), `surface1/2/3` (card / elevated / pressed),
   `border`, `textPrimary` / `textSecondary` / `textTertiary` (tertiary no darker than ~#8E8E93, ≥ 4.5:1
   on surface1), `accent` (white in dark mode, black in light mode — INV-UI-1) / `onAccent`, `success`, `warning`, `danger`,
-  `dangerSurface`. `AppStyles` and `ResponsiveHelper` palettes are legacy.
+  `dangerSurface`. `AppStyles` is legacy.
 - **Type** `OmiType`: an iOS-like ramp (11 / 13 / 15 / 17 / 20 / 24 / 28 / 34) as `TextStyle`s.
 - **Radius** `OmiRadius`: sm 8 · md 12 · lg 16 · xl 24 · pill. **Spacing** `OmiSpacing`: 4 · 8 · 12 · 16 · 20 · 24 · 32.
 - **Motion** `OmiMotion`: quick 150 ms (a control answering a press), standard 250 ms (content
@@ -350,9 +350,7 @@ guidance.
 
 - Ask with a pre-prompt that says why — `OmiPermissionRow` (`lib/ui/components/omi_permission_row.dart`):
   title, one-sentence reason, and one action for its state (Allow → the system prompt; Allowed;
-  Open Settings) — then the system prompt. A screen's Continue asks, in row order, for every
-  permission still askable (`requestMissingOnboardingPermissions`), then moves on whatever the
-  reader chose.
+  Open Settings) — then the system prompt.
 - Permanently denied → the row says so and offers **Open Settings** (`l10n.openSettings`).
 - Ask when a feature needs the permission ("Always" location only when a feature requires it).
 

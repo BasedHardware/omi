@@ -97,8 +97,7 @@ void main() {
       final store = PendingWorkStore(
           loadPending: () async => failing
               ? ApiFailure(ApiProblem(kind))
-              : const ApiSuccess(
-                  PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0, homeProcessingToday: true)),
+              : const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [], homeProcessingToday: true)),
           loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled));
       expect(store.homeProcessingToday, isFalse);
       await store.refresh();
@@ -115,8 +114,7 @@ void main() {
     final store = PendingWorkStore(
         loadPending: () async {
           if (throwing) throw StateError('offline');
-          return const ApiSuccess(
-              PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0, homeProcessingToday: true));
+          return const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [], homeProcessingToday: true));
         },
         loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled));
     await store.refresh();
@@ -140,8 +138,7 @@ void main() {
         loadPending: () => response.future, loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled));
     final refreshing = store.refresh();
     store.reset();
-    response.complete(const ApiSuccess(
-        PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0, homeProcessingToday: true)));
+    response.complete(const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [], homeProcessingToday: true)));
     await refreshing;
     expect(store.homeProcessingToday, isFalse);
     store.dispose();
@@ -150,14 +147,11 @@ void main() {
   test('failed pending rows belong only to Activity when on; off restores catch-up', () async {
     var enabled = true;
     final store = PendingWorkStore(
-        loadPending: () async => ApiSuccess(PendingWorkSnapshot(
-            enabled: true,
-            homeProcessingToday: enabled,
-            items: const [
+        loadPending: () async =>
+            ApiSuccess(PendingWorkSnapshot(enabled: true, homeProcessingToday: enabled, items: const [
               PendingWorkItem(
                   id: 'conv:f', kind: 'conversation', state: 'summarizing', conversationIds: ['f'], homeStep: 'failed')
-            ],
-            attentionUnseenCount: 0)),
+            ])),
         loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled));
     await store.refresh();
     expect(store.pending, isEmpty);
@@ -174,7 +168,7 @@ void main() {
   test('confirmed failed ledger attempt uses a fresh key for the next retry', () async {
     final calls = _Calls();
     final store = _store(calls,
-        attention: ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x')], unseenCount: 1)),
+        attention: ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x')])),
         retry: (id) => ApiSuccess(AttentionRetryResult(itemId: id, state: AttentionRetryState.failed)));
     await store.refresh();
     await store.retry(store.attention.single);
@@ -224,9 +218,8 @@ void main() {
         items: [
           PendingWorkItem(id: 'conv:a', kind: 'conversation', state: 'summarizing', conversationIds: ['a'])
         ],
-        attentionUnseenCount: 1,
       )),
-      attention: ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x')], unseenCount: 1)),
+      attention: ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x')])),
     );
     await store.refresh();
     expect(store.pending.single.id, 'conv:a');
@@ -241,7 +234,7 @@ void main() {
       loadPending: () async => const ApiFailure(ApiProblem(ApiProblemKind.notFound)),
       loadAttention: () async => fail
           ? const ApiFailure(ApiProblem(ApiProblemKind.server))
-          : ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x')], unseenCount: 1)),
+          : ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x')])),
       markSeen: (ids) async {
         calls.seen.add(ids);
         return const ApiSuccess(null);
@@ -260,7 +253,7 @@ void main() {
     var failNext = true;
     final store = _store(
       calls,
-      attention: ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x')], unseenCount: 1)),
+      attention: ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x')])),
       retry: (id) {
         if (failNext) {
           failNext = false;
@@ -285,7 +278,7 @@ void main() {
     var fail = true;
     final store = _store(
       calls,
-      attention: ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x'), _item('y')], unseenCount: 2)),
+      attention: ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x'), _item('y')])),
       retryAll: () => fail
           ? const ApiFailure(ApiProblem(ApiProblemKind.transport))
           : const ApiSuccess([
@@ -306,7 +299,7 @@ void main() {
     final calls = _Calls();
     final store = _store(
       calls,
-      attention: ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x'), _item('y')], unseenCount: 2)),
+      attention: ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x'), _item('y')])),
       retryAll: () => const ApiSuccess([AttentionRetryResult(itemId: 'x', state: AttentionRetryState.inProgress)]),
     );
     await store.refresh();
@@ -324,7 +317,6 @@ void main() {
       attention: ApiSuccess(AttentionItemsPage(
         enabled: true,
         items: [_item('x'), _item('y', seen: true)],
-        unseenCount: 1,
       )),
     );
     await store.refresh();
@@ -359,7 +351,7 @@ void main() {
 
   group('dismiss', () {
     ApiResult<AttentionItemsPage> page(List<AttentionItem> items) =>
-        ApiSuccess(AttentionItemsPage(enabled: true, items: items, unseenCount: 0));
+        ApiSuccess(AttentionItemsPage(enabled: true, items: items));
 
     test('removes the row before the server answers and keeps it gone', () async {
       final answer = Completer<ApiResult<void>>();

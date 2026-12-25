@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/utils/audio/wav_bytes.dart';
 import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/responsive/responsive_helper.dart';
 import 'package:omi/ui/omi_tokens.dart';
 
 /// On-device ring-buffer storage usage indicator, shown on the Auto Sync page
@@ -26,9 +25,8 @@ class DeviceStorageCard extends StatelessWidget {
 
     // Neutral white for normal usage (brand INV-UI-1: white/neutral accents);
     // amber/red are reserved for the near-full warning/critical bands.
-    final Color barColor = fraction >= 0.95
-        ? ResponsiveHelper.errorColor
-        : (fraction >= 0.80 ? ResponsiveHelper.warningColor : OmiColors.accent);
+    final Color barColor =
+        fraction >= 0.95 ? OmiColors.storageCritical : (fraction >= 0.80 ? OmiColors.storageWarning : OmiColors.accent);
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -71,7 +69,7 @@ class DeviceStorageCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               l.deviceStorageNearlyFull,
-              style: const TextStyle(color: ResponsiveHelper.errorColor, fontSize: 13, fontWeight: FontWeight.w400),
+              style: const TextStyle(color: OmiColors.storageCritical, fontSize: 13, fontWeight: FontWeight.w400),
             ),
           ],
         ],

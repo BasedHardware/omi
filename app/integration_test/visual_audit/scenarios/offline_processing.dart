@@ -160,7 +160,7 @@ Future<void> _runDevice(
   DeviceProvider? deviceProvider,
 }) async {
   final store = PendingWorkStore(
-    loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, attentionUnseenCount: 0, items: pending)),
+    loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: pending)),
     loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
   );
   final conversations = ConversationProvider(isSignedIn: () => false)..conversations = _todayItems;
@@ -455,7 +455,7 @@ final offlineProcessingScenarios = <AuditScenario>[
     run: (a) async {
       final sync = _SyncAuditProvider();
       final store = PendingWorkStore(
-        loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, attentionUnseenCount: 0, items: [
+        loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: [
           PendingWorkItem(
             id: 'conv:a',
             kind: 'conversation',
@@ -495,7 +495,7 @@ final offlineProcessingScenarios = <AuditScenario>[
     run: (a) async {
       final sync = _SyncAuditProvider(wals: [_wal(_at(2, 9, 0), 5, WalStatus.outsideRecoveryWindow)]);
       final store = PendingWorkStore(
-        loadPending: () async => const ApiSuccess(PendingWorkSnapshot(enabled: true, attentionUnseenCount: 0, items: [
+        loadPending: () async => const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [
           PendingWorkItem(id: 'sync:j', kind: 'sync_job', state: 'transcribing', conversationIds: []),
         ])),
         loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),

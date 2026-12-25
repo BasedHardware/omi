@@ -75,7 +75,6 @@ class ConnectivityService with WidgetsBindingObserver {
     profile: Env.profile,
     apiBaseUrl: Env.apiBaseUrl!,
   );
-  InternetConnection get internetConnection => _internetConnection;
   late final Connectivity _connectivity = Connectivity();
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
   StreamSubscription<void>? _probeSubscription;

@@ -239,13 +239,3 @@ bool presentFinishOutcome(
   }
   return false;
 }
-
-/// Try Again for a Finish that failed on Home: send it again and show its outcome there.
-Future<void> retryFinishFromHome(BuildContext context, CaptureProvider provider, {String? liveConversationId}) async {
-  final outcome = await finishLiveCapture(context, provider,
-      episodes: context.read<EpisodeProvider?>(), retry: true, liveConversationId: liveConversationId);
-  if (!context.mounted) return;
-  presentFinishOutcome(context, outcome,
-      entry: FinishEntry.home,
-      onRetry: () => retryFinishFromHome(context, provider, liveConversationId: liveConversationId));
-}

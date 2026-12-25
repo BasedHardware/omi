@@ -15,7 +15,6 @@ import 'package:omi/models/custom_stt_config.dart';
 import 'package:omi/models/stt_provider.dart';
 import 'package:omi/models/subscription.dart';
 import 'package:omi/models/transcription_allowance.dart';
-import 'package:omi/pages/held_audio/held_audio_views.dart';
 import 'package:omi/pages/on_device/free_cap_sheet.dart';
 import 'package:omi/pages/on_device/on_phone_banner.dart';
 import 'package:omi/pages/settings/transcription_settings_page.dart';
@@ -199,18 +198,15 @@ void main() {
     await _capture(tester, '002-mobile-ios-free-cap-sheet-light.png');
   });
 
-  testWidgets('recording banner and a held recording, dark', (tester) async {
+  testWidgets('recording banner, dark', (tester) async {
     await _pump(
       tester,
       () => _background(top: [
         const OnPhoneTranscriptionBanner(),
-        const SizedBox(height: OmiSpacing.sm),
-        const HeldRecordingLockedRow(
-            recording: HeldAudioRecording(id: 'fixture', startedAt: 1794826800, seconds: 1440)),
       ]),
     );
     expect(find.text('Transcribing on this phone'), findsOneWidget);
-    await _capture(tester, '003-mobile-ios-on-phone-banner-held-row-dark.png');
+    await _capture(tester, '003-mobile-ios-on-phone-banner-dark.png');
   });
 
   for (final (name, pinned, allowance) in [

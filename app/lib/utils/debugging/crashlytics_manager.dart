@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:omi/env/physical_qualification.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_crashlytics/firebase_crashlytics.dart';
@@ -118,10 +117,4 @@ class CrashlyticsManager {
       attributes: userAttributes,
     );
   }
-
-  NavigatorObserver? getNavigatorObserver() {
-    return null;
-  }
-
-  bool get isSupported => true;
 }

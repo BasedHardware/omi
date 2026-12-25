@@ -274,7 +274,6 @@ class _DayConversationsPageState extends State<DayConversationsPage> {
         return ConversationListItem(
           key: ValueKey(conversation.id),
           conversation: conversation,
-          date: conversationLocalDayKey(conversation.startedAt ?? conversation.createdAt),
           conversationIdx: index,
           allowSelection: false,
         );

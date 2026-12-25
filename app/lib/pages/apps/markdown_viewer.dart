@@ -52,7 +52,6 @@ class _MarkdownViewerState extends State<MarkdownViewer> {
                   padding: const EdgeInsets.symmetric(vertical: 8.0),
                   child: Image.network(uri.toString()),
                 );
-                // return Container();
               },
               onTapLink: (text, href, title) {
                 if (href != null) {

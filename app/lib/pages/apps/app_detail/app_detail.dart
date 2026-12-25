@@ -1053,7 +1053,7 @@ class _AppDetailPageState extends State<AppDetailPage> with WidgetsBindingObserv
         messageProvider.sendInitialAppMessage(selectedApp);
       }
       PlatformManager.instance.analytics.appDetailChatClicked(appId: app.id, appName: app.name);
-      if (mounted) await openChatSheet(context, const ChatPage(isPivotBottom: false));
+      if (mounted) await openChatSheet(context, const ChatPage());
     } finally {
       if (mounted) setState(() => chatButtonLoading = false);
     }

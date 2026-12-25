@@ -864,7 +864,6 @@ class OmiVoicePlaybackService {
           return TtsAudioStream(
             bytes: Stream<List<int>>.value(bytes),
             contentLength: bytes.length,
-            contentType: 'audio/mpeg',
             cancel: () async {},
           );
         }),

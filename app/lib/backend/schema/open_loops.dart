@@ -72,10 +72,9 @@ class OpenLoopCardsResponse {
 }
 
 class OpenLoopAnswerResult {
-  const OpenLoopAnswerResult({required this.cardId, required this.state});
-  final String cardId;
+  const OpenLoopAnswerResult({required this.state});
   final String state;
 
   static OpenLoopAnswerResult fromGenerated(wire.GeneratedOpenLoopAnswerResponse generated) =>
-      OpenLoopAnswerResult(cardId: generated.cardId, state: generated.state);
+      OpenLoopAnswerResult(state: generated.state);
 }

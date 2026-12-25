@@ -22,7 +22,6 @@ Widget _wrap(Widget sliver) {
 DailySummary _summary() => DailySummary(
       id: 'summary-1',
       date: '2026-09-20',
-      createdAt: DateTime.utc(2026, 9, 20, 12),
       headline: 'A quiet day',
       overview: 'Nothing much happened',
       stats: DayStats(),

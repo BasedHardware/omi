@@ -14,19 +14,6 @@ class AppleHealthService {
   /// Check if Apple Health is available on this platform
   bool get isAvailable => PlatformService.isApple;
 
-  /// Check if the app has permission to access health data
-  Future<bool> hasPermission() async {
-    if (!isAvailable) return false;
-
-    try {
-      final result = await _channel.invokeMethod('hasPermission');
-      return result == true;
-    } catch (e) {
-      Logger.debug('Error checking health permission: $e');
-      return false;
-    }
-  }
-
   /// Request permission to access health data
   Future<bool> requestPermission() async {
     if (!isAvailable) return false;
@@ -71,100 +58,6 @@ class AppleHealthService {
       return null;
     } catch (e) {
       Logger.debug('Error fetching health summary: $e');
-      return null;
-    }
-  }
-
-  /// Get step count for a specific date range
-  Future<int?> getStepCount({DateTime? startDate, DateTime? endDate}) async {
-    if (!isAvailable) return null;
-
-    try {
-      final result = await _channel.invokeMethod('getStepCount', {
-        'startDate': startDate?.millisecondsSinceEpoch,
-        'endDate': endDate?.millisecondsSinceEpoch,
-      });
-
-      return result as int?;
-    } catch (e) {
-      Logger.debug('Error fetching step count: $e');
-      return null;
-    }
-  }
-
-  /// Get sleep data for a specific date range
-  Future<Map<String, dynamic>?> getSleepData({DateTime? startDate, DateTime? endDate}) async {
-    if (!isAvailable) return null;
-
-    try {
-      final result = await _channel.invokeMethod('getSleepData', {
-        'startDate': startDate?.millisecondsSinceEpoch,
-        'endDate': endDate?.millisecondsSinceEpoch,
-      });
-
-      if (result is Map) {
-        return Map<String, dynamic>.from(result);
-      }
-      return null;
-    } catch (e) {
-      Logger.debug('Error fetching sleep data: $e');
-      return null;
-    }
-  }
-
-  /// Get heart rate data for a specific date range
-  Future<Map<String, dynamic>?> getHeartRateData({DateTime? startDate, DateTime? endDate}) async {
-    if (!isAvailable) return null;
-
-    try {
-      final result = await _channel.invokeMethod('getHeartRateData', {
-        'startDate': startDate?.millisecondsSinceEpoch,
-        'endDate': endDate?.millisecondsSinceEpoch,
-      });
-
-      if (result is Map) {
-        return Map<String, dynamic>.from(result);
-      }
-      return null;
-    } catch (e) {
-      Logger.debug('Error fetching heart rate data: $e');
-      return null;
-    }
-  }
-
-  /// Get active energy burned for a specific date range
-  Future<double?> getActiveEnergy({DateTime? startDate, DateTime? endDate}) async {
-    if (!isAvailable) return null;
-
-    try {
-      final result = await _channel.invokeMethod('getActiveEnergy', {
-        'startDate': startDate?.millisecondsSinceEpoch,
-        'endDate': endDate?.millisecondsSinceEpoch,
-      });
-
-      return (result as num?)?.toDouble();
-    } catch (e) {
-      Logger.debug('Error fetching active energy: $e');
-      return null;
-    }
-  }
-
-  /// Get workout data for a specific date range
-  Future<List<Map<String, dynamic>>?> getWorkouts({DateTime? startDate, DateTime? endDate}) async {
-    if (!isAvailable) return null;
-
-    try {
-      final result = await _channel.invokeMethod('getWorkouts', {
-        'startDate': startDate?.millisecondsSinceEpoch,
-        'endDate': endDate?.millisecondsSinceEpoch,
-      });
-
-      if (result is List) {
-        return result.map((e) => Map<String, dynamic>.from(e as Map)).toList();
-      }
-      return null;
-    } catch (e) {
-      Logger.debug('Error fetching workouts: $e');
       return null;
     }
   }

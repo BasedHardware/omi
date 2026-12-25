@@ -6,7 +6,6 @@ import 'package:omi/app_globals.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/widgets/extensions/string.dart';
-import 'models/payment_method_config.dart';
 
 enum PaymentMethodType { stripe, paypal }
 
@@ -28,13 +27,11 @@ class PaymentMethodProvider extends ChangeNotifier {
   bool _isStripePolling = false;
   bool _isLoading = false;
   PaymentConnectionState _stripeConnectionState = PaymentConnectionState.notConnected;
-  PaymentConnectionState _payPalConnectionState = PaymentConnectionState.notConnected;
 
   List<Map<String, dynamic>> _supportedCountries = [];
   List<Map<String, dynamic>> _filteredCountries = [];
   String _searchQuery = '';
 
-  PayPalDetails? paypalDetails;
   int _sessionGeneration = 0;
 
   List<Map<String, dynamic>> get supportedCountries => _supportedCountries;
@@ -45,7 +42,6 @@ class PaymentMethodProvider extends ChangeNotifier {
   PaymentConnectionState get stripeConnectionState => _stripeConnectionState;
   bool get isStripeConnected => _stripeConnectionState == PaymentConnectionState.connected;
   bool get isStripePolling => _isStripePolling;
-  bool get isPayPalConnected => _payPalConnectionState == PaymentConnectionState.connected;
   bool get isLoading => _isLoading;
 
   Future getSupportedCountries() async {
@@ -97,11 +93,7 @@ class PaymentMethodProvider extends ChangeNotifier {
     if (generation != _sessionGeneration) return;
     _isLoading = false;
     if (res != null) {
-      _payPalConnectionState = getPaymentConnectionState(res['paypal']);
       _stripeConnectionState = getPaymentConnectionState(res['stripe']);
-      if (_payPalConnectionState == PaymentConnectionState.connected) {
-        getPayPalDetails();
-      }
       if (res['default'] != null) {
         _activeMethod = res['default'] == 'stripe' ? PaymentMethodType.stripe : PaymentMethodType.paypal;
       } else {
@@ -110,16 +102,6 @@ class PaymentMethodProvider extends ChangeNotifier {
     }
     _isLoading = false;
     notifyListeners();
-  }
-
-  Future getPayPalDetails() async {
-    final generation = _sessionGeneration;
-    var res = await fetchPayPalDetails();
-    if (generation != _sessionGeneration) return;
-    if (res != null) {
-      paypalDetails = res;
-      notifyListeners();
-    }
   }
 
   String? _selectedCountryId;
@@ -166,21 +148,6 @@ class PaymentMethodProvider extends ChangeNotifier {
 
   void stopStripePolling() {
     _isStripePolling = false;
-    notifyListeners();
-  }
-
-  Future<void> connectPayPal(String email, String link) async {
-    final generation = _sessionGeneration;
-    var res = await savePayPalDetails(email, link);
-    if (generation != _sessionGeneration) return;
-    if (!res) {
-      AppSnackbar.showSnackbarError(globalNavigatorKey.currentContext!.l10n.paymentFailedToSavePaypal);
-      return;
-    }
-    _payPalConnectionState = PaymentConnectionState.connected;
-    if (!isStripeConnected) {
-      _activeMethod = PaymentMethodType.paypal;
-    }
     notifyListeners();
   }
 

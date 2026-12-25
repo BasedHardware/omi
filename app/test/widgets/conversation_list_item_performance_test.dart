@@ -43,9 +43,7 @@ void main() {
         child: MaterialApp(
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,
-            home: Scaffold(
-                body: ConversationListItem(
-                    conversation: conversation, date: conversation.createdAt, conversationIdx: 0)))));
+            home: Scaffold(body: ConversationListItem(conversation: conversation, conversationIdx: 0)))));
     expect(find.byKey(const Key('processing_deferred_marker')), findsOneWidget);
     expect(find.textContaining('Keep the original transcript visible.'), findsWidgets);
   });
@@ -73,9 +71,7 @@ void main() {
           child: MaterialApp(
               localizationsDelegates: AppLocalizations.localizationsDelegates,
               supportedLocales: AppLocalizations.supportedLocales,
-              home: Scaffold(
-                  body: ConversationListItem(
-                      conversation: conversation, date: conversation.createdAt, conversationIdx: 0)))));
+              home: Scaffold(body: ConversationListItem(conversation: conversation, conversationIdx: 0)))));
       expect(conversation.transcriptSegments, isEmpty);
       expect(find.textContaining('Keep the original transcript visible.'), findsWidgets);
     });
@@ -105,7 +101,7 @@ void main() {
           ],
           supportedLocales: AppLocalizations.supportedLocales,
           home: Scaffold(
-            body: ConversationListItem(conversation: conversation, date: DateTime.utc(2020), conversationIdx: 0),
+            body: ConversationListItem(conversation: conversation, conversationIdx: 0),
           ),
         ),
       ),

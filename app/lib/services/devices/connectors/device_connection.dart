@@ -123,7 +123,6 @@ class RingCommandAck {
   const RingCommandAck({required this.status, this.grantedCaps});
 
   bool get isOk => status == RingProtocol.ackOk;
-  bool get isInvalidCommand => status == RingProtocol.ackInvalidCommand;
   bool get isSeqOutOfRange => status == RingProtocol.ackSeqOutOfRange;
   bool get isRingIdMismatch => status == RingProtocol.ackRingIdMismatch;
 
@@ -209,7 +208,6 @@ abstract class DeviceConnection {
 
   BtDevice device;
   DeviceTransport transport;
-  DateTime? _pongAt;
   int? _features;
 
   DeviceConnectionState _connectionState = DeviceConnectionState.disconnected;
@@ -222,8 +220,6 @@ abstract class DeviceConnection {
   set connectionState(DeviceConnectionState state) => _connectionState = state;
 
   Function(String deviceId, DeviceConnectionState state)? _connectionStateChangedCallback;
-
-  DateTime? get pongAt => _pongAt;
 
   StreamSubscription<DeviceTransportState>? _transportStateSubscription;
 
@@ -308,9 +304,7 @@ abstract class DeviceConnection {
   Future<bool> ping() async {
     try {
       final result = await transport.ping();
-      if (result) {
-        _pongAt = DateTime.now();
-      }
+      if (result) {}
       return result;
     } catch (e) {
       Logger.debug('Transport ping failed: $e');
@@ -319,8 +313,6 @@ abstract class DeviceConnection {
   }
 
   void read() {}
-
-  void write() {}
 
   Future<bool> isConnected() async {
     return await transport.isConnected();
@@ -358,15 +350,6 @@ abstract class DeviceConnection {
       return await performGetBleAudioBytesListener(onAudioBytesReceived: onAudioBytesReceived);
     }
     return null;
-  }
-
-  Future<List<int>> getBleButtonState() async {
-    if (await isConnected()) {
-      Logger.debug('button state called');
-      return await performGetButtonState();
-    }
-    Logger.debug('button state error');
-    return Future.value(<int>[]);
   }
 
   Future<List<int>> performGetButtonState();
@@ -681,13 +664,6 @@ abstract class DeviceConnection {
     required void Function(List<int>) onStorageBytesReceived,
   });
 
-  Future cameraStartPhotoController() async {
-    if (await isConnected()) {
-      return await performCameraStartPhotoController();
-    }
-    return null;
-  }
-
   Future performCameraStartPhotoController();
 
   Future cameraStopPhotoController() async {
@@ -708,27 +684,9 @@ abstract class DeviceConnection {
 
   Future<bool> performHasPhotoStreamingCharacteristic();
 
-  Future<StreamSubscription?> getImageListener({
-    required void Function(OrientedImage orientedImage) onImageReceived,
-  }) async {
-    if (await isConnected()) {
-      return await performGetImageListener(onImageReceived: onImageReceived);
-    }
-    return null;
-  }
-
   Future<StreamSubscription?> performGetImageListener({
     required void Function(OrientedImage orientedImage) onImageReceived,
   });
-
-  Future<StreamSubscription<List<int>>?> getAccelListener({void Function(int)? onAccelChange}) async {
-    if (await isConnected()) {
-      return await performGetAccelListener(onAccelChange: onAccelChange);
-    }
-    return null;
-  }
-
-  Future<StreamSubscription<List<int>>?> performGetAccelListener({void Function(int)? onAccelChange});
 
   Future<int> getFeatures() async {
     if (_features != null) return _features!;

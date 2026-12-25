@@ -58,8 +58,7 @@ Widget _app(ConversationProvider provider, List<ServerConversation> visible) =>
         supportedLocales: const [Locale('en')],
         home: Scaffold(
             body: ListView(children: [
-          for (final c in visible)
-            ConversationListItem(key: ValueKey(c.id), conversation: c, date: c.createdAt, conversationIdx: -1),
+          for (final c in visible) ConversationListItem(key: ValueKey(c.id), conversation: c, conversationIdx: -1),
         ])),
       ),
     );

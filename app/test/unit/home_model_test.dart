@@ -43,11 +43,9 @@ LocalRecording saved(String id, DateTime at,
       filePath: '/tmp/$id',
       timerStart: at.millisecondsSinceEpoch ~/ 1000,
       codec: BleAudioCodec.opus,
-      frameSize: 160,
       sizeBytes: 100,
       seconds: 2,
       state: state,
-      uploadedAt: uploadedAt,
     );
 
 List<String> keys(HomeModel model) => [for (final r in model.rows) r.key];

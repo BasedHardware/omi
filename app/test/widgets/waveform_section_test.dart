@@ -16,13 +16,9 @@ class MockSyncProvider extends SyncProvider {
 }
 
 const _testPlaybackState = PlaybackState(
-  isPlaying: false,
   isProcessing: false,
   canPlayOrShare: true,
-  isSynced: true,
-  hasError: false,
   currentPosition: Duration.zero,
-  totalDuration: Duration(seconds: 60),
   playbackProgress: 0.0,
 );
 

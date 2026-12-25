@@ -22,51 +22,25 @@ class SpeakerPickerCandidate {
   final bool pinned;
 }
 
-/// What the picker returned: an existing person, a new name, "someone I don't know", the owner
-/// ("That's Me") or not a person at all (a TV, a voice assistant).
+/// What the picker returned: an existing person, a new name or "someone I don't know".
 class SpeakerPickerChoice {
-  const SpeakerPickerChoice.person(String this.personId, this.displayName)
+  const SpeakerPickerChoice.person(String this.personId)
       : name = null,
-        unknown = false,
-        me = false,
-        notAPerson = false;
+        unknown = false;
   const SpeakerPickerChoice.newPerson(String this.name)
       : personId = null,
-        displayName = null,
-        unknown = false,
-        me = false,
-        notAPerson = false;
+        unknown = false;
   const SpeakerPickerChoice.unknown()
       : personId = null,
         name = null,
-        displayName = null,
-        unknown = true,
-        me = false,
-        notAPerson = false;
-  const SpeakerPickerChoice.me()
-      : personId = null,
-        name = null,
-        displayName = null,
-        unknown = false,
-        me = true,
-        notAPerson = false;
-  const SpeakerPickerChoice.notAPerson()
-      : personId = null,
-        name = null,
-        displayName = null,
-        unknown = false,
-        me = false,
-        notAPerson = true;
+        unknown = true;
 
   final String? personId;
   final String? name;
-  final String? displayName;
   final bool unknown;
-  final bool me;
-  final bool notAPerson;
 }
 
-/// "Who Is It?": search; That's Me and Not a Person when [offerMeAndNotAPerson]; a new person; the
+/// "Who Is It?": search; a new person; the
 /// closest voices (without [excludePersonId]), then everyone A to Z. A typed name that already
 /// belongs to a person returns that person instead of creating a duplicate.
 Future<SpeakerPickerChoice?> showSpeakerPicker(
@@ -76,7 +50,6 @@ Future<SpeakerPickerChoice?> showSpeakerPicker(
   required List<Person> people,
   String? excludePersonId,
   bool allowUnknown = true,
-  bool offerMeAndNotAPerson = false,
 }) {
   return showOmiSheet<SpeakerPickerChoice>(
     context: context,
@@ -89,7 +62,6 @@ Future<SpeakerPickerChoice?> showSpeakerPicker(
       // covered, not just the one that remembered).
       people: people.where((p) => p.id != excludePersonId && !p.id.startsWith('optimistic-person:')).toList(),
       allowUnknown: allowUnknown,
-      offerMeAndNotAPerson: offerMeAndNotAPerson,
     ),
   );
 }
@@ -99,13 +71,11 @@ class _SpeakerPicker extends StatefulWidget {
     required this.candidates,
     required this.people,
     required this.allowUnknown,
-    required this.offerMeAndNotAPerson,
   });
 
   final List<SpeakerPickerCandidate> candidates;
   final List<Person> people;
   final bool allowUnknown;
-  final bool offerMeAndNotAPerson;
 
   @override
   State<_SpeakerPicker> createState() => _SpeakerPickerState();
@@ -147,7 +117,7 @@ class _SpeakerPickerState extends State<_SpeakerPicker> {
     final name = rawName.trim();
     final existing = _existing(name);
     _pick(
-      existing != null ? SpeakerPickerChoice.person(existing.$1, existing.$2) : SpeakerPickerChoice.newPerson(name),
+      existing != null ? SpeakerPickerChoice.person(existing.$1) : SpeakerPickerChoice.newPerson(name),
     );
   }
 
@@ -189,25 +159,6 @@ class _SpeakerPickerState extends State<_SpeakerPicker> {
             onCleared: () => setState(() => _query = ''),
           ),
           const SizedBox(height: OmiSpacing.sm),
-          if (widget.offerMeAndNotAPerson && q.isEmpty) ...[
-            OmiSettingsGroup(
-              children: [
-                OmiSettingsRow(
-                  key: const Key('speaker_picker_me'),
-                  leading: const Icon(Icons.person_outline),
-                  title: l10n.speakerTagPromptThatsMeAction,
-                  onTap: () => _pick(const SpeakerPickerChoice.me()),
-                ),
-                OmiSettingsRow(
-                  key: const Key('speaker_picker_not_a_person'),
-                  leading: const Icon(Icons.tv_outlined),
-                  title: l10n.speakerTagPromptNotAPerson,
-                  onTap: () => _pick(const SpeakerPickerChoice.notAPerson()),
-                ),
-              ],
-            ),
-            const SizedBox(height: OmiSpacing.md),
-          ],
           OmiSettingsGroup(
             children: [
               OmiSettingsRow(
@@ -236,7 +187,7 @@ class _SpeakerPickerState extends State<_SpeakerPicker> {
                     title: c.name,
                     leading: c.pinned ? const Icon(Icons.push_pin) : const Icon(Icons.person_outline),
                     trailing: c.matchLevel == null ? null : VoiceMatchMeter(level: c.matchLevel!),
-                    onTap: () => _pick(SpeakerPickerChoice.person(c.personId, c.name)),
+                    onTap: () => _pick(SpeakerPickerChoice.person(c.personId)),
                   ),
               ],
             ),
@@ -251,7 +202,7 @@ class _SpeakerPickerState extends State<_SpeakerPicker> {
                     key: Key('speaker_picker_person_${p.id}'),
                     title: p.name,
                     leading: PersonAvatar(person: p, size: 32, showVoiceBadge: false),
-                    onTap: () => _pick(SpeakerPickerChoice.person(p.id, p.name)),
+                    onTap: () => _pick(SpeakerPickerChoice.person(p.id)),
                   ),
                 if (!_showAllEveryone && everyone.length > _kEveryoneCap)
                   OmiSettingsRow(

@@ -115,7 +115,7 @@ class ProductAttempt {
   final ProductTelemetry _owner;
   final ProductJourney journey;
   final ProductSurface surface;
-  RecordReference? _objectId;
+  final RecordReference? _objectId;
   final EventCorrelation _correlation;
   final DateTime _startedAt;
   final int _epoch;
@@ -126,11 +126,6 @@ class ProductAttempt {
   bool get isComplete => _terminal;
   int get _elapsed => math.max(0, _owner._now().difference(_startedAt).inMilliseconds);
   bool get _current => _owner._identityEpoch() == _epoch;
-
-  /// Bind the returned record only after its owner has supplied the real key.
-  void bindObject(RecordReference? objectId) {
-    if (!_terminal && _current) _objectId = objectId;
-  }
 
   /// Call from a visible result/render boundary, not a transport callback alone.
   void firstResult() {

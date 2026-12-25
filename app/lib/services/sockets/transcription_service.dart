@@ -73,18 +73,6 @@ class SpeechProfileTranscriptSegmentSocketService extends TranscriptSegmentSocke
   }) : super.create(includeSpeechProfile: false);
 }
 
-class ConversationTranscriptSegmentSocketService extends TranscriptSegmentSocketService {
-  ConversationTranscriptSegmentSocketService.create(
-    super.sampleRate,
-    super.codec,
-    super.language, {
-    super.source,
-    super.customSttMode,
-    super.geolocation,
-    super.clientConversationId,
-  }) : super.create(includeSpeechProfile: true);
-}
-
 class CustomSttTranscriptSegmentSocketService extends TranscriptSegmentSocketService {
   CustomSttTranscriptSegmentSocketService.create(
     super.sampleRate,
@@ -601,16 +589,6 @@ class TranscriptSocketServiceFactory {
       localPreview: localPreview,
       custodyOwner: custodyOwner,
     );
-  }
-
-  /// Create speech profile transcription service
-  static TranscriptSegmentSocketService createSpeechProfile(
-    int sampleRate,
-    BleAudioCodec codec,
-    String language, {
-    String? source,
-  }) {
-    return SpeechProfileTranscriptSegmentSocketService.create(sampleRate, codec, language, source: source);
   }
 
   /// Speech-profile (onboarding-question) socket transcribed on-device.

@@ -195,11 +195,9 @@ class MessagingChannelsProvider extends ChangeNotifier {
   static const _whatsAppWaitlistKey = 'chatAppsWhatsAppWaitlist';
 
   ChatAppsConfig _config = ChatAppsConfig.off;
-  bool _configLoaded = false;
   List<ChannelLink> _links = const [];
   Map<ChatChannel, ChannelAvailability> _availability = const {};
   bool _linksLoaded = false;
-  bool _loadingLinks = false;
   ApiProblem? _linksProblem;
   Future<void>? _loadInFlight;
   DateTime? _lastLoad;
@@ -214,10 +212,8 @@ class MessagingChannelsProvider extends ChangeNotifier {
   }
 
   ChatAppsConfig get config => _config;
-  bool get configLoaded => _configLoaded;
   List<ChannelLink> get links => _links;
   bool get linksLoaded => _linksLoaded;
-  bool get isLoadingLinks => _loadingLinks;
 
   /// The last list refresh's failure; known links stay listed beside it.
   ApiProblem? get linksProblem => _linksProblem;
@@ -276,7 +272,6 @@ class MessagingChannelsProvider extends ChangeNotifier {
     final config = await configFuture;
     if (epoch != _loadEpoch) return;
     _config = config;
-    _configLoaded = true;
     _lastLoad = DateTime.now();
     notifyListeners();
   }
@@ -284,7 +279,6 @@ class MessagingChannelsProvider extends ChangeNotifier {
   /// Re-reads the links. Returns the result so a waiting flow can react to a failure.
   Future<ApiResult<List<ChannelLink>>> refreshLinks() async {
     final epoch = _loadEpoch;
-    _loadingLinks = true;
     notifyListeners();
     final result = await _api.listLinks();
     // Signed out meanwhile: the answer belongs to the previous account.
@@ -294,7 +288,6 @@ class MessagingChannelsProvider extends ChangeNotifier {
         ApiFailure(:final problem) => ApiFailure<List<ChannelLink>>(problem),
       };
     }
-    _loadingLinks = false;
     switch (result) {
       case ApiSuccess(:final data):
         _links = [for (final link in data.links) ChannelLink.fromGenerated(link)];
@@ -429,25 +422,6 @@ class MessagingChannelsProvider extends ChangeNotifier {
 
   void _replace(String id, ChannelLink Function(ChannelLink) change) {
     _links = [for (final l in _links) l.id == id ? change(l) : l];
-    notifyListeners();
-  }
-
-  @visibleForTesting
-  void debugSet({
-    ChatAppsConfig? config,
-    List<ChannelLink>? links,
-    Map<ChatChannel, ChannelAvailability>? availability,
-  }) {
-    if (availability != null) _availability = availability;
-    if (config != null) {
-      _config = config;
-      _configLoaded = true;
-      _lastLoad = DateTime.now();
-    }
-    if (links != null) {
-      _links = links;
-      _linksLoaded = true;
-    }
     notifyListeners();
   }
 }

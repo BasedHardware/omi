@@ -139,8 +139,6 @@ class ImportJobResponse {
   }
 
   bool get isCancelling => status == ImportJobStatus.cancelled && cancellationPending;
-  bool get isCompleted => status == ImportJobStatus.completed;
-  bool get isFailed => status == ImportJobStatus.failed;
   bool get isProcessing => status == ImportJobStatus.processing || status == ImportJobStatus.pending;
 }
 

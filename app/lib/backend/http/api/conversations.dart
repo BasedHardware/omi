@@ -24,7 +24,6 @@ import 'package:omi/backend/http/shared.dart';
 import 'package:omi/services/capture/end_checkpoint.dart';
 import 'package:omi/services/auth/auth_token_result.dart';
 import 'package:omi/backend/http/http_pool_manager.dart';
-import 'package:omi/backend/schema/gen/action_items_folders_wire.g.dart' as action_items_wire;
 import 'package:omi/backend/schema/gen/apps_wire.g.dart' as apps_wire;
 import 'package:omi/backend/schema/gen/conversation_wire.g.dart' as wire;
 import 'package:omi/backend/schema/gen/misc_wire.g.dart' as misc_wire;
@@ -89,10 +88,6 @@ bool isRetryableConversationProcessingResponse(http.Response? response) {
 
 /// Sends the serialized Process Now request.
 typedef InProgressConversationRequestSender = Future<http.Response?> Function(ApiRequest request);
-
-Future<CreateConversationResponse?> processInProgressConversation() async {
-  return (await processInProgressConversationOutcome()).response;
-}
 
 /// Reliability experiment `end_open_conversation`: the moment the person ended the conversation, as
 /// seconds since the epoch on this phone's clock (the clock that stamps its recordings).
@@ -202,29 +197,6 @@ Future<InProgressProcessOutcome> processInProgressConversationOutcome({
     );
   }
   return const InProgressProcessOutcome(absence: ProcessAbsence.transport);
-}
-
-Future<List<ServerConversation>> getConversations({
-  int limit = 50,
-  int offset = 0,
-  List<ConversationStatus> statuses = const [],
-  bool includeDiscarded = false,
-  DateTime? startDate,
-  DateTime? endDate,
-  String? folderId,
-  bool? starred,
-}) async {
-  final result = await getConversationsResult(
-    limit: limit,
-    offset: offset,
-    statuses: statuses,
-    includeDiscarded: includeDiscarded,
-    startDate: startDate,
-    endDate: endDate,
-    folderId: folderId,
-    starred: starred,
-  );
-  return result.items;
 }
 
 const _homeListTranscriptHeader = 'X-Omi-Home-List-Transcript';
@@ -599,30 +571,6 @@ Future<CalendarEventLink?> linkCalendarEvent(String conversationId, String event
   return null;
 }
 
-/// Auto-link a conversation to the best overlapping Google Calendar event.
-/// Returns the linked CalendarEventLink if found, null otherwise.
-Future<CalendarEventLink?> autoLinkCalendarEvent(String conversationId) async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/conversations/$conversationId/calendar-event/auto-link',
-    headers: {},
-    method: 'POST',
-    body: '',
-  );
-  if (response == null) return null;
-  if (response.statusCode == 200) {
-    return CalendarEventLink.fromGenerated(
-      wire.GeneratedCalendarEventLink.fromJson(jsonDecode(response.body) as Map<String, dynamic>),
-    );
-  }
-  // 404 means no overlapping event found - not an error, just no match
-  if (response.statusCode == 404) {
-    debugPrint('autoLinkCalendarEvent: No overlapping calendar event found');
-    return null;
-  }
-  debugPrint('autoLinkCalendarEvent error: ${response.statusCode}');
-  return null;
-}
-
 /// List Google Calendar events within a time range for the event picker.
 /// Returns a list of CalendarEventLink objects, or empty list on error.
 Future<List<CalendarEventLink>> listGoogleCalendarEvents({
@@ -740,41 +688,6 @@ Future<({ServerConversation? item, bool ok})> getConversationByIdResult(String c
     {bool userInitiated = false}) async {
   final result = await getConversationDetailReadResult(conversationId, userInitiated: userInitiated);
   return (item: result.item, ok: result.ok);
-}
-
-/// Per local day in [tz], how many noise/media clips the server folded away from Home
-/// (`GET /v1/conversations/hidden-noise-counts`). Null when the request failed: the caller keeps
-/// what it showed, never reading a failure as "nothing hidden".
-Future<Map<DateTime, int>?> getHiddenNoiseCounts({required DateTime start, required DateTime end, String? tz}) async {
-  final base = Env.apiBaseUrl ?? '';
-  final root = base.endsWith('/') ? base : '$base/';
-  var url = '${root}v1/conversations/hidden-noise-counts'
-      '?start_date=${Uri.encodeQueryComponent(start.toUtc().toIso8601String())}'
-      '&end_date=${Uri.encodeQueryComponent(end.toUtc().toIso8601String())}';
-  if (tz != null && tz.isNotEmpty) url += '&tz=${Uri.encodeQueryComponent(tz)}';
-  final response = await makeApiCall(url: url, headers: {}, method: 'GET', body: '');
-  if (response == null || response.statusCode != 200) return null;
-  try {
-    // omi-perf-allow: history-json-on-ui -- at most 31 day rows, independent of history size
-    return parseHiddenNoiseCounts(jsonDecode(response.body));
-  } catch (_) {
-    return null;
-  }
-}
-
-/// `{"days": [{"date": "2026-10-27", "count": 5}, ...]}` → local day keys.
-Map<DateTime, int> parseHiddenNoiseCounts(Object? body) {
-  final days = body is Map ? body['days'] : null;
-  return {
-    if (days is List)
-      for (final day in days)
-        if (day is Map && day['date'] is String && day['count'] is int && (day['count'] as int) > 0)
-          DateTime.parse(day['date'] as String).let((d) => DateTime(d.year, d.month, d.day)): day['count'] as int,
-  };
-}
-
-extension _Let<T> on T {
-  R let<R>(R Function(T) f) => f(this);
 }
 
 Future<ServerConversation?> getConversationById(String conversationId, {bool userInitiated = false}) async {
@@ -970,63 +883,6 @@ Future<bool> updateConversationSummary(String conversationId, String? appId, Str
   return response.statusCode == 200;
 }
 
-class TranscriptsResponse {
-  List<TranscriptSegment> deepgram;
-  List<TranscriptSegment> soniox;
-  List<TranscriptSegment> whisperx;
-  List<TranscriptSegment> speechmatics;
-  List<TranscriptSegment> prerecorded;
-
-  TranscriptsResponse({
-    this.deepgram = const [],
-    this.soniox = const [],
-    this.whisperx = const [],
-    this.speechmatics = const [],
-    this.prerecorded = const [],
-  });
-
-  factory TranscriptsResponse.fromJson(Map<String, dynamic> json) {
-    return TranscriptsResponse.fromGeneratedWireJson(json);
-  }
-
-  factory TranscriptsResponse.fromGeneratedWireJson(Map<String, dynamic> json) {
-    List<TranscriptSegment> readSegments(String key) {
-      final segments = json[key];
-      if (segments is! List) return [];
-      return segments
-          .map(
-            (segment) => TranscriptSegment.fromGenerated(
-              wire.GeneratedTranscriptSegment.fromJson(segment as Map<String, dynamic>),
-            ),
-          )
-          .toList();
-    }
-
-    return TranscriptsResponse(
-      deepgram: readSegments('deepgram'),
-      soniox: readSegments('soniox'),
-      whisperx: readSegments('whisperx'),
-      speechmatics: readSegments('speechmatics'),
-      prerecorded: readSegments('prerecorded'),
-    );
-  }
-}
-
-Future<TranscriptsResponse> getConversationTranscripts(String conversationId) async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/conversations/$conversationId/transcripts',
-    headers: {},
-    method: 'GET',
-    body: '',
-  );
-  if (response == null) return TranscriptsResponse();
-  Logger.debug('getConversationTranscripts: ${response.statusCode}');
-  if (response.statusCode == 200) {
-    return TranscriptsResponse.fromGeneratedWireJson(jsonDecode(response.body) as Map<String, dynamic>);
-  }
-  return TranscriptsResponse();
-}
-
 Future<bool> assignBulkConversationTranscriptSegments(
   String conversationId,
   List<String> segmentIds, {
@@ -1114,36 +970,6 @@ Future<bool> setConversationActionItemState(String conversationId, List<int> act
   if (response == null) return false;
   Logger.debug('setConversationActionItemState: ${response.body}');
   return response.statusCode == 200;
-}
-
-Future<bool> updateActionItemDescription(
-  String conversationId,
-  String oldDescription,
-  String newDescription,
-  int idx,
-) async {
-  var body = {'old_description': oldDescription, 'description': newDescription};
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/conversations/$conversationId/action-items/$idx',
-    headers: {},
-    method: 'PATCH',
-    body: jsonEncode(body),
-  );
-  if (response == null) return false;
-  Logger.debug('updateActionItemDescription: ${response.body}');
-  return response.statusCode == 200;
-}
-
-Future<bool> deleteConversationActionItem(String conversationId, ActionItem item) async {
-  var response = await makeApiCall(
-    url: '${Env.apiBaseUrl}v1/conversations/$conversationId/action-items',
-    headers: {},
-    method: 'DELETE',
-    body: jsonEncode({'completed': item.completed, 'description': item.description}),
-  );
-  if (response == null) return false;
-  Logger.debug('deleteConversationActionItem: ${response.body}');
-  return response.statusCode == 204;
 }
 
 /// POST /v2/sync-local-files returns a job, a synchronous result or a keep-on-phone decision.
@@ -1932,29 +1758,6 @@ Future<ConversationSearchResult> searchConversationsServerResult(
   return ConversationSearchResult.failure(statusCode: response.statusCode);
 }
 
-/// Compatibility tuple for callers that do not yet consume typed outcomes.
-/// New product journeys should use [searchConversationsServerResult].
-Future<(List<ServerConversation>, int, int)> searchConversationsServer(
-  String query, {
-  int? page,
-  int? limit,
-  bool includeDiscarded = true,
-  DateTime? startDate,
-  DateTime? endDate,
-  String? speakerId,
-}) async {
-  final result = await searchConversationsServerResult(
-    query,
-    page: page,
-    limit: limit,
-    includeDiscarded: includeDiscarded,
-    startDate: startDate,
-    endDate: endDate,
-    speakerId: speakerId,
-  );
-  return (result.items, result.currentPage, result.totalPages);
-}
-
 Future<String> testConversationPrompt(String prompt, String conversationId) async {
   var response = await makeApiCall(
     url: '${Env.apiBaseUrl}v1/conversations/$conversationId/test-prompt',
@@ -1975,35 +1778,6 @@ Future<String> testConversationPrompt(String prompt, String conversationId) asyn
 // *********************************
 // ******** ACTION ITEMS ***********
 // *********************************
-
-Future<ActionItemsResponse> getActionItems({
-  int limit = 50,
-  int offset = 0,
-  bool includeCompleted = true,
-  DateTime? startDate,
-  DateTime? endDate,
-}) async {
-  String url = '${Env.apiBaseUrl}v1/action-items?limit=$limit&offset=$offset&include_completed=$includeCompleted';
-
-  if (startDate != null) {
-    url += '&start_date=${startDate.toIso8601String()}';
-  }
-  if (endDate != null) {
-    url += '&end_date=${endDate.toIso8601String()}';
-  }
-
-  var response = await makeApiCall(url: url, headers: {}, method: 'GET', body: '');
-
-  if (response == null) return const ActionItemsResponse(actionItems: [], hasMore: false);
-
-  if (response.statusCode == 200) {
-    var body = utf8.decode(response.bodyBytes);
-    return action_items_wire.GeneratedActionItemsResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
-  } else {
-    Logger.debug('getActionItems error ${response.statusCode}');
-    return const ActionItemsResponse(actionItems: [], hasMore: false);
-  }
-}
 
 /// The templates the server suggests for this conversation; null when the request failed (an
 /// empty list is a real "no suggestions").
@@ -2037,14 +1811,12 @@ Future<List<App>?> getConversationSuggestedApps(String conversationId) async {
 class MergeConversationsResponse {
   final String status;
   final String message;
-  final String? warning;
   final List<String> conversationIds;
   final String? mergedConversationId;
 
   MergeConversationsResponse({
     required this.status,
     required this.message,
-    this.warning,
     this.mergedConversationId,
     required this.conversationIds,
   });
@@ -2057,7 +1829,6 @@ class MergeConversationsResponse {
     return MergeConversationsResponse(
       status: generated.status,
       message: generated.message,
-      warning: generated.warning,
       mergedConversationId: generated.mergedConversationId,
       conversationIds: generated.conversationIds,
     );

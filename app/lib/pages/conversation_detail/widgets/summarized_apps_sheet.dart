@@ -250,7 +250,6 @@ class _AppsListState extends State<_AppsList> {
               app: app,
               isSelected: app.id == currentAppId,
               onTap: () => isAvailable ? _handleAppTap(context, app) : _handleUnavailableAppTap(context, app),
-              isSuggested: true,
               isDefault: app.id == preferredAppId && preferredAppId?.isNotEmpty == true,
               isInstalling: isInstalling,
               provider: widget.provider,
@@ -401,7 +400,6 @@ class _AppListItem extends StatefulWidget {
   final App app;
   final bool isSelected;
   final VoidCallback onTap;
-  final bool isSuggested;
   final bool isLastUsed;
   final bool isDefault;
   final bool isInstalling;
@@ -411,7 +409,6 @@ class _AppListItem extends StatefulWidget {
     required this.app,
     required this.isSelected,
     required this.onTap,
-    this.isSuggested = false,
     this.isLastUsed = false,
     this.isDefault = false,
     this.isInstalling = false,

@@ -17,10 +17,6 @@ class AudioFileUrlInfo {
 
   AudioFileUrlInfo({required this.id, required this.status, this.signedUrl, this.contentType, required this.duration});
 
-  factory AudioFileUrlInfo.fromJson(Map<String, dynamic> json) {
-    return AudioFileUrlInfo.fromGenerated(wire.GeneratedAudioFileUrlInfo.fromJson(json));
-  }
-
   factory AudioFileUrlInfo.fromGenerated(wire.GeneratedAudioFileUrlInfo generated) {
     return AudioFileUrlInfo(
       id: generated.id,
@@ -42,7 +38,6 @@ class AudioFileUrlInfo {
 class ConversationAudioUrlInfo {
   final String status; // 'cached' | 'pending' | 'unavailable'
   final String? signedUrl;
-  final String? contentType;
   final double? duration; // wall-clock seconds
   final double? capturedDuration; // seconds of actual audio
   final List<ConversationAudioSpan> spans;
@@ -50,7 +45,6 @@ class ConversationAudioUrlInfo {
   ConversationAudioUrlInfo({
     required this.status,
     this.signedUrl,
-    this.contentType,
     this.duration,
     this.capturedDuration,
     this.spans = const [],
@@ -60,7 +54,6 @@ class ConversationAudioUrlInfo {
     return ConversationAudioUrlInfo(
       status: generated.status,
       signedUrl: generated.signedUrl,
-      contentType: generated.contentType,
       duration: generated.duration,
       capturedDuration: generated.capturedDuration,
       spans: generated.spans
@@ -112,24 +105,6 @@ class AudioUrlsResponse {
   /// Playback can start as soon as EITHER the conversation artifact or the
   /// full per-part set is ready — poll loops exit on this, not [hasPending].
   bool get playbackReady => (conversationAudio?.isCached ?? false) || !hasPending;
-}
-
-String getAudioStreamUrl({required String conversationId, required String audioFileId, String format = 'wav'}) {
-  return '${Env.apiBaseUrl}v1/sync/audio/$conversationId/$audioFileId?format=$format';
-}
-
-List<String> getConversationAudioUrls({
-  required String conversationId,
-  required List<String> audioFileIds,
-  String format = 'wav',
-}) {
-  return audioFileIds
-      .map((audioFileId) => getAudioStreamUrl(conversationId: conversationId, audioFileId: audioFileId, format: format))
-      .toList();
-}
-
-Future<Map<String, String>> getAudioHeaders() async {
-  return await buildHeaders(requireAuthCheck: true);
 }
 
 /// Pre-cache audio files for a conversation.

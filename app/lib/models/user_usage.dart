@@ -15,10 +15,6 @@ class UsageStats {
     required this.memoriesCreated,
   });
 
-  factory UsageStats.fromJson(Map<String, dynamic> json) {
-    return UsageStats.fromGenerated(wire.GeneratedUsageStats.fromJson(json));
-  }
-
   factory UsageStats.fromGenerated(wire.GeneratedUsageStats generated) {
     return UsageStats(
       transcriptionSeconds: generated.transcriptionSeconds,
@@ -59,10 +55,6 @@ class UsageHistoryPoint {
     required this.memoriesCreated,
   });
 
-  factory UsageHistoryPoint.fromJson(Map<String, dynamic> json) {
-    return UsageHistoryPoint.fromGenerated(wire.GeneratedUsageHistoryPoint.fromJson(json));
-  }
-
   factory UsageHistoryPoint.fromGenerated(wire.GeneratedUsageHistoryPoint generated) {
     return UsageHistoryPoint(
       date: generated.date,
@@ -96,10 +88,6 @@ class UserUsageResponse {
   final List<UsageHistoryPoint>? history;
 
   UserUsageResponse({this.today, this.monthly, this.yearly, this.allTime, this.history});
-
-  factory UserUsageResponse.fromJson(Map<String, dynamic> json) {
-    return UserUsageResponse.fromGenerated(wire.GeneratedUserUsageResponse.fromJson(json));
-  }
 
   factory UserUsageResponse.fromGenerated(wire.GeneratedUserUsageResponse generated) {
     return UserUsageResponse(

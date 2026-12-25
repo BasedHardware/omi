@@ -4,7 +4,6 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import 'package:collection/collection.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'package:omi/backend/schema/capture_group.dart';
 import 'package:omi/backend/schema/conversation_speakers.dart';
@@ -20,32 +19,20 @@ import 'package:omi/ui/omi_tokens.dart';
 /// Grep-style transcript hit from conversation search (seek-to-moment).
 class TranscriptMatchSnippet {
   final String text;
-  final String? segmentId;
   final double? start;
   final double? end;
-  final int? startMs;
-  final int? endMs;
-  final int? speakerId;
 
   const TranscriptMatchSnippet({
     required this.text,
-    this.segmentId,
     this.start,
     this.end,
-    this.startMs,
-    this.endMs,
-    this.speakerId,
   });
 
   factory TranscriptMatchSnippet.fromJson(Map<String, dynamic> json) {
     return TranscriptMatchSnippet(
       text: (json['text'] ?? '').toString(),
-      segmentId: json['segment_id']?.toString(),
       start: (json['start'] as num?)?.toDouble(),
       end: (json['end'] as num?)?.toDouble(),
-      startMs: (json['start_ms'] as num?)?.toInt(),
-      endMs: (json['end_ms'] as num?)?.toInt(),
-      speakerId: (json['speaker_id'] as num?)?.toInt(),
     );
   }
 }
@@ -75,10 +62,6 @@ class CreateConversationResponse {
   final ServerConversation? conversation;
 
   CreateConversationResponse({required this.messages, required this.conversation});
-
-  factory CreateConversationResponse.fromJson(Map<String, dynamic> json) {
-    return CreateConversationResponse.fromGeneratedWireJson(json);
-  }
 
   factory CreateConversationResponse.fromGeneratedWireJson(Map<String, dynamic> json) {
     return CreateConversationResponse(
@@ -138,47 +121,7 @@ enum ConversationVisibility {
   }
 }
 
-enum ConversationPostProcessingStatus { not_started, in_progress, completed, canceled, failed }
-
-enum ConversationPostProcessingModel { fal_whisperx, custom_whisperx }
-
 enum ConversationStatus { in_progress, processing, merging, completed, failed }
-
-class ConversationPostProcessing {
-  final ConversationPostProcessingStatus status;
-  final ConversationPostProcessingModel? model;
-  final String? failReason;
-
-  ConversationPostProcessing({required this.status, required this.model, this.failReason});
-
-  factory ConversationPostProcessing.fromJson(Map<String, dynamic> json) {
-    return ConversationPostProcessing(
-      status: ConversationPostProcessingStatus.values.asNameMap()[json['status']] ??
-          ConversationPostProcessingStatus.in_progress,
-      model: ConversationPostProcessingModel.values.asNameMap()[json['model']] ??
-          ConversationPostProcessingModel.fal_whisperx,
-      failReason: json['fail_reason'],
-    );
-  }
-
-  toJson() => {'status': status.toString().split('.').last, 'model': model.toString().split('.').last};
-}
-
-enum ServerProcessingConversationStatus {
-  capturing('capturing'),
-  processing('processing'),
-  done('done'),
-  unknown('unknown');
-
-  final String value;
-
-  const ServerProcessingConversationStatus(this.value);
-
-  static ServerProcessingConversationStatus valuesFromString(String value) {
-    return ServerProcessingConversationStatus.values.firstWhereOrNull((e) => e.value == value) ??
-        ServerProcessingConversationStatus.unknown;
-  }
-}
 
 class ConversationPhoto {
   String id;
@@ -198,11 +141,6 @@ class ConversationPhoto {
     required this.createdAt,
     this.discarded = false,
   });
-
-  factory ConversationPhoto.fromJson(Map<String, dynamic> json) {
-    final generated = wire.GeneratedConversationPhoto.fromJson(json);
-    return ConversationPhoto.fromGenerated(generated);
-  }
 
   factory ConversationPhoto.fromGenerated(wire.GeneratedConversationPhoto generated) {
     return ConversationPhoto(
@@ -251,11 +189,6 @@ class CalendarEventLink {
     this.htmlLink,
   });
 
-  factory CalendarEventLink.fromJson(Map<String, dynamic> json) {
-    final generated = wire.GeneratedCalendarEventLink.fromJson(json);
-    return CalendarEventLink.fromGenerated(generated);
-  }
-
   factory CalendarEventLink.fromGenerated(wire.GeneratedCalendarEventLink generated) {
     return CalendarEventLink(
       eventId: generated.eventId,
@@ -301,11 +234,6 @@ class AudioFile {
     this.startedAt,
     required this.duration,
   });
-
-  factory AudioFile.fromJson(Map<String, dynamic> json) {
-    final generated = wire.GeneratedAudioFile.fromJson(json);
-    return AudioFile.fromGenerated(generated);
-  }
 
   factory AudioFile.fromGenerated(wire.GeneratedAudioFile generated) {
     return AudioFile(
@@ -814,27 +742,6 @@ class ServerConversation {
     );
   }
 
-  int unassignedSegmentsLength() {
-    return transcriptSegments.where((element) => (element.personId == null && !element.isUser)).length;
-  }
-
-  int speakerWithMostUnassignedSegments() {
-    var speakers = transcriptSegments
-        .where((element) => element.personId == null && !element.isUser)
-        .map((e) => e.speakerId)
-        .toList();
-    if (speakers.isEmpty) return -1;
-    var segmentsBySpeakers = groupBy(
-      speakers,
-      (e) => e,
-    ).entries.reduce((a, b) => a.value.length > b.value.length ? a : b).key;
-    return segmentsBySpeakers;
-  }
-
-  int firstSegmentIndexForSpeaker(int speakerId) {
-    return transcriptSegments.indexWhere((element) => element.speakerId == speakerId);
-  }
-
   String getTag() {
     if (source == ConversationSource.screenpipe) return 'Screenpipe';
     if (source == ConversationSource.openglass) return 'OmiGlass';
@@ -853,11 +760,6 @@ class ServerConversation {
   Color getTagColor() {
     if (source == ConversationSource.screenpipe) return Colors.white;
     return OmiColors.categorySurface;
-  }
-
-  VoidCallback? onTagPressed(BuildContext context) {
-    if (source == ConversationSource.screenpipe) return () => launchUrl(Uri.parse('https://screenpi.pe/'));
-    return null;
   }
 
   String getTranscript({int? maxCount, bool generate = false}) {
@@ -922,14 +824,10 @@ class ServerConversation {
 
   /// Check if this conversation has audio files available
   bool hasAudio() => audioFiles.isNotEmpty;
-
-  /// Get the primary audio file (first one)
-  AudioFile? getPrimaryAudioFile() => audioFiles.isNotEmpty ? audioFiles.first : null;
 }
 
 class SyncLocalFilesResponse {
   final bool heldAudio;
-  final List<wire.GeneratedFrameProcessingRange>? frameOutcomes;
   final bool speechDetectedNoText;
   List<String> newConversationIds = [];
   List<String> updatedConversationIds = [];
@@ -951,7 +849,6 @@ class SyncLocalFilesResponse {
 
   SyncLocalFilesResponse({
     this.heldAudio = false,
-    this.frameOutcomes,
     this.speechDetectedNoText = false,
     required this.newConversationIds,
     required this.updatedConversationIds,
@@ -973,7 +870,6 @@ class SyncLocalFilesResponse {
   factory SyncLocalFilesResponse.fromGenerated(wire.GeneratedSyncLocalFilesResultResponse generated) {
     return SyncLocalFilesResponse(
       heldAudio: generated.heldAudio == true,
-      frameOutcomes: generated.frameOutcomesV1,
       speechDetectedNoText: generated.speechDetectedNoText == true,
       newConversationIds: generated.newMemories ?? [],
       updatedConversationIds: generated.updatedMemories ?? [],
@@ -988,14 +884,12 @@ class SyncJobStartResponse {
   final String jobId;
   final String status;
   final int totalFiles;
-  final int totalSegments;
   final int pollAfterMs;
 
   SyncJobStartResponse({
     required this.jobId,
     required this.status,
     required this.totalFiles,
-    required this.totalSegments,
     required this.pollAfterMs,
   });
 
@@ -1008,7 +902,6 @@ class SyncJobStartResponse {
       jobId: generated.jobId,
       status: generated.status,
       totalFiles: generated.totalFiles,
-      totalSegments: generated.totalSegments,
       pollAfterMs: generated.pollAfterMs,
     );
   }
@@ -1020,7 +913,6 @@ class SyncJobStatusResponse {
   final int totalFiles;
   final int totalSegments;
   final int processedSegments;
-  final int successfulSegments;
   final int failedSegments;
   final SyncLocalFilesResponse? result;
   final String? error;
@@ -1035,7 +927,6 @@ class SyncJobStatusResponse {
     this.totalFiles = 0,
     this.totalSegments = 0,
     this.processedSegments = 0,
-    this.successfulSegments = 0,
     this.failedSegments = 0,
     this.result,
     this.error,
@@ -1056,8 +947,6 @@ class SyncJobStatusResponse {
 
   /// A receipt wait returns terminal statuses and keep-on-device decisions.
   bool get isSettled => isTerminal || keptOnDevice;
-  bool get isSuccess => status == 'completed';
-  bool get isPartialFailure => status == 'partial_failure';
 
   factory SyncJobStatusResponse.fromJson(Map<String, dynamic> json) =>
       SyncJobStatusResponse.fromGenerated(wire.GeneratedSyncJobStatusResponse.fromJson(json));
@@ -1069,7 +958,6 @@ class SyncJobStatusResponse {
       totalFiles: generated.totalFiles,
       totalSegments: generated.totalSegments,
       processedSegments: generated.processedSegments,
-      successfulSegments: generated.successfulSegments,
       failedSegments: generated.failedSegments,
       result: generated.result == null ? null : SyncLocalFilesResponse.fromGenerated(generated.result!),
       error: generated.error,
@@ -1090,27 +978,4 @@ class SyncedConversationPointer {
   final ServerConversation conversation;
 
   SyncedConversationPointer({required this.type, required this.index, required this.key, required this.conversation});
-
-  factory SyncedConversationPointer.fromJson(Map<String, dynamic> json) {
-    return SyncedConversationPointer(
-      type: SyncedConversationType.values.asNameMap()[json['type']] ?? SyncedConversationType.newConversation,
-      index: json['index'],
-      key: DateTime.parse(json['key']).toLocal(),
-      conversation: ServerConversation.fromJson(json['memory']),
-    );
-  }
-
-  SyncedConversationPointer copyWith({
-    SyncedConversationType? type,
-    int? index,
-    DateTime? key,
-    ServerConversation? conversation,
-  }) {
-    return SyncedConversationPointer(
-      type: type ?? this.type,
-      index: index ?? this.index,
-      key: key ?? this.key,
-      conversation: conversation ?? this.conversation,
-    );
-  }
 }

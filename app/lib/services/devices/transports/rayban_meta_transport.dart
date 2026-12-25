@@ -26,9 +26,6 @@ class RayBanMetaTransport extends DeviceTransport {
   static final List<StreamController<List<int>>> _photoControllers = [];
   static final List<RayBanMetaTransport> _instances = [];
 
-  static bool _lastGlassesRouteActive = false;
-  static String _lastCameraState = 'stopped';
-
   RayBanMetaTransport(this._deviceId)
       : _connectionStateController = StreamController<DeviceTransportState>.broadcast() {
     _ensureBridgeSetup();
@@ -40,12 +37,6 @@ class RayBanMetaTransport extends DeviceTransport {
 
   @override
   Stream<DeviceTransportState> get connectionStateStream => _connectionStateController.stream;
-
-  /// Whether the glasses' HFP mic was the active input route at last report.
-  static bool get glassesAudioRouteActive => _lastGlassesRouteActive;
-
-  /// Last reported DAT camera stream state ('stopped'|'starting'|'streaming'|'paused').
-  static String get cameraState => _lastCameraState;
 
   /// Photo events cross the characteristic-stream seam as plain bytes: one
   /// orientation byte (degrees / 90 → 0..3, matching ImageOrientation values)
@@ -86,11 +77,9 @@ class RayBanMetaTransport extends DeviceTransport {
           }
         },
         onAudioRouteChangedCb: (bool active) {
-          _lastGlassesRouteActive = active;
           Logger.debug('RayBanMeta Transport: glasses audio route active=$active');
         },
         onCameraStateChangedCb: (String state) {
-          _lastCameraState = state;
           Logger.debug('RayBanMeta Transport: camera state=$state');
         },
         onConnectionStateChangedCb: (String deviceId, String state) {
@@ -272,14 +261,6 @@ class RayBanMetaTransport extends DeviceTransport {
     }
   }
 
-  Future<void> stopAudioCapture() async {
-    try {
-      await _hostAPI.stopAudioCapture();
-    } catch (e) {
-      Logger.debug('RayBanMeta Transport: Error stopping audio capture: $e');
-    }
-  }
-
   Future<void> startCamera() async {
     try {
       await _hostAPI.startCamera();
@@ -311,23 +292,6 @@ class RayBanMetaTransport extends DeviceTransport {
       return await _hostAPI.getCameraPermissionStatus();
     } catch (e) {
       return 'unavailable';
-    }
-  }
-
-  Future<String> requestCameraPermission() async {
-    try {
-      return await _hostAPI.requestCameraPermission();
-    } catch (e) {
-      Logger.debug('RayBanMeta Transport: Error requesting camera permission: $e');
-      return 'denied';
-    }
-  }
-
-  Future<bool> isGlassesAudioRouteActive() async {
-    try {
-      return await _hostAPI.isGlassesAudioRouteActive();
-    } catch (e) {
-      return false;
     }
   }
 

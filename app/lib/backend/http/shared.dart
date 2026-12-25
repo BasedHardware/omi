@@ -1375,38 +1375,3 @@ Stream<String> makeMultipartStreamingApiCall({
     throw failure;
   }
 }
-
-// Function to extract content from the API response.
-dynamic extractContentFromResponse(
-  http.Response? response, {
-  bool isEmbedding = false,
-  bool isFunctionCalling = false,
-}) {
-  if (response != null && response.statusCode == 200) {
-    var data = jsonDecode(response.body);
-    if (isEmbedding) {
-      var embedding = data['data'][0]['embedding'];
-      return embedding;
-    }
-    var message = data['choices'][0]['message'];
-    if (isFunctionCalling && message['tool_calls'] != null) {
-      Logger.debug('message $message');
-      Logger.debug('message ${message['tool_calls'].runtimeType}');
-      return message['tool_calls'];
-    }
-    return data['choices'][0]['message']['content'];
-  } else {
-    Logger.debug('Error fetching data: ${response?.statusCode}');
-    PlatformManager.instance.crashReporter.reportCrash(
-      Exception('Error fetching data: ${response?.statusCode}'),
-      StackTrace.current,
-      userAttributes: {
-        'response_null': (response == null).toString(),
-        'response_status_code': response?.statusCode.toString() ?? '',
-        'is_embedding': isEmbedding.toString(),
-        'is_function_calling': isFunctionCalling.toString(),
-      },
-    );
-    return null;
-  }
-}

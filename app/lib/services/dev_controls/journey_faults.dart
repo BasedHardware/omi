@@ -80,12 +80,6 @@ class JourneyFaultGate {
 
   List<JourneyFault> get armed => List.unmodifiable(_armed);
 
-  /// True when client-egress faults may act at all. Kept separate from
-  /// [arm]'s assert so release-mode callers cannot arm by mistake: the
-  /// predicate is re-checked at every [beforeSend].
-  bool get clientFaultsOperative =>
-      kDebugMode && _armed.any((f) => f == JourneyFault.suppressSend || f == JourneyFault.wrongOwnerSession);
-
   void arm(JourneyFault fault) {
     assert(_gateAllowsFaults(), 'faults are a local-dev control surface');
     _armed.add(fault);

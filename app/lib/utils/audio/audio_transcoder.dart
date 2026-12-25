@@ -9,16 +9,9 @@ import 'package:omi/utils/logger.dart';
 abstract class IAudioTranscoder {
   Uint8List transcode(Uint8List audioData);
   Uint8List transcodeFrames(List<Uint8List> frames);
-  String get outputFormat;
-  String get mimeType;
-  String get fileExtension;
 }
 
 class PassThroughTranscoder implements IAudioTranscoder {
-  final String format;
-
-  PassThroughTranscoder({this.format = 'wav'});
-
   @override
   Uint8List transcode(Uint8List data) => data;
 
@@ -33,15 +26,6 @@ class PassThroughTranscoder implements IAudioTranscoder {
     }
     return result;
   }
-
-  @override
-  String get outputFormat => format;
-
-  @override
-  String get mimeType => 'audio/$format';
-
-  @override
-  String get fileExtension => format;
 }
 
 class PcmToWavTranscoder implements IAudioTranscoder {
@@ -67,15 +51,6 @@ class PcmToWavTranscoder implements IAudioTranscoder {
     }
     return transcode(pcmData);
   }
-
-  @override
-  String get outputFormat => 'wav';
-
-  @override
-  String get mimeType => 'audio/wav';
-
-  @override
-  String get fileExtension => 'wav';
 }
 
 class OpusToWavTranscoder implements IAudioTranscoder {
@@ -105,15 +80,6 @@ class OpusToWavTranscoder implements IAudioTranscoder {
     }
     return WavBytesUtil.getUInt8ListBytes(allPcmSamples, sampleRate);
   }
-
-  @override
-  String get outputFormat => 'wav';
-
-  @override
-  String get mimeType => 'audio/wav';
-
-  @override
-  String get fileExtension => 'wav';
 }
 
 /// Transcoder that outputs raw PCM bytes (no WAV header)
@@ -138,15 +104,6 @@ class RawPcmTranscoder implements IAudioTranscoder {
     }
     return result;
   }
-
-  @override
-  String get outputFormat => 'pcm';
-
-  @override
-  String get mimeType => 'audio/pcm';
-
-  @override
-  String get fileExtension => 'pcm';
 }
 
 /// Transcoder that decodes Opus to raw PCM bytes (no WAV header)
@@ -190,77 +147,6 @@ class OpusToRawPcmTranscoder implements IAudioTranscoder {
     }
     return bytes;
   }
-
-  @override
-  String get outputFormat => 'pcm';
-
-  @override
-  String get mimeType => 'audio/pcm';
-
-  @override
-  String get fileExtension => 'pcm';
-}
-
-class OpusFramesToWavTranscoder implements IAudioTranscoder {
-  final int sampleRate;
-  final int channels;
-  final int frameSizeBytes;
-  final SimpleOpusDecoder _decoder;
-
-  OpusFramesToWavTranscoder({this.sampleRate = 16000, this.channels = 1, this.frameSizeBytes = 80})
-      : _decoder = SimpleOpusDecoder(sampleRate: sampleRate, channels: channels);
-
-  @override
-  Uint8List transcode(Uint8List opusFramesData) {
-    final List<int> allPcmSamples = [];
-
-    int offset = 0;
-    while (offset + frameSizeBytes <= opusFramesData.length) {
-      final frame = opusFramesData.sublist(offset, offset + frameSizeBytes);
-      try {
-        final pcmSamples = _decoder.decode(input: Uint8List.fromList(frame));
-        allPcmSamples.addAll(pcmSamples);
-      } catch (e) {
-        Logger.debug('[OpusFramesToWav] Failed to decode frame at offset $offset: $e');
-      }
-      offset += frameSizeBytes;
-    }
-
-    if (offset < opusFramesData.length) {
-      final remainingFrame = opusFramesData.sublist(offset);
-      try {
-        final pcmSamples = _decoder.decode(input: Uint8List.fromList(remainingFrame));
-        allPcmSamples.addAll(pcmSamples);
-      } catch (e) {
-        Logger.debug('[OpusFramesToWav] Failed to decode remaining frame: $e');
-      }
-    }
-
-    return WavBytesUtil.getUInt8ListBytes(allPcmSamples, sampleRate);
-  }
-
-  @override
-  Uint8List transcodeFrames(List<Uint8List> frames) {
-    final List<int> allPcmSamples = [];
-    for (final frame in frames) {
-      try {
-        final pcmSamples = _decoder.decode(input: frame);
-        allPcmSamples.addAll(pcmSamples);
-      } catch (e) {
-        Logger.debug('[OpusFramesToWav] Failed to decode frame: $e');
-      }
-    }
-    return WavBytesUtil.getUInt8ListBytes(allPcmSamples, sampleRate);
-  }
-
-  @override
-  String get outputFormat => 'wav';
-
-  @override
-  String get mimeType => 'audio/wav';
-
-  @override
-  String get fileExtension => 'wav';
 }
 
 class AudioTranscoderFactory {
@@ -307,9 +193,7 @@ extension AudioSourceClock on IAudioTranscoder {
       return frame.length / (transcoder.sampleRate * transcoder.channels * transcoder.bitsPerSample / 8);
     }
     if (transcoder is RawPcmTranscoder) return frame.length / (transcoder.sampleRate * transcoder.channels * 2);
-    if (transcoder is OpusToWavTranscoder ||
-        transcoder is OpusToRawPcmTranscoder ||
-        transcoder is OpusFramesToWavTranscoder) {
+    if (transcoder is OpusToWavTranscoder || transcoder is OpusToRawPcmTranscoder) {
       return opusPacketSeconds(frame);
     }
     // Pass-through WAV inputs include their own source clock.

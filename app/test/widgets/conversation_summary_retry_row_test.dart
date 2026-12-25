@@ -83,7 +83,6 @@ Future<ConversationProvider> _pumpRow(
               }
               return ConversationListItem(
                 conversation: conversations.conversations.first,
-                date: DateTime.utc(2020),
                 conversationIdx: 0,
               );
             },
@@ -141,7 +140,6 @@ void main() {
           return event;
         },
         unlinkCalendar: (_) async => true,
-        autoLinkCalendar: (_) async => event,
       )
         ..conversationProvider = provider
         ..selectedDate = conversationLocalDayKey(original.createdAt)
@@ -162,9 +160,6 @@ void main() {
       expect(await detail.unlinkCalendarEvent(), isTrue);
       await tester.pump();
       expect(provider.conversations.single.calendarEvent, isNull);
-      expectPresentation();
-      expect(await detail.autoLinkCalendarEvent(), same(event));
-      await tester.pump();
       expectPresentation();
     });
   }

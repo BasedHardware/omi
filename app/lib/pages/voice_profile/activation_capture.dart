@@ -43,7 +43,6 @@ class ActivationResult {
     this.title = '',
     this.overview = '',
     this.tasks = const [],
-    this.notesPending = false,
   });
 
   final String transcript;
@@ -51,12 +50,6 @@ class ActivationResult {
   final String title;
   final String overview;
   final List<String> tasks;
-
-  /// Omi had not finished its notes when the reader was moved on; they land on Home later.
-  final bool notesPending;
-
-  /// Omi wrote notes from it; otherwise only [transcript] is shown.
-  bool get hasNotes => title.isNotEmpty || overview.isNotEmpty;
 }
 
 /// How starting to listen went.

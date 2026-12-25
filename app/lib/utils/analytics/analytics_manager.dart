@@ -422,17 +422,6 @@ class AnalyticsManager {
     });
   }
 
-  void setUserAttributes() {
-    setPeopleValues();
-    PlatformService.executeIfSupported(PlatformService.isIntercomSupported, () {
-      IntercomManager.instance.setUserAttributes();
-    });
-  }
-
-  void trackEvent(String eventName, {Map<String, dynamic>? properties}) {
-    track(eventName, properties: properties);
-  }
-
   /// The code-defined page name now registered; read by ScreenContextObserver.
   static final ValueNotifier<String?> currentScreen = ValueNotifier(null);
 
@@ -628,12 +617,6 @@ class AnalyticsManager {
       'Account Created',
       properties: {'is_first_auth': true, 'auth_provider': authProvider, 'acquisition_source': acquisitionSource},
     );
-  }
-
-  void migrateUser(String newUid) {
-    // Account transitions use the same fence; aliasing unrelated accounts is not a supported policy.
-    bindIdentity(newUid);
-    unawaited(_clearPersonPropertyCache());
   }
 
   void setNameAndEmail() {
@@ -1115,9 +1098,6 @@ class AnalyticsManager {
   void transcribeLaterToggled({required bool enabled}) =>
       const TypedEvents().emit(TranscribeLaterToggled(enabled: enabled));
 
-  void transcribeLaterRecordingCaptured({int? durationSeconds}) =>
-      track('Transcribe Later Recording Captured', properties: {'duration_seconds': durationSeconds});
-
   void transcribeLaterRecordingProcessed() => const TypedEvents().emit(const TranscribeLaterRecordingProcessed());
 
   // Phone Calls (VoIP)
@@ -1174,26 +1154,13 @@ class AnalyticsManager {
 
   void phoneCallDialpadDigitPressed(String digit) => track('Phone Call Dialpad Digit Pressed');
 
-  // Phone Calls Upsell
-  void phoneCallUpsellShown({required String source}) =>
-      track('Phone Call Upsell Shown', properties: {'source': source});
-
   void phoneCallUpsellUpgradeTapped() => const TypedEvents().emit(const PhoneCallUpsellUpgradeTapped());
 
   void phoneCallUpsellDismissed() => const TypedEvents().emit(const PhoneCallUpsellDismissed());
 
-  void appResultExpanded(ServerConversation conversation, String appId) {
-    track('App Result Expanded', properties: getConversationEventProperties(conversation)..['app_id'] = appId);
-  }
-
   void languageChanged(String language) {
     track('App Language Changed', properties: {'language': language});
     setUserProperty('App Primary Language', language);
-  }
-
-  void recordingLanguageChanged(String language) {
-    track('Recording Language Changed', properties: {'language': language});
-    setUserProperty('Recordings Language', language);
   }
 
   void calendarEnabled() {
@@ -1205,8 +1172,6 @@ class AnalyticsManager {
     const TypedEvents().emit(const CalendarDisabled());
     setUserProperty('Calendar Enabled', false);
   }
-
-  void calendarModePressed(String mode) => track('Calendar Mode $mode Pressed');
 
   void calendarSelected() => const TypedEvents().emit(const CalendarSelected());
 
@@ -1381,9 +1346,6 @@ class AnalyticsManager {
     };
   }
 
-  void memoriesPageCategoryOpened(MemoryCategory category) =>
-      track('Fact Page Category Opened', properties: {'category': category.toString().split('.').last});
-
   void memoriesPageDeletedMemory(Memory memory) =>
       track('Fact Page Deleted Fact', properties: {'fact_category': memory.category.toString().split('.').last});
 
@@ -1446,14 +1408,6 @@ class AnalyticsManager {
     );
   }
 
-  /// The one grounded follow-up chip under an answer was tapped.
-  ///
-  /// Mobile has no `question_asked` event to attribute to, so the origin is
-  /// carried by this event instead of as a property on a send event.
-  void followUpChipTapped({required String source}) {
-    track('followup_chip_tapped', properties: {'source': source});
-  }
-
   void memoriesAllVisibilityChanged(MemoryVisibility newVisibility, int count) {
     const TypedEvents().emit(
       MemoriesAllVisibilityChanged(
@@ -1471,7 +1425,6 @@ class AnalyticsManager {
     const TypedEvents().emit(MemoriesAllDeleted(factsCountBeforeDeletion: countBeforeDeletion));
   }
 
-  void memoriesFiltered(String filter) => track('Facts Filtered', properties: {'filter': filter});
   void memoriesManagementSheetOpened() => const TypedEvents().emit(const MemoriesManagementSheetOpened());
 
   Map<String, dynamic> _getTranscriptProperties(String transcript) {
@@ -1529,15 +1482,6 @@ class AnalyticsManager {
         'recording_hardware_type': device?.type.name ?? 'phone',
         'recording_firmware_revision': device == null ? 'not_applicable' : _knownDeviceValue(device.firmwareRevision),
       };
-
-  void conversationListItemClicked(ServerConversation conversation, int idx) =>
-      track('Memory List Item Clicked', properties: getConversationEventProperties(conversation));
-
-  void conversationShareButtonClick(ServerConversation conversation) =>
-      track('Memory Share Button Clicked', properties: getConversationEventProperties(conversation));
-
-  void conversationDeleted(ServerConversation conversation) =>
-      track('Memory Deleted', properties: getConversationEventProperties(conversation));
 
   void chatMessageSent({
     required String message,
@@ -1685,26 +1629,10 @@ class AnalyticsManager {
         properties: {'conversation_id': conversationId, 'contact_count': contactCount},
       );
 
-  void shareToContactsSmsOpened(String conversationId, int contactCount) => track(
-        'Share To Contacts SMS Opened',
-        properties: {'conversation_id': conversationId, 'contact_count': contactCount},
-      );
-
   void chatMessageConversationClicked(ServerConversation conversation) =>
       track('Chat Message Memory Clicked', properties: getConversationEventProperties(conversation));
 
   void addManualConversationClicked() => const TypedEvents().emit(const AddManualConversationClicked());
-
-  void manualConversationCreated(ServerConversation conversation) =>
-      track('Manual Memory Created', properties: getConversationEventProperties(conversation));
-
-  void setUserProperties(String whatDoYouDo, String whereDoYouPlanToUseYourFriend, String ageRange) {
-    _setUserPropertiesBatch({
-      'What the user does': whatDoYouDo,
-      'Using Omi At': whereDoYouPlanToUseYourFriend,
-      'Age Range': ageRange,
-    });
-  }
 
   void reProcessConversation(ServerConversation conversation) =>
       track('Re-process Memory', properties: getConversationEventProperties(conversation));
@@ -1728,18 +1656,6 @@ class AnalyticsManager {
   void importedMemories() => const TypedEvents().emit(const ImportedMemories());
 
   void supportContacted() => const TypedEvents().emit(const SupportContacted());
-
-  void copiedConversationDetails(ServerConversation conversation, {String source = ''}) =>
-      track('Copied Memory Detail $source'.trim(), properties: getConversationEventProperties(conversation));
-
-  void checkedActionItem(ServerConversation conversation, int idx) =>
-      track('Checked Action Item', properties: getConversationEventProperties(conversation));
-
-  void uncheckedActionItem(ServerConversation conversation, int idx) =>
-      track('Unchecked Action Item', properties: getConversationEventProperties(conversation));
-
-  void deletedActionItem(ServerConversation conversation) =>
-      track('Deleted Action Item', properties: getConversationEventProperties(conversation));
 
   /// [source] is a closed surface id (`chat_quota_exceeded`, `locked_memory`, …).
   /// [currentPlan] is a catalog tier id. Unknown wires collapse to `unknown`.
@@ -1961,8 +1877,6 @@ class AnalyticsManager {
   void useWithoutDeviceOnboardingFindDevices() =>
       const TypedEvents().emit(const UseWithoutDeviceOnboardingFindDevices());
 
-  // void pageViewed(String pageName) => startTimingEvent('Page View $pageName');
-
   void addedPerson() => const TypedEvents().emit(const AddedPerson());
 
   void removedPerson() => const TypedEvents().emit(const RemovedPerson());
@@ -2095,40 +2009,7 @@ class AnalyticsManager {
     const TypedEvents().emit(ActionItemsViewToggled(groupedView: isGroupedView));
   }
 
-  void actionItemToggledCompletionOnActionItemsPage({
-    required String conversationId,
-    required String actionItemDescription, // Only presence is emitted; never content.
-    required bool isCompleted,
-  }) {
-    track(
-      'Action Item Completion Toggled on Action Items Page',
-      properties: {
-        'conversation_id': conversationId,
-        'has_description': actionItemDescription.isNotEmpty,
-        'is_completed': isCompleted,
-      },
-    );
-  }
-
-  void actionItemTappedForEditOnActionItemsPage({
-    required String conversationId,
-    required String actionItemDescription,
-  }) {
-    track(
-      'Action Item Tapped for Edit on Action Items Page',
-      properties: {'conversation_id': conversationId, 'has_description': actionItemDescription.isNotEmpty},
-    );
-  }
-
-  void actionItemsDateFilterApplied(String filterType) {
-    track('Action Items Date Filter Applied', properties: {'filter_type': filterType});
-  }
-
   void actionItemsDateFilterCleared() => const TypedEvents().emit(const ActionItemsDateFilterCleared());
-
-  void actionItemTabChanged(String tabName) {
-    track('Action Item Tab Changed', properties: {'tab_name': tabName});
-  }
 
   void actionItemCompleted({required String fromTab}) {
     track('Action Item Completed', properties: {'from_tab': fromTab});
@@ -2225,18 +2106,6 @@ class AnalyticsManager {
     track('Conversation Detail Tab Changed', properties: {'tab_name': tabName});
   }
 
-  void speakerEdited({required String conversationId, required int oldSpeakerCount, required int newSpeakerCount}) {
-    track(
-      'Speaker Edited',
-      properties: {
-        'conversation_id': conversationId,
-        'old_speaker_count': oldSpeakerCount,
-        'new_speaker_count': newSpeakerCount,
-        'speaker_count_changed': oldSpeakerCount != newSpeakerCount,
-      },
-    );
-  }
-
   void conversationDetailSearchClicked({required String conversationId}) {
     track('Conversation Detail Search Clicked', properties: {'conversation_id': conversationId});
   }
@@ -2252,31 +2121,6 @@ class AnalyticsManager {
     track('Conversation Detail Search Query Entered', properties: properties);
   }
 
-  void conversationReprocessedWithApp({
-    required String conversationId,
-    required String appId,
-    required String appName,
-    required bool isOwnApp,
-    required bool wasAutoSelected,
-  }) {
-    track(
-      'Conversation Reprocessed',
-      properties: {
-        'conversation_id': conversationId,
-        'app_id': appId,
-        'app_name': appName,
-        'is_own_app': isOwnApp,
-        'was_auto_selected': wasAutoSelected,
-      },
-    );
-  }
-
-  void conversationShared({required ServerConversation conversation, required String shareMethod}) {
-    var properties = getConversationEventProperties(conversation);
-    properties['share_method'] = shareMethod;
-    track('Conversation Shared', properties: properties);
-  }
-
   void conversationThreeDotsMenuOpened({required String conversationId}) {
     track('Conversation Three Dots Menu Opened', properties: {'conversation_id': conversationId});
   }
@@ -2289,13 +2133,6 @@ class AnalyticsManager {
   }
 
   // ---- ACTION ITEMS TRACKING ----
-
-  void actionItemChecked({required String actionItemId, required bool completed, required DateTime timestamp}) {
-    track(
-      'Action Item Checked',
-      properties: {'action_item_id': actionItemId, 'completed': completed, 'timestamp': timestamp.toIso8601String()},
-    );
-  }
 
   void exportTasksBannerClicked() => const TypedEvents().emit(const ExportTasksBannerClicked());
 
@@ -2443,10 +2280,6 @@ class AnalyticsManager {
     track('Audio Share Failed', properties: {'conversation_id': conversationId, 'failure_class': 'unknown'});
   }
 
-  void audioShareCancelled({required String conversationId}) {
-    track('Audio Share Cancelled', properties: {'conversation_id': conversationId});
-  }
-
   void actionItemExported({required String actionItemId, required String appName, required DateTime timestamp}) {
     track(
       'Action Item Exported',
@@ -2503,10 +2336,6 @@ class AnalyticsManager {
     track('Settings Page Opened', properties: {'page_name': pageName});
   }
 
-  void usageTabChanged({required String tabName}) {
-    track('Usage Tab Changed', properties: {'tab_name': tabName});
-  }
-
   // ---- APPS PAGE TRACKING ----
 
   void appsSearched({required String searchTerm, required int resultCount}) {
@@ -2536,10 +2365,6 @@ class AnalyticsManager {
     track('Apps Sort Changed', properties: {'sort_option': sortOption});
   }
 
-  void appsFilterCapability({required String capability}) {
-    track('Apps Filter Capability', properties: {'capability': capability});
-  }
-
   void appsCategoryPageOpened({required String category, required int appCount}) {
     track('Apps Category Page Opened', properties: {'category': category, 'app_count': appCount});
   }
@@ -2567,24 +2392,8 @@ class AnalyticsManager {
     );
   }
 
-  void appDetailSectionViewed({required String appId, required String sectionName}) {
-    track('App Detail Section Viewed', properties: {'app_id': appId, 'section_name': sectionName});
-  }
-
-  void appDetailShared({required String appId, required String appName}) {
-    track('App Detail Shared', properties: {'app_id': appId, 'app_name': appName});
-  }
-
   void appDetailReviewsOpened({required String appId, required int reviewCount}) {
     track('App Detail Reviews Opened', properties: {'app_id': appId, 'review_count': reviewCount});
-  }
-
-  void appDetailReviewAdded({required String appId, required int rating, required bool hasComment}) {
-    track('App Detail Review Added', properties: {'app_id': appId, 'rating': rating, 'has_comment': hasComment});
-  }
-
-  void appDetailSettingsOpened({required String appId}) {
-    track('App Detail Settings Opened', properties: {'app_id': appId});
   }
 
   void appDetailSubscribeClicked({required String appId, required String appName, double? price}) {
@@ -2642,17 +2451,6 @@ class AnalyticsManager {
     );
   }
 
-  void folderSelected({String? folderId, String? folderName}) {
-    track(
-      'Folder Selected',
-      properties: {
-        if (folderId != null) 'folder_id': folderId,
-        if (folderName != null) 'folder_name': folderName,
-        'is_all_tab': folderId == null,
-      },
-    );
-  }
-
   void folderContextMenuOpened({required String folderId, required String folderName}) {
     track('Folder Context Menu Opened', properties: {'folder_id': folderId, 'folder_name': folderName});
   }
@@ -2696,17 +2494,6 @@ class AnalyticsManager {
     track(
       'Conversation Visibility Changed',
       properties: {'conversation_id': conversationId, 'from_visibility': fromVisibility, 'to_visibility': toVisibility},
-    );
-  }
-
-  void starredFilterToggled({required bool enabled, String? selectedFolderId}) {
-    track(
-      'Starred Filter Toggled',
-      properties: {
-        'enabled': enabled,
-        if (selectedFolderId != null) 'selected_folder_id': selectedFolderId,
-        'has_folder_filter': selectedFolderId != null,
-      },
     );
   }
 
@@ -2835,14 +2622,6 @@ class AnalyticsManager {
     );
   }
 
-  void dailySummaryTestGenerated({required String date}) {
-    track('Daily Summary Test Generated', properties: {'date': date});
-  }
-
-  void dailySummaryTestGenerationFailed({required String date, String? error}) {
-    track('Daily Summary Test Generation Failed', properties: {'date': date, 'failure_class': 'unknown'});
-  }
-
   // ============================================================================
   // Your days (Home's calendar), the phone-only alert card and the Activity log
   // ============================================================================
@@ -2887,16 +2666,8 @@ class AnalyticsManager {
     track('Recap Summary Card Clicked', properties: {'summary_id': summaryId, 'date': date, 'card_index': cardIndex});
   }
 
-  void dailySummaryNotificationReceived({required String summaryId, required String date}) {
-    track('Daily Summary Notification Received', properties: {'summary_id': summaryId, 'date': date});
-  }
-
   void dailySummaryNotificationOpened({required String summaryId, required String date}) {
     track('Daily Summary Notification Opened', properties: {'summary_id': summaryId, 'date': date});
-  }
-
-  void dailySummaryShared({required String summaryId, required String date}) {
-    track('Daily Summary Shared', properties: {'summary_id': summaryId, 'date': date});
   }
 
   void dailySummaryConversationClicked({
@@ -2908,10 +2679,6 @@ class AnalyticsManager {
       'Daily Summary Conversation Clicked',
       properties: {'summary_id': summaryId, 'conversation_id': conversationId, 'source': source},
     );
-  }
-
-  void dailySummarySectionViewed({required String summaryId, required String sectionName}) {
-    track('Daily Summary Section Viewed', properties: {'summary_id': summaryId, 'section_name': sectionName});
   }
 
   /// Recap deletion. ``source`` distinguishes the entry point so we can tell if
@@ -3008,14 +2775,6 @@ class AnalyticsManager {
         'progress_percentage': targetValue > 0 ? (newValue / targetValue * 100).round() : 0,
       },
     );
-  }
-
-  void taskDraggedToGoal({required String taskId, required String goalId}) {
-    track('Task Dragged To Goal', properties: {'task_id': taskId, 'goal_id': goalId});
-  }
-
-  void dailyScoreCtaTapped({required String ctaType}) {
-    track('Daily Score CTA Tapped', properties: {'cta_type': ctaType});
   }
 
   void dailyScoreHelpTapped() => const TypedEvents().emit(const DailyScoreHelpTapped());

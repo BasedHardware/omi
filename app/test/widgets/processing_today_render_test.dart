@@ -78,9 +78,9 @@ Future<void> _fonts() async {
 
 PendingWorkStore _store(bool enabled, List<PendingWorkItem> pending, {List<AttentionItem> attention = const []}) =>
     PendingWorkStore(
-      loadPending: () async => ApiSuccess(
-          PendingWorkSnapshot(enabled: true, items: pending, attentionUnseenCount: 0, homeProcessingToday: enabled)),
-      loadAttention: () async => ApiSuccess(AttentionItemsPage(enabled: true, items: attention, unseenCount: 0)),
+      loadPending: () async =>
+          ApiSuccess(PendingWorkSnapshot(enabled: true, items: pending, homeProcessingToday: enabled)),
+      loadAttention: () async => ApiSuccess(AttentionItemsPage(enabled: true, items: attention)),
     );
 
 ServerConversation _conversation(String id, DateTime at, {String step = 'ready', String title = ''}) =>
@@ -195,21 +195,18 @@ void main() {
       var rejected = true;
       final sent = <String>[];
       final store = PendingWorkStore(
-        loadPending: () async => const ApiSuccess(
-            PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0, homeProcessingToday: true)),
-        loadAttention: () async => ApiSuccess(AttentionItemsPage(
-            enabled: true,
-            items: [
-              AttentionItem(
-                  id: 'legacy',
-                  kind: 'conversation_summary_failed',
-                  conversationId: conversation.id,
-                  retryable: true,
-                  seen: true,
-                  retryState: AttentionRetryState.none),
-              notes
-            ],
-            unseenCount: 0)),
+        loadPending: () async =>
+            const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [], homeProcessingToday: true)),
+        loadAttention: () async => ApiSuccess(AttentionItemsPage(enabled: true, items: [
+          AttentionItem(
+              id: 'legacy',
+              kind: 'conversation_summary_failed',
+              conversationId: conversation.id,
+              retryable: true,
+              seen: true,
+              retryState: AttentionRetryState.none),
+          notes
+        ])),
         retry: (id, {required idempotencyKey}) async {
           sent.add(id);
           if (rejected) {
@@ -368,8 +365,7 @@ void main() {
   evidenceTest('the Activity log observes pending arrivals and completion', (tester) async {
     var items = <PendingWorkItem>[];
     final store = PendingWorkStore(
-      loadPending: () async => ApiSuccess(
-          PendingWorkSnapshot(enabled: true, items: items, attentionUnseenCount: 0, homeProcessingToday: true)),
+      loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: items, homeProcessingToday: true)),
       loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
     );
     final monitor = CaptureWedgeMonitor(

@@ -19,10 +19,6 @@ class TaskIntegrationsResponse {
   factory TaskIntegrationsResponse.fromGenerated(wire.GeneratedTaskIntegrationsResponse generated) {
     return TaskIntegrationsResponse(integrations: generated.integrations, defaultApp: generated.defaultApp);
   }
-
-  wire.GeneratedTaskIntegrationsResponse toGenerated() {
-    return wire.GeneratedTaskIntegrationsResponse(integrations: integrations, defaultApp: defaultApp);
-  }
 }
 
 /// Get all task integrations for the current user

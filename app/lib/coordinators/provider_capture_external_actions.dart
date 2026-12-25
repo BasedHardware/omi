@@ -115,9 +115,6 @@ class ProviderCaptureExternalActions implements CaptureExternalActions {
   DiscardedOnlyClaim claimDiscardedOnlyExplanation() => conversationProvider.claimDiscardedOnlyExplanation();
 
   @override
-  void clearEmptyRecordingExplanation() => conversationProvider.clearEmptyRecordingExplanation();
-
-  @override
   void onLiveFinalized() => episodeProvider?.onLiveFinalized();
 
   @override

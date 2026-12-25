@@ -313,7 +313,7 @@ Future<SurfaceSemanticsReport> _measureHome(WidgetTester tester) async {
         body: ListView(
           children: [
             HomeTabSwitcher(onTabTap: (_, __) {}),
-            ConversationListItem(conversation: newest, date: newest.createdAt, conversationIdx: 0),
+            ConversationListItem(conversation: newest, conversationIdx: 0),
           ],
         ),
       ),
@@ -352,7 +352,7 @@ Future<SurfaceSemanticsReport> _measureConversations(WidgetTester tester) async 
         body: Column(
           children: [
             const Expanded(child: GlobalSearchPage(source: _EmptySearchSource())),
-            ConversationListItem(conversation: item, date: item.createdAt, conversationIdx: 0),
+            ConversationListItem(conversation: item, conversationIdx: 0),
             const EmptyConversationsWidget(),
           ],
         ),

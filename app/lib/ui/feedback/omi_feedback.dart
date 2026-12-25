@@ -61,27 +61,12 @@ abstract final class OmiFeedback {
     };
   }
 
-  static int _infoOwners = 0;
-
-  /// A guided surface renders explanatory notices itself. The release is
-  /// idempotent so disposing that surface always restores normal info feedback.
-  static VoidCallback ownInfoFeedback() {
-    _infoOwners++;
-    var released = false;
-    return () {
-      if (released) return;
-      released = true;
-      _infoOwners--;
-    };
-  }
-
   /// Confirms something the reader just did. 1.5 s.
   static void confirm(BuildContext context, String message) =>
       _show(context, message, kind: OmiFeedbackKind.confirm, duration: OmiFeedbackTiming.confirm);
 
   /// Tells the reader something they did not directly cause. 4 s.
   static void info(BuildContext context, String message, {String? actionLabel, VoidCallback? onAction}) {
-    if (_infoOwners > 0) return;
     _show(context, message,
         kind: OmiFeedbackKind.info, duration: OmiFeedbackTiming.info, actionLabel: actionLabel, onAction: onAction);
   }
@@ -142,9 +127,6 @@ abstract final class OmiFeedback {
     final reason = await controller.closed;
     return reason == SnackBarClosedReason.action;
   }
-
-  /// Hides whatever feedback is showing.
-  static void hide(BuildContext context) => ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
 
   static ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _show(
     BuildContext context,

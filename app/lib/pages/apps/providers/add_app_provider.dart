@@ -8,7 +8,6 @@ import 'package:flutter/widgets.dart';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:collection/collection.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:omi/backend/http/api/apps.dart';
@@ -17,7 +16,6 @@ import 'package:omi/backend/schema/app.dart';
 import 'package:omi/providers/app_provider.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/utils/alerts/app_snackbar.dart';
-import 'package:omi/utils/error_message.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:omi/widgets/extensions/string.dart';
@@ -64,8 +62,6 @@ class AddAppProvider extends ChangeNotifier {
 
   List<PaymentPlan> paymentPlans = [];
 
-  bool termsAgreed = false;
-
   bool makeAppPublic = false;
 
   List<Category> categories = [];
@@ -96,7 +92,6 @@ class AddAppProvider extends ChangeNotifier {
 
   // API Keys
   List<AppApiKey> apiKeys = [];
-  bool isLoadingApiKeys = false;
 
   void setAppProvider(AppProvider provider) {
     appProvider = provider;
@@ -224,7 +219,6 @@ class AddAppProvider extends ChangeNotifier {
     setAppCategory(app.category);
     setPaymentPlan(app.paymentPlan);
     isPaid = app.isPaid;
-    termsAgreed = true;
     updateAppId = app.id;
     imageUrl = app.image;
     appNameController.text = app.name.decodeString;
@@ -298,7 +292,6 @@ class AddAppProvider extends ChangeNotifier {
     sourceCodeUrlController.clear();
     priceController.clear();
     selectePaymentPlan = null;
-    termsAgreed = false;
     makeAppPublic = false;
     appCategory = null;
     imageFile = null;
@@ -362,15 +355,6 @@ class AddAppProvider extends ChangeNotifier {
 
     // Return empty list if no actions found in capabilities
     return [];
-  }
-
-  CapacityAction? getActionTypeById(String id) {
-    final actionTypes = getActionTypes();
-    try {
-      return actionTypes.firstWhere((element) => element.id == id);
-    } catch (e) {
-      return null;
-    }
   }
 
   void setPaymentPlan(String? plan) {
@@ -801,47 +785,15 @@ class AddAppProvider extends ChangeNotifier {
     try {
       Logger.debug('🖼️ Attempting to pick image from gallery...');
 
-      if (kIsWeb) {
-        Logger.debug('🖼️ Using file_picker for web platform');
-        try {
-          FilePickerResult? result = await FilePicker.platform.pickFiles(
-            type: FileType.custom,
-            allowedExtensions: ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'],
-            allowMultiple: false,
-            dialogTitle: globalNavigatorKey.currentContext!.l10n.selectImageFileTitle,
-            withData: false,
-            withReadStream: false,
-          );
-
-          if (result != null && result.files.isNotEmpty && result.files.single.path != null) {
-            Logger.debug('🖼️ Image picked successfully via file_picker: ${result.files.single.path}');
-            imageFile = File(result.files.single.path!);
-            Logger.debug('🖼️ Image file set, notifying listeners...');
-          } else {
-            Logger.debug('🖼️ No image selected by user via file_picker');
-          }
-        } on PlatformException catch (e) {
-          Logger.debug('🖼️ FilePicker PlatformException: ${e.code} - ${e.message}');
-          AppSnackbar.showSnackbarError(
-            globalNavigatorKey.currentContext!.l10n.addAppErrorOpeningFilePicker(e.message ?? e.code),
-          );
-        } catch (e) {
-          Logger.debug('🖼️ FilePicker general error: $e');
-          AppSnackbar.showSnackbarError(
-            globalNavigatorKey.currentContext!.l10n.addAppErrorSelectingImage(readableError(e)),
-          );
-        }
+      Logger.debug('🖼️ Using image_picker for mobile platform');
+      ImagePicker imagePicker = ImagePicker();
+      var file = await imagePicker.pickImage(source: ImageSource.gallery);
+      if (file != null) {
+        Logger.debug('🖼️ Image picked successfully via image_picker: ${file.path}');
+        imageFile = File(file.path);
+        Logger.debug('🖼️ Image file set, notifying listeners...');
       } else {
-        Logger.debug('🖼️ Using image_picker for mobile platform');
-        ImagePicker imagePicker = ImagePicker();
-        var file = await imagePicker.pickImage(source: ImageSource.gallery);
-        if (file != null) {
-          Logger.debug('🖼️ Image picked successfully via image_picker: ${file.path}');
-          imageFile = File(file.path);
-          Logger.debug('🖼️ Image file set, notifying listeners...');
-        } else {
-          Logger.debug('🖼️ No image selected by user via image_picker');
-        }
+        Logger.debug('🖼️ No image selected by user via image_picker');
       }
 
       notifyListeners();
@@ -868,49 +820,15 @@ class AddAppProvider extends ChangeNotifier {
 
       File? thumbnailFile;
 
-      if (kIsWeb) {
-        Logger.debug('🖼️ Using file_picker for web platform (thumbnail)');
-        try {
-          FilePickerResult? result = await FilePicker.platform.pickFiles(
-            type: FileType.custom,
-            allowedExtensions: ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'],
-            allowMultiple: false,
-            dialogTitle: globalNavigatorKey.currentContext!.l10n.selectThumbnailImageTitle,
-            withData: false,
-            withReadStream: false,
-          );
-
-          if (result != null && result.files.isNotEmpty && result.files.single.path != null) {
-            Logger.debug('🖼️ Thumbnail picked successfully via file_picker: ${result.files.single.path}');
-            thumbnailFile = File(result.files.single.path!);
-          } else {
-            Logger.debug('🖼️ No thumbnail selected by user via file_picker');
-            return;
-          }
-        } on PlatformException catch (e) {
-          Logger.debug('🖼️ FilePicker PlatformException (thumbnail): ${e.code} - ${e.message}');
-          AppSnackbar.showSnackbarError(
-            globalNavigatorKey.currentContext!.l10n.addAppErrorOpeningFilePicker(e.message ?? e.code),
-          );
-          return;
-        } catch (e) {
-          Logger.debug('🖼️ FilePicker general error (thumbnail): $e');
-          AppSnackbar.showSnackbarError(
-            globalNavigatorKey.currentContext!.l10n.addAppErrorSelectingThumbnail(readableError(e)),
-          );
-          return;
-        }
+      Logger.debug('🖼️ Using image_picker for mobile platform (thumbnail)');
+      ImagePicker imagePicker = ImagePicker();
+      var file = await imagePicker.pickImage(source: ImageSource.gallery, imageQuality: 85);
+      if (file != null) {
+        Logger.debug('🖼️ Thumbnail picked successfully via image_picker: ${file.path}');
+        thumbnailFile = File(file.path);
       } else {
-        Logger.debug('🖼️ Using image_picker for mobile platform (thumbnail)');
-        ImagePicker imagePicker = ImagePicker();
-        var file = await imagePicker.pickImage(source: ImageSource.gallery, imageQuality: 85);
-        if (file != null) {
-          Logger.debug('🖼️ Thumbnail picked successfully via image_picker: ${file.path}');
-          thumbnailFile = File(file.path);
-        } else {
-          Logger.debug('🖼️ No thumbnail selected by user via image_picker');
-          return;
-        }
+        Logger.debug('🖼️ No thumbnail selected by user via image_picker');
+        return;
       }
 
       setIsUploadingThumbnail(true);
@@ -958,33 +876,14 @@ class AddAppProvider extends ChangeNotifier {
 
   Future updateImage() async {
     try {
-      if (kIsWeb) {
-        FilePickerResult? result = await FilePicker.platform.pickFiles(
-          type: FileType.custom,
-          allowedExtensions: ['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp'],
-          allowMultiple: false,
-          dialogTitle: globalNavigatorKey.currentContext!.l10n.selectImageFileTitle,
-          withData: false,
-          withReadStream: false,
-        );
-
-        if (result != null && result.files.isNotEmpty && result.files.single.path != null) {
-          imageFile = File(result.files.single.path!);
-          if (imageUrl != null) {
-            await CachedNetworkImage.evictFromCache(imageUrl!, cacheKey: imageUrl);
-          }
-          imageUrl = null;
+      ImagePicker imagePicker = ImagePicker();
+      var file = await imagePicker.pickImage(source: ImageSource.gallery);
+      if (file != null) {
+        imageFile = File(file.path);
+        if (imageUrl != null) {
+          await CachedNetworkImage.evictFromCache(imageUrl!, cacheKey: imageUrl);
         }
-      } else {
-        ImagePicker imagePicker = ImagePicker();
-        var file = await imagePicker.pickImage(source: ImageSource.gallery);
-        if (file != null) {
-          imageFile = File(file.path);
-          if (imageUrl != null) {
-            await CachedNetworkImage.evictFromCache(imageUrl!, cacheKey: imageUrl);
-          }
-          imageUrl = null;
-        }
+        imageUrl = null;
       }
 
       notifyListeners();
@@ -1066,15 +965,6 @@ class AddAppProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setTermsAgreed(bool? agreed) {
-    if (agreed == null) {
-      return;
-    }
-    termsAgreed = agreed;
-    checkValidity();
-    notifyListeners();
-  }
-
   void setIsPrivate(bool? value) {
     if (value == null) {
       return;
@@ -1110,7 +1000,6 @@ class AddAppProvider extends ChangeNotifier {
 
   // API Keys methods
   Future<void> loadApiKeys(String appId) async {
-    isLoadingApiKeys = true;
     notifyListeners();
 
     try {
@@ -1118,7 +1007,6 @@ class AddAppProvider extends ChangeNotifier {
     } catch (e) {
       print('Error loading provider API keys: $e');
     } finally {
-      isLoadingApiKeys = false;
       notifyListeners();
     }
   }

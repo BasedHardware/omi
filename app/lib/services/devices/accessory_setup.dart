@@ -534,9 +534,6 @@ class AccessorySetup {
     }
   }
 
-  @visibleForTesting
-  void emitForTesting(AccessoryEvent event) => _events.add(event);
-
   /// True on iOS 18+ builds that declare AccessorySetupKit for Bluetooth.
   Future<bool> isActive() {
     if (!_isIOS) return SynchronousFuture(false);

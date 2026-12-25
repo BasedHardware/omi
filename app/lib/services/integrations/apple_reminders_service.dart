@@ -50,27 +50,6 @@ class AppleRemindersService {
     }
   }
 
-  /// Trigger native sync from foreground when FCM data message is received.
-  Future<void> triggerSyncFromFCM(Map<String, dynamic> data) async {
-    if (!isAvailable) return;
-    try {
-      final result = await _channel.invokeMethod('syncFromFCM', data);
-      final mappings = (result as List?)?.cast<Map>() ?? [];
-      await Future.wait(
-        mappings.map((m) {
-          final actionItemId = m['actionItemId'] as String?;
-          final calendarItemId = m['calendarItemIdentifier'] as String?;
-          if (actionItemId != null) {
-            return _markActionItemExported(actionItemId, calendarItemId);
-          }
-          return Future.value();
-        }),
-      );
-    } catch (e) {
-      Logger.debug('Error triggering sync from FCM: $e');
-    }
-  }
-
   bool get isAvailable => PlatformService.isApple;
 
   /// Add a task to Apple Reminders.
@@ -219,59 +198,4 @@ class AppleRemindersService {
       return [];
     }
   }
-
-  Future<bool> reminderExists(String title, {String? listName}) async {
-    final existingReminders = await getExistingReminders(listName: listName);
-    return existingReminders.contains(title);
-  }
-
-  Future<bool> completeReminder(String title, {String? listName}) async {
-    if (!isAvailable) return false;
-
-    try {
-      final args = <String, dynamic>{'title': title};
-      if (listName != null) args['listName'] = listName;
-      final result = await _channel.invokeMethod('completeReminder', args);
-      return result == true;
-    } catch (e) {
-      Logger.debug('Error completing reminder: $e');
-      return false;
-    }
-  }
-
-  Future<AppleRemindersResult> addActionItem(String actionItemDescription) async {
-    if (!isAvailable) {
-      return AppleRemindersResult.unsupported;
-    }
-
-    bool hasPermission = await this.hasPermission();
-    if (!hasPermission) {
-      hasPermission = await requestPermission();
-      if (!hasPermission) {
-        return AppleRemindersResult.permissionDenied;
-      }
-    }
-
-    final calendarItemId = await addReminder(title: actionItemDescription, notes: 'From Omi');
-    return calendarItemId != null ? AppleRemindersResult.success : AppleRemindersResult.failed;
-  }
-}
-
-enum AppleRemindersResult { success, failed, permissionDenied, unsupported }
-
-extension AppleRemindersResultExtension on AppleRemindersResult {
-  String get message {
-    switch (this) {
-      case AppleRemindersResult.success:
-        return 'Added to Apple Reminders';
-      case AppleRemindersResult.failed:
-        return 'Failed to add to Reminders';
-      case AppleRemindersResult.permissionDenied:
-        return 'Permission denied for Reminders';
-      case AppleRemindersResult.unsupported:
-        return 'Apple Reminders not available';
-    }
-  }
-
-  bool get isSuccess => this == AppleRemindersResult.success;
 }

@@ -13,10 +13,6 @@ const String watchBatteryServiceUuid = 'watch-battery-service';
 const String watchBatteryLevelCharacteristicUuid = 'watch-battery-level';
 const String watchAudioServiceUuid = 'watch-audio-service';
 const String watchAudioDataCharacteristicUuid = 'watch-audio-data';
-const String watchRecordingControlCharacteristicUuid = 'watch-recording-control';
-const String watchDeviceInfoServiceUuid = 'watch-device-info-service';
-const String watchModelCharacteristicUuid = 'watch-model';
-const String watchFirmwareCharacteristicUuid = 'watch-firmware';
 
 class AppleWatchDeviceConnection extends DeviceConnection {
   AppleWatchDeviceConnection(super.device, super.transport);
@@ -213,11 +209,6 @@ class AppleWatchDeviceConnection extends DeviceConnection {
   }
 
   @override
-  Future cameraStartPhotoController() async {
-    return null;
-  }
-
-  @override
   Future cameraStopPhotoController() async {
     return null;
   }
@@ -225,11 +216,6 @@ class AppleWatchDeviceConnection extends DeviceConnection {
   @override
   Future<bool> performHasPhotoStreamingCharacteristic() async {
     return false;
-  }
-
-  @override
-  Future<StreamSubscription<List<int>>?> performGetAccelListener({void Function(int p1)? onAccelChange}) async {
-    return null;
   }
 
   @override

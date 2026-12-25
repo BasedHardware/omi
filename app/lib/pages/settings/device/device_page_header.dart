@@ -94,43 +94,6 @@ class DevicePageHeader extends StatelessWidget {
   }
 }
 
-/// The battery row: level (or "Charging") with a level-coloured icon.
-class DeviceBatteryGroup extends StatelessWidget {
-  const DeviceBatteryGroup({super.key, required this.batteryLevel, required this.isCharging});
-
-  final int batteryLevel;
-  final bool isCharging;
-
-  FaIconData get _icon {
-    if (batteryLevel > 75) return FontAwesomeIcons.batteryFull;
-    if (batteryLevel > 50) return FontAwesomeIcons.batteryThreeQuarters;
-    if (batteryLevel > 25) return FontAwesomeIcons.batteryHalf;
-    if (batteryLevel > 10) return FontAwesomeIcons.batteryQuarter;
-    return FontAwesomeIcons.batteryEmpty;
-  }
-
-  Color get _color {
-    // Neutral until critical, as iOS shows battery.
-    if (batteryLevel > 20) return OmiColors.textPrimary;
-    return OmiColors.danger;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return OmiSettingsGroup(
-      children: [
-        OmiSettingsRow(
-          leading: isCharging
-              ? FaIcon(FontAwesomeIcons.chargingStation, color: OmiColors.success)
-              : FaIcon(_icon, color: _color),
-          title: isCharging ? context.l10n.charging : context.l10n.batteryLevel,
-          value: '$batteryLevel%',
-        ),
-      ],
-    );
-  }
-}
-
 /// Shown instead of the device controls while the device is not connected.
 class DeviceDisconnectedMessage extends StatelessWidget {
   const DeviceDisconnectedMessage({super.key});

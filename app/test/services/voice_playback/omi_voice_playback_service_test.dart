@@ -26,7 +26,7 @@ TtsSynthesisRequest _streamRequest(Stream<List<int>> bytes, {int? contentLength,
 
   return TtsSynthesisRequest(
     response: Future.value(
-      TtsAudioStream(bytes: bytes, contentLength: contentLength, contentType: 'audio/mpeg', cancel: cancel),
+      TtsAudioStream(bytes: bytes, contentLength: contentLength, cancel: cancel),
     ),
     cancel: cancel,
   );

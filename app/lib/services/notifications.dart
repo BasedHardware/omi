@@ -13,7 +13,6 @@ import 'package:omi/pages/home/home_navigation.dart';
 import 'package:omi/services/capture/capture_wedge_monitor.dart';
 import 'package:omi/services/notifications/notification_service.dart';
 import 'package:omi/utils/analytics/product_telemetry.dart';
-import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/logger.dart';
 
 // Re-export the main notification service for backward compatibility
@@ -177,22 +176,5 @@ class NotificationUtil {
     // never a second Home over whatever was showing (nav #3). No Home within the wait (signed
     // out, still onboarding) drops the link rather than skipping those screens.
     return HomeNavigation.openRoute(navigateTo, navigator: navigator);
-  }
-
-  static Future<void> triggerFallNotification() async {
-    final allowed = await NotificationService.instance.hasNotificationPermissions();
-    if (!allowed) return;
-
-    final ctx = globalNavigatorKey.currentContext;
-    await AwesomeNotifications().createNotification(
-      content: NotificationContent(
-        id: 6,
-        channelKey: 'channel',
-        actionType: ActionType.Default,
-        title: ctx?.l10n.fallNotificationTitle ?? 'Ouch',
-        body: ctx?.l10n.fallNotificationBody ?? 'Did you fall?',
-        wakeUpScreen: true,
-      ),
-    );
   }
 }

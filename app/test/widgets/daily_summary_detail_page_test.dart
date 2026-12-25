@@ -365,7 +365,7 @@ void main() {
           loadChanges: _noDreamChanges,
           summaryId: 'summary-stats',
           summary: _summary(
-            stats: DayStats(totalConversations: 1, totalDurationMinutes: 30, watchingMinutes: 17, proactiveMoments: 9),
+            stats: DayStats(totalConversations: 1, totalDurationMinutes: 30, watchingMinutes: 17),
           ),
         ),
       ),
@@ -431,7 +431,6 @@ DailySummary _windowed() {
   return DailySummary(
     id: 'recap-2026-12-03',
     date: '2026-12-03',
-    createdAt: DateTime(2026, 12, 3, 22, 3),
     headline: 'Bench day',
     overview: 'Bench in the morning.',
     stats: DayStats(
@@ -467,7 +466,6 @@ DailySummary _summary({
   return DailySummary(
     id: 'summary-1',
     date: '2026-07-15',
-    createdAt: DateTime(2026, 7, 16),
     headline: 'A day around the city',
     overview: 'A productive day.',
     stats: stats ?? DayStats(totalConversations: 1, totalDurationMinutes: 30),

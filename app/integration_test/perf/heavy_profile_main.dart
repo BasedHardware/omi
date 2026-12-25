@@ -17,8 +17,6 @@ import 'package:omi/app_globals.dart';
 import 'package:omi/backend/http/conversation_api_contract.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/phone_call.dart';
-import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
-import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/schema/action_item.dart' show ActionItemsResponse, ActionItemWithMetadata;
 import 'package:omi/env/env.dart';
 import 'package:omi/pages/action_items/action_items_page.dart';
@@ -645,10 +643,7 @@ class _HeavyHomeShell extends StatelessWidget {
         ChangeNotifierProvider<CaptureProvider>(create: (_) => _HarnessCapture(walService: walService)),
         ChangeNotifierProvider<DeviceProvider>(create: (_) => _NoDevice()),
         ChangeNotifierProvider<PhoneCallProvider>(create: (_) => _NoPhoneCall()),
-        ChangeNotifierProvider(
-            create: (_) => SpeakerTagPromptsProvider(
-                  fetchPrompts: () async => const ApiSuccess(GeneratedSpeakerTagPromptsResponse()),
-                )),
+        ChangeNotifierProvider(create: (_) => SpeakerTagPromptsProvider()),
         ChangeNotifierProvider(create: (_) => MemoriesProvider()),
         ChangeNotifierProvider(create: (_) => PeopleProvider()),
         ChangeNotifierProvider(create: (_) => MessageProvider()),

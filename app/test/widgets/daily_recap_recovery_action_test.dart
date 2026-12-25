@@ -11,7 +11,6 @@ import 'package:omi/ui/ui.dart';
 final _summary = DailySummary(
   id: 'recap',
   date: '2026-10-04',
-  createdAt: DateTime.utc(2026, 10, 13),
   headline: 'Recovered day',
   overview: 'A saved conversation',
   stats: DayStats(totalConversations: 1),

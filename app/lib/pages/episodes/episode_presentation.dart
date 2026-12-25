@@ -34,17 +34,6 @@ abstract final class EpisodePresentation {
     return span.isNegative ? Duration.zero : span;
   }
 
-  /// The last two moment headings, newest last: "lunch plans, git support for agents".
-  static String topics(Episode? episode) {
-    if (episode == null) return '';
-    final headings = [
-      for (final moment in episode.moments)
-        if (moment.heading.trim().isNotEmpty) moment.heading.trim()
-    ];
-    final recent = headings.length > 2 ? headings.sublist(headings.length - 2) : headings;
-    return recent.join(', ');
-  }
-
   /// Who is in the conversation, named exactly as the transcript names them: the owner, then each
   /// speaker resolved to one of the user's people, in order of first appearance. An unresolved
   /// speaker ("Speaker 1") is not named here, so the header never knows more than the transcript.

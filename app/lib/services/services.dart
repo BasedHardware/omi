@@ -242,11 +242,6 @@ class BackgroundService {
     }
   }
 
-  void onStop(ServiceInstance instance) async {
-    _service.invoke("recorder.stateUpdate", {"state": 'stopped'});
-    instance.stopSelf();
-  }
-
   void startRecorder({
     required Function(Uint8List bytes) onByteReceived,
     Function()? onRecording,

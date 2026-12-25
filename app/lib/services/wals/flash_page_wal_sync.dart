@@ -264,7 +264,6 @@ class FlashPageWalSyncImpl implements FlashPageWalSync {
 
         wal.isSyncing = true;
         wal.syncStartedAt = DateTime.now();
-        wal.syncMethod = SyncMethod.ble;
         listener.onWalUpdated();
 
         final completed = await _syncWal(wal, progress, globalStartPage: globalStartPage, globalEndPage: globalEndPage);

@@ -241,7 +241,6 @@ def check_app_source(policy: dict) -> list[str]:
         ROOT / "app" / "macos",
         ROOT / "app" / "setup",
         ROOT / "app" / "setup.sh",
-        ROOT / "app" / "initialsetup.bash",
     ]
     suffixes = {
         ".dart",
@@ -530,7 +529,6 @@ def check_setup_env_writes() -> list[str]:
     errors: list[str] = []
     setup_paths = [
         ROOT / "app" / "setup.sh",
-        ROOT / "app" / "initialsetup.bash",
         ROOT / "app" / "setup" / "scripts" / "setup.ps1",
         ROOT / "app" / "setup" / "scripts" / "initialsetup.ps1",
     ]

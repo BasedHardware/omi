@@ -1,6 +1,6 @@
 // Shared image precaching for headless Flutter renders (visual audit and unit render tests).
-// Keeps only Flutter SDK imports so visual_audit/harness.dart stays safe when copied over older
-// compat revisions.
+// Keeps only Flutter SDK imports so visual_audit/harness.dart stays safe when copied over both
+// revisions.
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

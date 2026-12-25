@@ -136,7 +136,6 @@ final _conversations = [
 DailySummary _recap(String date, String headline, String highlight, int conversations) => DailySummary(
       id: 'recap-$date',
       date: date,
-      createdAt: DateTime(2026, 12, 3, 22),
       headline: headline,
       overview: 'A planning-heavy day. The team chose sync reliability over the redesign and agreed to revisit '
           'pricing in January.',
@@ -192,7 +191,6 @@ LocalRecording _rec(String id, DateTime at, int seconds) => LocalRecording(
       filePath: '/tmp/$id.bin',
       timerStart: at.millisecondsSinceEpoch ~/ 1000,
       codec: BleAudioCodec.opus,
-      frameSize: 160,
       sizeBytes: 4096,
       seconds: seconds,
       state: LocalRecordingState.pending,
@@ -420,8 +418,8 @@ void main() {
   testWidgets('Settings › Activity log', (tester) async {
     await withClock(Clock.fixed(_now), () async {
       final store = PendingWorkStore(
-        loadPending: () async => const ApiSuccess(
-            PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0, homeProcessingToday: true)),
+        loadPending: () async =>
+            const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [], homeProcessingToday: true)),
         loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
       );
       addTearDown(store.dispose);

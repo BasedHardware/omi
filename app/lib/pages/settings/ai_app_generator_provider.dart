@@ -29,7 +29,6 @@ class AiAppGeneratorProvider extends ChangeNotifier {
   GenerationState _state = GenerationState.idle;
   String? _errorMessage;
   GenerationStep _currentStep = GenerationStep.creatingPlan;
-  String _currentStepMessage = '';
 
   // Sample prompts
   List<String> _samplePrompts = [];
@@ -54,15 +53,11 @@ class AiAppGeneratorProvider extends ChangeNotifier {
   GenerationState get state => _state;
   String? get errorMessage => _errorMessage;
   GenerationStep get currentStep => _currentStep;
-  String get currentStepMessage => _currentStepMessage;
   String? get generatedName => _generatedName;
   String? get generatedDescription => _generatedDescription;
   String? get generatedCategory => _generatedCategory;
   List<String>? get generatedCapabilities => _generatedCapabilities;
-  String? get generatedChatPrompt => _generatedChatPrompt;
-  String? get generatedMemoryPrompt => _generatedMemoryPrompt;
   Uint8List? get generatedIconBytes => _generatedIconBytes;
-  String? get createdAppId => _createdAppId;
   bool get makePublic => _makePublic;
   bool get isPaid => _isPaid;
   double get price => _price;
@@ -76,8 +71,6 @@ class AiAppGeneratorProvider extends ChangeNotifier {
 
   /// Returns true when generating app/icon (but not when submitting)
   bool get isGenerating => _state == GenerationState.generatingApp || _state == GenerationState.generatingIcon;
-
-  bool get isSubmitting => _state == GenerationState.submitting;
 
   bool get hasGeneratedApp =>
       _generatedName != null && _generatedDescription != null && _generatedIconBytes != null && !isGenerating;
@@ -131,7 +124,6 @@ class AiAppGeneratorProvider extends ChangeNotifier {
   /// Helper to update step progress
   void _updateStep(GenerationStep step, String message) {
     _currentStep = step;
-    _currentStepMessage = message;
     notifyListeners();
   }
 
@@ -310,32 +302,6 @@ class AiAppGeneratorProvider extends ChangeNotifier {
       notifyListeners();
       return null;
     }
-  }
-
-  /// Update generated field
-  void updateName(String name) {
-    _generatedName = name;
-    notifyListeners();
-  }
-
-  void updateDescription(String description) {
-    _generatedDescription = description;
-    notifyListeners();
-  }
-
-  void updateCategory(String category) {
-    _generatedCategory = category;
-    notifyListeners();
-  }
-
-  void updateChatPrompt(String prompt) {
-    _generatedChatPrompt = prompt;
-    notifyListeners();
-  }
-
-  void updateMemoryPrompt(String prompt) {
-    _generatedMemoryPrompt = prompt;
-    notifyListeners();
   }
 
   void setMakePublic(bool value) {

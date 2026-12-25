@@ -29,7 +29,6 @@ Future<AppLocalizations> _pump(WidgetTester tester, Future<ReprocessResult> Func
           body: SyncedConversationListItem(
             conversation: heldListRow(),
             date: DateTime.utc(2026, 11, 17),
-            conversationIdx: 0,
             showReprocess: true,
             reprocess: reprocess,
           ),

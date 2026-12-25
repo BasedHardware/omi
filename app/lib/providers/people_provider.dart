@@ -32,7 +32,6 @@ class PeopleProvider extends BaseProvider {
   final Stream<PlayerState>? _samplePlayerStates;
   List<Person> people = SharedPreferencesUtil().cachedPeople;
   bool statsTruncated = SharedPreferencesUtil().cachedPeopleStatsTruncated;
-  Map<String, List<String>> samplesUrl = {};
 
   final AudioPlayer _audioPlayer = AudioPlayer();
   int? currentPlayingPersonIndex;
@@ -69,7 +68,6 @@ class PeopleProvider extends BaseProvider {
     people = [];
     selectedIds.clear();
     selecting = false;
-    samplesUrl = {};
     currentPlayingPersonIndex = null;
     currentPlayingIndex = null;
     isPlaying = false;

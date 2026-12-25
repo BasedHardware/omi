@@ -11,9 +11,8 @@ class FirmwareUpdateStep {
   final String title;
   final String description;
   final FaIconData icon;
-  final bool isLastStep;
 
-  FirmwareUpdateStep({required this.title, required this.description, required this.icon, this.isLastStep = false});
+  FirmwareUpdateStep({required this.title, required this.description, required this.icon});
 }
 
 /// The pre-flight sheet shown before every Omi firmware update: the server's checklist (minus the
@@ -43,7 +42,6 @@ class FirmwareUpdateSheet extends StatefulWidget {
 
 class _FirmwareUpdateSheetState extends State<FirmwareUpdateSheet> {
   late final List<String> stepKeys;
-  bool hasUsbStep = false;
 
   @override
   void initState() {
@@ -51,7 +49,6 @@ class _FirmwareUpdateSheetState extends State<FirmwareUpdateSheet> {
     // Battery is checked by the app before this sheet opens; a checklist line would only ask the
     // reader to vouch for something the app already knows.
     stepKeys = widget.steps.where((key) => key != 'battery').toList();
-    hasUsbStep = widget.steps.contains('no_usb');
   }
 
   Map<String, FirmwareUpdateStep> _getStepMap(BuildContext context) {

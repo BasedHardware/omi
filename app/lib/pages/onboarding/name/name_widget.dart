@@ -24,11 +24,6 @@ class _NameWidgetState extends State<NameWidget> {
   void initState() {
     nameController = TextEditingController(text: _prefill());
     super.initState();
-
-    // Auto-focus the name input field after the widget is built
-    // WidgetsBinding.instance.addPostFrameCallback((_) {
-    //   focusNode.requestFocus();
-    // });
   }
 
   /// The saved given name, else the first word of the account's display name, so most readers only

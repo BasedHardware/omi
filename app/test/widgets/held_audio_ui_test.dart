@@ -67,25 +67,6 @@ void main() {
     expect(lockedHeldRecordings(summary(), const ProcessingBacklog(state: 'processing')), isEmpty);
   });
 
-  testWidgets('a locked row names the recording and acts when tapped', (tester) async {
-    var pressed = 0;
-    await pump(tester, HeldRecordingLockedRow(recording: recordings.first, onPressed: () => pressed++));
-    expect(find.byKey(const Key('held_recording_locked_newer')), findsOneWidget);
-    expect(find.byKey(const Key('held_audio_more')), findsNothing);
-    expect(find.textContaining('· Saved'), findsOneWidget, reason: 'held audio is saved, not promised for a date');
-    await tester.tap(find.text('Unlock'));
-    await tester.pump();
-    expect(pressed, 1);
-    await tester.tap(find.byKey(const Key('held_recording_locked_newer')));
-    await tester.pump();
-    expect(pressed, 2, reason: 'the whole row opens the plans');
-  });
-
-  testWidgets('the last row says how many more the server did not list', (tester) async {
-    await pump(tester, HeldRecordingLockedRow(recording: recordings.last, more: 3, onPressed: () {}));
-    expect(find.byKey(const Key('held_audio_more')), findsOneWidget);
-  });
-
   testWidgets('phone choice is offered only when this phone can run the engine and is not already on', (tester) async {
     expect(heldAudioPhoneEligible(phone()), isTrue);
     expect(heldAudioPhoneEligible(phone(phase: OnDeviceModelPhase.unsupported)), isFalse);

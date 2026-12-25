@@ -28,7 +28,7 @@ import 'package:flutter/services.dart';
 /// - No hard-coded colours in app/lib outside this file; `test/unit/color_token_guard_test.dart`
 ///   holds the allow-list.
 ///
-/// `AppStyles` and `ResponsiveHelper` predate these tokens. Do not add new uses of them.
+/// `AppStyles` predates these tokens. Do not add new uses of it.
 ///
 /// Resolved values for one appearance. The dark values are the original Omi tokens.
 @immutable
@@ -172,16 +172,9 @@ abstract final class OmiColors {
   static Color get live => active.live;
   static Color get highlight => active.highlight;
 
-  /// Colours for categories: folders, avatars, permission kinds, syntax. They leave out red, orange,
-  /// yellow and green so a category never reads as a status, and anything off-brand
-  /// (INV-UI-1). The same in both appearances: blue, teal, mint, brown, grey.
-  static const List<Color> categorical = [
-    Color(0xFF007AFF), // blue
-    Color(0xFF30B0C7), // teal
-    Color(0xFF00C7BE), // mint
-    Color(0xFFA2845E), // brown
-    Color(0xFF8E8E93), // grey
-  ];
+  /// The storage meter's near-full bands, the same in both appearances.
+  static const Color storageWarning = Color(0xFFF59E0B);
+  static const Color storageCritical = Color(0xFFEF4444);
 }
 
 /// Omi's type ramp, modelled on iOS text styles so that sizes land where the app's text already
@@ -267,16 +260,13 @@ abstract final class OmiSpacing {
 /// AnimatedOpacity(duration: OmiMotion.of(context).standard, curve: OmiMotion.standardCurve, ...)
 /// ```
 class OmiMotion {
-  const OmiMotion._({required this.quick, required this.standard, required this.emphasized});
+  const OmiMotion._({required this.quick, required this.standard});
 
   /// Small state changes: a checkmark, a fade of a label, a pressed state.
   final Duration quick;
 
   /// Most transitions: expanding a row, swapping content, showing a banner.
   final Duration standard;
-
-  /// Large movements that need to be followed by the eye: a panel sliding in.
-  final Duration emphasized;
 
   static const Duration quickDuration = Duration(milliseconds: 150);
   static const Duration standardDuration = Duration(milliseconds: 250);
@@ -285,10 +275,8 @@ class OmiMotion {
   static const Curve standardCurve = Curves.easeInOut;
   static const Curve emphasizedCurve = Curves.easeOutCubic;
 
-  static const OmiMotion _full =
-      OmiMotion._(quick: quickDuration, standard: standardDuration, emphasized: emphasizedDuration);
-  static const OmiMotion _reduced =
-      OmiMotion._(quick: Duration.zero, standard: Duration.zero, emphasized: Duration.zero);
+  static const OmiMotion _full = OmiMotion._(quick: quickDuration, standard: standardDuration);
+  static const OmiMotion _reduced = OmiMotion._(quick: Duration.zero, standard: Duration.zero);
 
   /// The durations for this context: all [Duration.zero] when the user asked the system to remove
   /// animations.

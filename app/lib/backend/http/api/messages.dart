@@ -39,23 +39,6 @@ class ChatPageContext {
         if (startDate != null) 'start_date': startDate,
         if (endDate != null) 'end_date': endDate,
       };
-
-  ChatPageContext copyWith({
-    String? type,
-    String? id,
-    String? title,
-    String? startDate,
-    String? endDate,
-    bool clearDates = false,
-  }) {
-    return ChatPageContext(
-      type: type ?? this.type,
-      id: id ?? this.id,
-      title: title ?? this.title,
-      startDate: clearDates ? null : (startDate ?? this.startDate),
-      endDate: clearDates ? null : (endDate ?? this.endDate),
-    );
-  }
 }
 
 const messageHistoryBackgroundParseBytes = 64 * 1024;

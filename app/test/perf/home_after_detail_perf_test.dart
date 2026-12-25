@@ -14,7 +14,6 @@ import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/conversation_speakers.dart';
 import 'package:omi/backend/schema/episode.dart';
 import 'package:omi/backend/schema/folder.dart';
-import 'package:omi/backend/schema/gen/speaker_tag_prompts_wire.g.dart';
 import 'package:omi/backend/schema/pending_work.dart';
 import 'package:omi/backend/schema/phone_call.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -312,9 +311,7 @@ Widget _app(_Home home,
       ChangeNotifierProvider<DeviceProvider>.value(value: _StubDeviceProvider()),
       ChangeNotifierProvider<PhoneCallProvider>.value(value: _StubPhoneCallProvider()),
       ChangeNotifierProvider<SpeakerTagPromptsProvider>.value(
-        value: SpeakerTagPromptsProvider(
-          fetchPrompts: () async => const ApiSuccess(GeneratedSpeakerTagPromptsResponse()),
-        ),
+        value: SpeakerTagPromptsProvider(),
       ),
       ChangeNotifierProvider<SyncProvider>.value(value: _StubSyncProvider()),
       ChangeNotifierProvider<ConnectivityProvider>.value(value: _StubConnectivityProvider()),

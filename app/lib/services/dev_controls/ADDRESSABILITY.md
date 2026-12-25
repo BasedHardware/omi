@@ -2,7 +2,7 @@
 
 Builder: App UI after [B0](REGISTRATION.md).
 Migrate chat first, then settings, devices, memories, conversations, onboarding
-auth, tasks, home tabs (bottom_nav_bar.dart), and conversation detail last.
+auth, tasks, home tabs (home_tab_switcher.dart), and conversation detail last.
 Builder owns hot-file hooks; no router migration.
 
 ## One catalog, bounded acceptance
@@ -48,7 +48,7 @@ fallbacks to satisfy old starter data. Other controls retain normal accessibilit
 ## Existing owners and transitions
 
 `AppAddressability` adapts the existing Navigator, HomeProvider and providers.
-Home uses lazy IndexedStack slots 0/1/2/3 (home/conversations/tasks/apps); pushed pages use existing constructors;
+Home uses lazy IndexedStack slots 0/1 (home/tasks); pushed pages use existing constructors;
 settings uses SettingsDrawer.show. Put `OmiKeys.homeRoot` on a stable
 KeyedSubtree **inside slot 0**, wrapping HomeContentPage; retain its existing
 GlobalKey on HomeContentPage itself. Likewise for other tabs. A key

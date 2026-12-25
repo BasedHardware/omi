@@ -44,12 +44,3 @@ Future<({bool granted, bool needsSettings})> requestNearbyDevicesPermission() as
   }
   return (granted: granted, needsSettings: needsSettings);
 }
-
-OnboardingPermissionResultPermission? onboardingPermissionWireName(String name) {
-  return switch (name) {
-    'notifications' => OnboardingPermissionResultPermission.notifications,
-    'location' => OnboardingPermissionResultPermission.location,
-    'background' || 'background_activity' => OnboardingPermissionResultPermission.backgroundActivity,
-    _ => null,
-  };
-}

@@ -11,11 +11,8 @@ import 'package:omi/env/env.dart';
 class ConversationScreenshot {
   const ConversationScreenshot({
     required this.id,
-    required this.capturedAt,
     required this.isBanner,
     required this.caption,
-    required this.width,
-    required this.height,
     required this.contentUrl,
     required this.thumbnailUrl,
     required this.urlExpiresAt,
@@ -23,11 +20,8 @@ class ConversationScreenshot {
   });
 
   final String id;
-  final DateTime capturedAt;
   final bool isBanner;
   final String caption;
-  final int width;
-  final int height;
   final String contentUrl;
   final String thumbnailUrl;
   final DateTime urlExpiresAt;
@@ -38,11 +32,8 @@ class ConversationScreenshot {
   factory ConversationScreenshot.fromGenerated(wire.GeneratedConversationScreenFrame frame) {
     return ConversationScreenshot(
       id: frame.id,
-      capturedAt: frame.capturedAt,
       isBanner: frame.role == 'banner',
       caption: frame.caption,
-      width: frame.width,
-      height: frame.height,
       contentUrl: frame.contentUrl,
       thumbnailUrl: frame.thumbnailUrl,
       urlExpiresAt: frame.urlExpiresAt,

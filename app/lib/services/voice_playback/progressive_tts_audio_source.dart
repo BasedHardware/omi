@@ -16,16 +16,15 @@ enum ProgressiveTtsTransferState { completed, failed, cancelled }
 class ProgressiveTtsTransferResult {
   final ProgressiveTtsTransferState state;
   final Object? error;
-  final StackTrace? stackTrace;
 
-  const ProgressiveTtsTransferResult._(this.state, {this.error, this.stackTrace});
+  const ProgressiveTtsTransferResult._(this.state, {this.error});
 
   const ProgressiveTtsTransferResult.completed() : this._(ProgressiveTtsTransferState.completed);
 
   const ProgressiveTtsTransferResult.cancelled() : this._(ProgressiveTtsTransferState.cancelled);
 
   const ProgressiveTtsTransferResult.failed(Object error, StackTrace stackTrace)
-      : this._(ProgressiveTtsTransferState.failed, error: error, stackTrace: stackTrace);
+      : this._(ProgressiveTtsTransferState.failed, error: error);
 }
 
 class ProgressiveTtsStallException implements Exception {
@@ -233,8 +232,6 @@ class NativePcmStreamPlayer {
     _paused = false;
     await _channel.invokeMethod<void>('stop');
   }
-
-  Future<void> close() => stop();
 }
 
 /// Decodes growing MP3 prefixes and feeds only newly available PCM samples to

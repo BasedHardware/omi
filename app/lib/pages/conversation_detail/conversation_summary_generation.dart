@@ -142,13 +142,6 @@ mixin ConversationSummaryGeneration on ChangeNotifier {
     return lastUsedId.isEmpty ? null : lastUsedId;
   }
 
-  App? getLastUsedSummarizationApp() {
-    final lastUsedId = getLastUsedSummarizationAppId();
-    if (lastUsedId == null || appProvider == null) return null;
-
-    return appProvider!.apps.firstWhereOrNull((app) => app.id == lastUsedId && app.worksWithMemories() && app.enabled);
-  }
-
   ServerConversation? get conversationOrNull;
   ServerConversation get conversation;
   AppProvider? get appProvider;

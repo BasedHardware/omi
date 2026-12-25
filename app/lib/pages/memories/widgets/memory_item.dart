@@ -154,7 +154,6 @@ class MemoryItem extends StatelessWidget {
               _buildRevertButton(context),
               const SizedBox(width: AppStyles.spacingS),
             ],
-            // _buildVisibilityButton(context),
           ],
         ),
       ],

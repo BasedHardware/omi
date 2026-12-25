@@ -108,7 +108,6 @@ class CategorySection extends StatelessWidget {
                                 OmiType.caption.copyWith(color: OmiColors.textSecondary, fontWeight: FontWeight.w600),
                           ),
                         ),
-                        // const SizedBox(width: 8),
                         Icon(Icons.chevron_right, color: Colors.grey.shade400, size: 16),
                       ],
                     ),

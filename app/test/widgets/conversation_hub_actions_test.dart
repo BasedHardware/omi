@@ -181,7 +181,7 @@ void main() {
   testWidgets('long-press opens one context menu with multi-select as an entry', (tester) async {
     final a = _conversation('a');
     provider.conversations = [a];
-    await pump(tester, ConversationListItem(conversation: a, date: DateTime(2026, 9, 20), conversationIdx: 0));
+    await pump(tester, ConversationListItem(conversation: a, conversationIdx: 0));
 
     await tester.longPress(find.byType(ConversationListItem));
     await tester.pumpAndSettle();
@@ -218,7 +218,7 @@ void main() {
       ),
     );
     provider.conversations = [grouped];
-    await pump(tester, ConversationListItem(conversation: grouped, date: DateTime(2026, 9, 20), conversationIdx: 0));
+    await pump(tester, ConversationListItem(conversation: grouped, conversationIdx: 0));
 
     await tester.longPress(find.byType(ConversationListItem));
     await tester.pumpAndSettle();
@@ -258,7 +258,7 @@ void main() {
       ),
     );
     provider.conversations = [grouped];
-    await pump(tester, ConversationListItem(conversation: grouped, date: DateTime(2026, 9, 20), conversationIdx: 0));
+    await pump(tester, ConversationListItem(conversation: grouped, conversationIdx: 0));
     await tester.longPress(find.byType(ConversationListItem));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('conversation_action_separate')));
@@ -271,7 +271,7 @@ void main() {
   testWidgets('Share on a private row asks before making it public', (tester) async {
     final a = _conversation('a');
     provider.conversations = [a];
-    await pump(tester, ConversationListItem(conversation: a, date: DateTime(2026, 9, 20), conversationIdx: 0));
+    await pump(tester, ConversationListItem(conversation: a, conversationIdx: 0));
     await tester.longPress(find.byType(ConversationListItem));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('conversation_action_share')));

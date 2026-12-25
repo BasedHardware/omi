@@ -103,8 +103,6 @@ void main() {
       expect(terms, hasLength(2));
       final zentrix = terms.firstWhere((g) => g.after == 'Zentrix');
       expect(zentrix.changes, hasLength(2));
-      expect(zentrix.conversationCount, 2);
-      expect(zentrix.placeCount, 7);
     });
 
     test('without group_key, the same kind with the same before and after groups', () {

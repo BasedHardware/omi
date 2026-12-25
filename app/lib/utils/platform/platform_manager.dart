@@ -108,6 +108,5 @@ class PlatformManager {
   String get deviceIdHash => _deviceIdHash;
 
   bool get isAnalyticsSupported => PlatformService.isAnalyticsSupported;
-  bool get isDebuggingSupported => PlatformService.isCrashlyticsSupported;
   bool get isFCMSupported => !PhysicalQualification.enabled && (Platform.isAndroid || Platform.isIOS);
 }

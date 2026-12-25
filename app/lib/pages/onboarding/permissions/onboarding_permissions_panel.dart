@@ -4,17 +4,12 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
-import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:provider/provider.dart';
 
 import 'package:omi/services/devices/accessory_setup.dart';
-import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/providers/onboarding_provider.dart';
 import 'package:omi/ui/components/omi_permission_row.dart';
-import 'package:omi/ui/omi_tokens.dart';
-import 'package:omi/utils/l10n_extensions.dart';
-import 'package:omi/utils/logger.dart';
 
 /// The permissions the first-run flow and the returning-user interstitial ask for.
 ///
@@ -28,7 +23,6 @@ enum OnboardingPermission { bluetooth, background, location, notifications }
 /// Reads and requests [OnboardingPermission]s. The default reads the platform directly and requests
 /// through [OnboardingProvider] (which keeps its telemetry and flags); tests pass a fake.
 abstract class OnboardingPermissionsSource {
-  List<OnboardingPermission> get permissions;
   Future<OmiPermissionStatus> status(OnboardingPermission permission);
   Future<void> request(OnboardingPermission permission);
 }
@@ -37,13 +31,6 @@ class PlatformOnboardingPermissionsSource implements OnboardingPermissionsSource
   PlatformOnboardingPermissionsSource(this.provider);
 
   final OnboardingProvider provider;
-
-  @override
-  List<OnboardingPermission> get permissions => [
-        if (Platform.isAndroid) OnboardingPermission.background,
-        OnboardingPermission.location,
-        OnboardingPermission.notifications,
-      ];
 
   @override
   Future<OmiPermissionStatus> status(OnboardingPermission permission) async {
@@ -89,134 +76,9 @@ class PlatformOnboardingPermissionsSource implements OnboardingPermissionsSource
   }
 }
 
-/// The same glyphs as the Settings permission list.
-FaIconData onboardingPermissionIcon(OnboardingPermission permission) => switch (permission) {
-      OnboardingPermission.bluetooth => FontAwesomeIcons.bluetoothB,
-      OnboardingPermission.background => FontAwesomeIcons.batteryFull,
-      OnboardingPermission.location => FontAwesomeIcons.locationArrow,
-      OnboardingPermission.notifications => FontAwesomeIcons.solidBell,
-    };
-
-String onboardingPermissionTitle(AppLocalizations l10n, OnboardingPermission permission) => switch (permission) {
-      OnboardingPermission.bluetooth => l10n.bluetooth,
-      OnboardingPermission.background => l10n.backgroundActivity,
-      OnboardingPermission.location => l10n.locationAccess,
-      OnboardingPermission.notifications => l10n.notifications,
-    };
-
-String onboardingPermissionReason(AppLocalizations l10n, OnboardingPermission permission) => switch (permission) {
-      OnboardingPermission.bluetooth => l10n.onboardingBluetoothRequired,
-      OnboardingPermission.background => l10n.backgroundActivityDesc,
-      OnboardingPermission.location => l10n.locationAccessDesc,
-      OnboardingPermission.notifications => l10n.notificationsDesc,
-    };
-
 /// [source], or the platform source over the ambient [OnboardingProvider].
 OnboardingPermissionsSource resolveOnboardingPermissionsSource(
   BuildContext context,
   OnboardingPermissionsSource? source,
 ) =>
     source ?? PlatformOnboardingPermissionsSource(context.read<OnboardingProvider>());
-
-/// What Continue does on the first-run step and the interstitial: asks, in row order, for every
-/// permission that can still be asked. Allowed, blocked and service-off ones are left alone, and a
-/// failed ask never keeps the reader on the screen.
-Future<void> requestMissingOnboardingPermissions(OnboardingPermissionsSource source) async {
-  for (final permission in source.permissions) {
-    OmiPermissionStatus status;
-    try {
-      status = await source.status(permission);
-    } catch (_) {
-      // Same reading as the rows: an unreadable status still shows Allow.
-      status = OmiPermissionStatus.askable;
-    }
-    if (status != OmiPermissionStatus.askable) continue;
-    try {
-      await source.request(permission);
-    } catch (e) {
-      Logger.debug('Onboarding permission request failed for ${permission.name}: $e');
-    }
-  }
-}
-
-/// The permission rows shared by the onboarding step and the interstitial: one
-/// [OmiPermissionRow] per permission, each with its own Allow / Open Settings.
-///
-/// A row's Allow asks for that permission alone; the screens' Continue asks for whatever is still
-/// missing ([requestMissingOnboardingPermissions]). States are re-read when the app returns to the
-/// foreground, so a permission switched on in Settings shows as allowed.
-class OnboardingPermissionsPanel extends StatefulWidget {
-  const OnboardingPermissionsPanel({super.key, this.source});
-
-  /// Defaults to [PlatformOnboardingPermissionsSource] over the ambient [OnboardingProvider].
-  final OnboardingPermissionsSource? source;
-
-  @override
-  State<OnboardingPermissionsPanel> createState() => _OnboardingPermissionsPanelState();
-}
-
-class _OnboardingPermissionsPanelState extends State<OnboardingPermissionsPanel> with WidgetsBindingObserver {
-  late final OnboardingPermissionsSource _source = resolveOnboardingPermissionsSource(context, widget.source);
-  final Map<OnboardingPermission, OmiPermissionStatus> _statuses = {};
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_refresh());
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    super.dispose();
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_refresh());
-  }
-
-  Future<void> _refresh() async {
-    for (final permission in _source.permissions) {
-      OmiPermissionStatus status;
-      try {
-        status = await _source.status(permission);
-      } catch (_) {
-        status = OmiPermissionStatus.askable;
-      }
-      if (!mounted) return;
-      setState(() => _statuses[permission] = status);
-    }
-  }
-
-  Future<void> _allow(OnboardingPermission permission) async {
-    try {
-      await _source.request(permission);
-    } finally {
-      await _refresh();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final permission in _source.permissions) ...[
-          OmiPermissionRow(
-            key: ValueKey('onboarding_permission_${permission.name}'),
-            // The same glyphs as the Settings permission list.
-            leading: FaIcon(onboardingPermissionIcon(permission)),
-            title: onboardingPermissionTitle(l10n, permission),
-            reason: onboardingPermissionReason(l10n, permission),
-            status: _statuses[permission] ?? OmiPermissionStatus.askable,
-            onAllow: () => _allow(permission),
-          ),
-          const SizedBox(height: OmiSpacing.sm),
-        ],
-      ],
-    );
-  }
-}

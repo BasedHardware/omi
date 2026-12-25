@@ -161,7 +161,7 @@ void main() {
     SharedPreferences.setMockInitialValues(prefs);
     await SharedPreferencesUtil.init();
     final store = PendingWorkStore(
-      loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: pending, attentionUnseenCount: 0)),
+      loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: pending)),
       loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
     );
     final device = _Device();

@@ -192,9 +192,8 @@ void main() {
   testWidgets('activity log: Retry all keeps its whole label above the rows', (tester) async {
     _usePhone(tester);
     final store = PendingWorkStore(
-      loadPending: () async => const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0)),
-      loadAttention: () async =>
-          ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x'), _item('y')], unseenCount: 0)),
+      loadPending: () async => const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [])),
+      loadAttention: () async => ApiSuccess(AttentionItemsPage(enabled: true, items: [_item('x'), _item('y')])),
       retry: (id, {required idempotencyKey}) async =>
           ApiSuccess(AttentionRetryResult(itemId: id, state: AttentionRetryState.inProgress)),
       retryAll: ({required idempotencyKey}) async => const ApiSuccess([]),

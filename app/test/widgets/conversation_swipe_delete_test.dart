@@ -50,7 +50,7 @@ void main() {
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
-          body: ConversationListItem(conversation: conversation, date: DateTime(2026, 9, 20), conversationIdx: 0),
+          body: ConversationListItem(conversation: conversation, conversationIdx: 0),
         ),
       ),
     ));

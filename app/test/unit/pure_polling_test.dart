@@ -563,15 +563,6 @@ class _CountingTranscoder implements IAudioTranscoder {
 
   @override
   Uint8List transcode(Uint8List audioData) => transcodeFrames([audioData]);
-
-  @override
-  String get outputFormat => 'test';
-
-  @override
-  String get mimeType => 'audio/test';
-
-  @override
-  String get fileExtension => 'test';
 }
 
 /// Never completes while [hang] is true; answers with a fixed segment once it is false.

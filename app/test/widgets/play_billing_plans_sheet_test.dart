@@ -134,8 +134,6 @@ class _HarnessState extends State<_Harness> with TickerProviderStateMixin {
   Widget build(BuildContext context) => PlansSheet(
         waveController: _animation,
         notesController: _animation,
-        arrowController: _animation,
-        arrowAnimation: _animation,
         readStorefrontGate: () async => false,
         analyticsSource: widget.source ?? 'usage_page',
       );
@@ -159,8 +157,6 @@ class _StorefrontHarnessState extends State<_StorefrontHarness> with TickerProvi
   Widget build(BuildContext context) => PlansSheet(
         waveController: _animation,
         notesController: _animation,
-        arrowController: _animation,
-        arrowAnimation: _animation,
         readStorefrontGate: () async => true,
       );
 }

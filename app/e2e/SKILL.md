@@ -130,42 +130,25 @@ Onboarding (wrapper.dart)
 │   └── How did you hear about us? → Home
 └── Returning users with missing permissions → permissions interstitial → Home
 
-Home (home/page.dart) — main app after auth, 4-slot bottom nav
-├── ["Ask Omi" input bar] → Chat (chat/page.dart) — full-width bar above bottom nav, not a tab
+Home (home/page.dart) — main app after auth: two pages, Home and Tasks, switched at the top
+├── ["Ask Omi" input bar] → Chat (chat/page.dart) — full-width bar at the bottom of Home
 │   ├── Message history, "Ask anything" field, AI responses
 │   └── AI-message action row: Copy ("✨ Message copied to clipboard" snackbar), thumbs up, thumbs down, Share
 ├── [mic in the bar] → Chat with voice auto-start
 ├── [battery/record widget, top left] (battery_info_widget.dart)
 │   ├── Device connected → battery pill → Connected Device (home/device.dart); phone icon → Phone Calls
 │   └── No device → Connect pill → Connect Device page (Your devices list, Pair a New Device)
-├── [settings gear, top right] → Settings sheet (settings_drawer.dart) — present on every slot
+├── [settings gear, top right] → Settings sheet (settings_drawer.dart) — present on both pages
 │
-├── [slot 0] Home (home/home_content.dart)
-│   ├── Conversation capture widget, today's tasks widget
-│   ├── Daily Recaps → Daily Summary Detail; "View All" → Conversations
-│   ├── Mind Map → Memory Graph (memory_graph_page.dart) (only with ≥3 conversations)
-│   └── Get-started tiles (only with <3 conversations)
-│
-├── [slot 1] Conversations (conversations_page.dart)
-│   ├── Folder tabs (All, Starred, custom folders)
-│   ├── Top-bar extras on this slot: sync icon (when paired/pending), search, calendar date filter
+├── [page 0] Home (home/home_content.dart) — one list with every conversation (conversations_page.dart)
+│   ├── At most one prompt, the live capture row, then the conversations; loads more as it scrolls
+│   ├── Header search button → search, folders, starred and places (search/global_search.dart)
 │   └── Conversation item (GestureDetector row) → Detail (conversation_detail/page.dart)
 │       ├── Transcript, Summary, Action Items tabs, share, audio (search hidden on Action Items tab)
 │       ├── Pull-down menu: Copy Transcript / Copy Summary / Copy ID / Share Audio (if audio) / Link Event / Test Prompt
 │       └── Back via in-app top-left IconButton — not the OS/adb back gesture
 │
-├── [slot 2] Tasks (action_items_page.dart)
-│   ├── Categories: Today, Tomorrow, Later, No Deadline, Overdue
-│   ├── FAB → Create task sheet (action_item_form_sheet.dart)
-│   ├── Task checkboxes, drag-drop reorder, task → goal linking
-│   └── Top-bar extras on this slot: export → Task Integrations, completed toggle
-│
-└── [slot 3] Apps (apps/page.dart) — "Search apps" / "Featured" (explore_install_page.dart)
-    ├── Popular apps (horizontal scroll)
-    ├── Category sections → Category apps page
-    ├── App item → App Detail (app_detail/app_detail.dart)
-    │   └── Reviews, capabilities, install/enable, Chat button → Chat
-    └── Top-bar "+" on this slot → Add App / Add MCP Server
+└── [page 1] Tasks (action_items_page.dart) — Add, More and Projects are in the page's own header
 
 Settings sheet (settings_drawer.dart) — search + close header, then five visual groups: Account ·
 Plan & Usage, Referral Program · Device … Data & Privacy · Help & About, Feedback · Developer Settings.
@@ -237,17 +220,13 @@ Voice Profile — Teach Omi your voice (voice_profile/voice_profile_page.dart; a
 
 ### Widget Patterns
 
-**Bottom navigation bar:**
-- Android: 4 `InkWell` widgets at `bounds.y > 780`, sorted left-to-right by `bounds.x`
-- Detect with: `snapshot -i --json` → filter `flutterType == 'InkWell'` and `bounds.y > 780`
-- Navigate home: press the leftmost one
-- iOS (verified 2026-07-11, iPhone XR, 414pt-wide screen): 4 slots at y≈816, x=20/114/207/300, each w=94.
-  Left to right: slot 0 = Home, slot 1 = Conversations (folder tabs All/Starred/…), slot 2 = Tasks,
-  slot 3 = Apps marketplace ("Search apps" / "Featured")
+**Home and Tasks switcher (top of the shell):**
+- Two words at the top, Home and Tasks (home_tab_switcher.dart); there is no bottom tab bar
+- Keys: `omi.home.tab_home`, `omi.home.tab_tasks`
 
-**Chat entry point (not a bottom-nav tab):**
+**Chat entry point:**
 - Open chat by tapping the "Ask Omi" input bar on the home screen — a full-width gesture
-  element directly above the bottom nav (~y=756, w≈382 on a 414pt-wide screen; verified iOS 2026-07-11)
+  element at the bottom of Home
 
 **Settings gear:**
 - Android: rightmost `button` widget in the top bar; detect by sorting buttons by `bounds.x` descending, take first
@@ -369,87 +348,9 @@ Supported `expect` kinds:
 | `text_visible` | `values: [string]` | Verify specific text appears |
 | `interactive_count` | `min: number` | Verify minimum interactive widgets |
 
-## Navigation Graph (flow-walker verified)
-
-Real navigation edges verified by flow-walker run11 on Pixel 7a (26 screens, 44 edges, depth 3). Screen names mapped from fingerprint IDs to semantic names.
-
-Note: run11 predates the current bottom nav — its tab labels below reflect the old layout (Conversations/Action Items/Memories/Apps as tabs). Today slot 0 is Home, Tasks is slot 2, Apps is slot 3, and Memories lives under Settings — see Screen Map above. The per-screen element counts and edges remain useful.
-
-```
-Home (24 elements: 17 gesture, 3 icon, 4 inkwell)
-├── [tab 0] Conversations (17 el: 1 FAB, 9 gesture, 3 icon, 4 inkwell)
-│   ├── Conversation Detail (27 el: 18 gesture, 4 icon, 4 inkwell, 1 textformfield)
-│   │   └── Notifications Settings (14 el: 10 gesture, 1 icon, 1 inkwell, 1 switch, 1 textbutton)
-│   ├── Settings Drawer (13 el: 13 gesture)
-│   │   ├── Language Settings (13 el: 10 gesture, 1 icon, 1 switch, 1 textbutton)
-│   │   │   ├── Sub-detail (5 el: 4 gesture, 1 icon)
-│   │   │   ├── Sub-settings (7 el: 1 elevated, 5 gesture, 1 icon)
-│   │   │   │   ├── Settings Confirmation (3 el: 1 gesture, 2 textbutton)
-│   │   │   │   └── Settings Form (16 el: 1 elevated, 9 gesture, 3 icon, 1 inkwell, 2 textfield)
-│   │   │   └── Filter Sheet (13 el: 6 gesture, 5 inkwell, 2 textbutton)
-│   │   └── Back → Home
-│   ├── Sub-detail (2 el: gesture, icon)
-│   ├── Sub-page (3 el: 2 gesture, 1 icon)
-│   └── Back → Home
-├── [tab 1] Action Items (17 el: 1 FAB, 9 gesture, 3 icon, 4 inkwell)
-│   └── Notifications Settings (same as above)
-├── [tab 2] Memories (25 el: 15 gesture, 4 icon, 5 inkwell, 1 textfield)
-│   ├── Notifications Settings
-│   ├── Memory Detail (9 el: 5 gesture, 2 icon, 2 inkwell)
-│   ├── Category Page (7 el: 4 gesture, 3 inkwell)
-│   └── Memory Search (18 el: 12 gesture, 4 icon, 1 inkwell, 1 textfield)
-├── [tab 3] Apps (19 el: 2 elevated, 1 FAB, 9 gesture, 1 icon, 5 inkwell, 1 textfield)
-│   ├── Notifications Settings
-│   ├── Confirmation Dialog (4 el: 1 elevated, 1 gesture, 2 icon)
-│   ├── Apps Sub-page (14 el: 3 elevated, 6 gesture, 1 icon, 4 inkwell)
-│   ├── App Form (5 el: 1 elevated, 2 gesture, 1 icon, 1 textfield)
-│   └── Back → Home
-├── [Ask Omi] Chat (22 el: 19 gesture, 1 textbutton, 2 textfield)
-│   ├── Delete Account (6 el: 1 checkbox, 4 gesture, 1 textfield)
-│   └── Back → Home
-├── [record] Capturing (19 el: 2 elevated, 1 FAB, 9 gesture, 1 icon, 5 inkwell, 1 textfield)
-├── [settings] Settings Drawer (13 el: 13 gesture)
-├── [gesture] Sign Up (5 el: 1 elevated, 1 gesture, 3 textfield)
-├── [gesture] Confirmation (2 el: gesture, textbutton)
-└── [gesture] Conversations Alt (17 el: 10 gesture, 2 icon, 4 inkwell, 1 textfield)
-```
-
-### Screen Fingerprint Mapping
-
-For flow-walker compatibility — maps auto-generated fingerprint names to semantic flow names.
-
-| Fingerprint ID | Element Count | Semantic Name | Flow File |
-|----------------|---------------|---------------|-----------|
-| `92a58e321064` | 24 | Home | home-navigation, tab-navigation |
-| `113cc0d4f097` | 17 | Conversations (FAB) | conversations |
-| `59c8c3dba1aa` | 17 | Conversations Alt | conversations |
-| `2108e83364c2` | 19 | Apps | apps |
-| `2b9f6e0d087b` | 25 | Memories | memories |
-| `13f37b3018c5` | 22 | Chat | chat |
-| `49f053d00b0f` | 27 | Conversation Detail | conversation-detail |
-| `011f78c61152` | 14 | Notifications Settings | settings-notifications |
-| `1b40a175a5fd` | 13 | Language Settings | language-change |
-| `4b666d4ec8e3` | 13 | Settings Drawer | home-navigation |
-| `0f852433acc6` | 6 | Delete Account | delete-account |
-| `a74411638a9c` | 5 | Sign Up Form | onboarding |
-| `0ba3aef7f00f` | 2 | Confirmation Dialog | — |
-| `8407c23c9698` | 2 | Sub-detail | — |
-| `9580b20fb6e0` | 3 | Sub-page | — |
-| `dacfbda46c10` | 5 | Sub-detail (settings) | — |
-| `e8ea54a72f46` | 7 | Sub-settings | — |
-| `0766ec584fb4` | 13 | Filter Sheet | apps |
-| `f94e0140ed7e` | 4 | Confirmation Dialog | — |
-| `88992c72a759` | 14 | Apps Sub-page | app-detail |
-| `f757010c13b3` | 5 | App Form | apps |
-| `485a8ce57ebc` | 9 | Memory Detail | memories |
-| `a6983264d893` | 7 | Category Page | memories |
-| `4450e0d3044e` | 18 | Memory Search | memories |
-| `35c0d8ed0daa` | 3 | Settings Confirmation | settings-profile |
-| `a864d8b70edf` | 16 | Settings Form | settings-profile |
-
 ## Verified Flows (v2 flow-walker)
 
-Only flows that have been executed, verified, and pushed through the v2 flow-walker pipeline are listed here. Each has a `.snapshot.json` for fast replay.
+Only flows that have been executed, verified, and pushed through the v2 flow-walker pipeline are listed here.
 
 | Flow | Steps | Prerequisites | What it tests | Reports |
 |------|-------|--------------|---------------|---------|
@@ -484,7 +385,7 @@ permission dialogs, BLE, audio, real network timing, screen readers, or a claim 
 app. The captures are evidence of a widget rendering, not of device behavior.
 
 ```bash
-app/scripts/visual_audit.sh --list                                  # scenario ids, per suite
+app/scripts/visual_audit.sh --list                                  # scenario ids
 app/scripts/visual_audit.sh --base origin/main --head HEAD          # every scenario, both sides
 app/scripts/visual_audit.sh --base <sha> --head <sha> --only settings-sheet,settings-device
 app/scripts/visual_audit.sh --head WORKTREE --only settings-help    # this checkout, uncommitted, one side
@@ -493,11 +394,8 @@ app/scripts/visual_audit.sh --head WORKTREE --only settings-help    # this check
 Each revision is checked out in a temporary detached worktree under `$OMI_WORKTREES` (default: the
 system temp dir), prepared like CI (generated env files, `pub get`, `build_runner`) and removed on
 exit. The harness and scenarios always come from the checkout you run the command in, copied over
-both sides. The current suite (`registry.dart`) compiles against current main; a revision from
-before a large UI change is captured with a compat suite (`compat/<name>/`, chosen by its `UNTIL`
-commit; see `compat/README.md`) that pumps the equivalent old page under the same id, so the old
-Profile page pairs with Account. A page only one side has is shown as "did not exist" there. The
-output directory (`--out`,
+both sides. The suite (`registry.dart`) compiles against current main, so both revisions must be
+recent enough to build with it. The output directory (`--out`,
 default a new temp dir; it must be empty and outside the repository) holds `before/` and `after/`
 PNGs named `<id>.png` or `<id>-<step>.png`, per-side `capture.log`, `INDEX.md` with both SHAs and
 capture times, and a static `gallery.html`. A scenario that throws on one side is reported as failed
@@ -574,7 +472,7 @@ when the test passes. The walk itself runs in the simulator, so it cannot write 
 | System dialog blocking (location, permissions) | `agent-flutter dismiss` — detects and dismisses via ADB |
 | "No isolate with Marionette" | ADB foreground + disconnect + reconnect |
 | Snapshot returns 0 interactive elements | Marionette lost widget tree — `disconnect` then `connect` to re-attach |
-| Bottom nav tabs not detected | `back` until nav bar appears, filter InkWell y > 780 |
+| Home / Tasks not detected | `back` until the two words at the top appear |
 | Hot restart breaks connection | Wait 3s → disconnect → connect |
 | Text labels null | Match by `type`, `flutterType`, or `bounds` — Marionette doesn't extract child text |
 | Non-English IME breaks text input | Set system locale to English: `adb shell "settings put system system_locales en-US"` |

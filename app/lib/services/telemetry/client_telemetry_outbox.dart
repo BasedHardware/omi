@@ -232,18 +232,6 @@ class ClientTelemetryOutbox {
         _owners[ownerId] ?? const [],
       );
 
-  AcceptedUploadJob? acceptedJob(String jobId) {
-    for (final jobs in _acceptedJobs.values) {
-      final job = jobs[jobId];
-      if (job != null) return job;
-    }
-    return null;
-  }
-
-  void rememberAcceptedJob(String jobId, AcceptedUploadJob job) {
-    schedule(() => saveAcceptedJob(jobId, job));
-  }
-
   Future<void> saveAcceptedJob(String jobId, AcceptedUploadJob job) async {
     await _ensureLoaded();
     final jobs = _acceptedJobs.putIfAbsent(job.ownerId, () => {});

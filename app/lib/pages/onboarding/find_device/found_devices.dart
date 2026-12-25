@@ -348,12 +348,6 @@ class _FoundDevicesState extends State<FoundDevices> with WidgetsBindingObserver
           },
           showInfo: (info) {
             if (info == "DEVICE_CONNECTED") {
-              // Navigator.of(context).pushAndRemoveUntil(
-              //   MaterialPageRoute(
-              //     builder: (context) => const HomePageWrapper(),
-              //   ),
-              //   (route) => false,
-              // );
               if (mounted) Navigator.pop(context);
             } else {
               OmiFeedback.info(context, info);

@@ -163,8 +163,7 @@ void main() {
     final store = _store(
       loadPending: () async => fail
           ? const ApiFailure(ApiProblem(ApiProblemKind.transport))
-          : const ApiSuccess(
-              PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0, homeProcessingToday: true)),
+          : const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [], homeProcessingToday: true)),
     );
     await store.refresh();
     expect(store.homeProcessingToday, isTrue);
@@ -385,7 +384,7 @@ void main() {
       final provider = ConversationProvider(isSignedIn: () => false)..conversations = [c];
       addTearDown(provider.dispose);
       await tester.pumpWidget(_app(
-        Scaffold(body: ConversationListItem(conversation: c, date: DateTime(2026, 11, 19), conversationIdx: 0)),
+        Scaffold(body: ConversationListItem(conversation: c, conversationIdx: 0)),
         providers: [
           ChangeNotifierProvider<ConversationProvider>.value(value: provider),
           ChangeNotifierProvider<ConversationsV3Provider>.value(value: _v3(true)),

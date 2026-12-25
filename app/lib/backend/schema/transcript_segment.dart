@@ -12,7 +12,6 @@ typedef Translation = wire.GeneratedTranslation;
 
 class TranscriptSegment {
   String id;
-  late int idx;
 
   String text;
   String? originalText;
@@ -164,54 +163,6 @@ class TranscriptSegment {
 
     // remaining
     return updateSegments.where((segment) => updateSegmentMap.containsKey(segment.id)).toList();
-  }
-
-  static combineSegments(
-    List<TranscriptSegment> segments,
-    List<TranscriptSegment> newSegments, {
-    int toAddSeconds = 0,
-    double toRemoveSeconds = 0,
-  }) {
-    if (newSegments.isEmpty) return;
-
-    for (var segment in newSegments) {
-      segment.start -= toRemoveSeconds;
-      segment.end -= toRemoveSeconds;
-
-      segment.start += toAddSeconds;
-      segment.end += toAddSeconds;
-    }
-
-    var joinedSimilarSegments = <TranscriptSegment>[];
-    for (var newSegment in newSegments) {
-      // TODO: bad edge case because of using deepgram
-      // - previous segments before ws2 is switched on the backend, (duration of speech profile) will not be assigned.
-      bool isNotEmpty = joinedSimilarSegments.isNotEmpty;
-      bool isSameUser = isNotEmpty && joinedSimilarSegments.last.isUser == newSegment.isUser;
-      bool isSameSpeaker = isNotEmpty && joinedSimilarSegments.last.speaker == newSegment.speaker;
-
-      if (isNotEmpty && isSameSpeaker && isSameUser) {
-        joinedSimilarSegments.last.text += ' ${newSegment.text}';
-        joinedSimilarSegments.last.end = newSegment.end;
-      } else {
-        joinedSimilarSegments.add(newSegment);
-      }
-    }
-
-    if (joinedSimilarSegments.isEmpty) return;
-
-    bool isNotEmpty = segments.isNotEmpty;
-    bool isSameUser = isNotEmpty && segments.last.isUser == joinedSimilarSegments[0].isUser;
-    bool isSameSpeaker = isNotEmpty && segments.last.speaker == joinedSimilarSegments[0].speaker;
-    bool withinThreshold = isNotEmpty && (joinedSimilarSegments[0].start - segments.last.end < 30);
-
-    if (isNotEmpty && isSameSpeaker && isSameUser && withinThreshold) {
-      segments.last.text += ' ${joinedSimilarSegments[0].text}';
-      segments.last.end = joinedSimilarSegments[0].end;
-      joinedSimilarSegments.removeAt(0);
-    }
-
-    segments.addAll(joinedSimilarSegments);
   }
 
   /// Plain-text transcript for copy, share and export, one "[time] Name: text" block per segment.

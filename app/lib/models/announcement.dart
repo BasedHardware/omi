@@ -59,10 +59,6 @@ class Targeting {
     this.testUids,
   });
 
-  factory Targeting.fromJson(Map<String, dynamic> json) {
-    return Targeting.fromGenerated(wire.GeneratedTargeting.fromJson(json));
-  }
-
   factory Targeting.fromGenerated(wire.GeneratedTargeting generated) {
     return Targeting(
       appVersionMin: generated.appVersionMin,
@@ -101,10 +97,6 @@ class Display {
   final bool showOnce;
 
   Display({this.priority = 0, this.startAt, this.expiresAt, this.dismissible = true, this.showOnce = true});
-
-  factory Display.fromJson(Map<String, dynamic> json) {
-    return Display.fromGenerated(wire.GeneratedDisplay.fromJson(json));
-  }
 
   factory Display.fromGenerated(wire.GeneratedDisplay generated) {
     return Display(
@@ -324,10 +316,4 @@ class Announcement {
   ChangelogContent get changelogContent => ChangelogContent.fromJson(content);
   FeatureContent get featureContent => FeatureContent.fromJson(content);
   AnnouncementContent get announcementContent => AnnouncementContent.fromJson(content);
-
-  // Get effective display priority (defaults to 0)
-  int get effectivePriority => display?.priority ?? 0;
-
-  // Get effective trigger type
-  TriggerType get effectiveTrigger => targeting?.trigger ?? TriggerType.versionUpgrade;
 }

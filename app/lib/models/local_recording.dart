@@ -1,5 +1,4 @@
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
-import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/services/wals/recording_inventory.dart' show serverSyncLookbackSeconds;
 import 'package:omi/services/wals/wal.dart';
 
@@ -43,22 +42,12 @@ class LocalRecording {
   final int timerStart;
 
   final BleAudioCodec codec;
-  final int frameSize;
   final int sizeBytes;
 
   /// Estimated duration in seconds (the backend computes the exact value).
   final int seconds;
 
-  /// Canonical start-location snapshot copied beside the native batch file.
-  final Geolocation? geolocation;
-
-  /// Server job id once uploaded (HTTP 202); null while [LocalRecordingState.pending].
-  final String? jobId;
-
   final LocalRecordingState state;
-
-  /// When the server accepted the upload; null until then.
-  final DateTime? uploadedAt;
 
   /// Whether sending it again can change a [LocalRecordingState.failed] outcome. False for a terminal
   /// refusal (too large, outside the recovery window, unsupported audio, on-device only):
@@ -74,13 +63,9 @@ class LocalRecording {
     required this.filePath,
     required this.timerStart,
     required this.codec,
-    required this.frameSize,
     required this.sizeBytes,
     required this.seconds,
     required this.state,
-    this.geolocation,
-    this.jobId,
-    this.uploadedAt,
     this.retryCanHelp = true,
     this.onDeviceOnly = false,
   });
@@ -90,16 +75,10 @@ class LocalRecording {
         filePath: filePath,
         timerStart: wal.timerStart,
         codec: wal.codec,
-        frameSize: wal.frameSize,
         sizeBytes: sizeBytes,
         seconds: wal.seconds,
-        geolocation: wal.geolocation,
-        jobId: wal.jobId,
         retryCanHelp: walRetryCanHelp(wal),
         onDeviceOnly: wal.onDeviceOnly,
-        uploadedAt: wal.status == WalStatus.uploaded && wal.uploadedAt > 0
-            ? DateTime.fromMillisecondsSinceEpoch(wal.uploadedAt * 1000)
-            : null,
         state: wal.isSyncing
             ? LocalRecordingState.uploading
             : wal.status == WalStatus.uploaded

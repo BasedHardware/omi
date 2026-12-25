@@ -1382,20 +1382,6 @@ class LimitlessDeviceConnection extends DeviceConnection {
     }
   }
 
-  /// Get count of available flash pages
-  Future<int> getFlashPageCount() async {
-    final status = await getStorageStatus();
-    if (status == null) return 0;
-
-    final oldest = status['oldest_flash_page'] ?? 0;
-    final newest = status['newest_flash_page'] ?? 0;
-
-    if (newest >= oldest) {
-      return newest - oldest + 1;
-    }
-    return 0;
-  }
-
   /// Enable batch mode to download stored flash pages (offline recordings)
   Future<void> enableBatchMode() async {
     if (!_isInitialized) return;
@@ -1499,12 +1485,6 @@ class LimitlessDeviceConnection extends DeviceConnection {
     _firstFlashPageTimestampMs = null;
     _fragmentBuffer.clear();
     _completedFlashPages.clear();
-  }
-
-  int? getFirstFlashPageTimestampMs() => _firstFlashPageTimestampMs;
-
-  void resetFlashPageTimestamp() {
-    _firstFlashPageTimestampMs = null;
   }
 
   /// Extract opus frames from buffer along with session marker info
@@ -1622,124 +1602,6 @@ class LimitlessDeviceConnection extends DeviceConnection {
     };
 
     return result;
-  }
-
-  List<List<int>> extractOpusFramesFromPage(List<int> flashPageData) {
-    final frames = <List<int>>[];
-
-    const audioDataMarkers = [0x0a, 0x12, 0x1a, 0x22, 0x2a, 0x32, 0x3a];
-
-    try {
-      int pos = 0;
-
-      if (pos < flashPageData.length && flashPageData[pos] == 0x08) {
-        pos++;
-        final timestampResult = _decodeVarint(flashPageData, pos);
-        pos = timestampResult[1] as int;
-      }
-
-      if (pos < flashPageData.length && flashPageData[pos] == 0x10) {
-        pos++;
-        final uptimeResult = _decodeVarint(flashPageData, pos);
-        pos = uptimeResult[1] as int;
-      }
-
-      while (pos < flashPageData.length - 2) {
-        if (flashPageData[pos] == 0x1a) {
-          pos++;
-          final chunkLengthResult = _decodeVarint(flashPageData, pos);
-          final chunkLength = chunkLengthResult[0] as int;
-          pos = chunkLengthResult[1] as int;
-
-          final chunkEnd = pos + chunkLength;
-          if (chunkEnd > flashPageData.length) break;
-
-          while (pos < chunkEnd - 1) {
-            if (flashPageData[pos] == 0x08) {
-              pos++;
-              final offsetResult = _decodeVarint(flashPageData, pos);
-              pos = offsetResult[1] as int;
-              continue;
-            }
-
-            if (flashPageData[pos] == 0x12) {
-              pos++;
-              final audioLengthResult = _decodeVarint(flashPageData, pos);
-              final audioLength = audioLengthResult[0] as int;
-              pos = audioLengthResult[1] as int;
-
-              final audioEnd = pos + audioLength;
-              if (audioEnd > flashPageData.length) {
-                pos = chunkEnd;
-                break;
-              }
-
-              while (pos < audioEnd - 1) {
-                final marker = flashPageData[pos];
-
-                if (audioDataMarkers.contains(marker)) {
-                  pos++;
-                  if (pos >= audioEnd) break;
-
-                  final frameLengthResult = _decodeVarint(flashPageData, pos);
-                  final frameLength = frameLengthResult[0] as int;
-                  pos = frameLengthResult[1] as int;
-
-                  if (frameLength > 0 && frameLength <= 200 && pos + frameLength <= flashPageData.length) {
-                    final frame = flashPageData.sublist(pos, pos + frameLength);
-                    if (frame.isNotEmpty && _isValidOpusToc(frame[0])) {
-                      frames.add(frame);
-                    }
-                    pos += frameLength;
-                  } else {
-                    pos++;
-                  }
-                } else if ((marker & 0x07) == 0) {
-                  pos++;
-                  if (pos >= audioEnd) break;
-                  final skipResult = _decodeVarint(flashPageData, pos);
-                  pos = skipResult[1] as int;
-                } else {
-                  pos++;
-                }
-              }
-              pos = audioEnd;
-              continue;
-            }
-
-            final marker = flashPageData[pos];
-            if ((marker & 0x07) == 0) {
-              pos++;
-              if (pos >= chunkEnd) break;
-              final skipResult = _decodeVarint(flashPageData, pos);
-              pos = skipResult[1] as int;
-            } else if ((marker & 0x07) == 2) {
-              pos++;
-              if (pos >= chunkEnd) break;
-              final skipLengthResult = _decodeVarint(flashPageData, pos);
-              final skipLen = skipLengthResult[0] as int;
-              pos = skipLengthResult[1] as int;
-              pos += skipLen;
-            } else {
-              pos++;
-            }
-          }
-
-          pos = chunkEnd;
-        } else {
-          pos++;
-        }
-      }
-    } catch (e) {
-      Logger.debug('Limitless: Error extracting opus frames from page: $e');
-      DebugLogManager.logWarning('Limitless extractOpusFramesFromPage error', {
-        'dataSize': flashPageData.length,
-        'framesExtractedSoFar': frames.length,
-        'error': '$e',
-      });
-    }
-
-    return frames;
   }
 
   void _tryParseButtonStatus(List<int> data) {
@@ -2191,9 +2053,6 @@ class LimitlessDeviceConnection extends DeviceConnection {
       null;
 
   @override
-  Future<StreamSubscription<List<int>>?> performGetAccelListener({void Function(int)? onAccelChange}) async => null;
-
-  @override
   Future<int> performGetFeatures() async => OmiFeatures.ledDimming;
 
   List<int> _encodeSetLedBrightness(int brightness) {
@@ -2262,23 +2121,6 @@ class LimitlessDeviceConnection extends DeviceConnection {
       final cmd = _encodeUnpairBluetooth(doNotReset: true);
       await transport.writeCharacteristic(limitlessServiceUuid, limitlessTxCharUuid, cmd);
       Logger.debug('Limitless: Sent unpair command (without reset)');
-      return true;
-    } catch (e) {
-      Logger.debug('Limitless: Error sending unpair command: $e');
-      return false;
-    }
-  }
-
-  Future<bool> unpairAndReset() async {
-    if (!_isInitialized) {
-      Logger.debug('Limitless: Device not initialized');
-      return false;
-    }
-
-    try {
-      final cmd = _encodeUnpairBluetooth(doNotReset: false);
-      await transport.writeCharacteristic(limitlessServiceUuid, limitlessTxCharUuid, cmd);
-      Logger.debug('Limitless: Sent unpair command (with reset)');
       return true;
     } catch (e) {
       Logger.debug('Limitless: Error sending unpair command: $e');

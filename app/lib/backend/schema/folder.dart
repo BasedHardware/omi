@@ -35,10 +35,6 @@ class Folder {
     required this.conversationCount,
   });
 
-  factory Folder.fromJson(Map<String, dynamic> json) {
-    return Folder.fromGenerated(wire.GeneratedFolder.fromJson(json));
-  }
-
   factory Folder.fromGenerated(wire.GeneratedFolder generated) {
     return Folder(
       id: generated.id,
@@ -88,34 +84,4 @@ class Folder {
 
   @override
   String toString() => 'Folder(id: $id, name: $name, count: $conversationCount)';
-
-  Folder copyWith({
-    String? id,
-    String? name,
-    String? description,
-    String? color,
-    String? icon,
-    DateTime? createdAt,
-    DateTime? updatedAt,
-    int? order,
-    bool? isDefault,
-    bool? isSystem,
-    String? categoryMapping,
-    int? conversationCount,
-  }) {
-    return Folder(
-      id: id ?? this.id,
-      name: name ?? this.name,
-      description: description ?? this.description,
-      color: color ?? this.color,
-      icon: icon ?? this.icon,
-      createdAt: createdAt ?? this.createdAt,
-      updatedAt: updatedAt ?? this.updatedAt,
-      order: order ?? this.order,
-      isDefault: isDefault ?? this.isDefault,
-      isSystem: isSystem ?? this.isSystem,
-      categoryMapping: categoryMapping ?? this.categoryMapping,
-      conversationCount: conversationCount ?? this.conversationCount,
-    );
-  }
 }

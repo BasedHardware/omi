@@ -15,7 +15,6 @@ import 'package:omi/services/pending_work/pending_work_store.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/sync_state.dart';
 import 'package:omi/pages/conversations/on_the_way_page.dart';
-import 'package:omi/pages/conversations/sync_pending_work.dart';
 import 'package:omi/pages/conversations/widgets/empty_conversations.dart' show NoConversationsHero;
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/backend/schema/structured.dart';
@@ -172,7 +171,7 @@ void main() {
   group('OnTheWayPage', () {
     Future<PendingWorkStore> serverWork(List<PendingWorkItem> items) async {
       final store = PendingWorkStore(
-        loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, attentionUnseenCount: 0, items: items)),
+        loadPending: () async => ApiSuccess(PendingWorkSnapshot(enabled: true, items: items)),
         loadAttention: () async => const ApiSuccess(AttentionItemsPage.disabled),
       );
       await store.refresh();
@@ -276,38 +275,6 @@ void main() {
       expect(find.text('Next'), findsOneWidget);
     });
 
-    test('a device drain in progress lists the recording once, not its copied pieces too', () {
-      final source = Wal(
-        timerStart: _baseSeconds,
-        codec: BleAudioCodec.opus,
-        seconds: 600,
-        status: WalStatus.miss,
-        storage: WalStorage.sdcard,
-        device: 'pendant',
-      );
-      Wal piece(int start) => Wal(
-            timerStart: start,
-            codec: BleAudioCodec.opus,
-            seconds: 60,
-            status: WalStatus.miss,
-            storage: WalStorage.disk,
-            originalStorage: WalStorage.sdcard,
-            device: 'pendant',
-          );
-      final phoneOnly = Wal(
-        timerStart: _baseSeconds + 4000,
-        codec: BleAudioCodec.opus,
-        seconds: 60,
-        status: WalStatus.miss,
-        device: 'pendant',
-      );
-      final ids = SyncPendingWork.syncing(
-        _FakeSync(wals: [source, piece(_baseSeconds), piece(_baseSeconds + 60), phoneOnly]),
-      ).map((w) => w.timerStart).toList();
-      expect(ids, [_baseSeconds + 4000, _baseSeconds]);
-      expect(SyncPendingWork.syncing(_FakeSync(wals: [source, piece(_baseSeconds)])).single.storage, WalStorage.sdcard);
-    });
-
     testWidgets('a stalled device drain reads as one recording: copied pieces and the rest on the device', (
       tester,
     ) async {
@@ -330,40 +297,6 @@ void main() {
           );
       await _pumpPage(tester, _FakeSync(wals: [rest, piece(_baseSeconds), piece(_baseSeconds + 150)]));
       expect(find.text('1 recording · 10m'), findsOneWidget);
-    });
-
-    test('the catching-up check reuses its view until a WAL actually changes', () {
-      final wals = [_wal('long', 40, WalStatus.miss)];
-      final sync = _FakeSync(wals: wals);
-      expect(SyncPendingWork.isLargeBacklog(sync), isTrue);
-      final totals = sync.derivedWals.pendingSecondsByDay;
-      expect(identical(sync.derivedWals.pendingSecondsByDay, totals), isTrue);
-      // A real mutation invalidates the contribution even with stable membership.
-      wals.first.seconds = 60;
-      expect(SyncPendingWork.isLargeBacklog(sync), isFalse);
-      // A newly published inventory produces the same updated answer.
-      expect(SyncPendingWork.isLargeBacklog(_FakeSync(wals: [...wals])), isFalse);
-    });
-
-    test('a device drain counts its audio once toward catching up', () {
-      final source = Wal(
-        timerStart: _baseSeconds,
-        codec: BleAudioCodec.opus,
-        seconds: 20 * 60,
-        status: WalStatus.miss,
-        storage: WalStorage.sdcard,
-        device: 'pendant',
-      );
-      final copied = Wal(
-        timerStart: _baseSeconds,
-        codec: BleAudioCodec.opus,
-        seconds: 15 * 60,
-        status: WalStatus.miss,
-        storage: WalStorage.disk,
-        originalStorage: WalStorage.sdcard,
-        device: 'pendant',
-      );
-      expect(SyncPendingWork.isLargeBacklog(_FakeSync(wals: [source, copied])), isFalse);
     });
 
     testWidgets('a refused recording earns no attention line the user cannot act on', (tester) async {

@@ -595,12 +595,6 @@ class SharedPreferencesUtil {
     await _preferences?.reload();
   }
 
-  int get pendantPagesStored => getInt('pendantPagesStored');
-
-  bool get pendantDraining => getBool('pendantDraining');
-
-  bool get pendantStorageAlmostFull => getBool('pendantStorageAlmostFull');
-
   set uid(String value) => saveString('uid', value);
 
   String get uid => getString('uid');
@@ -847,10 +841,6 @@ class SharedPreferencesUtil {
 
   String get deviceName => getString('deviceName');
 
-  bool get deviceIsV2 => getBool('deviceIsV2');
-
-  set deviceIsV2(bool value) => saveBool('deviceIsV2', value);
-
   bool get deviceOnboardingCompleted => getBool('deviceOnboardingCompleted');
 
   /// Set when the `pocket` onboarding ends without a subscription: the trial paywall opens once
@@ -899,11 +889,6 @@ class SharedPreferencesUtil {
   int get doubleTapAction => getInt('doubleTapAction');
   set doubleTapAction(int value) => unawaited(saveDoubleTapAction(value));
   Future<bool> saveDoubleTapAction(int value) => saveInt('doubleTapAction', value);
-
-  // Keep backward compatibility
-  bool get doubleTapPausesMuting => doubleTapAction == 1;
-
-  set doubleTapPausesMuting(bool value) => doubleTapAction = value ? 1 : 0;
 
   static Future<void> Function()? beforeSttRouteChange;
   late final _transcription = _TranscriptionPreference(this);
@@ -1154,10 +1139,6 @@ class SharedPreferencesUtil {
 
   set showSubmitAppConfirmation(bool value) => saveBool('showSubmitAppConfirmation', value);
 
-  bool get showInstallAppConfirmation => getBool('showInstallAppConfirmation', defaultValue: true);
-
-  set showInstallAppConfirmation(bool value) => saveBool('showInstallAppConfirmation', value);
-
   bool get showFirmwareUpdateDialog => getBool('v2/showFirmwareUpdateDialog', defaultValue: true);
 
   set showFirmwareUpdateDialog(bool value) => saveBool('v2/showFirmwareUpdateDialog', value);
@@ -1185,26 +1166,9 @@ class SharedPreferencesUtil {
 
   set aiConsentGiven(bool value) => saveBool('aiConsentGiven', value);
 
-  String gptCompletionCache(String key) => getString('gptCompletionCache:$key');
-
-  setGptCompletionCache(String key, String value) => saveString('gptCompletionCache:$key', value);
-
-  bool get optInAnalytics => getBool('optInAnalytics');
-
-  set optInAnalytics(bool value) => saveBool('optInAnalytics', value);
-
-  bool get optInEmotionalFeedback => getBool('optInEmotionalFeedback');
-
-  set optInEmotionalFeedback(bool value) => saveBool('optInEmotionalFeedback', value);
-
   bool get devModeEnabled => getBool('devModeEnabled');
 
   set devModeEnabled(bool value) => saveBool('devModeEnabled', value);
-
-  // Auto-recording feature (macOS only)
-  bool get autoRecordingEnabled => getBool('autoRecordingEnabled', defaultValue: true);
-
-  set autoRecordingEnabled(bool value) => saveBool('autoRecordingEnabled', value);
 
   // Developer Diagnostics
   bool get devLogsToFileEnabled => getBool('devLogsToFileEnabled');
@@ -1364,14 +1328,6 @@ class SharedPreferencesUtil {
     return writes.every((saved) => saved);
   }
 
-  int get currentStorageBytes => getInt('currentStorageBytes');
-
-  set currentStorageBytes(int value) => saveInt('currentStorageBytes', value);
-
-  int get previousStorageBytes => getInt('previousStorageBytes');
-
-  set previousStorageBytes(int value) => saveInt('previousStorageBytes', value);
-
   int get enabledAppsCount => appsList.where((element) => element.enabled).length;
 
   int get enabledAppsIntegrationsCount =>
@@ -1393,14 +1349,6 @@ class SharedPreferencesUtil {
   }
 
   set showConversationDeleteConfirmation(bool value) => saveBool("showConversationDeleteConfirmation", value);
-
-  bool get showActionItemDeleteConfirmation => getBool('showActionItemDeleteConfirmation', defaultValue: true);
-
-  set showActionItemDeleteConfirmation(bool value) => saveBool('showActionItemDeleteConfirmation', value);
-
-  bool get showGetOmiCard => getBool('showGetOmiCard', defaultValue: true);
-
-  set showGetOmiCard(bool value) => saveBool('showGetOmiCard', value);
 
   List<T> _decodeCachedList<T>(String key, T Function(Map<String, dynamic> json) fromJson) {
     final items = <T>[];
@@ -1764,12 +1712,6 @@ class SharedPreferencesUtil {
     }
   }
 
-  void clearPendingMemories() {
-    final ownerUid = uid;
-    if (ownerUid.isEmpty) return;
-    saveStringList(_userScopedKey('pendingMemories', ownerUid), []);
-  }
-
   List<Person> get cachedPeople => _decodeCachedList('cachedPeople', (json) => Person.fromJson(json));
 
   Person? getPersonById(String id) {
@@ -1789,15 +1731,6 @@ class SharedPreferencesUtil {
     final List<Person> people = cachedPeople;
     people.add(person);
     cachedPeople = people;
-  }
-
-  removeCachedPerson(String personId) {
-    final List<Person> people = cachedPeople;
-    Person? person = people.firstWhereOrNull((p) => p.id == personId);
-    if (person != null) {
-      people.remove(person);
-      cachedPeople = people;
-    }
   }
 
   replaceCachedPerson(Person person) {
@@ -1834,11 +1767,6 @@ class SharedPreferencesUtil {
 
   set playbackSpeed(double value) => saveDouble('playbackSpeed', value);
 
-  /// The one-time "label all speakers, then tap Done" tip has been shown on this install.
-  bool get speakerLabelingTipShown => getBool('speakerLabelingTipShown');
-
-  set speakerLabelingTipShown(bool value) => saveBool('speakerLabelingTipShown', value);
-
   ServerConversation? get modifiedConversationDetails {
     final String conversation = getString('modifiedConversationDetails');
     if (conversation.isEmpty) return null;
@@ -1855,10 +1783,6 @@ class SharedPreferencesUtil {
   set modifiedConversationDetails(ServerConversation? value) {
     saveString('modifiedConversationDetails', value == null ? '' : jsonEncode(value.toJson()));
   }
-
-  set calendarPermissionAlreadyRequested(bool value) => saveBool('calendarPermissionAlreadyRequested', value);
-
-  bool get calendarPermissionAlreadyRequested => getBool('calendarPermissionAlreadyRequested');
 
   set calendarEnabled(bool value) => saveBool('calendarEnabled', value);
 
@@ -2004,10 +1928,6 @@ class SharedPreferencesUtil {
 
   set foundOmiSource(String value) => saveString('foundOmiSource', value);
 
-  set locationPermissionRequested(bool value) => saveBool('locationPermissionRequested', value);
-
-  bool get locationPermissionRequested => getBool('locationPermissionRequested');
-
   set companionAssociationPrompted(bool value) => saveBool('companionAssociationPrompted', value);
 
   bool get companionAssociationPrompted => getBool('companionAssociationPrompted');
@@ -2019,26 +1939,6 @@ class SharedPreferencesUtil {
   String get lastKnownAppVersion => getString('lastKnownAppVersion');
 
   set lastKnownAppVersion(String value) => saveString('lastKnownAppVersion', value);
-
-  // Last known firmware version - used to detect firmware upgrades
-  String get lastKnownFirmwareVersion => getString('lastKnownFirmwareVersion');
-
-  set lastKnownFirmwareVersion(String value) => saveString('lastKnownFirmwareVersion', value);
-
-  // Last time general announcements were checked
-  DateTime? get lastAnnouncementCheckTime {
-    final str = getString('lastAnnouncementCheckTime');
-    if (str.isEmpty) return null;
-    return DateTime.tryParse(str);
-  }
-
-  set lastAnnouncementCheckTime(DateTime? value) {
-    if (value == null) {
-      remove('lastAnnouncementCheckTime');
-    } else {
-      saveString('lastAnnouncementCheckTime', value.toUtc().toIso8601String());
-    }
-  }
 
   //--------------------------- Setters & Getters -----------------------------//
 

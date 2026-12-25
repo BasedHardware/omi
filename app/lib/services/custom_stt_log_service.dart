@@ -31,8 +31,6 @@ class CustomSttLogService {
 
   List<CustomSttLogEntry> get logs => List.unmodifiable(_logs.reversed.toList());
 
-  bool get hasLogs => _logs.isNotEmpty;
-
   String get logsAsText => logs.map((l) {
         final prefix = l.level == CustomSttLogLevel.error
             ? '[ERROR] '

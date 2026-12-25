@@ -99,7 +99,7 @@ not physical-phone recall, power, thermal or suspension evidence.
 For workspace `battery-hillclimb`, compare ordinary and preview capture on the
 same pendant/phone: CPU/audio-second (decode + inference), wakeups, BLE delivery,
 network bytes, disk writes, upload latency, missed words and battery/hour. Include
-speech/noise and screen-off traces. `inferenceTime`/`vadAudioSamples` expose wrapper
+speech/noise and screen-off traces. `inferenceTime` exposes wrapper
 cost; the native-core benchmark separates model cost from Dart/platform overhead.
 Physical iOS/Android power and noisy-speech recall qualification must precede ramps.
 

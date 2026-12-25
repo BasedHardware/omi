@@ -33,11 +33,11 @@ class LogPrivacyTest(unittest.TestCase):
         status = ['response.statusCode', 'e.runtimeType', 'error.runtimeType']
         self.check_logs((LIB / api / 'phone_calls.dart').read_text(), status)
         self.check_methods(api + 'messages.dart', '_uploadFilesBatch', status)
-        self.check_methods('providers/message_provider.dart', 'addFiles uploadFiles', ['e.runtimeType'])
+        self.check_methods('providers/message_provider.dart', 'uploadFiles', ['e.runtimeType'])
         self.check_methods(
             api + 'conversations.dart',
-            'processInProgressConversationOutcome linkCalendarEvent autoLinkCalendarEvent '
-            'listGoogleCalendarEvents getConversationTranscripts',
+            'processInProgressConversationOutcome linkCalendarEvent '
+            'listGoogleCalendarEvents',
             status,
         )
         self.check_methods(

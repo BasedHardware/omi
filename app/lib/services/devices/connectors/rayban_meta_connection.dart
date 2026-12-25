@@ -95,17 +95,9 @@ class RayBanMetaDeviceConnection extends DeviceConnection {
     return BleAudioCodec.pcm16;
   }
 
-  /// Whether the glasses' HFP mic is the active input route right now.
-  Future<bool> isGlassesAudioRouteActive() => _metaTransport.isGlassesAudioRouteActive();
-
   Future<String> getCameraPermissionStatus() async {
     if (isAudioOnly) return 'unavailable';
     return _metaTransport.getCameraPermissionStatus();
-  }
-
-  Future<String> requestCameraPermission() async {
-    if (isAudioOnly) return 'unavailable';
-    return _metaTransport.requestCameraPermission();
   }
 
   /// Captures a single photo on demand; it arrives through the image listener.
@@ -205,11 +197,6 @@ class RayBanMetaDeviceConnection extends DeviceConnection {
   Future<StreamSubscription?> performGetBleStorageBytesListener({
     required void Function(List<int> p1) onStorageBytesReceived,
   }) async {
-    return null;
-  }
-
-  @override
-  Future<StreamSubscription<List<int>>?> performGetAccelListener({void Function(int p1)? onAccelChange}) async {
     return null;
   }
 

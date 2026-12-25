@@ -693,7 +693,6 @@ class _ConversationsPageState extends State<ConversationsPage>
           key: ValueKey(conversation.id),
           conversation: conversation,
           conversationIdx: index,
-          date: date,
         ),
       HomeSavedRow(:final recording) => RecordingListItem(key: ValueKey('rec_${recording.id}'), recording: recording),
       HomeLockedRow() => HomeLockedRowView(key: ValueKey(row.key), row: row),

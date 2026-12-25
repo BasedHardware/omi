@@ -8,7 +8,6 @@ import 'package:awesome_notifications/awesome_notifications.dart';
 import 'package:omi/backend/http/api/privacy.dart';
 import 'package:omi/backend/http/api/users.dart';
 import 'package:omi/backend/preferences.dart';
-import 'package:omi/backend/schema/geolocation.dart';
 import 'package:omi/app_globals.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/services/auth_service.dart';
@@ -73,7 +72,6 @@ class UserProvider with ChangeNotifier {
         _transcriptionPreferencesFetcher = transcriptionPreferencesFetcher ?? getTranscriptionPreferences,
         _vocabularySetter = vocabularySetter ?? ((vocabulary) => setTranscriptionPreferences(vocabulary: vocabulary));
 
-  String _dataProtectionLevel = 'standard';
   bool _isLoading = false;
   bool _privateCloudSyncEnabled = false;
 
@@ -85,17 +83,7 @@ class UserProvider with ChangeNotifier {
   String? _trainingDataStatus;
 
   bool _isMigrating = false;
-  bool _migrationFailed = false;
   List<MigrationRequest> _migrationQueue = [];
-  int _processedCount = 0;
-  String _migrationMessage = '';
-
-  // New properties for enhanced UX
-  String _sourceLevel = '';
-  String _targetLevel = '';
-  DateTime? _startTime;
-
-  Geolocation? _lastKnownLocation;
 
   // Transcription preferences
   bool _singleLanguageMode = false;
@@ -128,7 +116,6 @@ class UserProvider with ChangeNotifier {
   bool get isUpdatingSingleLanguageMode => _isUpdatingSingleLanguageMode;
   bool get isUpdatingVocabulary => _isUpdatingVocabulary;
 
-  String get dataProtectionLevel => _dataProtectionLevel;
   bool get isLoading => _isLoading;
   bool get privateCloudSyncEnabled => _privateCloudSyncEnabled;
   bool get privateCloudSyncKnown => _privateCloudSyncKnown;
@@ -136,19 +123,12 @@ class UserProvider with ChangeNotifier {
   bool get trainingDataOptedIn => _trainingDataOptedIn;
   String? get trainingDataStatus => _trainingDataStatus;
   bool get isMigrating => _isMigrating;
-  bool get migrationFailed => _migrationFailed;
-  int get migrationTotalCount => _migrationQueue.length;
-  int get migrationProcessedCount => _processedCount;
-  String get migrationMessage => _migrationMessage;
-  String get sourceLevel => _sourceLevel;
-  String get targetLevel => _targetLevel;
 
   void clearUserData() {
     SyncUploadGate.confirmAccountSync(SharedPreferencesUtil().uid, false);
     _journalRetry?.cancel();
     _journalDelayMinutes = 1;
     _sessionGeneration++;
-    _dataProtectionLevel = 'standard';
     _isLoading = false;
     _privateCloudSyncEnabled = false;
     _privateCloudSyncKnown = false;
@@ -156,59 +136,13 @@ class UserProvider with ChangeNotifier {
     _trainingDataOptedIn = false;
     _trainingDataStatus = null;
     _isMigrating = false;
-    _migrationFailed = false;
     _migrationQueue = [];
-    _processedCount = 0;
-    _migrationMessage = '';
-    _sourceLevel = '';
-    _targetLevel = '';
-    _startTime = null;
-    _lastKnownLocation = null;
     _singleLanguageMode = false;
     _transcriptionVocabulary = [];
     _transcriptionVocabularyLoaded = false;
     _isUpdatingSingleLanguageMode = false;
     _isUpdatingVocabulary = false;
     notifyListeners();
-  }
-
-  String get migrationETA {
-    final ctx = globalNavigatorKey.currentContext;
-    if (_processedCount == 0 || _startTime == null || migrationTotalCount == 0) {
-      return ctx?.l10n.calculatingETA ?? 'Calculating...';
-    }
-    final elapsed = DateTime.now().difference(_startTime!);
-    if (elapsed.inSeconds < 2) {
-      return ctx?.l10n.calculatingETA ?? 'Calculating...';
-    }
-    final timePerObject = elapsed.inMilliseconds / _processedCount;
-    final remainingObjects = migrationTotalCount - _processedCount;
-    final remainingMilliseconds = (timePerObject * remainingObjects).round();
-    final remainingDuration = Duration(milliseconds: remainingMilliseconds);
-
-    if (remainingDuration.inMinutes > 1) {
-      return ctx?.l10n.aboutMinutesRemaining(remainingDuration.inMinutes) ??
-          'About ${remainingDuration.inMinutes} minutes remaining';
-    } else if (remainingDuration.inSeconds > 10) {
-      return ctx?.l10n.aboutAMinuteRemaining ?? 'About a minute remaining';
-    } else if (remainingObjects > 0) {
-      return ctx?.l10n.almostDone ?? 'Almost done...';
-    }
-    return '';
-  }
-
-  String _getMigrationItemName(String type) {
-    final ctx = globalNavigatorKey.currentContext;
-    switch (type) {
-      case 'conversation':
-        return ctx?.l10n.conversations.toLowerCase() ?? 'conversations';
-      case 'memory':
-        return ctx?.l10n.memories.toLowerCase() ?? 'memories';
-      case 'chat':
-        return ctx?.l10n.chatsLowercase ?? 'chats';
-      default:
-        return ctx?.l10n.dataLowercase ?? 'data';
-    }
   }
 
   Future<void> initialize() async {
@@ -222,7 +156,6 @@ class UserProvider with ChangeNotifier {
     try {
       final userProfile = await PrivacyApi.getUserProfile();
       if (generation != _sessionGeneration) return;
-      _dataProtectionLevel = userProfile['data_protection_level'] ?? 'standard';
 
       // Load private cloud sync status
       await _loadPrivateCloudSyncStatus(generation);
@@ -549,65 +482,12 @@ class UserProvider with ChangeNotifier {
     }
   }
 
-  Future<void> updateUserGeolocationIfNeeded(Map<String, dynamic> data) async {
-    try {
-      final newLocation = Geolocation(
-        latitude: data['latitude'],
-        longitude: data['longitude'],
-        accuracy: data['accuracy'],
-        altitude: data['altitude'],
-        time: DateTime.parse(data['time']).toUtc(),
-      );
-
-      // Ensure new location has valid coordinates before proceeding.
-      if (newLocation.latitude == null || newLocation.longitude == null) {
-        Logger.log('Received location update with null coordinates, skipping.');
-        return;
-      }
-
-      if (_lastKnownLocation != null && _lastKnownLocation!.latitude != null && _lastKnownLocation!.longitude != null) {
-        // Truncate to 4 decimal places for comparison
-        final lastLat = double.parse(_lastKnownLocation!.latitude!.toStringAsFixed(4));
-        final lastLon = double.parse(_lastKnownLocation!.longitude!.toStringAsFixed(4));
-        final newLat = double.parse(newLocation.latitude!.toStringAsFixed(4));
-        final newLon = double.parse(newLocation.longitude!.toStringAsFixed(4));
-
-        // Only update if location has changed up to 4 decimal places
-        if (lastLat == newLat && lastLon == newLon) {
-          Logger.log('User has not moved significantly (based on 4 decimal places), skipping geolocation update.');
-          return;
-        }
-      }
-
-      Logger.log('Updating user geolocation.');
-      await updateUserGeolocation(geolocation: newLocation);
-      _lastKnownLocation = newLocation;
-    } catch (e, stackTrace) {
-      Logger.error('Failed to update user geolocation: $e\n$stackTrace');
-    }
-  }
-
-  Future<int> getMigrationCountFor(String targetLevel) async {
-    if (dataProtectionLevel == targetLevel) return 0;
-    try {
-      final objects = await PrivacyApi.checkMigration(targetLevel);
-      return objects.length;
-    } catch (e) {
-      return 0;
-    }
-  }
-
   Future<void> updateDataProtectionLevel(String targetLevel) async {
     final generation = _sessionGeneration;
     if (_isMigrating) return;
 
     final ctx = globalNavigatorKey.currentContext;
     _isMigrating = true;
-    _migrationFailed = false;
-    _sourceLevel = _dataProtectionLevel;
-    _targetLevel = targetLevel;
-    _startTime = DateTime.now();
-    _migrationMessage = ctx?.l10n.analyzingYourData ?? 'Analyzing your data...';
     notifyListeners();
 
     try {
@@ -627,10 +507,8 @@ class UserProvider with ChangeNotifier {
 
       _migrationQueue = await PrivacyApi.checkMigration(targetLevel);
       if (generation != _sessionGeneration) return;
-      _processedCount = 0;
 
       if (_migrationQueue.isEmpty) {
-        _migrationMessage = ctx?.l10n.noDataToMigrateFinalizing ?? 'No data to migrate. Finalizing...';
         notifyListeners();
         await _finalize(targetLevel);
         return;
@@ -640,28 +518,18 @@ class UserProvider with ChangeNotifier {
       for (var i = 0; i < _migrationQueue.length; i += batchSize) {
         final end = (i + batchSize > _migrationQueue.length) ? _migrationQueue.length : i + batchSize;
         final batch = _migrationQueue.sublist(i, end);
-        final itemType = _getMigrationItemName(batch.first.type);
-
         await PrivacyApi.migrateObjectsBatch(batch);
         if (generation != _sessionGeneration) return;
-
-        _processedCount += batch.length;
-        final percentage = ((_processedCount / migrationTotalCount) * 100).toInt();
-        _migrationMessage =
-            ctx?.l10n.migratingItemsProgress(itemType, percentage) ?? 'Migrating $itemType... $percentage%';
 
         notifyListeners();
       }
 
-      _migrationMessage = ctx?.l10n.allObjectsMigratedFinalizing ?? 'All objects migrated. Finalizing...';
       notifyListeners();
       await _finalize(targetLevel);
     } catch (e, stackTrace) {
       if (generation != _sessionGeneration) return;
       Logger.error('Failed to update data protection level: $e\n$stackTrace');
       _isMigrating = false;
-      _migrationFailed = true;
-      _migrationMessage = ctx?.l10n.migrationErrorOccurred ?? 'An error occurred during migration. Please try again.';
 
       NotificationService.instance.showNotification(
         id: _migrationNotificationId,
@@ -681,12 +549,7 @@ class UserProvider with ChangeNotifier {
     final generation = _sessionGeneration;
     await PrivacyApi.finalizeMigration(targetLevel);
     if (generation != _sessionGeneration) return;
-    _dataProtectionLevel = targetLevel;
     _isMigrating = false;
-    _migrationFailed = false;
-    _migrationMessage = ctx?.l10n.migrationComplete ?? 'Migration complete!';
-    _startTime = null;
-    _processedCount = 0;
     _migrationQueue = [];
 
     final l10n = ctx?.l10n;

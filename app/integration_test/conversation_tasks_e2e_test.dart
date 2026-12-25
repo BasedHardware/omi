@@ -111,7 +111,6 @@ void main() {
                                 createdAt: DateTime.utc(2026, 1, 1),
                                 status: ConversationStatus.completed,
                                 structured: Structured('Home notes $index', '')),
-                            date: DateTime.utc(2026),
                             conversationIdx: index,
                           )))),
         )));

@@ -125,8 +125,8 @@ void main() {
   Future<int Function()> pump(WidgetTester tester, UsageProvider usage, ServerConversation row,
       {double textScale = 1, Future<ReprocessResult> Function(String)? reprocess, DateTime? at}) async {
     final store = PendingWorkStore(
-      loadPending: () async => const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [], attentionUnseenCount: 0)),
-      loadAttention: () async => const ApiSuccess(AttentionItemsPage(enabled: true, items: [], unseenCount: 0)),
+      loadPending: () async => const ApiSuccess(PendingWorkSnapshot(enabled: true, items: [])),
+      loadAttention: () async => const ApiSuccess(AttentionItemsPage(enabled: true, items: [])),
     );
     await store.refresh();
     final monitor = CaptureWedgeMonitor(

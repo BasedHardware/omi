@@ -209,22 +209,11 @@ class IntercomManager {
     });
   }
 
-  Future displayEarnMoneyArticle() async {
-    return PlatformService.executeIfSupportedAsync(
-      _isIntercomEnabled,
-      () => intercom.displayArticle('10401566-build-publish-and-earn-with-omi-apps'),
-    );
-  }
-
   Future displayFirmwareUpdateArticle() async {
     return PlatformService.executeIfSupportedAsync(
       _isIntercomEnabled,
       () => intercom.displayArticle('9995941-updating-your-devkit2-firmware'),
     );
-  }
-
-  Future logEvent(String eventName, {Map<String, dynamic>? metaData}) async {
-    return PlatformService.executeIfSupportedAsync(_isIntercomEnabled, () => intercom.logEvent(eventName, metaData));
   }
 
   Future<void> updateCustomAttributes(Map<String, dynamic> attributes) async {

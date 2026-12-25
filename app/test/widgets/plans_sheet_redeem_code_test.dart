@@ -94,12 +94,8 @@ class _HarnessState extends State<_Harness> with SingleTickerProviderStateMixin 
   }
 
   @override
-  Widget build(BuildContext context) => PlansSheet(
-      waveController: _animation,
-      notesController: _animation,
-      arrowController: _animation,
-      arrowAnimation: _animation,
-      readStorefrontGate: () async => false);
+  Widget build(BuildContext context) =>
+      PlansSheet(waveController: _animation, notesController: _animation, readStorefrontGate: () async => false);
 }
 
 Future<void> _pump(WidgetTester tester, _Usage usage, {Locale locale = const Locale('en')}) async {

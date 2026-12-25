@@ -16,7 +16,6 @@ import 'package:omi/widgets/extensions/string.dart';
 
 class SyncedConversationListItem extends StatefulWidget {
   final DateTime date;
-  final int conversationIdx;
   final ServerConversation conversation;
   final bool showReprocess;
 
@@ -27,7 +26,6 @@ class SyncedConversationListItem extends StatefulWidget {
     super.key,
     required this.conversation,
     required this.date,
-    required this.conversationIdx,
     this.showReprocess = false,
     this.reprocess,
   });

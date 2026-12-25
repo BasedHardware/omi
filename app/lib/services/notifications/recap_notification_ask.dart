@@ -72,9 +72,6 @@ class RecapNotificationAsk {
     if (!result.ok) throw Exception('daily recaps did not load');
     return result.items.firstOrNull;
   }
-
-  @visibleForTesting
-  static void resetInstance() => instance = RecapNotificationAsk();
 }
 
 /// What the ask shows: the latest recap, and whether the system can still prompt

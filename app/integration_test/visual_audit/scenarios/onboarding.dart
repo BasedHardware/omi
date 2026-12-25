@@ -290,9 +290,6 @@ class _FixedPermissionsSource implements OnboardingPermissionsSource {
   final OmiPermissionStatus? all;
 
   @override
-  List<OnboardingPermission> get permissions =>
-      const [OnboardingPermission.location, OnboardingPermission.notifications];
-  @override
   Future<OmiPermissionStatus> status(OnboardingPermission permission) async =>
       all ??
       (permission == OnboardingPermission.notifications ? OmiPermissionStatus.blocked : OmiPermissionStatus.askable);

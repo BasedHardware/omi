@@ -102,7 +102,7 @@ PendingWorkStore _store({int above = 0, Future<void>? loaded}) => PendingWorkSto
       loadPending: () async => const ApiSuccess(PendingWorkSnapshot.disabled),
       loadAttention: () async {
         await loaded;
-        return ApiSuccess(AttentionItemsPage(enabled: true, unseenCount: 0, items: [
+        return ApiSuccess(AttentionItemsPage(enabled: true, items: [
           for (var i = 0; i < above; i++)
             AttentionItem(
               id: 'server-$i',

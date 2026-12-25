@@ -115,7 +115,7 @@ void main() {
       itemId: 'spelling:old',
       kind: ReviewItemKind.spelling,
       quote: 'UL',
-      spelling: SpellingItem(termId: 'old', options: ['UL', 'URL']),
+      spelling: SpellingItem(options: ['UL', 'URL']),
     );
     await tester.pumpWidget(_host(provider, const ReviewItemDetail(item: old)));
     expect(find.text('“UL”'), findsOneWidget);

@@ -550,17 +550,11 @@ class CaptureController extends ChangeNotifier
     outcome.throwIfFailed();
   }
 
-  String? microphoneName;
-  double microphoneLevel = 0.0;
-
-  bool get outOfCredits => externalActions.isOutOfCredits ?? false;
-
   String? get topConversationId => externalActions.topConversationId;
 
   final FreemiumThresholdTracker _freemiumThreshold = FreemiumThresholdTracker();
 
   bool get freemiumThresholdReached => _freemiumThreshold.reached;
-  int get freemiumRemainingSeconds => _freemiumThreshold.remainingSeconds;
 
   /// Whether user needs to take action (e.g., setup on-device STT)
   bool get freemiumRequiresUserAction => _freemiumThreshold.requiresUserAction;
@@ -1686,12 +1680,6 @@ class CaptureController extends ChangeNotifier
 
   void setHasTranscripts(bool value) {
     hasTranscripts = value;
-    notifyListeners();
-  }
-
-  void setConversationCreating(bool value) {
-    Logger.debug('set Conversation creating $value');
-    // ConversationCreating = value;
     notifyListeners();
   }
 
@@ -3326,12 +3314,6 @@ class CaptureController extends ChangeNotifier
         },
       ),
     );
-    notifyListeners();
-  }
-
-  void clearTranscripts() {
-    segments = [];
-    hasTranscripts = false;
     notifyListeners();
   }
 
@@ -4998,7 +4980,6 @@ class CaptureController extends ChangeNotifier
         appSuspended: _appSuspended,
         policyMuted: _preferences.capturePolicy.muted,
         silencePaused: silencePaused,
-        uplinkSilenceExpired: _uplinkSilence.expired,
         paused: isPaused,
         batchModeEnabled: _preferences.batchModeEnabled,
         batchModeSuspendedForOnboarding: _preferences.batchModeSuspendedForOnboarding,

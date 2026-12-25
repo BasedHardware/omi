@@ -16,7 +16,6 @@ class OmiGlassOtaStatus {
 
   OmiGlassOtaStatus(this.statusCode, this.progress);
 
-  bool get isIdle => statusCode == otaStatusIdle;
   bool get isWifiConnecting => statusCode == otaStatusWifiConnecting;
   bool get isWifiConnected => statusCode == otaStatusWifiConnected;
   bool get isWifiFailed => statusCode == otaStatusWifiFailed;
@@ -28,8 +27,6 @@ class OmiGlassOtaStatus {
   bool get isInstallFailed => statusCode == otaStatusInstallFailed;
   bool get isRebooting => statusCode == otaStatusRebooting;
   bool get isError => statusCode == otaStatusError;
-
-  bool get isInProgress => isWifiConnecting || isWifiConnected || isDownloading || isInstalling;
 
   bool get isSuccess => isInstallComplete || isRebooting;
 
@@ -354,23 +351,6 @@ class OmiGlassConnection extends DeviceConnection {
     }
   }
 
-  /// Get current OTA status
-  Future<OmiGlassOtaStatus?> getOtaStatus() async {
-    try {
-      final data = await transport.readCharacteristic(omiGlassOtaServiceUuid, omiGlassOtaControlCharacteristicUuid);
-
-      if (data.length >= 2) {
-        return OmiGlassOtaStatus(data[0], data[1]);
-      } else if (data.isNotEmpty) {
-        return OmiGlassOtaStatus(data[0], 0);
-      }
-      return null;
-    } catch (e) {
-      Logger.debug('OmiGlassConnection: Error getting OTA status: $e');
-      return null;
-    }
-  }
-
   /// Subscribe to OTA status updates
   Future<StreamSubscription?> subscribeToOtaStatus({
     required void Function(OmiGlassOtaStatus status) onStatusReceived,
@@ -465,25 +445,6 @@ class OmiGlassConnection extends DeviceConnection {
   // ==========================================================================
   // Image Stream Methods (OmiGlass has camera)
   // ==========================================================================
-
-  Future<StreamSubscription?> performGetBleImageBytesListener({
-    required void Function(List<int>) onImageBytesReceived,
-  }) async {
-    try {
-      final stream = transport.getCharacteristicStream(omiServiceUuid, imageDataStreamCharacteristicUuid);
-
-      final subscription = stream.listen((value) {
-        if (value.isNotEmpty) {
-          onImageBytesReceived(value);
-        }
-      });
-
-      return subscription;
-    } catch (e) {
-      Logger.debug('OmiGlassConnection: Error setting up image listener: $e');
-      return null;
-    }
-  }
 
   // ==========================================================================
   // Abstract Method Implementations (stubs for unsupported features)
@@ -656,12 +617,6 @@ class OmiGlassConnection extends DeviceConnection {
       Logger.debug('OmiGlassConnection: Error setting up image listener: $e');
       return null;
     }
-  }
-
-  @override
-  Future<StreamSubscription<List<int>>?> performGetAccelListener({void Function(int)? onAccelChange}) async {
-    // OmiGlass doesn't have accelerometer
-    return null;
   }
 
   @override

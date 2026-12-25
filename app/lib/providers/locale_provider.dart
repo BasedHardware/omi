@@ -8,7 +8,6 @@ class LocaleProvider extends ChangeNotifier {
   static const String _localeKey = 'app_locale';
 
   Locale? _locale;
-  bool _initialized = false;
 
   LocaleProvider() {
     _loadSavedLocale();
@@ -16,8 +15,6 @@ class LocaleProvider extends ChangeNotifier {
 
   /// The current app locale. If null, the app uses the system locale.
   Locale? get locale => _locale;
-
-  bool get isInitialized => _initialized;
 
   Future<void> _loadSavedLocale() async {
     final prefs = await SharedPreferences.getInstance();
@@ -35,7 +32,6 @@ class LocaleProvider extends ChangeNotifier {
       // Save the default choice so it persists as an explicit selection
       await prefs.setString(_localeKey, _locale!.languageCode);
     }
-    _initialized = true;
     notifyListeners();
   }
 

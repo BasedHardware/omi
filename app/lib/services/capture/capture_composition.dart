@@ -89,14 +89,6 @@ class CaptureDependencies {
     this.pendantReconnectBlocked,
     this.excludeSpeaker,
   });
-  @Deprecated('Conversation capture uses wearable audio.')
-  IMicRecorderService get phoneMic => throw UnsupportedError('Phone conversation capture was removed');
-
-  @Deprecated('Query the wearable capture capability instead.')
-  bool get batchSupported => throw UnsupportedError('Phone batch capture was removed');
-
-  @Deprecated('Conversation capture uses wearable audio.')
-  Future<bool> Function() get microphonePermission => throw UnsupportedError('Phone conversation capture was removed');
 
   final Future<DeviceConnection?> Function(String) ensureDeviceConnection;
   final Future<void> Function(String deviceId)? pendantReconnect;
@@ -119,10 +111,9 @@ class CaptureDependencies {
   final Future<bool> Function(String conversationId, List<String> segmentIds)? excludeSpeaker;
 }
 
-/// Production must use this exact constructor path too. No test-only subclass.
-/// Owner/device-lookup stay on [CaptureDependencies] for later cuts; this step
-/// forwards every seam CaptureController already accepts. The app tree
-/// constructs capture only through [composeProductionCaptureProvider].
+/// Builds capture from injected dependencies, for tests. Forwards every seam
+/// CaptureController accepts. The app tree constructs capture only through
+/// [composeProductionCaptureProvider].
 CaptureProvider composeCaptureProvider(CaptureDependencies dependencies) => CaptureProvider(
       walService: dependencies.wal,
       authBoundary: dependencies.auth,

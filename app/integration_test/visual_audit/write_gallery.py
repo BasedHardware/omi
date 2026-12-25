@@ -3,7 +3,7 @@
 
 Usage: write_gallery.py OUT_DIR --command "..." [--base-sha SHA] --head-sha SHA
 Each side directory holds scenarios.json (what that revision's suite was asked for), frames.json
-(what was captured), source.json (the revision and suite) and the PNGs. A scenario one side's suite
+(what was captured), source.json (the revision) and the PNGs. A scenario one side's suite
 does not have "did not exist" there; one it has but did not capture "failed".
 """
 import argparse
@@ -52,13 +52,13 @@ def main() -> int:
                 bucket.append(name)
 
     md = ['# Visual audit', '', f'Command: `{args.command}`', '']
-    md += ['| Side | Revision | Commit | Suite | Captured (UTC) | Scenarios captured |',
-           '| --- | --- | --- | --- | --- | --- |']
+    md += ['| Side | Revision | Commit | Captured (UTC) | Scenarios captured |',
+           '| --- | --- | --- | --- | --- |']
     for side, data in sides.items():
         src, times = data['source'], data['times']
         captured = {f['scenario'] for f in data['frames'].values()}
         span = f'{times[0]} to {times[-1]}' if times else 'nothing captured'
-        md.append(f"| {side} | `{src.get('rev', '?')}` | `{src.get('sha', '?')}` | {src.get('suite', 'current')} | {span} | "
+        md.append(f"| {side} | `{src.get('rev', '?')}` | `{src.get('sha', '?')}` | {span} | "
                   f'{len(captured)} of {len(data["scenarios"])} |')
     md += ['', 'Screenshots stay outside Git. Headless widget captures of production pages with synthetic',
            'local state at 390x844 logical px, 2x; not an installed app (see app/e2e/SKILL.md, "Visual audit").', '']
@@ -97,7 +97,7 @@ def main() -> int:
 
     heads = ''.join(
         f"<li><b>{side}</b> <code>{html.escape(str(d['source'].get('sha', '?')))}</code> "
-        f"({html.escape(str(d['source'].get('rev', '?')))}, suite {html.escape(str(d['source'].get('suite', 'current')))}), captured {html.escape(d['times'][0] if d['times'] else 'nothing')}</li>"
+        f"({html.escape(str(d['source'].get('rev', '?')))}), captured {html.escape(d['times'][0] if d['times'] else 'nothing')}</li>"
         for side, d in sides.items())
     (out / 'gallery.html').write_text(f'''<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Visual audit</title>

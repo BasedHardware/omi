@@ -22,7 +22,6 @@ ServerConversation _c(String id, DateTime startedAt, {bool discarded = false}) =
 DailySummary _recap(String date) => DailySummary(
       id: 'r-$date',
       date: date,
-      createdAt: DateTime(2026, 12, 1),
       headline: 'Invented headline $date',
       overview: '',
       stats: DayStats(totalConversations: 2),
@@ -42,16 +41,6 @@ void main() {
 
   test('heat levels: none, light, medium, busy', () {
     expect([0, 1, 2, 3, 5, 6, 40].map(heatLevel), [0, 1, 1, 2, 2, 3, 3]);
-  });
-
-  test('counts conversations per local start day, leaving out discarded ones', () {
-    final counts = conversationCountsByDay([
-      _c('a', DateTime(2026, 12, 3, 9)),
-      _c('b', DateTime(2026, 12, 3, 23, 59)),
-      _c('c', DateTime(2026, 12, 4, 0, 1)),
-      _c('d', DateTime(2026, 12, 4, 10), discarded: true),
-    ]);
-    expect(counts, {DateTime(2026, 12, 3): 2, DateTime(2026, 12, 4): 1});
   });
 
   group('month selection', () {
@@ -137,7 +126,6 @@ void main() {
     final rewritten = DailySummary(
       id: 'r-2026-12-04',
       date: '2026-12-04',
-      createdAt: DateTime(2026, 12, 4, 22),
       headline: 'Rewritten headline',
       overview: '',
       stats: DayStats(totalConversations: 3),

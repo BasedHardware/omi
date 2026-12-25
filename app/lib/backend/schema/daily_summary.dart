@@ -9,25 +9,18 @@ import 'package:omi/backend/schema/memory_review.dart';
 
 class ActionItemSummary {
   final String description;
-  final String priority; // high, medium, low
   final String? sourceConversationId;
   final bool completed;
 
   ActionItemSummary({
     required this.description,
-    this.priority = 'medium',
     this.sourceConversationId,
     this.completed = false,
   });
 
-  factory ActionItemSummary.fromJson(Map<String, dynamic> json) {
-    return ActionItemSummary.fromGenerated(wire.GeneratedDailySummaryActionItem.fromJson(json));
-  }
-
   factory ActionItemSummary.fromGenerated(wire.GeneratedDailySummaryActionItem generated) {
     return ActionItemSummary(
       description: generated.description ?? '',
-      priority: generated.priority ?? 'medium',
       sourceConversationId: generated.sourceConversationId,
       completed: generated.completed ?? false,
     );
@@ -41,10 +34,6 @@ class TopicHighlight {
   final List<String> conversationIds;
 
   TopicHighlight({required this.topic, required this.emoji, required this.summary, this.conversationIds = const []});
-
-  factory TopicHighlight.fromJson(Map<String, dynamic> json) {
-    return TopicHighlight.fromGenerated(wire.GeneratedDailySummaryTopicHighlight.fromJson(json));
-  }
 
   factory TopicHighlight.fromGenerated(wire.GeneratedDailySummaryTopicHighlight generated) {
     return TopicHighlight(
@@ -62,10 +51,6 @@ class UnresolvedQuestion {
 
   UnresolvedQuestion({required this.question, this.conversationId});
 
-  factory UnresolvedQuestion.fromJson(Map<String, dynamic> json) {
-    return UnresolvedQuestion.fromGenerated(wire.GeneratedDailySummaryUnresolvedQuestion.fromJson(json));
-  }
-
   factory UnresolvedQuestion.fromGenerated(wire.GeneratedDailySummaryUnresolvedQuestion generated) {
     return UnresolvedQuestion(question: generated.question ?? '', conversationId: generated.conversationId);
   }
@@ -76,10 +61,6 @@ class DecisionMade {
   final String? conversationId;
 
   DecisionMade({required this.decision, this.conversationId});
-
-  factory DecisionMade.fromJson(Map<String, dynamic> json) {
-    return DecisionMade.fromGenerated(wire.GeneratedDailySummaryDecisionMade.fromJson(json));
-  }
 
   factory DecisionMade.fromGenerated(wire.GeneratedDailySummaryDecisionMade generated) {
     return DecisionMade(decision: generated.decision ?? '', conversationId: generated.conversationId);
@@ -92,10 +73,6 @@ class KnowledgeNugget {
 
   KnowledgeNugget({required this.insight, this.conversationId});
 
-  factory KnowledgeNugget.fromJson(Map<String, dynamic> json) {
-    return KnowledgeNugget.fromGenerated(wire.GeneratedDailySummaryKnowledgeNugget.fromJson(json));
-  }
-
   factory KnowledgeNugget.fromGenerated(wire.GeneratedDailySummaryKnowledgeNugget generated) {
     return KnowledgeNugget(insight: generated.insight ?? '', conversationId: generated.conversationId);
   }
@@ -106,9 +83,7 @@ class DayStats {
   final int totalDurationMinutes; // Excluding discarded
   final int actionItemsCount;
   final int? memoriesCreated;
-  final int? actionItemsCreated;
   final int? watchingMinutes;
-  final int? proactiveMoments;
 
   /// Mac screen estimate per clock hour of the recap window. Empty on older recaps.
   final List<HourMinutes> watchingByHour;
@@ -118,15 +93,9 @@ class DayStats {
     this.totalDurationMinutes = 0,
     this.actionItemsCount = 0,
     this.memoriesCreated,
-    this.actionItemsCreated,
     this.watchingMinutes,
-    this.proactiveMoments,
     this.watchingByHour = const [],
   });
-
-  factory DayStats.fromJson(Map<String, dynamic> json) {
-    return DayStats.fromGenerated(wire.GeneratedDailySummaryDayStats.fromJson(json));
-  }
 
   factory DayStats.fromGenerated(wire.GeneratedDailySummaryDayStats generated) {
     return DayStats(
@@ -134,9 +103,7 @@ class DayStats {
       totalDurationMinutes: generated.totalDurationMinutes ?? 0,
       actionItemsCount: generated.actionItemsCount ?? 0,
       memoriesCreated: generated.memoriesCreated,
-      actionItemsCreated: generated.actionItemsCreated,
       watchingMinutes: generated.watchingMinutes,
-      proactiveMoments: generated.proactiveMoments,
       watchingByHour: generated.watchingByHour
               ?.where((h) => h.hour != null)
               .map((h) => HourMinutes(hour: h.hour!.toLocal(), minutes: h.minutes ?? 0))
@@ -167,10 +134,6 @@ class LocationPin {
   final String? time;
 
   LocationPin({required this.latitude, required this.longitude, this.address, this.conversationId, this.time});
-
-  factory LocationPin.fromJson(Map<String, dynamic> json) {
-    return LocationPin.fromGenerated(wire.GeneratedDailySummaryLocationPin.fromJson(json));
-  }
 
   factory LocationPin.fromGenerated(wire.GeneratedDailySummaryLocationPin generated) {
     return LocationPin(
@@ -220,11 +183,6 @@ class RecapConversationRef {
 class DailySummary {
   final String id;
   final String date; // YYYY-MM-DD
-  final DateTime createdAt;
-
-  /// False when the server sent no creation time and [createdAt] is the parse time: it moves on
-  /// every fetch, so it must not be read as when the recap arrived.
-  final bool createdAtKnown;
 
   // Headline & Overview
   final String headline;
@@ -260,8 +218,6 @@ class DailySummary {
   DailySummary({
     required this.id,
     required this.date,
-    required this.createdAt,
-    this.createdAtKnown = true,
     required this.headline,
     required this.overview,
     this.dayEmoji = '📅',
@@ -287,8 +243,6 @@ class DailySummary {
       return DailySummary(
         id: '',
         date: '',
-        createdAt: DateTime.now(),
-        createdAtKnown: false,
         headline: 'Your Day in Review',
         overview: '',
         dayEmoji: '📅',
@@ -301,8 +255,6 @@ class DailySummary {
     return DailySummary(
       id: generated.id ?? '',
       date: generated.date ?? '',
-      createdAt: createdAt ?? generated.createdAt ?? DateTime.now(),
-      createdAtKnown: createdAt != null || generated.createdAt != null,
       headline: generated.headline ?? 'Your Day in Review',
       overview: generated.overview ?? '',
       dayEmoji: generated.dayEmoji ?? '📅',

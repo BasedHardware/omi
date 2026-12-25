@@ -155,8 +155,7 @@ void main() {
             deviceServiceReady: true,
             callActive: false,
             deviceRecording: true,
-            micCapturing: false,
-            uplinkSilenceExpired: true));
+            micCapturing: false));
     expect(transition.state, same(state));
     expect(transition.effects, isEmpty);
   });

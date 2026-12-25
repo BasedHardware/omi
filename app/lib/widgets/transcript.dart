@@ -1712,57 +1712,6 @@ class _TranscriptWidgetState extends State<TranscriptWidget> {
   }
 }
 
-class LiteTranscriptWidget extends StatelessWidget {
-  final List<TranscriptSegment> segments;
-
-  const LiteTranscriptWidget({super.key, required this.segments});
-
-  static String? _processText(List<TranscriptSegment> segments) {
-    if (segments.isEmpty) return null;
-
-    var text = getLastTranscript(segments, maxCount: 70, includeTimestamps: false);
-    text = text.replaceAll(RegExp(r"\s+|\n+"), " ");
-    // Ellipsis at the start: there is more before.
-    return '…$text';
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final processedText = _processText(segments);
-    if (processedText == null) {
-      return const SizedBox.shrink();
-    }
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(7, 0, 8, 0),
-      child: Text(
-        processedText,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: OmiType.footnote.copyWith(color: OmiColors.textTertiary, height: 1.3),
-        textAlign: TextAlign.right,
-      ),
-    );
-  }
-}
-
-String getLastTranscript(
-  List<TranscriptSegment> transcriptSegments, {
-  int? maxCount,
-  bool generate = false,
-  bool includeTimestamps = true,
-}) {
-  // Only the last 50 segments are rendered, but speakers are numbered across the whole
-  // conversation so "Speaker 2" here is "Speaker 2" everywhere else.
-  var transcript = TranscriptSegment.segmentsAsString(
-    transcriptSegments.sublist(transcriptSegments.length >= 50 ? transcriptSegments.length - 50 : 0),
-    includeTimestamps: includeTimestamps,
-    numberingSegments: transcriptSegments,
-  );
-  if (maxCount != null) transcript = transcript.substring(max(transcript.length - maxCount, 0));
-  return tryDecodingText(transcript);
-}
-
 // Cache for decoded text
 final Map<String, String> _decodedTextCache = {};
 

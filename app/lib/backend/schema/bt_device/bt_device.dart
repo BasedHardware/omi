@@ -110,14 +110,6 @@ enum BleAudioCodec {
     return estimatedBytesPerSecond(sampleRate: sampleRate, channels: channels) * seconds;
   }
 
-  /// Check if this codec is supported for custom STT providers
-  bool get isCustomSttSupported {
-    return this == BleAudioCodec.pcm8 ||
-        this == BleAudioCodec.pcm16 ||
-        this == BleAudioCodec.opus ||
-        this == BleAudioCodec.opusFS320;
-  }
-
   /// Get a user-friendly description of why custom STT isn't supported
   String get customSttUnsupportedReason {
     switch (this) {
@@ -191,23 +183,6 @@ int mapCodecToSampleRate(BleAudioCodec codec) {
   }
 }
 
-int mapCodecToBitDepth(BleAudioCodec codec) {
-  switch (codec) {
-    case BleAudioCodec.opusFS320:
-      return 16;
-    case BleAudioCodec.opus:
-      return 16;
-    case BleAudioCodec.pcm16:
-      return 16;
-    case BleAudioCodec.pcm8:
-      return 8;
-    case BleAudioCodec.lc3FS1030:
-      return 16;
-    default:
-      return 16;
-  }
-}
-
 enum DeviceType { omi, openglass, appleWatch, plaud, bee, fieldy, friendPendant, limitless, raybanMeta }
 
 extension DeviceTypeAnalytics on DeviceType {
@@ -257,8 +232,6 @@ DeviceType _deviceTypeFromJson(dynamic raw) {
   }
   return DeviceType.values.firstWhere((e) => e.name == name, orElse: () => DeviceType.omi);
 }
-
-Map<String, DeviceType> cachedDevicesMap = {};
 
 class BtDevice {
   String name;
@@ -356,13 +329,6 @@ class BtDevice {
       manufacturerName: manufacturerName ?? _manufacturerName,
       serialNumber: serialNumber ?? _serialNumber,
     );
-  }
-
-  Future updateDeviceInfo(DeviceConnection? conn) async {
-    if (conn == null) {
-      return this;
-    }
-    return await getDeviceInfo(conn);
   }
 
   Future<BtDevice> getDeviceInfo(DeviceConnection? conn) async {

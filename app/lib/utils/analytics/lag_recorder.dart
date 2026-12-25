@@ -81,8 +81,6 @@ class LagRecorder {
   Stopwatch? _watchdogClock;
   int _tapGeneration = 0;
 
-  String get surface => _surface;
-
   /// Input callbacks return at once unless capture is on (Debug logs). The
   /// owning [MobilePerformanceTelemetry] sets this with the watchdog.
   bool get active => _active;

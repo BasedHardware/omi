@@ -244,7 +244,6 @@ class DeviceProvider extends ChangeNotifier implements IDeviceServiceSubsciption
   // Current and latest firmware versions for UI display
   String get currentFirmwareVersion => pairedDevice?.firmwareRevision ?? 'Unknown';
   String _latestFirmwareVersion = '';
-  String get latestFirmwareVersion => _latestFirmwareVersion;
 
   // Latest stable firmware version (for rollback comparison)
   String _latestStableFirmwareVersion = '';

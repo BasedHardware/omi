@@ -132,11 +132,6 @@ class ActionItemsProvider extends ChangeNotifier {
   DateTime? _startDate;
   DateTime? _endDate;
 
-  // Debounce mechanism for refresh
-  Timer? _refreshDebounceTimer;
-  DateTime? _lastRefreshTime;
-  static const Duration _refreshCooldown = Duration(seconds: 30);
-
   // Debounced persistence for sort order and indent level
   final Map<String, int> _pendingSortUpdates = {};
   final Map<String, int> _pendingIndentUpdates = {};
@@ -220,8 +215,6 @@ class ActionItemsProvider extends ChangeNotifier {
   int get selectedCount => _selectedItems.length;
   bool get hasSelection => _selectedItems.isNotEmpty;
 
-  // Search getters
-  String get searchQuery => _searchQuery;
   bool get isSearching => _searchQuery.isNotEmpty;
 
   /// Items matching the active search query, or all items when no query is set.
@@ -238,51 +231,6 @@ class ActionItemsProvider extends ChangeNotifier {
   int? get unresolvedTaskCount {
     if (!_loadedPageSetComplete || _hasMore || hasActiveFilter || _isLoading || _isFetching) return null;
     return _actionItems.where((item) => !item.completed).length;
-  }
-
-  List<ActionItemWithMetadata> get completedItems => _actionItems.where((item) => item.completed == true).toList();
-
-  // New categorization with 3-day cutoff for tabs
-  List<ActionItemWithMetadata> get todoItems {
-    final now = DateTime.now();
-    final threeDaysAgo = now.subtract(const Duration(days: 3));
-
-    return _actionItems.where((item) {
-      if (item.completed) return false;
-
-      // Check if within 3 days based on due_at or created_at
-      if (item.dueAt != null) {
-        return item.dueAt!.isAfter(threeDaysAgo) || item.dueAt!.isAtSameMomentAs(threeDaysAgo);
-      } else if (item.createdAt != null) {
-        return item.createdAt!.isAfter(threeDaysAgo) || item.createdAt!.isAtSameMomentAs(threeDaysAgo);
-      }
-
-      // If no dates, include in To Do by default
-      return true;
-    }).toList();
-  }
-
-  List<ActionItemWithMetadata> get doneItems {
-    return _actionItems.where((item) => item.completed == true).toList();
-  }
-
-  List<ActionItemWithMetadata> get snoozedItems {
-    final now = DateTime.now();
-    final threeDaysAgo = now.subtract(const Duration(days: 3));
-
-    return _actionItems.where((item) {
-      if (item.completed) return false;
-
-      // Check if past 3 days based on due_at or created_at
-      if (item.dueAt != null) {
-        return item.dueAt!.isBefore(threeDaysAgo);
-      } else if (item.createdAt != null) {
-        return item.createdAt!.isBefore(threeDaysAgo);
-      }
-
-      // If no dates, don't include in snoozed
-      return false;
-    }).toList();
   }
 
   Future<void> _preload() async {
@@ -370,11 +318,6 @@ class ActionItemsProvider extends ChangeNotifier {
       // Clear old prefs after migration
       SharedPreferencesUtil().taskCategoryOrder = {};
     }
-  }
-
-  void setLoading(bool value) {
-    _isLoading = value;
-    notifyListeners();
   }
 
   void setFetching(bool value) {
@@ -825,67 +768,6 @@ class ActionItemsProvider extends ChangeNotifier {
     }
   }
 
-  Future<int> clearTodayDeadlinesForIncompleteTasks() async {
-    final generation = _sessionGeneration;
-    final now = DateTime.now();
-    final startOfTomorrow = DateTime(now.year, now.month, now.day + 1);
-
-    final itemsToClear = _actionItems.where((item) {
-      final dueAt = item.dueAt;
-      if (item.completed || dueAt == null) return false;
-      // Keep clean behavior aligned with the tasks listed under "Today" in UI.
-      return dueAt.isBefore(startOfTomorrow);
-    }).toList();
-
-    if (itemsToClear.isEmpty) return 0;
-
-    final originalItemsById = <String, ActionItemWithMetadata>{};
-    for (final item in itemsToClear) {
-      final index = _actionItems.indexWhere((i) => i.id == item.id);
-      if (index != -1) {
-        originalItemsById[item.id] = _actionItems[index];
-        _actionItems[index] = _actionItems[index].copyWith(dueAt: null);
-      }
-    }
-    notifyListeners();
-
-    int successCount = 0;
-    for (final item in itemsToClear) {
-      try {
-        final updatedItem = await _updateDueDateRequest(item.id, clearDueAt: true);
-        if (generation != _sessionGeneration) return successCount;
-
-        final index = _actionItems.indexWhere((i) => i.id == item.id);
-        if (updatedItem != null) {
-          if (index != -1) {
-            _actionItems[index] = updatedItem;
-          }
-          SiriIntegration.current.queueUpsertTasks([updatedItem]);
-          _reminders.sync([updatedItem]);
-          successCount++;
-        } else if (index != -1) {
-          final originalItem = originalItemsById[item.id];
-          if (originalItem != null) {
-            _actionItems[index] = originalItem;
-          }
-        }
-      } catch (e) {
-        if (generation != _sessionGeneration) return successCount;
-        final index = _actionItems.indexWhere((i) => i.id == item.id);
-        if (index != -1) {
-          final originalItem = originalItemsById[item.id];
-          if (originalItem != null) {
-            _actionItems[index] = originalItem;
-          }
-        }
-        Logger.debug('Error clearing today deadline for item ${item.id}: $e');
-      }
-    }
-
-    notifyListeners();
-    return successCount;
-  }
-
   Future<bool> deleteActionItem(ActionItemWithMetadata item) async {
     final generation = _sessionGeneration;
 
@@ -1235,14 +1117,6 @@ class ActionItemsProvider extends ChangeNotifier {
     }
   }
 
-  void updateItemSortOrder(String id, int sortOrder) {
-    _updateItemInPlace(id, sortOrder: sortOrder);
-    _pendingSortUpdates[id] = sortOrder;
-    notifyListeners();
-    _sortDebounce?.cancel();
-    _sortDebounce = Timer(const Duration(milliseconds: 500), _flushSortUpdates);
-  }
-
   void updateItemIndentLevel(String id, int indentLevel) {
     _updateItemInPlace(id, indentLevel: indentLevel);
     _pendingIndentUpdates[id] = indentLevel;
@@ -1337,24 +1211,7 @@ class ActionItemsProvider extends ChangeNotifier {
     _listViewState = const ApiViewState(phase: ApiViewPhase.data);
   }
 
-  Future<void> refreshActionItems() async {
-    final now = DateTime.now();
-    if (_lastRefreshTime != null && now.difference(_lastRefreshTime!) < _refreshCooldown) {
-      Logger.debug('Skipping action items refresh - too soon since last refresh');
-      return;
-    }
-
-    _refreshDebounceTimer?.cancel();
-    _refreshDebounceTimer = Timer(const Duration(milliseconds: 500), () {
-      _lastRefreshTime = DateTime.now();
-      _fetchNewActionItems();
-    });
-  }
-
-  /// Force refresh bypassing debounce
   Future<void> forceRefreshActionItems() async {
-    _refreshDebounceTimer?.cancel();
-    _lastRefreshTime = DateTime.now();
     await Future.wait([_fetchNewActionItems(), if (suggestions != null) suggestions!.load()]);
   }
 
@@ -1397,37 +1254,10 @@ class ActionItemsProvider extends ChangeNotifier {
     }
   }
 
-  void deselectItem(String itemId) {
-    if (_selectedItems.contains(itemId)) {
-      _selectedItems.remove(itemId);
-      notifyListeners();
-    }
-  }
-
   void selectAllItems(Iterable<ActionItemWithMetadata> items) {
     _selectedItems
       ..clear()
       ..addAll(items.map((i) => i.id));
-    notifyListeners();
-  }
-
-  void selectAllItemsFromTab(int tabIndex) {
-    _selectedItems.clear();
-    List<ActionItemWithMetadata> itemsToSelect = [];
-
-    switch (tabIndex) {
-      case 0:
-        itemsToSelect = todoItems;
-        break;
-      case 1:
-        itemsToSelect = doneItems;
-        break;
-      case 2:
-        itemsToSelect = snoozedItems;
-        break;
-    }
-
-    _selectedItems.addAll(itemsToSelect.map((i) => i.id));
     notifyListeners();
   }
 
@@ -1736,7 +1566,6 @@ class ActionItemsProvider extends ChangeNotifier {
     _disposed = true;
     suggestions?.removeListener(notifyListeners);
     suggestions?.dispose();
-    _refreshDebounceTimer?.cancel();
     _sortDebounce?.cancel();
     _indentDebounce?.cancel();
     _flushSortUpdates();

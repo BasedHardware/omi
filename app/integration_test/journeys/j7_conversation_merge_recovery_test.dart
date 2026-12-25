@@ -68,9 +68,7 @@ void main() {
         page: Scaffold(
             body: Consumer<ConversationProvider>(
                 builder: (_, p, __) => ListView(children: [
-                      for (final c in p.conversations)
-                        ConversationListItem(
-                            conversation: c, conversationIdx: 0, date: conversationLocalDayKey(c.createdAt))
+                      for (final c in p.conversations) ConversationListItem(conversation: c, conversationIdx: 0)
                     ]))),
         providers: [ChangeNotifierProvider<ConversationProvider>.value(value: reopened)]);
     await tester.pump();
@@ -161,9 +159,7 @@ void main() {
           page: Scaffold(
               body: Consumer<ConversationProvider>(
                   builder: (_, p, __) => ListView(children: [
-                        for (final c in p.conversations)
-                          ConversationListItem(
-                              conversation: c, conversationIdx: 0, date: conversationLocalDayKey(c.createdAt))
+                        for (final c in p.conversations) ConversationListItem(conversation: c, conversationIdx: 0)
                       ]))),
           providers: [ChangeNotifierProvider<ConversationProvider>.value(value: provider)]);
       await tester.pump();

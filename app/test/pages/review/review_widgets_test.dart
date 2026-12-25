@@ -17,7 +17,7 @@ import 'package:omi/ui/ui.dart';
 const _task = ReviewItem(
   itemId: 'task:c1',
   kind: ReviewItemKind.task,
-  task: TaskItem(candidateId: 'c1', description: 'Send the signed SOW'),
+  task: TaskItem(description: 'Send the signed SOW'),
 );
 
 const _speaker = ReviewItem(
@@ -27,7 +27,6 @@ const _speaker = ReviewItem(
   speaker: SpeakerItem(
     promptId: 'p1',
     conversationId: 'c9',
-    conversationTitle: 'Sync',
     start: 0,
     end: 5,
     candidates: [PersonRef(personId: 'bela', name: 'Béla')],

@@ -52,7 +52,6 @@ DailySummary _summary() {
   return DailySummary(
     id: 'recap-2026-12-03',
     date: '2026-12-03',
-    createdAt: end,
     headline: 'Bench day and the recap fix',
     dayEmoji: '🧭',
     overview: 'Morning on the CV1 bench, afternoon on recap timing. Two decisions, three open tasks.',

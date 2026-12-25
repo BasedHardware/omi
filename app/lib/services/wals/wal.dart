@@ -518,8 +518,6 @@ class Wal implements CustodyIndexRow {
     _viewChanged();
   }
 
-  SyncMethod syncMethod = SyncMethod.ble;
-
   int _frameSize = 160;
   int get frameSize => _frameSize;
   set frameSize(int value) {

@@ -38,9 +38,6 @@ enum MemoryLayer {
     }
     return null;
   }
-
-  /// Reversible alias during WS-G client rename (Wave 36).
-  static MemoryLayer? tierTryParse(String? raw) => tryParse(raw);
 }
 
 // Maps legacy category strings to new categories

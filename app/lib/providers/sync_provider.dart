@@ -248,10 +248,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     if (_notifyDeferred) notifyListeners();
   }
 
-  // Storage filter
-  WalStorage? _storageFilter;
-  WalStorage? get storageFilter => _storageFilter;
-
   // Status filter (used by SyncPage)
   WalStatusFilter _statusFilter = WalStatusFilter.pending;
   WalStatusFilter get statusFilter => _statusFilter;
@@ -271,7 +267,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   int get corruptedStatusCount => derivedWals.corruptedCount;
 
   bool get isRateLimited => SyncRateLimiter.instance.isLimited;
-  DateTime? get rateLimitedUntil => SyncRateLimiter.instance.until;
   RateLimitReason? get rateLimitReason => SyncRateLimiter.instance.reason;
 
   List<Wal> get filteredByStatusWals {
@@ -389,41 +384,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
     return displaySortedWals.where(keep).toList();
   }
 
-  List<Wal> get filteredWals {
-    if (_storageFilter == null) {
-      return _allWals;
-    }
-
-    // SD Card filter: show WALs on SD card OR transferred from SD card
-    if (_storageFilter == WalStorage.sdcard) {
-      return _allWals
-          .where((wal) => wal.storage == WalStorage.sdcard || wal.originalStorage == WalStorage.sdcard)
-          .toList();
-    }
-
-    // Flash Page filter: show WALs on flash page OR transferred from flash page
-    if (_storageFilter == WalStorage.flashPage) {
-      return _allWals
-          .where((wal) => wal.storage == WalStorage.flashPage || wal.originalStorage == WalStorage.flashPage)
-          .toList();
-    }
-
-    // Phone filter: show WALs on phone that are NOT originally from SD card or flash page
-    if (_storageFilter == WalStorage.disk || _storageFilter == WalStorage.mem) {
-      return _allWals
-          .where(
-            (wal) =>
-                (wal.storage == WalStorage.disk || wal.storage == WalStorage.mem) &&
-                wal.originalStorage != WalStorage.sdcard &&
-                wal.originalStorage != WalStorage.flashPage,
-          )
-          .toList();
-    }
-
-    // Other filters
-    return _allWals.where((wal) => wal.storage == _storageFilter).toList();
-  }
-
   // Sync state
   SyncState _syncState = const SyncState();
   SyncState get syncState => _syncState;
@@ -470,7 +430,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
   // Backward compatibility getters
   bool get isSyncing => _syncState.isSyncing;
   bool get syncCompleted => _syncState.isCompleted;
-  bool get isFetchingConversations => _syncState.isFetchingConversations;
   double get walsSyncedProgress => _syncState.progress;
   double? get syncSpeedKBps => _syncState.speedKBps;
   List<SyncedConversationPointer> get syncedConversationsPointers {
@@ -479,7 +438,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
 
   String? get syncError => _syncState.errorMessage;
   Wal? get failedWal => _syncState.failedWal;
-  SyncMethod? get currentSyncMethod => _syncState.syncMethod;
 
   // Flash page (Limitless) sync state
   bool get isFlashPageSyncing => _walService.getSyncs().isFlashPageSyncing;
@@ -1590,20 +1548,6 @@ class SyncProvider extends ChangeNotifier implements IWalServiceListener, IWalSy
       return;
     }
     await syncWals();
-  }
-
-  void clearSyncResult() {
-    _updateSyncState(_syncState.toIdle());
-  }
-
-  void setStorageFilter(WalStorage? filter) {
-    _storageFilter = filter;
-    notifyListeners();
-  }
-
-  void clearStorageFilter() {
-    _storageFilter = null;
-    notifyListeners();
   }
 
   Future<void> _processConversationResults(SyncLocalFilesResponse result, int generation) async {

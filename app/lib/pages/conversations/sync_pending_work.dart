@@ -15,17 +15,11 @@ import 'package:omi/providers/sync_provider.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
 import 'package:omi/services/wals/sync_rate_limiter.dart' show RateLimitReason;
 import 'package:omi/services/wals/wal.dart';
-import 'package:omi/services/wals/wal_derived_views.dart';
 import 'package:omi/ui/ui.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/utils/sync/auto_upload_gate.dart';
 import 'package:omi/utils/sync/offline_sync_amounts.dart';
-
-/// Pending audio at or above this reads as "catching up" on Home instead of a
-/// count of conversations: a long backlog is normal after a day off the phone,
-/// and an hour figure on Home reads as a problem.
-const int largeSyncBacklogSeconds = 30 * 60;
 
 /// The short reason a refused recording shows, shared by On the Way rows and
 /// the Offline Sync pages. A server refusal names which refusal it was; a
@@ -90,8 +84,6 @@ abstract final class SyncPendingWork {
 
   static bool hasServerJobs(SyncProvider p) => hasUploadedJobs(p) || p.syncState.isProcessing;
 
-  static bool shouldShow(SyncProvider p) => hasServerJobs(p) || p.derivedWals.pendingWork.isNotEmpty;
-
   /// Ids of device recordings whose phone copy already moved on: lagging
   /// bookkeeping, not audio still on the device.
   static Set<String> hiddenDeviceTwinIds(List<Wal> wals) => wals
@@ -99,24 +91,10 @@ abstract final class SyncPendingWork {
       .map((w) => w.id)
       .toSet();
 
-  /// Recordings uploaded and being transcribed on the server.
-  static List<Wal> uploaded(SyncProvider p) =>
-      p.derivedWals.pendingWork.where((w) => w.status == WalStatus.uploaded).toList(growable: false);
-
-  /// Recordings still on the device or the phone, waiting for or in a sync.
-  static List<Wal> syncing(SyncProvider p) =>
-      p.derivedWals.pendingWork.where((w) => w.status == WalStatus.miss).toList(growable: false);
-
-  /// The rows [syncing] lists, from any ordering of the inventory: the device
-  /// card reads the unsorted index and must show exactly what On the Way shows.
-  static List<Wal> syncingOf(List<Wal> wals) => pendingSyncRows(wals);
-
   static bool needsAttention(WalSyncDisplayState s) => isAttentionSyncState(s);
 
   /// Recordings the server refused or that ran out of retries; the Offline Sync page owns them.
   static List<Wal> attention(SyncProvider p) => p.attentionWals;
-
-  static bool isLargeBacklog(SyncProvider p) => p.derivedWals.pendingSeconds >= largeSyncBacklogSeconds;
 
   /// Where the pending work is right now, in one short line.
   static String stageLabel(SyncProvider p, AppLocalizations l) => stageLabelFor(

@@ -342,7 +342,6 @@ class _ConversationsWithTasksPageState extends State<ConversationsWithTasksPage>
           return ConversationListItem(
             key: ValueKey('task_conversation_${row.id}'),
             conversation: row,
-            date: row.createdAt,
             conversationIdx: index,
             allowSelection: false,
             hasLinkedTasks: true,

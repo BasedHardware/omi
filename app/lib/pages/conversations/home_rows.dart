@@ -53,54 +53,6 @@ class HomeRow {
   }
 }
 
-/// After an outage deadline, keep the grouping already painted until a refresh
-/// boundary. Content remains current; late membership cannot absorb visible rows
-/// or move an existing episode to another day. Source rows remain independently
-/// available, including members restored by the list acknowledgement adapter.
-class HomeEpisodeLayout {
-  HomeEpisodeLayout(List<Episode> episodes) : _episodes = {for (final episode in episodes) episode.id: episode};
-
-  final Map<String, Episode> _episodes;
-
-  List<Episode> apply(List<Episode> latest, {required Set<String> standaloneIds}) {
-    final occupied = {
-      ...standaloneIds,
-      for (final episode in _episodes.values) ..._memberIds(episode),
-    };
-    for (final episode in latest) {
-      if (_episodes.containsKey(episode.id)) continue;
-      final ids = _memberIds(episode);
-      if (ids.isEmpty || ids.any(occupied.contains)) continue;
-      // A new recording can appear immediately without absorbing a painted row.
-      // Retain its first layout too, so a later membership change cannot remove
-      // it or absorb an older standalone row on a subsequent notification.
-      _episodes[episode.id] = episode;
-      occupied.addAll(ids);
-    }
-    final byId = {for (final episode in latest) episode.id: episode};
-    final projection = [
-      for (final previous in _episodes.values) _update(previous, byId[previous.id] ?? previous),
-    ];
-    // An omitted episode keeps its last content/status, not its outage-era draft.
-    for (final episode in projection) {
-      _episodes[episode.id] = episode;
-    }
-    return projection;
-  }
-
-  Set<String> _memberIds(Episode episode) =>
-      {...episode.conversationIds, for (final member in episode.members) member.id};
-
-  Episode _update(Episode previous, Episode latest) {
-    final members = {for (final member in latest.members) member.id: member};
-    return latest.copyWith(
-      startedAt: previous.startedAt,
-      conversationIds: previous.conversationIds,
-      members: [for (final member in previous.members) members[member.id] ?? member],
-    );
-  }
-}
-
 /// The one answer to "did this conversation fail?" (X5), for Home, Activity, the bell and the
 /// conversation page. A v3 conversation's tile state wins: the server sets it for Home, and a v3
 /// conversation can be `completed` with a failed tile. Without one, failed status and the server's

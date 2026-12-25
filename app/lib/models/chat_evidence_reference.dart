@@ -126,23 +126,6 @@ class ChatEvidenceReference {
     };
   }
 
-  String get sourceLabel {
-    switch (kind) {
-      case ChatEvidenceReferenceKind.conversationSummary:
-        return 'Conversation summary';
-      case ChatEvidenceReferenceKind.conversationSegment:
-        return 'Conversation segment';
-      case ChatEvidenceReferenceKind.screen:
-        return 'Current screen';
-      case ChatEvidenceReferenceKind.keyframe:
-        return 'Screen keyframe';
-      case ChatEvidenceReferenceKind.request:
-        return 'Evidence request';
-      case ChatEvidenceReferenceKind.unknown:
-        return 'Evidence';
-    }
-  }
-
   String get statusLabel {
     switch (state) {
       case ChatEvidenceReferenceState.available:
@@ -158,12 +141,6 @@ class ChatEvidenceReference {
       case ChatEvidenceReferenceState.unknown:
         return 'Unavailable';
     }
-  }
-
-  String get accessibilityLabel {
-    final detail = (title ?? summary)?.trim();
-    final suffix = detail == null || detail.isEmpty ? '' : ': $detail';
-    return '$sourceLabel$suffix, $statusLabel';
   }
 
   Map<String, dynamic> toJson() {

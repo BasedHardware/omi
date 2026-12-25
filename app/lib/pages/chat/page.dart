@@ -71,7 +71,6 @@ Future<bool> chatQuotaUpsellAllowed(UsageProvider usage) async {
 }
 
 class ChatPage extends StatefulWidget {
-  final bool isPivotBottom;
   final String? autoMessage;
   final String? initialDraft;
   final bool autoStartVoice;
@@ -79,7 +78,6 @@ class ChatPage extends StatefulWidget {
 
   const ChatPage({
     super.key,
-    this.isPivotBottom = false,
     this.autoMessage,
     this.initialDraft,
     this.autoStartVoice = false,
@@ -929,21 +927,6 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     );
   }
 
-  sendInitialAppMessage(App? app) async {
-    // The provider outlives this page: release the composer even if the page closes mid-request.
-    final provider = context.read<MessageProvider>();
-    provider.setSendingMessage(true);
-    _resumeFollowingAndScroll();
-    try {
-      final message = await getInitialAppMessage(app?.id);
-      if (!mounted) return;
-      provider.addMessage(message);
-      _resumeFollowingAndScroll();
-    } finally {
-      provider.setSendingMessage(false);
-    }
-  }
-
   void _observeMessagesForAutoScroll(MessageProvider provider) {
     final messages = provider.messages;
     final count = messages.length;
@@ -1024,10 +1007,6 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
     return ChatJumpToLatestButton(label: context.l10n.latest, onTap: () => _resumeFollowingAndScroll(animated: true));
   }
 
-  void scrollToBottomOnSend() {
-    _resumeFollowingAndScroll(animated: true);
-  }
-
   void _resumeFollowingAndScroll({int delayMs = 0, bool animated = false}) {
     _cancelPendingScrolls();
     _latestJumpIdleTimer?.cancel();
@@ -1069,10 +1048,6 @@ class ChatPageState extends State<ChatPage> with AutomaticKeepAliveClientMixin, 
       timer.cancel();
     }
     _pendingScrollTimers.clear();
-  }
-
-  void scrollToBottom({bool animated = false}) {
-    _scrollToBottom(animated: animated);
   }
 
   void _scrollToBottom({bool animated = false, bool force = false}) {
@@ -1355,26 +1330,17 @@ class _PlansSheetWrapper extends StatefulWidget {
 
 class _PlansSheetWrapperState extends State<_PlansSheetWrapper> with TickerProviderStateMixin {
   late AnimationController _waveController;
-  late AnimationController _arrowController;
   late AnimationController _notesController;
-  late Animation<double> _arrowAnimation;
 
   @override
   void initState() {
     super.initState();
     _waveController = AnimationController(vsync: this, duration: const Duration(seconds: 2))..repeat();
-    _arrowController = AnimationController(vsync: this, duration: const Duration(milliseconds: 800))..repeat();
-    _notesController = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();
-    _arrowAnimation = Tween<double>(
-      begin: 0,
-      end: 10,
-    ).animate(CurvedAnimation(parent: _arrowController, curve: Curves.easeInOut));
-  }
+    _notesController = AnimationController(vsync: this, duration: const Duration(seconds: 3))..repeat();  }
 
   @override
   void dispose() {
     _waveController.dispose();
-    _arrowController.dispose();
     _notesController.dispose();
     super.dispose();
   }
@@ -1384,8 +1350,6 @@ class _PlansSheetWrapperState extends State<_PlansSheetWrapper> with TickerProvi
     return PlansSheet(
       waveController: _waveController,
       notesController: _notesController,
-      arrowController: _arrowController,
-      arrowAnimation: _arrowAnimation,
       analyticsSource: widget.analyticsSource,
     );
   }

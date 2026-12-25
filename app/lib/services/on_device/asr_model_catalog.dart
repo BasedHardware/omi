@@ -37,7 +37,6 @@ class AsrModelSpec {
     required this.repo,
     required this.revision,
     required this.files,
-    required this.languages,
     required this.needsLargeRam,
   });
 
@@ -53,9 +52,6 @@ class AsrModelSpec {
   /// Git commit of [repo]; downloads never follow a moving branch.
   final String revision;
   final List<AsrModelFile> files;
-
-  /// Base language codes this model is chosen for automatically. Empty means multilingual fallback.
-  final Set<String> languages;
 
   /// Needs at least [asrLargeModelMinRamMiB] of reported memory.
   final bool needsLargeRam;
@@ -100,7 +96,6 @@ const _parakeetV3 = AsrModelSpec(
     AsrModelFile('joiner.int8.onnx', 6355277, 'cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98'),
     AsrModelFile('tokens.txt', 93939, 'd58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d'),
   ],
-  languages: parakeetV3Languages,
   needsLargeRam: true,
 );
 
@@ -114,7 +109,6 @@ const _senseVoice = AsrModelSpec(
     AsrModelFile('model.int8.onnx', 237115547, '12ca1a2ae7ecf3e0019ef2822307ee0b5cadc9196569e379b4c4026f8205276d'),
     AsrModelFile('tokens.txt', 315894, 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc'),
   ],
-  languages: senseVoiceLanguages,
   needsLargeRam: false,
 );
 
@@ -131,7 +125,6 @@ const _whisperSmall = AsrModelSpec(
         'small-decoder.int8.onnx', 262226114, 'acad50b5c782696e91b55914cc5ab4f756f1532f76e22aa6fc615f39fb69a8ee'),
     AsrModelFile('small-tokens.txt', 816730, 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126'),
   ],
-  languages: {},
   needsLargeRam: true,
 );
 
@@ -148,7 +141,6 @@ const _whisperBase = AsrModelSpec(
         'base-decoder.int8.onnx', 130672026, '9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d'),
     AsrModelFile('base-tokens.txt', 816730, 'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126'),
   ],
-  languages: {},
   needsLargeRam: false,
 );
 

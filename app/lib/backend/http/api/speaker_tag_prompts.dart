@@ -14,44 +14,6 @@ Map<String, dynamic> _object(String body) {
   return decoded;
 }
 
-Future<ApiResult<wire.GeneratedSpeakerTagPromptsResponse>> getSpeakerTagPrompts() => executeApi(
-      request: ApiRequest(url: '${Env.apiBaseUrl}v1/speaker-tag-prompts?owner_excerpt=true', method: 'GET'),
-      decode: (body) => wire.GeneratedSpeakerTagPromptsResponse.fromJson(_object(body)),
-    );
-
-String _shownRequestBody(List<String> promptIds, bool setShown) {
-  final body = wire.GeneratedSpeakerTagPromptsShownRequest(promptIds: promptIds, setShown: setShown).toJson();
-  // The default request remains compatible with servers predating per-card telemetry.
-  if (setShown) body.remove('set_shown');
-  return jsonEncode(body);
-}
-
-Future<ApiResult<bool>> markSpeakerTagPromptsShown(List<String> promptIds, {bool setShown = true}) => executeApi(
-      request: ApiRequest(
-        url: '${Env.apiBaseUrl}v1/speaker-tag-prompts/shown',
-        method: 'POST',
-        body: _shownRequestBody(promptIds, setShown),
-      ),
-      decode: (body) => wire.GeneratedSpeakerTagPromptsShownResponse.fromJson(_object(body)).firstTime,
-    );
-
-Future<ApiResult<void>> dismissSpeakerTagPrompts() => executeApi<void>(
-      request: ApiRequest(url: '${Env.apiBaseUrl}v1/speaker-tag-prompts/dismiss', method: 'POST'),
-      decode: (_) {},
-    );
-
-Future<ApiResult<wire.GeneratedSpeakerTagPromptAnswerResponse>> answerSpeakerTagPrompt(
-  wire.GeneratedSpeakerTagPromptAnswerRequest request,
-) =>
-    executeApi(
-      request: ApiRequest(
-        url: '${Env.apiBaseUrl}v1/speaker-tag-prompts/answer',
-        method: 'POST',
-        body: jsonEncode(request.toJson()),
-      ),
-      decode: (body) => wire.GeneratedSpeakerTagPromptAnswerResponse.fromJson(_object(body)),
-    );
-
 /// WAV bytes for a short window of the user's own stored conversation audio.
 Future<ApiResult<Uint8List>> getSpeakerTagPromptClip({
   required String conversationId,

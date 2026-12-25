@@ -19,11 +19,8 @@ final _t0 = DateTime.utc(2026, 9, 30, 12);
 ConversationScreenshot _frame(String id, {String caption = '', bool banner = false, DateTime? expires}) =>
     ConversationScreenshot(
       id: id,
-      capturedAt: _t0,
       isBanner: banner,
       caption: caption,
-      width: 1600,
-      height: 1000,
       contentUrl: 'https://storage.test/$id.jpg',
       thumbnailUrl: 'https://storage.test/$id-thumb.jpg',
       urlExpiresAt: expires ?? _t0.add(const Duration(minutes: 60)),

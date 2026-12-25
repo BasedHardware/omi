@@ -299,22 +299,6 @@ Future<GetMemoriesResult> getMemoriesResult({
   return result;
 }
 
-/// Convenience wrapper for callers that do not need the device_scope support flag.
-Future<List<Memory>> getMemories({
-  int limit = 100,
-  int offset = 0,
-  String? cursor,
-  bool thisDeviceOnly = false,
-}) async {
-  final result = await getMemoriesResult(
-    limit: limit,
-    offset: offset,
-    cursor: cursor,
-    thisDeviceOnly: thisDeviceOnly,
-  );
-  return result.memories;
-}
-
 class GetLedgerHistoryResult {
   final List<Memory> memories;
   final bool supported;

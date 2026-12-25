@@ -107,9 +107,8 @@ class PersistentIsolate {
           reply.sendPort.send(null);
         }
       };
-      final Isolate isolate;
       try {
-        isolate = await Isolate.spawn(
+        await Isolate.spawn(
           _workerMain,
           (control.sendPort, handler, Isolate.current),
           onExit: control.sendPort,
@@ -123,7 +122,7 @@ class PersistentIsolate {
       }
       _spawns++;
       final port = await ready.future;
-      return worker = _Worker(isolate, port, control, future);
+      return worker = _Worker(port, future);
     }();
     return future;
   }
@@ -148,11 +147,9 @@ class PersistentIsolate {
 }
 
 class _Worker {
-  _Worker(this.isolate, this.port, this.control, this.future);
+  _Worker(this.port, this.future);
 
-  final Isolate isolate;
   final SendPort port;
-  final RawReceivePort control;
   final Future<_Worker> future;
   final pending = <RawReceivePort>{};
   final exited = Completer<void>();

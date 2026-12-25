@@ -77,8 +77,6 @@ class FullyChargedAlertGate {
 
   bool get hasAlerted => _focusId != null && hasAlertedFor(_focusId!);
 
-  bool get hasChargeWindow => _focusId != null && hasChargeWindowFor(_focusId!);
-
   String? get lastFiredDeviceId => _lastFiredDeviceId;
 
   void dispose() {

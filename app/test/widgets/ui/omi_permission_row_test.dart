@@ -4,7 +4,6 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'package:omi/l10n/app_localizations.dart';
-import 'package:omi/pages/onboarding/permissions/onboarding_permissions_panel.dart';
 import 'package:omi/ui/components/omi_permission_row.dart';
 
 Widget _app(Widget child) => MaterialApp(
@@ -12,29 +11,6 @@ Widget _app(Widget child) => MaterialApp(
       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(body: child),
     );
-
-class _FakeSource implements OnboardingPermissionsSource {
-  final Map<OnboardingPermission, OmiPermissionStatus> statuses = {
-    OnboardingPermission.location: OmiPermissionStatus.askable,
-    OnboardingPermission.notifications: OmiPermissionStatus.blocked,
-  };
-  final List<OnboardingPermission> requested = [];
-
-  @override
-  List<OnboardingPermission> get permissions => const [
-        OnboardingPermission.location,
-        OnboardingPermission.notifications,
-      ];
-
-  @override
-  Future<OmiPermissionStatus> status(OnboardingPermission permission) async => statuses[permission]!;
-
-  @override
-  Future<void> request(OnboardingPermission permission) async {
-    requested.add(permission);
-    statuses[permission] = OmiPermissionStatus.granted;
-  }
-}
 
 void main() {
   test('maps permission_handler statuses to what the reader can do', () {
@@ -112,21 +88,6 @@ void main() {
     await tester.tap(find.text('Open Settings'));
     await tester.pump();
     expect(opened, 1);
-  });
-
-  testWidgets('returning-user permissions panel only prompts the selected permission', (tester) async {
-    final source = _FakeSource();
-    await tester.pumpWidget(_app(OnboardingPermissionsPanel(source: source)));
-    await tester.pumpAndSettle();
-
-    // One row each; the blocked one offers Settings, not a prompt.
-    expect(find.text('Allow'), findsOneWidget);
-    expect(find.text('Open Settings'), findsOneWidget);
-
-    await tester.tap(find.text('Allow'));
-    await tester.pumpAndSettle();
-    expect(source.requested, [OnboardingPermission.location]);
-    expect(find.text('Allowed'), findsOneWidget);
   });
 
   testWidgets('the action sits on the title line and the reason uses the width below it', (tester) async {
