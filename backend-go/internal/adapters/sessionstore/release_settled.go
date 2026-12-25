@@ -28,6 +28,16 @@ func (s *Store) releaseSettled(ctx context.Context, a queue.Admitting) {
 	}
 }
 
+// releaseReplayed is releaseSettled for a settlement made outside the owner's scope.
+func (s *Store) releaseReplayed(ctx context.Context, uid string) {
+	if err := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
+		s.releaseSettled(ctx, sc.Admitting())
+		return nil
+	}); err != nil && s.observeReleaseFailed != nil {
+		s.observeReleaseFailed()
+	}
+}
+
 // oldestHeldSQL is the length of the audio a release would start with.
 const oldestHeldSQL = `SELECT c.capture_end_s-c.capture_start_s` + ownerCoverable + ` AND c.state='pending'` + oldestFirst + ` LIMIT 1`
 

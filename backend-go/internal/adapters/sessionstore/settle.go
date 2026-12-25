@@ -68,12 +68,7 @@ func (s *Store) ReplayVendorReceipt(ctx context.Context, route session.Route) (b
 		return err
 	})
 	if changed && err == nil && metered {
-		if scopeErr := s.queue.Tenant(ctx, uid, func(sc *queue.Scope) error {
-			s.releaseSettled(ctx, sc.Admitting())
-			return nil
-		}); scopeErr != nil && s.observeReleaseFailed != nil {
-			s.observeReleaseFailed()
-		}
+		s.releaseReplayed(ctx, uid)
 	}
 	if changed && err == nil && s.observeRoute != nil {
 		s.observeRoute(actual, "settled")
