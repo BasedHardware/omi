@@ -10,6 +10,7 @@ import 'package:provider/provider.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/pages/capture/accessory_device_list.dart';
+import 'package:omi/pages/capture/apple_watch_connect.dart';
 import 'package:omi/pages/onboarding/variants/pocket/accessory_pairing_step.dart'
     show
         AccessoryClosedChecklist,
@@ -328,6 +329,15 @@ class _AccessoryConnectPanelState extends State<AccessoryConnectPanel> with Widg
                       onPressed: () => OmiPairingHelpSheet.show(context),
                     ),
                   ],
+                  // Apple's sheet lists Bluetooth accessories only. Last, so nothing about pairing an Omi moves.
+                  AppleWatchConnectRow(
+                    enabled: !_flow.isBusy,
+                    onConnected: () {
+                      if (_left) return;
+                      _left = true;
+                      widget.onConnected();
+                    },
+                  ),
                   if (widget.onSkip != null) ...[
                     const SizedBox(height: OmiSpacing.xxs),
                     OmiButton.tertiary(
