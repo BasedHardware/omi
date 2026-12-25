@@ -78,6 +78,7 @@ percent. Admitted v2 16 kHz pusher windows retain frame starts, sample counts an
 and 4096-frame bounds. Raw/PCM discovery exposes frame spans with decoded sample offsets; receipt-based WAL release remains per part, with
 both immutable generations and plaintext digests. Readers continue walking old framed objects at percent 0.
 See [custody, recovery and acceptance](../runbooks/audio-durable-outbox.md) and [regional rollback](changes/2026-12-23-regional-raw-live.md).
+See [how merges verify duplicate phone audio](changes/2026-12-23-merge-phone-capture-copies.md).
 
 ## 5. Private Cloud Sync (Audio Upload)
 
