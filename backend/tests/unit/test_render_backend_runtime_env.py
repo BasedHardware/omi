@@ -200,8 +200,6 @@ def test_prod_record_token_lease_shadow_is_scoped_and_reversible(monkeypatch):
 def test_selected_job_renders_only_shared_network_and_named_job_outputs(monkeypatch):
     monkeypatch.setenv('CLOUD_RUN_VPC_NETWORK', 'omi-dev-vpc-1')
     monkeypatch.setenv('CLOUD_RUN_VPC_SUBNET', 'omi-dev-subnet-1')
-    monkeypatch.setenv('X_OAUTH_CLIENT_ID', 'x-client-id')
-    monkeypatch.setenv('X_OAUTH_REDIRECT_URI', 'https://api.example/v1/x/callback')
     monkeypatch.setenv('RAPID_API_HOST', 'twitter-api.example')
     monkeypatch.setattr(
         'sys.argv',
@@ -256,17 +254,13 @@ def test_selected_job_rejects_unknown_name_without_emitting_partial_output(monke
 def test_render_dev_emits_x_connector_sync_job_outputs(monkeypatch):
     monkeypatch.setenv('CLOUD_RUN_VPC_NETWORK', 'omi-dev-vpc-1')
     monkeypatch.setenv('CLOUD_RUN_VPC_SUBNET', 'omi-dev-subnet-1')
-    monkeypatch.setenv('X_OAUTH_CLIENT_ID', 'x-client-id')
-    monkeypatch.setenv('X_OAUTH_REDIRECT_URI', 'https://api.example/v1/x/callback')
     monkeypatch.setenv('RAPID_API_HOST', 'twitter-api.example')
     monkeypatch.setattr('sys.argv', ['render_backend_runtime_env.py', '--env', 'dev', '--job', 'x-connector-sync-job'])
 
     assert _MODULE['main']() == 0
     output = _read_workflow_outputs()
-    assert 'X_OAUTH_CLIENT_ID=x-client-id' in output
-    assert 'X_OAUTH_REDIRECT_URI=https://api.example/v1/x/callback' in output
     assert 'RAPID_API_HOST=twitter-api.example' in output
-    assert 'X_OAUTH_CLIENT_SECRET=X_OAUTH_CLIENT_SECRET:latest' in output
+    assert 'X_OAUTH' not in output
     assert 'RAPID_API_KEY=RAPID_API_KEY:latest' in output
     assert '--service-account=dev-backend-runtime@based-hardware-dev.iam.gserviceaccount.com' in output
     assert 'notifications_job_env_vars<<' not in output
@@ -367,8 +361,6 @@ def test_dev_runtime_manifest_contains_no_removed_first_user_or_capture_admissio
         'TYPESENSE_HOST',
         'TYPESENSE_HOST_PORT',
         'TYPESENSE_API_KEY',
-        'X_OAUTH_CLIENT_ID',
-        'X_OAUTH_REDIRECT_URI',
         'RAPID_API_HOST',
     }
     assert forbidden_notifications_vars.isdisjoint(notifications_env)
@@ -393,7 +385,6 @@ def test_dev_runtime_manifest_contains_no_removed_first_user_or_capture_admissio
         'OPENAI_API_KEY',
         'PINECONE_API_KEY',
         'OMI_LLM_GATEWAY_SERVICE_TOKEN',
-        'X_OAUTH_CLIENT_SECRET',
         'RAPID_API_KEY',
     }
     assert 'SERVICE_ACCOUNT_JSON' not in x_sync_job['secrets']
@@ -432,8 +423,6 @@ def test_render_prod_emits_memory_maintenance_job_cron_on(monkeypatch):
     monkeypatch.setenv('LISTEN_FINALIZATION_TASKS_INVOKER_SA', 'invoker@project.iam.gserviceaccount.com')
     monkeypatch.setenv('SYNC_TASKS_HANDLER_URL', 'https://backend-sync.example.com/v2/sync-jobs/run')
     monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'invoker@project.iam.gserviceaccount.com')
-    monkeypatch.setenv('X_OAUTH_CLIENT_ID', 'fake-x-client-id')
-    monkeypatch.setenv('X_OAUTH_REDIRECT_URI', 'https://api.example/v1/x/callback')
     monkeypatch.setenv('RAPID_API_HOST', 'twitter-api.example')
     monkeypatch.setattr('sys.argv', ['render_backend_runtime_env.py', '--env', 'prod'])
     rc = _MODULE['main']()
@@ -466,8 +455,6 @@ def test_render_prod_gateway_callers_inject_verified_endpoint(monkeypatch):
     monkeypatch.setenv('SYNC_TASKS_HANDLER_URL', 'https://backend-sync.example.com/v2/sync-jobs/run')
     monkeypatch.setenv('SYNC_TASKS_INVOKER_SA', 'invoker@project.iam.gserviceaccount.com')
     monkeypatch.setenv('OMI_LLM_GATEWAY_URL', 'http://172.16.160.108')
-    monkeypatch.setenv('X_OAUTH_CLIENT_ID', 'fake-x-client-id')
-    monkeypatch.setenv('X_OAUTH_REDIRECT_URI', 'https://api.example/v1/x/callback')
     monkeypatch.setenv('RAPID_API_HOST', 'twitter-api.example')
     monkeypatch.setattr('sys.argv', ['render_backend_runtime_env.py', '--env', 'prod'])
 
@@ -1005,7 +992,6 @@ def test_prod_cloud_run_secret_refs_match_approved_bindings():
             'OPENAI_API_KEY',
             'ENCRYPTION_SECRET',
             'PINECONE_API_KEY',
-            'X_OAUTH_CLIENT_SECRET',
             'RAPID_API_KEY',
             'REDIS_DB_PASSWORD',
         },

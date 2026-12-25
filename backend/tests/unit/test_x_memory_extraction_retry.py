@@ -28,13 +28,12 @@ async def test_sync_retries_pending_raw_posts_when_a_prior_canonical_write_faile
     integration_updates = []
 
     monkeypatch.setattr(x_connector, 'run_blocking', _inline_run_blocking)
-    monkeypatch.setattr(x_connector.users_db, 'get_integration', lambda *args: {'x_user_id': 'x-user'})
+    monkeypatch.setattr(x_connector.users_db, 'get_integration', lambda *args: {'connected': True, 'handle': 'someone'})
     monkeypatch.setattr(
         x_connector.users_db,
         'set_integration',
         lambda _uid, _key, payload: integration_updates.append(payload),
     )
-    monkeypatch.setattr(x_connector.x_posts_db, 'get_newest_tweet_id', lambda _uid: None)
     monkeypatch.setattr(x_connector.x_posts_db, 'save_x_posts', lambda _uid, _posts: next(saved_counts))
     monkeypatch.setattr(
         x_connector.x_posts_db,
@@ -43,9 +42,9 @@ async def test_sync_retries_pending_raw_posts_when_a_prior_canonical_write_faile
     )
     monkeypatch.setattr(x_connector.x_posts_db, 'count_x_posts', lambda _uid: 1)
     monkeypatch.setattr(x_connector, 'upsert_x_post_vectors_batch', lambda *args: None)
-    monkeypatch.setattr(x_connector, 'get_valid_access_token', lambda _uid: _async_value('token'))
-    monkeypatch.setattr(x_connector, 'fetch_tweets', lambda *args: _async_value([post]))
-    monkeypatch.setattr(x_connector, 'fetch_bookmarks', lambda *args: _async_value([]))
+    monkeypatch.setattr(x_connector.social, 'is_rapid_api_configured', lambda: True)
+    timeline = x_connector.social.TwitterTimeline(timeline=[post])
+    monkeypatch.setattr(x_connector.social, 'get_twitter_timeline', lambda _handle: _async_value(timeline))
 
     def extract(_uid, posts):
         extraction_calls.append(posts)

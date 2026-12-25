@@ -246,10 +246,6 @@ environment_shared:
         PRERECORDED_SONIOX_FAILOVER_ENABLED:
           value: 'true'
           category: rollout
-        X_OAUTH_REDIRECT_URI:
-          config_map:
-            name: '{env}-omi-backend-config'
-            key: X_OAUTH_REDIRECT_URI
         MCP_OAUTH_PUBLIC_REDIRECT_URIS:
           config_map:
             name: '{env}-omi-backend-config'
@@ -397,10 +393,6 @@ environment_shared:
           config_map:
             name: '{env}-omi-backend-config'
             key: MCP_AUTHORIZATION_SERVER_URL
-        X_OAUTH_CLIENT_ID:
-          config_map:
-            name: '{env}-omi-backend-config'
-            key: X_OAUTH_CLIENT_ID
         REDIS_DB_HOST:
           config_map:
             name: '{env}-omi-backend-config'
@@ -2531,9 +2523,6 @@ environment_shared:
           PINECONE_API_KEY:
             secret: PINECONE_API_KEY
             version: latest
-          X_OAUTH_CLIENT_SECRET:
-            secret: X_OAUTH_CLIENT_SECRET
-            version: latest
           RAPID_API_KEY:
             secret: RAPID_API_KEY
             version: latest
@@ -2591,12 +2580,6 @@ environment_shared:
             category: integrations
           # SCA-8262: off until the post-cutoff new-owner gate is reviewed; opt in with 'ns2,ns4'.
           PINECONE_NEW_OWNER_PARTITION_FAMILIES: {value: 'off', category: ops_kill}
-          X_OAUTH_CLIENT_ID:
-            env_var: X_OAUTH_CLIENT_ID
-            category: oauth_metadata
-          X_OAUTH_REDIRECT_URI:
-            env_var: X_OAUTH_REDIRECT_URI
-            category: oauth_metadata
           RAPID_API_HOST:
             env_var: RAPID_API_HOST
             category: integrations

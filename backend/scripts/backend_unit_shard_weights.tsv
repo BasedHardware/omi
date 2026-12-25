@@ -1075,7 +1075,6 @@ tests/unit/test_batch_pipeline_cohort_config.py	2.5
 tests/unit/test_edge_storm_preparation.py	2.5
 tests/unit/test_summary_auto_retry.py	2.5
 tests/unit/test_first_week_summary.py	2.5
-tests/unit/test_x_connector_hardening.py	2.5
 tests/unit/test_voiceprint_publication_authority.py	2.5
 tests/unit/test_listen_pusher_stack_cleanup.py	2.5
 tests/unit/test_runtime_percent_export.py	2.5

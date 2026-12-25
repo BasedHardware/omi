@@ -50,7 +50,6 @@ OnboardingImportEvidenceService.save()
 | Google token refresh + retry | `backend/utils/retrieval/tools/google_utils.py` | copy as-is |
 | OAuth callback + Firestore token storage | `backend/routers/integrations.py` → `users/{uid}/integrations/{app_key}` | clone |
 | **Live Google Calendar OAuth integration** | `backend/routers/integrations.py` (google-calendar) | **wire desktop to it** |
-| Full OAuth+sync connector template | `backend/utils/x_connector.py` | mirror for Gmail |
 | Onboarding state machine | `backend/routers/calendar_onboarding.py` | copy → gmail |
 | Desktop loopback OAuth callback | `desktop/macos/.../AuthService.swift` | reuse |
 | Gmail API client + Gmail scope | — | **build (only real new work)** |

@@ -956,11 +956,6 @@ env:
       secretKeyRef:
         name: prod-omi-backend-secrets
         key: METRICS_SECRET
-  - name: X_OAUTH_CLIENT_SECRET
-    valueFrom:
-      secretKeyRef:
-        name: prod-omi-backend-secrets
-        key: X_OAUTH_CLIENT_SECRET
   - name: MCP_OAUTH_CHATGPT_CLIENT_SECRET
     valueFrom:
       secretKeyRef:

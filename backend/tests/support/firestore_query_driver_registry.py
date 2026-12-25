@@ -4054,7 +4054,6 @@ _add(
 )
 
 _add(DriverEntry('database.x_posts.count_x_posts', base={'uid': UID}))
-_add(DriverEntry('database.x_posts.get_newest_tweet_id', base={'uid': UID}))
 _add(
     DriverEntry(
         'database.x_posts.get_pending_memory_extraction_posts',

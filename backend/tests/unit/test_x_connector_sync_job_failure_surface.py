@@ -45,7 +45,7 @@ def x_connector_sync_job(monkeypatch):
     spec.loader.exec_module(job)
     # The credential gate is exercised in test_x_sync_credential_gating.py; these
     # cases are about the failure surface once the sweep is allowed to run.
-    monkeypatch.setattr(job, "is_oauth_configured", lambda: True)
+    monkeypatch.setattr(job, "is_rapid_api_configured", lambda: True)
     return job
 
 

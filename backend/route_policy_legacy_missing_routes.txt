@@ -213,7 +213,6 @@ backend-main:http:GET:/v1/users/stats/chat-messages
 backend-main:http:GET:/v1/wrapped/{year}
 backend-main:http:GET:/v1/x/connection-status
 backend-main:http:GET:/v1/x/oauth-url
-backend-main:http:GET:/v1/x/oauth/callback
 backend-main:http:GET:/v1/x/posts
 backend-main:http:GET:/v2/apps
 backend-main:http:GET:/v2/apps/capability/{capability_id}/grouped

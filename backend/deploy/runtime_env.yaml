@@ -219,10 +219,6 @@ environments:
             value: parakeet,modulate-velma-2
             category: stt_policy
           PRERECORDED_SONIOX_FAILOVER_ENABLED: {value: 'true', category: rollout}
-          X_OAUTH_REDIRECT_URI:
-            config_map:
-              name: dev-omi-backend-config
-              key: X_OAUTH_REDIRECT_URI
           MCP_OAUTH_PUBLIC_REDIRECT_URIS:
             config_map:
               name: dev-omi-backend-config
@@ -319,10 +315,6 @@ environments:
             config_map:
               name: dev-omi-backend-config
               key: MCP_AUTHORIZATION_SERVER_URL
-          X_OAUTH_CLIENT_ID:
-            config_map:
-              name: dev-omi-backend-config
-              key: X_OAUTH_CLIENT_ID
           REDIS_DB_HOST:
             config_map:
               name: dev-omi-backend-config
@@ -2794,9 +2786,6 @@ environments:
             PINECONE_API_KEY:
               secret: PINECONE_API_KEY
               version: latest
-            X_OAUTH_CLIENT_SECRET:
-              secret: X_OAUTH_CLIENT_SECRET
-              version: latest
             RAPID_API_KEY:
               secret: RAPID_API_KEY
               version: latest
@@ -2833,12 +2822,6 @@ environments:
             PINECONE_NEW_OWNER_PARTITION_FAMILIES:
               value: 'off'
               category: ops_kill
-            X_OAUTH_CLIENT_ID:
-              env_var: X_OAUTH_CLIENT_ID
-              category: oauth_metadata
-            X_OAUTH_REDIRECT_URI:
-              env_var: X_OAUTH_REDIRECT_URI
-              category: oauth_metadata
             RAPID_API_HOST:
               env_var: RAPID_API_HOST
               category: integrations
@@ -3240,10 +3223,6 @@ environments:
             value: parakeet,modulate-velma-2
             category: stt_policy
           PRERECORDED_SONIOX_FAILOVER_ENABLED: {value: 'true', category: rollout}
-          X_OAUTH_REDIRECT_URI:
-            config_map:
-              name: prod-omi-backend-config
-              key: X_OAUTH_REDIRECT_URI
           MCP_OAUTH_PUBLIC_REDIRECT_URIS:
             config_map:
               name: prod-omi-backend-config
@@ -3340,10 +3319,6 @@ environments:
             config_map:
               name: prod-omi-backend-config
               key: MCP_AUTHORIZATION_SERVER_URL
-          X_OAUTH_CLIENT_ID:
-            config_map:
-              name: prod-omi-backend-config
-              key: X_OAUTH_CLIENT_ID
           REDIS_DB_HOST:
             config_map:
               name: prod-omi-backend-config
@@ -7366,9 +7341,6 @@ environments:
             PINECONE_API_KEY:
               secret: PINECONE_API_KEY
               version: latest
-            X_OAUTH_CLIENT_SECRET:
-              secret: X_OAUTH_CLIENT_SECRET
-              version: latest
             RAPID_API_KEY:
               secret: RAPID_API_KEY
               version: latest
@@ -7405,12 +7377,6 @@ environments:
             PINECONE_NEW_OWNER_PARTITION_FAMILIES:
               value: 'off'
               category: ops_kill
-            X_OAUTH_CLIENT_ID:
-              env_var: X_OAUTH_CLIENT_ID
-              category: oauth_metadata
-            X_OAUTH_REDIRECT_URI:
-              env_var: X_OAUTH_REDIRECT_URI
-              category: oauth_metadata
             RAPID_API_HOST:
               env_var: RAPID_API_HOST
               category: integrations

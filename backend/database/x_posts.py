@@ -26,6 +26,7 @@ MEMORY_EXTRACTION_PENDING = 'pending'
 MEMORY_EXTRACTION_COMPLETED = 'completed'
 
 # Post "kinds" stored under the same collection, distinguished by the `kind` field.
+# Only tweets are imported now; bookmarks and likes are rows from the retired sign-in.
 KIND_TWEET = 'tweet'
 KIND_BOOKMARK = 'bookmark'
 KIND_LIKE = 'like'
@@ -168,22 +169,3 @@ def count_x_posts(uid: str) -> int:
         return int(agg[0][0].value)
     except Exception:
         return len(list(_posts_ref(uid).stream()))
-
-
-def get_newest_tweet_id(uid: str) -> Optional[str]:
-    """Highest stored tweet id for incremental sync (X `since_id`).
-
-    Tweet ids are snowflake ids — lexicographically larger ids are newer once
-    zero-padded, but they're numeric strings of equal-ish length so we compare
-    as ints to be safe.
-    """
-    docs = list(_posts_ref(uid).where(filter=FieldFilter('kind', '==', KIND_TWEET)).stream())
-    best: Optional[int] = None
-    for d in docs:
-        try:
-            v = int(d.id)
-        except (TypeError, ValueError):
-            continue
-        if best is None or v > best:
-            best = v
-    return str(best) if best is not None else None

@@ -808,11 +808,6 @@ env:
       secretKeyRef:
         name: dev-omi-backend-secrets
         key: RAPID_API_KEY
-  - name: X_OAUTH_CLIENT_SECRET
-    valueFrom:
-      secretKeyRef:
-        name: dev-omi-backend-secrets
-        key: X_OAUTH_CLIENT_SECRET
   - name: MCP_OAUTH_CHATGPT_CLIENT_SECRET
     valueFrom:
       secretKeyRef:

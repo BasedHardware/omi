@@ -1,6 +1,6 @@
 # x-connector-sync-job runbook
 
-Dedicated Cloud Run Job for X (Twitter) connector incremental sync. Scheduler owns the 12h cadence; the entrypoint always runs `run_x_sync_job()` (no hour-modulo gate).
+Dedicated Cloud Run Job that re-reads the public posts of every X account a user imports by name. Scheduler owns the 12h cadence; the entrypoint always runs `run_x_sync_job()` (no hour-modulo gate).
 
 ## Deploy
 
@@ -8,21 +8,28 @@ Manual: `.github/workflows/gcp_x_connector_sync_job.yml` (`workflow_dispatch`, e
 
 Env contract: `cloud_run.jobs.x-connector-sync-job` in `backend/deploy/runtime_env.yaml` (compose from `_base.yaml` + overlays). Required for `run_x_sync_job()`:
 
-- Secrets: `ENCRYPTION_SECRET`, `OPENAI_API_KEY`, `PINECONE_API_KEY`, `X_OAUTH_CLIENT_SECRET`, `RAPID_API_KEY`
-- Env: `PINECONE_INDEX_NAME`, `X_OAUTH_CLIENT_ID`, `X_OAUTH_REDIRECT_URI`, `RAPID_API_HOST`, `OMI_ENV_STAGE`
-- Runtime identity: `dev-backend-runtime` in development, `backend-runtime` in prod. A new job without `--service-account` is created as the default compute identity. Prod uses `backend-runtime` because that is the identity that already mounts the X OAuth secret and RapidAPI key on the Cloud Run API.
+- Secrets: `ENCRYPTION_SECRET`, `OPENAI_API_KEY`, `PINECONE_API_KEY`, `RAPID_API_KEY`
+- Env: `PINECONE_INDEX_NAME`, `RAPID_API_HOST`, `OMI_ENV_STAGE`
+- Runtime identity: `dev-backend-runtime` in development, `backend-runtime` in prod. A new job without `--service-account` is created as the default compute identity. Prod uses `backend-runtime` because that is the identity that already mounts the RapidAPI key on the Cloud Run API.
 
 Firebase Admin and Firestore use Application Default Credentials (ADC) from the attached runtime identity; `OMI_CUSTOMER_DATA_PROJECT` pins the customer-data project. Do not mount `SERVICE_ACCOUNT_JSON` or `GOOGLE_APPLICATION_CREDENTIALS`. The deploy action uses `secrets_update_strategy: overwrite` to replace the complete secret list, dropping the former JSON binding on redeploy.
 
-This job has **no Google Sheets or Drive client, file IDs, or Workspace scopes**. It lists the Firestore `x_connector_users` registry, refreshes per-user X OAuth tokens, fetches tweets/bookmarks (or the RapidAPI public timeline), and persists posts, extracted memories/profile context and Pinecone vectors. X OAuth scopes are unrelated to Google OAuth scopes. Workspace traffic attributed only by service-account totals must be traced separately; no sheet/folder sharing is required for this job. See [the keyless dependency decisions](nik164-keyless-dependencies.md) for the separate Workspace and Vertex retirement boundaries.
+This job has **no Google Sheets or Drive client, file IDs, or Workspace scopes**. It lists the Firestore `x_connector_users` registry, reads each saved account's RapidAPI public timeline, and persists posts, extracted memories/profile context and Pinecone vectors. Workspace traffic attributed only by service-account totals must be traced separately; no sheet/folder sharing is required for this job. See [the keyless dependency decisions](nik164-keyless-dependencies.md) for the separate Workspace and Vertex retirement boundaries.
 
-Interactive OAuth connect/callback still lives on the GKE API; this job needs the same OAuth + RapidAPI bindings so incremental sync can refresh expired access tokens and use the public-timeline fallback.
+Users pick an account with `POST /v1/x/sync?handle=<name>` on the API. Without RapidAPI settings the job is a healthy no-op.
+
+## Retired X sign-in
+
+The sign-in and bookmark import are gone. Two operator steps remain, in this order, once no revision that offered them is serving or a rollback target:
+
+1. Clear the stored tokens, from `backend/`: `python scripts/clear_x_oauth_tokens.py` counts, `--apply` deletes.
+2. Remove `X_OAUTH_CLIENT_ID`, `X_OAUTH_REDIRECT_URI` and `X_OAUTH_CLIENT_SECRET` from the workflows, the GKE ConfigMap and ExternalSecret sources and `deploy/ops/live_only.yaml`, then delete them at the provider. The ConfigMap and ExternalSecret are applied before the workload, so dropping a key earlier would stop pods of the previous revision from starting.
 
 ### Rollout order (no sync gap)
 
 Deploying a notifications-job image that no longer runs X sync **before** this job + Scheduler exist stops all incremental sync. Required sequence per environment:
 
-1. Ensure Secret Manager has `X_OAUTH_CLIENT_SECRET` / `RAPID_API_KEY`, and the deploy environment can render `X_OAUTH_CLIENT_ID` / `X_OAUTH_REDIRECT_URI` / `RAPID_API_HOST` (config, via the workflow `vars.*` inputs). Do not bind those three as Cloud Run secrets; the deployment classification marks them config.
+1. Ensure Secret Manager has `RAPID_API_KEY`, and the deploy environment can render `RAPID_API_HOST` (config, via the workflow `vars.*` inputs). Do not bind the host as a Cloud Run secret; the deployment classification marks it config.
 2. Create Scheduler SA + `x-connector-sync-6h` (below) after the Cloud Run Job resource exists (or create the job stub first).
    If you deploy before the trigger exists, run `gcp_x_connector_sync_job.yml` with
    `allow_missing_scheduler=true` — that is the only way the scheduler-contract step
