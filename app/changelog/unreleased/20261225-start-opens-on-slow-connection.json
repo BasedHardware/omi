@@ -1,3 +1,3 @@
 {
-  "change": "On a slow connection the app no longer stays on the launch screen for up to a minute before it opens."
+  "change": "A slow or busy server no longer keeps the app from opening."
 }

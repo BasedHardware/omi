@@ -6,11 +6,11 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
 
 import 'package:omi/services/account_cutover/account_cutover_control.dart';
 import 'package:omi/services/account_cutover/account_cutover_control_client.dart';
 import 'package:omi/services/account_cutover/account_cutover_gate.dart';
+import 'package:omi/services/quiet_repeat.dart';
 
 /// Why product traffic is currently fenced.
 ///
@@ -45,10 +45,7 @@ class AccountCutoverRuntime extends ChangeNotifier {
   bool _resolvedForOwner = true;
   AccountCutoverBlockingReason _blockingReason = AccountCutoverBlockingReason.none;
 
-  static const _firstRepeat = Duration(seconds: 30);
-  static const _longestRepeat = Duration(minutes: 5);
-  Timer? _repeat;
-  Duration _repeatAfter = _firstRepeat;
+  final _repeat = QuietRepeat();
 
   AccountCutoverControl get control => _control;
   bool get hasAuthoritativeControl => _hasAuthoritative;
@@ -94,7 +91,7 @@ class AccountCutoverRuntime extends ChangeNotifier {
   bool get canSkipUnresolvedFence => _lastAuthoritativeAllow != null;
 
   /// The owner is in the app although the server has not answered for them yet.
-  bool get _admittedWithoutAnswer =>
+  bool get admittedWithoutAnswer =>
       _ownerUid != null &&
       _resolvedForOwner &&
       !_hasAuthoritative &&
@@ -126,8 +123,7 @@ class AccountCutoverRuntime extends ChangeNotifier {
   }
 
   void resetForTesting() {
-    _repeat?.cancel();
-    _repeatAfter = _firstRepeat;
+    _repeat.reset();
     _control = AccountCutoverControl.legacyDefault();
     _hasAuthoritative = false;
     _lastAuthoritativeControl = null;
@@ -149,8 +145,7 @@ class AccountCutoverRuntime extends ChangeNotifier {
   /// answer, the question is repeated until there is one.
   Future<void> bindAuthenticatedOwner(String? uid, {AccountCutoverControlClient? client, Duration? waitAtMost}) async {
     final epoch = ++_refreshEpoch;
-    _repeat?.cancel();
-    _repeatAfter = _firstRepeat;
+    _repeat.reset();
     final normalized = (uid == null || uid.isEmpty) ? null : uid;
 
     if (normalized == null) {
@@ -211,22 +206,17 @@ class AccountCutoverRuntime extends ChangeNotifier {
   }
 
   void _repeatUntilAnswered(AccountCutoverControlClient client) {
-    if (!_admittedWithoutAnswer) return;
-    _repeat = Timer(_repeatAfter, () async {
-      // Returning to the app asks again by itself.
-      final lifecycle = SchedulerBinding.instance.lifecycleState;
-      if (lifecycle != null && lifecycle != AppLifecycleState.resumed) return;
+    if (!admittedWithoutAnswer) return;
+    _repeat.next(() async {
       final epoch = _refreshEpoch;
       _settleQuietly(epoch, await client.fetchControl(), client);
     });
-    final doubled = _repeatAfter * 2;
-    _repeatAfter = doubled < _longestRepeat ? doubled : _longestRepeat;
   }
 
   void _settleQuietly(int epoch, AccountCutoverFetchResult result, AccountCutoverControlClient client) {
     if (epoch != _refreshEpoch) return;
     applyFetchResult(result);
-    if (_admittedWithoutAnswer) {
+    if (admittedWithoutAnswer) {
       _repeatUntilAnswered(client);
     } else {
       notifyListeners();
@@ -242,6 +232,15 @@ class AccountCutoverRuntime extends ChangeNotifier {
 
   @visibleForTesting
   void applyFetchResult(AccountCutoverFetchResult result) {
+    // A busy server says nothing about the account: what is open stays open, what is blocked stays blocked.
+    if (result.busy) {
+      if (_blockingReason == AccountCutoverBlockingReason.checkingStatus) {
+        _blockingReason = _gate.decide(_control) == AccountCutoverGateDecision.allowProductTraffic
+            ? AccountCutoverBlockingReason.none
+            : AccountCutoverBlockingReason.connectionUnavailable;
+      }
+      return;
+    }
     final lastAuthAllow = _lastAuthoritativeAllow;
     switch (result.kind) {
       case AccountCutoverFetchKind.success:
@@ -251,8 +250,6 @@ class AccountCutoverRuntime extends ChangeNotifier {
         _blockingReason = _reasonForAuthoritativeControl(result.control!);
         break;
       case AccountCutoverFetchKind.unavailable:
-        // A busy server is still no answer, and no reason to close an app that is already in use.
-        if (result.busy && _admittedWithoutAnswer) break;
         // The server explicitly failed closed — respect it and fence. When the
         // last authoritative word was "allow", this fence is the client's own:
         // the blocking screen offers skip and keeps retrying (see

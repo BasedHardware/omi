@@ -500,6 +500,9 @@ Future<http.Response> _materializeErrorResponse(http.StreamedResponse response) 
 /// sign-in instead of being walked into dead-end prompts (the forced
 /// language sheet whose save then fails).
 const String accountDeletionInProgressCode = 'account_deletion_in_progress';
+
+/// Both codes of that fence. The first is a deletion that can still be undone.
+const Set<String> accountDeletionCodes = {'account_pending_deletion', accountDeletionInProgressCode};
 const int accountDeletionWebSocketCloseCode = 4005;
 
 /// The wipe status carried by a deleted-account 403 body, or null when

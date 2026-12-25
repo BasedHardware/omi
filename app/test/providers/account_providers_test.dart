@@ -3,22 +3,27 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
+import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/main.dart' show AccountProviders, appProviders;
 import 'package:omi/pages/apps/providers/add_app_provider.dart';
 import 'package:omi/pages/payments/payment_method_provider.dart';
+import 'package:omi/pages/settings/restore_account.dart';
 import 'package:omi/providers/announcement_provider.dart';
 import 'package:omi/providers/appearance_provider.dart';
 import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/providers/folder_provider.dart';
 import 'package:omi/providers/messaging_channels_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/ui/ui.dart';
 
 import '../helpers/account_sign_in_fixture.dart';
+import '../helpers/known_account_auth.dart';
 
 // Only the retained services need a policy. All descendants of the keyed
 // account boundary are disposed together, including lazy and proxy providers.
@@ -89,6 +94,45 @@ void main() {
     response.complete(true);
     expect(await save, isFalse);
     expect(SharedPreferencesUtil().cachedTranscriptionVocabulary, ['next-account']);
+  });
+
+  testWidgets('a late "being deleted" closes the app and every page on top of it', (tester) async {
+    SharedPreferences.setMockInitialValues({'uid': 'known', 'onboardingCompleted': true});
+    await SharedPreferencesUtil.init();
+    OmiColors.active = OmiColors.forBrightness(Brightness.light);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final auth = KnownAccountAuth('known', answer: () async => http.Response('', 503));
+    final providers = appProviders();
+    final index = providers.indexWhere((p) => p is InheritedProvider<AuthenticationProvider>);
+    providers[index] = ChangeNotifierProvider<AuthenticationProvider>.value(value: auth);
+    await tester.pumpWidget(MultiProvider(
+      providers: providers,
+      builder: (context, _) => MaterialApp(
+        navigatorKey: globalNavigatorKey,
+        theme: buildOmiTheme(brightness: Brightness.light),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: AccountDeletionGate(
+          check: auth.checkAccountDeletion,
+          productBuilder: (_) => const Text('Home'),
+          onFinished: () {},
+          onRestored: () {},
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    globalNavigatorKey.currentState!.push(MaterialPageRoute<void>(builder: (_) => const Text('Private detail')));
+    await tester.pumpAndSettle();
+    expect(find.text('Private detail'), findsOneWidget);
+
+    auth.answer = () async => http.Response('{"pending_deletion": true}', 200);
+    await tester.pump(const Duration(seconds: 36));
+    await tester.pumpAndSettle();
+    expect(find.text('Private detail'), findsNothing);
+    expect(find.text('Home', skipOffstage: false), findsNothing);
+    expect(find.text('Restore my account'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    auth.dispose();
   });
 
   for (final transition in ['sign-out', 'switch', 'same-account re-login']) {
