@@ -258,6 +258,11 @@ def test_purchase_still_grants_the_app_when_tagging_the_subscription_fails(monke
         'parse_event',
         lambda payload, sig: {'type': 'checkout.session.completed', 'data': {'object': session}},
     )
+    monkeypatch.setattr(
+        payment.stripe.checkout.Session,
+        'retrieve',
+        staticmethod(lambda sid: {**session, 'id': sid, 'status': 'complete', 'payment_status': 'paid'}),
+    )
     monkeypatch.setattr(payment.stripe_utils, 'modify_subscription', _modify)
     monkeypatch.setattr(payment.apps_db, 'record_paid_app_subscription_id', lambda *receipt: receipts.append(receipt))
     monkeypatch.setattr(payment, 'set_user_app_sub_customer_id', lambda app_id, uid, customer_id: None)

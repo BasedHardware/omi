@@ -150,6 +150,11 @@ def test_a_purchase_keeps_the_entitlement_through_a_31_day_first_period(monkeypa
         lambda payload, sig: {'type': 'checkout.session.completed', 'data': {'object': session}},
     )
     monkeypatch.setattr(
+        payment.stripe.checkout.Session,
+        'retrieve',
+        staticmethod(lambda sid: {**session, 'id': sid, 'status': 'complete', 'payment_status': 'paid'}),
+    )
+    monkeypatch.setattr(
         payment.stripe_utils,
         'modify_subscription',
         lambda sub_id, **kwargs: {'id': sub_id, 'metadata': kwargs['metadata'], 'current_period_end': period_end},
