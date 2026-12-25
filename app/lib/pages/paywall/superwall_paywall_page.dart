@@ -238,7 +238,7 @@ class _SuperwallPaywallPageState extends State<SuperwallPaywallPage> implements 
       _variantId = variantId;
     });
     // Same pacing as today's paywalls: this is the account's latest one.
-    PaywallPacing.markShown();
+    PaywallPacing.markShown(source: widget.source);
     const TypedEvents().emit(SuperwallPaywallShown(experimentId: experimentId, variantId: variantId));
     widget.onPresented?.call();
     widget.onOfferPresented?.call();

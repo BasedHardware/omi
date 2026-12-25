@@ -171,7 +171,7 @@ class _TrialPaywallPageState extends State<TrialPaywallPage> with WidgetsBinding
     WidgetsBinding.instance.addObserver(this);
     widget.hold?.addListener(_holdChanged);
     _scheduleDayChange();
-    PaywallPacing.markShown();
+    PaywallPacing.markShown(source: widget.source);
     PaywallDeclineExperiment.takeArmOfferShown();
     // Read the new-owner price now, so it is on hand when the page closes (`NewOwnerCloseOffer`).
     WidgetsBinding.instance.addPostFrameCallback((_) {

@@ -87,7 +87,7 @@ class _WebPaywallPageState extends State<WebPaywallPage> {
   @override
   void initState() {
     super.initState();
-    PaywallPacing.markShown();
+    PaywallPacing.markShown(source: widget.source);
     WidgetsBinding.instance.addPostFrameCallback((_) => _prepare());
   }
 

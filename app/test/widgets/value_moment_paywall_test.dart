@@ -5,9 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:omi/backend/http/api_result.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
+import 'package:omi/backend/schema/gen/experiments_wire.g.dart';
 import 'package:omi/backend/schema/structured.dart';
 import 'package:omi/l10n/app_localizations.dart';
 import 'package:omi/models/subscription.dart';
@@ -20,9 +22,14 @@ import 'package:omi/pages/settings/widgets/plans_sheet.dart';
 import 'package:omi/providers/conversation_provider.dart';
 import 'package:omi/providers/usage_provider.dart';
 import 'package:omi/providers/user_provider.dart';
+import 'package:omi/services/auth/auth_token_result.dart' show AuthSessionSnapshot;
 import 'package:omi/services/experiments/free_tier_on_device_stt_gate.dart';
+import 'package:omi/services/experiments/server_experiments.dart';
 import 'package:omi/ui/prompts/prompt_queue.dart';
+import 'package:omi/utils/analytics/analytics_manager.dart';
 import 'package:omi/utils/platform/platform_manager.dart';
+
+import '../support/recording_analytics.dart';
 
 // A free Omi owner gets the paywall at the first summary they read and at the first conversation
 // the free allowance locks: once per moment, never within 72h of another paywall, never for a paying
@@ -56,6 +63,18 @@ ServerConversation _conversation({
       status: status,
       isLocked: locked,
     );
+
+/// Puts the reader in [arm] of `aha-after-onboarding` (none when null).
+Future<void> _assign(String? arm) async {
+  ServerExperiments.instance.debugConfigure(
+    keys: ServerExperiments.shown,
+    session: () => const AuthSessionSnapshot(ownerUid: 'reader-1', generation: 1),
+    fetch: (keys) async =>
+        ApiSuccess([if (arm != null) GeneratedExperimentAssignment(arm: arm, key: FirstSummaryTest.enabledFlag)]),
+  );
+  ServerExperiments.instance.refreshIfDue();
+  await pumpEventQueue();
+}
 
 void main() {
   late UsageProvider usage;
@@ -180,6 +199,126 @@ void main() {
         isTrue);
     await settle(tester);
     expect(opened, ['aha_first_summary']);
+  });
+
+  group('aha-after-onboarding', () {
+    late RecordingAnalytics analytics;
+
+    setUp(() {
+      AnalyticsManager.resetForTesting();
+      analytics = RecordingAnalytics();
+      AnalyticsManager.configure(analytics.adapter);
+    });
+    tearDown(() async {
+      await _assign(null);
+      AnalyticsManager.resetForTesting();
+    });
+
+    DateTime ago(Duration age) => DateTime.now().subtract(age);
+    bool offerSummary() => ValueMomentPaywall.offer(
+          PaywallMoment.ahaFirstSummary,
+          conversation: _conversation(),
+          queue: queue,
+          open: open,
+        );
+    Future<List<Object?>> counted(WidgetTester tester) async {
+      await tester.runAsync(() => AnalyticsManager.flushPending(force: true));
+      return [
+        for (final exposure in analytics.propertiesOf(r'$experiment_exposure')) exposure[r'$feature_flag_response'],
+      ];
+    }
+
+    testWidgets('test: the onboarding paywall alone does not hold the first summary back', (tester) async {
+      await tester.runAsync(() async {
+        await AnalyticsManager.init();
+        await _assign('test');
+      });
+      await host(tester);
+      PaywallPacing.markShown(source: 'onboarding', now: ago(const Duration(minutes: 20)));
+      expect(offerSummary(), isTrue);
+      await settle(tester);
+      expect(opened, ['aha_first_summary']);
+      expect(await counted(tester), ['test']);
+      expect(offerSummary(), isFalse, reason: 'spent');
+    });
+
+    testWidgets('control: counted at the same point, once, and today\'s 72h stay', (tester) async {
+      await tester.runAsync(() async {
+        await AnalyticsManager.init();
+        await _assign('control');
+      });
+      await host(tester);
+      PaywallPacing.markShown(source: 'onboarding', now: ago(const Duration(minutes: 20)));
+      offerSummary();
+      await settle(tester);
+      offerSummary();
+      await settle(tester);
+      expect(opened, isEmpty);
+      expect(await counted(tester), ['control']);
+
+      PaywallPacing.markShown(source: 'onboarding', now: ago(const Duration(hours: 73)));
+      expect(offerSummary(), isTrue);
+      await settle(tester);
+      expect(opened, ['aha_first_summary']);
+      expect(await counted(tester), ['control']);
+    });
+
+    testWidgets('outside the experiment the 72h stay and nothing is counted', (tester) async {
+      await tester.runAsync(() async {
+        await AnalyticsManager.init();
+        await _assign(null);
+      });
+      await host(tester);
+      PaywallPacing.markShown(source: 'onboarding', now: ago(const Duration(minutes: 20)));
+      expect(offerSummary(), isFalse);
+      expect(await counted(tester), isEmpty);
+    });
+
+    testWidgets('any other paywall, or one without its opener, still holds it back in both arms', (tester) async {
+      await tester.runAsync(AnalyticsManager.init);
+      await host(tester);
+      for (final arm in ['test', 'control']) {
+        await tester.runAsync(() => _assign(arm));
+        PaywallPacing.markShown(source: 'onboarding', now: ago(const Duration(hours: 2)));
+        PaywallPacing.markShown(source: 'home_next_launch', now: ago(const Duration(hours: 1)));
+        expect(offerSummary(), isFalse, reason: arm);
+        PaywallPacing.markShown(now: ago(const Duration(hours: 1)));
+        expect(offerSummary(), isFalse, reason: arm);
+      }
+      expect(await counted(tester), isEmpty);
+    });
+
+    testWidgets('a paywall that opens while the offer waits cancels it, uncounted', (tester) async {
+      await tester.runAsync(() async {
+        await AnalyticsManager.init();
+        await _assign('test');
+      });
+      await host(tester);
+      PaywallPacing.markShown(source: 'onboarding', now: ago(const Duration(minutes: 20)));
+      expect(offerSummary(), isTrue);
+      PaywallPacing.markShown(source: 'free_cap');
+      await settle(tester);
+      expect(opened, isEmpty);
+      expect(await counted(tester), isEmpty);
+    });
+
+    testWidgets('the offer at the cap keeps its 72h after onboarding', (tester) async {
+      await tester.runAsync(() async {
+        await AnalyticsManager.init();
+        await _assign('test');
+      });
+      await host(tester);
+      PaywallPacing.markShown(source: 'onboarding', now: ago(const Duration(minutes: 20)));
+      expect(
+        ValueMomentPaywall.offer(
+          PaywallMoment.freeCap,
+          conversation: _conversation(locked: true),
+          queue: queue,
+          open: open,
+        ),
+        isFalse,
+      );
+    });
   });
 
   testWidgets('a paywall that opens while the offer waits in the queue cancels it', (tester) async {

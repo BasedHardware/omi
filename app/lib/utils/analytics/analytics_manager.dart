@@ -1741,6 +1741,17 @@ class AnalyticsManager {
   void deletedActionItem(ServerConversation conversation) =>
       track('Deleted Action Item', properties: getConversationEventProperties(conversation));
 
+  /// The account reached the point where the arms of [experiment] differ: PostHog's own exposure event,
+  /// kept at 100%, with that point as [source]. False with analytics off: then nothing is sent.
+  bool experimentReached(String experiment, String arm, {required String source}) {
+    if (!_trackingEnabled) return false;
+    track(
+      r'$experiment_exposure',
+      properties: {r'$feature_flag': experiment, r'$feature_flag_response': arm, 'source': source},
+    );
+    return true;
+  }
+
   /// [source] is a closed surface id (`chat_quota_exceeded`, `locked_memory`, …).
   /// [currentPlan] is a catalog tier id. Unknown wires collapse to `unknown`.
   void paywallOpened(String source, {String currentPlan = 'unknown'}) => const TypedEvents().emit(

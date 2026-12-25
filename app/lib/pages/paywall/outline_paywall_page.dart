@@ -41,7 +41,7 @@ class _OutlinePaywallPageState extends State<OutlinePaywallPage> with TickerProv
   @override
   void initState() {
     super.initState();
-    PaywallPacing.markShown();
+    PaywallPacing.markShown(source: widget.source);
     if (widget.offer == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;

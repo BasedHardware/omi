@@ -12,12 +12,19 @@ abstract final class PaywallPacing {
 
   static String get _key => 'paywallLastShownMs:${SharedPreferencesUtil().uid}';
 
+  /// The last onboarding paywall, and the last paywall of any other opener.
+  static String get _onboardingKey => 'paywallLastOnboardingShownMs:${SharedPreferencesUtil().uid}';
+  static String get _otherKey => 'paywallLastOtherShownMs:${SharedPreferencesUtil().uid}';
+
   /// Ticks each time a paywall records itself, so a surface that yields to paywalls can leave. A
   /// paywall records itself while it builds: a listener that rebuilds must wait for that frame to end.
   static final ValueNotifier<int> shown = ValueNotifier<int>(0);
 
-  static void markShown({DateTime? now}) {
-    SharedPreferencesUtil().saveInt(_key, (now ?? DateTime.now()).millisecondsSinceEpoch);
+  /// [source] is the paywall's opener; without one it counts as any paywall but onboarding's.
+  static void markShown({DateTime? now, String? source}) {
+    final at = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    SharedPreferencesUtil().saveInt(_key, at);
+    SharedPreferencesUtil().saveInt(source == 'onboarding' ? _onboardingKey : _otherKey, at);
     shown.value++;
   }
 
@@ -62,6 +69,20 @@ abstract final class PaywallPacing {
   static void resetSession() {
     _homeOfferUid = null;
     _presenting = 0;
+  }
+
+  /// The onboarding paywall is the only one that appeared within [window]. False while a paywall is
+  /// on its way, and for one recorded by a build that did not keep its opener.
+  static bool onlyOnboardingShownRecently({DateTime? now}) {
+    if (_presenting > 0) return false;
+    final prefs = SharedPreferencesUtil();
+    final at = now ?? DateTime.now();
+    bool recent(String key) {
+      final ms = prefs.getInt(key);
+      return ms > 0 && at.difference(DateTime.fromMillisecondsSinceEpoch(ms)) < window;
+    }
+
+    return recent(_onboardingKey) && !recent(_otherKey);
   }
 
   /// A paywall is on its way to the screen, or one appeared within [within].
