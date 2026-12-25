@@ -13283,7 +13283,7 @@ class AppLocalizationsFi extends AppLocalizations {
   String get paywallTrialHeadline => 'Näin ilmainen kokeilujaksosi toimii.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Rajoittamattomat yhteenvedot, tallessa ikuisesti';
+  String get paywallTrialSlideSummariesTitle => 'Rajoittamattomat yhteenvedot, aina avoinna Prossa';
 
   @override
   String get paywallTrialSlideSummariesBody =>

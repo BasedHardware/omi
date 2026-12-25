@@ -13387,7 +13387,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get paywallTrialHeadline => 'Voici comment fonctionne votre essai gratuit.';
 
   @override
-  String get paywallTrialSlideSummariesTitle => 'Résumés Unlimited, conservés pour toujours';
+  String get paywallTrialSlideSummariesTitle => 'Résumés Unlimited, toujours accessibles avec Pro';
 
   @override
   String get paywallTrialSlideSummariesBody =>
