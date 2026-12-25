@@ -1599,6 +1599,7 @@ class MemoriesViewModel: ObservableObject {
       await loadMemories()
     } catch {
       logError("Failed to create memory", error: error)
+      OmiToastCenter.shared.notice("Couldn't save the memory. Try again.", systemImage: "exclamationmark.triangle")
     }
   }
   /// Records the owner's keep/reject verdict for a memory.
@@ -1772,21 +1773,31 @@ class MemoriesViewModel: ObservableObject {
     }
   }
 
-  func saveEditedMemory(_ memory: ServerMemory) async {
-    guard !editText.isEmpty else { return }
+  /// Returns whether the server took the edit. The editor stays open with the text when it did not.
+  @discardableResult
+  func saveEditedMemory(_ memory: ServerMemory) async -> Bool {
+    guard !editText.isEmpty else { return false }
 
     do {
       try await APIClient.shared.editMemory(id: memory.id, content: editText)
 
-      // Update content in SQLite so auto-refresh doesn't revert the edit
-      try await MemoryStorage.shared.updateContentByBackendId(memory.id, content: editText)
+      // Update content in SQLite so auto-refresh doesn't revert the edit. The server already has
+      // it, so a failed cache write is not a failed save.
+      do {
+        try await MemoryStorage.shared.updateContentByBackendId(memory.id, content: editText)
+      } catch {
+        logError("Failed to cache edited memory", error: error)
+      }
 
       editingMemory = nil
       editText = ""
       await loadMemories()
       await refreshSelectedMemory()
+      return true
     } catch {
       logError("Failed to edit memory", error: error)
+      OmiToastCenter.shared.notice("Couldn't save the memory. Try again.", systemImage: "exclamationmark.triangle")
+      return false
     }
   }
 
@@ -3251,8 +3262,7 @@ struct MemoryDetailPanel: View {
           Button("Save") {
             viewModel.editText = editContentText
             Task {
-              await viewModel.saveEditedMemory(memory)
-              isEditingContent = false
+              if await viewModel.saveEditedMemory(memory) { isEditingContent = false }
             }
           }
           .buttonStyle(OmiButtonStyle(.primary, size: .compact))

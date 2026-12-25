@@ -186,9 +186,11 @@ class LiveNotesMonitor: ObservableObject {
   // MARK: - Note Operations
 
   /// Add a manual note
-  func addManualNote(text: String) {
+  /// `onFailure` runs when the note was not stored, so the caller can give the text back.
+  func addManualNote(text: String, onFailure: (@MainActor () -> Void)? = nil) {
     guard let sessionId = currentSessionId else {
       log("LiveNotesMonitor: Cannot add note - no active session")
+      onFailure?()
       return
     }
 
@@ -212,6 +214,7 @@ class LiveNotesMonitor: ObservableObject {
         }
       } catch {
         logError("LiveNotesMonitor: Failed to add manual note", error: error)
+        onFailure?()
       }
     }
   }
