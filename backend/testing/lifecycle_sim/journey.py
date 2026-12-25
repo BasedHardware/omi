@@ -104,6 +104,12 @@ class Journey:
         if 'named' in extras:
             self.once.append(self.name_speaker)
 
+    def may_meet_an_open_bug(self) -> bool:
+        """Its phone brings audio beside a recording's own, or the person deletes or closes one recording among others.
+        That is where every bug marked `open` in cases.py, and every one described with them, was found."""
+        beside = {'late', 'copy', 'overlap'} & set(self.extras) and any(part.kind != 'upload' for part in self.parts)
+        return bool(beside or {'delete', 'storage_off'} & set(self.extras) and len(self.parts) > 1)
+
     def describe(self) -> str:
         parts = ' '.join(f'{part.kind}:{len(part.said.voices)}s' for part in self.parts)
         return f"{self.engine} trouble={self.trouble} {parts} {','.join(self.extras)}"

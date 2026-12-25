@@ -53,7 +53,8 @@ random seeds. A broken journey prints its seed; `--state-dir` keeps `lane-*/stor
 `lane-*/broken/<seed>/` (logs, documents, queues). A seed fixes the plan and the faults, not the thread timing inside
 a step, so run a broken seed a few times with `--plan`.
 
-Random seeds do meet the open bugs, so compare a broken night with the `open` cases first.
+The short run skips random plans that may meet an open bug (`Journey.may_meet_an_open_bug`), so what it reports is new.
+The night (`--everything`) skips nothing: compare its broken journeys with the `open` cases first.
 
 ## Scenarios
 

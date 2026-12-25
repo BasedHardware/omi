@@ -84,6 +84,11 @@ def _local(value: str) -> str:
     return ORIGIN + urlsplit(value).path if value.startswith(('http://', 'https://')) else value
 
 
+def _invented_keys(secrets) -> dict[str, str]:
+    """A value that opens nothing for every key production has, because the code will not start without one."""
+    return {name: 'invented' for name in secrets if name.endswith('_API_KEY')}
+
+
 def role_settings(role: str) -> dict[str, str]:
     """This role's production switches, with local names for everything that is a place."""
     return {
@@ -118,12 +123,13 @@ def role_settings(role: str) -> dict[str, str]:
         'AUDIO_MERGE_OIDC_AUDIENCE': ORIGIN,
         'ACCOUNT_DELETION_HANDLER_URL': ORIGIN + '/v1/users/account-deletion/run',
         'STT_PRERECORDED_MODEL': 'parakeet',
-        'OPENAI_API_KEY': 'invented',
+        **_invented_keys(_runtime()['cloud_run']['services']['backend']['secrets']),
     }
 
 
 def go_settings() -> dict[str, str]:
     values = yaml.safe_load((ROOT / 'backend-go/deploy/workerd/values-prod.yaml').read_text())
+    chart = (ROOT / 'backend-go/deploy/workerd/templates/deployment.yaml').read_text()
     return {
         'OMI_ENV_STAGE': 'prod',
         'ENCRYPTION_SECRET': SECRET,
@@ -137,8 +143,7 @@ def go_settings() -> dict[str, str]:
         'GO_BATCH_SESSION_NATIVE_RECORD': values['intake']['nativeRecord'],
         # The bench has no paid vendor queue: a chunk the GPU cannot do stays with the GPU.
         'GO_BATCH_GPU_SECOND_TRANSCRIBER': 'off',
-        'MODULATE_API_KEY': 'invented',
-        'SONIOX_API_KEY': 'invented',
+        **_invented_keys(re.findall(r'"(\w+)"', chart.split('range $key := list', 1)[1].split('}}', 1)[0])),
         'GO_BATCH_SESSION_SUMMARY_QUEUE': 'projects/demo-bench/locations/local/queues/enrichment',
         'GO_BATCH_SESSION_SUMMARY_HANDLER': ORIGIN + '/v2/enrichment/run',
         'GO_BATCH_SESSION_SUMMARY_INVOKER': WORKER,

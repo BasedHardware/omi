@@ -7,7 +7,7 @@ if [[ "${1:-}" == --night ]]; then
   shift
   # The stack's emulator ends the run after this long, so leave room for the start and the last journeys.
   export OMI_STACK_EMULATOR_MAX_TOTAL_SECONDS="${OMI_STACK_EMULATOR_MAX_TOTAL_SECONDS:-16200}"
-  stack+=(--minutes 240 --first-seed "$(date -u +%y%m%d)0000")
+  stack+=(--everything --minutes 240 --first-seed "$(date -u +%y%m%d)0000")
 fi
 if [[ " $* " != *" --scenarios-only "* ]]; then
   stack=(bash backend-go/scripts/with-postgres.sh "${stack[@]}")

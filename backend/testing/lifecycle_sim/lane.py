@@ -61,6 +61,7 @@ def main() -> None:
     parser.add_argument('--plans', required=True, help='JSON list of plans to run first')
     parser.add_argument('--seeds', type=int, nargs=2, metavar=('FIRST', 'STEP'), required=True)
     parser.add_argument('--until', type=float, required=True, help='start no new journey after this time')
+    parser.add_argument('--everything', action='store_true', help='also random plans that may meet an open bug')
     args = parser.parse_args()
     preflight(args.root)
     with block_outbound_network():
@@ -72,6 +73,9 @@ def main() -> None:
                 print(json.dumps(travel(world, plan, args.root / 'broken' / (plan.name or str(plan.seed)))), flush=True)
             seed, step = args.seeds
             while time.time() < args.until:
+                if not args.everything and Journey(world, Plan(seed), print).may_meet_an_open_bug():
+                    seed += step
+                    continue
                 print(json.dumps(travel(world, Plan(seed), args.root / 'broken' / str(seed))), flush=True)
                 seed += step
         finally:

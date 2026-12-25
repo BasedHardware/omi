@@ -24,6 +24,7 @@ def main():
     parser.add_argument('--journeys-only', action='store_true')
     parser.add_argument('--minutes', type=float, default=4, help='how long to send random journeys')
     parser.add_argument('--lanes', type=int, default=min(8, os.cpu_count() or 1))
+    parser.add_argument('--everything', action='store_true', help='also random journeys that may meet an open bug')
     parser.add_argument('--first-seed', type=int, default=1)
     parser.add_argument('--plan', type=json.loads, action='append', help='only this journey, as in \'{"seed": 7}\'')
     args = parser.parse_args()
@@ -35,7 +36,11 @@ def main():
     try:
         failed = 0 if args.journeys_only or args.plan else run_scenarios(root, args)
         if not args.scenarios_only:
-            options = {'lanes': min(args.lanes, len(args.plan or range(args.lanes))), 'first': args.first_seed}
+            options = {
+                'lanes': min(args.lanes, len(args.plan or range(args.lanes))),
+                'first': args.first_seed,
+                'everything': args.everything,
+            }
             failed = run_journeys(root, minutes=args.minutes, plans=args.plan, **options) or failed
         return failed
     finally:

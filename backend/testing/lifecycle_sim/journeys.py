@@ -56,7 +56,7 @@ def _database(name: str) -> str:
     return f"{server.rsplit('/', 1)[0]}/recordings_{name}" + (f'?{options}' if options else '')
 
 
-def run_journeys(root: Path, *, minutes: float, lanes: int, first: int, plans: list[dict] | None = None) -> int:
+def run_journeys(root: Path, *, minutes: float, lanes: int, first: int, everything=False, plans=None) -> int:
     """Report every journey as it ends. ``plans`` replaces the named cases and the random seeds."""
     binary = build_go(root)
     until = 0 if plans is not None else time.time() + minutes * 60 - STARTING
@@ -74,6 +74,7 @@ def run_journeys(root: Path, *, minutes: float, lanes: int, first: int, plans: l
                 *(sys.executable, '-m', 'testing.lifecycle_sim.lane', str(lane_root), str(binary), _database(name)),
                 *('--plans', json.dumps(named[index::lanes])),
                 *('--seeds', str(first + index), str(lanes), '--until', str(until)),
+                *(('--everything',) if everything else ()),
             ],
             cwd=BACKEND,
             env=_lane_env(lane_root, name),
