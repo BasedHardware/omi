@@ -442,6 +442,9 @@ def perform_merge_async(
             ),
         )
 
+        # Extracting again would return finished and deleted tasks as new ones.
+        new_conversation._keeps_source_tasks = any(_tasks_were_extracted(c) for c in sorted_convs)
+
         # 7. Save stub conversation to database. The modeled field's None
         # default is omitted, never stamped: persist is merge=True, so a
         # dumped None would become an explicit Firestore key.
@@ -1061,6 +1064,11 @@ def _sync_source_task_reminder(
     )
 
 
+def _tasks_were_extracted(conversation: Dict) -> bool:
+    """Whether notes, and tasks with them, were written for a conversation. It may have no task left."""
+    return not conversation.get('discarded') and bool((conversation.get('structured') or {}).get('overview'))
+
+
 def _cancel_open_dated_task_reminders(uid: str, items: List[Dict]) -> None:
     """Best-effort cancel of client-scheduled reminders for rows just deleted.
 
@@ -1157,6 +1165,48 @@ def delete_conversation_with_sync_sources(
             logger.error(f"Error refreshing folder {folder_id} count after deleting {conversation_id}: {e}")
 
 
+def _delete_tasks(uid: str, conversation_id: str, *, strict: bool) -> None:
+    """Delete a conversation's tasks with their reminders and vectors. ``strict`` raises when the rows stay."""
+    # Import here to avoid circular imports
+    import database.action_items as action_items_db
+
+    try:
+        # Delete action items from standalone collection. Read them first: a deleted
+        # row can still own a client-scheduled reminder, and the client only cancels
+        # it on the deletion data message (#5085), so the merge has to send one per
+        # open dated task, like the conversation delete path does.
+        source_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
+        action_items_db.delete_action_items_for_conversation(uid, conversation_id)
+    except Exception as e:
+        logger.error(f"Error deleting action items for {conversation_id}: {e}")
+        if strict:
+            raise
+    else:
+        try:
+            _cancel_open_dated_task_reminders(uid, source_items)
+        except Exception as e:
+            logger.error(f"Error cancelling task reminders for {conversation_id}: {e}")
+        # The rows are gone from Firestore but their Pinecone vectors would survive as ghosts:
+        # find_similar_action_items feeds the extraction prompt so the LLM can suppress duplicate
+        # tasks, and a deleted task's vector makes a real new task look like a duplicate.
+        try:
+            if source_items:
+                delete_action_item_vectors_batch(uid, [item['id'] for item in source_items])
+        except Exception as e:
+            logger.error(f"Error deleting task vectors for {conversation_id}: {e}")
+
+
+def _move_tasks(uid: str, conversation_id: str, target_id: str) -> None:
+    """A merged source's tasks stay as the person left them, in the merged conversation."""
+    import database.action_items as action_items_db
+
+    action_items_db.move_action_items_to_conversation(uid, conversation_id, target_id)
+    # A delete of the merged conversation marks it first and removes its tasks after. Either that
+    # finds the moved tasks, or this finds the mark.
+    if conversation_tombstones.is_deleted(uid, target_id):
+        _delete_tasks(uid, target_id, strict=True)
+
+
 def _delete_conversation_and_related_data(
     uid: str,
     conversation_id: str,
@@ -1172,7 +1222,7 @@ def _delete_conversation_and_related_data(
 
     Deletes:
     - Memories linked to this conversation
-    - Action items linked to this conversation (standalone collection)
+    - Action items linked to this conversation (standalone collection), which move to ``merged_into`` if given
     - Photos subcollection
     - Audio chunks in GCS
     - Vector embedding
@@ -1180,8 +1230,6 @@ def _delete_conversation_and_related_data(
     """
     if merged_into and not retain_capture:
         retain_capture = fence_record_audio_removal(uid, conversation_id)
-    # Import here to avoid circular imports
-    import database.action_items as action_items_db
 
     try:
         memory_service = MemoryService(db_client=firestore_db)
@@ -1219,30 +1267,10 @@ def _delete_conversation_and_related_data(
         # evidence that points at a deleted conversation.
         raise
 
-    try:
-        # Delete action items from standalone collection. Read them first: a deleted
-        # row can still own a client-scheduled reminder, and the client only cancels
-        # it on the deletion data message (#5085), so the merge has to send one per
-        # open dated task, like the conversation delete path does.
-        source_items = action_items_db.get_action_items_by_conversation(uid, conversation_id)
-        action_items_db.delete_action_items_for_conversation(uid, conversation_id)
-    except Exception as e:
-        logger.error(f"Error deleting action items for {conversation_id}: {e}")
-        if retain_capture:
-            raise
+    if merged_into:
+        _move_tasks(uid, conversation_id, merged_into)
     else:
-        try:
-            _cancel_open_dated_task_reminders(uid, source_items)
-        except Exception as e:
-            logger.error(f"Error cancelling task reminders for {conversation_id}: {e}")
-        # The rows are gone from Firestore but their Pinecone vectors would survive as ghosts:
-        # find_similar_action_items feeds the extraction prompt so the LLM can suppress duplicate
-        # tasks, and a deleted task's vector makes a real new task look like a duplicate.
-        try:
-            if source_items:
-                delete_action_item_vectors_batch(uid, [item['id'] for item in source_items])
-        except Exception as e:
-            logger.error(f"Error deleting task vectors for {conversation_id}: {e}")
+        _delete_tasks(uid, conversation_id, strict=retain_capture)
 
     if retain_capture:
         # Sync bridges retain redirect tombstones and original audio: another

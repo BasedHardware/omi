@@ -2459,6 +2459,8 @@ def _save_action_items(
     # the same conditional transaction, even if this snapshot is now stale.
     if finalization_job_id is None:
         finalization_job_id = getattr(conversation, '_pending_task_capture', None)
+    if finalization_job_id is None and getattr(conversation, '_keeps_source_tasks', False) is True:
+        return
     if conversation.structured and not exclude_from_derived(uid, conversation, consumer='action_items'):
         if not _proposes_task_candidates(conversation):
             _write_action_items(

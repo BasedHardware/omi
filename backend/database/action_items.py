@@ -1119,6 +1119,11 @@ def delete_action_items_for_conversation(uid: str, conversation_id: str) -> int:
     return FirestoreActionItems(uid, firestore_client=db).delete_conversation_documents(conversation_id)
 
 
+def move_action_items_to_conversation(uid: str, conversation_id: str, target_id: str) -> int:
+    """Give a merged conversation the tasks of one of its sources, as they are. Returns how many moved."""
+    return FirestoreActionItems(uid, firestore_client=db).move_conversation_documents(conversation_id, target_id)
+
+
 def retire_action_items_for_conversation(
     uid: str,
     conversation_id: str,
@@ -1815,6 +1820,22 @@ class FirestoreActionItems:
         if total > 0:
             self._post_commit(lambda: bump_action_items_list_version(uid))
         return total
+
+    def move_conversation_documents(self, conversation_id: str, target_id: str) -> int:
+        """Hidden rows move too. ``updated_at`` stays, because nobody edited the tasks."""
+        user_ref = self.client.collection('users').document(self.space_id)
+        query = user_ref.collection(action_items_collection).where(
+            filter=FieldFilter('conversation_id', '==', conversation_id)
+        )
+        refs = [doc.reference for doc in self._stream(query.select([]))]
+        for start in range(0, len(refs), 499):
+            batch = self._batch()
+            for ref in refs[start : start + 499]:
+                self._transaction_write(batch, 'update', ref, {'conversation_id': target_id})
+            self._commit_batch(batch)
+        if refs:
+            self._post_commit(lambda: bump_action_items_list_version(self.space_id))
+        return len(refs)
 
     def retire_conversation_documents(
         self, conversation_id: str, *, active_ids: List[str], replacements: Optional[Dict[str, str]] = None

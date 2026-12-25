@@ -761,6 +761,8 @@ class Conversation(BaseModel):
     # Server-only context. These values are never serialized into API responses or notes writes.
     _pending_task_capture: Optional[str] = PrivateAttr(default=None)
     _capture_group_member_context: Optional[Dict[str, Any]] = PrivateAttr(default=None)
+    # A manual merge whose sources already gave their tasks: they move here, and none is extracted again.
+    _keeps_source_tasks: bool = PrivateAttr(default=False)
 
     content_kind: Optional[ContentKind] = None
     discarded: bool = False

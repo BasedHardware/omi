@@ -14,3 +14,7 @@ Found by checking every order of events in a conversation's life. See the
 - A manual merge now keeps what a person set on a source: the first title, every typed summary (below the merged notes),
   a star, and the first chosen folder. They are taken over in the commit that empties the source, so an edit made while
   the merge runs is kept too. An edit of the merged conversation itself wins.
+- A manual merge moves its sources' tasks to the merged conversation as they are. It used to delete them and extract new
+  ones: finished tasks came back open, deleted ones came back, typed ones vanished, and without a rewrite of the notes all
+  of them vanished. Tasks are now extracted during a merge only when no source ever had notes, for example when two
+  hidden fragments become one conversation.

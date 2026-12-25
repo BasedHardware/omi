@@ -12,11 +12,13 @@ import pytest
 
 from database import conversation_merge_jobs, conversation_tombstones, conversations
 from database._client import get_firestore_client
+from models.structured import ActionItem, Structured
 from tests.unit.test_merge_own_audio import RATE, CaptureSegment, Storage, World
 from utils import notification_dispatch
 from utils.batch_pipeline import record_wal_erasure
 from utils.conversations import merge_conversations as merge
 from utils.conversations import merge_conversations_job as coordinator
+from utils.conversations import process_conversation as processing
 from utils.other import storage
 from utils.sync import playback
 
@@ -34,8 +36,8 @@ class FirestoreWorld(World):
             self.documents.document(cid).set({**row, 'transcript_segments': text})
         self.rows.clear()
 
-    def merge(self, *sources):
-        job = conversation_merge_jobs.admit(self.uid, list(sources), False)
+    def merge(self, *sources, reprocess=False):
+        job = conversation_merge_jobs.admit(self.uid, list(sources), reprocess)
         assert job
         assert asyncio.run(coordinator.run(job['job_id'], job['dispatch_generation'])) == 'completed'
         # A source leaves a redirect without content, or nothing when it was a v3 card.
@@ -130,3 +132,31 @@ def test_a_merge_keeps_the_title_summary_star_and_folder_a_person_chose(world, m
     assert (row['structured']['title'], row['structured']['overview']) == ('My title', 'My summary.')
     assert (row['starred'], row['folder_id'], row['folder_user_set']) == (True, 'mine', True)
     assert merged in reindexed
+
+
+@pytest.mark.parametrize('reprocess', [False, True])
+def test_a_merge_keeps_every_task_as_the_person_left_it(world, monkeypatch, reprocess):
+    for cid, offset in (('a', 0), ('b', 100)):
+        world.ordinary(cid, (offset, 10, 1))
+        world.rows[cid]['structured'] = {'title': 'Plans', 'overview': 'Plans were made.'}
+    world.seed()
+    tasks = world.documents.parent.collection('action_items')
+    kept = {
+        'done': {'description': 'Send the report', 'completed': True, 'status': 'completed', 'conversation_id': 'a'},
+        'edited': {'description': 'Call the garage on Friday', 'exported': True, 'conversation_id': 'a'},
+        'typed': {'description': 'Buy paint', 'source': 'manual', 'conversation_id': 'b'},
+        'other': {'description': 'Water the plants', 'conversation_id': 'elsewhere'},
+    }
+    for task_id, row in kept.items():
+        tasks.document(task_id).set(row)
+
+    def notes(uid, _language, conversation, *, trigger, **_kw):
+        said = ('Send the report', 'Call the garage', 'A task the person deleted')
+        conversation.structured = Structured(action_items=[ActionItem(description=text) for text in said])
+        processing._save_action_items(uid, conversation, (), trigger)
+        return conversation
+
+    monkeypatch.setattr(processing, 'process_conversation', notes)
+    merged = world.merge('a', 'b', reprocess=reprocess)
+    expected = {i: {**row, 'conversation_id': 'elsewhere' if i == 'other' else merged} for i, row in kept.items()}
+    assert {snapshot.id: snapshot.to_dict() for snapshot in tasks.stream()} == expected
