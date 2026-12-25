@@ -26,11 +26,11 @@ from config.dream_agent import (
     hunt_interval,
     may_be_eligible,
     mode,
-    plan_in_effect,
     DRAIN_TIMEOUT_SECONDS,
     LEASE_RECLAIM_MARGIN_SECONDS,
 )
 from config.plan_catalog import PAID_PLAN_IDS
+from config.subscription_promo import valid_plan_id
 from database import firestore_transaction_retry
 from database.dream_history import review_id
 from database._client import get_firestore_client
@@ -108,7 +108,7 @@ def mark_dirty(uid, refs, *, canary=False, firestore_client=None):
     if not (canary_eligible(uid, user) if canary else eligible(uid, user)):
         return False
     state = state_ref(database, uid)
-    weight = 2 if plan_in_effect(user) in PAID_PLAN_IDS else 1
+    weight = 2 if valid_plan_id(user) in PAID_PLAN_IDS else 1
     refs = list(dict.fromkeys(refs))
     priority_state = state.get().to_dict() or {}
     from database.dream_scheduler import due_time

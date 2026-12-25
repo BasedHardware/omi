@@ -73,7 +73,7 @@ def test_repeated_writes_coalesce_with_one_bounded_priority_read(queue):
 def test_paid_weight_and_ref_identity(queue):
     from config.plan_catalog import PAID_PLAN_IDS
 
-    queue.rows[('users', UID)] = {'plan': next(iter(PAID_PLAN_IDS))}
+    queue.rows[('users', UID)] = {'subscription': {'plan': next(iter(PAID_PLAN_IDS)), 'current_period_end': 4102444800}}
     dream_store.mark_dirty(UID, [('people', 'same'), ('conversations', 'same')])
     assert dream_store.dirty_count(UID) == 2
     assert queue.rows[('dream_users', UID)]['score'] == 2

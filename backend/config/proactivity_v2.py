@@ -12,7 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from config.plan_catalog_generated import PAID_PLAN_IDS, PROACTIVITY_V2_BUDGET, PlanType
-from config.subscription_promo import PROMO_FIELD, effective_promo_subscription_payload
+from config.subscription_promo import valid_plan_id
 
 
 class ProactivityDenied(Exception):
@@ -86,18 +86,9 @@ def daily_cap(plan: str) -> tuple[int, bool]:
 
 
 def active_plan(user: dict[str, Any], now: datetime) -> str:
-    subscription = user.get('subscription', {})
-    if not isinstance(subscription, dict):
+    if not isinstance(user.get('subscription', {}), dict):
         raise ProactivityDenied('unknown_plan')
-    subscription = effective_promo_subscription_payload(subscription, user.get(PROMO_FIELD), now=now)
-    raw_plan = subscription.get('plan', 'basic')
-    plan = PlanType('basic' if raw_plan == 'free' else raw_plan).value
-    if plan == 'basic':
-        return plan
-    expiry = subscription.get('current_period_end')
-    if not isinstance(expiry, (int, float)) or isinstance(expiry, bool) or expiry < now.timestamp():
-        return 'basic'
-    return plan
+    return PlanType(valid_plan_id(user, now=now)).value
 
 
 def utc_now() -> datetime:

@@ -34,6 +34,20 @@ def merged(current, data, merge):
     return result
 
 
+def project(row, fields):
+    """Firestore's select(): a dotted field returns its map holding only that key."""
+    result = {}
+    for field in fields:
+        *parents, leaf = field.split('.')
+        source, target = row, result
+        for parent in parents:
+            source = source.get(parent) if isinstance(source, dict) else None
+            target = target.setdefault(parent, {}) if isinstance(source, dict) else target
+        if isinstance(source, dict) and leaf in source:
+            target[leaf] = source[leaf]
+    return result
+
+
 class Document(StrictFirestoreDocument):
     def collection(self, name):
         return Query(self._database, (*self.path, name))
@@ -174,9 +188,7 @@ class Query:
             rows = [entry for entry in rows if entry[:2] > self.after]
         result = []
         for _, path, row in rows[: self.bound]:
-            projected = (
-                row if self.projection is None else {field: row[field] for field in self.projection if field in row}
-            )
+            projected = row if self.projection is None else project(row, self.projection)
             snapshot = StrictFirestoreSnapshot(projected)
             snapshot.reference = Document(self.database, path)
             snapshot.id = path[-1]

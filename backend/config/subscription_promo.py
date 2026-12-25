@@ -109,3 +109,13 @@ def effective_promo_subscription_payload(
         return original
     projected = promo_subscription_payload(promo, now=clock)
     return projected if projected is not None else original
+
+
+def valid_plan_id(user: Mapping[str, Any], *, now: datetime | None = None) -> str:
+    """The paid plan in effect on a ``users/{uid}`` document, prepaid grant included, else ``'basic'``."""
+    clock = now or datetime.now(timezone.utc)
+    subscription = user.get('subscription')
+    plan = effective_promo_subscription_payload(
+        subscription if isinstance(subscription, Mapping) else {}, user.get(PROMO_FIELD), now=clock
+    )
+    return plan['plan'] if has_active_paid_access(plan, clock) else 'basic'

@@ -9,6 +9,7 @@ from database import firestore_transaction_retry
 from database._client import get_firestore_client
 from database.account_deletion_marker import account_deletion_blocks_user_work
 from config.dream_agent import allowlist_uids, eligibility, eligible, enabled, hunt_interval
+from config.subscription_promo import PROMO_FIELD
 from utils.observability.fallback import record_fallback
 
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -21,6 +22,17 @@ DISCOVERY_TRANSACTION_ROWS = 100
 # Discovery is queue repair, not the sweep itself: it must never eat the
 # 1680 s drain budget that paid passes run under.
 DISCOVERY_BUDGET_SECONDS = 120.0
+
+# Everything eligible() reads. Without the period and the grant every paying owner looks free.
+OWNER_FIELDS = [
+    'subscription.plan',
+    'subscription.status',
+    'subscription.current_period_end',
+    PROMO_FIELD,
+    'dream_canary',
+    'deleted',
+    'deletion_requested_at',
+]
 
 logger = logging.getLogger(__name__)
 
@@ -50,11 +62,7 @@ def candidate_page(*, after=None, limit=499, transaction=None, firestore_client=
     query = users.order_by('__name__')
     if after:
         query = query.start_after({'__name__': users.document(after)})
-    return list(
-        query.select(['subscription.plan', 'plan', 'dream_canary', 'deleted', 'deletion_requested_at'])
-        .limit(max(1, min(limit, 499)))
-        .stream(transaction=transaction, timeout=3)
-    )
+    return list(query.select(OWNER_FIELDS).limit(max(1, min(limit, 499))).stream(transaction=transaction, timeout=3))
 
 
 def _fallback_reason(error: BaseException) -> str:

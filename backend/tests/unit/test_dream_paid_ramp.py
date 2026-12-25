@@ -4,7 +4,7 @@ import pytest
 
 from config import dream_agent
 
-PAID = {'subscription': {'plan': next(iter(sorted(dream_agent.PAID_PLAN_IDS)))}}
+PAID = {'subscription': {'plan': next(iter(sorted(dream_agent.PAID_PLAN_IDS))), 'current_period_end': 4102444800}}
 FREE = {'subscription': {'plan': 'basic'}}
 UIDS = ['synthetic-owner-' + str(index) for index in range(400)]
 
