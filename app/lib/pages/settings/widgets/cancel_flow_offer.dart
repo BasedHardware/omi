@@ -15,9 +15,21 @@ abstract final class CancelFlowOfferExperiment {
   /// The Omi flag store rule and the exposure's flag name.
   static const flagKey = 'cancel-flow-offer';
 
+  /// The longer-trial test (`product/experiments/cancel-trial-extension.md`), with arm names of its own on the
+  /// wire so a build without its screen stays out of it.
+  static const extensionFlagKey = 'cancel-trial-extension';
+
+  /// The rule and arm this answer puts the reader in; null when it is not in a test this build knows.
+  static (String, String)? assignment(wire.GeneratedCancelFlowOfferResponse response) => switch (response.arm) {
+        'offer' || 'control' => (flagKey, response.arm!),
+        'extend_offer' => (extensionFlagKey, 'offer'),
+        'extend_control' => (extensionFlagKey, 'control'),
+        _ => null,
+      };
+
   /// `$feature_flag_called` once per identity and arm. True when an exposure was sent.
-  static bool recordExposure(String arm) =>
-      (debugRecordExposure ?? AnalyticsManager().recordFeatureFlagExposure)(flagKey, arm);
+  static bool recordExposure(String arm, {String key = flagKey}) =>
+      (debugRecordExposure ?? AnalyticsManager().recordFeatureFlagExposure)(key, arm);
 
   /// Test seam: replaces the analytics exposure.
   @visibleForTesting
@@ -42,6 +54,8 @@ class CancelFlowTestOffer {
   static const trialExtension = 'trial_extension';
   static const firstYear = 'first_year_199';
   static const switchToYearly = 'yearly_first_year_199';
+  static const trialTo30 = 'trial_to_30';
+  static const trialTo45 = 'trial_to_45';
 
   final String kind;
   final String group;
@@ -55,12 +69,29 @@ class CancelFlowTestOffer {
 
   bool get isTrialExtension => kind == trialExtension;
 
+  /// Has its own screen after Cancel Subscription ([CancelTrialOfferBody]) and never changes the last step.
+  bool get isLongerTrial => kind == trialTo30 || kind == trialTo45;
+
   /// Null unless the answer is the offer arm with every term its screen states.
   static CancelFlowTestOffer? fromWire(wire.GeneratedCancelFlowOfferResponse response) {
-    if (response.arm != 'offer') return null;
+    final longer = response.arm == 'extend_offer';
+    if (response.arm != 'offer' && !longer) return null;
     DateTime? at(int? seconds) => seconds == null ? null : DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
     final kind = response.offer;
     final group = response.group ?? '';
+    if (longer) {
+      final end = at(response.trialEnd);
+      final renewal = response.renewalAmount;
+      if ((kind != trialTo30 && kind != trialTo45) || end == null || renewal == null || renewal <= 0) return null;
+      if (group != 'monthly_trial' && group != 'yearly_trial') return null;
+      return CancelFlowTestOffer._(
+        kind: kind!,
+        group: group,
+        trialEnd: end,
+        renewalAmount: renewal,
+        currency: response.currency ?? 'usd',
+      );
+    }
     if (kind == trialExtension) {
       final days = response.extensionDays;
       final end = at(response.trialEnd);
@@ -99,7 +130,7 @@ class CancelFlowTestOffer {
   /// amount billed is the most prominent price (the title), and the per-month figure is secondary. More free
   /// days cost nothing and need no question.
   Future<bool> confirm(BuildContext context) async {
-    if (isTrialExtension) return true;
+    if (isTrialExtension || isLongerTrial) return true;
     final l10n = context.l10n;
     final perMonth = _money(monthlyAmount!);
     final renewal = _money(renewalAmount!);
@@ -116,7 +147,7 @@ class CancelFlowTestOffer {
   /// The confirmation after it applied.
   String appliedMessage(BuildContext context) {
     final date = OmiDateFormat.of(context);
-    return isTrialExtension
+    return isTrialExtension || isLongerTrial
         ? context.l10n.cancelOfferMoreDaysApplied(date.date(trialEnd!))
         : context.l10n.cancelOfferBilledApplied(_money(firstYearAmount!), date.date(chargeDate!));
   }
@@ -177,6 +208,151 @@ class CancelFlowOfferTerms extends StatelessWidget {
         const SizedBox(width: OmiSpacing.sm),
         Expanded(child: text),
       ],
+    );
+  }
+}
+
+/// The longer trial's own step: the days it gives, what stays the same, and the reminder. Its price terms are
+/// [CancelTrialOfferPrice], pinned above the button that takes it.
+class CancelTrialOfferBody extends StatelessWidget {
+  const CancelTrialOfferBody({super.key, required this.offer});
+
+  final CancelFlowTestOffer offer;
+
+  static const _gradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFF4F9BD9), Color(0xFF5877D9), Color(0xFF5458D0)],
+  );
+  static const _onGradient = Color(0xFFFFFFFF);
+
+  static String title(BuildContext context, CancelFlowTestOffer offer) =>
+      offer.kind == CancelFlowTestOffer.trialTo30 ? context.l10n.cancelTrialTitle30 : context.l10n.cancelTrialTitle45;
+
+  static String subtitle(BuildContext context, CancelFlowTestOffer offer) =>
+      offer.kind == CancelFlowTestOffer.trialTo30 ? context.l10n.cancelTrialSub30 : context.l10n.cancelTrialSub45;
+
+  static String acceptLabel(BuildContext context, CancelFlowTestOffer offer) =>
+      offer.kind == CancelFlowTestOffer.trialTo30 ? context.l10n.cancelTrialAccept30 : context.l10n.cancelTrialAccept45;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final to30 = offer.kind == CancelFlowTestOffer.trialTo30;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xl),
+            decoration: const BoxDecoration(gradient: _gradient, borderRadius: OmiRadius.lgAll),
+            child: Column(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.sm, vertical: OmiSpacing.xxs),
+                  decoration: const BoxDecoration(color: _onGradient, borderRadius: OmiRadius.pillAll),
+                  child: Text(
+                    l10n.cancelTrialBadge,
+                    textAlign: TextAlign.center,
+                    style: OmiType.footnote.copyWith(color: const Color(0xFF4A4FCF), fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(height: OmiSpacing.md),
+                Text(
+                  to30 ? l10n.cancelTrialWas7 : l10n.cancelTrialWas30,
+                  style: OmiType.title3.copyWith(
+                    color: _onGradient,
+                    decoration: TextDecoration.lineThrough,
+                    decorationColor: _onGradient,
+                  ),
+                ),
+                // Already display-sized: it fits the card's width instead of growing with the text size.
+                MediaQuery.withNoTextScaling(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      to30 ? l10n.cancelTrialFree30 : l10n.cancelTrialFree45,
+                      textAlign: TextAlign.center,
+                      style: OmiType.title1.copyWith(
+                        color: _onGradient,
+                        fontSize: 64,
+                        height: 1.1,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: OmiSpacing.xs),
+                Text(
+                  l10n.cancelTrialUnit,
+                  textAlign: TextAlign.center,
+                  style: OmiType.headline.copyWith(color: _onGradient),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: OmiSpacing.sm),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: OmiSpacing.md, vertical: OmiSpacing.xs),
+            decoration: BoxDecoration(
+              color: OmiColors.surface1,
+              borderRadius: OmiRadius.mdAll,
+              border: Border.all(color: OmiColors.border),
+            ),
+            child: Column(
+              children: [
+                _fact(FontAwesomeIcons.gift, l10n.cancelTrialToday, l10n.cancelTrialTodayBody),
+                _fact(FontAwesomeIcons.bell, l10n.cancelTrialReminder, l10n.cancelTrialReminderBody),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _fact(FaIconData icon, String title, String body) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 24,
+              child: Center(child: ExcludeSemantics(child: FaIcon(icon, size: 16, color: OmiColors.textSecondary))),
+            ),
+            const SizedBox(width: OmiSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      style: OmiType.subhead.copyWith(color: OmiColors.textPrimary, fontWeight: FontWeight.w600)),
+                  Text(body, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+/// The full price after the longer trial and the date it is charged, in readable text before the button.
+class CancelTrialOfferPrice extends StatelessWidget {
+  const CancelTrialOfferPrice({super.key, required this.offer});
+
+  final CancelFlowTestOffer offer;
+
+  @override
+  Widget build(BuildContext context) {
+    final date = OmiDateFormat.of(context).date(offer.trialEnd!);
+    // No checkout follows this screen, so the dollar sign goes without the country prefix.
+    final price = offer._money(offer.renewalAmount!).replaceFirst('US\$', '\$');
+    return Text(
+      offer.group == 'yearly_trial'
+          ? context.l10n.cancelTrialTermsYear(date, price)
+          : context.l10n.cancelTrialTermsMonth(date, price),
+      textAlign: TextAlign.center,
+      style: OmiType.subhead.copyWith(color: OmiColors.textPrimary),
     );
   }
 }

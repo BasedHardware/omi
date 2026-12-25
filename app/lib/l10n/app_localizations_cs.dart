@@ -17338,6 +17338,64 @@ class AppLocalizationsCs extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Ponechat můj plán';
 
   @override
+  String get cancelTrialTitle30 => 'Získejte 30 dní zdarma';
+
+  @override
+  String get cancelTrialTitle45 => 'Získejte dalších 15 dní zdarma';
+
+  @override
+  String get cancelTrialSub30 => 'Týden uteče rychle. Celý měsíc je na nás.';
+
+  @override
+  String get cancelTrialSub45 => 'Ještě si nejste jistí? Nespěchejte, je to na nás.';
+
+  @override
+  String get cancelTrialBadge => 'Jednorázová nabídka';
+
+  @override
+  String get cancelTrialWas7 => '7 dní';
+
+  @override
+  String get cancelTrialWas30 => '30 dní';
+
+  @override
+  String get cancelTrialFree30 => '30 dní\nzdarma';
+
+  @override
+  String get cancelTrialFree45 => '45 dní\nzdarma';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Dnes \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Vše v Pro zůstává odemčené.';
+
+  @override
+  String get cancelTrialReminder => 'Žádná překvapení';
+
+  @override
+  String get cancelTrialReminderBody => 'Připomeneme se 3 dny před koncem.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Zdarma do $date, poté $price ročně. Do té doby můžete kdykoli zrušit.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Zdarma do $date, poté $price měsíčně. Do té doby můžete kdykoli zrušit.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Získat 30 dní zdarma';
+
+  @override
+  String get cancelTrialAccept45 => 'Získat dalších 15 dní zdarma';
+
+  @override
   String get deviceCalendarTitle => 'Kalendář zařízení';
 
   @override

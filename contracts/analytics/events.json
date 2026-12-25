@@ -7508,7 +7508,9 @@
             "none",
             "trial_extension",
             "first_year_199",
-            "yearly_first_year_199"
+            "yearly_first_year_199",
+            "trial_to_30",
+            "trial_to_45"
           ]
         },
         "reason": {
@@ -7546,7 +7548,9 @@
           "values": [
             "trial_extension",
             "first_year_199",
-            "yearly_first_year_199"
+            "yearly_first_year_199",
+            "trial_to_30",
+            "trial_to_45"
           ]
         },
         "outcome": {

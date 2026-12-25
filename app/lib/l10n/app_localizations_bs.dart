@@ -17369,6 +17369,64 @@ class AppLocalizationsBs extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Zadrži moj plan';
 
   @override
+  String get cancelTrialTitle30 => 'Uzmite 30 dana besplatno';
+
+  @override
+  String get cancelTrialTitle45 => 'Uzmite još 15 dana besplatno';
+
+  @override
+  String get cancelTrialSub30 => 'Sedmica brzo prođe. Cijeli mjesec je na nas.';
+
+  @override
+  String get cancelTrialSub45 => 'Još niste sigurni? Ne žurite, mi častimo.';
+
+  @override
+  String get cancelTrialBadge => 'Jednokratna ponuda';
+
+  @override
+  String get cancelTrialWas7 => '7 dana';
+
+  @override
+  String get cancelTrialWas30 => '30 dana';
+
+  @override
+  String get cancelTrialFree30 => '30 dana\nbesplatno';
+
+  @override
+  String get cancelTrialFree45 => '45 dana\nbesplatno';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 danas';
+
+  @override
+  String get cancelTrialTodayBody => 'Sve u Pro ostaje otključano.';
+
+  @override
+  String get cancelTrialReminder => 'Bez iznenađenja';
+
+  @override
+  String get cancelTrialReminderBody => 'Podsjetit ćemo vas 3 dana prije isteka.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Besplatno do $date, zatim $price godišnje. Otkažite bilo kada prije toga.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Besplatno do $date, zatim $price mjesečno. Otkažite bilo kada prije toga.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Uzmi 30 besplatnih dana';
+
+  @override
+  String get cancelTrialAccept45 => 'Uzmi još 15 besplatnih dana';
+
+  @override
   String get deviceCalendarTitle => 'Kalendar uređaja';
 
   @override

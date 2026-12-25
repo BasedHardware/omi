@@ -21552,6 +21552,94 @@
     "@cancelOfferConfirmKeep": {
         "description": "Confirm dialog button: apply the discounted yearly price and keep the plan"
     },
+    "cancelTrialTitle30": "Take 30 days, free",
+    "@cancelTrialTitle30": {
+        "description": "Cancel flow, longer free trial offer: title, a 7-day trial becomes 30 days"
+    },
+    "cancelTrialTitle45": "Take 15 more days, free",
+    "@cancelTrialTitle45": {
+        "description": "Cancel flow, longer free trial offer: title, a 30-day trial becomes 45 days"
+    },
+    "cancelTrialSub30": "A week goes by fast. Have the whole month on us.",
+    "@cancelTrialSub30": {
+        "description": "Cancel flow, longer free trial offer: line under the title for the 30-day trial"
+    },
+    "cancelTrialSub45": "Not sure yet? Take your time, it's on us.",
+    "@cancelTrialSub45": {
+        "description": "Cancel flow, longer free trial offer: line under the title for the 45-day trial"
+    },
+    "cancelTrialBadge": "One-time offer",
+    "@cancelTrialBadge": {
+        "description": "Cancel flow, longer free trial offer: badge on the offer card"
+    },
+    "cancelTrialWas7": "7 days",
+    "@cancelTrialWas7": {
+        "description": "Cancel flow, longer free trial offer: the old trial length, struck through"
+    },
+    "cancelTrialWas30": "30 days",
+    "@cancelTrialWas30": {
+        "description": "Cancel flow, longer free trial offer: the old trial length, struck through"
+    },
+    "cancelTrialFree30": "30 days\nfree",
+    "@cancelTrialFree30": {
+        "description": "Cancel flow, longer free trial offer: the new trial length in very large type; keep the line break"
+    },
+    "cancelTrialFree45": "45 days\nfree",
+    "@cancelTrialFree45": {
+        "description": "Cancel flow, longer free trial offer: the new trial length in very large type; keep the line break"
+    },
+    "cancelTrialUnit": "of Omi Pro",
+    "@cancelTrialUnit": {
+        "description": "Cancel flow, longer free trial offer: under the large days: what the days are of"
+    },
+    "cancelTrialToday": "$0 today",
+    "@cancelTrialToday": {
+        "description": "Cancel flow, longer free trial offer: row title: nothing is charged today"
+    },
+    "cancelTrialTodayBody": "Everything in Pro stays unlocked.",
+    "@cancelTrialTodayBody": {
+        "description": "Cancel flow, longer free trial offer: row text under $0 today"
+    },
+    "cancelTrialReminder": "No surprises",
+    "@cancelTrialReminder": {
+        "description": "Cancel flow, longer free trial offer: row title about the reminder"
+    },
+    "cancelTrialReminderBody": "We'll remind you 3 days before it ends.",
+    "@cancelTrialReminderBody": {
+        "description": "Cancel flow, longer free trial offer: row text: a reminder is sent 3 days before the trial ends"
+    },
+    "cancelTrialTermsYear": "Free until {date}, then {price}/year. Cancel anytime before.",
+    "@cancelTrialTermsYear": {
+        "description": "Cancel flow, longer free trial offer: full price and date above the button, yearly plan",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelTrialTermsMonth": "Free until {date}, then {price}/month. Cancel anytime before.",
+    "@cancelTrialTermsMonth": {
+        "description": "Cancel flow, longer free trial offer: full price and date above the button, monthly plan",
+        "placeholders": {
+            "date": {
+                "type": "String"
+            },
+            "price": {
+                "type": "String"
+            }
+        }
+    },
+    "cancelTrialAccept30": "Claim 30 Free Days",
+    "@cancelTrialAccept30": {
+        "description": "Cancel flow, longer free trial offer: button: take the 30-day trial"
+    },
+    "cancelTrialAccept45": "Claim 15 More Free Days",
+    "@cancelTrialAccept45": {
+        "description": "Cancel flow, longer free trial offer: button: take 15 more free days"
+    },
     "deviceCalendarTitle": "Device Calendar",
     "@deviceCalendarTitle": {
         "description": "Name of the integration that reads calendars stored on this Android phone. Title on its settings page."

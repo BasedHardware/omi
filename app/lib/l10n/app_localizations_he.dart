@@ -17209,6 +17209,64 @@ class AppLocalizationsHe extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'השארת התוכנית שלי';
 
   @override
+  String get cancelTrialTitle30 => 'קבלו 30 ימים בחינם';
+
+  @override
+  String get cancelTrialTitle45 => 'קבלו עוד 15 ימים בחינם';
+
+  @override
+  String get cancelTrialSub30 => 'שבוע עובר מהר. כל החודש עלינו.';
+
+  @override
+  String get cancelTrialSub45 => 'עוד לא בטוחים? קחו את הזמן, זה עלינו.';
+
+  @override
+  String get cancelTrialBadge => 'הצעה חד-פעמית';
+
+  @override
+  String get cancelTrialWas7 => '7 ימים';
+
+  @override
+  String get cancelTrialWas30 => '30 ימים';
+
+  @override
+  String get cancelTrialFree30 => '30 ימים\nבחינם';
+
+  @override
+  String get cancelTrialFree45 => '45 ימים\nבחינם';
+
+  @override
+  String get cancelTrialUnit => 'של Omi Pro';
+
+  @override
+  String get cancelTrialToday => '\$0 היום';
+
+  @override
+  String get cancelTrialTodayBody => 'כל מה שב-Pro נשאר פתוח.';
+
+  @override
+  String get cancelTrialReminder => 'בלי הפתעות';
+
+  @override
+  String get cancelTrialReminderBody => 'נזכיר לכם 3 ימים לפני הסיום.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'חינם עד $date, ואז $price לשנה. אפשר לבטל בכל עת לפני כן.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'חינם עד $date, ואז $price לחודש. אפשר לבטל בכל עת לפני כן.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'קבלת 30 ימים בחינם';
+
+  @override
+  String get cancelTrialAccept45 => 'קבלת 15 ימים נוספים בחינם';
+
+  @override
   String get deviceCalendarTitle => 'יומן המכשיר';
 
   @override

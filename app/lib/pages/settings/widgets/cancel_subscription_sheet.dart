@@ -320,11 +320,13 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     final reason = _flow.reason;
     final response = await (_flow.loadTestOffer ?? payment_api.getCancelFlowOffer)(reason);
     if (!mounted || response == null) return;
-    final arm = response.arm;
+    final assignment = CancelFlowOfferExperiment.assignment(response);
+    if (assignment == null) return;
+    final (key, arm) = assignment;
     final offer = CancelFlowTestOffer.fromWire(response);
     // An offer answer missing its terms shows nothing and records nothing, so control stays clean.
     if (arm != 'control' && offer == null) return;
-    CancelFlowOfferExperiment.recordExposure(arm!);
+    CancelFlowOfferExperiment.recordExposure(arm, key: key);
     const TypedEvents().emit(SubscriptionCancelOfferShown(
       arm: arm == 'offer' ? SubscriptionCancelOfferShownArm.offer : SubscriptionCancelOfferShownArm.control,
       offer: SubscriptionCancelOfferShownOffer.values
@@ -387,6 +389,30 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     }
   }
 
+  /// Cancel Subscription on this step: a trial with a longer one on offer sees that first, everyone else cancels.
+  void _onCancelTapped() {
+    final offer = _testOffer;
+    if (offer == null || !offer.isLongerTrial) {
+      unawaited(_confirmCancel());
+      return;
+    }
+    setState(() => _error = null);
+    routeToPage(
+      context,
+      _CancelTrialOfferStep(
+        offer: offer,
+        onAccept: () async {
+          await _acceptTestOffer();
+          return _error;
+        },
+        onCancel: () async {
+          await _confirmCancel();
+          return _error;
+        },
+      ),
+    );
+  }
+
   Future<void> _confirmCancel() async {
     _started(cancelling: true);
     final provider = context.read<UsageProvider>();
@@ -426,13 +452,14 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
     final renewalDate =
         periodEnd == null ? '' : OmiDateFormat.of(context).date(DateTime.fromMillisecondsSinceEpoch(periodEnd * 1000));
     final offer = _offer;
-    final testOffer = offer == null ? _testOffer : null;
+    final longerTrial = _testOffer?.isLongerTrial ?? false;
+    final testOffer = offer == null && !longerTrial ? _testOffer : null;
     final trialEnd = _trialEnd;
     final trialEndDate = trialEnd == null ? '' : OmiDateFormat.of(context).date(trialEnd);
 
     return LeaveFlowStepScaffold(
       step: 2,
-      stepCount: _stepCount,
+      stepCount: longerTrial ? _stepCount + 1 : _stepCount,
       title: context.l10n.justAMoment,
       subtitle: context.l10n.cancelConsequencesSubtitle,
       canPop: !_busy,
@@ -533,7 +560,94 @@ class _CancelConfirmStepState extends State<_CancelConfirmStep> {
               expand: true,
               maxLines: null,
               isLoading: _isCancelling,
-              onPressed: _isAcceptingOffer ? null : _confirmCancel,
+              onPressed: _isAcceptingOffer ? null : _onCancelTapped,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The longer trial, after Cancel Subscription. The last step below it owns both writes; each callback returns the
+/// failure to show here, and on success the whole flow closes.
+class _CancelTrialOfferStep extends StatefulWidget {
+  const _CancelTrialOfferStep({required this.offer, required this.onAccept, required this.onCancel});
+
+  final CancelFlowTestOffer offer;
+  final Future<String?> Function() onAccept;
+  final Future<String?> Function() onCancel;
+
+  @override
+  State<_CancelTrialOfferStep> createState() => _CancelTrialOfferStepState();
+}
+
+class _CancelTrialOfferStepState extends State<_CancelTrialOfferStep> {
+  bool _accepting = false;
+  bool _cancelling = false;
+  String? _error;
+
+  bool get _busy => _accepting || _cancelling;
+
+  Future<void> _run(Future<String?> Function() action, {required bool cancelling}) async {
+    if (_busy) return;
+    setState(() {
+      _accepting = !cancelling;
+      _cancelling = cancelling;
+      _error = null;
+    });
+    final error = await action();
+    if (!mounted || error == null) return;
+    setState(() {
+      _accepting = _cancelling = false;
+      _error = error;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final offer = widget.offer;
+    return LeaveFlowStepScaffold(
+      step: _stepCount,
+      stepCount: _stepCount + 1,
+      title: CancelTrialOfferBody.title(context, offer),
+      subtitle: CancelTrialOfferBody.subtitle(context, offer),
+      canPop: !_busy,
+      body: CancelTrialOfferBody(offer: offer),
+      actions: _BoundedActions(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CancelTrialOfferPrice(key: const ValueKey('cancel_trial_offer_price'), offer: offer),
+            const SizedBox(height: OmiSpacing.sm),
+            if (_error != null) ...[
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  key: const ValueKey('cancel_trial_offer_error'),
+                  textAlign: TextAlign.center,
+                  style: OmiType.subhead.copyWith(color: OmiColors.danger),
+                ),
+              ),
+              const SizedBox(height: OmiSpacing.sm),
+            ],
+            OmiButton(
+              key: const ValueKey('cancel_trial_offer_accept'),
+              label: CancelTrialOfferBody.acceptLabel(context, offer),
+              expand: true,
+              maxLines: null,
+              isLoading: _accepting,
+              onPressed: _busy ? null : () => _run(widget.onAccept, cancelling: false),
+            ),
+            const SizedBox(height: OmiSpacing.xs),
+            OmiButton.destructive(
+              key: const ValueKey('cancel_trial_offer_cancel'),
+              label: context.l10n.cancelSubscription,
+              expand: true,
+              maxLines: null,
+              isLoading: _cancelling,
+              onPressed: _busy ? null : () => _run(widget.onCancel, cancelling: true),
             ),
           ],
         ),

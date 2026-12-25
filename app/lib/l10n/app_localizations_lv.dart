@@ -17378,6 +17378,64 @@ class AppLocalizationsLv extends AppLocalizations {
   String get cancelOfferConfirmKeep => 'Paturēt manu plānu';
 
   @override
+  String get cancelTrialTitle30 => 'Saņemiet 30 dienas bez maksas';
+
+  @override
+  String get cancelTrialTitle45 => 'Saņemiet vēl 15 dienas bez maksas';
+
+  @override
+  String get cancelTrialSub30 => 'Nedēļa paskrien ātri. Viss mēnesis ir no mums.';
+
+  @override
+  String get cancelTrialSub45 => 'Vēl neesat pārliecināts? Nesteidzieties, tas ir no mums.';
+
+  @override
+  String get cancelTrialBadge => 'Vienreizējs piedāvājums';
+
+  @override
+  String get cancelTrialWas7 => '7 dienas';
+
+  @override
+  String get cancelTrialWas30 => '30 dienas';
+
+  @override
+  String get cancelTrialFree30 => '30 dienas\nbez maksas';
+
+  @override
+  String get cancelTrialFree45 => '45 dienas\nbez maksas';
+
+  @override
+  String get cancelTrialUnit => 'Omi Pro';
+
+  @override
+  String get cancelTrialToday => 'Šodien \$0';
+
+  @override
+  String get cancelTrialTodayBody => 'Viss Pro saturs paliek atbloķēts.';
+
+  @override
+  String get cancelTrialReminder => 'Bez pārsteigumiem';
+
+  @override
+  String get cancelTrialReminderBody => 'Atgādināsim 3 dienas pirms beigām.';
+
+  @override
+  String cancelTrialTermsYear(String date, String price) {
+    return 'Bez maksas līdz $date, pēc tam $price gadā. Līdz tam varat atcelt jebkurā laikā.';
+  }
+
+  @override
+  String cancelTrialTermsMonth(String date, String price) {
+    return 'Bez maksas līdz $date, pēc tam $price mēnesī. Līdz tam varat atcelt jebkurā laikā.';
+  }
+
+  @override
+  String get cancelTrialAccept30 => 'Saņemt 30 bezmaksas dienas';
+
+  @override
+  String get cancelTrialAccept45 => 'Saņemt vēl 15 bezmaksas dienas';
+
+  @override
   String get deviceCalendarTitle => 'Ierīces kalendārs';
 
   @override

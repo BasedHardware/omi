@@ -84,9 +84,11 @@ class CancelFlowOfferRequest(BaseModel):
     reason: Optional[str] = None
 
 
-def _cancel_flow_response(arm: Optional[str], terms: Optional[cancel_flow_offer.Terms]) -> CancelFlowOfferResponse:
-    response = CancelFlowOfferResponse(experiment=cancel_flow_offer.OFFER_FLAG_KEY, arm=arm)
-    if arm == cancel_flow_offer.OFFER and terms is not None:
+def _cancel_flow_response(
+    arm: Optional[str], terms: Optional[cancel_flow_offer.Terms], experiment: str = cancel_flow_offer.OFFER_FLAG_KEY
+) -> CancelFlowOfferResponse:
+    response = CancelFlowOfferResponse(experiment=experiment, arm=arm)
+    if arm in (cancel_flow_offer.OFFER, cancel_flow_offer.EXTEND_OFFER) and terms is not None:
         response.offer = terms.offer
         response.group = terms.group
         response.trial_end = terms.trial_end
@@ -108,11 +110,11 @@ def get_cancel_flow_offer_endpoint(reason: Optional[str] = None, uid: str = Depe
         uid,
         reason,
         resolve=omi_flags.resolve,
-        terms=lambda: cancel_flow_offer.terms_for(subscription_id, reason),
+        terms=lambda extend=False: cancel_flow_offer.terms_for(subscription_id, reason, extend),
         paywall_tests=lambda: users_db.get_onboarding_paywall_test_arms(uid),
     )
     logger.info(f'cancel flow offer uid={uid} arm={decision.arm} reason={decision.reason}')
-    return _cancel_flow_response(decision.arm, decision.terms)
+    return _cancel_flow_response(decision.arm, decision.terms, decision.experiment)
 
 
 @router.post('/v1/payments/cancel-flow-offer', response_model=CancelFlowOfferResponse, response_model_exclude_none=True)
@@ -138,4 +140,6 @@ def accept_cancel_flow_offer_endpoint(
         raise HTTPException(status_code=500, detail="Could not apply the offer. Please try again.")
     # Firestore follows from Stripe's customer.subscription.updated webhook, as for the stay offer.
     logger.info(f'Cancel flow offer accepted uid={uid} offer={terms.offer}')
+    if terms.offer in cancel_flow_offer.EXTEND_OFFERS:
+        return _cancel_flow_response(cancel_flow_offer.EXTEND_OFFER, terms, cancel_flow_offer.EXTEND_FLAG_KEY)
     return _cancel_flow_response(cancel_flow_offer.OFFER, terms)

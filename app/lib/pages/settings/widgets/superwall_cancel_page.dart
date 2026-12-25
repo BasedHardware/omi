@@ -266,7 +266,8 @@ class _SuperwallCancelPageState extends State<SuperwallCancelPage> {
     }
 
     final response = answers[1] as wire.GeneratedCancelFlowOfferResponse?;
-    if (response != null) {
+    // The longer trial has a screen in the app's own flow only; here its reader sees and records nothing.
+    if (response != null && CancelFlowOfferExperiment.assignment(response)?.$1 == CancelFlowOfferExperiment.flagKey) {
       final arm = response.arm;
       final offer = CancelFlowTestOffer.fromWire(response);
       // An offer answer missing its terms shows nothing and records nothing, so control stays clean.
