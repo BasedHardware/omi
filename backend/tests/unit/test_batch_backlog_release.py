@@ -191,6 +191,7 @@ def test_gate_read_latency_counts_toward_expiry_on_every_attempt(reason, retry, 
     customer.add_user('synthetic')
     store = SimStore(customer)
     ready(store, 'a', capture=NOW - 109)  # Capture ended 99 s ago.
+    put(store, 'jobs', 'a', {**store.rows['jobs', 'a'], **HELD_CLOCK})
     opened(store, NOW - 179 if reason == 'stale' else NOW)
     if reason == 'reach':
         row = store.rows['backlog_release', 'gate']
@@ -404,7 +405,7 @@ def test_simulated_flood_preserves_fresh_priority_and_hourly_cap(metered, monkey
     store = SimStore(customer)
     for owner in owners:
         for n in range(8):
-            ready(store, f'{owner}-old-{n}', owner=owner, capture=n)
+            ready(store, f'{owner}-old-{n}', owner=owner, capture=1000 + n)
     for hour in range(2):
         now = NOW + 3600 * hour
         opened(store, now)
