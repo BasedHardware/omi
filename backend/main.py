@@ -259,7 +259,7 @@ install_loop_lease_sigterm_handler()
 # Live STT: deaths after SIGTERM are our rolling restart, not provider evidence.
 from utils.stt.pod_drain import install_drain_signal_marker
 from utils.listen_finalization_local import drain_local_byok_finalizations
-from utils.other.live_audio_hold import drain_held_audio
+from utils.other.live_audio_hold import drain_held_audio, drain_writer_settlements
 
 install_drain_signal_marker(LISTEN_DRAIN)
 
@@ -697,6 +697,7 @@ async def shutdown_event():
         withdraw_queue_oldest_ready_ages()
     await shutdown_managed_spend_ledger()
     await shutdown_sync_metrics()
+    await drain_writer_settlements()
     await close_all_clients()
     stop_metrics_sidecar_server()
 
