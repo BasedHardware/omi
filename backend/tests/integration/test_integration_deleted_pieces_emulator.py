@@ -77,7 +77,7 @@ def user():
 @pytest.fixture
 def app(user, monkeypatch):
     external = dict(actions=[{'action': 'read_conversations'}])
-    monkeypatch.setattr(integration.apps_utils, 'get_api_key_by_hash_db', lambda app_id, key: {'id': app_id})
+    monkeypatch.setattr(integration, 'verify_api_key', lambda app_id, key: True)
     monkeypatch.setattr(
         integration.apps_db, 'get_app_by_id_db', lambda _: dict(id='app', external_integration=external)
     )
