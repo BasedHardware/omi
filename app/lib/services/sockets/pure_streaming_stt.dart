@@ -156,6 +156,7 @@ class GeminiStreamingSttSocket implements IPureSocket {
 
   late final SttAudioTimeline _timeline = SttAudioTimeline(sampleRate: sampleRate);
   bool _setupSent = false;
+  bool _setupComplete = false;
 
   final List<Uint8List> _frameBuffer = [];
   int _bufferedBytes = 0;
@@ -165,7 +166,7 @@ class GeminiStreamingSttSocket implements IPureSocket {
 
   GeminiStreamingSttSocket({
     required this.apiKey,
-    this.model = 'gemini-2.5-flash-native-audio-preview-12-2025',
+    this.model = 'gemini-live-1',
     this.language = 'en',
     this.sampleRate = 16000,
     this.transcoder,
@@ -178,7 +179,7 @@ class GeminiStreamingSttSocket implements IPureSocket {
   }
 
   String get _wsUrl =>
-      'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=$apiKey';
+      'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=$apiKey';
 
   @override
   Future<bool> connect() async {
@@ -198,6 +199,7 @@ class GeminiStreamingSttSocket implements IPureSocket {
       // failed setup must not report the socket as connected. The stream
       // buffers until listened, so nothing is lost by listening after.
       _setupSent = false;
+      _setupComplete = false;
       if (!_sendSetupMessage()) {
         _closeChannelQuietly(_channel);
         _channel = null;
@@ -291,6 +293,7 @@ class GeminiStreamingSttSocket implements IPureSocket {
       final json = jsonDecode(messageStr);
 
       if (json.containsKey('setupComplete')) {
+        _setupComplete = true;
         CustomSttLogService.instance.info('GeminiStreaming', 'Setup complete');
         return;
       }
@@ -303,10 +306,9 @@ class GeminiStreamingSttSocket implements IPureSocket {
       final serverContent = json['serverContent'];
       if (serverContent == null) return;
 
-      // Check for turn complete
+      // The event that ends a turn can carry its last words too.
       if (serverContent['turnComplete'] == true) {
         CustomSttLogService.instance.info('GeminiStreaming', 'Turn complete');
-        return;
       }
 
       // Extract input transcription (the new response format)
@@ -355,7 +357,8 @@ class GeminiStreamingSttSocket implements IPureSocket {
     _frameBuffer.add(audioData);
     _bufferedBytes += audioData.length;
 
-    if (_bufferedBytes < _minBytesBeforeSend) {
+    // Gemini accepts audio only after it confirms the setup; hold it until then.
+    if (!_setupComplete || _bufferedBytes < _minBytesBeforeSend) {
       return;
     }
 
@@ -384,9 +387,7 @@ class GeminiStreamingSttSocket implements IPureSocket {
 
     final realtimeInput = {
       'realtimeInput': {
-        'mediaChunks': [
-          {'mimeType': 'audio/pcm;rate=$sampleRate', 'data': base64Encode(pcmData)},
-        ],
+        'audio': {'mimeType': 'audio/pcm;rate=$sampleRate', 'data': base64Encode(pcmData)},
       },
     };
 
@@ -425,9 +426,7 @@ class GeminiStreamingSttSocket implements IPureSocket {
       if (pcmData != null) {
         final realtimeInput = {
           'realtimeInput': {
-            'mediaChunks': [
-              {'mimeType': 'audio/pcm;rate=$sampleRate', 'data': base64Encode(pcmData)},
-            ],
+            'audio': {'mimeType': 'audio/pcm;rate=$sampleRate', 'data': base64Encode(pcmData)},
           },
         };
 

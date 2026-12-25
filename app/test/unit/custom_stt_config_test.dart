@@ -38,6 +38,26 @@ void main() {
     expect(before.sttConfigId, isNot(after.sttConfigId));
   });
 
+  test('a saved or imported retired Gemini Live name is read as its replacement', () {
+    for (final retired in ['gemini-2.5-flash-native-audio-preview-12-2025', 'gemini-2.5-flash']) {
+      final config = CustomSttConfig.fromJson({
+        'provider': 'geminiLive',
+        'model': retired,
+        'params': {'model': retired, 'language': 'en'},
+      });
+      expect(config.effectiveModel, 'gemini-live-1');
+      expect(config.requestConfig['params'], {'model': 'gemini-live-1', 'language': 'en'});
+    }
+    // A name the person chose, and the same name on another provider, stay theirs.
+    expect(CustomSttConfig.fromJson({'provider': 'geminiLive', 'model': 'my-model'}).model, 'my-model');
+    expect(CustomSttConfig.fromJson({'provider': 'gemini', 'model': 'gemini-2.5-flash'}).model, 'gemini-2.5-flash');
+    expect(CustomSttConfig.fromJson({'provider': 'geminiLive'}).model, isNull);
+  });
+
+  test('the Google Gemini request template names a Live model', () {
+    expect(SttProviderConfig.requestTemplates['Google Gemini']!['params']['model'], 'gemini-live-1');
+  });
+
   group('CustomSttConfig raw audio forwarding', () {
     test('legacy configs keep forwarding raw audio to Omi', () {
       final config = CustomSttConfig.fromJson({'provider': 'customLive'});

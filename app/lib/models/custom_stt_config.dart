@@ -150,6 +150,13 @@ class CustomSttConfig {
         'send_raw_audio_to_omi': sendRawAudioToOmi,
       };
 
+  /// Names people may have saved or may still import that Google has switched off or is about to:
+  /// aistudio.google.com/docs/deprecations. Read as the current default.
+  static const _retiredGeminiLiveModels = {
+    'gemini-2.5-flash-native-audio-preview-12-2025', // retired-name
+    'gemini-2.5-flash', // retired-name; the request template used to fill this in
+  };
+
   factory CustomSttConfig.fromJson(Map<String, dynamic> json) {
     // Safely cast maps to Map<String, String> by converting all values to strings
     Map<String, String>? safeStringMap(dynamic value) {
@@ -160,17 +167,25 @@ class CustomSttConfig {
       return null;
     }
 
+    final provider = SttProvider.fromString(json['provider'] ?? 'omi');
+    String? currentModel(String? saved) =>
+        provider == SttProvider.geminiLive && _retiredGeminiLiveModels.contains(saved)
+            ? SttProviderConfig.get(provider).defaultModel
+            : saved;
+    final params = safeStringMap(json['params']);
+    if (params != null && params['model'] != null) params['model'] = currentModel(params['model'])!;
+
     return CustomSttConfig(
-      provider: SttProvider.fromString(json['provider'] ?? 'omi'),
+      provider: provider,
       apiKey: json['api_key'],
       language: json['language'],
-      model: json['model'],
+      model: currentModel(json['model']),
       url: json['url'],
       host: json['host'],
       port: json['port'],
       requestType: json['request_type'],
       headers: safeStringMap(json['headers']),
-      params: safeStringMap(json['params']),
+      params: params,
       audioFieldName: json['audio_field_name'],
       schemaJson: json['schema'] != null ? Map<String, dynamic>.from(json['schema']) : null,
       sendRawAudioToOmi: json['send_raw_audio_to_omi'] != false,

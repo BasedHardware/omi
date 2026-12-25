@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -53,6 +54,7 @@ class _Listener implements IPureSocketListener {
   int connected = 0;
   int closed = 0;
   final List<Object> errors = [];
+  final List<dynamic> messages = [];
 
   @override
   void onConnected() => connected++;
@@ -64,7 +66,7 @@ class _Listener implements IPureSocketListener {
   void onError(Object err, StackTrace trace) => errors.add(err);
 
   @override
-  void onMessage(dynamic message) {}
+  void onMessage(dynamic message) => messages.add(message);
 }
 
 void main() {
@@ -146,8 +148,50 @@ void main() {
       expect(socket.status, PureSocketStatus.connected);
       expect(listener.connected, 1);
 
+      healthy.controller.add('{"setupComplete": {}}');
+      await Future<void>.delayed(Duration.zero);
       socket.send(Uint8List(16000));
       expect(healthy.sink.added, hasLength(2)); // setup + one audio chunk
+    });
+
+    test('speaks the gemini-live-1 protocol and holds audio until setup is confirmed', () async {
+      final channel = _FakeChannel();
+      late String url;
+      final socket = GeminiStreamingSttSocket(
+        apiKey: 'k',
+        channelFactory: (u, __) {
+          url = u;
+          return channel;
+        },
+      );
+      expect(await socket.connect(), isTrue);
+      expect(url, contains('.v1beta.GenerativeService.BidiGenerateContent?key=k'));
+      final setup = jsonDecode(channel.sink.added.single as String)['setup'];
+      expect(setup['model'], 'models/gemini-live-1');
+      expect(setup['inputAudioTranscription'], isEmpty);
+
+      socket.send(Uint8List(16000));
+      expect(channel.sink.added, hasLength(1));
+      channel.controller.add('{"setupComplete": {}}');
+      await Future<void>.delayed(Duration.zero);
+      socket.send(Uint8List(320));
+
+      final audio = jsonDecode(channel.sink.added.last as String)['realtimeInput']['audio'];
+      expect(audio['mimeType'], 'audio/pcm;rate=16000');
+      expect(base64Decode(audio['data'] as String), hasLength(16320)); // nothing said while waiting is lost
+    });
+
+    test('keeps words that arrive in the event that ends the turn', () async {
+      final channel = _FakeChannel();
+      final socket = GeminiStreamingSttSocket(apiKey: 'k', channelFactory: (_, __) => channel);
+      final listener = _Listener();
+      socket.setListener(listener);
+      await socket.connect();
+
+      channel.controller.add('{"serverContent": {"turnComplete": true, "inputTranscription": {"text": "last words"}}}');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(jsonDecode(listener.messages.single as String)[0]['text'], 'last words');
     });
   });
 }

@@ -317,9 +317,9 @@ class SttProviderConfig {
       requiresApiKey: true,
       requestType: SttRequestType.streaming,
       supportedLanguages: SttLanguages.geminiSupported,
-      supportedModels: ['gemini-2.5-flash-native-audio-preview-12-2025'],
+      supportedModels: ['gemini-live-1'],
       defaultLanguage: 'en',
-      defaultModel: 'gemini-2.5-flash-native-audio-preview-12-2025',
+      defaultModel: 'gemini-live-1',
       responseSchema: SttResponseSchema.geminiLive,
       apiKeyUrl: 'https://aistudio.google.com/apikey',
       docsUrl: 'https://ai.google.dev/gemini-api/docs/models/gemini',
@@ -409,7 +409,7 @@ class SttProviderConfig {
         'Fal.AI': get(SttProvider.falai).buildRequestConfig(apiKey: 'YOUR_API_KEY', language: 'en'),
         'Google Gemini': get(
           SttProvider.geminiLive,
-        ).buildRequestConfig(apiKey: 'YOUR_API_KEY', language: 'en', model: 'gemini-2.5-flash'),
+        ).buildRequestConfig(apiKey: 'YOUR_API_KEY', language: 'en'),
         'Whisper': get(SttProvider.localWhisper).buildRequestConfig(language: 'en'),
       };
 
@@ -497,9 +497,9 @@ class SttProviderConfig {
 
       case SttProvider.geminiLive:
         config['url'] =
-            'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent?key=${apiKey ?? ''}';
+            'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key=${apiKey ?? ''}';
         config['params'] = {
-          'model': mdl.isNotEmpty ? mdl : 'gemini-2.5-flash-native-audio-preview-12-2025',
+          'model': mdl.isNotEmpty ? mdl : 'gemini-live-1',
           'language': lang,
         };
         break;

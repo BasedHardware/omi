@@ -726,8 +726,7 @@ class TranscriptSocketServiceFactory {
     if (config.provider == SttProvider.geminiLive) {
       return GeminiStreamingSttSocket(
         apiKey: config.apiKey ?? '',
-        model:
-            config.effectiveModel.isNotEmpty ? config.effectiveModel : 'gemini-2.5-flash-native-audio-preview-12-2025',
+        model: config.effectiveModel.isNotEmpty ? config.effectiveModel : config.providerConfig.defaultModel,
         language: config.effectiveLanguage,
         sampleRate: sampleRate,
         transcoder: transcoder,
