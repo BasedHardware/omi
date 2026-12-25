@@ -4161,6 +4161,7 @@ const remoteCopyCatalog = RemoteCopyCatalog(
     'transcribingOnThisPhone',
     'transcript',
     'transcriptCopiedToClipboard',
+    'transcriptEditLimitReached',
     'transcriptHoldLineHint',
     'transcriptLoadFailed',
     'transcriptPlaceholder',
@@ -22620,6 +22621,10 @@ mixin RemoteCopyOverrides on AppLocalizations {
   @override
   String get transcriptCopiedToClipboard =>
       RemoteCopy.active?.text('transcriptCopiedToClipboard', localeName) ?? super.transcriptCopiedToClipboard;
+
+  @override
+  String get transcriptEditLimitReached =>
+      RemoteCopy.active?.text('transcriptEditLimitReached', localeName) ?? super.transcriptEditLimitReached;
 
   @override
   String get transcriptHoldLineHint =>

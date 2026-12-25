@@ -11,7 +11,7 @@ struct OmiPendingVoiceQuestionTest {
         precondition(!OmiPendingVoiceQuestion.isSingleTap(Data([1, 0, 0])))
 
         let started = Date(timeIntervalSince1970: 1_797_000_000.5)
-        var question = OmiPendingVoiceQuestion(peripheralUuid: "PENDANT-1", startedAt: started)
+        var question = OmiPendingVoiceQuestion(ownerUid: "owner", peripheralUuid: "PENDANT-1", startedAt: started)
         precondition(question.encoded() == nil, "no audio, no file")
 
         question.append(packet: Data([0, 0, 0]))  // header only
@@ -23,18 +23,19 @@ struct OmiPendingVoiceQuestionTest {
 
         let decoded = try JSONSerialization.jsonObject(with: question.encoded()!) as! [String: Any]
         precondition(decoded["version"] as? Int == 1)
+        precondition(decoded["owner_uid"] as? String == "owner")
         precondition(decoded["peripheral_uuid"] as? String == "PENDANT-1")
         precondition((decoded["created_at_ms"] as? NSNumber)?.int64Value == 1_797_000_000_500)
         precondition(decoded["frames"] as? [String] == ["CgsM", "FBU="])
 
-        var long = OmiPendingVoiceQuestion(peripheralUuid: "PENDANT-1", startedAt: started)
+        var long = OmiPendingVoiceQuestion(ownerUid: "owner", peripheralUuid: "PENDANT-1", startedAt: started)
         for _ in 0..<2500 { long.append(packet: Data([0, 0, 0, 1])) }
         precondition(long.frames.count == 2000, "frame cap")
 
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("omi-pending-voice-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        let empty = OmiPendingVoiceQuestion(peripheralUuid: "PENDANT-1", startedAt: started)
+        let empty = OmiPendingVoiceQuestion(ownerUid: "owner", peripheralUuid: "PENDANT-1", startedAt: started)
         precondition(!empty.save(in: directory))
         precondition(!FileManager.default.fileExists(atPath: directory.path), "an empty question writes nothing")
         precondition(question.save(in: directory))
