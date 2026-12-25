@@ -189,6 +189,7 @@ def saved(monkeypatch):
 def old_words(index, held):
     """The same ten seconds for a conversation without a recording. ``held`` is when the server accepted the file."""
     line = chunk(f'unit-{index}', 1000 + 10 * index, text=f'Sentence number {index} is about topic {index * 7}.')
+    line['transcript_segments'][0]['id'] = f'line-{index}'
     return {**line, 'structured': {}, '_batch_held_accepted_at': held, '_batch_held_file': bool(held)}
 
 
@@ -220,6 +221,33 @@ def test_an_old_card_of_a_held_file_is_quiet_and_fresh_words_win(saved, arrivals
     assert bool(row.get('v3_quiet_repair')) is quiet
     assert quiet_server.HELD_ACCEPTED_FIELD not in row and 'v3_speech_landed_at' not in row
     assert deserialize_conversation(row).v3_quiet_repair is quiet  # What the notes, tasks and webhooks look at.
+
+
+@pytest.mark.parametrize(
+    'marked, held, untouched, quiet',
+    [
+        (True, FRESH, AN_HOUR, False),  # Fresh words from the computer get their tasks.
+        (True, FRESH, TWO_DAYS, False),
+        (True, ACCEPTED, AN_HOUR, True),
+        (False, ACCEPTED, TWO_DAYS, True),
+        (False, ACCEPTED, AN_HOUR, False),
+        (False, FRESH, TWO_DAYS, False),
+    ],
+)
+def test_a_desktop_upload_into_a_server_recording_follows_the_same_rule(saved, marked, held, untouched, quiet):
+    """Such an upload replaces its part of the recording, in a branch of its own."""
+    store = StrictFirestore()
+    intake(store, old_words(0, FRESH))
+    [row] = conversations(store)
+    row.update(record_lane_owner='batch_sync_v1', data_protection_level='standard')
+    row.update({'v3_quiet_repair': True} if marked else {})
+    store.rows[('users', 'u', 'conversations', row['id'])] = row
+    saved[row['id']] = datetime.now(timezone.utc) - untouched
+    upload = {**old_words(1, held), '_batch_replace_live': {'start': 1010, 'end': 1020}}
+    intake(store, upload, target_id=row['id'])
+    [row] = conversations(store)
+    assert len(row['transcript_segments']) == 2
+    assert bool(row.get('v3_quiet_repair')) is quiet
 
 
 def test_an_old_card_without_a_known_save_time_stays_ordinary():

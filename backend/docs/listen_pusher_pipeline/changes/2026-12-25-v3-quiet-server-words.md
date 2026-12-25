@@ -47,12 +47,13 @@ waited in the queue, or was parked until its owner had allowance again. Uploads 
 A conversation outside v3 has no recording and no builder, so assignment writes the mark when Python adds the words of
 a held file to it. The server accepted the file, the talk ended and the conversation it joins was last saved, all over
 a day ago. A conversation saved within the day may still owe its own tasks, so it stays ordinary. Later words of any
-other upload take the mark off. When the server merges two such conversations, the words that join decide in the same
+other upload take the mark off. Desktop uploads into an existing server recording follow both rules. When the server merges two such conversations, the words that join decide in the same
 way. These quiet conversations get their text and notes, but no new memories, tasks, app results, webhooks or pushes.
 Tasks and memories they had stay. If the person regenerates the notes, it is an ordinary conversation again.
 
 Not covered, so ordinary:
 
+- Desktop uploads into an existing server recording in v3, also held ones. Their card may still be announced.
 - Pendant journal audio that waits before the journal worker hands it over. Nothing on it says when the server had the
   last of it. Once handed over, it counts like any other upload.
 - Conversations outside v3 whose words Go Batch adds, or whose upload waited here without being held.
