@@ -145,9 +145,14 @@ def test_a_reconnect_sees_the_deletion_marker_before_the_row_says_deleted(record
     if marked:
         recording_store.documents[('users', 'uid', 'deleted_conversations', 'conversation')] = {'id': 'conversation'}
 
+        # A new device has not written its recording ID into the row yet.
+        recording_store.documents[('users', 'uid', 'conversations', 'conversation')].pop('external_data', None)
+    before = copy.deepcopy(recording_store.documents)
+
     assert bool(open_session()['conversation_snapshot'].get('deleted')) is marked
-    # The row itself is the delete's to change.
-    assert 'deleted' not in recording_store.documents[('users', 'uid', 'conversations', 'conversation')]
+    if marked:
+        # Neither the row nor the session's lease changes: the delete owns them.
+        assert recording_store.documents == before
 
 
 def test_session_open_atomically_marks_the_conversation_before_a_recovery_sweep(recording_store):

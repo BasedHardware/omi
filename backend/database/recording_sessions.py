@@ -180,6 +180,7 @@ def _create_or_get_recording_session_txn(
             current.get('conversation_id') == proposed_conversation_id
             and str(current.get('lifecycle_phase') or 'in_progress') == 'in_progress'
             and not listen_reconnect.producer(conversation or {})
+            and not (conversation or {}).get('deleted')
         ):
             renewal: dict[str, Any] = {'lease_expires_at': now + RECORDING_SESSION_LEASE_DURATION, 'updated_at': now}
             if live_producer is not None:
@@ -188,7 +189,7 @@ def _create_or_get_recording_session_txn(
     else:
         transaction.create(session_ref, current)
 
-    if conversation is not None and not listen_reconnect.producer(conversation):
+    if conversation is not None and not conversation.get('deleted') and not listen_reconnect.producer(conversation):
         external_data = conversation.get('external_data')
         marker = dict(external_data) if isinstance(external_data, Mapping) else {}
         if marker.get('recording_session_id') != recording_session_id:
