@@ -18,19 +18,39 @@ import 'package:omi/services/wals/wal_interfaces.dart';
 const _framesPerPacket = 5;
 
 /// The storage thread of firmware before 3.0.16 (storage.c of the CV1 and the
-/// devkit): the offset counts what was sent, is saved when the link drops, and
-/// is what the next listing reports as already read.
+/// devkit): one file, one offset. The offset counts what was sent, is saved when
+/// the link drops, and is what the next listing reports as already read. The
+/// pendant records to the same file whenever the link is down.
 class _Pendant implements DeviceConnection {
-  _Pendant(this.packets);
+  _Pendant(int packets) : card = List.generate(packets, (i) => i);
 
-  int packets;
+  /// What each packet on the card holds, so a test can see what is missing.
+  List<int> card;
   int offset = 0;
+  bool up = true;
   int? dropAfter; // packets sent before the link drops
   int inFlight = 0; // of those, how many never reach the phone
+  int recordsWhileAway = 0;
+  final cutShort = <int>{}; // packets that arrive incomplete, once
+  final missed = <int>{}; // packets that never arrive, once
+  void Function(String point)? at;
+  void Function(List<int> cleared)? onClear;
   void Function(List<int>)? _onBytes;
+  int _reads = 0;
+  int _sending = 0;
+
+  bool get idle => _sending == 0;
+
+  void drop() {
+    if (!up) return;
+    up = false;
+    _onBytes = null;
+    card.addAll([for (var i = 0; i < recordsWhileAway; i++) card.length + i]);
+    recordsWhileAway = 0;
+  }
 
   @override
-  Future<List<int>> getStorageList() async => [packets * 440, offset];
+  Future<List<int>> getStorageList() async => up ? [card.length * 440, offset] : [];
 
   @override
   Future<BleAudioCodec> getAudioCodec() async => BleAudioCodec.opus;
@@ -45,25 +65,39 @@ class _Pendant implements DeviceConnection {
 
   @override
   Future<bool> writeToStorage(int numFile, int command, int from) async {
+    if (!up) return false;
     if (command == 1) {
-      packets = 0;
+      at?.call('clear');
+      if (!up) return false;
+      onClear?.call(card);
+      card = [];
       offset = 0;
+      at?.call('cleared');
       return true;
     }
     // The firmware waits before it sends, so the write returns first.
-    Timer(const Duration(milliseconds: 5), () {
-      final first = from ~/ 440;
-      final last = math.min(packets, first + (dropAfter ?? packets));
-      for (var i = first; i < last - (dropAfter == null ? 0 : inFlight); i++) {
-        _onBytes!(_packet(i));
-      }
-      offset = last * 440;
-      if (dropAfter == null) _onBytes!([100]);
-    });
+    _sending++;
+    Timer(const Duration(milliseconds: 5), () => _send(++_reads, from ~/ 440).whenComplete(() => _sending--));
     return true;
   }
 
-  // Each frame carries its packet number, so a test can see what is missing.
+  Future<void> _send(int read, int first) async {
+    final drop = dropAfter;
+    for (var i = first; i < card.length && read == _reads; i++) {
+      if (i % 50 == 0) {
+        await Future<void>.delayed(Duration.zero);
+        if (i % 200 == 0) at?.call('packet');
+      }
+      if (!up) return;
+      if (drop != null && i - first >= drop) return this.drop();
+      offset = (i + 1) * 440;
+      if (drop != null && i - first >= drop - inFlight || missed.remove(i)) continue;
+      _onBytes?.call(cutShort.remove(i) ? _packet(card[i]).sublist(0, 200) : _packet(card[i]));
+    }
+    if (read == _reads && up) _onBytes?.call([100]);
+  }
+
+  // Each frame carries its packet number.
   static List<int> _packet(int i) {
     final value = List<int>.filled(440, 0);
     for (var f = 0; f < _framesPerPacket; f++) {
@@ -76,21 +110,36 @@ class _Pendant implements DeviceConnection {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// The phone's recording store. An app that is killed never gets another answer.
 class _Phone implements LocalWalSync {
-  final saved = <int>[]; // packet numbers, once per frame
+  _Phone([List<int>? saved]) : saved = saved ?? [];
+
+  _Phone restarted() {
+    dead = true;
+    return _Phone([...saved]);
+  }
+
+  final List<int> saved; // packet numbers, once per frame
   final wals = <Wal>[];
-  bool full = false;
+  bool full = false, dead = false;
+  void Function(String point)? at;
+
+  Future<T> _answer<T>(T Function() reply) => dead ? Completer<T>().future : Future.value(reply());
 
   @override
   int get sessionGeneration => 1;
 
   @override
-  Future<bool> ensureStorageAdmission({required int bytes, required int admittedGeneration}) async => !full;
+  Future<bool> ensureStorageAdmission({required int bytes, required int admittedGeneration}) => _answer(() {
+        at?.call('admit');
+        return !full;
+      });
 
   @override
   Future<void> addExternalWal(Wal wal, {required int admittedGeneration}) async {
-    wals.add(wal);
     final bytes = await File((await Wal.getFilePath(wal.filePath))!).readAsBytes();
+    await _answer(() => at?.call('save'));
+    await _answer(() => wals.add(wal));
     for (var i = 0; i < bytes.length;) {
       final length = ByteData.sublistView(bytes, i, i + 4).getUint32(0, Endian.little);
       saved.add(bytes[i + 4] << 8 | bytes[i + 5]);
@@ -99,7 +148,7 @@ class _Phone implements LocalWalSync {
   }
 
   @override
-  Future<bool> hasDurableWal(Wal wal, {required int admittedGeneration}) async => wals.contains(wal);
+  Future<bool> hasDurableWal(Wal wal, {required int admittedGeneration}) => _answer(() => wals.contains(wal));
 
   @override
   void releaseStorageAdmission(int bytes) {}
@@ -116,12 +165,30 @@ class _Listener implements IWalSyncListener {
   void onWalSynced(Wal wal, {ServerConversation? conversation}) {}
 }
 
-/// Runs [body] with the reader's 15 s stall timer shortened.
-Future<T> _fastStall<T>(Future<T> Function() body) => runZoned(body,
-    zoneSpecification: ZoneSpecification(
-      createTimer: (self, parent, zone, duration, f) =>
-          parent.createTimer(zone, duration.inSeconds >= 5 ? const Duration(milliseconds: 100) : duration, f),
-    ));
+/// The reader's stall timer: runs out as soon as the pendant has nothing more to
+/// send, however slow this computer is.
+class _StallTimer implements Timer {
+  _StallTimer(_Pendant Function() pendant, void Function() onStall) {
+    var quiet = 0;
+    _poll = Timer.periodic(const Duration(milliseconds: 5), (_) {
+      quiet = pendant().idle ? quiet + 1 : 0;
+      if (quiet < 6) return;
+      cancel();
+      onStall();
+    });
+  }
+
+  late final Timer _poll;
+
+  @override
+  void cancel() => _poll.cancel();
+
+  @override
+  bool get isActive => _poll.isActive;
+
+  @override
+  int get tick => 0;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -136,7 +203,7 @@ void main() {
       const MethodChannel('plugins.flutter.io/path_provider'),
       (call) async => dir.path,
     );
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({'uid': 'owner'});
     await SharedPreferencesUtil.init();
     pendant = _Pendant(600); // 3000 frames
     phone = _Phone();
@@ -147,12 +214,30 @@ void main() {
     ..testConnection = pendant
     ..setLocalSync(phone);
 
+  Future<T> fastStall<T>(Future<T> Function() body) => runZoned(body,
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, f) => duration.inSeconds >= 5
+            ? Zone.root.run(() => _StallTimer(() => pendant, () => zone.runGuarded(f)))
+            : parent.createTimer(zone, duration, f),
+        print: (self, parent, zone, line) {},
+      ));
+
   Future<void> expectEverythingOnce() async {
     expect(phone.saved, [
       for (var i = 0; i < 600; i++)
         for (var f = 0; f < _framesPerPacket; f++) i
     ]);
-    expect(pendant.packets, 0);
+    expect(pendant.card, isEmpty);
+  }
+
+  /// The pendant comes back, the app lists the card and syncs.
+  Future<void> reconnectAndSync(SDCardWalSyncImpl sync) async {
+    pendant
+      ..up = true
+      ..dropAfter = null;
+    sync.setDevice(device);
+    await sync.getMissingWals();
+    await fastStall(sync.syncAll);
   }
 
   test('audio sent before a dropped link is kept, once', () async {
@@ -161,12 +246,9 @@ void main() {
     pendant
       ..dropAfter = 300
       ..inFlight = 4;
-    await _fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
+    await fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
 
-    pendant.dropAfter = null;
-    sync.setDevice(device);
-    await sync.getMissingWals();
-    await sync.syncAll();
+    await reconnectAndSync(sync);
     await expectEverythingOnce();
   });
 
@@ -174,13 +256,17 @@ void main() {
     final sync = launchApp()..setDevice(device);
     await sync.getMissingWals();
     pendant.dropAfter = 300;
-    final read = _fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final read = fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
+    while (pendant.up) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    pendant
+      ..up = true
+      ..dropAfter = null;
     sync.setDevice(device);
     await sync.getMissingWals();
     await read;
 
-    pendant.dropAfter = null;
     await sync.syncAll();
     await expectEverythingOnce();
   });
@@ -190,10 +276,15 @@ void main() {
     await killed.getMissingWals();
     pendant.dropAfter = 300;
     unawaited(killed.syncAll().then((_) {}, onError: (_) {}));
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    while (pendant.up) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
     expect(phone.saved, isEmpty);
+    phone = phone.restarted();
 
-    pendant.dropAfter = null;
+    pendant
+      ..up = true
+      ..dropAfter = null;
     final sync = launchApp()..setDevice(device);
     await sync.getMissingWals();
     await sync.syncAll();
@@ -205,13 +296,10 @@ void main() {
     await sync.getMissingWals();
     pendant.dropAfter = 300;
     phone.full = true;
-    await _fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
+    await fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
 
     phone.full = false;
-    pendant.dropAfter = null;
-    sync.setDevice(device);
-    await sync.getMissingWals();
-    await sync.syncAll();
+    await reconnectAndSync(sync);
     await expectEverythingOnce();
   });
 
@@ -221,10 +309,183 @@ void main() {
     await sync.syncAll();
     phone.saved.clear();
 
-    pendant.packets = 600;
+    pendant.card = List.generate(600, (i) => i);
     sync.setDevice(device);
     await sync.getMissingWals();
     await sync.syncAll();
     await expectEverythingOnce();
   });
+
+  test('a phone that never read this card does not trust what the card says it sent', () async {
+    // Another phone lost the link after 300 packets and never came back.
+    pendant.offset = 300 * 440;
+    await reconnectAndSync(launchApp());
+    await expectEverythingOnce();
+  });
+
+  test('another account on the same phone starts at the beginning too', () async {
+    final sync = launchApp()..setDevice(device);
+    await sync.getMissingWals();
+    pendant.dropAfter = 300;
+    await fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
+    expect(phone.saved, hasLength(300 * _framesPerPacket));
+
+    await SharedPreferencesUtil.rawPreferences!.setString('uid', 'someone else');
+    phone.saved.clear();
+    await reconnectAndSync(launchApp());
+    await expectEverythingOnce();
+  });
+
+  test('a packet cut short is read again: the saved position stays before it', () async {
+    final sync = launchApp()..setDevice(device);
+    await sync.getMissingWals();
+    pendant
+      ..cutShort.add(100)
+      ..dropAfter = 300;
+    await fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
+    expect(phone.saved.toSet(), {for (var i = 0; i < 100; i++) i});
+
+    await reconnectAndSync(sync);
+    await expectEverythingOnce();
+  });
+
+  test('a card read to its end past a bad packet is kept, and read again only after it grows', () async {
+    final sync = launchApp()..setDevice(device);
+    await sync.getMissingWals();
+    pendant.cutShort.add(100);
+    await expectLater(sync.syncAll(), throwsA(anything));
+    expect(pendant.card, hasLength(600));
+    expect(phone.saved.toSet(), {
+      for (var i = 0; i < 600; i++)
+        if (i != 100) i
+    });
+
+    sync.setDevice(device);
+    expect(await sync.getMissingWals(), isEmpty);
+
+    pendant
+      ..recordsWhileAway = 200
+      ..drop();
+    await reconnectAndSync(sync);
+    expect(phone.saved.toSet(), {for (var i = 0; i < 800; i++) i});
+    expect(pendant.card, isEmpty);
+  });
+
+  test('a packet that never arrived is noticed and the card is read from its start', () async {
+    final sync = launchApp()..setDevice(device);
+    await sync.getMissingWals();
+    pendant.missed.add(100);
+    await expectLater(sync.syncAll(), throwsA(anything));
+    expect(pendant.card, hasLength(600));
+
+    await reconnectAndSync(sync);
+    expect(phone.saved.toSet(), {for (var i = 0; i < 600; i++) i});
+    expect(pendant.card, isEmpty);
+  });
+
+  test('a card cleared and filled again since is read from its start', () async {
+    final sync = launchApp()..setDevice(device);
+    await sync.getMissingWals();
+    pendant.dropAfter = 300;
+    await fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
+
+    phone.saved.clear();
+    pendant.card = List.generate(600, (i) => 1000 + i);
+    await expectLater(reconnectAndSync(sync), throwsA(anything));
+    await reconnectAndSync(sync);
+    expect(phone.saved.toSet(), {for (var i = 0; i < 600; i++) 1000 + i});
+    expect(pendant.card, isEmpty);
+  });
+
+  // Every point of a sync, with everything that can go wrong at it.
+  late SDCardWalSyncImpl app;
+  final faults = <String, void Function()>{
+    'the link drops': () => (pendant..recordsWhileAway = 100).drop(),
+    'the app is killed': () {
+      pendant.drop();
+      phone = phone.restarted();
+      app = launchApp();
+    },
+    'the disk is full': () => phone.full = true,
+    'a packet never arrives': () => pendant.missed.add(pendant.offset ~/ 440),
+    'a packet is cut short': () => pendant.cutShort.add(pendant.offset ~/ 440),
+    'the user cancels': () => app.cancelSync(),
+  };
+
+  Future<int> walk(Map<int, void Function()> events) async {
+    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    dir.createSync();
+    phone = _Phone();
+    // Long enough for more than one chunk.
+    pendant = _Pendant(2000);
+    final lost = <int>{};
+    pendant.onClear = (card) => lost.addAll(card.toSet().difference(phone.saved.toSet()));
+    app = launchApp()..setDevice(device);
+    await app.getMissingWals();
+    var points = 0;
+    void at(String _) => events[points++]?.call();
+    pendant.at = at;
+    phone.at = at;
+    final first = app;
+    var done = false;
+    unawaited(first.syncAll().then((_) => done = true, onError: (_) => done = true));
+    while (!done && identical(first, app)) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    pendant.at = null;
+    phone
+      ..at = null
+      ..full = false;
+    final recorded = {...pendant.card, for (var i = 0; i < 2000; i++) i};
+    final errors = <Object>[];
+    for (var round = 0; round < 6 && pendant.card.isNotEmpty; round++) {
+      try {
+        await reconnectAndSync(app);
+      } catch (e) {
+        errors.add(e);
+      }
+      // Like the pendant between two syncs: the card grows, so it is offered again.
+      if (pendant.card.isNotEmpty) {
+        pendant
+          ..recordsWhileAway = 200
+          ..drop();
+        recorded.addAll(pendant.card);
+      }
+    }
+    expect(lost, isEmpty, reason: 'cleared before the phone had it');
+    expect(recorded.difference({...phone.saved, ...pendant.card}), isEmpty,
+        reason: 'neither on the phone nor the card');
+    expect(pendant.card, isEmpty, reason: 'never finished: $errors');
+    return points;
+  }
+
+  for (final MapEntry(key: name, value: fault) in faults.entries) {
+    test('no recording is lost when $name, at any point of a sync', () async {
+      await fastStall(() async {
+        final points = await walk({});
+        expect(points, greaterThan(12));
+        for (var point = 0; point < points; point++) {
+          try {
+            await walk({point: fault});
+          } catch (e) {
+            fail('at point $point: $e');
+          }
+        }
+      });
+    }, timeout: const Timeout(Duration(minutes: 3)));
+  }
+
+  test('no recording is lost when several things go wrong in one sync', () async {
+    await fastStall(() async {
+      for (var seed = 0; seed < 40; seed++) {
+        final random = math.Random(seed);
+        final all = faults.values.toList();
+        try {
+          await walk({for (var i = 0; i < 3; i++) random.nextInt(16): all[random.nextInt(all.length)]});
+        } catch (e) {
+          fail('with seed $seed: $e');
+        }
+      }
+    });
+  }, timeout: const Timeout(Duration(minutes: 3)));
 }
