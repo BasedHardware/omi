@@ -25,7 +25,6 @@ and serial (the simulation is single-threaded).
 
 from __future__ import annotations
 
-from copy import deepcopy
 import hashlib
 from typing import Any, Callable, TypeVar
 
@@ -48,6 +47,7 @@ from database.batch_pipeline_privacy import (
 )
 
 from database.batch_pipeline_recovery import overflow_defer_due, overflow_privacy_defer_update
+from testing.document_copy import copy_document
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
 from database.batch_pipeline_store import (
     ADMISSIBLE_READY_SCAN_LIMIT,
@@ -147,7 +147,7 @@ def protected_page(rows, state, now, limit, *, owner_key=None, priority=None, af
         and capture_start_floor <= row['capture_at'] <= now
         and (after is None or (row['capture_at'], row['segment_id']) < tuple(after))
     ]
-    return deepcopy(sorted(selected, key=lambda row: (row['capture_at'], row['segment_id']), reverse=True)[:limit])
+    return copy_document(sorted(selected, key=lambda row: (row['capture_at'], row['segment_id']), reverse=True)[:limit])
 
 
 class SimTransaction:
@@ -161,7 +161,7 @@ class SimTransaction:
         base = self.writes.get(address)
         if base is None:
             base = self.store.rows.get(address, {})
-        return deepcopy({**base, **self.patches.get(address, {})})
+        return copy_document({**base, **self.patches.get(address, {})})
 
     def get_existing(self, table: str, key: str) -> dict | None:
         address = (table, key)
@@ -173,7 +173,7 @@ class SimTransaction:
         # Same refusals as FirestoreTransaction.put/patch (conformance: tests/integration/test_store_conformance.py).
         if table == 'conversations':
             raise ValueError('conversation admission requires a field patch, never a document set')
-        copied = deepcopy(value)
+        copied = copy_document(value)
         if table == 'jobs':
             sync_input_age_deleted(copied)
         self.writes[(table, key)] = copied
@@ -182,7 +182,7 @@ class SimTransaction:
         outbox.validate_batch_patch(table, fields)
         if table == 'results' and self.get_existing(table, key) is None:
             raise LookupError('cannot patch missing projection result')
-        self.patches.setdefault((table, key), {}).update(deepcopy(fields))
+        self.patches.setdefault((table, key), {}).update(copy_document(fields))
 
     def defer_set(self, ref: Any, value: dict) -> None:
         # Same surface as FirestoreTransaction.defer_set; the sim has no Firestore document to join.
@@ -215,7 +215,7 @@ class SimTransaction:
             and (after is None or (row['capture_at'], row['segment_id']) > after)
             and (not ready or row.get('state') == 'result_ready')
         ]
-        return deepcopy(min(rows, key=lambda row: (row['capture_at'], row['segment_id']))) if rows else None
+        return copy_document(min(rows, key=lambda row: (row['capture_at'], row['segment_id']))) if rows else None
 
     def ready_predecessor(self, owner_key: str, priority: int, segment_id: str) -> dict | None:
         return self.store.ready_predecessor(owner_key, priority, segment_id)
@@ -260,7 +260,7 @@ class SimTransaction:
         for address, value in self.writes.items():
             self.store.apply(address, value)
         for address, fields in self.patches.items():
-            row = deepcopy(self.store.rows.get(address, {}))
+            row = copy_document(self.store.rows.get(address, {}))
             row.update(fields)
             self.store.apply(address, row)
 
@@ -276,6 +276,7 @@ class SimStore:
         self._by_state: dict[str, set[str]] = {}
         self._pending_by_owner: dict[str, set[str]] = {}
         self._controls: set[str] = set()
+        self._merge_holds: set[str] = set()
         self.transactions = 0
         self.observers: list[Callable[[tuple[str, str], dict, dict], None]] = []
 
@@ -539,7 +540,7 @@ class SimStore:
         result = []
         for _, segment_id in rows[: batch_packing.PAGE_ROWS]:
             row = self.rows[('jobs', segment_id)]
-            result.append({field: deepcopy(row[field]) for field in batch_packing.JOB_FIELDS if field in row})
+            result.append({field: copy_document(row[field]) for field in batch_packing.JOB_FIELDS if field in row})
         return result
 
     def pending_page(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
@@ -548,7 +549,7 @@ class SimStore:
             for segment_id in self._pending_by_owner.get(owner_key, ())
         )
         rows = sorted(key for key in keys if after is None or key > after)
-        return [deepcopy(self.rows[('jobs', segment_id)]) for _, segment_id in rows[: max(1, min(limit, 160))]]
+        return [copy_document(self.rows[('jobs', segment_id)]) for _, segment_id in rows[: max(1, min(limit, 160))]]
 
     def first_pending(self, owner_key: str, *, ready_only: bool = False) -> dict | None:
         best = None
@@ -559,7 +560,7 @@ class SimStore:
             candidate = (row['capture_at'], segment_id)
             if best is None or candidate < best:
                 best = candidate
-        return deepcopy(self.rows[('jobs', best[1])]) if best else None
+        return copy_document(self.rows[('jobs', best[1])]) if best else None
 
     def ready_predecessor(self, owner_key: str, priority: int, segment_id: str) -> dict | None:
         """Only a ready row in this owner's priority FIFO can be the live predecessor; two matches fail closed."""
@@ -572,7 +573,7 @@ class SimStore:
             and row.get('state') == 'ready'
             and row.get('next') == segment_id
         )
-        return deepcopy(self.rows[('jobs', matches[0])]) if len(matches) == 1 else None
+        return copy_document(self.rows[('jobs', matches[0])]) if len(matches) == 1 else None
 
     def projection_pending(self, limit: int = 100, *, snapshots: dict | None = None) -> list[str]:
         # Matches the Firestore surface; simulator rows carry no snapshots.
@@ -683,7 +684,7 @@ class SimStore:
             for segment_id in self._pending_by_owner.get(owner_key, ())
             if (row := self.rows[('jobs', segment_id)]).get('state') == 'result_ready' and 'ready_at' in row
         ]
-        return deepcopy(self.rows[('jobs', min(rows)[1])]) if rows else None
+        return copy_document(self.rows[('jobs', min(rows)[1])]) if rows else None
 
     def fresh_pending(self, owner_key: str, limit: int) -> list[dict]:
         rows = sorted(
@@ -691,39 +692,41 @@ class SimStore:
             for segment_id in self._pending_by_owner.get(owner_key, ())
             if (row := self.rows[('jobs', segment_id)]).get('fresh_capture') is True
         )
-        return [deepcopy(self.rows[('jobs', segment_id)]) for _, segment_id in rows[:limit]]
+        return [copy_document(self.rows[('jobs', segment_id)]) for _, segment_id in rows[:limit]]
 
     def ready_pending(self, owner_key: str, limit: int, *, after=None) -> list[dict]:
         rows = [
             row
-            for (table, _), row in self.rows.items()
-            if table == 'jobs'
-            and row.get('owner_key') == owner_key
-            and row.get('merge_pending')
+            for row in (self.rows[('jobs', segment_id)] for segment_id in self._pending_by_owner.get(owner_key, ()))
+            if row.get('merge_pending')
             and row.get('state') == 'result_ready'
             and (after is None or (row['capture_at'], row['segment_id']) > tuple(after))
         ]
-        return deepcopy(sorted(rows, key=lambda row: (row['capture_at'], row['segment_id']))[: max(1, min(limit, 160))])
+        return copy_document(
+            sorted(rows, key=lambda row: (row['capture_at'], row['segment_id']))[: max(1, min(limit, 160))]
+        )
 
     def ready_owners(
         self, after_owner_key: str | None, limit: int, *, ceiling_owner_key: str | None = None, descending: bool = False
     ) -> list[tuple[str, str | None]]:
-        owners = {
-            row['owner_key']: row.get('owner_id')
-            for (table, _), row in self.rows.items()
-            if table == 'jobs'
-            and row.get('state') == 'result_ready'
-            and row.get('merge_pending')
-            and (after_owner_key is None or row['owner_key'] > after_owner_key)
-            and (ceiling_owner_key is None or row['owner_key'] <= ceiling_owner_key)
-        }
+        owners = {}
+        for owner_key, segments in self._pending_by_owner.items():
+            if after_owner_key is not None and owner_key <= after_owner_key:
+                continue
+            if ceiling_owner_key is not None and owner_key > ceiling_owner_key:
+                continue
+            for segment_id in segments:
+                row = self.rows[('jobs', segment_id)]
+                if row.get('state') == 'result_ready' and row.get('merge_pending'):
+                    owners[owner_key] = row.get('owner_id')
+                    break
         return sorted(owners.items(), reverse=descending)[: max(1, min(limit, 100))]
 
     def held_merge_owners(self, limit: int, *, after: str | None = None) -> list[tuple[str, str | None]]:
         keys = sorted(
             key
-            for (table, key), row in self.rows.items()
-            if table == 'merge_holds' and row.get('held') and (after is None or key > after)
+            for key in self._merge_holds
+            if self.rows['merge_holds', key].get('held') and (after is None or key > after)
         )
         owners = []
         for key in keys[:limit]:
@@ -742,7 +745,7 @@ class SimStore:
         return [row for (table, _), row in self.rows.items() if table == 'jobs']
 
     def get(self, table: str, key: str) -> dict:
-        return deepcopy(self.rows.get((table, key), {}))
+        return copy_document(self.rows.get((table, key), {}))
 
     def jobs_in_state(self, state: str) -> list[str]:
         return sorted(self._by_state.get(state, ()))
@@ -761,6 +764,8 @@ class SimStore:
                 self._pending_by_owner.setdefault(value.get('owner_key'), set()).add(key)
         elif table == 'control':
             self._controls.add(key)
+        elif table == 'merge_holds':
+            self._merge_holds.add(key)
         self.rows[address] = value
         for observer in self.observers:
             observer(address, previous or {}, value)
@@ -774,6 +779,8 @@ class SimStore:
             self._pending_by_owner.get(previous.get('owner_key'), set()).discard(key)
         elif table == 'control':
             self._controls.discard(key)
+        elif table == 'merge_holds':
+            self._merge_holds.discard(key)
 
     def purge(self, owner_id: str, conversation_id: str | None = None) -> int:
         """MODEL of database/batch_pipeline_purge.purge_batch_owner (+ _delete_job unlinking).
@@ -829,7 +836,7 @@ class SimStore:
                     queue['tail'] = predecessors[0] if predecessors else ''
                 if not queue.get('head'):
                     control_key = scheduler_control_key(key)
-                    control = deepcopy(self.rows.get(('control', control_key), {'rings': {}}))
+                    control = copy_document(self.rows.get(('control', control_key), {'rings': {}}))
                     for ring in control.get('rings', {}).values():
                         while queue_key in ring:
                             ring.remove(queue_key)
@@ -854,6 +861,6 @@ class SimStore:
 
     def mutate(self, table: str, key: str, update: Callable[[dict[str, Any]], None]) -> None:
         """Harness-only direct edit (used by models of non-simulated writers)."""
-        row = deepcopy(self.rows.get((table, key), {}))
+        row = copy_document(self.rows.get((table, key), {}))
         update(row)
         self.apply((table, key), row)

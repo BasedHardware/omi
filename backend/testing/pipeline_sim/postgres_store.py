@@ -11,12 +11,12 @@ fence over ``CustomerData``. Only the harness's out-of-band edits (``apply`` / `
 from __future__ import annotations
 
 from collections.abc import Mapping
-from copy import deepcopy
 from typing import Any, Callable, Iterator, TypeVar
 
 from database.batch_pipeline_store import PROJECTION_DISCOVERY_STATES
 from database.jobstore.connection import Pool, sql
 from database.jobstore.postgres_store import PostgresStore, PostgresTransaction
+from testing.document_copy import copy_document
 from testing.pipeline_sim.store import CustomerData, SimStore
 
 T = TypeVar('T')
@@ -133,7 +133,7 @@ class PgSimStore(SimStore):
             return self.pg.read_doc(conn, table, key)
 
     def get(self, table: str, key: str) -> dict:
-        return deepcopy(self.read(table, key))
+        return copy_document(self.read(table, key))
 
     def jobs(self) -> list[dict]:
         with self.pg.pool.connection() as conn:
@@ -265,7 +265,7 @@ class PgSimStore(SimStore):
     def apply(self, address: tuple[str, str], value: dict) -> None:
         previous = self.read(*address)
         with self.pg.pool.connection() as conn:
-            self.pg.write_doc(conn, address[0], address[1], deepcopy(value))
+            self.pg.write_doc(conn, address[0], address[1], copy_document(value))
         self._notify(address, previous, value)
 
     def delete(self, table: str, key: str) -> None:

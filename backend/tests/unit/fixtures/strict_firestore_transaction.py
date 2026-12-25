@@ -31,13 +31,14 @@ unrelated in-memory stores; it is not a claim about Firestore client identity.
 
 from __future__ import annotations
 
-from copy import deepcopy
 from datetime import datetime, timezone
 from threading import RLock
 from typing import Any
 
 from google.cloud.firestore_v1.transforms import SERVER_TIMESTAMP, Increment
 from google.cloud.firestore_v1.field_path import FieldPath
+
+from testing.document_copy import copy_document
 
 
 class ReadAfterWriteError(RuntimeError):
@@ -90,7 +91,7 @@ _SUPPORTED_OPERATIONS = (
 
 class StrictFirestoreSnapshot:
     def __init__(self, data: dict[str, Any] | None):
-        self._data = deepcopy(data)
+        self._data = copy_document(data)
         self.exists = data is not None
         self.read_time = None
         self.reference: Any = None
@@ -104,7 +105,7 @@ class StrictFirestoreSnapshot:
         self._explicit_id = value
 
     def to_dict(self) -> dict[str, Any] | None:
-        return deepcopy(self._data)
+        return copy_document(self._data)
 
 
 def _field_mask(data: dict[str, Any], field_paths: list[str]) -> dict[str, Any]:
@@ -393,7 +394,7 @@ class StrictFirestoreDocument:
         _assert_storable(data)
         if self.path in self._database.rows:
             raise RuntimeError('document already exists')
-        self._database.rows[self.path] = deepcopy(data)
+        self._database.rows[self.path] = copy_document(data)
 
     def delete(self, *args: Any, **kwargs: Any) -> None:
         raise UnsupportedFirestoreOperationError(f'StrictFirestore supports only {_SUPPORTED_OPERATIONS}')
@@ -619,7 +620,7 @@ class StrictFirestoreTransaction:
         self._assert_reference_belongs(ref)
         _assert_storable(data)
         self.has_written = True
-        payload = deepcopy(data)
+        payload = copy_document(data)
         self.sets.append((ref.path, payload))
         if merge:
             if (ref.path[0] in ('app_review_config', 'legal_holds') and len(ref.path) == 2) or (
@@ -633,7 +634,7 @@ class StrictFirestoreTransaction:
                 # release fields, release keeps placement fields). Historical
                 # memory overrides preserve fields owned by other writers. The automatic
                 # summary retry arm merges flat fields and keeps the sweep's attempt marker.
-                prior = deepcopy(self._database.rows.get(ref.path) or {})
+                prior = copy_document(self._database.rows.get(ref.path) or {})
                 prior.update(payload)
                 self._database.rows[ref.path] = prior
             elif ref.path[0] == 'batch_pipeline_privacy' and len(ref.path) == 2 and data == {'go_batch_custody': True}:
@@ -641,17 +642,17 @@ class StrictFirestoreTransaction:
                 self._database.rows.setdefault(ref.path, {}).update(payload)
             elif ref.path[0] in ('conversation_erasure_jobs', 'session_audio_purge_jobs') and len(ref.path) == 2:
                 # A delete's obligation merges flat fields into any earlier arm.
-                self._database.rows.setdefault(ref.path, {}).update(deepcopy(payload))
+                self._database.rows.setdefault(ref.path, {}).update(copy_document(payload))
             elif ref.path[0] == 'users' and len(ref.path) == 2:
                 # Firestore merge=True recursively merges nested maps while replacing
                 # scalar/list leaves, matching emulator behavior for users/{uid} writes.
                 def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
-                    merged = deepcopy(base)
+                    merged = copy_document(base)
                     for key, value in patch.items():
                         if isinstance(value, dict) and isinstance(merged.get(key), dict):
                             merged[key] = _deep_merge(merged[key], value)
                         else:
-                            merged[key] = deepcopy(value)
+                            merged[key] = copy_document(value)
                     return merged
 
                 self._database.rows[ref.path] = _deep_merge(self._database.rows.get(ref.path) or {}, payload)
@@ -673,7 +674,7 @@ class StrictFirestoreTransaction:
         self.has_written = True
         if ref.path in self._database.rows:
             raise RuntimeError('document already exists')
-        payload = deepcopy(data)
+        payload = copy_document(data)
         self.creates.append((ref.path, payload))
         self._database.rows[ref.path] = payload
 
@@ -683,7 +684,7 @@ class StrictFirestoreTransaction:
         self.has_written = True
         if ref.path not in self._database.rows:
             raise RuntimeError('missing row')
-        payload = deepcopy(patch)
+        payload = copy_document(patch)
         # Model the nested checkout publication timestamp at write time,
         # never when the request prepared the receipt.
         if (patch.get('stripe_checkout_intent') or {}).get('published_at') is SERVER_TIMESTAMP:
@@ -730,7 +731,7 @@ class StrictFirestore:
         allow_reads_after_writes: bool = False,
         require_begun: bool = False,
     ):
-        self.rows = deepcopy(rows or {})
+        self.rows = copy_document(rows or {})
         self._require_begun = require_begun
         self.lock = RLock()
         self._allow_reads_after_writes = allow_reads_after_writes

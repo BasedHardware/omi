@@ -519,13 +519,14 @@ class Simulation:
     def _recovery_candidates(self, client, namespace, owner_id, limit=10, *, after_id=None):
         """Model of recovery_candidates(): quarantined, recovery_state in held/prepared/running, ordered by doc id."""
         rows = []
-        for (table, key), row in sorted(self.store.rows.items()):
-            if (
-                table != 'jobs'
-                or row.get('state') != 'quarantined'
-                or row.get('recovery_state') not in {'held', 'prepared', 'running'}
-            ):
-                continue
+        held = [
+            (key, row)
+            for (table, key), row in self.store.rows.items()
+            if table == 'jobs'
+            and row.get('state') == 'quarantined'
+            and row.get('recovery_state') in {'held', 'prepared', 'running'}
+        ]
+        for key, row in sorted(held, key=lambda item: item[0]):
             if owner_id is not None and row.get('owner_id') != owner_id:
                 continue
             if owner_id is None and after_id is not None and key <= after_id:
