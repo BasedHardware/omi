@@ -229,7 +229,7 @@ func missingRecap(date, now time.Time, status string, count int, byDay map[strin
 		row["status"] = "no_recordings"
 	default:
 		row["status"] = "not_generated"
-		if date.AddDate(0, 0, 7).Format(time.DateOnly) >= now.Format(time.DateOnly) {
+		if date.AddDate(0, 0, 3).Format(time.DateOnly) >= now.Format(time.DateOnly) {
 			row["status"] = "pending_next_recap"
 		}
 		for i := 1; i <= 8; i++ {
