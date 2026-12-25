@@ -350,7 +350,9 @@ def test_memory_search_reindexes_updates_and_delete_removes_result(client, auth_
         headers=auth_headers,
     )
     assert old_search.status_code == 200, old_search.text
-    assert "No memories found" in old_search.json()["result_text"]
+    # This harness has no reachable keyword index, so an empty answer must not claim absence.
+    assert "canary deployments" not in old_search.json()["result_text"]
+    assert "Couldn't look at everything" in old_search.json()["result_text"]
 
     new_search = client.post(
         "/v1/tools/memories/search",
@@ -370,7 +372,8 @@ def test_memory_search_reindexes_updates_and_delete_removes_result(client, auth_
         headers=auth_headers,
     )
     assert after_delete.status_code == 200, after_delete.text
-    assert "No memories found" in after_delete.json()["result_text"]
+    assert "blue green releases" not in after_delete.json()["result_text"]
+    assert "Couldn't look at everything" in after_delete.json()["result_text"]
     assert fake_index.count(namespace=vector_db.MEMORIES_NAMESPACE) == 0
 
 

@@ -1051,8 +1051,11 @@ export type OmiBridgeApi = {
   ) => Promise<{ captured: boolean; reason?: string }>
   onRewindCaptureNow: (cb: () => void) => () => void
   onRewindSettings: (cb: (s: RewindSettings) => void) => () => void
+  /** Tell main which account is signed in (null: none). Screen capture is paused
+   *  until this is set, and again on sign-out. */
+  rewindSetAccount: (uid: string | null) => Promise<void>
   /** Runtime capture directive (pause + effective cadence) the main process derives
-   *  from OS power/lock state; the capture host prefers it over the base interval. */
+   *  from OS power/lock state and sign-in; the capture host prefers it over the base interval. */
   rewindGetCaptureDirective: () => Promise<RewindCaptureDirective>
   onRewindCaptureDirective: (cb: (d: RewindCaptureDirective) => void) => () => void
   /** Capture the primary screen once and OCR it, returning the recognized text
@@ -2098,7 +2101,7 @@ export type RewindCaptureDiagnostics = {
 }
 
 /** Runtime capture directive pushed main→renderer, derived from OS power/lock state.
- *  `paused` tears down the capture stream (sleep/lock); `intervalMs` is the effective
+ *  `paused` tears down the capture stream (sleep/lock/signed out); `intervalMs` is the effective
  *  cadence (base × battery multiplier). Separate from the persisted RewindSettings. */
 export type RewindCaptureDirective = {
   paused: boolean
