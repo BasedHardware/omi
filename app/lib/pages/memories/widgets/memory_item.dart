@@ -76,7 +76,7 @@ class MemoryItem extends StatelessWidget {
                 children: [
                   if (memory.isKnowledgeLedger) ...[
                     Padding(
-                      padding: const EdgeInsets.only(top: 2, right: 8),
+                      padding: const EdgeInsetsDirectional.only(top: 2, end: 8),
                       child: Icon(
                         _ledgerIcon(memory),
                         size: 15,
@@ -195,8 +195,8 @@ class MemoryItem extends StatelessWidget {
       background: Container(
         margin: const EdgeInsets.only(bottom: 12),
         decoration: BoxDecoration(color: OmiColors.danger, borderRadius: OmiRadius.xlAll),
-        alignment: Alignment.centerRight,
-        padding: const EdgeInsets.only(right: 20),
+        alignment: AlignmentDirectional.centerEnd,
+        padding: const EdgeInsetsDirectional.only(end: 20),
         child: const Icon(Icons.delete_outline, color: Colors.white),
       ),
       child: memoryWidget,

@@ -227,7 +227,7 @@ class _SpeakerTagOutcomeCardState extends State<SpeakerTagOutcomeCard> {
       child: Container(
         key: const Key('speaker_tag_outcome'),
         margin: const EdgeInsets.symmetric(vertical: OmiSpacing.xs),
-        padding: const EdgeInsets.fromLTRB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.xxs, OmiSpacing.sm),
+        padding: const EdgeInsetsDirectional.fromSTEB(OmiSpacing.md, OmiSpacing.xs, OmiSpacing.xxs, OmiSpacing.sm),
         decoration: BoxDecoration(
           color: OmiColors.surface1,
           borderRadius: OmiRadius.lgAll,
@@ -254,7 +254,7 @@ class _SpeakerTagOutcomeCardState extends State<SpeakerTagOutcomeCard> {
               ],
             ),
             Padding(
-              padding: const EdgeInsets.only(right: OmiSpacing.sm),
+              padding: const EdgeInsetsDirectional.only(end: OmiSpacing.sm),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -297,6 +297,7 @@ class _OutcomeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final below = OmiActionRow.stacks(context, trailing);
     return Row(
       crossAxisAlignment: detail == null ? CrossAxisAlignment.center : CrossAxisAlignment.start,
       children: [
@@ -309,10 +310,11 @@ class _OutcomeRow extends StatelessWidget {
               Text(title, style: OmiType.footnote.copyWith(fontWeight: FontWeight.w500)),
               if (detail != null)
                 Text(detail!, style: OmiType.footnote.copyWith(color: OmiColors.textSecondary, height: 1.35)),
+              if (below) ...[const SizedBox(height: OmiSpacing.xs), trailing!],
             ],
           ),
         ),
-        if (trailing != null) ...[const SizedBox(width: OmiSpacing.xs), trailing!],
+        if (trailing != null && !below) ...[const SizedBox(width: OmiSpacing.xs), trailing!],
       ],
     );
   }

@@ -167,7 +167,8 @@ class _AddAppPageState extends State<AddAppPage> {
                 ),
               ],
             ),
-            extendBody: true,
+            // Large footer text takes its own room instead of lying over the form.
+            extendBody: !isLargeText(context),
             body: provider.isLoading || provider.isSubmitting
                 ? OmiLoadingState(label: provider.isSubmitting ? l10n.submittingYourApp : l10n.holdOnPreparingForm)
                 : GestureDetector(
@@ -222,7 +223,7 @@ class _AddAppPageState extends State<AddAppPage> {
                                       child: Row(
                                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                         children: [
-                                          AppFormSectionTitle(l10n.capabilities, isRequired: true),
+                                          Flexible(child: AppFormSectionTitle(l10n.capabilities, isRequired: true)),
                                           const AppFormDocsButton(url: _docsUrl),
                                         ],
                                       ),
@@ -359,66 +360,69 @@ class _AddAppPageState extends State<AddAppPage> {
                   ),
             bottomNavigationBar: (provider.isLoading || provider.isSubmitting)
                 ? null
-                : Container(
-                    padding: const EdgeInsets.only(left: 16.0, right: 16, bottom: 30, top: 10),
-                    decoration: BoxDecoration(
-                      borderRadius: OmiRadius.mdAll,
-                      color: OmiColors.surface1,
-                      gradient: LinearGradient(
-                        colors: [OmiColors.surface0, OmiColors.surface0.withValues(alpha: 0)],
-                        begin: Alignment.bottomCenter,
-                        end: Alignment.topCenter,
-                      ),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        OmiButton(
-                          label: l10n.submitApp,
-                          expand: true,
-                          // Not awaited: the confirmation dialog (and the submit it guards) run on their
-                          // own, the same as the pre-migration hand-drawn button. The page-level
-                          // OmiLoadingState above already covers provider.isSubmitting.
-                          onPressed: provider.isValid
-                              ? () {
-                                  _confirmAndSubmit(context, provider);
-                                }
-                              : null,
+                : MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: 1.6,
+                    child: Container(
+                      padding: const EdgeInsets.only(left: 16.0, right: 16, bottom: 30, top: 10),
+                      decoration: BoxDecoration(
+                        borderRadius: OmiRadius.mdAll,
+                        color: OmiColors.surface1,
+                        gradient: LinearGradient(
+                          colors: [OmiColors.surface0, OmiColors.surface0.withValues(alpha: 0)],
+                          begin: Alignment.bottomCenter,
+                          end: Alignment.topCenter,
                         ),
-                        // A disabled Submit says what it is waiting for (§17.5, A2).
-                        if (!provider.isValid) ...[
-                          const SizedBox(height: OmiSpacing.xs),
-                          Text(
-                            provider.missingBasics ? l10n.submitAppMissingFields : l10n.submitAppFinishDetails,
-                            key: const Key('submit_app_disabled_reason'),
-                            textAlign: TextAlign.center,
-                            style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          OmiButton(
+                            label: l10n.submitApp,
+                            expand: true,
+                            // Not awaited: the confirmation dialog (and the submit it guards) run on their
+                            // own, the same as the pre-migration hand-drawn button. The page-level
+                            // OmiLoadingState above already covers provider.isSubmitting.
+                            onPressed: provider.isValid
+                                ? () {
+                                    _confirmAndSubmit(context, provider);
+                                  }
+                                : null,
+                          ),
+                          // A disabled Submit says what it is waiting for (§17.5, A2).
+                          if (!provider.isValid) ...[
+                            const SizedBox(height: OmiSpacing.xs),
+                            Text(
+                              provider.missingBasics ? l10n.submitAppMissingFields : l10n.submitAppFinishDetails,
+                              key: const Key('submit_app_disabled_reason'),
+                              textAlign: TextAlign.center,
+                              style: OmiType.footnote.copyWith(color: OmiColors.textSecondary),
+                            ),
+                          ],
+                          const SizedBox(height: 10),
+                          GestureDetector(
+                            onTap: () {
+                              launchUrl(Uri.parse('https://omi.me/pages/privacy'));
+                            },
+                            child: Text.rich(
+                              TextSpan(
+                                text: l10n.bySubmittingYouAgreeToOmi,
+                                style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
+                                children: [
+                                  TextSpan(
+                                    text: l10n.termsAndPrivacyPolicy,
+                                    style: OmiType.caption.copyWith(
+                                      color: OmiColors.textSecondary,
+                                      decoration: TextDecoration.underline,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
                           ),
                         ],
-                        const SizedBox(height: 10),
-                        GestureDetector(
-                          onTap: () {
-                            launchUrl(Uri.parse('https://omi.me/pages/privacy'));
-                          },
-                          child: Text.rich(
-                            TextSpan(
-                              text: l10n.bySubmittingYouAgreeToOmi,
-                              style: OmiType.caption.copyWith(color: OmiColors.textTertiary),
-                              children: [
-                                TextSpan(
-                                  text: l10n.termsAndPrivacyPolicy,
-                                  style: OmiType.caption.copyWith(
-                                    color: OmiColors.textSecondary,
-                                    decoration: TextDecoration.underline,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
           ),
