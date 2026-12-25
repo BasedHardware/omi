@@ -5,7 +5,6 @@ import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import 'package:omi/backend/preferences.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/backend/schema/app.dart';
 import 'package:omi/pages/apps/app_detail/app_detail.dart';
@@ -37,11 +36,8 @@ class AddAppPage extends StatefulWidget {
 class _AddAppPageState extends State<AddAppPage> {
   static const _docsUrl = 'https://docs.omi.me/doc/developer/apps/Introduction';
 
-  late bool showSubmitAppConfirmation;
-
   @override
   void initState() {
-    showSubmitAppConfirmation = SharedPreferencesUtil().showSubmitAppConfirmation;
     WidgetsBinding.instance.addPostFrameCallback((timeStamp) async {
       await Provider.of<AddAppProvider>(context, listen: false).init(
         presetForConversationAnalysis: widget.presetForConversationAnalysis,
@@ -98,31 +94,23 @@ class _AddAppPageState extends State<AddAppPage> {
         return ConfirmationDialog(
           title: l10n.submitAppQuestion,
           description: provider.makeAppPublic ? l10n.submitAppPublicDescription : l10n.submitAppPrivateDescription,
-          checkboxText: l10n.dontShowAgain,
           confirmText: l10n.submitApp,
-          checkboxValue: !showSubmitAppConfirmation,
-          onCheckboxChanged: (value) {
-            setState(() {
-              showSubmitAppConfirmation = !value;
-            });
-          },
           onConfirm: () async {
             if (provider.makeAppPublic) {
               PlatformManager.instance.analytics.publicAppSubmitted({
                 'app_name': provider.appNameController.text,
                 'app_category': provider.appCategory,
-                'app_capabilities': provider.capabilities.map((e) => e.id).toList(),
+                'app_capabilities': provider.selectedCapabilities.map((e) => e.id).toList(),
                 'is_paid': provider.isPaid,
               });
             } else {
               PlatformManager.instance.analytics.privateAppSubmitted({
                 'app_name': provider.appNameController.text,
                 'app_category': provider.appCategory,
-                'app_capabilities': provider.capabilities.map((e) => e.id).toList(),
+                'app_capabilities': provider.selectedCapabilities.map((e) => e.id).toList(),
                 'is_paid': provider.isPaid,
               });
             }
-            SharedPreferencesUtil().showSubmitAppConfirmation = showSubmitAppConfirmation;
             Navigator.pop(context);
             String? appId = await provider.submitApp();
             App? app;
@@ -133,7 +121,7 @@ class _AddAppPageState extends State<AddAppPage> {
             await paymentProvider.getPaymentMethodsStatus();
 
             if (app != null && mounted && context.mounted) {
-              if (app.isPaid && paymentProvider.activeMethod == null) {
+              if (app.isPaid && !paymentProvider.statusFailed && paymentProvider.activeMethod == null) {
                 await _startEarningSheet(context);
               } else {
                 Navigator.pop(context);

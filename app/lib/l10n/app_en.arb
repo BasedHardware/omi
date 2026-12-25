@@ -22723,5 +22723,9 @@
     "transcriptLineChanged": "This line changed while you were editing. Open it again to correct it.",
     "@transcriptLineChanged": {
         "description": "Error when saving a corrected transcript line that no longer exists because the transcript was updated while the edit sheet was open."
+    },
+    "aiGenIconFailedSendAgain": "Your app is ready, but its icon failed. Send your prompt again to retry only the icon.",
+    "@aiGenIconFailedSendAgain": {
+        "description": "Error on the AI app generator's prompt page when the app text was generated but its icon was not. Sending the unchanged prompt again retries only the icon."
     }
 }

@@ -162,7 +162,9 @@ class _ApiKeysWidgetState extends State<ApiKeysWidget> {
                 child: OmiSpinner(),
               ),
             ),
-          if (provider.apiKeys.isEmpty)
+          if (provider.apiKeysFailed && !_isLoading)
+            OmiErrorState(message: l10n.couldNotLoadApiKeys, onRetry: _loadApiKeys)
+          else if (provider.apiKeys.isEmpty)
             Padding(
               padding: const EdgeInsets.all(OmiSpacing.md),
               child: Center(
