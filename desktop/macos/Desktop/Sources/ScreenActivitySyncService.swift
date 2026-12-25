@@ -1,5 +1,6 @@
 import Foundation
 @preconcurrency import GRDB
+import OmiSupport
 
 private struct ScreenActivityRowsPayload: @unchecked Sendable {
   let rows: [[String: Any]]
@@ -605,12 +606,7 @@ actor ScreenActivitySyncService {
     if let date = makeCanonicalTimestampFormatter().date(from: value) {
       return canonicalTimestamp(date)
     }
-    let fractionalISOFormatter = ISO8601DateFormatter()
-    fractionalISOFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = fractionalISOFormatter.date(from: value) {
-      return canonicalTimestamp(date)
-    }
-    return ISO8601DateFormatter().date(from: value).map(canonicalTimestamp)
+    return OmiISO8601.date(from: value).map(canonicalTimestamp)
   }
 
   static func canonicalTimestamp(_ date: Date) -> String {

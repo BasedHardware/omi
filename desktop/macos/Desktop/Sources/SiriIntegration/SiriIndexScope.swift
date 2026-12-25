@@ -1,4 +1,5 @@
 import Foundation
+import OmiSupport
 
 enum SiriIndexScope {
   static let conversationLimit = 2_000
@@ -36,10 +37,7 @@ enum SiriIndexScope {
 
   static func parseLedgerDate(_ raw: String?) -> Date? {
     guard let raw, !raw.isEmpty else { return nil }
-    let fractional = ISO8601DateFormatter()
-    fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    let standard = ISO8601DateFormatter()
-    return fractional.date(from: raw) ?? standard.date(from: raw)
+    return OmiISO8601.date(from: raw)
   }
 
   static func memoryNextCutoff(expiresAt: Date?, invalidAt: String?) -> Date? {

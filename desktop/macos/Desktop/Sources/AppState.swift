@@ -267,14 +267,7 @@ enum DesktopConversationMatchPolicy {
       return nil
     }
 
-    let fractionalFormatter = ISO8601DateFormatter()
-    fractionalFormatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    if let date = fractionalFormatter.date(from: string) {
-      return date
-    }
-
-    let formatter = ISO8601DateFormatter()
-    return formatter.date(from: string)
+    return OmiISO8601.date(from: string)
   }
 }
 
