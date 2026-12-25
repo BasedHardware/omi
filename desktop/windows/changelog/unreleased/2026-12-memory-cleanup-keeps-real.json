@@ -1,0 +1,5 @@
+{
+  "changes": [
+    "Memory clean-up no longer selects or deletes your own memories that start with “Uses”."
+  ]
+}

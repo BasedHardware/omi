@@ -6,14 +6,6 @@ import { SCREEN_TAG } from './screenTag'
 // and NEVER as memories, so these don't belong on the account.
 export const APP_INDEX_TAG = 'omi-app-index'
 
-// Deterministic content template that pipeline wrote ("Uses <App>"). Matched
-// only in its TIGHT template form — the literal word "Uses" followed by 1–4
-// short name tokens and NOTHING else (no sentence punctuation, no trailing
-// clause) — so a genuine user memory that merely starts with "Uses …" (e.g.
-// "Uses Excel daily for budgeting and taxes.") is never swept up. This is the
-// fallback for older builds that created the memory without the provenance tag.
-const USES_TEMPLATE = /^uses(\s+[\w&+()'-]+){1,4}$/i
-
 // File/project-index synthesis memories: the pipeline that summarized the local
 // file index into memories wrote sentences like
 //   "The user's local projects include ~/projects/omi-cheap-voice-demo/app/…"
@@ -39,13 +31,14 @@ function isFileIndexMemory(content: string): boolean {
 }
 
 // A memory is app/file-index-derived (and safe to remove) when it carries the
-// provenance tag, matches the tight "Uses <App>" template, or is a local
-// file/project-index synthesis sentence. None of these is real user knowledge —
-// it's the on-disk index restated as memories, which the local KG already holds.
+// provenance tag or is a local file/project-index synthesis sentence. None of these
+// is real user knowledge — it's the on-disk index restated as memories, which the
+// local KG already holds. An untagged "Uses Warp" from an old build is NOT enough:
+// nothing in the text tells it apart from "Uses insulin daily", and this drives a
+// delete that cannot be undone.
 export function isAppIndexMemory(m: Memory): boolean {
   if (m.tags?.includes(APP_INDEX_TAG) || m.tags?.includes(SCREEN_TAG)) return true
-  const c = (m.content ?? '').trim()
-  return USES_TEMPLATE.test(c) || isFileIndexMemory(c)
+  return isFileIndexMemory((m.content ?? '').trim())
 }
 
 export function appIndexMemoryIds(memories: Memory[]): string[] {

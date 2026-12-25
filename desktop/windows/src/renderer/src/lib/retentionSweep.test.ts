@@ -103,7 +103,7 @@ describe('automatic cleanup boundaries', () => {
       { ...done, id: 'long', kind: 'recording', transcript: 'This recording has five words' },
       { ...done, id: 'chat', kind: 'chat', transcript: '' }
     ])
-    h.fetchAllMemories.mockResolvedValue([{ id: 'junk', content: 'Uses Warp' }])
+    h.fetchAllMemories.mockResolvedValue([{ id: 'junk', content: 'Uses Warp', tags: ['omi-app-index'] }])
     h.get.mockResolvedValue({
       headers: { 'x-omi-list-truncated': 'true' },
       data: [

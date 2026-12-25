@@ -26,11 +26,16 @@ describe('isAppIndexMemory', () => {
   it('treats SCREEN_TAG (Rewind synthesis) memories as removable', () => {
     expect(isAppIndexMemory(mem('1', 'The user is working on omi-windows', [SCREEN_TAG]))).toBe(true)
   })
-  it('matches the tight "Uses <App>" template (untagged legacy builds)', () => {
-    expect(isAppIndexMemory(mem('1', 'Uses Warp'))).toBe(true)
-    expect(isAppIndexMemory(mem('2', 'Uses Visual Studio Code'))).toBe(true)
-    expect(isAppIndexMemory(mem('3', 'Uses Google Chrome'))).toBe(true)
+  it('matches a "Uses <App>" memory only by its tag', () => {
+    expect(isAppIndexMemory(mem('1', 'Uses Google Chrome', [APP_INDEX_TAG]))).toBe(true)
+    expect(isAppIndexMemory(mem('2', 'Uses Google Chrome'))).toBe(false)
   })
+  it.each(['Uses insulin daily', 'Uses a hearing aid', 'Uses public transport'])(
+    'does NOT match a real memory in the same form: %s',
+    (content) => {
+      expect(isAppIndexMemory(mem('1', content))).toBe(false)
+    }
+  )
   it('does NOT match a genuine memory that merely starts with "Uses …"', () => {
     expect(isAppIndexMemory(mem('1', 'Uses Excel daily for budgeting and taxes.'))).toBe(false)
     expect(isAppIndexMemory(mem('2', 'Used to work at Google before joining Omi'))).toBe(false)
@@ -77,7 +82,7 @@ describe('isAppIndexMemory', () => {
 describe('appIndexMemoryIds', () => {
   it('returns only the matching ids', () => {
     const all = [
-      mem('a', 'Uses Warp'),
+      mem('a', 'Uses Warp', [APP_INDEX_TAG]),
       mem('b', 'Lives in Madrid'),
       mem('c', 'x', [APP_INDEX_TAG]),
       mem('d', 'Prefers tea')

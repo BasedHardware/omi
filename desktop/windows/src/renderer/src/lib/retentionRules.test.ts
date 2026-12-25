@@ -9,6 +9,7 @@ import {
   type SweepConvo
 } from './retentionRules'
 import { SCREEN_TAG } from './screenTag'
+import { APP_INDEX_TAG } from './memoryCleanup'
 
 const mem = (
   id: string,
@@ -50,9 +51,10 @@ it('isMetaJunkMemory matches the store phrasing but NOT substantive "memories of
 
 it('junkMemoryIds unions app-index, meta-junk, and exact duplicates', () => {
   const mems = [
-    mem('a', 'Uses Warp'), // app-index template
+    mem('a', 'Uses Warp', [APP_INDEX_TAG]), // app-index
     mem('b', 'The user has 12 memories stored.'), // meta junk
     mem('c', 'The user is planning a trip to Japan.'), // keep
+    mem('f', 'Uses insulin daily'), // keep
     mem('d', 'The user is planning a trip to Japan.'), // exact dup of c → drop
     mem('e', 'Used to work at Google.') // keep
   ]
@@ -71,7 +73,7 @@ it('planRetention selects short local recordings and junk memories', () => {
     }, // keep
     { id: 'l3', source: 'local', kind: 'chat', text: 'hi' } // chat → never touch
   ]
-  const plan = planRetention(convos, [mem('a', 'Uses Warp')])
+  const plan = planRetention(convos, [mem('a', 'Uses Warp', [APP_INDEX_TAG])])
   expect(plan.localConvoIds).toEqual(['l1'])
   expect(plan.memoryIds).toEqual(['a'])
 })
@@ -79,7 +81,7 @@ it('planRetention selects short local recordings and junk memories', () => {
 it('memoryJunkBreakdown categorizes junk by reason and sums to junkMemoryIds', () => {
   const mems = [
     mem('s1', 'Screen thing', [SCREEN_TAG]), // screen-synth
-    mem('a1', 'Uses Warp'), // app-index
+    mem('a1', 'Uses Warp', [APP_INDEX_TAG]), // app-index
     mem('m1', 'The user has 9 memories stored.'), // meta
     mem('k1', 'The user likes hiking.'), // keep
     mem('k2', 'The user likes hiking.'), // duplicate of k1
