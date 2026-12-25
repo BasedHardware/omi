@@ -1515,7 +1515,7 @@ class OmiDeviceConnection extends DeviceConnection {
   }
 
   /// The physical link a mute reading belongs to. A reading says nothing about any other link.
-  Object get captureMuteLink => (_custodyEpoch, _custodyToken);
+  Object get physicalLink => (_custodyEpoch, _custodyToken);
 
   /// Write the persistent capture mute flag and return what the pendant then
   /// reported. Old firmware without the characteristic / feature bit is a no-op

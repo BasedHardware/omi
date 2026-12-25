@@ -400,14 +400,14 @@ void main() {
 
     test('a reading belongs to one physical link', () async {
       final connection = _connection(_InfoTransport())..onPhysicalConnectionEstablished();
-      final link = connection.captureMuteLink;
-      expect(connection.captureMuteLink, link);
+      final link = connection.physicalLink;
+      expect(connection.physicalLink, link);
       connection.onPhysicalConnectionLost();
-      final away = connection.captureMuteLink;
+      final away = connection.physicalLink;
       expect(away, isNot(link));
       connection.onPhysicalConnectionEstablished();
-      expect(connection.captureMuteLink, isNot(link));
-      expect(connection.captureMuteLink, isNot(away));
+      expect(connection.physicalLink, isNot(link));
+      expect(connection.physicalLink, isNot(away));
     });
 
     test('a request withdrawn while the features were read is not written', () async {

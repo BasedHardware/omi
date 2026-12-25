@@ -67,7 +67,7 @@ class _PendantMuteEvidence {
   final OmiDeviceConnection? connection;
   final Object? link;
 
-  bool get current => connection == null || connection!.captureMuteLink == link;
+  bool get current => connection == null || connection!.physicalLink == link;
 }
 
 /// Pause and Resume of the pendant itself. The pendant is asked first and its
@@ -195,7 +195,7 @@ extension PendantMuteSync on CaptureController {
     _pendantMuteEvidence = null;
     await _pendantMuteRequests.sending(device.id);
     if (connection is OmiDeviceConnection) {
-      final link = connection.captureMuteLink;
+      final link = connection.physicalLink;
       final reading = await connection.setCaptureMuted(muted, stillWanted: stillWanted);
       _pendantMuteEvidence = _PendantMuteEvidence(device.id, reading, connection, link);
     } else {
@@ -223,7 +223,7 @@ extension PendantMuteSync on CaptureController {
         final connection = await _ensureDeviceConnection(device.id);
         if (connection is OmiDeviceConnection) {
           omi = connection;
-          link = connection.captureMuteLink;
+          link = connection.physicalLink;
           if (link != _pendantMuteAttemptsLink) _pendantMuteAttempts = 0;
           _pendantMuteAttemptsLink = link;
           reading = await connection.readCaptureMute();

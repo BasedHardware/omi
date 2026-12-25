@@ -78,6 +78,8 @@ class _FakeSdCard implements DeviceConnection {
         }
         _onBytes!([100]);
       });
+    } else {
+      scheduleMicrotask(() => _onBytes!([200]));
     }
     return true;
   }

@@ -77,8 +77,8 @@ class _Link extends OmiDeviceConnection {
   int open = 0;
 
   /// A new physical link on the same connection object.
+  @override
   Object physicalLink = Object();
-  Object get captureMuteLink => physicalLink;
 
   void emitAudio() => _audio.add([0, 0, 0, ...List<int>.filled(80, 7)]);
 

@@ -9,9 +9,11 @@ import 'package:omi/utils/debug_log_manager.dart';
 import 'package:omi/utils/logger.dart';
 import 'package:version/version.dart';
 
+import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
 import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/services.dart';
 import 'package:omi/services/wals/storage_download_checkpoint.dart';
 import 'package:omi/services/wals/storage_packet_spool.dart';
@@ -44,7 +46,9 @@ class SDCardWalSyncImpl implements SDCardWalSync {
   String get _readRejection => '$readRejectionMessagePrefix${_readRejectedStatus!.toRadixString(16).padLeft(2, '0')}';
 
   void prepareManualRetry() {
-    if (!_isSyncing) _readRejectedStatus = null;
+    if (_isSyncing) return;
+    _readRejectedStatus = null;
+    _readWithGap = null;
   }
 
   /// Fail rejected commands before treating any bytes as audio or arming a stall timer.
@@ -239,11 +243,15 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     if (totalBytes <= 0) {
       return [];
     }
-    if (_readWithGap == (device: deviceId, totalBytes: totalBytes)) return [];
     // The card reports how far it has sent. That can lie past audio no phone
     // saved, and the read ends by clearing the card, so only this phone's own
     // record of what it saved lets a read start later.
-    final saved = _supportsTimestampMarkers() ? null : await _savedPosition(deviceId, totalBytes);
+    var saved = _supportsTimestampMarkers() ? null : await _savedPosition(deviceId, totalBytes);
+    if (saved != null && storageFiles.length > 1 && storageFiles[1] < saved.offset) {
+      // It never sent that far since it was last cleared: this is another recording.
+      await _forgetPosition(deviceId);
+      saved = null;
+    }
     if (generation != _attachmentGeneration) return [];
     final storageOffset = saved?.offset ?? 0;
 
@@ -255,8 +263,10 @@ class SDCardWalSyncImpl implements SDCardWalSync {
       return [];
     }
     if (generation != _attachmentGeneration) return [];
-    if (totalBytes - storageOffset > 10 * codec.getFramesLengthInBytes() * codec.getFramesPerSecond()) {
-      var seconds = ((totalBytes - storageOffset) / codec.getFramesLengthInBytes()) ~/ codec.getFramesPerSecond();
+    // Under ten seconds is noise, unless it is the end of a recording this phone began to save.
+    if (saved != null || totalBytes > 10 * codec.getFramesLengthInBytes() * codec.getFramesPerSecond()) {
+      final seconds =
+          math.max(1, ((totalBytes - storageOffset) / codec.getFramesLengthInBytes()) ~/ codec.getFramesPerSecond());
       // Use device-provided recording start timestamp if available (firmware >= 3.0.16), otherwise estimate
       int timerStart;
       String? clockRun;
@@ -349,6 +359,37 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     return connection.writeToStorage(numFile, command, offset);
   }
 
+  /// The physical link to the pendant. It records only while there is none, so what
+  /// is on the card stays the same for as long as this does.
+  Future<Object?> _link(String deviceId) async {
+    final connection = _testConnection ?? await ServiceManager.instance().device.ensureConnection(deviceId);
+    return connection is OmiDeviceConnection ? connection.physicalLink : connection;
+  }
+
+  /// The pendant accepts the command first and clears later. It says 200 only once the
+  /// card is empty; if that answer is lost, an empty card says the same.
+  Future<bool> _clearCard(Wal wal, Object? link, int generation) async {
+    final answer = Completer<bool>();
+    final answers = await _getBleStorageBytesListener(wal.device, onStorageBytesReceived: (value) {
+      // 0 is the write's own reply and 100 the end of a read.
+      if (value case [final status] when status != 0 && status != 100 && !answer.isCompleted) {
+        answer.complete(status == _clearedAnswer);
+      }
+    });
+    try {
+      if (link != await _link(wal.device) || !await _writeToStorage(wal.device, wal.fileNum, 1, 0, generation)) {
+        return false;
+      }
+      if (await answer.future.timeout(_clearWait, onTimeout: () => false)) return true;
+      return (await _getStorageList(wal.device)).firstOrNull == 0 && generation == _attachmentGeneration;
+    } finally {
+      await answers?.cancel();
+    }
+  }
+
+  static const _clearedAnswer = 200;
+  static const _clearWait = Duration(seconds: 10);
+
   Future<StreamSubscription?> _getBleStorageBytesListener(
     String deviceId, {
     required void Function(List<int>) onStorageBytesReceived,
@@ -394,8 +435,11 @@ class SDCardWalSyncImpl implements SDCardWalSync {
 
   /// The card as it was when a read reached its end past a packet that does not
   /// decode. All it gave is saved, but it is not cleared; reading it again before
-  /// it grows would only save the same audio twice.
-  ({String device, int totalBytes})? _readWithGap;
+  /// it grows would only save the same audio twice. So the app waits for the person.
+  ({String account, String device, int totalBytes})? _readWithGap;
+
+  ({String account, String device, int totalBytes}) _cardOf(Wal wal) =>
+      (account: SharedPreferencesUtil().uid, device: wal.device, totalBytes: wal.storageTotalBytes);
 
   Future<StorageDownloadPosition?> _savedPosition(String deviceId, int totalBytes) async =>
       StorageDownloadCheckpoint.read(await StorageDownloadCheckpoint.forCard(deviceId), totalBytes);
@@ -634,7 +678,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
       if (last != null && last != ends.lastOrNull) ends.add(last);
       await _saveLegacyFrames(wal, bytesData, ends, position, timerStart, onChunk: callback);
       if (parseGap) {
-        _readWithGap = (device: deviceId, totalBytes: wal.storageTotalBytes);
+        _readWithGap = _cardOf(wal);
       } else if (offset < wal.storageTotalBytes) {
         // Packets are missing somewhere in between, so no saved position is proven.
         await _forgetPosition(deviceId);
@@ -909,6 +953,7 @@ class SDCardWalSyncImpl implements SDCardWalSync {
     final admittedGeneration = _localSync!.sessionGeneration;
     _admittedGeneration = admittedGeneration;
 
+    final link = await _link(wal.device);
     int chunksDownloaded = 0;
     int lastOffset = wal.storageOffset;
     int totalBytesToDownload = wal.storageTotalBytes - wal.storageOffset;
@@ -976,13 +1021,13 @@ class SDCardWalSyncImpl implements SDCardWalSync {
       Logger.debug('SDCard: read incomplete — leaving card contents intact');
       throw StateError('SD card read incomplete; refusing to clear');
     }
-    // The pendant adds to this file whenever the link is down.
+    // While the link was down the pendant may have recorded more, or another phone emptied it.
     final card = await _getStorageList(wal.device);
-    if (generation != _attachmentGeneration || card.isEmpty || card[0] > wal.storageTotalBytes) {
-      throw StateError('SD card holds more than was read; refusing to clear');
+    if (generation != _attachmentGeneration || card.isEmpty || card[0] != wal.storageTotalBytes) {
+      throw StateError('SD card is not the one that was read; refusing to clear');
     }
     Logger.debug("SDCard Phase 3: Clearing SD card storage");
-    final cleared = await _writeToStorage(wal.device, wal.fileNum, 1, 0, generation);
+    final cleared = await _clearCard(wal, link, generation);
     if (!cleared) {
       Logger.debug('SDCard: CLEAR not acknowledged — leaving wal as miss');
       throw StateError('SD card clear not acknowledged');
@@ -994,7 +1039,9 @@ class SDCardWalSyncImpl implements SDCardWalSync {
 
   @override
   Future<SyncLocalFilesResponse?> syncAll({IWalSyncProgressListener? progress}) async {
-    var wals = _wals.where((w) => w.status == WalStatus.miss && w.storage == WalStorage.sdcard).toList();
+    var wals = _wals
+        .where((w) => w.status == WalStatus.miss && w.storage == WalStorage.sdcard && _cardOf(w) != _readWithGap)
+        .toList();
     if (wals.isEmpty) {
       Logger.debug("SDCardWalSync: All synced!");
       return null;

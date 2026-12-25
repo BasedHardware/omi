@@ -47,8 +47,10 @@ and the matching file digest prove the chunk was registered.
 
 SD cards before 3.0.16 report how much they sent, not how much a phone saved, so that position is ignored.
 A read continues only from this account's own checkpoint: committed after each saved chunk, never past a
-packet that did not arrive whole, and checked by the digest of its last packet. Without one it starts at 0.
-Before CLEAR the card size is read again; a card that grew is kept.
+packet that did not arrive whole, and checked by the digest of its last packet. Without one, or when
+the card says it never sent that far, it starts at 0. What is left after a checkpoint stays listed, however short.
+CLEAR needs the size that was read, on the link it was read on, and counts only after the pendant's 200 answer.
+A card with a packet that does not decode is read once by the app and again only when the person asks.
 
 An ordinary live pendant shutdown can retain a tail even when every frame was sent over the socket.
 When automatic cloud sync is allowed, that tail joins the pending WAL queue and stays off Home's manual list.

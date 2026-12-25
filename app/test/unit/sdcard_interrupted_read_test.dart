@@ -10,7 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:omi/backend/preferences.dart';
 import 'package:omi/backend/schema/bt_device/bt_device.dart';
 import 'package:omi/backend/schema/conversation.dart';
-import 'package:omi/services/devices/connectors/device_connection.dart';
+import 'package:omi/services/devices/connectors/omi_connection.dart';
 import 'package:omi/services/wals/sdcard_wal_sync.dart';
 import 'package:omi/services/wals/wal.dart';
 import 'package:omi/services/wals/wal_interfaces.dart';
@@ -21,16 +21,19 @@ const _framesPerPacket = 5;
 /// devkit): one file, one offset. The offset counts what was sent, is saved when
 /// the link drops, and is what the next listing reports as already read. The
 /// pendant records to the same file whenever the link is down.
-class _Pendant implements DeviceConnection {
+class _Pendant implements OmiDeviceConnection {
   _Pendant(int packets) : card = List.generate(packets, (i) => i);
 
   /// What each packet on the card holds, so a test can see what is missing.
   List<int> card;
   int offset = 0;
   bool up = true;
+  @override
+  int physicalLink = 0;
   int? dropAfter; // packets sent before the link drops
   int inFlight = 0; // of those, how many never reach the phone
   int recordsWhileAway = 0;
+  bool refusesClear = false; // the card's file system fails
   final cutShort = <int>{}; // packets that arrive incomplete, once
   final missed = <int>{}; // packets that never arrive, once
   void Function(String point)? at;
@@ -44,6 +47,7 @@ class _Pendant implements DeviceConnection {
   void drop() {
     if (!up) return;
     up = false;
+    physicalLink++;
     _onBytes = null;
     card.addAll([for (var i = 0; i < recordsWhileAway; i++) card.length + i]);
     recordsWhileAway = 0;
@@ -69,10 +73,16 @@ class _Pendant implements DeviceConnection {
     if (command == 1) {
       at?.call('clear');
       if (!up) return false;
-      onClear?.call(card);
-      card = [];
-      offset = 0;
-      at?.call('cleared');
+      // The write only sets a flag. The storage thread clears, and says 200 if it could.
+      Timer(const Duration(milliseconds: 5), () {
+        _onBytes?.call([0]);
+        if (refusesClear) return;
+        onClear?.call(card);
+        card = [];
+        offset = 0;
+        at?.call('cleared');
+        _onBytes?.call([200]);
+      });
       return true;
     }
     // The firmware waits before it sends, so the write returns first.
@@ -349,7 +359,7 @@ void main() {
     await expectEverythingOnce();
   });
 
-  test('a card read to its end past a bad packet is kept, and read again only after it grows', () async {
+  test('a card read to its end past a bad packet is kept, and the app reads it again only after it grows', () async {
     final sync = launchApp()..setDevice(device);
     await sync.getMissingWals();
     pendant.cutShort.add(100);
@@ -360,8 +370,11 @@ void main() {
         if (i != 100) i
     });
 
+    final saved = phone.saved.length;
     sync.setDevice(device);
-    expect(await sync.getMissingWals(), isEmpty);
+    await sync.getMissingWals();
+    await sync.syncAll();
+    expect(phone.saved, hasLength(saved));
 
     pendant
       ..recordsWhileAway = 200
@@ -397,6 +410,102 @@ void main() {
     expect(pendant.card, isEmpty);
   });
 
+  test('the last seconds of a card stay on offer after a read broke off, also when it never grows', () async {
+    final sync = launchApp()..setDevice(device);
+    await sync.getMissingWals();
+    pendant.dropAfter = 550; // 2.5 seconds left
+    await fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
+
+    phone = phone.restarted();
+    final next = launchApp();
+    await reconnectAndSync(next);
+    await expectEverythingOnce();
+  });
+
+  test('a new recording under ten seconds is not offered', () async {
+    pendant = _Pendant(150);
+    final sync = launchApp()..setDevice(device);
+    expect(await sync.getMissingWals(), isEmpty);
+  });
+
+  test('a card with a bad packet stays on offer, for the person and for another account', () async {
+    final sync = launchApp()..setDevice(device);
+    await sync.getMissingWals();
+    pendant.cutShort.add(100);
+    await expectLater(sync.syncAll(), throwsA(anything));
+    final saved = phone.saved.length;
+
+    sync.setDevice(device);
+    expect(await sync.getMissingWals(), hasLength(1));
+    await sync.syncAll();
+    expect(phone.saved, hasLength(saved), reason: 'the app does not keep reading it by itself');
+    expect(pendant.card, hasLength(600));
+
+    SharedPreferencesUtil().uid = 'other';
+    phone.saved.clear();
+    pendant.cutShort.add(100);
+    await expectLater(sync.syncAll(), throwsA(anything));
+    expect(phone.saved, hasLength(saved));
+
+    SharedPreferencesUtil().uid = 'owner';
+    sync.prepareManualRetry();
+    sync.setDevice(device);
+    await sync.getMissingWals();
+    await sync.syncAll();
+    expect(phone.saved.toSet(), {for (var i = 0; i < 600; i++) i});
+    expect(pendant.card, isEmpty);
+  });
+
+  test('a card that is not the one just read is not cleared', () async {
+    for (final packets in [300, 600, 700]) {
+      pendant = _Pendant(600);
+      phone = _Phone();
+      final sync = launchApp()..setDevice(device);
+      await sync.getMissingWals();
+      phone.at = (point) {
+        if (point != 'save') return;
+        // Another phone empties the pendant, which then records something else.
+        pendant
+          ..drop()
+          ..card = List.generate(packets, (i) => 1000 + i)
+          ..offset = 0
+          ..up = true;
+      };
+      await expectLater(sync.syncAll(), throwsA(anything));
+      expect(pendant.card, hasLength(packets));
+      phone.at = null;
+      SharedPreferences.setMockInitialValues({'uid': 'owner $packets'});
+      await SharedPreferencesUtil.init();
+    }
+  });
+
+  test('a card the pendant could not clear is not called done, and is not saved twice', () async {
+    pendant.refusesClear = true;
+    final sync = launchApp()..setDevice(device);
+    await sync.getMissingWals();
+    await fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
+    expect(pendant.card, hasLength(600));
+
+    pendant.refusesClear = false;
+    await reconnectAndSync(sync);
+    await expectEverythingOnce();
+  });
+
+  test('a card another phone emptied is read from its start, also when the known packet is there again', () async {
+    final sync = launchApp()..setDevice(device);
+    await sync.getMissingWals();
+    pendant.dropAfter = 300;
+    await fastStall(() => expectLater(sync.syncAll(), throwsA(anything)));
+
+    phone.saved.clear();
+    pendant
+      ..card = List.generate(600, (i) => i == 299 ? i : 1000 + i)
+      ..offset = 0;
+    await reconnectAndSync(sync);
+    expect(phone.saved.toSet(), {for (var i = 0; i < 600; i++) i == 299 ? i : 1000 + i});
+    expect(pendant.card, isEmpty);
+  });
+
   // Every point of a sync, with everything that can go wrong at it.
   late SDCardWalSyncImpl app;
   final faults = <String, void Function()>{
@@ -410,6 +519,7 @@ void main() {
     'a packet never arrives': () => pendant.missed.add(pendant.offset ~/ 440),
     'a packet is cut short': () => pendant.cutShort.add(pendant.offset ~/ 440),
     'the user cancels': () => app.cancelSync(),
+    'the card cannot be cleared': () => pendant.refusesClear = true,
   };
 
   Future<int> walk(Map<int, void Function()> events) async {
@@ -432,7 +542,9 @@ void main() {
     while (!done && identical(first, app)) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
-    pendant.at = null;
+    pendant
+      ..at = null
+      ..refusesClear = false;
     phone
       ..at = null
       ..full = false;
@@ -444,8 +556,9 @@ void main() {
       } catch (e) {
         errors.add(e);
       }
-      // Like the pendant between two syncs: the card grows, so it is offered again.
-      if (pendant.card.isNotEmpty) {
+      app.prepareManualRetry();
+      // A new recording is offered from ten seconds on.
+      if (pendant.card.isNotEmpty && pendant.card.length < 200) {
         pendant
           ..recordsWhileAway = 200
           ..drop();

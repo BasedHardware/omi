@@ -100,13 +100,16 @@ class _FakeSdCard implements DeviceConnection {
     }
     if (command == 1) {
       _clearOk = clearAccepted;
+      if (clearAccepted) scheduleMicrotask(() => _onBytes!([200]));
       return clearAccepted;
     }
     return true;
   }
 
   @override
-  Future<List<int>> getStorageList() async => await listStorage?.call() ?? [0];
+  Future<List<int>> getStorageList() async => await listStorage?.call() ?? [_cardBytes];
+
+  int get _cardBytes => packets.fold(0, (sum, packet) => sum + switch (packet.length) { 83 => 80, 440 => 440, _ => 0 });
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
