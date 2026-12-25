@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
+	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -33,7 +35,6 @@ type Failure struct {
 	Events []Event
 	Run    int // which sequence found it, from 1
 	After  time.Duration
-	Seen   int
 }
 
 // Report is the outcome of a search.
@@ -46,20 +47,14 @@ type Report struct {
 
 // Search runs new and mutated sequences. The same seed gives the same sequences, as long as
 // the runner is deterministic.
-func Search(cfg Config, run Runner) Report {
+func Search(cfg Config, run Runner) (report Report) {
 	gen := generator{rand.New(rand.NewPCG(cfg.Seed, 0x5eed))}
-	edges, states, pool := map[string]bool{}, map[string]bool{}, [][]Event{}
-	failures := map[string]*Failure{}
+	edges, states, failures, pool := map[string]bool{}, map[string]bool{}, map[string]bool{}, [][]Event{}
 	started := cfg.Now()
-	var report Report
-	finish := func() Report {
+	defer func() {
 		report.States, report.Transitions, report.Elapsed = len(states), len(edges), cfg.Now().Sub(started)
-		return report
-	}
-	for cfg.Runs == 0 || report.Runs < cfg.Runs {
-		if cfg.Runs == 0 && !cfg.Now().Before(cfg.Until) {
-			break
-		}
+	}()
+	for report.Runs < cfg.Runs || cfg.Runs == 0 && cfg.Now().Before(cfg.Until) {
 		var events []Event
 		if len(pool) > 0 && gen.rng.IntN(3) > 0 {
 			// Newer finds sit at the end; favor them.
@@ -71,13 +66,13 @@ func Search(cfg Config, run Runner) Report {
 		report.Runs++
 		if result.Err != nil {
 			report.Err = fmt.Errorf("sequence %d (%s): %w", report.Runs, Format(events), result.Err)
-			return finish()
+			return report
 		}
 		fresh := false
 		for _, edge := range result.Edges {
 			fresh = fresh || !edges[edge]
 			edges[edge] = true
-			states[after(edge)] = true
+			states[edge[strings.LastIndex(edge, "|")+1:]] = true
 		}
 		if fresh {
 			pool = append(pool, events)
@@ -85,52 +80,36 @@ func Search(cfg Config, run Runner) Report {
 		for _, b := range result.Broken {
 			// One failure per promise and kind of detail, whatever piece showed it.
 			kind := Kind(b)
-			if known := failures[kind]; known != nil {
-				known.Seen++
+			if failures[kind] {
 				continue
 			}
-			f := &Failure{Broken: b, Run: report.Runs, After: cfg.Now().Sub(started), Seen: 1}
+			f := &Failure{Broken: b, Run: report.Runs, After: cfg.Now().Sub(started)}
 			f.Events = Shrink(events, func(try []Event) bool {
 				report.ShrinkRuns++
 				return slices.ContainsFunc(run(try).Broken, func(b Broken) bool { return Kind(b) == kind })
 			})
-			failures[kind] = f
+			failures[kind] = true
 			report.Failures = append(report.Failures, f)
 			fmt.Fprintf(cfg.Log, "FAILED at sequence %d after %s\n  %s\n  replay: %s\n", f.Run, f.After.Round(time.Second), b, Format(f.Events))
 		}
 	}
-	return finish()
+	return report
 }
 
-func after(edge string) string {
-	at := len(edge)
-	for at > 0 && edge[at-1] != '|' {
-		at--
-	}
-	return edge[at:]
-}
+var numbered = regexp.MustCompile(`(rec|live)(\d+)|\[[^\]]*\]|\d+`)
 
 // Kind drops numbers from a broken promise, so one defect is one failure. The lane stays,
 // because each lane runs different code.
 func Kind(b Broken) string {
-	out, detail := []byte(b.Promise+": "), b.Detail
-	for i := 0; i < len(detail); i++ {
-		if c := detail[i]; c < '0' || c > '9' {
-			out = append(out, c)
-			continue
+	return b.Promise + ": " + numbered.ReplaceAllStringFunc(b.Detail, func(s string) string {
+		if s[0] == 'r' || s[0] == 'l' {
+			return string(Recordings[recordingOf(s)].Lane)
 		}
-		if i >= 3 && detail[i-3:i] == "rec" || i >= 4 && detail[i-4:i] == "live" {
-			if n := int(detail[i] - '0'); n < len(Recordings) {
-				out = append(out, Recordings[n].Lane...)
-				continue
-			}
-		}
-		out = append(out, '#')
-	}
-	return string(out)
+		return "#"
+	})
 }
 
-// Shrink removes events in halving blocks while the failure stays, then simplifies counts.
+// Shrink removes events in halving blocks while the failure stays.
 func Shrink(events []Event, fails func([]Event) bool) []Event {
 	best := slices.Clone(events)
 	for size := max(1, len(best)/2); ; {
@@ -148,15 +127,6 @@ func Shrink(events []Event, fails func([]Event) bool) []Event {
 		}
 		if !removed || size > len(best) {
 			size = max(1, size/2)
-		}
-	}
-	for i := range best {
-		if best[i].N <= 1 {
-			continue
-		}
-		try := slices.Clone(best)
-		if try[i].N = 1; fails(try) {
-			best = try
 		}
 	}
 	return best

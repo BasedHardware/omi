@@ -5,7 +5,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
@@ -27,10 +26,10 @@ import (
 const marker = "SEQPIECE"
 
 // pieceWAV is one synthetic piece. The marker inside tells a fake transcriber which it is.
-func pieceWAV(rec, piece int) []byte {
+func pieceWAV(p seqsearch.Piece) []byte {
 	data := make([]byte, seqsearch.PieceSeconds*32000)
-	if !seqsearch.Silent(rec, piece) {
-		copy(data[16000:], fmt.Sprintf("%s%d%d", marker, rec, piece))
+	if !p.Silent() {
+		copy(data[16000:], fmt.Sprintf("%s%d%d", marker, p.Rec, p.N))
 	}
 	le := binary.LittleEndian
 	head := le.AppendUint32([]byte("RIFF"), uint32(36+len(data)))
@@ -41,20 +40,18 @@ func pieceWAV(rec, piece int) []byte {
 	return append(le.AppendUint32(append(head, "data"...), uint32(len(data))), data...)
 }
 
-func pieceOf(audio []byte) (key [2]int, ok bool) {
+func pieceOf(audio []byte) (p seqsearch.Piece, ok bool) {
 	_, rest, ok := bytes.Cut(audio, []byte(marker))
-	if !ok || len(rest) < 2 {
-		return key, false
+	if ok {
+		p = seqsearch.Piece{Rec: int(rest[0] - '0'), N: int(rest[1] - '0')}
 	}
-	return [2]int{int(rest[0] - '0'), int(rest[1] - '0')}, true
+	return p, ok
 }
 
 type object struct {
 	data       []byte
 	generation int64
 }
-
-type task struct{ kind, key string }
 
 // fakeNet answers for every outside service: object storage, the task queue, the token
 // endpoint and both paid transcribers. All HTTPS from the worker ends here.
@@ -64,11 +61,11 @@ type fakeNet struct {
 	objects map[string]object
 	serial  int64
 	names   map[string]bool // tasks ever created
-	tasks   []task
-	files   map[string][2]int
+	woken   map[string]bool // notes requests the queue delivered
+	files   map[string]seqsearch.Piece
 	jobs    map[string]string // transcription -> file
 	// hear says what the transcriber does with a piece it was paid for.
-	hear func(piece [2]int) string
+	hear func(piece seqsearch.Piece) string
 	odd  []string // requests nobody expected
 }
 
@@ -76,8 +73,8 @@ func (n *fakeNet) reset() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.objects, n.names = map[string]object{}, map[string]bool{}
-	n.files, n.jobs = map[string][2]int{}, map[string]string{}
-	n.tasks, n.serial = nil, 0
+	n.files, n.jobs = map[string]seqsearch.Piece{}, map[string]string{}
+	n.woken, n.serial = map[string]bool{}, 0
 }
 
 // install points the default transport, which every client here uses or clones, at the fake.
@@ -95,8 +92,6 @@ func (n *fakeNet) install() {
 }
 
 func (n *fakeNet) put(name string, data []byte) int64 {
-	n.mu.Lock()
-	defer n.mu.Unlock()
 	n.serial++
 	n.objects[name] = object{data, n.serial}
 	return n.serial
@@ -143,9 +138,7 @@ func (n *fakeNet) storage(w http.ResponseWriter, r *http.Request, path string, b
 	if r.Method == http.MethodPost {
 		// Multipart: a JSON part with the name, then the bytes, which are base64 text.
 		_, rest, _ := bytes.Cut(body, []byte("\r\n\r\n"))
-		var meta struct {
-			Name string `json:"name"`
-		}
+		var meta struct{ Name string }
 		json.NewDecoder(bytes.NewReader(rest)).Decode(&meta)
 		_, rest, _ = bytes.Cut(rest, []byte("\r\n\r\n"))
 		data, _, _ := bytes.Cut(rest, []byte("\r\n--"))
@@ -154,8 +147,7 @@ func (n *fakeNet) storage(w http.ResponseWriter, r *http.Request, path string, b
 			reply(w, 412, map[string]any{"error": map[string]any{"code": 412}})
 			return
 		}
-		n.serial++
-		n.objects[meta.Name] = object{bytes.Clone(data), n.serial}
+		n.put(meta.Name, bytes.Clone(data))
 		describe(meta.Name)
 		return
 	}
@@ -180,20 +172,13 @@ func (n *fakeNet) storage(w http.ResponseWriter, r *http.Request, path string, b
 func (n *fakeNet) createTask(w http.ResponseWriter, body []byte) {
 	var request struct {
 		Task struct {
-			Name        string `json:"name"`
-			HTTPRequest struct {
-				Body []byte `json:"body"`
-			} `json:"httpRequest"`
-		} `json:"task"`
+			Name        string
+			HTTPRequest struct{ Body []byte }
+		}
 	}
-	var payload struct {
-		Kind string `json:"kind"`
-		Key  string `json:"key"`
-	}
-	if json.Unmarshal(body, &request) != nil || json.Unmarshal(request.Task.HTTPRequest.Body, &payload) != nil {
-		reply(w, 400, nil)
-		return
-	}
+	var payload struct{ Kind, Key string }
+	json.Unmarshal(body, &request)
+	json.Unmarshal(request.Task.HTTPRequest.Body, &payload)
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.names[request.Task.Name] {
@@ -201,82 +186,70 @@ func (n *fakeNet) createTask(w http.ResponseWriter, body []byte) {
 		return
 	}
 	n.names[request.Task.Name] = true
-	n.tasks = append(n.tasks, task{payload.Kind, payload.Key})
+	n.woken[payload.Key] = payload.Kind == "sync_reprocess"
 	reply(w, 200, map[string]any{"name": request.Task.Name})
 }
 
-func (n *fakeNet) modulate(w http.ResponseWriter, body []byte) {
-	piece, ok := pieceOf(body)
-	if !ok {
+// listen decides what a paid transcriber answers. It reports false when it already did.
+func (n *fakeNet) listen(w http.ResponseWriter, piece seqsearch.Piece, known bool) (text string, ok bool) {
+	if !known {
 		reply(w, 400, nil)
-		return
+		return "", false
 	}
-	utterances := []any{}
 	switch n.hear(piece) {
 	case seqsearch.HearFail, seqsearch.HearBroken:
 		reply(w, 500, nil)
-		return
+		return "", false
 	case seqsearch.HearLost:
 		panic(http.ErrAbortHandler)
 	case seqsearch.HearEmpty:
-	default:
-		utterances = append(utterances, map[string]any{"text": seqsearch.Token(piece[0], piece[1]), "start_ms": 700, "duration_ms": 1500, "speaker": 1, "language": "en"})
+		return "", true
 	}
-	reply(w, 200, map[string]any{"text": "", "duration_ms": seqsearch.PieceSeconds * 1000, "utterances": utterances})
+	return piece.Token(), true
+}
+
+// spoken is what both paid transcribers say about one word.
+func spoken(text string, speaker any) []any {
+	if text == "" {
+		return []any{}
+	}
+	return []any{map[string]any{"text": text, "start_ms": 700, "end_ms": 2200, "duration_ms": 1500, "speaker": speaker, "language": "en"}}
+}
+
+func (n *fakeNet) modulate(w http.ResponseWriter, body []byte) {
+	piece, known := pieceOf(body)
+	text, ok := n.listen(w, piece, known)
+	if !ok {
+		return
+	}
+	reply(w, 200, map[string]any{"text": "", "duration_ms": seqsearch.PieceSeconds * 1000, "utterances": spoken(text, 1)})
 }
 
 func (n *fakeNet) soniox(w http.ResponseWriter, r *http.Request, body []byte) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.serial++
+	id := fmt.Sprintf("00000000-0000-4000-8000-%012d", n.serial)
 	path := strings.TrimPrefix(r.URL.Path, "/v1")
-	id := func(kind string) string {
-		n.serial++
-		sum := sha256.Sum256([]byte(kind + strconv.FormatInt(n.serial, 10)))
-		return fmt.Sprintf("%x-%x-%x-%x-%x", sum[:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
-	}
 	switch {
 	case r.Method == http.MethodDelete:
 		w.WriteHeader(204)
 	case r.Method == http.MethodPost && path == "/files":
-		piece, ok := pieceOf(body)
-		if !ok {
-			reply(w, 400, nil)
-			return
-		}
-		file := id("file")
-		n.files[file] = piece
-		reply(w, 201, map[string]any{"id": file})
+		n.files[id], _ = pieceOf(body)
+		reply(w, 201, map[string]any{"id": id})
 	case r.Method == http.MethodPost && path == "/transcriptions":
 		var in struct {
 			File string `json:"file_id"`
 		}
 		json.Unmarshal(body, &in)
-		piece, ok := n.files[in.File]
-		if !ok {
-			reply(w, 400, nil)
-			return
+		piece, known := n.files[in.File]
+		if text, ok := n.listen(w, piece, known); ok {
+			n.jobs[id] = text
+			reply(w, 201, map[string]any{"id": id, "status": "completed"})
 		}
-		how := n.hear(piece)
-		switch how {
-		case seqsearch.HearFail, seqsearch.HearBroken:
-			reply(w, 500, nil)
-			return
-		case seqsearch.HearLost:
-			panic(http.ErrAbortHandler)
-		}
-		job := id("job")
-		n.jobs[job] = seqsearch.Token(piece[0], piece[1])
-		if how == seqsearch.HearEmpty {
-			n.jobs[job] = ""
-		}
-		reply(w, 201, map[string]any{"id": job, "status": "completed"})
 	case strings.HasSuffix(path, "/transcript"):
-		text := n.jobs[strings.TrimSuffix(strings.TrimPrefix(path, "/transcriptions/"), "/transcript")]
-		tokens := []any{}
-		if text != "" {
-			tokens = append(tokens, map[string]any{"text": text, "start_ms": 700, "end_ms": 2200, "speaker": "1", "language": "en"})
-		}
-		reply(w, 200, map[string]any{"text": text, "tokens": tokens})
+		text := n.jobs[strings.Split(path, "/")[2]]
+		reply(w, 200, map[string]any{"text": text, "tokens": spoken(text, "1")})
 	default:
 		reply(w, 200, map[string]any{"id": "x", "status": "completed"})
 	}
@@ -286,9 +259,8 @@ func (n *fakeNet) soniox(w http.ResponseWriter, r *http.Request, body []byte) {
 type report struct {
 	path  string
 	body  map[string]any
-	piece [2]int
+	piece seqsearch.Piece
 	how   string
-	keep  bool // held back until the next pull
 }
 
 // gpu is the separate GPU fleet: it reports what it holds, pulls once, and computes. It
@@ -320,12 +292,12 @@ func (w *world) gpu() {
 		if !slices.Contains(list(answer["allowed"]), lease["segment_id"]) {
 			continue
 		}
-		w.m.Sent(piece[0], piece[1], false)
+		w.m.Of(piece).Sent(false)
 		how := w.behavior(piece)
-		r := report{path: "complete", body: identity, piece: piece, how: how, keep: how == seqsearch.HearLate}
+		r := report{path: "complete", body: identity, piece: piece, how: how}
 		switch how {
 		case seqsearch.HearLost:
-			w.m.Answered(piece[0], piece[1], how, false)
+			w.m.Of(piece).Answered(how, false)
 			continue
 		case seqsearch.HearFail, seqsearch.HearBroken:
 			r.path = "fail"
@@ -333,7 +305,7 @@ func (w *world) gpu() {
 		default:
 			r.body["result"] = w.result(piece, item, lease, how)
 		}
-		if r.keep {
+		if how == seqsearch.HearLate {
 			w.reports = append(w.reports, r)
 			continue
 		}
@@ -344,11 +316,11 @@ func (w *world) gpu() {
 	}
 }
 
-func (w *world) result(piece [2]int, item, lease map[string]any, how string) map[string]any {
+func (w *world) result(piece seqsearch.Piece, item, lease map[string]any, how string) map[string]any {
 	words, outcome := []any{}, "no_recoverable_speech"
 	if how != seqsearch.HearEmpty {
 		outcome = "success"
-		words = append(words, map[string]any{"word": seqsearch.Token(piece[0], piece[1]), "timestamp": []any{0.7, 2.2}})
+		words = append(words, map[string]any{"word": piece.Token(), "timestamp": []any{0.7, 2.2}})
 	}
 	raw, _ := json.Marshal(map[string]any{"audio_seconds": seqsearch.PieceSeconds, "speech_seconds": 1.5, "words": words,
 		"diarization": map[string]any{"turns": []any{map[string]any{"start": 0.5, "end": 2.5, "speaker": "SPEAKER_01"}}}})
@@ -359,7 +331,9 @@ func (w *world) result(piece [2]int, item, lease map[string]any, how string) map
 	}
 	uri := item["audio"].(map[string]any)["uri"].(string)
 	name := fmt.Sprintf("%sresults/%032x", strings.TrimSuffix(strings.TrimPrefix(uri, "gs://synthetic/"), "audio"), w.serial.Add(1))
+	w.net.mu.Lock()
 	generation := w.net.put(name, []byte(sealed))
+	w.net.mu.Unlock()
 	return map[string]any{"operation": lease["operation"], "outcome": outcome, "speech_seconds": 1.5,
 		"object": map[string]any{"uri": "gs://synthetic/" + name, "generation": generation}}
 }
@@ -368,11 +342,10 @@ func (w *world) tell(r report) {
 	code, _ := w.compute(r.path, r.body)
 	switch {
 	case code == http.StatusOK:
-		w.m.Answered(r.piece[0], r.piece[1], r.how, true)
+		w.m.Of(r.piece).Answered(r.how, true)
 	case code == http.StatusConflict:
-		w.m.Late(r.piece[0], r.piece[1])
+		w.m.Of(r.piece).Answered(seqsearch.HearFail, true)
 	case code >= 500: // no answer: the fleet asks again
-		r.keep = true
 		w.reports = append(w.reports, r)
 	default:
 		w.t.Fatalf("the worker refused a %s report with %d", r.how, code)

@@ -3,20 +3,19 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
-	"encoding/binary"
 	"io"
 	"net"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"cloud.google.com/go/firestore/apiv1/firestorepb"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -33,7 +32,12 @@ type faults struct {
 	fired  bool
 	dead   bool
 	onKill func()
-	conns  map[net.Conn]struct{}
+	conns  []net.Conn
+
+	database string
+	open     [][]byte // document transactions that began here
+	calls    sync.WaitGroup
+	upstream *grpc.ClientConn // the emulator
 }
 
 func (f *faults) arm(what string, n int, kill bool) {
@@ -51,11 +55,12 @@ func (f *faults) outcome() (fired, died bool) {
 }
 
 // plugIn opens both proxies and returns their addresses and what closes them.
-func plugIn(f *faults, postgres, firestore string) (pg, fs string, stop func()) {
+func plugIn(f *faults, postgres string, firestore *grpc.ClientConn) (pg, fs string, stop func()) {
 	sql := must(net.Listen("tcp", "127.0.0.1:0"))
 	docs := must(net.Listen("tcp", "127.0.0.1:0"))
 	go f.servePG(sql, postgres)
-	server := must(f.serveFirestore(docs, firestore))
+	f.upstream = firestore
+	server := f.serveFirestore(docs)
 	return sql.Addr().String(), docs.Addr().String(), func() { sql.Close(); server.Stop() }
 }
 
@@ -65,16 +70,11 @@ func (f *faults) isDead() bool {
 	return f.dead
 }
 
-type verdict int
-
-const (
-	pass verdict = iota
-	refuse
-	loseReply
-)
+// What becomes of a commit.
+const pass, refuse, loseReply = 0, 1, 2
 
 // commit decides about one commit on one side ("pg" or "fs").
-func (f *faults) commit(side string) verdict {
+func (f *faults) commit(side string) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.dead {
@@ -101,7 +101,7 @@ func (f *faults) cut() {
 	if !f.dead {
 		return
 	}
-	for c := range f.conns {
+	for _, c := range f.conns {
 		c.Close()
 	}
 	f.onKill()
@@ -119,14 +119,9 @@ func (f *faults) servePG(l net.Listener, upstream string) {
 			continue
 		}
 		f.mu.Lock()
-		f.conns[client] = struct{}{}
+		f.conns = append(f.conns, client)
 		f.mu.Unlock()
-		go func() {
-			(&pgConn{f: f, client: client, server: server, status: 'I', sql: map[string]string{}}).run()
-			f.mu.Lock()
-			delete(f.conns, client)
-			f.mu.Unlock()
-		}()
+		go (&pgConn{f: f, client: client, server: server, status: 'I', sql: map[string]string{}}).run()
 	}
 }
 
@@ -145,22 +140,19 @@ var writes = regexp.MustCompile(`(?i)\b(INSERT|UPDATE|DELETE)\b`)
 func (c *pgConn) run() {
 	defer c.client.Close()
 	defer c.server.Close()
-	in := bufio.NewReader(c.client)
-	size := make([]byte, 4) // the startup message has no type byte
-	if _, err := io.ReadFull(in, size); err != nil {
+	in, out := pgproto3.NewBackend(c.client, c.client), pgproto3.NewFrontend(c.server, c.server)
+	hello, err := in.ReceiveStartupMessage()
+	if err != nil {
 		return
 	}
-	c.server.Write(size)
-	if _, err := io.CopyN(c.server, in, int64(binary.BigEndian.Uint32(size))-4); err != nil {
-		return
-	}
-	go c.answers()
-	for {
-		kind, body, err := readPG(in)
+	out.Send(hello)
+	go c.answers(out, in)
+	for out.Flush() == nil {
+		message, err := in.Receive()
 		if err != nil {
 			return
 		}
-		if c.commits(kind, body) {
+		if c.commits(message) {
 			switch c.f.commit("pg") {
 			case refuse:
 				c.f.cut()
@@ -171,71 +163,48 @@ func (c *pgConn) run() {
 				c.mu.Unlock()
 			}
 		}
-		if _, err = c.server.Write(framePG(kind, body)); err != nil {
-			return
-		}
+		out.Send(message)
 	}
 }
 
 // commits reports whether this message makes writes durable: COMMIT, or a writing statement
 // outside a transaction.
-func (c *pgConn) commits(kind byte, body []byte) bool {
+func (c *pgConn) commits(message pgproto3.FrontendMessage) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	switch kind {
-	case 'Q':
-		text := strings.TrimSpace(strings.TrimRight(string(body), "\x00;"))
-		return strings.EqualFold(text, "commit") || c.status == 'I' && writes.MatchString(text)
-	case 'P':
-		if parts := bytes.SplitN(body, []byte{0}, 3); len(parts) == 3 {
-			c.sql[string(parts[0])] = string(parts[1])
-		}
-	case 'B':
-		parts := bytes.SplitN(body, []byte{0}, 3)
-		return len(parts) == 3 && c.status == 'I' && writes.MatchString(c.sql[string(parts[1])])
+	switch m := message.(type) {
+	case *pgproto3.Query:
+		return strings.EqualFold(strings.Trim(m.String, " \n;"), "commit") || c.status == 'I' && writes.MatchString(m.String)
+	case *pgproto3.Parse:
+		c.sql[m.Name] = m.Query
+	case *pgproto3.Bind:
+		return c.status == 'I' && writes.MatchString(c.sql[m.PreparedStatement])
 	}
 	return false
 }
 
-func (c *pgConn) answers() {
+func (c *pgConn) answers(out *pgproto3.Frontend, in *pgproto3.Backend) {
 	defer c.client.Close()
-	out := bufio.NewReader(c.server)
 	for {
-		kind, body, err := readPG(out)
+		message, err := out.Receive()
 		if err != nil {
 			return
 		}
+		ready, done := message.(*pgproto3.ReadyForQuery)
 		c.mu.Lock()
-		if kind == 'Z' {
-			c.status = body[0]
+		if done {
+			c.status = ready.TxStatus
 		}
 		lost := c.lost
 		c.mu.Unlock()
-		if lost {
-			if kind == 'Z' {
-				c.f.cut()
-				return
-			}
-			continue
+		if lost && done {
+			c.f.cut()
+			return
 		}
-		if _, err := c.client.Write(framePG(kind, body)); err != nil {
+		if in.Send(message); !lost && in.Flush() != nil {
 			return
 		}
 	}
-}
-
-func readPG(r io.Reader) (byte, []byte, error) {
-	head := make([]byte, 5)
-	if _, err := io.ReadFull(r, head); err != nil {
-		return 0, nil, err
-	}
-	body := make([]byte, int(binary.BigEndian.Uint32(head[1:]))-4)
-	_, err := io.ReadFull(r, body)
-	return head[0], body, err
-}
-
-func framePG(kind byte, body []byte) []byte {
-	return append(binary.BigEndian.AppendUint32([]byte{kind}, uint32(len(body)+4)), body...)
 }
 
 // rawCodec passes gRPC messages through unread.
@@ -248,84 +217,86 @@ func (rawCodec) Unmarshal(data []byte, v any) error {
 	return nil
 }
 
-func (f *faults) serveFirestore(l net.Listener, upstream string) (*grpc.Server, error) {
-	server, err := grpc.NewClient(upstream, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		return nil, err
+// began remembers a transaction that this answer opens.
+func (f *faults) began(method string, answer []byte) {
+	var opened interface {
+		proto.Message
+		GetTransaction() []byte
+	} = &firestorepb.BatchGetDocumentsResponse{}
+	if strings.HasSuffix(method, "/BeginTransaction") {
+		opened = &firestorepb.BeginTransactionResponse{}
+	} else if !strings.HasSuffix(method, "/BatchGetDocuments") {
+		return
 	}
+	if proto.Unmarshal(answer, opened) == nil && len(opened.GetTransaction()) > 0 {
+		f.mu.Lock()
+		f.open = append(f.open, opened.GetTransaction())
+		f.mu.Unlock()
+	}
+}
+
+// rollback ends the open transactions, as the service does some time after a client is
+// gone. Until then they hold locks, in real time that no virtual clock can shorten.
+// One that is already over refuses, which is fine.
+func (f *faults) rollback() {
+	f.calls.Wait()
+	f.mu.Lock()
+	ids := f.open
+	f.open = nil
+	f.mu.Unlock()
+	ctx := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer owner")
+	for _, id := range ids {
+		firestorepb.NewFirestoreClient(f.upstream).Rollback(ctx, &firestorepb.RollbackRequest{Database: f.database, Transaction: id})
+	}
+}
+
+// serveFirestore relays calls that send one message, which is all the worker makes.
+func (f *faults) serveFirestore(l net.Listener) *grpc.Server {
 	relay := func(_ any, in grpc.ServerStream) error {
-		if f.isDead() {
-			return status.Error(codes.Canceled, "worker is dead")
-		}
+		f.calls.Add(1)
+		defer f.calls.Done()
 		method, _ := grpc.MethodFromServerStream(in)
 		md, _ := metadata.FromIncomingContext(in.Context())
-		ctx, cancel := context.WithCancel(metadata.NewOutgoingContext(in.Context(), md))
-		defer cancel()
-		out, err := server.NewStream(ctx, &grpc.StreamDesc{ClientStreams: true, ServerStreams: true}, method, grpc.ForceCodec(rawCodec{}))
-		if err != nil {
-			return err
-		}
-		go func() {
-			for {
-				var msg []byte
-				if in.RecvMsg(&msg) != nil {
-					out.CloseSend()
-					return
-				}
-				if err := out.SendMsg(&msg); err != nil {
-					return
-				}
-			}
-		}()
-		for {
-			var msg []byte
-			if err := out.RecvMsg(&msg); err == io.EOF {
-				return nil
-			} else if err != nil {
-				return err
-			}
-			if err := in.SendMsg(&msg); err != nil {
-				return err
-			}
-		}
-	}
-	commit := func(srv any, in grpc.ServerStream) error {
-		method, _ := grpc.MethodFromServerStream(in)
-		if !strings.HasSuffix(method, "/Commit") {
-			return relay(srv, in)
-		}
 		var msg []byte
 		if err := in.RecvMsg(&msg); err != nil {
 			return err
 		}
-		decision := pass
+		decision, lost := pass, status.Error(codes.DeadlineExceeded, "write lost")
 		var request firestorepb.CommitRequest
 		if f.isDead() {
-			decision = refuse
-		} else if proto.Unmarshal(msg, &request) == nil && len(request.GetWrites()) > 0 {
+			return lost
+		} else if strings.HasSuffix(method, "/Commit") && proto.Unmarshal(msg, &request) == nil && len(request.GetWrites()) > 0 {
 			decision = f.commit("fs")
 		}
-		lost := status.Error(codes.DeadlineExceeded, "write lost")
+		if decision != pass {
+			defer f.cut()
+		}
 		if decision == refuse {
-			f.cut()
 			return lost
 		}
-		md, _ := metadata.FromIncomingContext(in.Context())
-		var reply []byte
-		err := server.Invoke(metadata.NewOutgoingContext(context.WithoutCancel(in.Context()), md), method, &msg, &reply, grpc.ForceCodec(rawCodec{}))
-		if decision == loseReply {
-			f.cut()
+		// Read an answer to its end even if the client is gone: it may open a transaction.
+		ctx, cancel := context.WithTimeout(metadata.NewOutgoingContext(context.WithoutCancel(in.Context()), md), time.Minute)
+		defer cancel()
+		out, err := f.upstream.NewStream(ctx, &grpc.StreamDesc{ServerStreams: true}, method, grpc.ForceCodec(rawCodec{}))
+		if err != nil || out.SendMsg(&msg) != nil || out.CloseSend() != nil {
 			return lost
 		}
-		if err != nil {
-			return err
+		for {
+			var answer []byte
+			if err := out.RecvMsg(&answer); err == io.EOF && decision == pass {
+				return nil
+			} else if decision == loseReply {
+				return lost
+			} else if err != nil {
+				return err
+			}
+			f.began(method, answer)
+			if err := in.SendMsg(&answer); err != nil && in.Context().Err() == nil {
+				return err
+			}
 		}
-		return in.SendMsg(&reply)
 	}
-	proxy := grpc.NewServer(grpc.ForceServerCodec(rawCodec{}), grpc.UnknownServiceHandler(commit))
-	go func() {
-		proxy.Serve(l)
-		server.Close()
-	}()
-	return proxy, nil
+	proxy := grpc.NewServer(grpc.ForceServerCodec(rawCodec{}), grpc.UnknownServiceHandler(relay))
+	go proxy.Serve(l)
+	return proxy
 }

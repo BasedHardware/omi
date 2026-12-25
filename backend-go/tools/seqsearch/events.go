@@ -4,10 +4,10 @@
 package seqsearch
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -45,23 +45,36 @@ const (
 	PieceSeconds = 3
 )
 
+// Piece is one piece of a recording.
+type Piece struct{ Rec, N int }
+
+// All is every piece there is, in order.
+var All = func() (out []Piece) {
+	for rec := range Recordings {
+		for n := range Pieces {
+			out = append(out, Piece{rec, n})
+		}
+	}
+	return out
+}()
+
 // Offset is a piece's start inside its recording. The last piece of a phone upload follows
 // a silence of more than two minutes.
-func Offset(rec, piece int) int {
-	if Recordings[rec].Lane == Phone && piece == Pieces-1 {
-		return 30*piece + 200
+func (p Piece) Offset() int {
+	if Recordings[p.Rec].Lane == Phone && p.N == Pieces-1 {
+		return 30*p.N + 200
 	}
-	return 30 * piece
+	return 30 * p.N
 }
 
 // Silent reports the one piece that holds no sound.
-func Silent(rec, piece int) bool { return rec == 0 && piece == 2 }
+func (p Piece) Silent() bool { return p == Piece{0, 2} }
 
 // Token is the unique word the transcriber hears in a piece.
-func Token(rec, piece int) string { return fmt.Sprintf("rec%dpiece%dq", rec, piece) }
+func (p Piece) Token() string { return fmt.Sprintf("rec%dpiece%dq", p.Rec, p.N) }
 
 // LiveToken is the unique provisional word the live transcriber wrote for a piece.
-func LiveToken(rec, piece int) string { return fmt.Sprintf("live%dpiece%dq", rec, piece) }
+func (p Piece) LiveToken() string { return fmt.Sprintf("live%dpiece%dq", p.Rec, p.N) }
 
 // Op names an event.
 type Op string
@@ -133,11 +146,7 @@ type Event struct {
 }
 
 func (e Event) String() string {
-	arg := e.Arg
-	if arg == "" {
-		arg = "-"
-	}
-	return fmt.Sprintf("%s:%d:%d:%d:%s", e.Op, e.Rec, e.Piece, e.N, arg)
+	return fmt.Sprintf("%s:%d:%d:%d:%s", e.Op, e.Rec, e.Piece, e.N, cmp.Or(e.Arg, "-"))
 }
 
 // Format writes a sequence on one line.
@@ -150,46 +159,32 @@ func Format(events []Event) string {
 }
 
 // Parse reads what Format wrote.
-func Parse(line string) ([]Event, error) {
-	var out []Event
+func Parse(line string) (out []Event, err error) {
 	for word := range strings.FieldsSeq(line) {
-		parts := strings.Split(word, ":")
-		if len(parts) != 5 {
-			return nil, fmt.Errorf("event %q: want op:rec:piece:n:arg", word)
+		var e Event
+		text := strings.ReplaceAll(word, ":", " ")
+		if n, _ := fmt.Sscan(text, &e.Op, &e.Rec, &e.Piece, &e.N, &e.Arg); n != 5 || !e.valid() {
+			return nil, fmt.Errorf("event %q: want op:rec:piece:n:arg with known values", word)
 		}
-		var n [3]int
-		for i := range n {
-			v, err := strconv.Atoi(parts[i+1])
-			if err != nil {
-				return nil, fmt.Errorf("event %q: %w", word, err)
-			}
-			n[i] = v
-		}
-		e := Event{Op: Op(parts[0]), Rec: n[0], Piece: n[1], N: n[2], Arg: strings.TrimPrefix(parts[4], "-")}
-		if err := e.check(); err != nil {
-			return nil, fmt.Errorf("event %q: %w", word, err)
-		}
+		e.Arg = strings.TrimPrefix(e.Arg, "-")
 		out = append(out, e)
 	}
 	return out, nil
 }
 
-func (e Event) check() error {
+func (e Event) valid() bool {
 	i := slices.IndexFunc(ops, func(s opSpec) bool { return s.op == e.Op })
-	if i < 0 || e.Rec < 0 || e.Rec >= len(Recordings) || e.Piece < 0 || e.Piece >= Pieces || e.N < 0 {
-		return fmt.Errorf("unknown event or number out of range")
+	if i < 0 || e.N < 0 || !slices.Contains(All, Piece{e.Rec, e.Piece}) {
+		return false
 	}
 	if e.Op == Tick {
 		_, err := time.ParseDuration(e.Arg)
-		return err
+		return err == nil
 	}
-	if len(ops[i].args) > 0 && !slices.Contains(ops[i].args, e.Arg) && e.Arg != HearWords {
-		return fmt.Errorf("unknown argument")
-	}
-	return nil
+	return len(ops[i].args) == 0 || slices.Contains(ops[i].args, e.Arg)
 }
 
-// generator makes sequences. recent keeps a sequence near few recordings, where orders matter.
+// generator makes sequences. Each stays near few recordings, where orders matter.
 type generator struct{ rng *rand.Rand }
 
 func (g generator) event(recs []int) Event {
@@ -197,30 +192,30 @@ func (g generator) event(recs []int) Event {
 	for _, s := range ops {
 		total += s.weight
 	}
+	var s opSpec
 	pick := g.rng.IntN(total)
-	for _, s := range ops {
-		if pick -= s.weight; pick >= 0 {
-			continue
+	for _, s = range ops {
+		if pick -= s.weight; pick < 0 {
+			break
 		}
-		e := Event{Op: s.op}
-		if s.ranged {
-			e.Rec, e.Piece = recs[g.rng.IntN(len(recs))], g.rng.IntN(Pieces)
-		}
-		if s.op == Close {
-			e.Piece = 0
-		}
-		if s.maxN > 1 {
-			e.N = 1 + g.rng.IntN(s.maxN)
-			if s.op == Upload && g.rng.IntN(3) > 0 {
-				e.N = 1
-			}
-		}
-		if len(s.args) > 0 {
-			e.Arg = s.args[g.rng.IntN(len(s.args))]
-		}
-		return e
 	}
-	panic("unreachable")
+	e := Event{Op: s.op}
+	if s.ranged {
+		e.Rec = recs[g.rng.IntN(len(recs))]
+	}
+	if s.ranged && s.op != Close {
+		e.Piece = g.rng.IntN(Pieces)
+	}
+	if s.maxN > 1 {
+		e.N = 1 + g.rng.IntN(s.maxN)
+	}
+	if s.op == Upload && g.rng.IntN(3) > 0 {
+		e.N = 1
+	}
+	if len(s.args) > 0 {
+		e.Arg = s.args[g.rng.IntN(len(s.args))]
+	}
+	return e
 }
 
 func (g generator) fresh(length int) []Event {
