@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 import stripe
 
-from database import stripe_checkout, users as users_db
+from database import checkout_intents, stripe_checkout, users as users_db
 from database.account_deletion_marker import ACCOUNT_DELETION_COLLECTION
 from models.stripe_subscription_write import StripeSubscriptionWrite
 from models.users import PlanType, Subscription
@@ -31,6 +31,7 @@ def store(monkeypatch):
     client.project = 'demo-subscription-guards'
     client._database = 'test'
     monkeypatch.setattr(users_db, 'db', client)
+    monkeypatch.setattr(checkout_intents, 'get_firestore_client', lambda: client)
     monkeypatch.setattr(users_db, 'get_data_plane_firestore_client', lambda: client)
     monkeypatch.setattr(users_db, 'first_week_enabled', lambda: False)
     monkeypatch.setattr(users_db, 'invalidate_subscription', lambda uid: None)

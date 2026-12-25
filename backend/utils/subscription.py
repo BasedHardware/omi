@@ -57,7 +57,7 @@ from config import prepaid_code_redeem, prepaid_year
 from config.refactor_modes import default_on as refactor_default_on
 from config.stt_provider_policy import deepgram_cloud_serves_streaming
 from utils import ladder_v1
-from database import cloud_admission_grace
+from database import checkout_intents, cloud_admission_grace
 from utils import support_credit as credits
 from utils.cloud_admission import (
     FIRST_PAIRING_WINDOW_SECONDS,
@@ -1141,28 +1141,9 @@ def _find_active_paid_subscription_by_uid(uid: str) -> Optional[Tuple[Subscripti
 
 async def _paid_on_checkout_customer(uid: str) -> Optional[Tuple[Subscription, Any]]:
     """A first purchase whose webhook has not landed. Until it does, only the checkout names the customer."""
-    customer_id = await read_billing_db(users_db.get_checkout_customer_id, uid)
-    if not customer_id:
-        return None
-    subs = await read_billing_stripe(
-        stripe_read,
-        stripe.Subscription.list,
-        'subscriptions',
-        'list',
-        customer=customer_id,
-        status='all',
-        limit=100,
-    )
-    for sub in subs.data:
-        metadata = sub.get('metadata') or {}
-        if (
-            sub.get('status') not in stripe_uid_heal.LIVE_STATUSES
-            or sub.get('customer') != customer_id
-            or metadata.get('uid') != uid
-            or metadata.get('app_id')
-        ):
-            continue
-        found = _first_active_paid(uid, [sub])
+    customer_id = await read_billing_db(checkout_intents.checkout_customer, uid)
+    for live in await read_billing_stripe(stripe_uid_heal.on_customer, uid, customer_id) if customer_id else []:
+        found = _first_active_paid(uid, [live])
         if found and not _stored_paid_period_lapsed(found[0]):
             return found
     return None

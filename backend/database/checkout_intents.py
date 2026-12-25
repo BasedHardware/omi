@@ -7,14 +7,23 @@ from google.cloud import firestore
 
 from config.refactor_modes import cohort_bucket, uid_digest
 
-from database._client import get_data_plane_firestore_client, run_transactional
+from database._client import get_data_plane_firestore_client, get_firestore_client, run_transactional
 from database.conversation_effect_fence import ConversationEffectFenced, require_active_account
+from database.fsr_read_cache import user_snapshot
 
 CHECKOUT_INTENT_FIELD = 'stripe_checkout_intent'
 
 
 class AccountChanged(Exception):
     pass
+
+
+def checkout_customer(uid: str) -> str | None:
+    """The Stripe customer this account's checkout made, before any webhook has linked it."""
+    data = user_snapshot(uid, get_firestore_client(), [CHECKOUT_INTENT_FIELD]).to_dict() or {}
+    state = data.get(CHECKOUT_INTENT_FIELD)
+    customer = state.get('customer') if isinstance(state, dict) else None
+    return customer if isinstance(customer, str) else None
 
 
 def rollout(uid: str) -> str:

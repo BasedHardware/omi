@@ -95,6 +95,21 @@ def search_active(uid: str, *, all_pages: bool = False) -> list[Any]:
         params['page'] = token
 
 
+def on_customer(uid: str, customer_id: str) -> list[Any]:
+    """This account's running subscriptions on one Stripe customer. Metadata must name the account."""
+    page = stripe_read(
+        stripe.Subscription.list, 'subscriptions', 'list', customer=customer_id, status='all', limit=SEARCH_LIMIT
+    )
+    return [
+        sub
+        for sub in page.data
+        if sub.get('status') in LIVE_STATUSES
+        and sub.get('customer') == customer_id
+        and (sub.get('metadata') or {}).get('uid') == uid
+        and not (sub.get('metadata') or {}).get('app_id')
+    ]
+
+
 def verified_candidates(uid: str, old_id: str | None = None) -> Iterator[Any]:
     """Search may return canceled or transferred subscriptions. Verify again by ID."""
     for hit in search_active(uid, all_pages=True):
