@@ -52,6 +52,28 @@ void main() {
       expect(undone, isFalse);
     });
 
+    testWidgets('commitUndo ends the offer without another frame, and leaves other toasts alone', (tester) async {
+      bool? undone;
+      late BuildContext captured;
+      await tester.pumpWidget(
+        feedbackHarness((context) async {
+          captured = context;
+          undone = await OmiFeedback.undo(context, 'Task deleted', onUndo: () {});
+        }),
+      );
+      await tapTrigger(tester);
+      OmiFeedback.commitUndo();
+      await tester.idle(); // An app going to the background draws no more frames.
+      expect(undone, isFalse);
+
+      await tester.pumpAndSettle();
+      OmiFeedback.error(captured, 'Failed');
+      await tester.pumpAndSettle();
+      OmiFeedback.commitUndo();
+      await tester.pumpAndSettle();
+      expect(find.text('Failed'), findsOneWidget);
+    });
+
     testWidgets('resolves false when the next toast replaces it', (tester) async {
       bool? undone;
       late BuildContext captured;

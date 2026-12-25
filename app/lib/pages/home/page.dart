@@ -391,6 +391,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver, Ticker
       if (state == AppLifecycleState.paused) setup.recordActivity(clock.now());
       if (state == AppLifecycleState.resumed) setup.beginVisit(clock.now());
     }
+    // The person can swipe the app away from here: send the delete an Undo toast still holds.
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.detached) OmiFeedback.commitUndo();
     String event = '';
     if (state == AppLifecycleState.paused) {
       event = 'App is paused';
