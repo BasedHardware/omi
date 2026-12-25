@@ -28,11 +28,11 @@ const copyChecks = 512
 // handback to Python could have finished. A sealed epoch is still Go's while one
 // of its chunks is unsettled. The bucket deletes a copy by its own age, and a GCS
 // generation is the time the copy was written: earlier than admission when a copy
-// is reused, later when a new upload replaced it. The bucket's 14-day rule returns
-// to 7 days by January 5, 14:00 UTC (deploy/workerd/README.md), and so does this.
+// is reused, later when a new upload replaced it. The interval is the bucket's
+// 21-day rule less four hours to read the copy. A shorter rule needs a shorter
+// interval deployed first (deploy/workerd/README.md).
 const expiredFence = `(c.kind='external_upload' AND CASE WHEN c.object_generation>1000000000000000
-  THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END>statement_timestamp()-
-  CASE WHEN statement_timestamp()<'2027-01-05 14:00:00+00'::timestamptz THEN interval '13 days 20 hours' ELSE interval '6 days 20 hours' END
+  THEN to_timestamp(c.object_generation/1000000.0) ELSE c.received_at END>statement_timestamp()-interval '20 days 20 hours'
  AND NOT EXISTS (SELECT FROM session_owner_privacy p WHERE p.uid=c.uid
   AND p.generation<>COALESCE((c.metadata->>'privacy_generation')::bigint,0))
  AND NOT EXISTS (SELECT FROM session_engine_seals e WHERE e.uid=c.uid

@@ -30,7 +30,7 @@ type RecoveryPiece struct {
 	UID, Key, SessionID string
 	Route               session.Route
 	Seconds             float64
-	Copied              time.Time // the bucket deletes the copy 14 days later
+	Copied              time.Time // the bucket deletes the copy 21 days later
 	conversation        string
 	object              session.ObjectRef
 	start, end          float64

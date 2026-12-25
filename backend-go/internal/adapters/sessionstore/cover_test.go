@@ -401,8 +401,8 @@ func TestAudioStaysClosedBehindEveryFence(t *testing.T) {
 	}{
 		"audio deleted":         {fence: `UPDATE session_chunks SET object_uri=NULL,object_generation=NULL`},
 		"audio cleanup due":     {fence: `UPDATE session_chunks SET staging_purge_at=clock_timestamp()`},
-		"audio about to go":     {fence: `UPDATE session_chunks SET object_generation=1,received_at=clock_timestamp()-interval '13 days 21 hours'`},
-		"old copy reused":       {fence: `UPDATE session_chunks SET object_generation=(extract(epoch FROM clock_timestamp()-interval '14 days')*1000000)::bigint`},
+		"audio about to go":     {fence: `UPDATE session_chunks SET object_generation=1,received_at=clock_timestamp()-interval '20 days 21 hours'`},
+		"old copy reused":       {fence: `UPDATE session_chunks SET object_generation=(extract(epoch FROM clock_timestamp()-interval '21 days')*1000000)::bigint`},
 		"conversation deleted":  {fence: `UPDATE sessions SET deleted_at=clock_timestamp()`, held: true},
 		"deletion queued":       {fence: `INSERT INTO session_privacy_purges(uid,conversation_id) SELECT uid,session_id FROM sessions`, held: true},
 		"account being deleted": {fence: `INSERT INTO session_privacy_purges(uid,conversation_id) VALUES ('owner','')`, held: true},
@@ -482,8 +482,8 @@ func TestAReplacedCopyIsJudgedByItsOwnAge(t *testing.T) {
 	f := newCoverFixture(t)
 	admitRecording(t, f.Store, "owner", 1000, 40)
 	f.expire("owner")
-	f.exec(`UPDATE session_chunks SET received_at=clock_timestamp()-interval '15 days',
-		object_generation=(extract(epoch FROM clock_timestamp()-interval '5 days')*1000000)::bigint`)
+	f.exec(`UPDATE session_chunks SET received_at=clock_timestamp()-interval '22 days',
+		object_generation=(extract(epoch FROM clock_timestamp()-interval '20 days')*1000000)::bigint`)
 	if owners := f.due(); !slices.Equal(owners, []string{"owner"}) {
 		t.Fatalf("due = %v", owners)
 	}
