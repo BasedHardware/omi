@@ -373,6 +373,49 @@ def test_collect_day3_candidates_caps_day_zero_count_and_bools_the_after_day_zer
     assert facts.conversations_after_day_zero == 0
 
 
+def test_day_zero_count_skips_deleted_rows_without_spending_the_cap_on_them(monkeypatch):
+    signup_at = NOW - timedelta(hours=80)
+    prefix = 'users/uid-tidy/conversations'
+    docs = {'users/uid-tidy': _user_doc('macos')}
+    # Two full pages of deleted rows sort ahead of the kept ones.
+    for i in range(22):
+        docs[f'{prefix}/a-{i:02}'] = {**_conversation(signup_at + timedelta(minutes=i)), 'deleted': True}
+    docs[f'{prefix}/b-unmarked'] = _conversation(signup_at + timedelta(hours=1))
+    docs[f'{prefix}/b-false'] = {**_conversation(signup_at + timedelta(hours=2)), 'deleted': False}
+    docs[f'{prefix}/b-discarded'] = _conversation(signup_at + timedelta(hours=3), discarded=True)
+    _fake_get_user_from_uid(monkeypatch, {'uid-tidy': 'tidy@example.com'})
+
+    (facts,) = day3_reengagement.collect_day3_candidates(now=NOW, firestore_client=FakeFirestore(docs=docs))
+
+    assert facts.day_zero_conversation_count == 2
+
+
+def test_only_deleted_day_zero_rows_choose_the_generic_copy(monkeypatch):
+    signup_at = NOW - timedelta(hours=80)
+    docs = {
+        'users/uid-cleared': _user_doc('macos'),
+        'users/uid-cleared/conversations/c': {**_conversation(signup_at + timedelta(hours=1)), 'deleted': True},
+    }
+    _fake_get_user_from_uid(monkeypatch, {'uid-cleared': 'cleared@example.com'})
+
+    (facts,) = day3_reengagement.collect_day3_candidates(now=NOW, firestore_client=FakeFirestore(docs=docs))
+
+    assert not day3_reengagement.evaluate_candidate(facts, now=NOW).has_day_zero_output
+
+
+def test_a_later_conversation_that_was_deleted_still_means_the_user_returned(monkeypatch):
+    signup_at = NOW - timedelta(hours=80)
+    docs = {
+        'users/uid-back': _user_doc('macos'),
+        'users/uid-back/conversations/c': {**_conversation(signup_at + timedelta(hours=30)), 'deleted': True},
+    }
+    _fake_get_user_from_uid(monkeypatch, {'uid-back': 'back@example.com'})
+
+    (facts,) = day3_reengagement.collect_day3_candidates(now=NOW, firestore_client=FakeFirestore(docs=docs))
+
+    assert day3_reengagement.evaluate_candidate(facts, now=NOW).reason == 'returned'
+
+
 def test_collect_day3_candidates_flags_a_user_who_returned_after_day_zero(monkeypatch):
     signup_at = NOW - timedelta(hours=80)
     docs = {

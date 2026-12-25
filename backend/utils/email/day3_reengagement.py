@@ -66,6 +66,7 @@ KILL_SWITCH_ENV = 'DAY3_REENGAGEMENT_EMAIL_KILL_SWITCH'
 # after that, so exactly one signup-day cohort is eligible per daily run and a
 # missed run does not silently double up the next day.
 DAY_ZERO_HOURS = 24
+DAY_ZERO_COUNT_CAP = 11
 SEND_WINDOW_START_HOURS = 72
 SEND_WINDOW_END_HOURS = 96
 
@@ -287,7 +288,12 @@ def _conversation_signals(uid: str, signup_at: Optional[datetime], *, client: An
 
     The "after day 0" check uses ``limit(1)``: it is a boolean, so streaming
     the whole set would be pure waste. The day-0 count is capped at 11 because
-    the copy only ever reports "N conversations" for small N.
+    the copy only ever reports "N conversations" for small N. Rows marked
+    ``deleted`` are skipped there, because the copy says the conversations are
+    still waiting; the scan reads on past them so they never use up the cap.
+
+    The "after day 0" check keeps deleted rows: someone who recorded and then
+    deleted a conversation did come back.
 
     Without a ``signup_at`` neither can be windowed; both come back
     zero/False and ``evaluate_candidate`` rejects on ``no_signup_timestamp``
@@ -309,8 +315,16 @@ def _conversation_signals(uid: str, signup_at: Optional[datetime], *, client: An
         conversations_ref,
         {**real_conversation, 'start': signup_at, 'end': day_zero_end},
         field_filter_factory=FieldFilter,
-    ).limit(11)
-    day_zero_count = sum(1 for _ in day_zero_query.stream())
+    )
+    day_zero_count = 0
+    page_query = day_zero_query.select(['created_at', 'deleted']).limit(DAY_ZERO_COUNT_CAP)
+    while day_zero_count < DAY_ZERO_COUNT_CAP:
+        page = list(page_query.stream())
+        day_zero_count += sum(1 for doc in page if not (doc.to_dict() or {}).get('deleted'))
+        if len(page) < DAY_ZERO_COUNT_CAP:
+            break
+        page_query = page_query.start_after(page[-1])
+    day_zero_count = min(day_zero_count, DAY_ZERO_COUNT_CAP)
 
     after_query = DAY3_REENGAGEMENT_RETURNED_CONVERSATIONS_QUERY.build(
         conversations_ref,
