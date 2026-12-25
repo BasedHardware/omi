@@ -184,6 +184,26 @@ def record_tail_refusal_reuse_enabled() -> bool:
     return default_on('RECORD_TAIL_REFUSAL_REUSE')
 
 
+# Recordings begun before this wait as they always did, until RECORD_GO_TAIL_SINCE names an earlier time.
+RECORD_GO_TAIL_FROM = 1798308000  # 2026-12-26T18:00Z
+
+
+def record_go_tail_since() -> float | None:
+    """Recordings begun since then may leave to Go Batch an end that Go took and finished. None is off.
+
+    RECORD_GO_TAIL_SINCE (epoch seconds) replaces the time in code: an earlier one lets older waiting recordings
+    through, a step at a time. false/off/0/no and anything else that is not a time stops it.
+    """
+    value = os.getenv('RECORD_GO_TAIL_SINCE', '').strip()
+    if not value:
+        return RECORD_GO_TAIL_FROM
+    try:
+        since = float(value)
+    except ValueError:
+        return None
+    return since if math.isfinite(since) and since > 0 else None
+
+
 def failure_retry_delay(age_seconds: float) -> int:
     """Retry delay for a row whose admission failed, by its record_pending age."""
     return _retry_delay(FAILURE_RETRY_STEPS, FAILURE_RETRY_MAX_SECONDS, age_seconds)

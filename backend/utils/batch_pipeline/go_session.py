@@ -269,6 +269,7 @@ MAX_CAPTURE_BYTES = 4096
 AUDIO_PATH = '/internal/batch/session-audio'
 AUDIO_SAVED_PATH = '/internal/batch/session-audio-saved'
 AUDIO_OWNED_PATH = '/internal/batch/session-audio-owned'
+PIECES_PATH = '/internal/batch/session-pieces'
 AUDIO_PIECES_PER_CALL = 5000
 PAID_RELEASE_PATH = '/internal/batch/session-paid-release'
 COVER_DUE_PATH = '/internal/batch/session-cover-due'
@@ -519,6 +520,11 @@ def unsaved_audio(uid, session):
         if not page or page[-1]['key'] <= after:
             raise GoAdmissionUnavailable('session audio page did not advance')
         after = page[-1]['key']
+
+
+def session_pieces(uid, question):
+    """What Go holds of a stretch of a recording and what became of it. See workerd's README, session-pieces."""
+    return _session_call(PIECES_PATH, uid, question)
 
 
 def owns_pieces(uid, session, keys):

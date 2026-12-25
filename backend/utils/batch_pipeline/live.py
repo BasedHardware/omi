@@ -81,6 +81,7 @@ from database.batch_pipeline_store import FirestoreStore
 from database.batch_pipeline_shadow_hook import shadow_from_env
 from utils.batch_pipeline.artifact_policy import create_artifact_store
 from utils.batch_pipeline.contracts import ProjectionBinding, WorkItem
+from utils.batch_pipeline.go_tail import GoTail
 from utils.batch_pipeline.scheduler import owner_key
 from utils.batch_pipeline.artifact_reads import ArtifactReadBudget
 from utils.batch_pipeline.source_audio import (
@@ -951,13 +952,15 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         db_executor, native_finish_route, uid, {**current, 'language': row.get('language')}
     )
     tail_fingerprint = _tail_refusal_fingerprint(chunks, row.get('finished_at'), current.get('finished_at'))
+    go_tail = GoTail(pending, current, chunks, now=now)
     if default_on('RECORD_READ_CUT_ENABLED'):
         _admission_stage.set('tail')
         try:
             precheck_fragment_tail(chunks, row.get('finished_at'), current.get('finished_at'))
         except ValueError as error:
             _tail_tagged(error, tail_fingerprint)
-            raise
+            if not await go_tail.excuses(error):
+                raise
     refusals = pending.get('record_tail_refusals')
     if (
         record_tail_refusal_reuse_enabled()
@@ -969,9 +972,11 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         # Unchanged objects and Finish clocks decode to the same short tail.
         # New audio or a new Finish changes the fingerprint and walks in full.
         _admission_stage.set('tail_reuse')
-        avoided('tail_refusal', 'payload', payload_bytes=sum(chunk.get('size') or 0 for chunk in chunks))
         # Exactly ValueError: failure_backs_off matches type(error) is ValueError.
-        raise _tail_tagged(ValueError(TAIL_NOT_DURABLE), tail_fingerprint)
+        refusal = _tail_tagged(ValueError(TAIL_NOT_DURABLE), tail_fingerprint)
+        if not await go_tail.excuses(refusal):
+            avoided('tail_refusal', 'payload', payload_bytes=sum(chunk.get('size') or 0 for chunk in chunks))
+            raise refusal
     _admission_stage.set('sources')
     iterator = retained_record_units(
         uid,
@@ -1004,7 +1009,8 @@ async def admit_recording(store, pending, *, now=None, provider_outbox_factory=N
         validate_record_tail(units, current.get('finished_at'))
     except ValueError as error:
         _tail_tagged(error, tail_fingerprint)
-        raise
+        if not await go_tail.excuses(error, units):
+            raise
     if handback is None and await _native_record_cohort_contains(uid, go_owns=bool(go_terminal)):
         allowed = {private_cloud_sync_bucket, derived_audio_bucket(), canonical_regional_bucket()}
         owner_key_bytes = artifacts.key_for_owner(uid)
@@ -1385,6 +1391,8 @@ async def drain_recordings(store, *, provider_outbox_factory=None, metrics=None,
             else:
                 latest.pop('record_tail_refusal_fingerprint', None)
                 latest.pop('record_tail_refusals', None)
+            if (go_tail := getattr(barrier_error, 'go_tail', None)) is not None:
+                latest['record_go_tail'] = go_tail
             delay = 60
             if not failed and (latest.get('partial_run') or {}).get('complete'):
                 delay = INVENTORY_POLL_SECONDS
