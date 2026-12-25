@@ -1618,17 +1618,25 @@ class CaptureController extends ChangeNotifier
   bool get isPaused => _preferences.deviceMuted;
   bool get isCallActive => _capture.state.callActive;
 
-  // Flag to star the conversation when it ends
-  bool _starOngoingConversation = false;
-  bool get isConversationMarkedForStarring => _starOngoingConversation;
+  // Conversations to star when they arrive: an earlier one can still be processing when this one is
+  // marked. [_starUnnamed] marks the open conversation until its id is known.
+  final Set<String> _starWhenCreated = {};
+  bool _starUnnamed = false;
+  String? get _openConversationId => _conversation?.id ?? verifiedLiveServerRecordingId;
+  bool get isConversationMarkedForStarring => _starUnnamed || _starWhenCreated.contains(_openConversationId);
+
+  @visibleForTesting
+  Future<bool> Function(String id, bool starred) starRequest = setConversationStarred;
 
   void markConversationForStarring() {
-    _starOngoingConversation = true;
+    final id = _openConversationId;
+    id == null ? _starUnnamed = true : _starWhenCreated.add(id);
     notifyListeners();
   }
 
   void unmarkConversationForStarring() {
-    _starOngoingConversation = false;
+    _starUnnamed = false;
+    _starWhenCreated.remove(_openConversationId);
     notifyListeners();
   }
 
@@ -2520,7 +2528,7 @@ class CaptureController extends ChangeNotifier
       } else if (doubleTapAction == 2) {
         // Star ongoing conversation (doesn't end it)
         Logger.debug("Double tap: marking conversation for starring");
-        if (!_starOngoingConversation) {
+        if (!isConversationMarkedForStarring) {
           markConversationForStarring();
           PlatformManager.instance.analytics.omiDoubleTap(feature: 'star_conversation');
           HapticFeedback.mediumImpact();
@@ -3343,6 +3351,8 @@ class CaptureController extends ChangeNotifier
     _segmentArrivals.clear();
     _liveSocketIdentity = null;
     _pausedRecording = null;
+    _starUnnamed = false;
+    _starWhenCreated.clear();
     final microphone = _microphone != null || _micStarting || _captureInstance?.state.active?.deviceId == 'phone-mic';
     final batch = _mobileStandardBatch;
     if (accountDeleted) {
@@ -4098,6 +4108,10 @@ class CaptureController extends ChangeNotifier
     _snapshotEpoch++;
     final startedAt = requestEpoch ?? _snapshotEpoch;
     _conversation = nextConversation;
+    if (_starUnnamed && nextConversation != null) {
+      _starUnnamed = false;
+      _starWhenCreated.add(nextConversation.id);
+    }
     _resumePendingFinish(nextConversation);
     if (_conversation != null) {
       segments = List<TranscriptSegment>.of(_conversation!.transcriptSegments)
@@ -4594,12 +4608,15 @@ class CaptureController extends ChangeNotifier
     if (conversation == null) return;
 
     // Star the conversation if it was marked for starring
-    if (_starOngoingConversation) {
+    if (_starUnnamed || _starWhenCreated.contains(conversation.id)) {
       Logger.debug("Conversation was marked for starring, applying star");
-      _starOngoingConversation = false; // Reset the flag
-      conversation.starred = true;
-      // Call API to star the conversation
-      await setConversationStarred(conversation.id, true);
+      _starUnnamed = false;
+      _starWhenCreated.add(conversation.id);
+      // The mark stays until the server has the star; a star it did not save is not shown.
+      if (await starRequest(conversation.id, true)) {
+        conversation.starred = true;
+        _starWhenCreated.remove(conversation.id);
+      }
     }
 
     externalActions.upsertConversation(conversation);

@@ -1235,8 +1235,8 @@ class ConversationProvider extends ChangeNotifier with WidgetsBindingObserver {
           if (_conversationLoadingRevision == fetchRevision) setLoadingConversations(false);
           return false;
         }
-      } else if (selectedFolderId == null) {
-        // Only cache when viewing all folders
+      } else if (!hasActiveHomeFilter) {
+        // The cache stands for the whole list: never save a folder, starred or one-day view as it.
         final cacheRows = List<ServerConversation>.of(conversations);
         final owner = SharedPreferencesUtil().uid;
         unawaited(_queueConversationPersistence(() async {
