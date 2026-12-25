@@ -1147,10 +1147,11 @@ class TestGetConversationsIncludeTranscript:
     def test_cards_carry_transcripts_from_one_batch_read(self):
         rows = [_conversation("c2"), _conversation("c1")]
         docs = {"c1": _conversation("c1", text="first words"), "c2": _conversation("c2", text="second words")}
-        result, _page_fn, fetch = self._run(rows, docs, {"include_transcript": True})
+        result, page_fn, fetch = self._run(rows, docs, {"include_transcript": True})
         assert fetch.call_count == 1
         assert fetch.call_args.args[1] == ["c2", "c1"]
-        assert fetch.call_args.kwargs == {"include_transcript": True, "include_discarded": False}
+        assert fetch.call_args.kwargs == {"include_transcript": True, "include_discarded": False, "budget": ANY}
+        assert fetch.call_args.kwargs["budget"] is page_fn.call_args.kwargs["budget"]
         first, second = result["conversations"]
         assert first["id"] == "c2" and first["transcript_segments"][0]["text"] == "second words"
         assert second["transcript_segments"][0]["text"] == "first words"

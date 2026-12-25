@@ -191,6 +191,10 @@
     "policy": "storage",
     "reason": "Persistence boundary: user-scoped storage and authoritative lifecycle/privacy/custody metadata. Public-facing methods apply the central visibility predicate."
   },
+  "backend/database/listen_audio_writers.py:collection": {
+    "policy": "storage",
+    "reason": "Listen registration and settlement read the owner-scoped capture by ID to serialize custody metadata with manual merge. No content is projected to a client."
+  },
   "backend/database/listen_batch_reconnect.py:collection": {
     "policy": "both",
     "reason": "Listen batch reconnect continuity resumes the open capture document by id. Capture, audio, sync, custody, retention, export, deletion or v3 construction owns recording-layer access; all lookups remain scoped to their owner."
