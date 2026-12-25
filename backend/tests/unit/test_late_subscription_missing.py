@@ -236,32 +236,183 @@ def test_real_canceled_subscription_keeps_paid_through_grace(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    'live_overrides',
+    ('event_overrides', 'live_overrides'),
     [
-        {'current_period_end': NOW - 5},
-        {'latest_invoice': 'in_real_zero_trial'},
-        {'discount': None, 'discounts': []},
+        # 1. trial_end pushed out with a real $0 invoice (live trial already ended)
+        (
+            {'trial_end': YEAR_END, 'latest_invoice': 'in_zero'},
+            {'trial_end': NOW - 60, 'latest_invoice': 'in_zero'},
+        ),
+        # 2. trial_end added where live has none
+        (
+            {'trial_end': YEAR_END, 'latest_invoice': 'in_zero'},
+            {'trial_end': None, 'latest_invoice': 'in_zero'},
+        ),
+        # 3. Same discount ID, later end than live
+        (
+            {
+                'discount': {
+                    'id': 'di_1',
+                    'coupon': {'id': 'omi_shopify_pro_year_20261102', 'duration': 'repeating', 'percent_off': 100.0},
+                    'start': NOW - 2 * DAY,
+                    'end': YEAR_END,
+                },
+                'latest_invoice': 'in_zero',
+            },
+            {
+                'discount': {
+                    'id': 'di_1',
+                    'coupon': {'id': 'omi_shopify_pro_year_20261102', 'duration': 'repeating', 'percent_off': 100.0},
+                    'start': NOW - 2 * DAY,
+                    'end': NOW - 10,
+                },
+                'latest_invoice': 'in_zero',
+            },
+        ),
+        # 4. Same discount ID, coupon swapped for shop-year coupon
+        (
+            {
+                'discount': {
+                    'id': 'di_1',
+                    'coupon': {'id': 'omi_shopify_pro_year_20261102', 'duration': 'repeating', 'percent_off': 100.0},
+                    'start': NOW - DAY,
+                    'end': YEAR_END,
+                },
+                'latest_invoice': 'in_zero',
+            },
+            {
+                'discount': {
+                    'id': 'di_1',
+                    'coupon': {'id': 'creator_three_months', 'duration': 'repeating', 'percent_off': 100.0},
+                    'start': NOW - DAY,
+                    'end': YEAR_END,
+                },
+                'latest_invoice': 'in_zero',
+            },
+        ),
+        # 5. Real discount plus an extra shop-year discount
+        (
+            {
+                'discounts': [
+                    {
+                        'id': 'di_real',
+                        'coupon': {'id': 'creator_three_months', 'duration': 'repeating', 'percent_off': 100.0},
+                        'start': NOW - DAY,
+                        'end': FUTURE_END,
+                    },
+                    {
+                        'id': 'di_extra',
+                        'coupon': {
+                            'id': 'omi_shopify_pro_year_20261102',
+                            'duration': 'repeating',
+                            'percent_off': 100.0,
+                        },
+                        'start': NOW - DAY,
+                        'end': YEAR_END,
+                    },
+                ],
+                'latest_invoice': 'in_zero',
+            },
+            {
+                'discounts': [
+                    {
+                        'id': 'di_real',
+                        'coupon': {'id': 'creator_three_months', 'duration': 'repeating', 'percent_off': 100.0},
+                        'start': NOW - DAY,
+                        'end': FUTURE_END,
+                    }
+                ],
+                'latest_invoice': 'in_zero',
+            },
+        ),
+        # 6. Real discount plus an extra shop-term coupon (once)
+        (
+            {
+                'discounts': [
+                    {
+                        'id': 'di_real',
+                        'coupon': {'id': 'creator_three_months', 'duration': 'repeating', 'percent_off': 100.0},
+                        'start': NOW - DAY,
+                        'end': FUTURE_END,
+                    },
+                    {
+                        'id': 'di_shop',
+                        'coupon': {'id': 'PchpQw20', 'duration': 'once', 'percent_off': 100.0},
+                        'start': NOW - DAY,
+                        'end': None,
+                    },
+                ],
+                'latest_invoice': 'in_zero',
+            },
+            {
+                'discounts': [
+                    {
+                        'id': 'di_real',
+                        'coupon': {'id': 'creator_three_months', 'duration': 'repeating', 'percent_off': 100.0},
+                        'start': NOW - DAY,
+                        'end': FUTURE_END,
+                    }
+                ],
+                'latest_invoice': 'in_zero',
+            },
+        ),
+        # 7. Event names a paid invoice, live has no invoice
+        (
+            {'latest_invoice': 'in_paid'},
+            {'latest_invoice': None},
+        ),
+        # 8. prepaid_code_redemption marker dropped from event while present on live
+        (
+            {'metadata': {'uid': 'uid_test_1'}, 'latest_invoice': 'in_paid'},
+            {'metadata': {'uid': 'uid_test_1', 'prepaid_code_redemption': '1'}, 'latest_invoice': 'in_paid'},
+        ),
+        # 9. Real canceled sub with short grace, event inflates period_end / adds shop coupon
+        (
+            {
+                'current_period_end': YEAR_END,
+                'discount': {
+                    'id': 'di_extra',
+                    'coupon': {'id': 'omi_shopify_pro_year_20261102', 'duration': 'repeating', 'percent_off': 100.0},
+                    'start': NOW - DAY,
+                    'end': YEAR_END,
+                },
+                'latest_invoice': 'in_paid',
+            },
+            {'current_period_end': FUTURE_END, 'discount': None, 'latest_invoice': 'in_paid'},
+        ),
     ],
-    ids=['period_end_mismatch', 'inline_invoice_mismatch', 'discount_mismatch'],
+    ids=[
+        'trial_end_pushed_out',
+        'trial_end_added',
+        'discount_end_extended',
+        'discount_coupon_swapped',
+        'extra_shop_year_discount',
+        'extra_shop_term_coupon',
+        'invoice_absent_on_live',
+        'prepaid_marker_dropped',
+        'short_grace_inflated',
+    ],
 )
-def test_canceled_snapshot_disagreeing_with_live_canceled_sub_is_refused(monkeypatch, live_overrides):
+def test_altered_canceled_snapshot_against_live_canceled_sub_is_refused(monkeypatch, event_overrides, live_overrides):
     before = _counter_value('canceled_mismatch')
-    shop_disc = {
-        'id': 'di_1',
-        'coupon': {'id': 'omi_shopify_pro_year_20261102', 'duration': 'repeating', 'percent_off': 100.0},
-        'start': NOW - DAY,
-        'end': YEAR_END,
+    invoices = {
+        'in_zero': {'id': 'in_zero', 'status': 'paid', 'total': 0, 'amount_paid': 0, 'charge': None},
+        'in_paid': {'id': 'in_paid', 'status': 'paid', 'total': 1999, 'amount_paid': 1999, 'charge': None},
     }
-    incoming = _paid_sub_obj(
+    base = _paid_sub_obj(
         sub_id='sub_real_canceled_2',
         status='canceled',
         ended_at=NOW - 10,
         canceled_at=NOW - 10,
-        discount=shop_disc,
-        latest_invoice={'id': 'in_fake', 'status': 'paid', 'total': 1999, 'amount_paid': 1999},
+        start_date=NOW - 10 * DAY,
     )
-    live = {**incoming, **live_overrides}
-    state = _install_webhook_harness(monkeypatch, lambda sid: _LiveSubObj(live))
+    incoming = {**base, **event_overrides}
+    live = {**base, **live_overrides}
+    state = _install_webhook_harness(
+        monkeypatch,
+        lambda sid, **kw: _LiveSubObj(live),
+        invoice_fn=lambda inv_id, **kw: invoices[inv_id],
+    )
 
     event = {'type': 'customer.subscription.deleted', 'data': {'object': incoming}}
     result = asyncio.run(payment._handle_stripe_event(event))
@@ -271,6 +422,18 @@ def test_canceled_snapshot_disagreeing_with_live_canceled_sub_is_refused(monkeyp
     assert state['unlocked'] == []
     assert state['fair_use_cleared'] == []
     assert _counter_value('canceled_mismatch') == before + 1
+
+
+def test_non_string_subscription_id_is_refused_by_resolver(monkeypatch):
+    before = _counter_value('missing_id')
+    called = []
+    monkeypatch.setattr(stripe.Subscription, 'retrieve', staticmethod(lambda sid: called.append(sid)))
+
+    res = late_subscription_event.resolve_stale_paid_snapshot(_paid_sub_obj(sub_id=12345))
+
+    assert res == {'id': '', 'refusal_reason': 'missing_id'}
+    assert called == []
+    assert _counter_value('missing_id') == before + 1
 
 
 @pytest.mark.parametrize(

@@ -2340,7 +2340,7 @@ def test_code_year_with_a_second_discount_keeps_its_year(lane, two_discounts, mo
     assert lane.current.plan == PlanType.unlimited_v2
     assert lane.current.current_period_end == CODE_YEAR_END
     # One expanded read for with_discounts, then one live verification read for the canceled paid-through snapshot.
-    assert two_discounts.reads == [['discounts'], None]
+    assert two_discounts.reads == [['discounts'], ['discounts']]
 
 
 def test_late_event_of_a_code_year_with_a_second_discount_still_keeps_its_year(lane, two_discounts):

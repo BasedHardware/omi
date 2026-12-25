@@ -6,18 +6,20 @@ with what Stripe reports now: status (#27851) and, for a still-live subscription
 period end and scheduled cancellation (#27886). Paid snapshots—including canceled snapshots that
 project paid-through grace—are ignored when Stripe definitively reports the subscription does not
 exist (``resource_missing``), when the snapshot lacks a valid subscription id, when Stripe's live
-subscription belongs to another id or customer, or when a canceled snapshot disagrees with Stripe's
-authoritative canceled subscription. BILLING_STALE_SUBSCRIPTION_EVENT_GUARD=false restores
-last-delivery-wins.
+subscription belongs to another id or customer, or when a canceled snapshot does not qualify for
+matching paid-through grace against Stripe's live subscription.
+BILLING_STALE_SUBSCRIPTION_EVENT_GUARD=false restores last-delivery-wins.
 """
 
 import logging
+import time
 from typing import Any
 
 import stripe
 from prometheus_client import Counter
 
 from config.refactor_modes import default_on
+from utils import cancel_grace, cancel_grace_reads
 from utils.observability.fallback import record_fallback
 
 logger = logging.getLogger(__name__)
@@ -25,15 +27,19 @@ logger = logging.getLogger(__name__)
 GUARD = 'BILLING_STALE_SUBSCRIPTION_EVENT_GUARD'
 LIVE_PAID_STATUSES = ('active', 'trialing')
 _GUARDED_STATUSES = (*LIVE_PAID_STATUSES, 'canceled')
+_GRACE_METADATA_KEYS = ('prepaid_code_redemption', 'prepaid_days', 'shopify_order', 'manual_extension')
 
-_IGNORE_REASONS = ('resource_missing', 'missing_id', 'owner_mismatch', 'canceled_mismatch')
 MISSING_SUBSCRIPTION_IGNORED = Counter(
     'omi_billing_missing_subscription_ignored_total',
     'Paid subscription webhook snapshots ignored after live Stripe verification.',
     ['reason'],
 )
-for _reason in _IGNORE_REASONS:
-    MISSING_SUBSCRIPTION_IGNORED.labels(reason=_reason)
+_IGNORE_COUNTERS = {
+    'resource_missing': MISSING_SUBSCRIPTION_IGNORED.labels(reason='resource_missing'),
+    'missing_id': MISSING_SUBSCRIPTION_IGNORED.labels(reason='missing_id'),
+    'owner_mismatch': MISSING_SUBSCRIPTION_IGNORED.labels(reason='owner_mismatch'),
+    'canceled_mismatch': MISSING_SUBSCRIPTION_IGNORED.labels(reason='canceled_mismatch'),
+}
 
 
 def guard_enabled() -> bool:
@@ -41,7 +47,7 @@ def guard_enabled() -> bool:
 
 
 def _safe_id(value: object) -> str:
-    return ''.join(ch for ch in str(value) if ch >= ' ' and ch != '\x7f')[:128]
+    return ''.join(ch for ch in str(value) if ch >= ' ' and ch not in ('\x7f', '\x85', '\u2028', '\u2029'))[:128]
 
 
 def _fail_open(reason: str, message: str, *args) -> None:
@@ -58,8 +64,8 @@ def _fail_open(reason: str, message: str, *args) -> None:
 
 
 def _ignore_snapshot(reason: str, subscription_id: object) -> dict:
-    """Return a non-live terminal marker so the webhook ignores the paid snapshot."""
-    MISSING_SUBSCRIPTION_IGNORED.labels(reason=reason).inc()
+    """Return a non-live marker so the webhook ignores the paid snapshot."""
+    _IGNORE_COUNTERS[reason].inc()
     if reason == 'missing_id':
         logger.warning('Ignoring paid subscription snapshot without a valid subscription id')
     else:
@@ -70,7 +76,7 @@ def _ignore_snapshot(reason: str, subscription_id: object) -> dict:
         )
     return {
         'id': subscription_id if isinstance(subscription_id, str) else '',
-        'status': reason,
+        'refusal_reason': reason,
     }
 
 
@@ -88,59 +94,84 @@ def _paid_shape(stripe_sub: dict) -> tuple:
     )
 
 
-def _discount_ids(stripe_sub: dict) -> set[str]:
-    ids: set[str] = set()
-    disc = stripe_sub.get('discount')
-    if isinstance(disc, dict):
-        if isinstance(disc.get('id'), str) and disc['id']:
-            ids.add(disc['id'])
-        coupon = disc.get('coupon')
-        if isinstance(coupon, dict) and isinstance(coupon.get('id'), str) and coupon['id']:
-            ids.add(f"coupon:{coupon['id']}")
+def _discount_specs(stripe_sub: dict) -> set[tuple[str | None, Any]]:
+    """``(coupon_id, end)`` pairs from inline discount objects on ``stripe_sub``."""
+    specs: set[tuple[str | None, Any]] = set()
+    entries: list[Any] = []
+    if isinstance(stripe_sub.get('discount'), dict):
+        entries.append(stripe_sub['discount'])
     for entry in stripe_sub.get('discounts') or ():
-        if isinstance(entry, str) and entry:
-            ids.add(entry)
-        elif isinstance(entry, dict):
-            if isinstance(entry.get('id'), str) and entry['id']:
-                ids.add(entry['id'])
-            coupon = entry.get('coupon')
-            if isinstance(coupon, dict) and isinstance(coupon.get('id'), str) and coupon['id']:
-                ids.add(f"coupon:{coupon['id']}")
+        if isinstance(entry, dict):
+            entries.append(entry)
+    for entry in entries:
+        coupon = entry.get('coupon')
+        cid = coupon.get('id') if isinstance(coupon, dict) and isinstance(coupon.get('id'), str) else None
+        if cid is None:
             src = entry.get('source')
-            if isinstance(src, dict) and isinstance(src.get('coupon'), str) and src['coupon']:
-                ids.add(f"coupon:{src['coupon']}")
-    return ids
+            if isinstance(src, dict) and isinstance(src.get('coupon'), str):
+                cid = src['coupon']
+        specs.add((cid, entry.get('end')))
+    return specs
 
 
-def _canceled_snapshot_matches_live(stripe_sub: dict, live: dict) -> bool:
-    """Verify a canceled paid-through-grace snapshot matches Stripe's canceled subscription."""
-    if _paid_shape(stripe_sub)[:2] != _paid_shape(live)[:2]:
-        return False
+def _verify_canceled_grace_against_live(stripe_sub: dict, live: dict, subscription_id: str) -> dict | None:
+    """Confirm a canceled paid-through-grace snapshot against Stripe's live canceled subscription."""
+    try:
+        live_graced = cancel_grace_reads.with_discounts(live)
+    except Exception as e:
+        return _fail_open(
+            'unavailable',
+            'Late subscription event cancel grace check skipped for %s: %s',
+            _safe_id(subscription_id),
+            type(e).__name__,
+        )
+
+    event_meta = stripe_sub.get('metadata') or {}
+    live_meta = live_graced.get('metadata') or {}
+    if (
+        _paid_shape(stripe_sub)[:2] != _paid_shape(live_graced)[:2]
+        or stripe_sub.get('trial_end') != live_graced.get('trial_end')
+        or stripe_sub.get('start_date') != live_graced.get('start_date')
+        or stripe_sub.get('ended_at') != live_graced.get('ended_at')
+        or stripe_sub.get('canceled_at') != live_graced.get('canceled_at')
+        or not (_discount_specs(stripe_sub) <= _discount_specs(live_graced))
+        or any(event_meta.get(key) != live_meta.get(key) for key in _GRACE_METADATA_KEYS)
+    ):
+        return _ignore_snapshot('canceled_mismatch', subscription_id)
 
     event_inv = stripe_sub.get('latest_invoice')
-    live_inv = live.get('latest_invoice')
+    live_inv = live_graced.get('latest_invoice')
     if isinstance(event_inv, dict):
-        if not isinstance(live_inv, dict):
-            return False
-        if (
+        if not isinstance(live_inv, dict) or (
             event_inv.get('id') != live_inv.get('id')
             or event_inv.get('status') != live_inv.get('status')
             or event_inv.get('amount_paid') != live_inv.get('amount_paid')
             or event_inv.get('total') != live_inv.get('total')
         ):
-            return False
-    elif isinstance(event_inv, str) and isinstance(live_inv, str) and event_inv != live_inv:
-        return False
+            return _ignore_snapshot('canceled_mismatch', subscription_id)
+        return None
 
-    event_has_discount = bool(stripe_sub.get('discount')) or bool(stripe_sub.get('discounts'))
-    live_has_discount = bool(live.get('discount')) or bool(live.get('discounts'))
-    if event_has_discount and not live_has_discount:
-        return False
-    event_disc_ids = _discount_ids(stripe_sub)
-    live_disc_ids = _discount_ids(live)
-    if event_disc_ids and live_disc_ids and not (event_disc_ids & live_disc_ids):
-        return False
-    return True
+    # Same invoice id (or both absent) with all grace-driving subscription fields verified against live:
+    # routers/payment.py already evaluated grace_end on the live invoice without needing a duplicate read.
+    if event_inv == live_inv:
+        return None
+
+    # Invoice id changed between event delivery and live read: confirm live still qualifies for grace.
+    try:
+        now = int(time.time())
+        live_kept = (
+            cancel_grace_reads.grace_end(live_graced, now) if cancel_grace.latest_end(live_graced) > now else None
+        )
+    except Exception as e:
+        return _fail_open(
+            'unavailable',
+            'Late subscription event cancel grace check skipped for %s: %s',
+            _safe_id(subscription_id),
+            type(e).__name__,
+        )
+    if live_kept is None or cancel_grace.latest_end(stripe_sub) > live_kept:
+        return _ignore_snapshot('canceled_mismatch', subscription_id)
+    return None
 
 
 def resolve_stale_paid_snapshot(stripe_sub: dict) -> dict | None:
@@ -149,8 +180,9 @@ def resolve_stale_paid_snapshot(stripe_sub: dict) -> dict | None:
     active/trialing (#27851), Stripe definitively reports the subscription does
     not exist (``resource_missing``), the paid snapshot lacks a valid id, the
     live object belongs to a different id or customer, a canceled paid-through
-    snapshot disagrees with Stripe's canceled subscription, or Stripe reports it
-    live but disagrees with the event on ``_paid_shape`` (#27886).
+    snapshot does not qualify for matching grace against Stripe's live canceled
+    subscription, or Stripe reports it live but disagrees with the event on
+    ``_paid_shape`` (#27886).
 
     None means apply the event as delivered: the guard does not apply, the event
     matches live (including a verified canceled paid-through-grace snapshot), or
@@ -163,8 +195,17 @@ def resolve_stale_paid_snapshot(stripe_sub: dict) -> dict | None:
     subscription_id = stripe_sub.get('id')
     if not isinstance(subscription_id, str) or not subscription_id.strip():
         return _ignore_snapshot('missing_id', subscription_id)
+    needs_discounts_expand = (
+        event_status == 'canceled'
+        and not stripe_sub.get('discount')
+        and any(isinstance(d, str) for d in stripe_sub.get('discounts') or ())
+    )
     try:
-        raw: Any = stripe.Subscription.retrieve(subscription_id)
+        raw: Any = (
+            stripe.Subscription.retrieve(subscription_id, expand=['discounts'])
+            if needs_discounts_expand
+            else stripe.Subscription.retrieve(subscription_id)
+        )
         live: Any = raw.to_dict() if hasattr(raw, 'to_dict') else raw
     except stripe.InvalidRequestError as e:
         if getattr(e, 'code', None) == 'resource_missing' and getattr(e, 'http_status', None) == 404:
@@ -205,9 +246,7 @@ def resolve_stale_paid_snapshot(stripe_sub: dict) -> dict | None:
             return live
         if live_status != 'canceled':
             return live
-        if not _canceled_snapshot_matches_live(stripe_sub, live):
-            return _ignore_snapshot('canceled_mismatch', subscription_id)
-        return None
+        return _verify_canceled_grace_against_live(stripe_sub, live, subscription_id)
     if live_status not in LIVE_PAID_STATUSES:
         return live
     return live if _paid_shape(stripe_sub) != _paid_shape(live) else None
