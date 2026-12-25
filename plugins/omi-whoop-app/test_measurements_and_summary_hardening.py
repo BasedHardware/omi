@@ -218,6 +218,44 @@ class TestMeasurementsAndSummaryHardening(unittest.TestCase):
         result, _ = self._call(app.tool_get_weekly_summary, records)
         self.assertIn("**Sleep:** Avg 8.0h (Range: 8.0h-8.0h)", result)
 
+    def test_sleep_of_a_date_is_the_night_that_ended_on_it(self):
+        def nights(offset, bedtime):
+            return [self._sleep(f"2026-01-{day - 1}T{bedtime}:00:00.000Z",
+                                f"2026-01-{day}T06:00:00.000Z", hours, offset=offset)
+                    for day, hours in ((22, 5), (21, 6), (20, 7))]
+
+        # Berlin, asleep at 23:00: the sleep that starts on the 20th belongs to the 21st.
+        result, params = self._call(app.tool_get_sleep, nights("+01:00", 22), date="2026-01-20")
+        self.assertIn("Sleep ending 2026-01-20", result)
+        self.assertIn("Total Sleep: 7.0 hours", result)
+        self.assertLess(params["start"], "2026-01-19T22")
+        self.assertGreater(params["end"], "2026-01-20T06")
+
+        # Tokyo, awake at 07:00 on the 21st, which is still the 20th in UTC.
+        tokyo = self._sleep("2026-01-20T14:00:00.000Z", "2026-01-20T22:00:00.000Z", 8, offset="+09:00")
+        result, _ = self._call(app.tool_get_sleep, [tokyo], date="2026-01-21")
+        self.assertIn("Sleep ending 2026-01-21", result)
+        result, _ = self._call(app.tool_get_sleep, [tokyo], date="2026-01-20")
+        self.assertEqual(result, "No sleep data available for this date.")
+
+    def test_strain_of_a_date_is_the_cycle_that_covers_it(self):
+        def cycle(start, strain, offset):
+            return {"start": start, "timezone_offset": offset, "score": {"strain": strain}}
+
+        berlin = [cycle("2026-01-20T22:00:00.000Z", 5, "+01:00"), cycle("2026-01-19T22:00:00.000Z", 12, "+01:00")]
+        result, _ = self._call(app.tool_get_strain, berlin, date="2026-01-20")
+        self.assertIn("Strain for 2026-01-20", result)
+        self.assertIn("12.0", result)
+
+        # New York, asleep at 23:30 on the 19th and at 00:30 on the 21st.
+        new_york = [cycle("2026-01-21T05:30:00.000Z", 5, "-05:00"), cycle("2026-01-20T04:30:00.000Z", 9, "-05:00")]
+        result, _ = self._call(app.tool_get_strain, new_york, date="2026-01-20")
+        self.assertIn("9.0", result)
+        result, _ = self._call(app.tool_get_strain, new_york, date="2026-01-21")
+        self.assertIn("5.0", result)
+        result, _ = self._call(app.tool_get_strain, new_york, date="2026-01-19")
+        self.assertEqual(result, "No strain data available for this date.")
+
     # -------------------------------------------------------------
     # Date filter sanitization tests
     # -------------------------------------------------------------
