@@ -441,15 +441,6 @@ def _load_or_refresh_batch_held_audio(uid: str, deadline_mono: float) -> dict | 
     return _refresh_batch_held_audio(uid, deadline_mono=deadline_mono, lease_token=lease_token)
 
 
-def batch_held_audio(uid: str, allowance: Any) -> dict | None:
-    """Cached exact held batch audio for an owner at the plan's monthly limit, else None. Never raises."""
-    if not kill_switch(BATCH_HELD_SWITCH, log=False):
-        return None
-    if getattr(allowance, 'managed', True) or getattr(allowance, 'reason', None) != BATCH_HELD_EXHAUSTED:
-        return None
-    return _nonempty_batch_held(_valid_cached_batch_held(uid))
-
-
 def _merge_batch_held(response: Any, totals: dict | None, subscription: Any = None) -> None:
     usable = _nonempty_batch_held(totals)
     if usable is None:
@@ -465,11 +456,6 @@ def _merge_batch_held(response: Any, totals: dict | None, subscription: Any = No
         count=(current.count if current else 0) + int(usable['count']),
         recordings=recordings[:LIST_LIMIT],
     )
-
-
-def attach_batch_held_audio(response: Any, uid: str, allowance: Any, subscription: Any = None) -> None:
-    """Attach cached allowance-held batch audio to ``held_audio`` synchronously without Firestore IO."""
-    _merge_batch_held(response, batch_held_audio(uid, allowance), subscription)
 
 
 async def attach_batch_held_audio_async(

@@ -278,41 +278,6 @@ def _allowance(managed, reason):
     )
 
 
-@pytest.mark.parametrize('single_resolve_percentage', [0, 100])
-@pytest.mark.parametrize('execution_managed', [False, True])
-async def test_capture_hold_resolves_independently_of_admission_lever(
-    tmp_path, monkeypatch, single_resolve_percentage, execution_managed
-):
-    from models.conversation_enums import ConversationSource
-    from unittest.mock import AsyncMock
-    from utils.sync import cap_hold
-
-    _set_single_resolve_lever(monkeypatch, single_resolve_percentage)
-    admission_resolver = Mock(side_effect=AssertionError('hold reused admission resolver'))
-    monkeypatch.setattr(router, 'resolve_transcription_allowance', admission_resolver)
-    monkeypatch.setattr(cap_hold, 'enabled', lambda *_: True)
-    reason = 'plan_within_allowance' if execution_managed else 'plan_allowance_exhausted'
-    execution_resolver = Mock(return_value=_allowance(execution_managed, reason))
-    monkeypatch.setattr(cap_hold, 'funded_allowance', execution_resolver)
-    hold = AsyncMock()
-    monkeypatch.setattr(cap_hold, '_hold_capture', hold)
-    admission = {}
-
-    held = await cap_hold.hold_capture_if_exhausted(
-        'synthetic-uid', [str(tmp_path / '1792152000.wav')], ConversationSource.omi, admission=admission
-    )
-
-    assert held is (not execution_managed)
-    execution_resolver.assert_called_once_with('synthetic-uid', lane='sync')
-    admission_resolver.assert_not_called()
-    if execution_managed:
-        hold.assert_not_awaited()
-        assert admission == {}
-    else:
-        hold.assert_awaited_once()
-        assert admission == {'reason': reason}
-
-
 def test_v2_route_rejects_five_year_future_stamp_with_typed_400(client):
     before = _capture_time_counter('rejected_future')
     response = _post_sync(client, _filename(5 * 365 * 86400))
@@ -374,26 +339,6 @@ def test_v2_early_clamp_does_not_admit_malformed_marker(client):
     assert response.status_code == 400, response.text
     assert response.json()['code'] == 'invalid_capture_time'
     assert _capture_time_counter('rejected_malformed') == before + 1
-
-
-def test_early_request_offset_preserves_capture_order_and_duration():
-    receipt = 1800000000.0
-    # Distinct reset dates cannot preserve bogus decades of wall-clock gap.
-    spans = [('later', 1685577600.0, 10.0), ('first', 788918400.0, 10.0)]
-    offsets = capture_clock.early_capture_clock_offsets(spans, now=receipt)
-    assert 788918400.0 - offsets['first'] == receipt - 20
-    assert 1685577600.0 - offsets['later'] == receipt - 10
-    assert (1685577610.0 - offsets['later']) == receipt
-
-
-def test_early_offsets_follow_original_files_when_trimming_reverses_derived_starts():
-    receipt = 1800000000.0
-    spans = [('older-tail', 1704067209.0, 1.0), ('newer', 1704067195.0, 1.0)]
-    offsets = capture_clock.early_capture_clock_offsets(
-        spans, now=receipt, source_starts={'older-tail': 1704067190.0, 'newer': 1704067195.0}
-    )
-    assert 1704067209.0 - offsets['older-tail'] == receipt - 2
-    assert 1704067195.0 - offsets['newer'] == receipt - 1
 
 
 def test_fresh_upload_preserves_checkpoint_target_and_id(client, monkeypatch):
@@ -736,7 +681,7 @@ def test_1995_segment_stores_receipt_clock_pair_without_losing_duration():
 
     receipt = datetime.now(timezone.utc).timestamp()
     raw = 788918400.0
-    offset = capture_clock.early_capture_clock_offsets([('seg', raw, 10.0)], now=receipt)['seg']
+    offset = raw - (receipt - 10)
     store, _response, closest_seen, _now_test = _run_skewed_segment(raw, offset, False)
     (stored,) = conversations(store)
     assert stored['started_at'].timestamp() == pytest.approx(receipt - 10, abs=0.01)

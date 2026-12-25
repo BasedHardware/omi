@@ -1068,15 +1068,6 @@ def _settle_older(groups, members, now, silence_gap, lock_delay):
     return kept
 
 
-def wanted(groups, cache):
-    stored = {row['key']: row for row in cache}
-    return [
-        group
-        for group in groups
-        if not (group['key'] in stored and (stored[group['key']].get('fingerprint') == group['fingerprint']))
-    ]
-
-
 # Experiment outline_keep_stored: the bound ``save_outline`` already keeps, and a ceiling on the lease document.
 STORED_OUTLINES = 128
 STORED_OUTLINE_BYTES = 256 * 1024

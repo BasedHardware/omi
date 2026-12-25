@@ -71,7 +71,7 @@ from database.vector_db import (
     upsert_action_item_vectors_batch,
     delete_action_item_vectors_batch,
 )
-from database.apps import record_app_usage, get_omi_personas_by_uid_db
+from database.apps import record_app_usage
 from database.vector_db import upsert_vector2, update_vector_metadata
 from models.pre_pairing_quarantine import is_pre_pairing_quarantined
 from models.app import App, UsageHistoryType
@@ -224,7 +224,7 @@ from utils.managed_compute import (
 from models.other import Person
 from models.structured import Section, Structured  # type: ignore[reportAttributeAccessIssue]  # SDK/fallback export is runtime-complete.
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
-from utils.apps import get_available_app_model_by_id, get_available_apps, update_persona_prompt
+from utils.apps import get_available_app_model_by_id, get_available_apps
 from utils import ai_profile_refresh
 from utils.executor_marks import no_provider_call
 from utils.executors import llm_executor, postprocess_executor, submit_with_context
@@ -2584,23 +2584,6 @@ def save_structured_vector(uid: str, conversation: Conversation, update_only: bo
         logger.info('save_structured_vector updating metadata')
         update_vector_metadata(uid, conversation.id, metadata)
     return True
-
-
-def _update_personas_async(uid: str):  # type: ignore[reportUnusedFunction]  # referenced in tests
-    logger.info(f"[PERSONAS] Starting persona updates in background thread for uid={uid}")
-    personas = get_omi_personas_by_uid_db(uid)
-    if personas:
-
-        async def _batch():
-            await asyncio.gather(*[update_persona_prompt(persona) for persona in personas])
-
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            loop.run_until_complete(_batch())
-        finally:
-            loop.close()
-        logger.info(f"[PERSONAS] Finished persona updates in background thread for uid={uid}")
 
 
 def _attach_client_projection(conversation: Conversation, client_projection: ClientProcessing | None) -> None:

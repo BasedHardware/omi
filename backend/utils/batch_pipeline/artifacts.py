@@ -533,10 +533,6 @@ class ArtifactStore:
             raise InvalidRetainedManifest('malformed retained audio manifest')
         return float(capture_at), result
 
-    def load_record_references(self, item: WorkItem, *, read_budget=None) -> list[dict[str, Any]]:
-        """Read and verify only a staged record job's OMIRECORD1 source reference table (no audio decode)."""
-        return self.load_record_source_table(item, read_budget=read_budget)[1]
-
     def fetch_audio(self, item: WorkItem, *, read_budget=None, confirm_retained_digest=False) -> bytes:
         body = self._read(item, item.audio_uri, 'audio', AUDIO_LIMIT, read_budget=read_budget)
         if body.startswith(RECORD_MAGIC):

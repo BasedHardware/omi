@@ -481,12 +481,10 @@ def test_batch_held_audio_is_read_only_at_the_plan_limit(monkeypatch):
         SimpleNamespace(managed=False, reason='allowance_unavailable'),
         SimpleNamespace(managed=False, reason='subscription_inactive'),
     ):
-        assert summary.batch_held_audio('synthetic', allowance) is None
         response = SimpleNamespace(held_audio=None)
         asyncio.run(summary.attach_batch_held_audio_async(response, 'synthetic', allowance))
         assert response.held_audio is None
     monkeypatch.setenv(summary.BATCH_HELD_SWITCH, 'off')
-    assert summary.batch_held_audio('synthetic', _exhausted()) is None
     response = SimpleNamespace(held_audio=None)
     asyncio.run(summary.attach_batch_held_audio_async(response, 'synthetic', _exhausted()))
     assert response.held_audio is None
@@ -661,7 +659,7 @@ def test_batch_held_audio_cold_cache_enforces_deadline_inside_sync_worker_and_fe
     monkeypatch.setattr(
         summary, '_read_batch_held', lambda uid, **kwargs: (_ for _ in ()).throw(AssertionError('read'))
     )
-    assert summary.batch_held_audio('synthetic', _exhausted()) == expected_totals
+    assert summary._nonempty_batch_held(summary._valid_cached_batch_held('synthetic')) == expected_totals
 
 
 def test_batch_held_audio_without_parked_units_skips_the_unit_page(monkeypatch):
@@ -673,7 +671,7 @@ def test_batch_held_audio_without_parked_units_skips_the_unit_page(monkeypatch):
     assert totals == {'seconds': 0, 'count': 0, 'recordings': []}
     assert stored == {'batch_held_audio_summary:synthetic': (totals, summary.BATCH_HELD_CACHE_SECONDS)}
     _batch_cache(monkeypatch, cached=totals)
-    assert summary.batch_held_audio('synthetic', _exhausted()) is None
+    assert summary._nonempty_batch_held(summary._valid_cached_batch_held('synthetic')) is None
 
 
 def test_batch_held_audio_omits_and_does_not_cache_above_cap(monkeypatch):
@@ -829,12 +827,11 @@ def test_batch_held_audio_slow_lookup_under_active_billing_budget_degrades_witho
     assert recorded[0]['outcome'] == 'degraded'
 
 
-def test_attach_batch_held_audio_creates_or_extends_the_summary(monkeypatch):
+def test_merging_batch_held_audio_creates_or_extends_the_summary(monkeypatch):
     totals = {'seconds': 120, 'count': 3, 'recordings': [{'id': 'a', 'started_at': 500, 'seconds': 60}]}
-    monkeypatch.setattr(summary, 'batch_held_audio', lambda uid, allowance: totals)
     monkeypatch.setattr(summary, 'plan_reset_at', lambda subscription: 1_800_000_000)
     response = SimpleNamespace(held_audio=None)
-    summary.attach_batch_held_audio(response, 'synthetic', _exhausted())
+    summary._merge_batch_held(response, totals)
     held = response.held_audio
     assert (held.seconds, held.count, held.retain_live, held.state) == (120, 3, False, 'paused')
     assert held.reset_at == 1_800_000_000
@@ -849,12 +846,11 @@ def test_attach_batch_held_audio_creates_or_extends_the_summary(monkeypatch):
             recordings=[{'id': 'sync', 'started_at': 900, 'seconds': 30}],
         )
     )
-    summary.attach_batch_held_audio(response, 'synthetic', _exhausted())
+    summary._merge_batch_held(response, totals)
     held = response.held_audio
     assert (held.seconds, held.count, held.retain_live, held.reset_at) == (150, 4, True, 7)
     assert [row.id for row in held.recordings] == ['sync', 'a']
 
-    monkeypatch.setattr(summary, 'batch_held_audio', lambda uid, allowance: None)
     response = SimpleNamespace(held_audio=None)
-    summary.attach_batch_held_audio(response, 'synthetic', _exhausted())
+    summary._merge_batch_held(response, None)
     assert response.held_audio is None

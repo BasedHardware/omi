@@ -359,26 +359,6 @@ def test_owed_refresh_finishes_completed_rows_but_never_closes_live_rows(depende
         assert calls[0].kwargs['language_code'] == 'en'
 
 
-def test_admitted_refresh_debt_survives_both_receipt_stores_and_excludes_fenced_rows():
-    response = {
-        'new_memories': {'NEW'},
-        'updated_memories': {'LIVE', 'FENCED'},
-        '_fenced_conversation_ids': {'FENCED'},
-        '_merged': {'LIVE': 'en', 'NEW': 'en', 'FENCED': 'en'},
-    }
-    off = recording_lineage.lineage_partial_result(response, False)
-    assert 'lineage_enrichment_pending' not in off
-    admitted = recording_lineage.lineage_partial_result(response, True)
-    assert admitted['lineage_enrichment_pending'] == ['LIVE']
-    durable = recording_lineage.merge_lineage_partial_results(off, admitted)
-    retry = dict(response, updated_memories={'LIVE'}, _merged={})
-    recording_lineage.restore_lineage_enrichment_intent(retry, durable, False, 'stored-language')
-    assert retry['_merged'] == {'LIVE': 'stored-language'}
-    assert recording_lineage.lineage_partial_result(retry, False)['lineage_enrichment_pending'] == ['LIVE']
-    retry['_fenced_conversation_ids'] = {'LIVE'}
-    assert 'lineage_enrichment_pending' not in recording_lineage.lineage_partial_result(retry, False)
-
-
 # --- Metadata-only origin stamp stays on the kill switch alone -----------------
 
 

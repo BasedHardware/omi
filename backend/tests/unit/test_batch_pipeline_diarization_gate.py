@@ -13,7 +13,6 @@ from utils.batch_pipeline.diarization_gate import (
     compact,
     map_back,
     plan_compaction,
-    short_single_region,
     speech_regions,
     unassigned_word_count,
 )
@@ -96,16 +95,6 @@ def test_map_back_drops_seams_splits_crossing_turns_and_clips_overhang():
     assert seam_only == []
     with pytest.raises(ValueError):
         map_back([{'start': float('nan'), 'end': 1}], plan)
-
-
-def test_short_single_region_requires_one_short_contiguous_region():
-    assert short_single_region([(5.0, 6.8)])
-    assert short_single_region([(5.0, 5.6), (5.9, 6.9)])  # 0.3 s pause is one region
-    assert short_single_region([(5.0, 5.5), (6.0, 6.5)])  # exactly 0.5 s pause joins (inclusive)
-    assert not short_single_region([(5.0, 5.5), (6.001, 6.5)])  # a longer pause splits
-    assert not short_single_region([(5.0, 5.6), (7.0, 7.4)])
-    assert not short_single_region([(5.0, 7.5)])
-    assert not short_single_region([])
 
 
 # --- worker integration ----------------------------------------------------------

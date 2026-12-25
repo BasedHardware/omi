@@ -274,7 +274,6 @@ async def test_recovery_cannot_bypass_current_abuse_restrictions(state, restrict
 async def test_lost_completion_lease_cannot_settle_or_erase_audio(state, monkeypatch):
     state.snapshot.to_dict = Mock(return_value={'state': 'held'})
     monkeypatch.setattr(recovery.cap_hold, 'recovery_cooldown', Mock(return_value=True))
-    monkeypatch.setattr(recovery.cap_hold, 'pending_holds', Mock(return_value=[state.snapshot]))
     monkeypatch.setattr(recovery.cap_hold, 'claim', Mock(return_value=state.row))
     monkeypatch.setattr(recovery.cap_hold, 'release', Mock())
     monkeypatch.setattr(recovery, '_recover_row', AsyncMock(return_value=True))

@@ -200,26 +200,6 @@ def decide(
     return RouteDecision(_as_stt_route(selected, language, byok), selected, reason, table.table_version, failover)
 
 
-def failover_vendors(language: str | None, exclude: frozenset[str] | set[str] = frozenset()) -> tuple[str, ...]:
-    """Vendor routes the provider stage may fail a unit over to, in table row order.
-
-    Capable and healthy now, from the currently served table (kill switch: builtin), minus
-    ``exclude`` (vendors already attempted). The stage still applies ``check_new_attempt``.
-    Never raises: on any error there is no failover candidate and the stage holds the unit.
-    """
-    try:
-        table, _outcome = current_table()
-        options = contracts.capable_options(table, language)
-        return tuple(
-            option.route
-            for option in options
-            if option.route in contracts.VENDOR_SERVICES and option.route not in exclude and route_allowed(option.route)
-        )
-    except Exception as error:
-        logger.warning('event=batch_vendor_failover_candidates outcome=none exception_type=%s', type(error).__name__)
-        return ()
-
-
 def _in_cohort(uid: str, percent: float) -> bool:
     # The batch-pipeline bucket (empty salt): with percent <= batch percent the cohort nests.
     return bool(uid) and cohort_bucket(uid, contracts.VENDOR_ROUTING_COHORT_SALT) < percent
@@ -331,13 +311,3 @@ def overflow_in_cohort(job: dict) -> bool:
         return vendor_routing_enabled() and _in_cohort(job['owner_id'], vendor_routing_percent(percent))
     except Exception:
         return False
-
-
-def route_decision_fields(decision: RouteDecision) -> dict[str, Any]:
-    """Bounded, id-free fields for logs and the job record (slice D may persist them)."""
-    return {
-        'selected': decision.selected,
-        'reason': decision.reason.value,
-        'table_version': decision.table_version,
-        'failover': list(decision.failover),
-    }

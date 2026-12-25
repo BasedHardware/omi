@@ -13,16 +13,6 @@ from typing import Any, Mapping, Optional
 
 from utils.sync.recording_session_target import clean_text, source_value, unix_seconds
 
-EXCLUSION_PRECEDENCE = (
-    'dropped_invalid',
-    'dropped_unstamped',
-    'dropped_deleted',
-    'dropped_source',
-    'dropped_device',
-    'dropped_lock',
-    'dropped_interval',
-)
-
 
 def classify_generation_row(
     row: Mapping[str, Any], *, origin_id: str, source: Any, client_device_id: Any, is_locked: bool

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, tzinfo
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Set, cast
 
 import database.folders as folders_db
@@ -40,37 +40,6 @@ def _omit_list_note_claims(conv: Dict[str, Any]) -> Dict[str, Any]:
         conv['structured'] = dict(conv['structured'])
         conv['structured'].pop('note_claims', None)
     return conv
-
-
-def resolve_display_tz(tz: Optional[str]) -> Any:
-    """Return ``(tzinfo, label)`` for rendering timestamps in a user's local timezone.
-
-    Falls back to ``(UTC, "UTC")`` when the zone is missing or not a valid IANA name.
-    Shared by the chat retrieval tools so every user-facing timestamp is shown in the
-    user's local time rather than UTC (see issue #4643).
-    """
-    clock = DisplayClock.from_name(tz)
-    return clock.tz, clock.name
-
-
-def format_local_time(dt: datetime, display_tz: tzinfo, tz_label: str) -> str:
-    """Render a stored timestamp as a labelled wall clock in the user's timezone.
-
-    Every timestamp a chat tool hands the model must carry a timezone label. An unlabelled
-    UTC wall clock reads as local time to the model, which then states the wrong time of day
-    ("tonight" for a mid-afternoon due date) — issues #4643 and #6214.
-    """
-    return format_instant(dt, DisplayClock(display_tz, tz_label))
-
-
-def format_local_date(dt: datetime, display_tz: tzinfo) -> str:
-    """Render a stored timestamp as a calendar date in the user's timezone.
-
-    Needed because the UTC date rolls over at a different instant than the user's: a memory
-    captured at 21:00 in Sao Paulo is stored as the next UTC day, so a raw UTC date is a day
-    late for anyone west of Greenwich in the evening (issue #6214).
-    """
-    return format_date(dt, DisplayClock(display_tz, getattr(display_tz, 'key', 'UTC')))
 
 
 # ---------------------------------------------------------------------------
@@ -332,11 +301,6 @@ def redact_conversation_for_integration(conv: Dict[str, Any]) -> Dict[str, Any]:
 def redact_conversations_for_list(conversations: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Apply standard list redaction to a batch of conversations."""
     return [redact_conversation_for_list(c) for c in conversations]
-
-
-def redact_conversations_for_integration(conversations: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Apply integration redaction to a batch of conversations."""
-    return [redact_conversation_for_integration(c) for c in conversations]
 
 
 # ---------------------------------------------------------------------------

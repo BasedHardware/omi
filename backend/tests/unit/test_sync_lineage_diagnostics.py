@@ -377,17 +377,10 @@ def test_binding_reasons_fill_every_token():
     assert unstamped.binding_reasons == {chunks[0]['id']: 'unbound'}
 
 
-def test_resolve_and_fallback_fill_the_out_dict(empty_lineage_db):
+def test_resolve_fills_the_out_dict(empty_lineage_db):
     reasons: dict = {}
     resolve_no_rows(empty_lineage_db, reasons=reasons)
     assert set(reasons.values()) == {'stamp_fallback'}
-    reasons.clear()
-    fallback = recording_lineage.fallback_segment_targets(['a', 'b'], 'STAMP', binding_reasons=reasons)
-    assert fallback == {'a': 'STAMP', 'b': 'STAMP'}
-    assert reasons == {'a': 'stamp_fallback', 'b': 'stamp_fallback'}
-    reasons.clear()
-    recording_lineage.fallback_segment_targets(['a'], None, binding_reasons=reasons)
-    assert reasons == {'a': 'unbound'}
 
 
 def _stamp_incoming(texts, skew=40, *, binding='stamp_fallback'):

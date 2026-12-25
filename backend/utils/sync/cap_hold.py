@@ -14,10 +14,9 @@ import struct
 import wave
 from uuid import uuid4
 from typing import Any
-from models.conversation_enums import ConversationSource
 from utils.other.private_sync_get_metrics import Reader, object_get_reader
 from utils.observability.held_content import record_capture
-from utils.observability.stt_cap_dispatch import record_audio, record_allowance_decision, DispatchPath
+from utils.observability.stt_cap_dispatch import record_audio
 from utils.stt_cap_dispatch import funded_allowance
 
 from utils.observability.queue_flow import record_queue_rows
@@ -26,9 +25,7 @@ from google.cloud import firestore
 from google.api_core.exceptions import AlreadyExists, PreconditionFailed
 from database import redis_db
 from database.fsr_read_cache import forget_request_reads, memo
-from config.stt_cap_dispatch import offline_admission_enabled as enabled
 from utils.sync.files import get_timestamp_from_path
-from utils.executors import db_executor, storage_executor, run_blocking
 from database._client import get_data_plane_firestore_client as get_firestore_client
 from database.legal_holds import external_write_fence
 from utils.encryption import encrypt, decrypt, encrypt_audio_chunk, decrypt_audio_chunk
@@ -59,10 +56,6 @@ def whole_seconds(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0
     return max(0, int(round(value)))
-
-
-def pending_holds(uid: str, *, limit: int = 10) -> list[Any]:
-    return list(holds(uid).order_by('next_attempt_at').limit(limit).stream())
 
 
 def capture_identity(path: str, metadata: dict[str, Any]) -> str:
@@ -407,18 +400,6 @@ def hold_segment(uid: str, path: str, metadata: dict[str, Any], *, receipt: dict
     )
 
 
-async def _hold_capture(uid: str, path: str, metadata: dict, reason: str, receipt: dict) -> None:
-    # Pool workers are leaves; no sync worker waits for another executor.
-    identity, seconds, metadata = await run_blocking(storage_executor, describe, path, metadata)
-    created = False
-    if not await run_blocking(db_executor, _exists, uid, identity):
-        fields = await run_blocking(storage_executor, upload_held_audio, uid, path, identity, metadata)
-        created = await run_blocking(db_executor, _publish, uid, identity, seconds, fields, hold_started_at(metadata))
-        if not created and not await run_blocking(db_executor, _exists, uid, identity):
-            record_capture('ack_without_authority')
-    _finish(identity, seconds, reason, receipt, created)
-
-
 def claim(uid: str, ref: Any, now: float) -> dict[str, Any] | None:
     client = get_firestore_client()
 
@@ -577,53 +558,6 @@ def release(uid: str, ref: Any, token: str) -> None:
             )
 
     return commit(client.transaction())
-
-
-async def hold_capture_if_exhausted(
-    uid: str,
-    paths: list[str],
-    source: ConversationSource,
-    *,
-    receipts: dict | None = None,
-    source_frame_maps: dict | None = None,
-    early_capture_offsets: dict[str, float] | None = None,
-    admission: dict | None = None,
-    dispatch_path: DispatchPath = DispatchPath.SYNC_V1,
-    **context: Any,
-) -> bool:
-    # Shared by v1 intake and v2 execution, before VAD can discard silence.
-    if not paths or not enabled(uid, 'sync'):
-        return False
-    allowance = await run_blocking(db_executor, funded_allowance, uid, lane='sync')
-    if record_allowance_decision(dispatch_path, allowance):
-        return False
-    if admission is not None:
-        admission['reason'] = allowance.reason
-    for path in paths:
-        receipt: dict = {}
-        await _hold_capture(
-            uid,
-            path,
-            {
-                **context,
-                'timestamp': get_timestamp_from_path(path),
-                'source': getattr(source, 'value', source),
-                'origin': 'sync',
-                'full_capture': True,
-                'file_name': Path(path).name,
-                'source_frame_map': (source_frame_maps or {}).get(path),
-                **(
-                    {'early_capture_offset': early_capture_offsets[path]}
-                    if early_capture_offsets and path in early_capture_offsets
-                    else {}
-                ),
-            },
-            allowance.reason,
-            receipt,
-        )
-        if receipts is not None:
-            receipts[receipt['id']] = receipt
-    return True
 
 
 def defer_segment(uid: str, path: str, metadata: dict, response: dict, lock: Any) -> None:

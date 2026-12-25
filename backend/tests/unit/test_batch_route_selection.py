@@ -347,20 +347,6 @@ def test_failover_hint_lists_other_healthy_vendors(monkeypatch):
     assert _select(UNSUPPORTED).failover == ('soniox',)
 
 
-def test_failover_vendors_for_the_stage(monkeypatch):
-    _soniox_admitted(monkeypatch)
-    _cohort(monkeypatch)
-    assert rs.failover_vendors(UNSUPPORTED) == ('modulate', 'soniox')
-    assert rs.failover_vendors(UNSUPPORTED, {'modulate'}) == ('soniox',)
-    monkeypatch.setattr(rs, '_health', Health(down={'soniox'}))
-    assert rs.failover_vendors(UNSUPPORTED, {'modulate'}) == ()
-    monkeypatch.setenv('BATCH_VENDOR_ROUTING_ENABLED', 'false')
-    monkeypatch.setattr(rs, '_health', c.AlwaysHealthy())
-    assert rs.failover_vendors(UNSUPPORTED) == ('modulate',)  # builtin table: no Soniox row
-    monkeypatch.setattr(rs, 'current_table', lambda: (_ for _ in ()).throw(RuntimeError('boom')))
-    assert rs.failover_vendors(UNSUPPORTED) == ()
-
-
 # --- GPU floor -------------------------------------------------------------------------------------
 
 

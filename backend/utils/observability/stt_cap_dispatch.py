@@ -108,7 +108,6 @@ def record_audio(path, outcome, provider, seconds, exhausted=False):
 
 
 class DispatchPath(StrEnum):
-    SYNC_V1 = 'sync_v1'
     SYNC_V2 = 'sync_v2'
     SYNC_SEGMENT = 'sync_segment'
     LANGUAGE_PROBE = 'sync_language_probe'
@@ -160,7 +159,3 @@ def allowance_decision_reason(allowance) -> DispatchReason:
             'usage_invalid': DispatchReason.ALLOWANCE_UNAVAILABLE,
         }.get(allowance.reason, DispatchReason.ACCESS_DENIED)
     )
-
-
-def record_allowance_decision(path: DispatchPath, allowance) -> bool:
-    return record_decision(path, allowance.managed, allowance_decision_reason(allowance))

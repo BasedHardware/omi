@@ -72,28 +72,6 @@ def sync_failure_error_code(reason: SyncFailureReason, phase: str) -> str:
     return _ERROR_CODES.get(reason) or ('sync_persistence_failed' if phase == 'persistence' else 'sync_finalize_failed')
 
 
-def job_failure_reason(errors: list[str], phase: object, failure_class: object) -> SyncFailureReason:
-    """A job is internal only when no segment error came from an STT provider."""
-    if not errors or not set(errors) <= SYNC_INTERNAL_ERROR_CODES:
-        return SyncFailureReason.NONE
-    return sync_failure_reason(phase, failure_class)
-
-
-def stamped_failure_kwargs(error: BaseException) -> dict:
-    """Final-attempt finalize kwargs from the cause the pipeline stamped before a task-mode re-raise.
-
-    The Cloud Tasks handler only sees the exception; without the stamp its final
-    attempt would publish an internal failure as ``upstream_error`` again.
-    """
-    stamped = getattr(error, 'sync_failure_reason', None)
-    phase = getattr(error, 'sync_failure_phase', None)
-    return {
-        'failure_phase': phase if isinstance(phase, str) else None,
-        'failure_class': bounded_exception_class(error),
-        'failure_reason': stamped if isinstance(stamped, SyncFailureReason) else SyncFailureReason.NONE,
-    }
-
-
 def outcome_label(outcome_value: str, reason: SyncFailureReason) -> str:
     return SYNC_INTERNAL_ERROR_OUTCOME if reason is not SyncFailureReason.NONE else outcome_value
 

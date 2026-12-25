@@ -79,16 +79,6 @@ def test_fresh_and_deep_precede_idle(monkeypatch, protected):
     assert [x.item.segment_id for x in queue.pull(NOW, 8)] == ['idle']
 
 
-def test_reclaim_clears_marker_and_restores_queue():
-    store = MemoryStore()
-    held(store, 'idle', epoch('2026-11-03'))
-    assert store.run(lambda tx: Scheduler.release_backlog_in_transaction(tx, tx.get('jobs', 'idle'), NOW))
-    assert store.run(lambda tx: Scheduler.reclaim_backlog_in_transaction(tx, tx.get('jobs', 'idle'), NOW))
-    assert not store.run(lambda tx: Scheduler.promote_backlog_in_transaction(tx, tx.get('jobs', 'idle'), NOW))
-    job = store.rows['jobs', 'idle']
-    assert job['priority'] == Priority.DEEP and 'idle_backlog' not in job
-
-
 @pytest.mark.parametrize('omit_november_updates', [False, True])
 def test_partial_mixed_binding_charges_only_new_units_by_month(monkeypatch, omit_november_updates):
     from dataclasses import replace

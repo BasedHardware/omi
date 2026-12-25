@@ -4536,13 +4536,6 @@ _add(
 
 _add(
     DriverEntry(
-        'utils.sync.cap_hold.pending_holds',
-        base={'uid': UID},
-        neutrals={'limit': (10, 'bounded recovery page; does not affect filters')},
-    )
-)
-_add(
-    DriverEntry(
         'utils.sync.held_audio_summary._load_rows',
         base={'uid': UID},
     )
