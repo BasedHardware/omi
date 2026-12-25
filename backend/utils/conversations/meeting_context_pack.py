@@ -268,7 +268,7 @@ def _gather_prior_meetings(
         record_id = record.get('id')
         if record_id and current_id and record_id == current_id:
             continue
-        if record.get('discarded'):
+        if record.get('discarded') or record.get('is_locked'):
             continue
         external_data = record.get('external_data')
         context_data = external_data.get('calendar_meeting_context') if isinstance(external_data, Mapping) else None

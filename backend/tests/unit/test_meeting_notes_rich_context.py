@@ -819,6 +819,22 @@ class TestMeetingContextPack:
 
         assert [note.title for note in notes] == ['Last time with Ash']
 
+    def test_locked_conversation_never_reaches_the_notes(self, monkeypatch):
+        rows = [
+            {
+                'id': f'met-{locked}',
+                'created_at': START - timedelta(days=2),
+                'is_locked': locked,
+                'transcript_segments': [{'person_id': 'p-ash'}],
+                'structured': {'title': f'locked={locked}'},
+            }
+            for locked in (True, False)
+        ]
+
+        notes = self._prior_notes(monkeypatch, conversations=rows, meetings=[])
+
+        assert [note.title for note in notes] == ['locked=False']
+
 
 class TestRichFailOpen:
     def test_normalizer_failure_returns_empty_roster_not_none(self, monkeypatch):
