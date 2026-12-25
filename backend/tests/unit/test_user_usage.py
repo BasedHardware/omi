@@ -127,6 +127,7 @@ def test_todays_questions_are_the_last_part_of_the_month(mock_db):
     _setup_docs(mock_db, docs)
     usage = user_usage.get_monthly_chat_usage("uid", now=NOW)
     assert (usage["questions"], usage["questions_today"]) == (312, 12)
+    assert usage["day_ends_at"] == datetime(2026, 6, 24, tzinfo=timezone.utc).timestamp()
 
     _setup_docs(mock_db, {"2026-06-22": docs["2026-06-22"]})
     usage = user_usage.get_monthly_chat_usage("uid", now=NOW)

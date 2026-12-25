@@ -100,6 +100,7 @@ def _make_subscription(plan: PlanType) -> Subscription:
 
 
 _RESET_AT = 1735689600  # Fixed timestamp for tests
+_DAY_ENDS_AT = 1734134400
 
 
 # ── get_chat_quota_snapshot ─────────────────────────────────────────────────
@@ -486,7 +487,13 @@ def _asked(monkeypatch, plan, questions, *, today=0, language='en', setting='leg
     _db_users_mod.get_user_valid_subscription = MagicMock(return_value=_make_subscription(plan))
     _db_users_mod.is_byok_active = MagicMock(return_value=False)
     _db_user_usage_mod.get_monthly_chat_usage = MagicMock(
-        return_value={'questions': questions, 'questions_today': today, 'cost_usd': 500.0, 'reset_at': _RESET_AT}
+        return_value={
+            'questions': questions,
+            'questions_today': today,
+            'day_ends_at': _DAY_ENDS_AT,
+            'cost_usd': 500.0,
+            'reset_at': _RESET_AT,
+        }
     )
     return sub_mod, rollout
 
@@ -562,9 +569,8 @@ def test_a_lifted_pro_account_stops_at_500_a_day_until_tomorrow(monkeypatch, set
 
     detail = _refusal(sub_mod)
 
-    now = datetime.now(timezone.utc)
-    assert 0 < detail['reset_at'] - now.timestamp() <= 86400
-    assert detail['reset_at'] % 86400 == 0
+    # The day the questions were counted on, not the clock after the setting was read.
+    assert detail['reset_at'] == _DAY_ENDS_AT
     pause = detail['chat_at_cap']
     assert pause['reset_at'] == detail['reset_at']
     assert pause['body'].startswith('You’ve reached today’s limit')

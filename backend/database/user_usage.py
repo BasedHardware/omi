@@ -179,6 +179,7 @@ def get_monthly_chat_usage(
     Returns keys:
       - questions: total user-initiated chat calls (desktop/backend quota counters + legacy backend `chat.*`)
       - questions_today: the part of `questions` asked on the current UTC day
+      - day_ends_at: unix seconds of the end of that day, by the same clock
       - cost_usd:  legacy total desktop_chat* cost_usd for existing quota callers
       - usage_by_plan: catalog-plan rows; missing cost is ``None``, never a fake zero
       - reset_at:  unix seconds of the start of next UTC month (when the bucket resets)
@@ -303,6 +304,7 @@ def get_monthly_chat_usage(
     return {
         'questions': questions,
         'questions_today': questions_today,
+        'day_ends_at': int(datetime(now.year, now.month, now.day, tzinfo=timezone.utc).timestamp()) + 86400,
         'cost_usd': round(cost_usd, 4),
         'usage_by_plan': usage_by_plan,
         'questions_by_plan': {plan_id: int(row['questions']) for plan_id, row in usage_by_plan.items()},

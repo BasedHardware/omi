@@ -4,7 +4,6 @@ The live document ``ops_kill_switches/pro_question_limit`` decides, and no docum
 of two ways: lifting becomes the rule for Pro and only ``DAILY_STOP`` stays, or the 1,000 stays and this file goes.
 """
 
-from datetime import datetime, timedelta, timezone
 import logging
 from typing import Any, Mapping
 
@@ -47,12 +46,6 @@ def lifted(uid: str) -> bool:
         request_read_budget.reset(token)
 
 
-def tomorrow() -> int:
-    """Questions are counted per UTC day."""
-    today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-    return int((today + timedelta(days=1)).timestamp())
-
-
 def reader_language(uid: str) -> str | None:
     """None, which reads as English, when it is unset or unreadable."""
     try:
@@ -71,7 +64,7 @@ def apply(uid: str, usage: Mapping[str, Any], quota: dict[str, Any]) -> dict[str
         stops_at = max(quota['limit'] or 0, quota['used'] - today + DAILY_STOP)
         quota.update(limit=None, stops_at=stops_at, allowed=today < DAILY_STOP)
         if not quota['allowed']:
-            quota['reset_at'] = tomorrow()
+            quota['reset_at'] = usage['day_ends_at']
     if not quota['allowed']:
         # The top plan has nothing to upgrade to: say when chat is back instead.
         quota['chat_at_cap'] = chat_at_cap(
