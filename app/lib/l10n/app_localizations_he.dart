@@ -15981,6 +15981,39 @@ class AppLocalizationsHe extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => 'שמורות בבטחה · העיבוד הושהה';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count הערות ישנות',
+      one: 'הערה ישנה אחת',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => 'לפני יותר מ-30 יום · לא נמחק';
+
+  @override
+  String get olderNotesTitle => 'ישנות מ-30 יום';
+
+  @override
+  String get olderNotesPlan => 'התוכנית החינמית מציגה הערות מ-30 הימים האחרונים. Pro מציג שוב את הישנות יותר.';
+
+  @override
+  String get freeHistoryNoticeTitle => 'להערות ישנות יותר יידרש Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return 'החל מ-$date, התוכנית החינמית מציגה הערות מ-$days הימים האחרונים. הערות ישנות יותר מוסתרות, לא נמחקות. Pro מציג שוב את כולן. אפשר לייצא הכול בכל עת בהגדרות, תחת $page.';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return 'שום דבר לא נמחק. אפשר לייצא הכול בהגדרות, תחת $page.';
+  }
+
+  @override
   String get homeTakingLonger => 'לוקח יותר זמן מהרגיל';
 
   @override

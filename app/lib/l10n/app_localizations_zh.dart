@@ -15832,6 +15832,39 @@ class AppLocalizationsZh extends AppLocalizations {
   String get homeLockedSubtitleNoPlans => '已安全保存 · 处理已暂停';
 
   @override
+  String homeOlderNotesTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 条较早的笔记',
+      one: '1 条较早的笔记',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeOlderNotesSubtitle => '超过 30 天 · 未删除';
+
+  @override
+  String get olderNotesTitle => '30 天前的笔记';
+
+  @override
+  String get olderNotesPlan => '免费方案显示最近 30 天的笔记。升级 Pro 后可再次查看更早的笔记。';
+
+  @override
+  String get freeHistoryNoticeTitle => '较早的笔记将需要 Pro';
+
+  @override
+  String freeHistoryNoticeBody(String date, int days, String page) {
+    return '从$date起，免费方案显示最近 $days 天的笔记。较早的笔记会被隐藏，不会被删除。升级 Pro 后可再次查看全部笔记。你可以随时在设置的“$page”中导出全部内容。';
+  }
+
+  @override
+  String olderNotesSafe(String page) {
+    return '没有删除任何内容。你可以在设置的“$page”中导出全部内容。';
+  }
+
+  @override
   String get homeTakingLonger => '耗时比平时更长';
 
   @override

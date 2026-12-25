@@ -16,6 +16,20 @@ FIELD_SITES = {
             ('deleted', 'due', 'generation', 'owner', 'path', 'since', 'state', 'uncertain'),
         ),
     ],
+    'scripts/repair_live_archive.py': [
+        (
+            'Recording.repair',
+            'finalization_status',
+            "'completed'",
+            ('finalization_status', 'status', 'summary_retryable', 'v3_quiet_repair'),
+        ),
+        (
+            'Recording.repair',
+            'status',
+            "'completed'",
+            ('finalization_status', 'status', 'summary_retryable', 'v3_quiet_repair'),
+        ),
+    ],
     # These are ephemeral transport outcomes. No socket reply writes a conversation lifecycle.
     'utils/batch_pipeline/pendant_journal_routes.py': [
         ('routes.answer', 'status', "'conflict'", ('status', 'version')),
