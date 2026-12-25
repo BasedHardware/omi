@@ -6,6 +6,8 @@ start (`_clke<run>_` in the file name).
 `sync_local_files_v2` now stops an upload when every file is an Omi recording with an estimated start more than
 `CLOCK_SKEW_SECONDS` before the account was created. The originals go to `raw-sync/{uid}/` with
 `reason=before_account_created`, and the phone gets the existing empty 200. Nothing is transcribed, charged or shown.
+The check runs before the lane, minutes and day limits, so the upload never waits for them. The original carries the
+conversation id the phone named, so deleting that conversation deletes it.
 A storage failure answers the retryable 503. An unknown account age, a mixed upload and everything else go on as before.
 
 The first connection is not the limit. The server can hear of it late (offline, a failed request), and the owner's

@@ -986,6 +986,10 @@ async def sync_local_files_v2(
                 'detail': 'Sync is briefly pausing safely; local audio was not consumed',
             },
         )
+    if repair_identity is None:
+        if stored := await pre_connection_gate.answer(uid, files, supplied_conversation_id, capture_received_at):
+            future_capture_request.mark(FutureCaptureOutcome.PRIOR_CUSTODY)
+            return stored
 
     # Browser/mobile clients carry capture provenance in these request headers.
     # It must survive both the inline and Cloud Tasks pipeline branches.
@@ -1400,9 +1404,6 @@ async def sync_local_files_v2(
                 },
             )
 
-        if repair_identity is None:
-            if stored := await pre_connection_gate.answer(uid, paths, source, capture_received_at):
-                return stored
         recovery_device = client_device_context.client_device_id
         recovery_eligible = (
             repair_identity is None

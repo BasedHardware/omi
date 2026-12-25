@@ -6,7 +6,6 @@ from unittest.mock import Mock
 import pytest
 
 from config.recorded_time_tolerances import CLOCK_SKEW_SECONDS
-from models.conversation_enums import ConversationSource
 from routers import sync as router
 from tests.unit.test_batch_pipeline_audio import pcm
 from tests.unit.test_sync_capture_time_skew import client, _default_skew
@@ -25,16 +24,19 @@ def owner(admission, monkeypatch):
     state = {
         'created': lambda: float(CREATED),
         'cloud': True,
-        'stored': {},
+        'stored': [],
         'staged': staged,
     }
     monkeypatch.setattr(gate.sync_capture_clock, 'account_created_at', lambda uid: state['created']())
     monkeypatch.setattr(gate.users_db, 'get_user_private_cloud_sync_enabled', lambda uid: state['cloud'])
 
     def archive(uid, raw, prefix, name, details):
-        state['stored'][f'{prefix}/{uid}/{name}'] = (raw, details)
+        state['stored'].append((f'{prefix}/{uid}/{name}', raw, details))
 
     monkeypatch.setattr(gate, 'archive_capture_bytes', archive)
+    monkeypatch.setattr(gate, 'recovery_source_conversation', lambda *a: None)
+    # As in production. The rule must not depend on this switch.
+    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'false')
     return http, state
 
 
@@ -43,22 +45,44 @@ def recording(tmp_path, stamp, *, run='abc', device='omi'):
     return Path(pcm(tmp_path, stamp, 16000)).rename(tmp_path / name)
 
 
-def send(http, *paths):
+def send(http, *paths, **params):
     files = [('files', (p.name, p.read_bytes(), 'application/octet-stream')) for p in paths]
-    return http.post('/v2/sync-local-files', files=files)
+    return http.post('/v2/sync-local-files', files=files, params=params)
 
 
 def test_sound_from_before_the_account_is_stored_and_not_transcribed(owner, tmp_path):
     http, state = owner
     paths = [recording(tmp_path, BEFORE), recording(tmp_path, BEFORE + 60)]
-    originals = {f'raw-sync/synthetic-uid/{p.name}': p.read_bytes() for p in paths}
-    for _ in range(2):  # A lost answer makes the phone send it again.
+    originals = [(f'raw-sync/synthetic-uid/{p.name}', p.read_bytes()) for p in paths]
+    for attempt in (1, 2):  # A lost answer makes the phone send it again, to the same names.
         response = send(http, *paths)
         assert response.status_code == 200, response.text
         assert response.json()['new_memories'] == [] and 'job_id' not in response.json()
-    assert {key: raw for key, (raw, _) in state['stored'].items()} == originals
-    assert {details['reason'] for _, details in state['stored'].values()} == {'before_account_created'}
+        assert [(key, raw) for key, raw, _ in state['stored']] == originals * attempt
+    assert {details['reason'] for _, _, details in state['stored']} == {'before_account_created'}
     assert not state['staged']
+
+
+def test_no_limit_is_read_for_it(owner, tmp_path, monkeypatch):
+    """It must not wait for minutes, use them, or be told to stay on the phone."""
+    http, _ = owner
+    limits = Mock(side_effect=AssertionError('a limit was read'))
+    for name in ('classify_sync_lane', 'get_hard_restriction_status', 'is_daily_audio_ceiling_exceeded'):
+        monkeypatch.setattr(router, name, limits)
+    assert send(http, recording(tmp_path, BEFORE)).status_code == 200
+
+
+def test_deleting_the_conversation_reaches_its_originals(owner, tmp_path):
+    http, state = owner
+    assert send(http, recording(tmp_path, BEFORE), conversation_id='named').status_code == 200
+    assert [details['conversation_id'] for _, _, details in state['stored']] == ['named']
+
+
+def test_nothing_is_stored_for_a_deleted_conversation(owner, tmp_path, monkeypatch):
+    http, state = owner
+    monkeypatch.setattr(gate, 'recovery_source_conversation', Mock(side_effect=gate.BatchPrivacyBlocked('synthetic')))
+    assert send(http, recording(tmp_path, BEFORE), conversation_id='gone').status_code == 202
+    assert not state['stored'] and state['staged']
 
 
 @pytest.mark.parametrize(
@@ -107,35 +131,28 @@ def test_the_phone_retries_when_the_original_cannot_be_stored(owner, tmp_path, m
     assert not state['staged']
 
 
-def test_the_clock_clamp_switch_does_not_matter(owner, tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    'names',
+    [
+        [],
+        ['audio_omi_opus_16000_1_fs320_1798000000.bin'],
+        ['audio_omi_opus_16000_1_fs320_clkea_1600000000.bin'],
+        ['audio_omi_opus_16000_1_fs320_clkea_1798000000.wav'],
+        ['../audio_omi_opus_16000_1_fs320_clkea_1798000000.bin'],
+        ['audio_omi_opus_16000_1_fs320_clkea_1798000000.bin'] * 2,
+    ],
+)
+def test_other_names_are_left_to_the_ordinary_upload(names):
+    assert gate.estimated_starts(names) == []
+
+
+def test_no_custody_is_opened_that_would_ask_for_the_file_again(owner, tmp_path, monkeypatch):
+    """The custody wrapper turns a 200 without a durable append into a 503, which the phone would retry forever."""
     http, state = owner
-    monkeypatch.setenv('SYNC_FUTURE_CAPTURE_CLAMP_ENABLED', 'false')
-    assert send(http, recording(tmp_path, BEFORE)).status_code == 200
-    assert state['stored'] and not state['staged']
-
-
-def test_an_ordinary_upload_reads_nothing_more():
-    assert not gate.may_predate_connection(['audio_omi_opus_16000_1_fs320_1798000000.bin'], ConversationSource.omi)
-    assert not gate.may_predate_connection([], ConversationSource.omi)
-    assert not gate.may_predate_connection(
-        ['audio_omi_opus_16000_1_fs320_clkea_1600000000.bin'], ConversationSource.omi
-    )
-
-
-def test_the_custody_wrapper_does_not_ask_for_the_file_again(owner, tmp_path, monkeypatch):
-    """The wrapper turns a 200 without a durable append into a 503, which the phone would retry forever."""
-    http, state = owner
-    lease, finished = router.custody_lease, Mock()
+    lease, begin = router.custody_lease, Mock(return_value=True)
     monkeypatch.setattr(lease.lease, 'token_lease_mode', lambda: 'on')
     monkeypatch.setattr(lease.lease, 'token_lease_serving', lambda uid: True)
     monkeypatch.setattr(lease.record_custody_append, 'resolve_target', lambda *a: 'conversation')
-    monkeypatch.setattr(lease.record_custody_append, 'begin', lambda *a: True)
-    monkeypatch.setattr(lease.record_custody_append, 'finish', finished)
-    path = recording(tmp_path, BEFORE)
-    response = http.post(
-        '/v2/sync-local-files',
-        params={'recording_session_id': 'session'},
-        files=[('files', (path.name, path.read_bytes(), 'application/octet-stream'))],
-    )
-    assert response.status_code == 200, response.text
-    assert state['stored'] and finished.call_args.kwargs['accepted'] is False
+    monkeypatch.setattr(lease.record_custody_append, 'begin', begin)
+    assert send(http, recording(tmp_path, BEFORE), recording_session_id='session').status_code == 200
+    assert state['stored'] and not begin.called
