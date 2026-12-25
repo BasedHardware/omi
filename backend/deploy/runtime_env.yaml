@@ -4253,6 +4253,18 @@ environments:
             SCREEN_FRAME_SIGNING_SECRET:
               secret: SCREEN_FRAME_SIGNING_SECRET
               version: latest
+            GOOGLE_TASKS_CLIENT_ID:
+              secret: GOOGLE_TASKS_CLIENT_ID
+              version: latest
+            GOOGLE_TASKS_CLIENT_SECRET:
+              secret: GOOGLE_TASKS_CLIENT_SECRET
+              version: latest
+            ASANA_CLIENT_ID:
+              secret: ASANA_CLIENT_ID
+              version: latest
+            ASANA_CLIENT_SECRET:
+              secret: ASANA_CLIENT_SECRET
+              version: latest
             SUPERWALL_CUSTOM_STORE_API_KEY:
               secret: SUPERWALL_CUSTOM_STORE_API_KEY
               version: '1'
@@ -5063,6 +5075,18 @@ environments:
             GOOGLE_MAPS_API_KEY:
               secret: GOOGLE_MAPS_API_KEY
               version: latest
+            GOOGLE_TASKS_CLIENT_ID:
+              secret: GOOGLE_TASKS_CLIENT_ID
+              version: latest
+            GOOGLE_TASKS_CLIENT_SECRET:
+              secret: GOOGLE_TASKS_CLIENT_SECRET
+              version: latest
+            ASANA_CLIENT_ID:
+              secret: ASANA_CLIENT_ID
+              version: latest
+            ASANA_CLIENT_SECRET:
+              secret: ASANA_CLIENT_SECRET
+              version: latest
             RECORD_WAL_RETAIN_ORIGINAL_OWNER_KEY:
               secret: RECORD_WAL_ROLLOVER_S1_OWNER_KEY
               version: '2'
@@ -5831,6 +5855,18 @@ environments:
             OMI_LLM_GATEWAY_SERVICE_TOKEN:
               secret: OMI_LLM_GATEWAY_SERVICE_TOKEN
               version: latest
+            GOOGLE_TASKS_CLIENT_ID:
+              secret: GOOGLE_TASKS_CLIENT_ID
+              version: latest
+            GOOGLE_TASKS_CLIENT_SECRET:
+              secret: GOOGLE_TASKS_CLIENT_SECRET
+              version: latest
+            ASANA_CLIENT_ID:
+              secret: ASANA_CLIENT_ID
+              version: latest
+            ASANA_CLIENT_SECRET:
+              secret: ASANA_CLIENT_SECRET
+              version: latest
             GO_BATCH_SESSION_EDGE_KEY:
               secret: go-batch-session-edge-key
               version: '1'
@@ -6530,6 +6566,18 @@ environments:
               version: latest
             MEMORY_V3_CURSOR_SECRET:
               secret: MEMORY_V3_CURSOR_SECRET
+              version: latest
+            GOOGLE_TASKS_CLIENT_ID:
+              secret: GOOGLE_TASKS_CLIENT_ID
+              version: latest
+            GOOGLE_TASKS_CLIENT_SECRET:
+              secret: GOOGLE_TASKS_CLIENT_SECRET
+              version: latest
+            ASANA_CLIENT_ID:
+              secret: ASANA_CLIENT_ID
+              version: latest
+            ASANA_CLIENT_SECRET:
+              secret: ASANA_CLIENT_SECRET
               version: latest
             SUPERWALL_CUSTOM_STORE_API_KEY:
               secret: SUPERWALL_CUSTOM_STORE_API_KEY
