@@ -586,6 +586,10 @@ INVENTORY: dict[str, Writer] = {
         NOT_LIVE,
         "Writes repair cursors and prunes custody receipts. 'deleted' is a progress-dict key (:1158). Discovery filters status=='completed' (:300).",
     ),
+    'backend/utils/conversations/action_item_identity.py::_user_state': _writer(
+        NOT_LIVE,
+        "A pure helper with no I/O. It returns the task fields a regenerated task row keeps. 'status' is a task field.",
+    ),
     'backend/utils/conversations/demand_processing.py::process_recent': _writer(
         NOT_LIVE,
         'A Redis rate key (demand_processing.py:324) and response dicts.',

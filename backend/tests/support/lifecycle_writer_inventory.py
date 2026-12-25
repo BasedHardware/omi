@@ -532,6 +532,15 @@ FIELD_SITES = {
             ),
         ),
     ],
+    # Task row fields a regenerated task keeps; never a conversation row.
+    'utils/conversations/action_item_identity.py': [
+        (
+            '_user_state',
+            'status',
+            "status; literal aliases=[('status', ('active', 'completed'))]",
+            ('completed', 'completed_at', 'status'),
+        )
+    ],
     'utils/conversations/historical_batch.py': [
         ('stamp_batch', 'summary_due_at', 'None', ('processing_tier', 'summary_due_at', 'terminal_no_derived_effects')),
         (
