@@ -279,6 +279,7 @@ struct SettingsContentView: View {
   /// read it. A failed save puts the toggle back; see `updateDailySummarySettings(enabled:)`.
   @State var savedDailySummaryEnabled: Bool?
   @State var dailySummaryEnabledError: String?
+  @State var dailySummaryEnabledSaving = false
   @State var dailySummaryHour: Int = 22
   @State var dailySummaryDepth: DailySummaryDepth = .brief
   @State var savedDailySummaryDepth: DailySummaryDepth = .brief
@@ -301,6 +302,7 @@ struct SettingsContentView: View {
   @State var recordingPermissionEnabled: Bool = false
   @State var savedRecordingPermissionEnabled: Bool?
   @State var recordingPermissionError: String?
+  @State var recordingPermissionSaving = false
   @State var privateCloudSyncSetting = PrivateCloudSyncSetting()
   @State var privateCloudSyncAuthorization: RuntimeOwnerAuthorizationSnapshot?
   @State var isTrackingExpanded: Bool = false

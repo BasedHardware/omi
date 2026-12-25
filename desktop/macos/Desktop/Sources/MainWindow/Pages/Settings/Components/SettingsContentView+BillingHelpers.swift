@@ -913,25 +913,20 @@ extension SettingsContentView {
         async let dailySummaryTask = APIClient.shared.getDailySummarySettings()
         async let notificationsReconcile: Void = NotificationSettingsSyncCoordinator.shared.reconcile()
         async let languageTask = APIClient.shared.getUserLanguage()
-        async let recordingTask = APIClient.shared.getRecordingPermission()
         async let transcriptionTask = APIClient.shared.getTranscriptionPreferences()
 
         // Sync assistant settings from server in parallel
         async let assistantSyncTask: () = SettingsSyncManager.shared.syncFromServer()
 
-        let (dailySummary, _, language, recording, transcription, _) = try await (
+        let (dailySummary, _, language, transcription, _) = try await (
           dailySummaryTask,
           notificationsReconcile,
           languageTask,
-          recordingTask,
           transcriptionTask,
           assistantSyncTask
         )
 
         await MainActor.run {
-          dailySummaryEnabled = dailySummary.enabled
-          savedDailySummaryEnabled = dailySummary.enabled
-          dailySummaryEnabledError = nil
           dailySummaryHour = dailySummary.hour
           if dailySummaryDepthRevision == dailySummaryDepthRevisionAtLoadStart {
             savedDailySummaryDepth = dailySummary.depth
@@ -944,9 +939,6 @@ extension SettingsContentView {
           notificationsEnabled = NotificationService.areNotificationsEnabled()
           notificationFrequency = NotificationService.currentFrequencyLevel()
           userLanguage = language.language
-          recordingPermissionEnabled = recording.enabled
-          savedRecordingPermissionEnabled = recording.enabled
-          recordingPermissionError = nil
           singleLanguageMode = transcription.singleLanguageMode
           // Do not let a GET that began before a local/PATCH mutation overwrite
           // the newer vocabulary when it finally completes.
@@ -984,8 +976,6 @@ extension SettingsContentView {
       } catch {
         logError("Failed to load backend settings", error: error)
         await MainActor.run {
-          if savedDailySummaryEnabled == nil { dailySummaryEnabledError = "Couldn't load this setting." }
-          if savedRecordingPermissionEnabled == nil { recordingPermissionError = "Couldn't load this setting." }
           isLoadingSettings = false
         }
       }
