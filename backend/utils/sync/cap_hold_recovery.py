@@ -377,6 +377,7 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
                             'response': _stored(response),
                             'seconds': intent['seconds'] if ok else 0,
                             'has_content': bool(ok),
+                            **({'playback_unsaved': True} if outcome.get('playback_unsaved') else {}),
                         }
                         if not await save_receipt(name, receipt):
                             return False
@@ -411,7 +412,7 @@ async def _recover_row(uid: str, snapshot: Any, row: dict[str, Any]) -> bool:
         if pending:
             return False
         failed = any(r.get('state') == 'failed_reconciliation' for r in receipts.values())
-        retained = failed or any(r.get('reconciled_ingested') for r in receipts.values())
+        retained = failed or any(r.get('reconciled_ingested') or r.get('playback_unsaved') for r in receipts.values())
         saved = await _save(
             uid,
             snapshot,

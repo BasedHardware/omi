@@ -42,6 +42,7 @@ from database._client import (
 )
 from database.firestore_transaction_retry import FirestoreContentionExhausted
 from pydub import AudioSegment
+from utils.batch_pipeline.projection import projection_exception_transient
 from utils.sync import cap_recovery_provider
 from utils.sync import conversation_turn as conversation_turn_lease
 from database import conversations as conversations_db
@@ -152,7 +153,8 @@ from utils.sync.telemetry import bounded_sync_language as _bounded_retry_languag
 from utils.sync.telemetry import bounded_sync_model as _bounded_sync_model
 from utils.sync.telemetry import bounded_sync_phase as _bounded_sync_phase
 from utils.sync.size_telemetry import size_fields, with_size_attribution
-from utils.sync.merge_audio import store_partial_merge_survivor_audio, store_intake_audio, store_sync_audio_chunk
+from utils.sync.merge_audio import StoreRetryable, store_partial_merge_survivor_audio, store_intake_audio
+from utils.sync.merge_audio import store_sync_audio_chunk
 from utils.sync.assignment import fragment_rule
 from utils.sync.speaker_identity import PersonEmbeddingsCache, SpeakerIdentityDependencies
 from utils.sync.speaker_identity import build_person_embeddings_cache as _build_person_embeddings_cache
@@ -1290,6 +1292,9 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
             if (person_embeddings_cache or private_cloud_sync_enabled or sync_enabled_for(uid))
             else None
         )
+        if cap_recovery and private_cloud_sync_enabled and not audio_bytes:
+            # Finishing this piece erases the held copy, so its playback cannot be skipped like a live upload's.
+            raise StoreRetryable('held piece audio unavailable')
         try:
             transcript_segments, segment_end_timestamp = _assign_segment_speakers(
                 uid,
@@ -1427,6 +1432,12 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
             phase = 'finalize'
 
         conversation_id = assigned['id']
+        playback_segments, playback_total = survivors, len(transcript_segments)
+        if cap_recovery and not survivors and cap_recovery_checkpoint is not None:
+            # A replay: its words landed with an earlier attempt whose upload may have failed.
+            owed = cap_recovery_checkpoint.get('playback') or []
+            playback_segments = incoming['transcript_segments'] if owed is True else owed
+            playback_total = len(playback_segments) + (owed is not True)
         complete_sync_intake(
             uid=uid,
             assigned=assigned,
@@ -1435,15 +1446,15 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
             response=response,
             lock=lock,
             language=language,
-            audio_enabled=bool(private_cloud_sync_enabled and survivors),
+            audio_enabled=bool(private_cloud_sync_enabled and playback_segments),
             store_audio=partial(
                 _store_intake_audio,
                 uid,
                 timestamp,
                 audio_bytes,
                 data_protection_level,
-                survivors,
-                len(transcript_segments),
+                playback_segments,
+                playback_total,
                 private_cloud_sync_enabled,
                 # Retained audio persists its server-clock playback start (the
                 # stored pair's basis, including its clamp to now) beside the
@@ -1451,6 +1462,7 @@ def process_segment(  # pyright: ignore[reportGeneralTypeIssues] — segment pip
                 # offsets stay truthful for skewed captures.
                 playback_start=clamp_capture_time(timestamp - capture_time_offset, allow_early_clamp=False),
                 playback_clock_offset=capture_time_offset,
+                retry_on=partial(_held_playback_retry, deferred_outcome) if cap_recovery else None,
             ),
             finish=finish_sync_segment,
             mark_finalize=mark_finalize,
@@ -1670,6 +1682,15 @@ def _wav_bytes_to_pcm16_16k(audio_bytes: Optional[bytes]) -> Optional[bytes]:
     return seg.raw_data
 
 
+def _held_playback_retry(outcome: Optional[dict], error: BaseException) -> bool:
+    """Recovery erases the held audio next: retry a passing failure, and mark a lasting one so the hold is kept."""
+    if projection_exception_transient(error):
+        return True
+    if outcome is not None:
+        outcome['playback_unsaved'] = True
+    return False
+
+
 def _store_intake_audio(
     uid: str,
     timestamp: float,
@@ -1682,6 +1703,7 @@ def _store_intake_audio(
     *,
     playback_start: Optional[float] = None,
     playback_clock_offset: float = 0.0,
+    retry_on: Optional[Callable[[BaseException], bool]] = None,
 ) -> None:
     store_intake_audio(
         uid,
@@ -1696,6 +1718,7 @@ def _store_intake_audio(
         playback_clock_offset=playback_clock_offset,
         store_full=_store_sync_audio_chunk,
         store_partial=store_partial_merge_survivor_audio,
+        retry_on=retry_on,
     )
 
 
@@ -1706,8 +1729,9 @@ def _store_sync_audio_chunk(
     audio_bytes: Optional[bytes],
     data_protection_level: Optional[str],
     playback_start: Optional[float] = None,
+    retry_on: Optional[Callable[[BaseException], bool]] = None,
 ):
-    """Reuse stable private-cloud chunk naming; audio storage remains best-effort."""
+    """Reuse stable private-cloud chunk naming; audio storage is best-effort unless ``retry_on`` claims the error."""
     store_sync_audio_chunk(
         uid,
         conversation_id,
@@ -1717,6 +1741,7 @@ def _store_sync_audio_chunk(
         playback_start=playback_start,
         decode_audio=_wav_bytes_to_pcm16_16k,
         upload_audio=upload_audio_chunk,
+        retry_on=retry_on,
     )
 
 
