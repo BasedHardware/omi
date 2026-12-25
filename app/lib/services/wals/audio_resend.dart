@@ -154,7 +154,6 @@ class AudioResend {
       if (windows.isNotEmpty) {
         final copies = await ledger.copies(owner, resendSpans(windows));
         final matched = await compute(matchResend, (windows, copies));
-        if (!current()) return null;
         // Counted before anything is sent, so the server knows what a phone still has. Only a count: a miss is fine.
         await _api.held(page, matched.length, matched.fold(0, (sum, stretch) => sum + stretch.heldSeconds), current);
         found.addAll(matched.where((stretch) => stretch.files.length <= maxFiles && stretch.bytes <= maxBytes));
