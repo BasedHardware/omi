@@ -146,8 +146,8 @@ let reconciling: Promise<void> = Promise.resolve()
 let readyFor: string | null = null
 const readyWaiters = new Set<() => void>()
 
-/** True once local data belongs to `uid`. Until then no session for `uid` may reach the
- *  main process: its jobs would work on the previous account's rows. */
+/** True once local data is set up for `uid`. Its session is handed to the main process
+ *  only after that. */
 export function accountReady(uid: string): boolean {
   return readyFor === uid
 }

@@ -115,6 +115,15 @@ describe('forgetAccount', () => {
     expect(h.persistFocusSession).not.toHaveBeenCalled()
   })
 
+  it('clears an error pause', async () => {
+    h.analyzeScreenshot.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(verdict())
+    const a = new FocusAssistant()
+    await a.analyze(frame())
+    a.forgetAccount()
+    await a.analyze(frame({ id: 2 }))
+    expect(h.analyzeScreenshot).toHaveBeenCalledTimes(2)
+  })
+
   it('sends nothing when the session changed while the context was read', async () => {
     h.loadFocusContext.mockImplementationOnce(async () => {
       h.epoch++
