@@ -1477,12 +1477,17 @@ async def auth_callback(
         # Get user's repositories
         repos = github_client.list_user_repos(access_token)
 
+        # Signing in again keeps the chosen repository while the account can still see it.
+        selected_repo = (existing_user or {}).get("selected_repo")
+        if not any(repo["full_name"] == selected_repo for repo in repos):
+            selected_repo = repos[0]["full_name"] if repos else None
+
         # Save user data
         SimpleUserStorage.save_user(
             uid=uid,
             access_token=access_token,
             github_username=github_username,
-            selected_repo=repos[0]["full_name"] if repos else None,
+            selected_repo=selected_repo,
             available_repos=repos
         )
 

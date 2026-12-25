@@ -308,6 +308,16 @@ class RealStorageTests(unittest.TestCase):
         self.assertEqual(self.refresh(), {"success": True, "lists_count": 2})
         self.assertEqual(self.storage.users["u1"]["timezone"], "America/Los_Angeles")
 
+    def test_signing_in_again_keeps_the_chosen_list_and_time_zone(self):
+        self.sign_in()
+        self.storage.users["u1"].update(selected_list="l2", timezone="Europe/Berlin")
+        self.sign_in()
+        user = self.storage.users["u1"]
+        self.assertEqual((user["selected_list"], user["timezone"]), ("l2", "Europe/Berlin"))
+
+        self.sign_in(get_all_lists=Mock(return_value=self.LISTS[:1]))
+        self.assertEqual(self.storage.users["u1"]["selected_list"], "l1")
+
     def test_failed_refresh_keeps_the_stored_lists(self):
         self.sign_in()
         for method in ("get_workspaces", "get_all_lists"):

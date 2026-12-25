@@ -588,13 +588,18 @@ async def auth_callback(
 
         cookie_val = session_value(uid)
 
+        # Signing in again keeps the chosen default while the workspace still has it.
+        selected_channel = existing_user.get("selected_channel") if isinstance(existing_user, dict) else None
+        if not any(ch["id"] == selected_channel for ch in channels):
+            selected_channel = channels[0]["id"] if channels else None
+
         # Save user data
         SimpleUserStorage.save_user(
             uid=uid,
             access_token=access_token,
             team_id=team_id,
             team_name=team_name,
-            selected_channel=channels[0]["id"] if channels else None,
+            selected_channel=selected_channel,
             available_channels=channels
         )
         

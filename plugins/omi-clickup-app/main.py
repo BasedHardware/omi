@@ -635,17 +635,23 @@ async def auth_callback(
 
         cookie_val = session_value(uid)
 
+        # Signing in again keeps the chosen list while the workspace still has it, and the time zone.
+        stored = existing_user if isinstance(existing_user, dict) else {}
+        selected_list = stored.get("selected_list")
+        if not any(lst["id"] == selected_list for lst in lists):
+            selected_list = lists[0]["id"] if lists else None
+
         # Save user data (default to America/Los_Angeles timezone)
         SimpleUserStorage.save_user(
             uid=uid,
             access_token=access_token,
             team_id=team_id,
             team_name=team_name,
-            selected_list=lists[0]["id"] if lists else None,
+            selected_list=selected_list,
             available_workspaces=workspaces,
             available_lists=lists,
             available_members=members,
-            timezone="America/Los_Angeles",  # Default timezone
+            timezone=stored.get("timezone") or "America/Los_Angeles",  # Default timezone
             clickup_user_id=clickup_user_id or None,
         )
 
