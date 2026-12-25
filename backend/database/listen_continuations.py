@@ -9,6 +9,7 @@ from typing import Any, Iterable, Mapping
 from google.cloud import firestore
 
 from database._client import get_firestore_client
+from database.conversation_tombstones import COLLECTION as TOMBSTONES
 from utils.conversations.recorded_time import recorded_end
 from database.document_ids import calendar_meeting_doc_id
 from utils.observability.fallback import record_fallback
@@ -141,7 +142,9 @@ def resolve_live_continuation(
             retired = None
             if isinstance(cid, str) and isinstance(sid, str):
                 ref = user.collection('conversations').document(cid)
-                row = ref.get(transaction=transaction).to_dict() or {}
+                # A delete writes its marker before the row says so. Speech added there would go with it.
+                gone = user.collection(TOMBSTONES).document(cid).get(transaction=transaction).exists
+                row = {} if gone else ref.get(transaction=transaction).to_dict() or {}
                 row = hydrate(ref, row)
                 if resumable_continuation(
                     row,
