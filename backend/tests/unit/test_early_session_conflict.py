@@ -40,6 +40,7 @@ from tests.unit.test_sync_capture_time_skew import (  # noqa: F401  (pytest fixt
     client,  # pyright: ignore[reportUnusedImport]
 )
 from utils.batch_pipeline import early_session_conflict as early, go_session, go_session_intake, intake, live_upload
+from utils.batch_pipeline import record_wal_device_shadow
 from utils.sync import content_id, receipt_clock
 from utils.sync.capture_manifest import issue_capture_manifest
 from utils.sync.content_id import sync_content_id_from_claims
@@ -615,7 +616,7 @@ def test_a_refusal_is_not_remembered_when_the_conversation_changes(send, change,
 def test_a_changed_device_id_always_reaches_the_step_that_saves_its_audio(send, monkeypatch):
     """#29935 saves the refused file at this call, before the session check."""
     step = AsyncMock()
-    monkeypatch.setattr(live_upload.record_wal_device_shadow, 'observe', step)
+    monkeypatch.setattr(record_wal_device_shadow, 'observe', step)
     assert send(CASES['session_mismatch'], switch=True).outcome == HIT
     step.assert_not_awaited()
     # The recording id is bound to an earlier conversation and is this conversation's own origin.
