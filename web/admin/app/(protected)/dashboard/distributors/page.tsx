@@ -158,6 +158,7 @@ function renderFormFields(
             setFormData({
               ...formData,
               locationId: value === "_none" ? "" : value,
+              locationName: locations.find((l) => l.id === value)?.name || "",
             })
           }
         >
@@ -166,6 +167,12 @@ function renderFormFields(
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="_none">No warehouse assigned</SelectItem>
+            {formData.locationId &&
+              !locations.some((loc) => loc.id === formData.locationId) && (
+                <SelectItem value={formData.locationId}>
+                  {formData.locationName || formData.locationId}
+                </SelectItem>
+              )}
             {locations.map((loc) => (
               <SelectItem key={loc.id} value={loc.id}>
                 {loc.name}
@@ -217,13 +224,7 @@ export default function DistributorsPage() {
     e.preventDefault();
     setIsSubmitting(true);
     try {
-      const selectedLocation = locations.find(
-        (l) => l.id === formData.locationId
-      );
-      await createDistributor({
-        ...formData,
-        locationName: selectedLocation?.name || "",
-      });
+      await createDistributor(formData);
       setIsCreateDialogOpen(false);
       setFormData({ ...emptyForm });
       toast({
@@ -247,14 +248,7 @@ export default function DistributorsPage() {
     if (!editingId) return;
     setIsSubmitting(true);
     try {
-      const selectedLocation = locations.find(
-        (l) => l.id === formData.locationId
-      );
-      await updateDistributor({
-        id: editingId,
-        ...formData,
-        locationName: selectedLocation?.name || "",
-      });
+      await updateDistributor({ id: editingId, ...formData });
       setIsEditDialogOpen(false);
       setEditingId(null);
       setFormData({ ...emptyForm });
