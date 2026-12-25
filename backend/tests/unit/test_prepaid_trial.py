@@ -11,6 +11,7 @@ import stripe
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from config import pro_referral
 from tests.unit.fixtures.subscription_mutation import subscription_locks  # noqa: F401
 from tests.unit.test_prepaid_code_redemption import DAY, MONTHLY, NOW, UID, world  # noqa: F401
 from tests.unit.test_shopify_prepaid_grants import UID as BUYER, _one_grant, env  # noqa: F401
@@ -71,6 +72,30 @@ def trial(world, monkeypatch, subscription_locks):
     world.stripe.Subscription.retrieve = Mock(side_effect=retrieve)
     world.stripe.Subscription.modify = world.stop
     return world
+
+
+@pytest.mark.parametrize('provider', ['shopify', 'stripe'])
+@pytest.mark.parametrize('pair', [f'{BUYER},{UID}', 'other,pair', ''])
+def test_prepaid_trial_admission_with_referral(provider, pair, trial, env, monkeypatch):
+    monkeypatch.setenv('PRO_REFERRAL_QA_UIDS', pair)
+    trial.row = Subscription()
+    patch, _ = pro_referral.credit_patch({}, NOW - 60, 'friend')
+    if provider == 'shopify':
+        trial.live['metadata']['uid'] = BUYER
+        user = env.store.rows['users', BUYER]
+        user.update(patch, stripe_customer_id=trial.customer_id)
+        token, _ = _one_grant(env)
+        grants.claim_with_token(BUYER, token)
+        assert 0 < user[pro_referral.CREDIT]['seconds'] <= pro_referral.MONTH - 60
+    else:
+        monkeypatch.setattr(
+            codes.users_db,
+            'get_existing_user_subscription_and_fields',
+            lambda uid, fields: (trial.row, {key: patch[key] for key in fields if key in patch}),
+        )
+        assert codes.redeem_prepaid_code(UID, CODE)['status'] == 'redeemed'
+    assert trial.live['cancel_at'] == END
+    trial.stop.assert_called_once()
 
 
 def test_prepaid_trial_code_replay_preserves_term(trial):

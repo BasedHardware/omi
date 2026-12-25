@@ -20,7 +20,7 @@ import stripe
 import database.play_subscriptions as play_db
 import database.users as users_db
 from config import play_billing as config
-from config import prepaid_code_redeem as prepaid_code_config
+from config import prepaid_code_redeem as prepaid_code_config, pro_referral
 from config.subscription_promo import promo_subscription_payload
 from database import action_items as action_items_db, conversations as conversations_db, memories as memories_db
 from database import redis_db
@@ -266,7 +266,9 @@ def _revoke(uid: str, token_hash: str) -> bool:
     current = users_db.get_user_subscription(uid)
     if getattr(current, 'provider', None) != 'play':
         return False
-    promo_payload = promo_subscription_payload(users_db.get_user_subscription_promo(uid))
+    promo_payload = promo_subscription_payload(
+        pro_referral.commercial_fallback(users_db.get_user_subscription_promo(uid))
+    )
     fallback = (
         Subscription(**promo_payload, limits=get_plan_limits(PlanType(promo_payload['plan'])))
         if promo_payload is not None

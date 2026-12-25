@@ -18,7 +18,7 @@ from typing import Optional
 
 import stripe
 
-from config import prepaid_code_redeem as prepaid_config
+from config import prepaid_code_redeem as prepaid_config, pro_referral
 from config.subscription_promo import PROMO_FIELD, promo_subscription_payload
 from database import promotion_redemptions as redemptions_db
 from database import play_subscriptions as play_subscriptions_db
@@ -152,7 +152,8 @@ def _play_live(uid: str):
     if subscription_mutation.trial_overlap_enabled(uid):
         fields = (*fields, PROMO_FIELD)
     current, play_fields = users_db.get_existing_user_subscription_and_fields(uid, fields)
-    if promo_subscription_payload(play_fields.pop(PROMO_FIELD, None)):
+    existing = pro_referral.commercial_fallback(play_fields.pop(PROMO_FIELD, None))
+    if promo_subscription_payload(existing):
         return True, current
     if play_stripe_guard.live_play_row(current):
         return True, current

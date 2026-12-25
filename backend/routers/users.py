@@ -35,6 +35,8 @@ from database import (
     rpc_deadline,
     users as users_db,
 )
+from config import pro_referral
+from utils import referrals
 import database.device_pairing_state as device_pairing_state_db
 from database.pendant_journal_erasure import revoke_journal_recordings
 from database.account_deletion_marker import account_deletion_blocks_user_work
@@ -124,6 +126,7 @@ from models.users import (
     PhoneCallQuota,
     LocationContextConsentResponse,
     LocationContextConsentUpdate,
+    billing_view,
 )
 from utils.phone_calls import get_quota_snapshot as get_phone_call_quota_snapshot
 from utils.default_summary_template import DEFAULT_SUMMARY_APP_ID, default_summary_app
@@ -173,7 +176,7 @@ from database import (
     speaker_evidence_verification as evidence_verification,
 )
 from database.speaker_evidence_verification import observe_sweep
-from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking
+from utils.executors import db_executor, erasure_executor, llm_executor, run_blocking, start_background_task
 from utils.hidden_paywall_signups import start_hidden_signup_check
 from utils.http_client import UnsafeWebhookURLError, safe_request_target
 from utils.log_sanitizer import sanitize
@@ -1355,8 +1358,6 @@ async def get_user_subscription_endpoint(
         fallback_mode='unknown',
     )
     await attach_subscription_batch_held_audio(response, uid, already_read, budget)
-    if response.subscription.plan != PlanType.basic or not response.available_plans:
-        return response
 
     async def localized():
         result = response.model_copy(deep=True)
@@ -1365,7 +1366,16 @@ async def get_user_subscription_endpoint(
         )
         return result
 
-    return await run_billing_read(budget, localized, on_exhaustion=lambda: response)
+    if response.subscription.plan == PlanType.basic and response.available_plans:
+        response = await run_billing_read(budget, localized, on_exhaustion=lambda: response)
+
+    # Schedule once, after all billing reads. Any award appears on the next refresh.
+    if 'referral_settled_id' in already_read:
+        start_background_task(
+            referrals.reconcile(uid, already_read['referral_settled_id']),
+            name='referral_reconciliation',
+        )
+    return response
 
 
 async def _get_user_subscription(
@@ -1382,7 +1392,9 @@ async def _get_user_subscription(
         response = await _user_subscription_response(
             uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
         )
-        if await _auto_claim_shopify_grant(uid, response):
+        billing = already_read.pop('billing_subscription', None)
+        checkout = response.model_copy(update={'subscription': billing}) if billing else response
+        if await _auto_claim_shopify_grant(uid, checkout):
             already_read.clear()
             response = await _user_subscription_response(
                 uid, x_app_platform, x_app_version, already_read, request.headers.get('X-Omi-Plan-Identity')
@@ -1647,11 +1659,19 @@ async def _user_subscription_response(
     # First, reconcile any "basic but actually unlimited" inconsistencies against Stripe once.
     is_mobile = x_app_platform in ('ios', 'android')
     raw_subscription = await read_billing_db(get_user_subscription, uid)
-    stripe_snapshot = {} if is_mobile else None
+    stripe_snapshot = {} if is_mobile or pro_referral.enabled(uid) else None
     await reconcile_basic_plan_with_stripe(uid, raw_subscription, stripe_snapshot=stripe_snapshot)
+
+    if pro_referral.enabled(uid):
+        snapshot = stripe_snapshot or {}
+        already_read['referral_settled_id'] = (
+            snapshot.get('id') if snapshot.get('status') in stripe_utils.TERMINAL_SUBSCRIPTION_STATUSES else None
+        )
 
     # Then re-evaluate using our normal "valid subscription" semantics.
     subscription = await read_billing_db(get_user_valid_subscription, uid)
+    if (billing := billing_view(subscription)) is not subscription:
+        already_read['billing_subscription'] = billing
     # A copy: this object is remapped below for legacy clients (operator -> unlimited,
     # wire_plan_for_client), and the allowance must be resolved for the plan that is
     # actually subscribed, not the one the client is shown.
@@ -1777,7 +1797,7 @@ async def _user_subscription_response(
 
     show_subscription_ui = not await read_billing_db(should_hide_subscription_ui, uid, x_app_platform, x_app_version)
     # Read from the true plan, before the client remap below.
-    trial_eligible = subscription.plan == PlanType.basic and await read_billing_db(_never_subscribed, uid)
+    trial_eligible = billing_view(subscription).plan == PlanType.basic and await read_billing_db(_never_subscribed, uid)
 
     # Phone-call feature access + monthly free-tier usage snapshot.
     phone_quota_snapshot = await read_billing_db(get_phone_call_quota_snapshot, uid)

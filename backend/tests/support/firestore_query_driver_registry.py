@@ -2049,6 +2049,14 @@ _add(
 )
 _add(DriverEntry('database.conversations.get_in_progress_conversation', base={'uid': UID}))
 _add(DriverEntry('database.conversations.get_last_completed_conversation', base={'uid': UID}))
+_add(
+    DriverEntry(
+        'database.referrals.recent_speech',
+        base={'friend': UID},
+        setup=_seed(f'users/{UID}', {'referral': {'cursor': [T0, 'row-16']}}),
+        patchers=(_stub('database.referrals.account_deletion_blocks_user_work', False),),
+    )
+)
 _add(DriverEntry('database.conversations.get_processing_conversations', base={'uid': UID}))
 _add(
     DriverEntry(

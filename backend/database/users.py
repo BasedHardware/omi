@@ -4,6 +4,7 @@ from database.people_projection import project_people
 from config.account_cloud_sync import account_cloud_sync_setting
 from config.refactor_modes import serving_for
 from config.plan_catalog import PAID_PLAN_IDS
+from config import pro_referral
 from config.subscription_promo import (
     PROMO_FIELD,
     effective_promo_subscription_payload,
@@ -2252,13 +2253,16 @@ def update_user_subscription(
     guard = check_stripe_write if expected_stripe_grace is not None or stripe_write is not None else None
     invalidate_subscription(uid)
     try:
-        if not (feature_enabled or guard or checkout_token or go_paid_release.above_free(subscription_data_to_store)):
+        paid = go_paid_release.above_free(subscription_data_to_store)
+        if not (feature_enabled or guard or checkout_token or paid):
             user_ref.update({'subscription': subscription_data_to_store})
             return None
 
         @transactional
         def apply_paid_subscription(transaction):
             fields = ['subscription']
+            if paid:
+                fields.extend([PROMO_FIELD, pro_referral.CREDIT])
             if stripe_write is not None:
                 fields.extend([STRIPE_RENEWAL_FIELD, 'stripe_customer_id'])
             if checkout_token:
@@ -2274,6 +2278,13 @@ def update_user_subscription(
             stored = data.get('subscription')
             if guard is not None and (refusal := guard(transaction, data)) is not None:
                 return refusal
+            credit_patch = (
+                pro_referral.pause_patch(
+                    data, subscription_data_to_store, int(datetime.now(timezone.utc).timestamp()), payment_status
+                )
+                if paid
+                else {}
+            )
             if stripe_write is not None and stripe_write.customer:
                 checkout_patch['stripe_customer_id'] = stripe_write.customer
             paid_patch = {}
@@ -2303,6 +2314,7 @@ def update_user_subscription(
                 {
                     'subscription': subscription_data_to_store,
                     **paid_patch,
+                    **credit_patch,
                     **trialing_patch,
                     **pending_patch,
                     **checkout_patch,
@@ -2632,7 +2644,10 @@ def _read_user_subscription_and_promo_uncached(
     user_doc = user_snapshot(uid, firestore_client or db, ['subscription', STRIPE_RENEWAL_FIELD, PROMO_FIELD])
     if user_doc.exists:
         user_data = user_doc.to_dict()
-        promo = normalize_subscription_promo(user_data.get(PROMO_FIELD))
+        raw_promo = user_data.get(PROMO_FIELD)
+        promo = normalize_subscription_promo(raw_promo)
+        if promo and raw_promo.get('source') == pro_referral.PROGRAM:
+            promo['source'] = pro_referral.PROGRAM
         if 'subscription' in user_data:
             sub_data = user_data['subscription']
             legacy_free_plan = isinstance(sub_data, dict) and sub_data.get('plan') == 'free'
@@ -2937,11 +2952,6 @@ def get_user_valid_subscription(
     quota must use that mode against the customer Firestore so a miss cannot
     stamp ``plan: basic`` onto a paying user.
     """
-    # Imported here, not at module scope: utils.subscription imports this module, and a
-    # module-level import back into it forms a cycle that makes utils.subscription raise
-    # ImportError whenever it is the first of the pair to be imported.
-    from utils.subscription import get_default_basic_subscription
-
     promo = None
     if provision:
         # Preserve monkeypatch hooks in unit tests that stub `get_user_subscription` without Firestore.
@@ -2957,14 +2967,29 @@ def get_user_valid_subscription(
             promo = extra.get(PROMO_FIELD)
         else:
             subscription = get_existing_user_subscription(uid, firestore_client=firestore_client)
-        if subscription is None:
-            subscription = get_default_basic_subscription()
+    return _valid_subscription(uid, subscription, promo)
 
-    if include_promotions and promo is not None:
+
+def _valid_subscription(
+    uid: str, subscription: Optional[Subscription], promo: Optional[dict]
+) -> Optional[Subscription]:
+    # Imported here, not at module scope: utils.subscription imports this module, and a
+    # module-level import back into it forms a cycle that makes utils.subscription raise
+    # ImportError whenever it is the first of the pair to be imported.
+    from utils.subscription import get_default_basic_subscription
+
+    if subscription is None:
+        subscription = get_default_basic_subscription()
+    if promo is not None:
         original = subscription.model_dump()
         projected = effective_promo_subscription_payload(original, promo)
         if projected != original:
-            subscription = parse_payload_strict(Subscription, projected, document_path=f'users/{uid}')
+            granted = parse_payload_strict(Subscription, projected, document_path=f'users/{uid}')
+            if pro_referral.commercial_fallback(promo) is None:
+                granted._without_referral = (
+                    _valid_subscription(uid, subscription, None) or get_default_basic_subscription()
+                )
+            subscription = granted
 
     # Basic (free) plans are only valid if their status is active.
     if subscription.plan == PlanType.basic:

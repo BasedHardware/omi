@@ -57,7 +57,7 @@ from routers import (
     people,
     users,
     support,
-    legacy_referral_links,
+    referrals,
     trends,
     sync,
     batch_pipeline,
@@ -240,7 +240,7 @@ ROUTER_MOUNTS: tuple[Mount, ...] = (
     Mount(integration),
     Mount(users, roles=API_WORKERS),  # Cloud Tasks: account-deletion wipes + conversation batch purges
     Mount(support),
-    Mount(legacy_referral_links),
+    Mount(referrals),
     Mount(csat),
     Mount(feedback_admin),
     Mount(email_preferences),

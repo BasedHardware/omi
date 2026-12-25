@@ -4,7 +4,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from routers.legacy_referral_links import router
+from routers.referrals import router
 
 
 @pytest.mark.parametrize('code', ['ref1.payload.signature', 'ref2.payload.signature', 'malformed'])

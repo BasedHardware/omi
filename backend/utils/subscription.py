@@ -44,7 +44,7 @@ from config.plan_catalog import (
     resolve_stripe_price_plan,
 )
 from models.stripe_subscription_write import StripeSubscriptionWrite
-from models.users import PlanType, SubscriptionStatus, Subscription, PlanLimits
+from models.users import PlanType, SubscriptionStatus, Subscription, PlanLimits, billing_view
 from utils.byok import get_byok_key, get_byok_uid, get_cached_byok_state, has_validated_byok_keys
 from utils.log_sanitizer import sanitize
 from utils.metrics import OMI_NEW_BUYER_CHECKOUT_REJECTED
@@ -1284,7 +1284,7 @@ def new_buyer_single_plan_violation(uid: str, target_price_id: Optional[str]) ->
         return None
     if _target_price_is_unlimited_v2(target_price_id):
         return None
-    subscription = users_db.get_user_valid_subscription(uid)
+    subscription = billing_view(users_db.get_user_valid_subscription(uid))
     if (
         subscription is not None
         and subscription.plan != PlanType.basic
@@ -1345,7 +1345,7 @@ def can_user_make_payment(uid: str, target_price_id: Optional[str] = None) -> Tu
     Returns:
         tuple: (can_pay: bool, reason: str)
     """
-    subscription = users_db.get_user_valid_subscription(uid)
+    subscription = billing_view(users_db.get_user_valid_subscription(uid))
     # A live Google Play subscription is managed in Play; never start a second (Stripe) one.
     if subscription is not None and subscription.provider == 'play' and is_paid_plan(subscription.plan):
         return False, "Your Omi Pro subscription is billed through Google Play. Manage it in the Play Store."
