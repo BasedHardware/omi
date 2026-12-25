@@ -275,8 +275,9 @@ export function useDeveloperSettings() {
   ) => {
     if (url === undefined) offAsked.current[type] = enabled ? undefined : Symbol('off');
     const off = offAsked.current[type];
+    const isCurrentSession = cacheSession();
     const save = (webhookSaves.current[type] ?? Promise.resolve()).then(() =>
-      saveWebhook(type, enabled, url, delay, off),
+      isCurrentSession() ? saveWebhook(type, enabled, url, delay, off) : undefined,
     );
     webhookSaves.current[type] = save;
     return save;

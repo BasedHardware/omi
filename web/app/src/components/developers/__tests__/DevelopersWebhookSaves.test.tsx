@@ -45,6 +45,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
   };
 });
 
+import { clearAllCache } from '@/lib/cache';
 import { DevelopersPage } from '@/components/developers/DevelopersPage';
 
 vi.stubGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} });
@@ -211,6 +212,19 @@ describe('Developers > saving webhooks', () => {
     expect(field('https://a.test/newer')).toBeInTheDocument();
     expect(field('https://b.test/typing')).toBeInTheDocument();
     expect(field('45')).toBeInTheDocument();
+  });
+
+  it('drops a save that still waits when the sign-in ends', async () => {
+    const input = field('https://a.test/old');
+    edit(input, 'https://a.test/new');
+    await act(async () => {
+      fireEvent.blur(input);
+      fireEvent.click(toggle(/conversation events webhook/i));
+    });
+    expect(server.waiting).toHaveLength(1);
+    clearAllCache();
+    await arriveAll();
+    expect(server.webhooks.memory_created.enabled).toBe(true);
   });
 
   it('does not hold up one webhook for another', async () => {
