@@ -6,7 +6,7 @@ readers that hold the row need no tombstone lookup. It erases nothing and never 
 
 Run it once every server that wrote only the tombstone has stopped. Then repeat the dry run: ``to_hide`` and
 ``too_large`` must both be 0 before a reader drops its lookup. A row counted ``too_large`` has no room for the
-flag; ``complete_half_deleted_conversations.py`` finishes its delete.
+flag; repeating its delete hides it.
 
     python scripts/hide_deleted_conversations.py                                  # count only (default)
     python scripts/hide_deleted_conversations.py --checkpoint /tmp/hide.json      # count, resumable
