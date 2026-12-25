@@ -9,7 +9,7 @@ from google.api_core.exceptions import AlreadyExists, ServiceUnavailable
 from google.cloud import firestore
 
 from database import _client, conversation_tombstones, go_conversation_purge, merged_sources
-from database import review_overlay_merge, session_audio_purge_jobs as later_erasures, transcript_pointer
+from database import review_overlay_merge, session_audio_purge_jobs as later_erasures
 from database import conversations as conversations_db
 from services import conversation_frame_evidence
 from utils.conversations import merge_conversations as merge
@@ -388,7 +388,6 @@ def manual_merge(world, monkeypatch):
     """``a`` lists a source with no row or mark. The two real steps of merging ``a`` and ``b`` into ``n``: the commit
     that moves the words, and the clean-up of a source."""
     monkeypatch.setattr(merge, 'is_conversation_batch_purge_dispatch_configured', lambda: True)
-    monkeypatch.setattr(transcript_pointer, 'run_preloaded_transactional', lambda client, body: body(Writer()))
 
     def build(**a):
         db = world(a={'sync_merged_from': ['lost'], **a}, b={}, n={}, m={}, lost={})
