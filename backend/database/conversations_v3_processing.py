@@ -1127,6 +1127,9 @@ def begin_processing(uid, row, token, *, force=False, backfill_prior=None, fires
             raise Conflict('lease_lost')
         if not current or not python_owns_finalization(current) or current.get('deleted') or current.get('is_locked'):
             return False
+        # A queued worker may have read before repair or before a user explicitly retried.
+        if bool(current.get('v3_quiet_repair')) != bool(row.get('v3_quiet_repair')):
+            return False
         if (
             policy.NATIVE_MANUAL_BINDING in row
             and row.get(policy.NATIVE_MANUAL_BINDING) != current.get(policy.NATIVE_MANUAL_BINDING)

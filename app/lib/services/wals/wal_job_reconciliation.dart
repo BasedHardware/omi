@@ -263,6 +263,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 w.holdForUser = false;
                 w.jobId = null;
                 if (w.syncedAt == 0) w.syncedAt = _now().millisecondsSinceEpoch ~/ 1000;
+                unawaited(_uploadGate.settleFailedHold(w.filePath));
                 if (_isCurrent(generation)) listener.onWalSynced(w);
               }
             } else {
@@ -291,6 +292,7 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                 changed = true;
                 heldChanged |= w.holdForUser;
                 final hadJob = w.jobId;
+                final failedHold = w.allowanceHeld || w.allowanceHeldUntil > 0 || _uploadGate.failedHold(w.filePath);
                 if (permanentInput) {
                   w.markUnsupportedAudio();
                   w.lastRetryAt = nowSecs;
@@ -298,7 +300,12 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                   w.status = WalStatus.miss;
                   w.jobId = null;
                   if (!admissionPaced) {
-                    w.retryCount += 1;
+                    // The daily wait paces a failed hold, so it spends no quick retries.
+                    if (failedHold) {
+                      unawaited(_uploadGate.deferFailedHold(w.filePath));
+                    } else {
+                      w.retryCount += 1;
+                    }
                     w.lastRetryAt = nowSecs;
                   }
                 }
@@ -314,7 +321,8 @@ extension _WalJobCompletion on LocalWalSyncImpl {
                   'capacityLimited': capacityLimited,
                   'admissionPaced': admissionPaced,
                   'permanentInput': permanentInput,
-                  'retryCountBumped': !admissionPaced,
+                  'failedHold': failedHold,
+                  'retryCountBumped': !admissionPaced && !failedHold,
                 });
               }
             }

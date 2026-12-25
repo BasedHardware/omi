@@ -15,15 +15,7 @@ on:
         type: string
         required: false
         default: ''
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'backend/**'
-      - 'plugins/**'
-      - 'Makefile'
-      - '.github/workflows/runtime_image_contracts.yml'
-      - '.github/workflows/desktop_backend_auto_dev.yml'
-      - '.github/workflows/gcp_*.yml'
+
   workflow_dispatch:
 
 permissions:

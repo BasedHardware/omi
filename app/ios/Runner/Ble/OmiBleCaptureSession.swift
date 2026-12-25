@@ -2,10 +2,14 @@ import Foundation
 
 /// One native ingress owner per pendant. All callbacks run on the BLE/main queue.
 final class OmiBleCaptureSession {
+    /// Dart hides "listening" when a flowing lease passes `evidenceLifetime` (30 s), and the Live
+    /// Activity is on the lock screen. A parked link renews inside that, and otherwise stays quiet.
+    static let parkedRenewal: TimeInterval = 20
     let health: OmiCaptureHealth
     private let now: () -> TimeInterval
     private let permitted: () -> Bool
     private let linkAvailable: () -> Bool
+    private let parked: () -> Bool
     private let repair: (@escaping (Bool) -> Void) -> Void
     private let reconnect: (@escaping (Bool) -> Void) -> Void
     private let publish: ([String: Any]) -> Void
@@ -14,6 +18,8 @@ final class OmiBleCaptureSession {
     private var revision = 0
     private var lastPublishedAt: TimeInterval = 0
     private var lastPhase: OmiCaptureHealth.Phase = .inactive
+    private var lastState: NSDictionary?
+    private var lastEvidence: TimeInterval?
     var isAuthorized: Bool { active && permitted() }
 
     init(
@@ -21,6 +27,7 @@ final class OmiBleCaptureSession {
         now: @escaping () -> TimeInterval = { Date().timeIntervalSince1970 },
         permitted: @escaping () -> Bool,
         linkAvailable: @escaping () -> Bool = { true },
+        parked: @escaping () -> Bool = { false },
         repair: @escaping (@escaping (Bool) -> Void) -> Void,
         reconnect: @escaping (@escaping (Bool) -> Void) -> Void,
         publish: @escaping ([String: Any]) -> Void
@@ -29,6 +36,7 @@ final class OmiBleCaptureSession {
         self.now = now
         self.permitted = permitted
         self.linkAvailable = linkAvailable
+        self.parked = parked
         self.repair = repair
         self.reconnect = reconnect
         self.publish = publish
@@ -71,7 +79,7 @@ final class OmiBleCaptureSession {
     func audio() {
         guard active && permitted() else { return }
         health.audio(now: now())
-        if health.phase != lastPhase || now() - lastPublishedAt >= 5 { emit() }
+        if health.phase != lastPhase || now() - lastPublishedAt >= (parked() ? Self.parkedRenewal : 5) { emit() }
     }
 
     func disconnected(recovering: Bool) {
@@ -120,9 +128,18 @@ final class OmiBleCaptureSession {
     }
 
     func emit() {
-        lastPublishedAt = now()
+        let time = now()
+        let snapshot = health.snapshot(now: time)
+        let clocks = ["observed_at_ms", "last_audio_at_ms", "valid_until_ms"]
+        let state = snapshot.filter { !clocks.contains($0.key) } as NSDictionary
+        if parked(), state == lastState,
+           health.phase != .flowing || health.lastAudioAt == lastEvidence
+            || time - lastPublishedAt < Self.parkedRenewal { return }
+        lastPublishedAt = time
         lastPhase = health.phase
-        publish(health.snapshot(now: lastPublishedAt))
+        lastState = state
+        lastEvidence = health.lastAudioAt
+        publish(snapshot)
     }
 
     deinit { timer?.invalidate() }

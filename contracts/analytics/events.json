@@ -5,6 +5,210 @@
   ],
   "events": [
     {
+      "id": "pendantReconnectNudgeEligible",
+      "wire_name": "Pendant Reconnect Nudge Eligible",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "treatment",
+            "holdout"
+          ]
+        },
+        "daysSinceConnection": {
+          "type": "enum",
+          "wire_name": "days_since_connection",
+          "values": [
+            "days_3_to_6",
+            "days_7_to_13",
+            "days_14_to_29",
+            "days_30_plus"
+          ]
+        },
+        "tenureDays": {
+          "type": "enum",
+          "wire_name": "tenure_days",
+          "values": [
+            "under_14",
+            "days_14_to_59",
+            "days_60_plus",
+            "unknown"
+          ]
+        },
+        "paying": {
+          "type": "enum",
+          "wire_name": "paying",
+          "values": [
+            "paying",
+            "not_paying",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "pendant-reconnect-nudge"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pendantReconnectNudgeShown",
+      "wire_name": "Pendant Reconnect Nudge Shown",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "treatment",
+            "holdout"
+          ]
+        },
+        "daysSinceConnection": {
+          "type": "enum",
+          "wire_name": "days_since_connection",
+          "values": [
+            "days_3_to_6",
+            "days_7_to_13",
+            "days_14_to_29",
+            "days_30_plus"
+          ]
+        },
+        "tenureDays": {
+          "type": "enum",
+          "wire_name": "tenure_days",
+          "values": [
+            "under_14",
+            "days_14_to_59",
+            "days_60_plus",
+            "unknown"
+          ]
+        },
+        "paying": {
+          "type": "enum",
+          "wire_name": "paying",
+          "values": [
+            "paying",
+            "not_paying",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "pendant-reconnect-nudge"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pendantReconnectNudgeTapped",
+      "wire_name": "Pendant Reconnect Nudge Tapped",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "treatment",
+            "holdout"
+          ]
+        },
+        "daysSinceConnection": {
+          "type": "enum",
+          "wire_name": "days_since_connection",
+          "values": [
+            "days_3_to_6",
+            "days_7_to_13",
+            "days_14_to_29",
+            "days_30_plus"
+          ]
+        },
+        "tenureDays": {
+          "type": "enum",
+          "wire_name": "tenure_days",
+          "values": [
+            "under_14",
+            "days_14_to_59",
+            "days_60_plus",
+            "unknown"
+          ]
+        },
+        "paying": {
+          "type": "enum",
+          "wire_name": "paying",
+          "values": [
+            "paying",
+            "not_paying",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "pendant-reconnect-nudge"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "pendantReconnectNudgeDismissed",
+      "wire_name": "Pendant Reconnect Nudge Dismissed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "arm": {
+          "type": "enum",
+          "wire_name": "arm",
+          "values": [
+            "treatment",
+            "holdout"
+          ]
+        },
+        "daysSinceConnection": {
+          "type": "enum",
+          "wire_name": "days_since_connection",
+          "values": [
+            "days_3_to_6",
+            "days_7_to_13",
+            "days_14_to_29",
+            "days_30_plus"
+          ]
+        },
+        "tenureDays": {
+          "type": "enum",
+          "wire_name": "tenure_days",
+          "values": [
+            "under_14",
+            "days_14_to_59",
+            "days_60_plus",
+            "unknown"
+          ]
+        },
+        "paying": {
+          "type": "enum",
+          "wire_name": "paying",
+          "values": [
+            "paying",
+            "not_paying",
+            "unknown"
+          ]
+        }
+      },
+      "consumers": [
+        "pendant-reconnect-nudge"
+      ],
+      "correlation": null
+    },
+    {
       "id": "walSpeechRetentionObserved",
       "wire_name": "WAL Speech Retention Observed",
       "status": "active",
@@ -63,6 +267,32 @@
       },
       "consumers": [
         "on-device-transcription-usage"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onDeviceQueueOutcome",
+      "wire_name": "On Device Queue Outcome",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "transcript_reused",
+            "deleted_settled",
+            "waiting_not_found",
+            "waiting_unprocessable",
+            "waiting_too_long",
+            "transcript_not_saved"
+          ]
+        }
+      },
+      "consumers": [
+        "on-device-queue-outcomes"
       ],
       "correlation": null
     },
@@ -348,6 +578,30 @@
             "apple_web_fallback_started",
             "apple_web_fallback_succeeded",
             "apple_web_fallback_failed"
+          ]
+        }
+      },
+      "consumers": [
+        "onboarding-activation-funnel"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onboardingNotificationRequest",
+      "wire_name": "Onboarding Notification Request",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "stage": {
+          "type": "enum",
+          "wire_name": "stage",
+          "values": [
+            "requested",
+            "allowed",
+            "not_allowed",
+            "error"
           ]
         }
       },
@@ -2957,8 +3211,15 @@
             "overflow",
             "detail_body",
             "row_long_press",
-            "row_swipe"
+            "row_swipe",
+            "selection_toolbar",
+            "episode"
           ]
+        },
+        "count": {
+          "type": "int",
+          "wire_name": "count",
+          "optional": true
         }
       },
       "consumers": [
@@ -4020,7 +4281,8 @@
             "held_recording",
             "held_recording_detail",
             "free_minutes_warning",
-            "held_audio"
+            "held_audio",
+            "home_next_launch"
           ]
         },
         "currentPlan": {
@@ -4968,7 +5230,8 @@
             "held_recording",
             "held_recording_detail",
             "free_minutes_warning",
-            "held_audio"
+            "held_audio",
+            "home_next_launch"
           ]
         }
       },
@@ -5971,7 +6234,8 @@
       },
       "consumers": [
         "pendant-ring-read-disconnects",
-        "device-link-build-health"
+        "device-link-build-health",
+        "device-link-readiness"
       ],
       "correlation": null
     },
@@ -6282,6 +6546,32 @@
       },
       "consumers": [
         "orphan-audio-receiptless"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "offlineSyncCoverage",
+      "wire_name": "Offline Sync Coverage",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "provenUnsent": {
+          "type": "int",
+          "wire_name": "proven_unsent"
+        },
+        "ambiguous": {
+          "type": "int",
+          "wire_name": "ambiguous"
+        },
+        "unknownOwner": {
+          "type": "int",
+          "wire_name": "unknown_owner"
+        }
+      },
+      "consumers": [
+        "offline-sync-coverage"
       ],
       "correlation": null
     },
@@ -6776,6 +7066,40 @@
       },
       "consumers": [
         "orphan-reclaim-dry-run"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "walIndexMigration",
+      "wire_name": "WAL Index Migration",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "result": {
+          "type": "enum",
+          "wire_name": "result",
+          "values": [
+            "imported",
+            "adopted",
+            "read_failed",
+            "import_failed"
+          ]
+        },
+        "beforeRows": {
+          "type": "int",
+          "wire_name": "before_rows",
+          "optional": true
+        },
+        "afterRows": {
+          "type": "int",
+          "wire_name": "after_rows",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "wal-index-migration"
       ],
       "correlation": null
     },
@@ -8149,6 +8473,84 @@
       },
       "consumers": [
         "locked-uplink-park"
+      ],
+      "correlation": null
+    },
+    {
+      "id": "onDeviceCapabilityObserved",
+      "wire_name": "On Device Capability Observed",
+      "status": "active",
+      "replaced_by": null,
+      "phase": "point",
+      "intent": null,
+      "properties": {
+        "capable": {
+          "type": "bool",
+          "wire_name": "capable"
+        },
+        "monthlyCloudMinutes": {
+          "type": "bool",
+          "wire_name": "monthly_cloud_minutes"
+        },
+        "engine": {
+          "type": "enum",
+          "wire_name": "engine",
+          "values": [
+            "speech_analyzer",
+            "sfspeech",
+            "parakeet_v2",
+            "parakeet_tdt_v3",
+            "sense_voice",
+            "whisper_small",
+            "whisper_base",
+            "none",
+            "other"
+          ]
+        },
+        "blockedReason": {
+          "type": "enum",
+          "wire_name": "blocked_reason",
+          "values": [
+            "none",
+            "runner_off",
+            "phone_first_off",
+            "android_17",
+            "not_arm64",
+            "os_unknown",
+            "detection_failed",
+            "engine_unavailable"
+          ]
+        },
+        "modelState": {
+          "type": "enum",
+          "wire_name": "model_state",
+          "values": [
+            "unsupported",
+            "not_downloaded",
+            "waiting_for_wifi",
+            "downloading",
+            "installed",
+            "failed"
+          ]
+        },
+        "speechPermission": {
+          "type": "enum",
+          "wire_name": "speech_permission",
+          "values": [
+            "granted",
+            "not_asked",
+            "denied",
+            "unknown"
+          ]
+        },
+        "osVersion": {
+          "type": "int",
+          "wire_name": "os_version",
+          "optional": true
+        }
+      },
+      "consumers": [
+        "on-device-capability"
       ],
       "correlation": null
     }

@@ -73,8 +73,12 @@ func (e batchComputeEndpoint) routes() *http.ServeMux {
 }
 
 func (e batchComputeEndpoint) authenticate(handle http.HandlerFunc) http.HandlerFunc {
+	return e.authenticateWithin(batchComputeTimeout, handle)
+}
+
+func (e batchComputeEndpoint) authenticateWithin(limit time.Duration, handle http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), batchComputeTimeout)
+		ctx, cancel := context.WithTimeout(r.Context(), limit)
 		defer cancel()
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		status := http.StatusUnauthorized

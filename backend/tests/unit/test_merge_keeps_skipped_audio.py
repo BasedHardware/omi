@@ -39,8 +39,11 @@ def world(remote, monkeypatch):  # noqa: F811
 
     now = datetime(2026, 1, 1, tzinfo=timezone.utc)
     source = {'created_at': now, 'started_at': now, 'finished_at': now, 'language': 'en', 'source': 'omi'}
+    remote.v3 = set()
     monkeypatch.setattr(
-        merge.conversations_db, 'get_conversation', lambda uid, cid: {'id': cid, 'transcript_segments': [], **source}
+        merge.conversations_db,
+        'get_conversation',
+        lambda uid, cid: {'id': cid, 'transcript_segments': [], 'v3_derived': cid in remote.v3, **source},
     )
     monkeypatch.setattr(
         merge.conversations_db,
@@ -142,6 +145,14 @@ def test_merge_stops_when_skipped_audio_has_no_other_copy(world, caplog, reason)
     assert_stopped(world, run_merge(world, caplog), reason)
 
 
+def test_a_v3_sources_own_skipped_audio_stops_the_merge(world, caplog):
+    """A v3 source's folder is erased too, so its skipped audio needs another copy as well (SCA-10656)."""
+    world.v3.add('a')
+    damaged_manifest(world)
+    store_pack(world, 'b')
+    assert_stopped(world, run_merge(world, caplog), 'invalid')
+
+
 @pytest.mark.parametrize('reason', [reason for reason in SKIPS if reason != 'arrival_clock'])
 def test_merge_goes_through_when_another_copy_covers_the_skipped_audio(world, caplog, reason):
     SKIPS[reason](world)
@@ -199,6 +210,20 @@ def test_a_chunk_without_a_recorded_length_does_not_prove_coverage(world, caplog
 def test_a_readable_pack_left_out_for_an_unmeasured_chunk_needs_the_same_audio_in_it(world, caplog, framed, held):
     store_pack(world, framed=framed)
     chunk = store_chunk(world, START, 1, measured=False)
+    if held:
+        chunk.data = PCM
+        done, (line,) = run_merge(world, caplog)
+        assert done is True and 'outcome=covered' in line and line.endswith('reasons=unmeasured_chunk')
+    else:
+        assert_stopped(world, run_merge(world, caplog), 'unmeasured_chunk')
+
+
+@pytest.mark.parametrize('start', ['nan', 'inf', '-inf'])
+@pytest.mark.parametrize('held', [True, False])
+def test_a_chunk_whose_recorded_start_is_not_finite_counts_as_unmeasured(world, caplog, start, held):
+    store_pack(world)
+    chunk = store_chunk(world, START, 1)
+    set_metadata(chunk, v2_start=start)
     if held:
         chunk.data = PCM
         done, (line,) = run_merge(world, caplog)
@@ -550,6 +575,8 @@ async def store_phone_hour(cid, start, shift, mismatch):
         if mismatch and at == 3540:
             tail = tail[:-2] + b'\x00\x00'
         await archive.append(tail, cid, timestamp + 20.125, RATE * 40)
+        # The synthetic clock skips the minute in which Listen would commit this pack.
+        await archive.ensure_durable()
     await archive.close()
     assert len(phone.events) == 60
 

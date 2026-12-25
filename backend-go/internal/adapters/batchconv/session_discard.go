@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/BasedHardware/omi/backend-go/internal/platform/docstore"
+	"github.com/BasedHardware/omi/backend-go/internal/platform/transcriptparts"
 	"github.com/BasedHardware/omi/backend-go/internal/queue"
 	"github.com/BasedHardware/omi/backend-go/internal/session"
 )
@@ -58,8 +59,9 @@ func (s SessionWriter) discardEmpty(ctx context.Context, a queue.Admitting, row 
 }
 
 // untouchedPlaceholder recognizes a generated row without words or a user's edit.
+// A row that has or had transcript parts is never one: its parts leave with a full delete.
 func untouchedPlaceholder(row map[string]any) bool {
-	return (openPlaceholder(row) || emptyV3Source(row)) && !userEdited(row)
+	return (openPlaceholder(row) || emptyV3Source(row)) && !userEdited(row) && !truthy(row[transcriptparts.PresentField])
 }
 
 // survivorDeleted reports ErrDeleted once the row that absorbed this one is deleted.

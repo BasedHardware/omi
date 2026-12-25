@@ -149,6 +149,29 @@ void main() {
     expect(shares, hasLength(1));
   });
 
+  test('Save All offers audio a lost index row left behind once recovery no longer takes it', () async {
+    final now = DateTime.now();
+    int daysAgo(int days) => now.subtract(Duration(days: days)).millisecondsSinceEpoch ~/ 1000;
+    String pendant(int start) => 'audio_pendant_pcm16_16000_1_fs160_$start.bin';
+    final tooOld = File('${dir.path}/${pendant(daysAgo(90))}'), recent = File('${dir.path}/${pendant(daysAgo(20))}');
+    final bytes = [
+      for (var i = 0; i < 100; i++) ...[4, 0, 0, 0, 3, 3, 4, 4]
+    ];
+    await tooOld.writeAsBytes(bytes);
+    await recent.writeAsBytes(bytes);
+    // One surviving row proves the signed-in account; the rows of the two files above are gone.
+    await audio(1720000000);
+    final ledger = await custodyLedger();
+    await NativeRecordingIntake(ledger).scan();
+
+    final files = await ownerUnknownAudioForExport(ledger);
+
+    expect([for (final f in files) p.basename(f.path)], [p.basename(tooOld.path)],
+        reason: 'the recent one still returns to the list through recovery');
+    expect(files.single.matchesAccount, isFalse, reason: 'no row names an owner for this file');
+    expect(await tooOld.readAsBytes(), bytes);
+  });
+
   test('Save All counts a skipped file and still shares the rest', () async {
     await audio(1720000000);
     final ledger = await custodyLedger();

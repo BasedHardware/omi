@@ -75,11 +75,27 @@ func (s *assignSnapshot) planMerge(t assignmentTarget) (AssignmentPlan, error) {
 				s.excluded[cid], excluded = true, true
 			}
 		}
-		if excluded {
+		if excluded || s.keepDeviceOriginals(m, canonical) {
 			continue
 		}
 		return s.writeMerge(m, canonical)
 	}
+}
+
+// keepDeviceOriginals leaves a conversation with archived phone audio where it is
+// (SCA-9435) and plans again, so the incoming audio still lands. A retry already
+// held by such a conversation goes back to it. Mirrors Python assignment.py.
+func (s *assignSnapshot) keepDeviceOriginals(m assignMatch, canonical string) bool {
+	held := func(id string) bool {
+		return id != canonical && assignTruthy(m.rows[id]["record_wal_device_original_v1"])
+	}
+	anchor, replan := m.target.anchorID, false
+	for id := range m.rows {
+		if id != anchor && (held(anchor) || held(id)) {
+			s.excluded[id], replan = true, true
+		}
+	}
+	return replan
 }
 
 func (s *assignSnapshot) writeMerge(m assignMatch, canonical string) (AssignmentPlan, error) {

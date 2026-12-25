@@ -51,7 +51,9 @@ class TestGetValidConversationByIdTombstone:
 
     def test_helper_returns_a_live_conversation(self):
         live = {'id': 'c1', 'status': 'completed'}
-        with patch.object(conv_router.conversations_db, 'get_conversation', return_value=live):
+        with patch.object(conv_router.conversations_db, 'get_conversation', return_value=live), patch.object(
+            conv_router, 'deleted_ids', return_value=set()
+        ):
             assert conv_router._get_valid_conversation_by_id('u1', 'c1') == live
 
 

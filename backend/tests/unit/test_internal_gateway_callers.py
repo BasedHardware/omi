@@ -24,7 +24,6 @@ IN_CLUSTER_PUSHER = 'http://prod-omi-pusher.prod-omi-backend.svc.cluster.local:8
 
 # Dev rollback endpoints restored after the shared internal gateway VIP was deleted.
 DEV_LEGACY_EMBEDDING = 'http://diarizer.omiapi.com:80'
-DEV_LEGACY_TRANSLATION = 'http://nllb.omiapi.com'
 DEV_LEGACY_VAD = 'http://vad.omiapi.com:80/v1/vad'
 # The parakeet chart may not drift from main (audio-fleet contract), so its dev
 # fallback still binds the deleted gateway VIP; moving it is the audio-fleet
@@ -49,8 +48,6 @@ def test_gateway_caller_bindings_cover_all_speaker_id_hosts(env):
     ]
     in_cluster = env == 'prod'
     gke_embedding = IN_CLUSTER_EMBEDDING if in_cluster else DEV_LEGACY_EMBEDDING
-    # Prod NLLB is retired (translation runs on Luna), so prod binds no translation URL.
-    gke_translation = None if in_cluster else DEV_LEGACY_TRANSLATION
     gke_vad = IN_CLUSTER_VAD if in_cluster else DEV_LEGACY_VAD
     cloud_run_embedding = f'http://{PROD_GATEWAY_IP}/diarizer' if in_cluster else DEV_LEGACY_EMBEDDING
     parakeet_embedding = f'http://{PROD_GATEWAY_IP}/diarizer' if in_cluster else DEV_FROZEN_PARAKEET_EMBEDDING
@@ -64,7 +61,8 @@ def test_gateway_caller_bindings_cover_all_speaker_id_hosts(env):
             assert values['HOSTED_SPEAKER_EMBEDDING_API_URL']['value'] == cloud_run_embedding
             assert values['HOSTED_PARAKEET_API_URL']['value'] == f'http://parakeet.{domain}'
         listen = source['gke']['backend-listen']['env']
-        assert listen.get('HOSTED_TRANSLATION_API_URL', {}).get('value') == gke_translation
+        # NLLB is retired (translation runs on Luna): no environment binds a translation URL.
+        assert 'HOSTED_TRANSLATION_API_URL' not in listen
         assert listen['HOSTED_PARAKEET_API_URL']['value'] == f'http://parakeet.{domain}'
     for chart in ('backend-listen', 'pusher'):
         assert _chart(chart, env)['HOSTED_SPEAKER_EMBEDDING_API_URL'] == gke_embedding
@@ -74,7 +72,7 @@ def test_gateway_caller_bindings_cover_all_speaker_id_hosts(env):
     # audio-fleet owner lands the separately qualified switch.
     assert _chart('parakeet', env)['HOSTED_SPEAKER_EMBEDDING_API_URL'] == parakeet_embedding
     listen_chart = _chart('backend-listen', env)
-    assert listen_chart.get('HOSTED_TRANSLATION_API_URL') == gke_translation
+    assert 'HOSTED_TRANSLATION_API_URL' not in listen_chart
     assert listen_chart['HOSTED_VAD_API_URL'] == gke_vad
     assert listen_chart['HOSTED_PARAKEET_API_URL'] == f'http://parakeet.{domain}'
     assert _chart('pusher', env)['HOSTED_PARAKEET_API_URL'] == f'http://parakeet.{domain}'

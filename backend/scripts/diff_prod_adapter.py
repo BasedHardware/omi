@@ -445,13 +445,57 @@ def diff(label, before, after):
     )
 
 
-def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes=True):
+# SCA-10327. Keep the normal rules intact. Render these aliases only for
+# the temporary worker HPA, from the same pinned queries the drift check uses.
+CANARY_TARGETS = (
+    (FOREGROUND_CLAIMABLE_RULE, 41000),
+    (BATCH_PIPELINE_GPU_STAGE_RULE, 560),
+    (SCHEDULED_FLOOR_RULE, 1000),
+)
+
+
+def canary_rules():
+    # HPA compares external AverageValue in milli-units to the current
+    # replica count. Preserve the original 10% dead band too. Simply taking
+    # one target off 11 workers of demand would scale a 9+1 fleet up to 11.
+    replicas = 'kube_deployment_spec_replicas{namespace="prod-omi-backend",deployment="prod-omi-batch-pipeline-worker"}'
+    current = f'max by (namespace) ({replicas} and (time() - timestamp({replicas}) < 60))'
+    for original, unit in CANARY_TARGETS:
+        rule = copy.deepcopy(original)
+        rule['name']['as'] += '_minus_one'
+        demand = f"floor(1000 * ({original['metricsQuery']}))"
+        fleet = f'(({current} + 1) * {unit})'
+        # Inside the band return current primary capacity. Outside it the
+        # same absolute delta exceeds 10% of the smaller primary as well.
+        # Never manufacture a sample when demand or the scale is unavailable.
+        rule['metricsQuery'] = (
+            f'((({current} * {unit}) and on(namespace) '
+            f'(10 * abs({demand} - on(namespace) group_left() {fleet}) <= on(namespace) group_left() {fleet})) '
+            f'or on(namespace) (clamp_min({demand} - {unit}, 0) and on(namespace) {current})) / 1000'
+        )
+        yield rule
+
+
+def canary_overlay(external):
+    for original, _ in CANARY_TARGETS:
+        if [r for r in external if r['name']['as'] == original['name']['as']] != [original]:
+            raise ValueError('Unexpected primary rule, cannot reserve a worker')
+    aliases = list(canary_rules())
+    if any(r['name']['as'].endswith('_minus_one') for r in external):
+        raise ValueError('Reserve a worker only once')
+    return external + aliases
+
+
+def compare(rendered, configmap, deployment, apiservices, allow_reviewed_changes=True, phrase_boost=False):
     config = yaml.safe_load(next(obj for obj in rendered if obj['kind'] == 'ConfigMap')['data']['config.yaml'])
     live = yaml.safe_load(configmap['data']['config.yaml'])
     actual = normalized_config(config)
     reports = [diff('config.yaml', normalized_config(live), actual)]
     errors = []
     expected = expected_config(live) if allow_reviewed_changes else normalized_config(live)
+    if phrase_boost:
+        expected['externalRules'] = canary_overlay(expected['externalRules'])
+        expected = normalized_config(expected)
     if expected != actual:
         errors.append('Rules differ from the reviewed expectation')
 
@@ -493,6 +537,7 @@ ROLLBACK_REMOVABLE_RULES = frozenset(
         FOREGROUND_CLAIMABLE_RULE['name']['as'],
         SCHEDULED_FLOOR_RULE['name']['as'],
         *(rule['name']['as'] for rule in SLOT_B_LISTEN_RULES),
+        *(rule['name']['as'] for rule in canary_rules()),
     }
 )
 
@@ -607,7 +652,17 @@ def main():
         action='store_true',
         help='print the kubectl --raw read path for every adapter-served metric a live HPA consumes',
     )
+    parser.add_argument(
+        '--phrase-boost-overlay', type=Path, help='emit temporary external rules from prod adapter values'
+    )
+    parser.add_argument('--phrase-boost', action='store_true', help='verify the reviewed temporary adapter additions')
     args = parser.parse_args()
+    if args.phrase_boost_overlay:
+        external = yaml.safe_load(args.phrase_boost_overlay.read_text())['rules']['external']
+        print(yaml.safe_dump({'rules': {'external': canary_overlay(external)}}))
+        return False
+    if args.phrase_boost and (args.rollback_target or args.require_live_config):
+        parser.error('temporary additions are forward only')
     if args.hpa_reads:
         if args.hpas is None or args.configmap is None:
             parser.error('--hpa-reads requires --hpas and --configmap')
@@ -643,6 +698,7 @@ def main():
         yaml.safe_load(args.deployment.read_text()),
         yaml.safe_load(args.apiservices.read_text()),
         allow_reviewed_changes=not args.require_live_config,
+        phrase_boost=args.phrase_boost,
     )
     for report in reports:
         print(report, end='')

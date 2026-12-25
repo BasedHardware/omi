@@ -7,13 +7,18 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import fakeredis
 from google.cloud import firestore
 import pytest
+import redis
 
 from database import account_deletion_recheck as recheck_db
+from database import account_deletion_transitions as transitions
+from database import redis_db
 from database.pinecone_partition_state import PartitionKey
 from services.users import account_deletion_recheck as recheck
 from tests.unit.fixtures.strict_firestore_transaction import StrictFirestore
+from database import owner_data_registry
 
 MONITORING_DIR = Path(__file__).resolve().parents[2] / 'deploy' / 'monitoring'
 NOW = datetime(2026, 1, 31, 12, 0, tzinfo=timezone.utc)
@@ -27,8 +32,15 @@ CLEAN = {
     'gcs_buckets_checked': [],
     'gcs_nonempty_buckets': [],
     'vector_nonempty_namespaces': [],
+    'redis_keys': [],
     'probe_errors': [],
 }
+
+
+@pytest.fixture(autouse=True)
+def _no_declared_root_stores(monkeypatch):
+    # The fakes here model users/{uid} only; test_owner_data_registry_emulator covers the declared stores.
+    monkeypatch.setattr(owner_data_registry, 'owner_stores', lambda: ())
 
 
 class _Markers:
@@ -173,6 +185,7 @@ def stores(monkeypatch):
     monkeypatch.setattr(recheck.storage_util, '_get_storage_client', lambda: client)
     monkeypatch.setattr(recheck.vector_db, 'index', _Index())
     monkeypatch.setattr(recheck, '_VECTOR_SETTLE_SECONDS', 0)
+    monkeypatch.setattr(redis_db, 'r', fakeredis.FakeRedis())
     return state
 
 
@@ -272,6 +285,23 @@ def test_a_vector_still_visible_right_after_its_delete_is_not_a_leftover(stores)
     assert recheck.verify_account_deletion(UID, firestore_client=_UserTree())['clean'] is True
 
 
+def test_a_leftover_redis_key_is_found_without_naming_the_account(stores):
+    redis_db.set_user_preferred_app(UID, 'app')
+    redis_db.set_user_preferred_app('someone-else', 'app')
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+
+    assert result['redis_keys'] == ['user:{uid}:preferred_app']
+    assert result['residual'] is True and result['clean'] is False
+
+
+def test_an_unreachable_redis_is_an_error_not_a_clean_result(stores, monkeypatch):
+    monkeypatch.setattr(redis_db, 'r', redis.Redis(host='127.0.0.1', port=1))  # nothing listens there
+    result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
+
+    assert result['probe_errors'] == ['redis:ConnectionError']
+    assert result['clean'] is False and result['residual'] is False
+
+
 def test_a_missing_vector_index_is_an_error_not_a_clean_result(stores, monkeypatch):
     monkeypatch.setattr(recheck.vector_db, 'index', None)
     result = recheck.verify_account_deletion(UID, firestore_client=_UserTree())
@@ -344,6 +374,8 @@ def test_a_finished_t7_check_is_recorded_and_leaves_the_due_query(monkeypatch, r
     db = StrictFirestore({('account_deletions', UID): _due_row()})
     monkeypatch.setattr(recheck_db, 'list_due_t7_rechecks', lambda **_kw: [_due_row(uid=UID)])
     monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: CLEAN | result)
+    # A sign-in that exists again keeps leftovers as a recorded result; the re-run is tested below.
+    monkeypatch.setattr(recheck, '_sign_in_exists', lambda _uid: True)
 
     assert recheck.run_due_t7_checks(firestore_client=db, now=NOW)[status] == 1
     row = db.rows[('account_deletions', UID)]
@@ -574,3 +606,34 @@ def test_monitoring_manifests_match_the_logged_events():
     kind_extractor = overdue_metric['labelExtractors']['kind']
     pattern = re.search(r'"(kind=[^"]+)"', kind_extractor).group(1)
     assert re.search(pattern, 'event=account_deletion_overdue kind=billing_failed count=1').group(1) == 'billing_failed'
+
+
+@pytest.mark.parametrize('signed_up_again', [False, True])
+def test_t7_leftovers_hand_the_wipe_back_unless_the_sign_in_exists_again(monkeypatch, signed_up_again):
+    reopened = []
+
+    def get_user(uid):
+        if not signed_up_again:
+            raise recheck.firebase_auth.UserNotFoundError('absent')
+
+    monkeypatch.setattr(recheck.firebase_auth, 'get_user', get_user)
+    monkeypatch.setattr(recheck, 'reopen_user_deletion_wipe', lambda uid, _check: reopened.append(uid) or True)
+    monkeypatch.setattr(recheck.recheck_db, 'list_due_t7_rechecks', lambda **_kw: [{'uid': UID}])
+    monkeypatch.setattr(recheck.recheck_db, 'record_t7_recheck', lambda *_a, **_kw: 'residual_found')
+    monkeypatch.setattr(recheck, '_storage_targets', lambda *_a, **_kw: [])
+    monkeypatch.setattr(recheck, 'verify_account_deletion', lambda *_a, **_kw: {**CLEAN, 'residual': True})
+    recheck.run_due_t7_checks(now=NOW)
+    assert reopened == ([] if signed_up_again else [UID])
+
+
+def test_a_wipe_is_handed_back_once_so_a_stuck_leftover_stays_residual(monkeypatch):
+    writes = []
+    monkeypatch.setattr(transitions, 'write_account_authority', lambda _txn, _ref, patch, **_kw: writes.append(patch))
+    row = {'wipe_status': 'completed'}
+    doc_ref = SimpleNamespace(get=lambda **_kw: SimpleNamespace(exists=True, to_dict=lambda: dict(row)))
+    reopen = lambda: transitions._reopen_wipe_txn.to_wrap(None, doc_ref, {'residual': True}, operation_id='op')
+
+    assert reopen() is True
+    row.update(writes[-1], wipe_status='completed')  # the second wipe finished; the leftover is still there
+    assert reopen() is False
+    assert len(writes) == 1

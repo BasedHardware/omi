@@ -1,0 +1,4 @@
+{
+  "kind": "none",
+  "reason": "Internal pendant health reporting only: adds optional daily link-readiness counters to Mobile Device Health Daily, omitted when unused. Nothing user-facing changes."
+}

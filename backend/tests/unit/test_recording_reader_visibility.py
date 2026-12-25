@@ -9,13 +9,14 @@ from unittest.mock import AsyncMock
 
 import fakeredis
 import pytest
-from fastapi import HTTPException, Response
+from fastapi import FastAPI, HTTPException, Response
+from fastapi.testclient import TestClient
 
-from database import _client, conversations_v3, redis_db, vector_db
+from database import _client, conversation_tombstones, conversations_v3, redis_db, vector_db
 from models.conversation import SearchRequest
 from routers import conversations as routes, integration, screen_frames, sync
 from tests.unit.test_mcp_conversation_cards_dream_duplicates import UID, _Client, _Snapshot
-from utils.conversations import shared_chat
+from utils.conversations import pre_pairing_quarantine as policy, shared_chat
 from utils.mcp_server.handlers import conversations as mcp
 from utils.retrieval.tool_services import conversations as ask
 
@@ -70,10 +71,15 @@ class _ReaderStore(_Client):
 
         def get(field_paths=None, **kwargs):
             if collection == 'conversations':
-                snapshot = _Snapshot(self._rows[cid], field_paths)
+                if cid in self._rows:
+                    snapshot = _Snapshot({'id': cid, **self._rows[cid]}, field_paths)
+                    if 'id' not in self._rows[cid]:
+                        snapshot._data.pop('id', None)
+                else:
+                    snapshot = SimpleNamespace(exists=False, to_dict=lambda: None)
             else:
                 exists = collection == 'deleted_conversations' and cid in self.tombstones
-                snapshot = SimpleNamespace(exists=exists, to_dict=lambda: None)
+                snapshot = SimpleNamespace(id=cid, exists=exists, to_dict=lambda: None)
             snapshot.reference = ref
             return snapshot
 
@@ -261,3 +267,238 @@ def test_block_raw_source(store, endpoint):
         if endpoint == 'precache':
             sync.precache_conversation_audio_endpoint('partial', uid=UID)
     assert e.value.status_code == 404
+
+
+@pytest.mark.parametrize('endpoint', ['precache', 'urls', 'download'])
+@pytest.mark.parametrize(
+    'reason', ['tombstone', 'record_audio_removal_pending', 'before_pairing', 'no_anchor', 'denied']
+)
+def test_no_audio_work_after_revocation(store, monkeypatch, reason, endpoint):
+    row = store._rows['visible']
+    row['audio_files'] = [{'id': 'sample'}]
+    if reason == 'tombstone':
+        store.tombstones.add('visible')
+    elif reason == 'denied':
+        row.update(record_lane_owner='batch_live_v1', private_cloud_sync_enabled=False)
+    elif reason in {'before_pairing', 'no_anchor'}:
+        row.update(capture_time_trust='untrusted', v3_derived=False)
+        monkeypatch.setattr(
+            policy, 'resolve_pairing_anchor', lambda *a, **kw: None if reason == 'no_anchor' else AT + timedelta(days=1)
+        )
+    else:
+        row[reason] = True
+    for name in ('precache_audio_files', 'get_audio_signed_urls', 'download_audio_file_response'):
+        monkeypatch.setattr(sync.sync_playback, name, lambda *a, **kw: pytest.fail('blocked playback was dispatched'))
+    with pytest.raises(HTTPException) as error:
+        if endpoint == 'urls':
+            sync.get_audio_signed_urls_endpoint('visible', uid=UID)
+        elif endpoint == 'precache':
+            sync.precache_conversation_audio_endpoint('visible', uid=UID)
+        else:
+            sync.download_audio_file_endpoint('visible', 'sample', request=None, uid=UID)
+    assert error.value.status_code == 404
+
+
+def test_unstamped_pre_pairing_row_is_hidden_on_shared_surfaces(store, monkeypatch):
+    row = store._rows['visible']
+    row.update(capture_time_trust='untrusted', v3_derived=False)
+    monkeypatch.setattr(policy, 'resolve_pairing_anchor', lambda *a, **kw: AT + timedelta(days=1))
+    with pytest.raises(HTTPException) as error:
+        routes.get_shared_conversation_by_id('visible', Response())
+    assert error.value.status_code == 404
+    with pytest.raises(shared_chat.SharedConversationUnavailable):
+        shared_chat.resolve_shared_public_conversation('visible')
+    assert screen_frames.get_shared_conversation_screenshots('visible') is screen_frames.EMPTY_FRAME_SET
+
+    monkeypatch.setattr(policy, 'resolve_pairing_anchor', lambda *a, **kw: AT - timedelta(days=1))
+    assert routes.get_shared_conversation_by_id('visible', Response()).id == 'visible'
+    assert shared_chat.resolve_shared_public_conversation('visible').conversation['transcript_segments']
+
+
+def test_audio_lookup_uncertain_deletion_stops_before_playback(store, monkeypatch):
+    def unavailable(uid, cid):
+        raise TimeoutError
+
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', unavailable)
+    monkeypatch.setattr(sync.sync_playback, 'get_audio_signed_urls', lambda *a, **kw: pytest.fail('unexpected signing'))
+    with pytest.raises(HTTPException) as error:
+        sync.get_audio_signed_urls_endpoint('visible', uid=UID)
+    assert error.value.status_code == 404
+
+
+def test_visible_audio_round_trip_and_ambiguous_status(store, monkeypatch):
+    monkeypatch.setenv("OMI_ENV_STAGE", "offline")
+    row = store._rows['visible']
+    row.update(capture_time_trust='untrusted', audio_files=[{'id': 'sample', 'chunk_timestamps': [1.0]}])
+    data = bytes(range(128)) * 10
+    reads = []
+
+    def read(uid, cid, timestamps, **kwargs):
+        reads.append((uid, cid, timestamps))
+        return data
+
+    app = FastAPI()
+    app.include_router(sync.router)
+    app.dependency_overrides[sync.auth.get_current_user_uid] = lambda: UID
+    monkeypatch.setattr(sync.sync_playback, 'download_audio_chunks_and_merge', read)
+    monkeypatch.setattr(policy, 'resolve_pairing_anchor', lambda *a, **kw: AT - timedelta(hours=1))
+    path = '/v1/sync/audio/visible/sample?format=pcm'
+    with TestClient(app) as client:
+        result = client.get(path)
+        assert result.status_code == 200
+        assert result.content == data
+        partial = client.get(path, headers={'Range': 'bytes=32-95'})
+        assert partial.status_code == 206
+        assert partial.content == data[32:96]
+        monkeypatch.setattr(policy, 'resolve_pairing_anchor', lambda *a, **kw: None)
+        assert client.get(path).status_code == 404
+    assert reads == [(UID, 'visible', [1.0])] * 2
+
+
+@pytest.mark.parametrize('redirect', [False, True])
+@pytest.mark.parametrize('age_hours', [1, -1, None])
+def test_detail_checks_capture_eligibility_after_redirect(store, monkeypatch, redirect, age_hours):
+    row = store._rows['visible']
+    row.update(capture_time_trust='untrusted', v3_derived=False)
+    anchor = AT + timedelta(hours=age_hours) if age_hours is not None else None
+    monkeypatch.setattr(policy, 'resolve_pairing_anchor', lambda *a, **kw: anchor)
+    cid = 'visible'
+    if redirect:
+        cid = 'donor'
+        store._rows[cid] = _row(cid, deleted=True, sync_merged_into='visible')
+        monkeypatch.setattr(routes.conversations_db, 'get_sync_redirected_conversation', lambda *a, **kw: row)
+    if age_hours == -1:
+        assert routes._get_valid_conversation_by_id(UID, cid, follow_sync_bridge=True)['id'] == 'visible'
+    else:
+        with pytest.raises(HTTPException) as error:
+            routes._get_valid_conversation_by_id(UID, cid, follow_sync_bridge=True)
+        assert error.value.status_code == 404
+
+
+@pytest.mark.parametrize('redirect', [False, True])
+@pytest.mark.parametrize('marker', ['live', 'deleted', 'unknown'])
+def test_detail_checks_resolved_deletion_intent_before_enrichment(store, monkeypatch, redirect, marker):
+    cid = 'visible'
+    if redirect:
+        cid = 'donor'
+        store._rows[cid] = _row(cid, deleted=True, sync_merged_into='visible')
+        monkeypatch.setattr(
+            routes.conversations_db, 'get_sync_redirected_conversation', lambda *a, **kw: store._rows['visible']
+        )
+    checked = []
+
+    def deletion(uid, key):
+        checked.append((uid, key))
+        if marker == 'unknown':
+            raise TimeoutError
+        return marker == 'deleted'
+
+    monkeypatch.setattr(conversation_tombstones, 'is_deleted', deletion)
+    if marker == 'live':
+        assert routes._get_valid_conversation_by_id(UID, cid, follow_sync_bridge=True)['id'] == 'visible'
+    else:
+        monkeypatch.setattr(
+            routes, '_enrich_deferred_conversation', lambda *a, **kw: pytest.fail('unexpected enrichment')
+        )
+        with pytest.raises(HTTPException) as error:
+            routes.get_conversation_by_id(cid, source=None, uid=UID)
+        assert error.value.status_code == 404
+    assert checked == [(UID, 'visible')]
+
+
+@pytest.mark.parametrize(
+    'reason',
+    [
+        'ordinary',
+        'separate',
+        'overlap',
+        'unclaimed',
+        'deleted',
+        'erased',
+        'missing',
+        'unknown',
+        'source_marker',
+        'claim_marker',
+        'quarantined',
+    ],
+)
+def test_shared_and_owner_views_require_live_reciprocal_sources(store, monkeypatch, reason):
+    row = store._rows['visible']
+    row['v3_recording_ids'] = ['source']
+    claims = [{'conversation_id': 'visible', 'start': AT, 'end': AT + timedelta(seconds=10)}]
+    source = _row('source', recording=True, claims=claims)
+    store._rows['source'] = source
+    if reason in ('separate', 'overlap'):
+        source['deleted_spans'] = [
+            {
+                'conversation_id': 'past',
+                'start': AT - timedelta(seconds=2),
+                'end': AT + timedelta(seconds=int(reason == 'overlap')),
+            }
+        ]
+    elif reason == 'unclaimed':
+        claims.clear()
+    elif reason == 'deleted':
+        source['deleted'] = True
+        claims.clear()
+    elif reason == 'erased':
+        source['v3_audio_erased'] = True
+    elif reason == 'source_marker':
+        store.tombstones.add('source')
+    elif reason == 'claim_marker':
+        claims.append({'conversation_id': 'second', 'start': AT - timedelta(seconds=4), 'end': AT})
+        store.tombstones.add('second')
+    elif reason == 'quarantined':
+        source['pre_pairing_quarantined'] = True
+
+    calls = []
+    read = store.get_all
+
+    def masked(refs, field_paths, **kwargs):
+        if any(ref.path.endswith('/source') for ref in refs):
+            assert not set(field_paths).intersection({'transcript_segments', 'audio_files', 'structured'})
+            calls.append(len(refs))
+            if reason == 'unknown':
+                raise TimeoutError
+            if reason == 'missing':
+                return []
+        return read(refs, field_paths, **kwargs)
+
+    monkeypatch.setattr(store, 'get_all', masked)
+    if reason in ('ordinary', 'separate', 'claim_marker'):
+        assert routes._get_valid_conversation_by_id(UID, 'visible', follow_sync_bridge=True)['id'] == 'visible'
+        assert routes.get_shared_conversation_by_id('visible', Response()).id == 'visible'
+        assert shared_chat.resolve_shared_public_conversation('visible').conversation['transcript_segments']
+    else:
+        if reason == 'unclaimed':
+            owner = routes._get_valid_conversation_by_id(UID, 'visible', follow_sync_bridge=True)
+            assert owner['transcript_segments'][0]['text'] == 'visible speech'
+            assert not owner.get('audio_files')
+        else:
+            with pytest.raises(HTTPException) as err:
+                routes._get_valid_conversation_by_id(UID, 'visible', follow_sync_bridge=True)
+            assert err.value.status_code == 404
+        with pytest.raises(HTTPException) as err:
+            routes.get_shared_conversation_by_id('visible', Response())
+        assert err.value.status_code == 404
+        with pytest.raises(shared_chat.SharedConversationUnavailable):
+            shared_chat.resolve_shared_public_conversation('visible')
+    assert calls == [2, 2, 2]
+
+
+@pytest.mark.parametrize(
+    'read',
+    [routes.get_conversation_photos, routes.get_conversation_transcripts_by_models, routes.get_conversation_analytics],
+)
+def test_detail_readers_require_visible_source_before_enrichment(store, monkeypatch, read):
+    store.tombstones.add('visible')
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('supplemental data loaded before visibility check')
+
+    monkeypatch.setattr(routes.conversations_db, 'get_conversation_photos', unexpected)
+    monkeypatch.setattr(routes.conversations_db, 'get_conversation_transcripts_by_model', unexpected)
+    monkeypatch.setattr(routes, 'deserialize_conversation', unexpected)
+    with pytest.raises(HTTPException) as error:
+        read('visible', uid=UID)
+    assert error.value.status_code == 404

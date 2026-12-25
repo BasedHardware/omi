@@ -30,7 +30,7 @@ from database.record_audio import fence_record_audio_removal
 from database import conversation_tombstones, conversations_v3_backfill_runs
 from database.conversation_merge_policy import source_has_merge_receipt
 from database._client import db as firestore_db
-from database.go_conversation_purge import GO_SESSION_BINDING
+from database.go_conversation_purge import GO_SESSION_BINDING, merged_cloud_sync
 from database.vector_db import delete_action_item_vectors_batch, delete_vector
 from models.audio_file import AudioFile
 from models.conversation import Conversation
@@ -55,7 +55,7 @@ from utils.conversations.projection_payload import omit_null_processing_state
 from utils.conversations import lifecycle as lifecycle_service
 from utils.conversations.processing_trigger import ProcessingTrigger
 from utils.conversations.smart_merge_audit import record_survivor_deleted
-from utils.cloud_tasks import is_audio_merge_dispatch_enabled
+from utils.cloud_tasks import is_audio_merge_dispatch_enabled, is_conversation_batch_purge_dispatch_configured
 from utils.other.storage import (
     compute_audio_files_fingerprint,
     delete_conversation_audio_files,
@@ -321,22 +321,26 @@ def perform_merge_async(
         # strict: step 9 deletes every source's audio, so a failure to build the
         # merged AudioFile records must abort here rather than save audio_files=[].
         v3_merge = any(c.get('v3_derived') for c in sorted_convs)
-        copy_sources = [c for c in sorted_convs if not c.get('v3_derived')]
-        merged_audio_files = (
-            _copy_audio_chunks_for_merge(
-                uid,
-                copy_sources,
-                new_conversation_id,
-                strict=True,
-                skip_existing=True,
-                deletion_attempt=merge_lease_epoch,
-            )
-            if copy_sources
-            else []
+        # Every source's own folder is listed and copied, because step 9 erases all of them. A v3 source
+        # mostly references its recordings' audio, but it can hold audio of its own, with or without a record.
+        merged_audio_files = _copy_audio_chunks_for_merge(
+            uid,
+            sorted_convs,
+            new_conversation_id,
+            strict=True,
+            skip_existing=True,
+            deletion_attempt=merge_lease_epoch,
         )
-        v3_pieces = [p for c in sorted_convs for p in c.get('recording_pieces') or []]
+        # Pieces of a source's own audio are rebuilt below from the copied files.
+        v3_pieces = [p for c in sorted_convs for p in c.get('recording_pieces') or [] if p['recording_id'] != c['id']]
         if v3_merge:
-            v3_files = [af for c in sorted_convs if c.get('v3_derived') for af in c.get('audio_files') or []]
+            v3_files = [
+                af
+                for c in sorted_convs
+                if c.get('v3_derived')
+                for af in c.get('audio_files') or []
+                if not _owns_audio_file(c, af)
+            ]
             from models.audio_file import AudioFile
 
             v3_pieces.extend(
@@ -359,8 +363,8 @@ def perform_merge_async(
         # Visibility: most restrictive wins
         visibility = _determine_visibility(sorted_convs)
 
-        # Private cloud sync: True if any has it
-        private_cloud_sync_enabled = any(c.get("private_cloud_sync_enabled", False) for c in sorted_convs)
+        # Private cloud sync: True if any has it, or a Go upload without the flag and none says off
+        private_cloud_sync_enabled = merged_cloud_sync(sorted_convs)
 
         # Custom STT: True if any source was transcribed on a third-party
         # provider, so the merged conversation keeps accurate provenance (#7690).
@@ -748,6 +752,11 @@ def _collect_all_photos(uid: str, conversations: List[Dict]) -> List[Dict]:
     return all_photos
 
 
+def _owns_audio_file(conversation: Dict, audio_file: Dict) -> bool:
+    """The file's chunks are stored under the conversation itself, not under a recording it references."""
+    return not audio_file.get('recording_id') and audio_file.get('conversation_id') == conversation['id']
+
+
 def _copy_audio_chunks_for_merge(
     uid: str,
     conversations: List[Dict],
@@ -1089,9 +1098,14 @@ def _go_bound(uid: str, conversation_id: str) -> bool:
     return bool(row and row.get(GO_SESSION_BINDING))
 
 
+def _erase_later() -> Dict[str, bool]:
+    """A merge's own removals owe later audio erasures, as a delete does, where those tasks are dispatched."""
+    return {'erase_later': True} if is_conversation_batch_purge_dispatch_configured() is True else {}
+
+
 def _delete_document(uid: str, conversation_id: str, merged_into: Optional[str]) -> None:
     if merged_into:
-        conversations_db.delete_conversation(uid, conversation_id, merged_into=merged_into)
+        conversations_db.delete_conversation(uid, conversation_id, merged_into=merged_into, **_erase_later())
     else:
         conversations_db.delete_conversation(uid, conversation_id)
 
@@ -1309,7 +1323,7 @@ def cleanup_failed_merge_target(uid: str, merged_conversation_id: str) -> bool:
     except Exception as e:
         logger.error(f"Error deleting merged conversation vector for {merged_conversation_id}: {e}")
     try:
-        conversations_db.delete_conversation(uid, merged_conversation_id)
+        conversations_db.delete_conversation(uid, merged_conversation_id, **_erase_later())
     except Exception as e:
         logger.error(f"Error deleting merged conversation {merged_conversation_id}: {e}")
     return True

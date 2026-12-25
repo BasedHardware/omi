@@ -178,6 +178,9 @@ importers:
       '@electron-toolkit/tsconfig':
         specifier: ^2.0.0
         version: 2.0.0(@types/node@22.19.19)
+      '@electron/asar':
+        specifier: 3.4.1
+        version: 3.4.1
       '@electron/rebuild':
         specifier: ^4.0.4
         version: 4.0.4

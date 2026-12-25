@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import 'package:omi/app_globals.dart';
 import 'package:omi/backend/preferences.dart';
@@ -7,7 +8,7 @@ import 'package:omi/services/auth_service.dart';
 import 'package:omi/services/experiments/pendant_absence.dart';
 import 'package:omi/services/notifications/fcm_token_registration.dart' show fcmRegistrationOrderKey;
 import 'package:omi/ui/ui.dart';
-import 'package:omi/utils/auth/clear_user_state.dart';
+import 'package:omi/providers/auth_provider.dart';
 import 'package:omi/utils/l10n_extensions.dart';
 import 'package:omi/utils/other/temp.dart';
 import 'package:omi/services/wals/deleted_account_uids.dart';
@@ -79,7 +80,7 @@ Future<void> confirmAndSignOut(BuildContext context, {VoidCallback? onSignedOut}
   // The caller's context (often the Settings sheet) may be gone after this; route through the
   // root navigator so we always land back on the auth screen.
   final rootCtx = globalNavigatorKey.currentContext;
-  if (rootCtx != null && rootCtx.mounted) await clearAllUserState(rootCtx);
+  if (rootCtx != null && rootCtx.mounted) await rootCtx.read<AuthenticationProvider>().retireUserState(rootCtx);
   await clearPreferencesForSignOut();
   await AuthService.instance.signOut();
   onSignedOut?.call();

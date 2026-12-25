@@ -1005,6 +1005,20 @@ void main() {
     expect(await events(tester), ['Subscription Payment Issue Shown', 'Subscription Payment Issue Shown']);
   });
 
+  testWidgets('a pending portal URL is discarded when the account changes', (tester) async {
+    final portalReady = Completer<void>();
+    final usage = await _pump(tester, _response(issue: _pastDue),
+        portalUrl: 'https://billing.stripe.com/test', portalReady: portalReady);
+    await tester.tap(row);
+    expect(usage.portalOpens, 1);
+    usage.clearUserData();
+    usage.debugSetSubscription(_response(issue: _pastDue));
+    portalReady.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Finish loading portal'), findsNothing);
+    expect(row, findsOneWidget);
+  });
+
   testWidgets('tapped counts once and portal opened waits for successful page load', (tester) async {
     final portalReady = Completer<void>();
     await _pump(tester, _response(issue: _pastDue),

@@ -32,13 +32,25 @@ def _offset(value: object) -> float:
     return float(value)
 
 
-def _interval(segment) -> tuple[float, float]:
+def _interval(segment, *, point_limit: float | None = None) -> tuple[float, float]:
     if not isinstance(segment, Mapping):
         raise ValueError('Missing segment')
     start, end = _offset(segment.get('start')), _offset(segment.get('end'))
+    if point_limit is not None and 0 < start == end < point_limit:
+        return start, end
     if not 0 <= start < end:
         raise ValueError('Invalid segment range')
     return start, end
+
+
+def transcript_fits_card(segments: object, duration: float) -> bool:
+    """Only for a fully authorized card. STT can timestamp a word at a single interior instant."""
+    if not isinstance(segments, list) or not segments:
+        return False
+    try:
+        return all(_interval(segment, point_limit=duration)[1] <= duration for segment in segments)
+    except (ValueError, OverflowError):
+        return False
 
 
 def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> Disclosure:
@@ -72,6 +84,12 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> 
             return Disclosure(None, True)
     if spans == [] and not pending:
         return Disclosure(row)
+    return project_intervals(row, spans, claims=claims if pending else None)
+
+
+def project_intervals(row: dict[str, Any], spans: object, *, claims: list[dict[str, Any]] | None = None) -> Disclosure:
+    """Filter a decoded transcript after the reader has verified deletion intent on every claim."""
+    pending = claims is not None
     if not isinstance(spans, list) or not isinstance(row.get('transcript_segments'), list):
         return Disclosure(None, True)
     try:
@@ -80,7 +98,7 @@ def disclose(uid: str, row: dict[str, Any] | None, *, capture: bool = False) -> 
         def bounds(interval):
             return tuple((_instant(interval[key]) - origin).total_seconds() for key in ('start', 'end'))
 
-        active = [bounds(c) for c in claims] if pending else []
+        active = [bounds(c) for c in claims] if claims is not None else []
         removed = [bounds(s) for s in spans]
     except (TypeError, KeyError, ValueError, OverflowError):
         return Disclosure(None, True)
