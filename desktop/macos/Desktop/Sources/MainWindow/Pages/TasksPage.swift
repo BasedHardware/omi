@@ -364,6 +364,8 @@ class TasksViewModel: ObservableObject {
         )
       },
       updateBackend: { updates, authorizationSnapshot in
+        // A new order counts as a later change of the task, so waiting finishes go first.
+        await TasksStore.shared.flushPendingEdits(authorizationSnapshot: authorizationSnapshot)
         try await APIClient.shared.batchUpdateSortOrders(
           updates,
           expectedOwnerId: authorizationSnapshot.ownerID,

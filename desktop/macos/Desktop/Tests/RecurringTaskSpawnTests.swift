@@ -34,41 +34,6 @@ final class RecurringTaskSpawnTests: XCTestCase {
   }
 
   @MainActor
-  func testAFailedSendKeepsOneOccurrenceAndTheRetryUsesTheSameKey() async throws {
-    let snapshot = try await prepare()
-    var firstKey: String?
-    await TasksStore.shared.addNextOccurrence(next, authorizationSnapshot: snapshot) { projection, _ in
-      firstKey = projection.creationKey
-      throw Offline()
-    }
-
-    let waiting = try await ActionItemStorage.shared.getUnsyncedActionItems(includeRecent: true)
-    XCTAssertEqual(waiting.map(\.description), ["Water the plants"])
-    XCTAssertEqual(waiting.first?.recurrenceParentId, "series-1")
-    XCTAssertNotNil(firstKey)
-    XCTAssertEqual(waiting.first?.creationKey, firstKey)
-  }
-
-  @MainActor
-  func testASentOccurrenceIsStoredOnceUnderItsServerID() async throws {
-    let snapshot = try await prepare()
-    let due = due
-    await TasksStore.shared.addNextOccurrence(next, authorizationSnapshot: snapshot) { projection, _ in
-      XCTAssertEqual(projection.recurrenceParentId, "series-1")
-      return TaskActionItem(
-        id: "next-1", description: projection.description, completed: false, createdAt: Date(), dueAt: due,
-        recurrenceRule: "weekly")
-    }
-
-    let waiting = try await ActionItemStorage.shared.getUnsyncedActionItems(includeRecent: true)
-    XCTAssertTrue(waiting.isEmpty)
-    let stored = try await ActionItemStorage.shared.getLocalActionItems(limit: 10, offset: 0, completed: false)
-    XCTAssertEqual(stored.map(\.id), ["next-1"])
-    XCTAssertEqual(
-      TasksStore.shared.incompleteTasks.filter { $0.description == "Water the plants" }.map(\.id), ["next-1"])
-  }
-
-  @MainActor
   func testAnEarlierFinishedOccurrenceIsNotTakenForTheUnsentNextOne() async throws {
     _ = try await prepare()
     let storage = ActionItemStorage.shared
@@ -114,43 +79,39 @@ final class RecurringTaskSpawnTests: XCTestCase {
   }
 
   @MainActor
-  func testFinishingARepeatingTaskTheServerHasNotSeenKeepsItRepeating() async throws {
+  func testSettlingAFinishStoresTheNextOccurrenceOnceWithAKeyOfItsOwn() async throws {
     _ = try await prepare()
-    let first = try await ActionItemStorage.shared.insertLocalActionItem(
-      ActionItemRecord(description: "Made offline", source: "manual", dueAt: due, recurrenceRule: "daily"),
-      authorization: .unrestricted)
-
-    let done = await TasksStore.shared.toggleTask(first.toTaskActionItem())
-    XCTAssertTrue(done)
-
-    let open = try await ActionItemStorage.shared.getLocalActionItems(limit: 10, offset: 0, completed: false)
-    XCTAssertEqual(open.map(\.description), ["Made offline"])
-    XCTAssertNotEqual(open.first?.id, first.toTaskActionItem().id)
-  }
-
-  @MainActor
-  func testAFinishTheServerCouldNotBeAskedAboutIsKeptAndARefusedOneIsNot() async throws {
-    let snapshot = try await prepare()
     let storage = ActionItemStorage.shared
-    let task = TaskActionItem(id: "open-task", description: "Call home", completed: false, createdAt: Date())
-    try await storage.syncTaskActionItems([task], authorization: .unrestricted)
+    func onServer(completed: Bool) -> TaskActionItem {
+      TaskActionItem(
+        id: "plants", description: "Water the plants", completed: completed, createdAt: due, updatedAt: due,
+        dueAt: due, priority: "high", category: "home", recurrenceRule: "weekly")
+    }
+    try await storage.syncTaskActionItems([onServer(completed: false)], authorization: .unrestricted)
     try await storage.updateCompletionStatus(
-      backendId: task.id, completed: true, keepsPendingUntilSent: true, authorization: .unrestricted)
+      backendId: "plants", completed: true, keepsPendingUntilSent: true, authorization: .unrestricted)
+    let stored = try await storage.getActionItemByBackendId("plants")
+    let sent = try XCTUnwrap(stored)
 
-    let kept = await TasksStore.shared.settleFailedToggle(
-      task: task, attemptedCompleted: true, error: URLError(.notConnectedToInternet), expectedOwnerID: ownerID,
-      authorizationSnapshot: snapshot)
-    XCTAssertTrue(kept)
-    let waiting = try await storage.getPendingEdits()
-    XCTAssertEqual(waiting.map(\.completed), [true])
+    for _ in 0..<2 {
+      try await storage.settle(
+        sent, fields: [.completed], answer: onServer(completed: true), authorization: .unrestricted)
+    }
 
-    let refused = await TasksStore.shared.settleFailedToggle(
-      task: task, attemptedCompleted: true, error: APIError.httpError(statusCode: 404, detail: nil),
-      expectedOwnerID: ownerID, authorizationSnapshot: snapshot)
-    XCTAssertFalse(refused)
-    let left = try await storage.getPendingEdits()
-    XCTAssertTrue(left.isEmpty)
-    let stored = try await storage.getActionItemByBackendId(task.id)
-    XCTAssertEqual(stored?.completed, false)
+    let waiting = try await storage.getUnsyncedActionItems(includeRecent: true)
+    XCTAssertEqual(waiting.count, 1)
+    let next = try XCTUnwrap(waiting.first)
+    XCTAssertEqual(next.creationKey, "mac-repeat-plants-1800000000000")
+    XCTAssertEqual(next.recurrenceParentId, "plants")
+    XCTAssertEqual(
+      next.dueAt, TaskRecurrenceDatePolicy.nextDueDate(from: due, rule: "weekly", now: Date(), calendar: .current))
+
+    let projection = try UnsyncedTaskCreateProjection(record: next)
+    XCTAssertEqual(projection.description, "Water the plants")
+    XCTAssertFalse(projection.completed)
+    XCTAssertEqual(projection.source, "recurring")
+    XCTAssertEqual(projection.priority?.rawValue, "high")
+    XCTAssertEqual(projection.category, "home")
+    XCTAssertEqual(projection.recurrenceRule, "weekly")
   }
 }

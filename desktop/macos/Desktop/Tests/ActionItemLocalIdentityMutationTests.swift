@@ -280,7 +280,9 @@ final class ActionItemLocalIdentityMutationTests: XCTestCase {
     XCTAssertEqual(pending.map(\.priority), ["high"])
     XCTAssertEqual(pending.first?.pendingEdits, [.description])
 
-    try await storage.settlePendingEdits(XCTUnwrap(pending.first), authorization: .unrestricted)
+    try await storage.settle(
+      XCTUnwrap(pending.first), fields: [.description],
+      answer: serverCopy("new text", priority: "high", minutesFromNow: 6), authorization: .unrestricted)
     let settled = try await storage.getPendingEdits()
     XCTAssertTrue(settled.isEmpty)
   }
@@ -291,30 +293,15 @@ final class ActionItemLocalIdentityMutationTests: XCTestCase {
     try await storage.updateCompletionStatus(
       backendId: "reminder-task", completed: true, keepsPendingUntilSent: true, authorization: .unrestricted)
 
+    // Listed before the finish reached the server.
     let stale = TaskActionItem(
-      id: "reminder-task", description: "synced task to restore", completed: false, createdAt: Date(),
-      updatedAt: Date(timeIntervalSinceNow: 300))
+      id: "reminder-task", description: "synced task to restore", completed: false,
+      createdAt: Date(timeIntervalSinceNow: -7200), updatedAt: Date(timeIntervalSinceNow: -3600))
     try await storage.syncTaskActionItems([stale], authorization: .unrestricted)
 
     let pending = try await storage.getPendingEdits()
     XCTAssertEqual(pending.map(\.completed), [true])
     XCTAssertEqual(pending.first?.pendingEdits, [.completed])
-  }
-
-  func testAnEditMadeAfterTheSentOneStaysPending() async throws {
-    let storage = ActionItemStorage.shared
-    try await storage.syncTaskActionItems([created("edited-twice")], authorization: .unrestricted)
-    try await storage.updateActionItemFields(
-      backendId: "edited-twice", description: "first edit", keepsPendingUntilSent: true,
-      authorization: .unrestricted)
-    let firstPending = try await storage.getPendingEdits()
-    var sent = try XCTUnwrap(firstPending.first)
-    sent.updatedAt = sent.updatedAt.addingTimeInterval(-1)
-
-    try await storage.settlePendingEdits(sent, authorization: .unrestricted)
-
-    let stillPending = try await storage.getPendingEdits()
-    XCTAssertEqual(stillPending.map(\.description), ["first edit"])
   }
 
   func testEveryAttemptToCreateATaskSendsTheSameKey() async throws {

@@ -575,6 +575,12 @@ actor ActionItemStorage {
     }
   }
 
+  /// Get an action item by the ID the task lists show, backend or local
+  func getActionItem(surfacedId: String) async throws -> ActionItemRecord? {
+    let db = try await ensureInitialized()
+    return try await db.read { try Self.fetchRecord($0, surfacedId: surfacedId) }
+  }
+
   /// Get an action item by backend ID
   func getActionItemByBackendId(_ backendId: String) async throws -> ActionItemRecord? {
     let db = try await ensureInitialized()
@@ -653,11 +659,11 @@ actor ActionItemStorage {
             // leaving the manual unsynced and producing a duplicate row on every
             // pull that returns the same task.
             let wasVisible = !orphan.completed && !orphan.deleted
-            orphan.backendId = item.id
-            orphan.backendSynced = true
+            let finished = orphan.bind(to: item)
             orphan.updateFrom(item)
             visibilityChanged = visibilityChanged || wasVisible != (!orphan.completed && !orphan.deleted)
             try orphan.update(database)
+            if finished { try Self.insertNextOccurrence(of: orphan, in: database) }
             adopted += 1
           } else {
             var newRecord = ActionItemRecord.from(item)
@@ -735,10 +741,9 @@ actor ActionItemStorage {
           let incomingDeleted = item.isRetired
           var changed = false
 
-          if record.completed != item.completed, !record.pendingEdits.contains(.completed) {
-            record.completed = item.completed
-            changed = true
-          }
+          let (completed, waiting) = (record.completed, record.pendingEditFields)
+          record.takeCompletion(from: item)
+          if record.completed != completed || record.pendingEditFields != waiting { changed = true }
           if record.deleted != incomingDeleted {
             record.deleted = incomingDeleted
             record.deletedBy = item.deletedBy
@@ -799,6 +804,8 @@ actor ActionItemStorage {
           .filter(Column("completed") == false)
           .filter(Column("deleted") == false)
           .filter(Column("backendId") != nil)
+          // Reopened or edited here and not sent yet: the server's list can't know it.
+          .filter(Column("pendingEditFields") == nil)
           .fetchAll(database)
 
         var deletedIds: [String] = []
@@ -850,6 +857,8 @@ actor ActionItemStorage {
           .filter(Column("completed") == false)
           .filter(Column("deleted") == false)
           .filter(Column("backendId") != nil)
+          // Reopened or edited here and not sent yet: the server's list can't know it.
+          .filter(Column("pendingEditFields") == nil)
           .filter(Column("backendSynced") == true)
           .fetchAll(database)
 
@@ -1004,11 +1013,12 @@ actor ActionItemStorage {
           _ = try tombstone.inserted(database)
           return nil
         }
-        if (record.backendId ?? "").isEmpty { record.pendingEdits = record.edits(since: created) }
+        let finished = record.bind(to: created)
         record.backendId = created.id
         record.backendSynced = true
         record.updatedAt = Date()
         try record.update(database)
+        if finished { try Self.insertNextOccurrence(of: record, in: database) }
         try authorization.require()
         return record
       }
@@ -1030,18 +1040,67 @@ actor ActionItemStorage {
     }
   }
 
-  /// The server answered for the edits in `sent`. A row edited again since stays pending.
-  func settlePendingEdits(_ sent: ActionItemRecord, authorization: LocalMutationAuthorization) async throws {
+  /// The server answered with `answer` after `row` was sent, or merely asked about.
+  ///
+  /// Only the `fields` it carried are settled, and only where the value is still the one that was
+  /// sent. A settled finish leaves the next occurrence of a repeating task in the same transaction,
+  /// so neither a quit nor a second path can lose or double it.
+  @discardableResult
+  func settle(
+    _ row: ActionItemRecord, fields: Set<TaskEditField>, answer: TaskActionItem,
+    authorization: LocalMutationAuthorization
+  ) async throws -> ActionItemRecord? {
+    try authorization.require()
+    let db = try await ensureInitialized()
+    let settled = try await authorization.withCommitLease {
+      try await db.write { database -> ActionItemRecord? in
+        try authorization.require()
+        guard var record = try ActionItemRecord.fetchOne(database, key: row.id) else { return nil }
+        let editedSince = record.updatedAt != row.updatedAt
+        let settled = record.pendingEdits.intersection(fields).filter { record.hasSame($0, as: row) }
+        record.pendingEdits.subtract(settled)
+        // Our own request moved the server's clock on; that is not somebody else's change.
+        if !fields.isEmpty { record.keepCompletion(past: answer) }
+        if !record.deleted, !editedSince { record.updateFrom(answer) }
+        try record.update(database)
+        if settled.contains(.completed) { try Self.insertNextOccurrence(of: record, in: database) }
+        try authorization.require()
+        return record
+      }
+    }
+    HomeKnowledgeCountInvalidation.post(logMessage: "ActionItemStorage: Server settled \(answer.id)")
+    SiriIndexHooks.tasksChanged([answer.id])
+    return settled
+  }
+
+  /// The server will never take `fields` as they were sent.
+  func dropPendingEdits(
+    _ row: ActionItemRecord, fields: Set<TaskEditField>, authorization: LocalMutationAuthorization
+  ) async throws {
     try authorization.require()
     let db = try await ensureInitialized()
     try await authorization.withCommitLease {
       try await db.write { database in
         try authorization.require()
-        try database.execute(
-          sql: "UPDATE action_items SET pendingEditFields = NULL WHERE id = ? AND updatedAt = ?",
-          arguments: [sent.id, sent.updatedAt])
+        guard var record = try ActionItemRecord.fetchOne(database, key: row.id) else { return }
+        record.pendingEdits.subtract(fields.filter { record.hasSame($0, as: row) })
+        try record.update(database)
       }
     }
+  }
+
+  private static func insertNextOccurrence(of finished: ActionItemRecord, in database: Database) throws {
+    guard let next = finished.nextOccurrence(),
+      try ActionItemRecord.filter(Column("repeatKey") == next.repeatKey).isEmpty(database)
+    else { return }
+    _ = try next.inserted(database)
+  }
+
+  /// A finished task deleted before its finish was sent never sends it, so its repeat starts now.
+  static func settleFinishOfDeleted(_ record: inout ActionItemRecord, in database: Database) throws {
+    guard record.pendingEdits.contains(.completed) else { return }
+    try insertNextOccurrence(of: record, in: database)
+    record.pendingEdits.remove(.completed)
   }
 
   /// Get action items that haven't been synced to backend yet
@@ -1084,10 +1143,10 @@ actor ActionItemStorage {
         guard var record = try Self.fetchRecord(database, surfacedId: backendId) else {
           throw ActionItemStorageError.recordNotFound
         }
-        record.completed = completed
-        if keepsPendingUntilSent, !(record.backendId ?? "").isEmpty {
-          record.pendingEdits.insert(.completed)
+        if keepsPendingUntilSent || (record.backendId ?? "").isEmpty {
+          record.setCompletedHere(completed)
         } else {
+          record.completed = completed
           record.pendingEdits.remove(.completed)
         }
         record.updatedAt = Date()
@@ -1144,8 +1203,8 @@ actor ActionItemStorage {
         if let workstreamId {
           record.workstreamId = workstreamId
         }
-        // An unsent task needs no marks: its create sends the whole row.
-        if keepsPendingUntilSent, !(record.backendId ?? "").isEmpty {
+        // The create sends an unsent task whole; the marks tell what was changed after it left.
+        if keepsPendingUntilSent || (record.backendId ?? "").isEmpty {
           if description != nil { record.pendingEdits.insert(.description) }
           if clearDueAt || dueAt != nil { record.pendingEdits.insert(.dueAt) }
           if priority != nil { record.pendingEdits.insert(.priority) }
@@ -1245,6 +1304,7 @@ actor ActionItemStorage {
       try await db.write { database in
         try authorization.require()
         if var record = try Self.fetchRecord(database, surfacedId: backendId) {
+          try Self.settleFinishOfDeleted(&record, in: database)
           record.deleted = true
           record.deletedBy = deletedBy
           record.backendSynced = false
@@ -1318,6 +1378,7 @@ actor ActionItemStorage {
       try await db.write { database -> String? in
         try authorization.require()
         guard var record = try Self.fetchRecord(database, surfacedId: surfacedId) else { return nil }
+        try Self.settleFinishOfDeleted(&record, in: database)
         guard let backendId = record.backendId, !backendId.isEmpty else {
           try record.delete(database)
           return nil

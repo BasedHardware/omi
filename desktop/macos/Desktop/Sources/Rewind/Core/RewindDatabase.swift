@@ -2472,6 +2472,15 @@ actor RewindDatabase {
         t.add(column: "deletePending", .boolean).notNull().defaults(to: false)
       }
     }
+    migrator.registerMigration("addActionItemRepeatKey") { db in
+      try db.alter(table: "action_items") { t in
+        t.add(column: "completionChangedAt", .datetime)
+        t.add(column: "repeatKey", .text)
+      }
+      try db.create(
+        index: "idx_action_items_repeat_key", on: "action_items", columns: ["repeatKey"], options: .unique,
+        condition: Column("repeatKey") != nil)
+    }
     SiriMemoryExpirySchema.registerMigration(on: &migrator)
     LocalEmbeddingStore.registerMigration(on: &migrator)
     ProactivityRetirementMigration.registerMigration(on: &migrator)

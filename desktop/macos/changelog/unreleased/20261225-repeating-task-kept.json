@@ -1,3 +1,3 @@
 {
-  "change": "Fixed a repeating task ending for good when its next repeat could not be sent or it was finished while offline, and Omi now says when a task change was refused"
+  "change": "Fixed a repeating task ending for good, or getting two next repeats, when Omi was closed, offline or still saving it, and finishing one through Siri, chat or a reminder now makes its next repeat"
 }
