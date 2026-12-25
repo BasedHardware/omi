@@ -106,6 +106,7 @@ _SYS_MODULE_NAMES = [
     "database.ports.action_items",
     "database.ports.base",
     "utils",
+    "utils.action_item_visibility",
     "utils.notifications",
     "utils.conversations",
     "utils.conversations.render",
@@ -207,6 +208,10 @@ action_items_db.update_action_item = MagicMock(return_value=True)
 notifications_db = _stub_module("database.notifications")
 notifications_db.get_user_time_zone = MagicMock(return_value="UTC")
 importlib.import_module("database").notifications = notifications_db
+
+# Deleted-source filtering is covered by test_action_item_deleted_source_readers.py.
+visibility_mod = _stub_module("utils.action_item_visibility")
+visibility_mod.visible_action_items = lambda _uid, rows, **_kwargs: rows
 
 # Stub notifications
 notif_mod = _stub_module("utils.notifications")

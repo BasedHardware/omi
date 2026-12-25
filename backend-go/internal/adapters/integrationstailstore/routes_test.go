@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -97,6 +98,21 @@ func open(t *testing.T, redis bool) fixture {
 	kit := apitest.Open(t, u, apitest.Deps{Gate: apitest.OpenGate{}, Limiter: apitest.Unlimited{}})
 	return fixture{b, s, p, kit.Handler()}
 }
+
+func TestCoverageSkipsDeletedConversations(t *testing.T) {
+	f := open(t, false)
+	for i, flags := range []map[string]any{{}, {"deleted": false}, {"deleted": true}, {"discarded": true}} {
+		start := epoch().Add(time.Duration(i) * time.Hour)
+		flags["started_at"], flags["finished_at"] = start, start.Add(time.Minute)
+		f.seed(t, "users/"+uid+"/conversations/c"+strconv.Itoa(i), flags)
+	}
+	call := apixtest.NewCall(t.Context(), t, apixtest.Spec{Principal: apix.Principal{Tenant: uid}})
+	got, err := f.s.Coverage(t.Context(), call, epoch(), epoch().Add(24*time.Hour))
+	if err != nil || len(got) != 2 || !got[0].Start.Equal(epoch()) || !got[1].Start.Equal(epoch().Add(time.Hour)) {
+		t.Fatalf("only kept conversations cover time: %v %v", got, err)
+	}
+}
+
 func (f fixture) seed(t *testing.T, path string, data map[string]any) {
 	t.Helper()
 	if _, err := f.bench.Raw.Doc(path).Set(t.Context(), data); err != nil {

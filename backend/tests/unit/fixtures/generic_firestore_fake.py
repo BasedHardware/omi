@@ -76,6 +76,7 @@ class FakeQuery:
         self._filters = list(filters or [])
         self._limit_count = limit_count
         self._order_field = order_field
+        self._after_id: Optional[str] = None
 
     def where(
         self, field: Optional[str] = None, operation: Optional[str] = None, value: Any = None, *, filter: Any = None
@@ -106,6 +107,16 @@ class FakeQuery:
     def limit(self, count: int) -> 'FakeQuery':
         return FakeQuery(self._db, self._collection_path, self._filters, count, self._order_field)
 
+    def select(self, _fields) -> 'FakeQuery':
+        return self
+
+    def start_after(self, snapshot: Any) -> 'FakeQuery':
+        # Firestore rejects a snapshot cursor whose two range filters each imply an order.
+        assert self._order_field is not None, 'fake firestore: start_after needs an explicit order_by'
+        query = FakeQuery(self._db, self._collection_path, self._filters, self._limit_count, self._order_field)
+        query._after_id = snapshot.id
+        return query
+
     def document(self, document_id: str) -> FakeDocumentReference:
         return FakeDocumentReference(f'{self._collection_path}/{document_id}', self._db)
 
@@ -121,6 +132,8 @@ class FakeQuery:
             if all(self._matches(data, field, operation, value) for field, operation, value in self._filters):
                 matches.append(FakeSnapshot(path, data))
         matches.sort(key=lambda snap: (snap.to_dict() or {}).get(self._order_field) if self._order_field else snap.id)
+        if self._after_id is not None:
+            matches = matches[[snap.id for snap in matches].index(self._after_id) + 1 :]
         return matches[: self._limit_count] if self._limit_count is not None else matches
 
     @staticmethod

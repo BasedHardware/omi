@@ -25,6 +25,7 @@ Documents: `users/{uid}/folders/{id}` (fields exactly Python's `FolderEntity`: `
 | An update never creates a missing folder | `TestUpdateOfAMissingFolderIsNotFoundAndCreatesNothing` |
 | A reorder gives named folders their index; one unknown id refuses the whole request, including an id deleted a moment ago | `TestReorderSetsEachFoldersIndexAndRefusesUnknownIDs`, `TestReorderOfAFolderDeletedMeanwhileIsRefused` |
 | A move writes only `folder_id` and `folder_user_set`, and recounts the folder left and the folder entered in the same transaction | `TestMoveFilesTheConversationMarksTheChoiceAndRecountsBothFolders`, `TestMoveWithinOneFolderStampsItTwiceAndKeepsItsCount` |
+| A count skips a conversation marked deleted and keeps one without the field, in a move and in a delete | `TestMoveRecountsWithoutDeletedConversations`, `TestDeleteRecountsWithoutDeletedConversations` |
 | A null and an empty target are each stored as sent | `TestMoveOutOfEveryFolderStoresWhatWasSent` |
 | A missing, deleted, recording or locked conversation, or a missing folder, refuses the move with nothing written; the conversation is checked first | `TestMoveRefusesMissingDeletedRecordingAndLockedConversationsAndMissingFolders` |
 | A move and a concurrent finalization write of the same conversation both land: the user's folder wins, finalization's fields survive, and counts match membership | `TestMoveAndFinalizationWriteNeitherLosesTheOther` |

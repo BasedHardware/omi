@@ -265,6 +265,10 @@ def get_pending_sync_items(
     synced_items = [
         item for item in result["synced_items"] if not item.get('deleted', False) and not item.get('is_locked', False)
     ]
+    # One check for both lists, so a conversation they share is read once.
+    visible_ids = {item['id'] for item in visible_action_items(uid, pending_export + synced_items)}
+    pending_export = [item for item in pending_export if item['id'] in visible_ids]
+    synced_items = [item for item in synced_items if item['id'] in visible_ids]
     return {
         "pending_export": _safe_action_item_responses(pending_export, uid=uid, context='pending_export'),
         "synced_items": _safe_action_item_responses(synced_items, uid=uid, context='synced_items'),

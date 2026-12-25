@@ -199,7 +199,7 @@ class CellFolders(Repo):
         if prior is not None:
             return prior
         count = sum(
-            row.get('folder_id') == folder_id and row.get('discarded') is False
+            row.get('folder_id') == folder_id and row.get('discarded') is False and row.get('deleted') is not True
             for row in self.store.state['conversations'].values()
         )
         row = self.store.state['folders'].get(folder_id)

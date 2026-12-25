@@ -169,3 +169,21 @@ func TestDeleteFullFinalPageRecountsTargetOnce(t *testing.T) {
 		t.Fatalf("expected one recount and a completed delete, got target %v", target)
 	}
 }
+
+func TestDeleteRecountsWithoutDeletedConversations(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	b.folder(t, "doomed", 0, nil)
+	b.folder(t, "target", 1, nil)
+	for _, folder := range []string{"doomed", "target"} {
+		b.conversation(t, folder+"-unmarked", map[string]any{"folder_id": folder})
+		b.conversation(t, folder+"-deleted", map[string]any{"folder_id": folder, "deleted": true})
+		b.conversation(t, folder+"-discarded", map[string]any{"folder_id": folder, "discarded": true})
+	}
+	if err := b.store.Delete(t.Context(), b.call, "doomed", "target"); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.count(t, "target"); got != int64(2) || b.members(t, "target") != 6 {
+		t.Fatalf("every row is re-homed and only kept ones are counted: %v", got)
+	}
+}

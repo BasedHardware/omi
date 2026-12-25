@@ -256,3 +256,24 @@ func TestBulkMoveOfTheLargestRequestIsOneTransaction(t *testing.T) {
 		t.Fatalf("the largest request, each from its own folder, fits one commit: %d, %v", moved, err)
 	}
 }
+
+func TestMoveRecountsWithoutDeletedConversations(t *testing.T) {
+	t.Parallel()
+	b := open(t)
+	b.folder(t, "a", 0, nil)
+	b.folder(t, "b", 1, nil)
+	for _, folder := range []string{"a", "b"} {
+		b.conversation(t, folder+"-unmarked", map[string]any{"folder_id": folder})
+		b.conversation(t, folder+"-kept", map[string]any{"folder_id": folder, "deleted": false})
+		b.conversation(t, folder+"-deleted", map[string]any{"folder_id": folder, "deleted": true})
+		b.conversation(t, folder+"-discarded", map[string]any{"folder_id": folder, "discarded": true})
+		b.conversation(t, folder+"-both", map[string]any{"folder_id": folder, "discarded": true, "deleted": true})
+	}
+	target := "b"
+	if err := b.store.Move(t.Context(), b.call, "a-unmarked", &target); err != nil {
+		t.Fatal(err)
+	}
+	if a, bb := b.count(t, "a"), b.count(t, "b"); a != int64(1) || bb != int64(3) {
+		t.Fatalf("counts skip deleted and discarded rows: a=%v b=%v", a, bb)
+	}
+}

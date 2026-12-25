@@ -29,7 +29,7 @@ func TestAConversationIsMovableOnlyWhenItExistsIsFinishedAndIsNotLocked(t *testi
 	}
 }
 
-func TestAConversationIsCountedOnlyWhenDiscardedIsExactlyFalse(t *testing.T) {
+func TestAConversationIsCountedOnlyWhenDiscardedIsExactlyFalseAndNotDeleted(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name   string
@@ -38,6 +38,8 @@ func TestAConversationIsCountedOnlyWhenDiscardedIsExactlyFalse(t *testing.T) {
 	}{
 		{"kept and filed", map[string]any{"folder_id": "a", "discarded": false}, Member{Folder: "a", Counted: true}},
 		{"discarded", map[string]any{"folder_id": "a", "discarded": true}, Member{Folder: "a"}},
+		{"deleted", map[string]any{"folder_id": "a", "discarded": false, "deleted": true}, Member{Folder: "a"}},
+		{"deleted stored as false", map[string]any{"folder_id": "a", "discarded": false, "deleted": false}, Member{Folder: "a", Counted: true}},
 		{"an old document without the discarded field is not counted", map[string]any{"folder_id": "a"}, Member{Folder: "a"}},
 		{"a null folder is no folder", map[string]any{"folder_id": nil, "discarded": false}, Member{Counted: true}},
 	}

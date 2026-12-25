@@ -118,7 +118,7 @@ func readMembers(ctx context.Context, tx *docstore.Tx, owner, id string, facts d
 	}
 	facts.members, err = tx.ScanChildren(parent, docstore.GroupScan{Collection: conversationsCollection,
 		Filters: []docstore.Filter{{Field: "folder_id", Operator: "==", Value: id}},
-		Fields:  []string{"folder_id", "discarded"}, Limit: rules.DeletePage + 1})
+		Fields:  []string{"folder_id", "discarded", "deleted"}, Limit: rules.DeletePage + 1})
 	if err != nil {
 		return facts, false, err
 	}

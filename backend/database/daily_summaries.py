@@ -353,18 +353,18 @@ def get_summaries_count(uid: str) -> int:
 def _count_quarantined_day_recordings(
     collection: Any, start: datetime, end: datetime, *, read_budget: Optional[ListReadBudget] = None
 ) -> int:
-    """Count non-discarded, non-recording quarantined conversations in ``[start, end]`` via single-field index."""
+    """Count visible (not discarded, deleted or recording) quarantined conversations in ``[start, end]`` via single-field index."""
     start_utc = utc_datetime(start)
     end_utc = utc_datetime(end)
     if start_utc is None or end_utc is None:
         return 0
     count = 0
     query = collection.where(filter=FieldFilter(QUARANTINE_FIELD, '==', True)).select(
-        ['started_at', 'discarded', 'recording', QUARANTINE_FIELD, 'home_hidden_reason']
+        ['started_at', 'discarded', 'deleted', 'recording', QUARANTINE_FIELD, 'home_hidden_reason']
     )
     for snapshot in budgeted_stream_iter(query, read_budget):
         row = snapshot.to_dict() or {}
-        if row.get('discarded') is not False or row.get('recording'):
+        if row.get('discarded') is not False or row.get('deleted') or row.get('recording'):
             continue
         started_utc = utc_datetime(row.get('started_at'))
         if started_utc is None or started_utc < start_utc or started_utc > end_utc:
@@ -381,7 +381,7 @@ def get_day_recording_count(
     firestore_client: Any = None,
     read_budget: Optional[ListReadBudget] = None,
 ) -> int:
-    """Aggregate all non-discarded, non-quarantined recordings by started_at, independent of list caps."""
+    """Aggregate all non-discarded, non-deleted, non-quarantined recordings by started_at, independent of list caps."""
     client = firestore_client if firestore_client is not None else get_firestore_client()
     collection = client.collection('users').document(uid).collection('conversations')
     query = MCP_DAILY_RECORDINGS_QUERY.build(
@@ -400,12 +400,16 @@ def get_day_recording_count(
     try:
         total = count_rows(query)
         recordings = count_rows(query.where(filter=FieldFilter('recording', '==', True)))
-        quarantined = (
-            _count_quarantined_day_recordings(collection, start, end, read_budget=read_budget)
-            if total > recordings
-            else 0
-        )
-        return max(0, total - recordings - quarantined)
+        if total <= recordings:
+            return 0
+        # Most rows have no `deleted` field: count the rows marked deleted and subtract.
+        # A deleted recording is already in `recordings`.
+        deleted_query = query.where(filter=FieldFilter('deleted', '==', True))
+        deleted = count_rows(deleted_query)
+        if deleted:
+            deleted -= count_rows(deleted_query.where(filter=FieldFilter('recording', '==', True)))
+        quarantined = _count_quarantined_day_recordings(collection, start, end, read_budget=read_budget)
+        return max(0, total - recordings - deleted - quarantined)
     except FailedPrecondition:
         record_fallback(
             component='daily_summary',
@@ -420,7 +424,7 @@ def get_day_recording_count(
         fallback = (
             collection.where(filter=FieldFilter('started_at', '>=', start))
             .where(filter=FieldFilter('started_at', '<=', end))
-            .select(['discarded', 'recording', QUARANTINE_FIELD, 'home_hidden_reason'])
+            .select(['discarded', 'deleted', 'recording', QUARANTINE_FIELD, 'home_hidden_reason'])
             .limit(10001)
         )
         snapshots = list(budgeted_stream_iter(fallback, read_budget))
@@ -430,6 +434,7 @@ def get_day_recording_count(
             1
             for snapshot in snapshots
             if (row := (snapshot.to_dict() or {})).get('discarded') is False
+            and not row.get('deleted')
             and not row.get('recording')
             and not is_pre_pairing_quarantined(row)
         )

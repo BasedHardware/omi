@@ -169,6 +169,37 @@ def test_get_day_recording_count_excludes_quarantined_indexed_and_fallback(monke
     assert daily_summaries_db.get_day_recording_count('user-a', start, end, firestore_client=client) == 1
 
 
+def test_get_day_recording_count_skips_deleted_rows_once_indexed_and_fallback(monkeypatch):
+    start = datetime(2026, 12, 18, tzinfo=timezone.utc)
+    end = start + timedelta(hours=23)
+    row = {'started_at': start + timedelta(hours=1), 'discarded': False}
+    convs = {
+        'unmarked': row,
+        'false': {**row, 'deleted': False, 'recording': False},
+        'deleted': {**row, 'deleted': True},
+        'deleted-recording': {**row, 'deleted': True, 'recording': True},
+        'deleted-quarantined': {**row, 'deleted': True, QUARANTINE_FIELD: True},
+        'deleted-discarded': {**row, 'deleted': True, 'discarded': True},
+        'deleted-outside': {**row, 'deleted': True, 'started_at': start - timedelta(days=1)},
+        'discarded': {**row, 'discarded': True},
+        'recording': {**row, 'recording': True},
+        'quarantined': {**row, QUARANTINE_FIELD: True},
+    }
+    client = _FakeClient({'user-a': {'subs': {'conversations': convs}}})
+    assert daily_summaries_db.get_day_recording_count('user-a', start, end, firestore_client=client) == 2
+
+    class _FailingCountQuery:
+        def count(self):
+            raise FailedPrecondition('index missing')
+
+    monkeypatch.setattr(
+        daily_summaries_db,
+        'MCP_DAILY_RECORDINGS_QUERY',
+        SimpleNamespace(build=lambda *a, **k: _FailingCountQuery()),
+    )
+    assert daily_summaries_db.get_day_recording_count('user-a', start, end, firestore_client=client) == 2
+
+
 def test_get_summaries_count_excludes_hidden_and_quarantined(monkeypatch):
     summaries = {
         'ds-visible': {'date': '2026-12-18'},

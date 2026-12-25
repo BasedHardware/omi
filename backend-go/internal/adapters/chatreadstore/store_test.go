@@ -118,6 +118,54 @@ func TestReadCounts(t *testing.T) {
 	}
 }
 
+func TestDeletedConversations(t *testing.T) {
+	b := docstoretest.Open(t)
+	set := func(path string, data Row) {
+		if _, err := b.Raw.Doc("users/u/"+path).Set(t.Context(), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, flags := range map[string]Row{"kept": {}, "gone": {"deleted": true}, "discarded": {"discarded": true}} {
+		flags["id"] = id
+		set("conversations/"+id, flags)
+	}
+	set("deleted_conversations/gone", Row{"conversation_id": "gone"})
+	set("deleted_conversations/erased", Row{"conversation_id": "erased"})
+	for _, id := range []string{"a", "b"} {
+		set("messages/"+id, Row{"id": id, "created_at": int64(1), "plugin_id": nil, "memories_id": []string{"gone", "kept", "erased", "discarded", "missing"}})
+	}
+	read := Bind(b.Store.ReadTenant)
+	err := read(t.Context(), owner("u"), func(s Snapshot) error {
+		get, markers := s.Get, 0
+		s.Get = func(path []string, dst any) (bool, error) {
+			if path[0] == "deleted_conversations" {
+				markers++
+			}
+			return get(path, dst)
+		}
+		rows, _, err := s.History("", "", 10, 0)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 2 || markers != 5 {
+			t.Fatalf("messages=%d marker reads=%d", len(rows), markers)
+		}
+		for _, row := range rows {
+			linked := []string{}
+			for _, doc := range optional[[]any](row["memories"]) {
+				linked = append(linked, optional[string](optional[Row](doc)["id"]))
+			}
+			if ids := fmt.Sprint(row["memories_id"]); ids != "[kept discarded missing]" || strings.Join(linked, ",") != "kept,discarded" {
+				t.Errorf("ids=%s conversations=%v", ids, linked)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestShareGrant(t *testing.T) {
 	redis := redistest.Open(t, os.Getenv)
 	b := docstoretest.Open(t)
