@@ -11,10 +11,11 @@ This matters most for people whose builder was parked: their waiting recordings 
 `utils/conversations/v3/replaced_text.py`, in [Recording-derived conversations v3](../conversations-v3.md#recording-derived-conversations-v3):
 
 - The builder compares a recording's lines with the card's stored lines that no loaded recording holds any more, in
-  the time a recording it could read claims. Words are aligned in order, at most 10 s apart. Each stored word answers
-  for one new word, also across recordings that follow one another. Only recordings of the same moment, as from two
-  devices, share an answer. The card's own append check no longer finds a stored line that has answered by its text
-  again, so a sentence said twice stays twice.
+  the time a recording it could read claims. Words are aligned in order. Matching words are the same speech where the
+  two texts time them within 3 s, or where the speech lasts longer than its two times are apart: said again, it would
+  start after it ended. Each stored word answers for one new word, also across recordings that follow one another.
+  Only recordings of the same moment, as from two devices, share an answer. The card's own append check no longer finds
+  a stored line that has answered by its text again, so a sentence said twice stays twice.
 - A run of six or more shown words, or nearly a whole line, is not added. Words beside such a run are not added either
   when they sound like the card's own words at that moment ("con venience" and "convenience"). A number in
   digits is always added.
@@ -29,18 +30,21 @@ Stored lines are never changed or removed.
 
 - The stored wording wins where two words are spelled alike, even where the server heard better or the opposite: "can"
   stays although the server heard "can't", "safe" although it heard "unsafe".
-- Where the two texts time the same speech more than 10 s apart, the words show twice, as before this change. A guess
-  at that difference from repeated phrases hid sentences people really said again.
+- Where the two texts time the same speech more than 10 s apart, or a short piece of speech more than 3 s, the words
+  show twice, as before this change. A guess at that difference from repeated phrases hid sentences people really said
+  again.
+- A sentence said twice within about 3 s shows once where the card has only the first and the new text only the second.
+  In a line with a long silence the words' times are less sure, so there it can be a few seconds more.
 - Thai, Lao, Khmer and Burmese are written without spaces, so an added piece can start or end inside a word.
 - A small word the phone missed is added as a short line of its own, beside the stored one.
 - Where the phone misheard a third of the words, many server lines do not match and are still added.
 - "Fifty" and "fifteen" are spelled alike too. Only numbers in digits are never taken for one another.
 - A line that a recording still holds is not compared. Nor is one of a recording that is gone or cannot be read, unless
   another recording claims the same time.
-- When its owner deleted a card, the same sentence said again within about 10 s of its end is not shown.
+- When its owner deleted a card, the same sentence said again within about 3 s of its end is not shown.
 - Cards that already show words twice are not repaired.
-- A new line above a corrected one hides the corrections of that card, as before this change. The stored corrections
-  are kept; reading them by line id is a separate change.
+- A new line above a corrected one, even a single word, hides the corrections of that card, as before this change. The
+  stored corrections are kept; reading them by line id is a separate change.
 
 `CONVERSATIONS_V3_REPLACED_TEXT_ONCE=off` restores the old behaviour for later passes. No data rewrite.
 Each pass that hides or trims lines logs `event=v3_replaced_text_once hidden=N trimmed=N`, without ids.

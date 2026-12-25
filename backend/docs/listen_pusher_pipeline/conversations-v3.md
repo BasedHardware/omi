@@ -70,7 +70,7 @@ exact matches. Unmatched receipt words, including a single word in a live gap, r
 
 The server's own transcript can replace a recording's phone words after its card finished, with new line ids and
 line breaks. The card keeps every stored line and gains only the words it does not show yet: the new lines are
-aligned, within 10 s of recorded time, with the stored lines no loaded recording holds any more, and each stored word
+aligned with the stored lines of the same recorded time that no loaded recording holds any more, and each stored word
 answers for one new word, so a sentence said twice stays twice. Other words are added, even one, unless they sound like
 the stored words of that moment
 ([note](changes/2026-12-25-v3-replaced-text-once.md); off: `CONVERSATIONS_V3_REPLACED_TEXT_ONCE=off`).

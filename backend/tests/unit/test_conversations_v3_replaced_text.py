@@ -607,18 +607,19 @@ def test_other_words_of_another_moment_do_not_answer_for_a_new_one():
 
 
 def test_another_wording_answers_once():
-    """The stored "yes" stands for the new "yes" after the sentence, so nothing is left for the "yep" before it."""
+    """The stored "yes" stands for the "yep" of its moment, so nothing is left for the "yes" after the sentence."""
     before, after = ' '.join(speech(6)), ' '.join(speech(6, seed=2))
     old = [segment('old0', 0, 2.4, before), segment('old1', 3, 3.3, 'yes'), segment('old2', 3.5, 5, after)]
     new = [segment('new0', 0, 2.4, before), segment('new1', 3, 3.3, 'yep'), segment('new2', 3.5, 5, after)]
     new.append(segment('new3', 5.1, 5.4, 'yes'))
-    assert told(old, new) == {'new0': None, 'new1': 'yep', 'new2': None, 'new3': None}
+    assert told(old, new) == {'new0': None, 'new1': None, 'new2': None, 'new3': 'yes'}
 
 
 def test_another_wording_is_found_when_the_clock_runs_a_little_off():
     """The words around it tell where it was said."""
-    old = [segment('old', 0, 2.8, 'we can all sea the old house')]
-    assert told(old, [segment('new', 8, 10.8, 'we can all see the old house')]) == {'new': None}
+    before, after = (' '.join(speech(16, seed=seed)) for seed in (1, 2))
+    old = [segment('old', 0, 14.4, f'{before} all sea the {after}')]
+    assert told(old, [segment('new', 8, 22.4, f'{before} all see the {after}')]) == {'new': None}
 
 
 def test_a_disagreement_in_the_middle_of_a_longer_line_does_not_end_the_repeat():
@@ -692,7 +693,7 @@ def test_the_pieces_of_a_split_line_are_not_replaced_text():
         segment('one', 0, 2.4, ' '.join(words[:6])),
         segment(split_segment_id('one', 1), 2.4, 4.8, ' '.join(words[6:])),
     ]
-    again = segment('two', 6, 10.8, ' '.join(words))
+    again = segment('two', 5, 7.4, ' '.join(words[6:]))  # the end of the sentence, said again at once
     assert told(pieces, [line, again]) == {'one': line['text'], 'two': again['text']}
 
 
@@ -800,17 +801,14 @@ def test_a_device_with_the_stored_wording_shares_a_line_another_device_misspells
 
 
 def test_another_wording_of_a_repeated_passage_needs_a_line_of_its_own():
-    """One device heard only the end of the passage, the other the passage said again six seconds later. The one stored
+    """One device heard only the end of the passage, the other the passage said again five seconds later. The one stored
     end stands for one of them, whichever comes first."""
     more, other = ' '.join(speech(12)), ' '.join(speech(12, seed=2))
-    card = [segment('old0', 0, 4.8, more), segment('old1', 9, 11, 'okay see you tomorrow then')]
-    card.append(segment('old2', 30, 34.8, other))
-    one = [segment('a1', 9, 11, 'okey sea yu tomorow than'), segment('a2', 30, 34.8, other)]
-    two = [
-        segment('b0', 6, 10.8, more),
-        segment('b1', 15, 17, 'okai cee u tomoro thenn'),
-        segment('b2', 30, 34.8, other),
-    ]
+    card = [segment('old0', 10, 14.8, more), segment('old1', 15, 17, 'okay see you tomorrow then')]
+    card.append(segment('old2', 40, 44.8, other))
+    one = [segment('a1', 13, 15, 'okey sea yu tomorow than'), segment('a2', 38, 42.8, other)]
+    two = [segment('b0', 12.9, 17.7, more), segment('b1', 17.9, 19.9, 'okai cee u tomoro thenn')]
+    two.append(segment('b2', 40, 44.8, other))
     added = told(card, one, two)
     assert (added.pop('a1') is None) != (added.pop('b1') is None)
     assert added == {'a2': None, 'b0': None, 'b2': None}
@@ -837,11 +835,21 @@ def test_a_recording_of_another_card_is_not_compared():
 
 def test_a_line_the_card_holds_takes_no_stored_words():
     """A sentence said twice: one line is unchanged, the other was replaced and is timed later. The replaced one
-    answers for the new line, not for the unchanged one beside it."""
-    sentence = ' '.join(speech(8))
-    same = segment('same', 0, 3.2, sentence)
-    new = segment('new', 9, 12.2, sentence)
-    assert told([same, segment('old', 4, 7.2, sentence)], [same, new]) == {'same': sentence, 'new': None}
+    answers for the new line, not for the unchanged one nearer to it."""
+    sentence = ' '.join(speech(5))
+    same, new = segment('same', 0, 2, sentence), segment('new', 4.8, 6.8, sentence)
+    assert told([same, segment('old', 2.2, 4.2, sentence)], [same, new]) == {'same': sentence, 'new': None}
+
+
+def test_the_word_a_line_was_added_for_does_not_pull_it_to_another_stored_line():
+    """The phone misheard one word of a sentence and heard it right when it was said again. The word was added; its line
+    keeps the stored words it had, or the second saying would lose them and gain the word too."""
+    said = speech(7)
+    sentence, misheard = ' '.join(said), ' '.join([*said[:3], 'xx', *said[4:]])
+    card = [segment('old0', 0, 2.45, misheard), segment('old1', 2.8, 5.25, sentence)]
+    heard = [segment('new0', 0, 2.45, sentence), segment('new1', 2.8, 5.25, sentence)]
+    assert told(card, heard) == {'new0': said[3], 'new1': None}
+    assert told([*card, segment('new0', 0, 2.45, said[3])], heard) == {'new0': None, 'new1': None}
 
 
 def test_sentences_with_some_words_in_common_are_different_speech():
@@ -878,3 +886,173 @@ def test_a_full_card_gives_away_only_the_new_words():
     assert [line['segment']['id'] for line in held] == ['new0']
     assert [line['text'].replace('…', '').split() for line in late] == [said[20:]]
     assert [id(line) for line in lines] == [id(line) for line in held + late]  # the pass finds its lines by identity
+
+
+PILLS = 'please remember to take the blue pills'
+FLAT, VISIT = 'so what do you think about the new apartment', 'well we could go and see it again on saturday'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('full', [False, True], ids=['room', 'full-card'])
+async def test_a_sentence_said_twice_shows_twice_when_each_text_has_another_one(world, monkeypatch, full):
+    """The phone heard only the first, the server only the second. The sentences around them are timed alike in both, so
+    the eight seconds between the two are no clock."""
+    cid = await world.publish([segment('p0', 0, 4, FLAT), segment('p1', 5, 8, PILLS), segment('p2', 20, 24, VISIT)])
+    if full:
+        monkeypatch.setattr(service.locked_append, 'overflows', lambda *args: 'document')
+    world.record([segment('n0', 0, 4, FLAT), segment('n1', 13, 16, PILLS), segment('n2', 20, 24, VISIT)])
+    assert await world.go() == 'committed'
+    assert [s['id'] for s in world.lines(cid)][:2] == ['p0', 'p1']
+    assert world.words().count('pills') == 2
+
+
+@pytest.mark.parametrize('apart', [2.5, 8.0])
+def test_a_line_added_in_part_keeps_the_stored_words_that_stand_for_the_rest(apart):
+    """The text after a reconnect lands first and shares a line; then the same sentence lands for the time before it.
+    Were that one given the stored line, the added part could never get its other words back."""
+    card = [segment('p0', 0, 4, FLAT), segment('p1', 13, 16, PILLS)]
+    after = [segment('n1', 13, 17.4, f'{PILLS} right after breakfast')]
+    before = [segment('n0', 0, 4, FLAT)]
+    assert told(card, before, after) == {'n0': None, 'n1': 'right after breakfast'}
+    card.append(segment('n1', 13, 17.4, 'right after breakfast'))
+    before.append(segment('n9', 13 - apart, 16 - apart, PILLS))
+    assert told(card, before, after) == {'n0': None, 'n9': PILLS, 'n1': None}
+
+
+def test_a_line_added_in_part_is_not_added_again_when_the_card_starts_earlier():
+    """The start of the card moves its lines by a rounding, and with it the time a stored line is known by."""
+    card = [segment('p1', 5, 8, PILLS), segment('n1', 5, 9.400001, 'right after breakfast')]
+    assert told(card, [segment('n1', 5, 9.4, f'{PILLS} right after breakfast')]) == {'n1': None}
+
+
+@pytest.mark.parametrize('at', [3.2, 6.0])
+def test_a_reply_with_the_words_of_a_reworded_sentence_is_new(at):
+    """The card's "don't know" stands for the server's "dunno", so it is not left over for the reply."""
+    card = [segment('p0', 0, 3, "i don't know what to cook tonight"), segment('p1', 12, 16, VISIT)]
+    heard = [segment('n0', 0, 3, 'i dunno what to cook tonight'), segment('n1', at, at + 1, "I don't know")]
+    assert told(card, [*heard, segment('n2', 12, 16, VISIT)]) == {'n0': None, 'n1': "I don't know", 'n2': None}
+
+
+@pytest.mark.parametrize('late', [-8.0, 8.0])
+def test_a_long_talk_on_a_clock_that_is_off_is_the_same_speech(late):
+    """Said again, it could not start before it had ended. One sentence that far away is a sentence said again."""
+    old = phone(*texts(8), step=5.0, at=20)
+    heard = [*server(old, 7, shift=late), segment('later', 90, 94, VISIT)]
+    assert {sid for sid, new in told(old, heard).items() if new} == {'later'}
+    assert told(old[:1], server(old[:1], shift=late)) == {'srv0': old[0]['text']}
+
+
+def test_words_beside_a_silence_inside_a_line_can_be_timed_seconds_off():
+    """The words are spread over the line, silence and all: here the two halves of a sentence, and a sentence that
+    follows a sigh ten seconds before it."""
+    first, second = texts(2, size=5)
+    old = [segment('old0', 0, 2, first), segment('old1', 10, 12, second)]
+    assert told(old, [segment('new', 0, 12, f'{first} {second}')]) == {'new': None}
+    sentence = ' '.join(speech(6))
+    line = [segment('new', 0, 12.4, f'hm {sentence}')]
+    assert told([segment('old', 10, 12.4, sentence)], line) == {'new': 'hm'}
+
+
+def test_a_passage_said_again_at_once_is_new_also_when_it_is_timed_half_a_second_early():
+    passage = ' '.join(speech(20))
+    assert told([segment('old', 0, 8, passage)], [segment('new', 7.5, 15.5, passage)]) == {'new': passage}
+
+
+def test_other_words_after_a_silence_are_no_wording_of_what_was_said_before_it():
+    """Both sides of the silence lie between the same two shown sentences."""
+    before, after = ' '.join(speech(10)), ' '.join(speech(10, seed=2))
+    old = [segment('o0', 0, 4, before), segment('o1', 5, 7, PILLS), segment('o2', 60, 64, after)]
+    new = [segment('n0', 0, 4, before), segment('n1', 5, 5.8, 'um well'), segment('n2', 40, 42, PILLS)]
+    new.append(segment('n3', 60, 64, after))
+    assert told(old, new) == {'n0': None, 'n1': 'um well', 'n2': PILLS, 'n3': None}
+
+
+def test_two_words_around_one_stored_wording_are_not_both_that_wording():
+    before, after = ' '.join(speech(10)), ' '.join(speech(10, seed=2))
+    old = [segment('o0', 0, 4, before), segment('o1', 10, 10.4, 'yep'), segment('o2', 20, 24, after)]
+    new = [segment('n0', 0, 4, before), segment('n1', 8, 8.4, 'yes'), segment('n2', 12.2, 12.6, 'yes')]
+    new.append(segment('n3', 20, 24, after))
+    assert told(old, new) == {'n0': None, 'n1': None, 'n2': 'yes', 'n3': None}
+
+
+def test_a_passage_said_again_with_one_more_shared_word_does_not_take_the_place_of_the_first():
+    """The longest match pairs the stored passage with the second one, eight seconds on. The first one is still it."""
+    start, passage = ' '.join(speech(8)), ' '.join(speech(24, seed=2))
+    old = [segment('o0', 0, 2.7, f'{start} just'), segment('o1', 2.7, 9.9, passage)]
+    new = [segment('n0', 0, 9.6, f'{start} {passage}'), segment('n1', 10.5, 18, f'just {passage}')]
+    assert told(old, new) == {'n0': None, 'n1': f'just {passage}'}
+
+
+def test_a_line_of_the_same_id_at_another_time_is_not_a_part_of_it():
+    """An older version of the line: were it taken for a part added earlier, its later words would never show. Nor is a
+    line of the same time with words of its own."""
+    line, whole = segment('n1', 0, 4, f'{PILLS} right after breakfast'), f'{PILLS} right after breakfast'
+    other = segment('p1', 20, 23, VISIT)
+    assert told([segment('n1', 0, 2.8, PILLS), other], [line, segment('n2', 20, 23, VISIT)]) == {
+        'n1': whole,
+        'n2': None,
+    }
+    assert told([segment('n1', 0, 4, FLAT), other], [line, segment('n2', 20, 23, VISIT)]) == {'n1': whole, 'n2': None}
+
+
+@pytest.mark.parametrize('heard', [PILLS, 'plis remembr to tak the bleu pils'], ids=['same-words', 'another-wording'])
+def test_devices_a_little_apart_each_do_not_share_a_line_across_five_seconds(heard):
+    """The first and the last are too far apart to have heard one saying, whatever a device between them heard."""
+    before = ' '.join(speech(24))
+    card = [segment('o0', 4, 13.6, before), segment('o1', 14.2, 17, PILLS)]
+    devices = [
+        [segment(f'{name}0', 4 + late, 13.6 + late, before), segment(f'{name}1', 14.2 + late, 17 + late, heard)]
+        for name, late in (('a', -2.6), ('b', 0.0), ('c', 2.6))
+    ]
+    added = told(card, *devices)
+    assert (added['a1'], added['b1'], added['c1']) == (None, None, heard)
+
+
+def row_of(cid, lines, **fields):
+    end = T0 + timedelta(seconds=max(s['end'] for s in lines))
+    return {**card_of(lines), 'id': cid, 'finished_at': end, 'status': 'completed', 'v3_derived': True, **fields}
+
+
+def planned(existing, recording, **options):
+    """What the planner makes of the recording's lines: (the card, or None) and the text it gets, per window."""
+    lines = lines_of('r', recording['transcript_segments'])
+    window = {'lines': lines, 'title': 'Talk', 'finished': True, 'sections': [], 'people': [], 'kind': 'conversation'}
+    rows = {row['id']: row for row in existing}
+    windows = planner.preserve_finished_windows([window], rows, {'r': recording}, now=T0 + HOUR, **options)
+    return [(w.get('existing_id'), [line['text'] for line in w['lines']]) for w in windows]
+
+
+def test_an_open_card_is_rebuilt_from_the_whole_new_text():
+    """It drops its old lines, so nothing on it may stand for the new ones."""
+    recording = recording_of('r', [segment('n0', 0, 4.4, f'{PILLS} tonight')])
+    card = row_of('card', [segment('p0', 0, 3.9, PILLS)], v3_unlocked=True)
+    assert [text for _, text in planned([card], recording, held=['card'])] == [[f'{PILLS} tonight']]
+
+
+def test_a_line_another_card_holds_stays_with_that_card():
+    """Though the card before it ends with the same word a moment earlier."""
+    lines = [segment('n0', 0, 4, FLAT), segment('n1', 5, 5.4, 'yes'), segment('n2', 6, 9, VISIT)]
+    recording = recording_of('r', lines)
+    first = row_of('card', [segment('p0', 0, 4, FLAT), segment('p1', 4.1, 4.5, 'yes')])
+    second = row_of('next', [segment('n1', 0, 0.4, 'yes'), segment('n2', 1, 4, VISIT)])
+    second.update(started_at=T0 + timedelta(seconds=5), finished_at=T0 + timedelta(seconds=9))
+    recording['claims'] = [
+        {'conversation_id': 'card', 'start': T0, 'end': T0 + timedelta(seconds=4.5)},
+        {'conversation_id': 'next', 'start': T0 + timedelta(seconds=5), 'end': T0 + timedelta(seconds=9)},
+    ]
+    assert planned([first, second], recording) == [('card', [FLAT]), ('next', ['yes', VISIT])]
+
+
+def test_the_pieces_of_an_answered_line_are_not_found_by_their_joined_text():
+    """The final pass split the stored line in two. Both have answered for the first saying, so the second is new."""
+    said = PILLS.split()
+    pieces = [segment('p', 0, 1.2, ' '.join(said[:3])), segment(split_segment_id('p', 1), 1.2, 2.8, ' '.join(said[3:]))]
+    again = segment('n', 3, 5.8, PILLS)
+    assert planner.present_in(pieces)(again)
+    assert not planner.present_in(pieces, answered={piece['id'] for piece in pieces})(again)
+
+
+def test_a_short_sentence_of_the_first_and_last_words_of_a_long_one_is_another_one():
+    stored = 'we should go to the big market near the river with my sister tomorrow morning okay'
+    heard = 'we should go tomorrow morning okay'
+    assert told([segment('old', 0, 4.8, stored)], [segment('new', 0, 3, heard)]) == {'new': heard}
