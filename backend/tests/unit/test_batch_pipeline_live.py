@@ -15,6 +15,7 @@ import pytest
 
 from config.batch_pipeline import live_record_enabled_for
 from database.batch_pipeline_intake import AdmissionDisabled, admit
+from database.batch_pipeline_record_dead_letter import accept_uploaded_end
 from database.batch_pipeline_store import due
 from tests.unit.test_batch_pipeline_scheduler import MemoryStore
 from utils.batch_pipeline.contracts import Priority, ProjectionBinding, WorkItem
@@ -1414,6 +1415,102 @@ def tail_recording(monkeypatch):
     monkeypatch.delenv('ROLLOUT_POD_TEMPLATE_HASH', raising=False)
     monkeypatch.setenv('OMI_BACKEND_RELEASE_SHA', 'e' * 40)
     return store, current, pending
+
+
+@pytest.mark.parametrize(
+    'accepted, stored_audio, change, admitted',
+    [
+        (True, 102, {}, True),
+        (True, 102, {'frozen_end': 110}, True),
+        (False, 102, {}, False),
+        (True, 101, {}, False),
+        (True, 102, {'sync_recorded_end_at': None}, False),
+        (True, 102, {'sync_recorded_end_at': 105}, False),
+        (True, 102, {'server_batch_audio_end': None}, False),
+    ],
+    ids=[
+        'moved after close',
+        'moved before close',
+        'not accepted',
+        'stored audio lost',
+        'no upload',
+        'end past upload',
+        'no stored end',
+    ],
+)
+async def test_an_uploaded_end_is_not_asked_of_the_recorders_audio(
+    monkeypatch, tail_recording, accepted, stored_audio, change, admitted
+):
+    store, current, pending = tail_recording
+    at = lambda seconds: seconds and datetime.fromtimestamp(seconds, timezone.utc)
+    current.update(
+        finished_at=at(110),
+        server_batch_audio_end=change.get('server_batch_audio_end', 102.0),
+        sync_recorded_end_at=at(change.get('sync_recorded_end_at', 110)),
+    )
+    pending['record_snapshot'] = {**pending['record_snapshot'], 'finished_at': at(change.get('frozen_end', 102))}
+    store.rows['conversations', 'synthetic/record'] = current
+    if accepted:
+        assert accept_uploaded_end(store, pending['segment_id'], 5)
+        assert store.rows['jobs', pending['segment_id']]['available_at'] == 5
+        current.update(store.rows['conversations', 'synthetic/record'])
+    monkeypatch.setattr(live, 'list_audio_chunks', Mock(return_value=[{'timestamp': 100}]))
+    monkeypatch.setattr(
+        live, 'retained_record_units', lambda *_a, **_k: (unit for unit in [(100.0, stored_audio - 100.0, [])])
+    )
+    monkeypatch.setattr(live, '_native_record_cohort_contains', AsyncMock(return_value=True))
+    route = AsyncMock(return_value={'outcome': 'go'})
+    monkeypatch.setattr(live.go_native_record, 'route', route)
+    if admitted:
+        assert await live.admit_recording(store, pending, now=1) == {'outcome': 'go'}
+        assert route.await_args.args[3] == [(100.0, 2.0, [])]
+    else:
+        with pytest.raises(ValueError, match='retained capture tail not durable yet'):
+            await live.admit_recording(store, pending, now=1)
+        route.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    'job, row',
+    [
+        ({'state': 'dead'}, {}),
+        ({'state': 'committed'}, {}),
+        ({'partial_coordinator': True}, {}),
+        ({}, {'deleted': True}),
+        ({}, {'discarded': True}),
+        ({}, {'record_audio_closed': False}),
+    ],
+)
+def test_only_a_waiting_closed_recording_takes_an_uploaded_end(job, row):
+    store = MemoryStore()
+    store.rows['jobs', 'segment'] = {
+        'owner_id': 'synthetic',
+        'conversation_id': 'record',
+        'state': 'record_pending',
+        'available_at': 0,
+        **job,
+    }
+    store.rows['conversations', 'synthetic/record'] = {'record_audio_closed': True, **row}
+    before = deepcopy(store.rows)
+    assert accept_uploaded_end(store, 'segment', 5) is False
+    assert store.rows == before
+
+
+def test_the_servers_words_only_fill_the_time_the_phones_words_left_empty():
+    original = recording(record_audio_closed=True)
+    original['transcript_segments'][0].update(start=0, end=1)
+    late = incoming()
+    late['transcript_segments'] = [
+        {**deepcopy(late['transcript_segments'][0]), 'id': name, 'start': start, 'end': end}
+        for name, start, end in (('over', 0.2, 0.9), ('after', 1.2, 1.9))
+    ]
+    span = {'start': 100, 'end': 102, 'whole_native_record': True}
+    replaced, _ = replace_record(original, deepcopy(late), span)
+    assert 'over' in {s['id'] for s in replaced['transcript_segments']}
+    result, new = replace_record({**original, 'record_keeps_upload_words': True}, late, span)
+    assert [s['id'] for s in result['transcript_segments']] == [original['transcript_segments'][0]['id'], 'after']
+    assert result['transcript_segments'][0] == original['transcript_segments'][0]
+    assert [s['id'] for s in new] == ['after']
 
 
 @pytest.mark.parametrize('metadata_reuse', ['off', 'on'])

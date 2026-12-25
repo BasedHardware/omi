@@ -9,6 +9,7 @@ from config.record_audio import restore_pending
 from config.server_batch import manual_end_marker_enabled
 from utils.conversations.v3.policy import NATIVE_MANUAL_STOP
 from utils.batch_pipeline import empty_transcription
+from utils.batch_pipeline.record_barrier import KEEPS_UPLOAD_WORDS
 from utils.conversations.final_pass_remap import remap_final_record
 from utils.conversations.fragment_visibility import is_automatic_discard
 from utils.conversations.summary_delivery import stamp_projection_debt
@@ -41,6 +42,8 @@ def replace_record(
         'enhanced',
     }:
         raise SyncAssignmentConflict('record privacy changed', subtype=Reason.RECORD_PRIVACY_CHANGED)
+    if current.get(KEEPS_UPLOAD_WORDS) is True:
+        span = {**span, 'preserve_existing': True}
     result = deepcopy(current)
     origin = current['started_at'].timestamp()
     start, end = span['start'] - origin, span['end'] - origin

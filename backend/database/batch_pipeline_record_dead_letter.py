@@ -1,8 +1,10 @@
-"""Retained record dead letters: private requeue and aggregate stock.
+"""Retained record dead letters and waiting records: private requeue and aggregate stock.
 
 No audio, conversation, custody or provider operations belong here. The normal
 store commit boundary supplies the same privacy fence as record admission.
 """
+
+from utils.batch_pipeline.record_barrier import KEEPS_UPLOAD_WORDS
 
 RECORD_DEAD_LETTER_REASONS = ('record_barrier_aged', 'record_admission_refused')
 
@@ -22,6 +24,29 @@ def requeue_record(store, segment_id, now):
             record_dead_letter_at=None,
             record_dead_letter_deadline_at=None,
         )
+        tx.put('jobs', segment_id, job)
+        return True
+
+    return store.run(commit)
+
+
+def accept_uploaded_end(store, segment_id, now):
+    """Let one waiting recording in although a phone upload moved its end.
+
+    The mark is on the recording: admission reads it, and both projections then only fill the time the phone's
+    words left empty. The commit's privacy fence covers the recording too.
+    """
+
+    def commit(tx):
+        job = tx.get('jobs', segment_id)
+        if job.get('state') != 'record_pending' or job.get('partial_coordinator'):
+            return False
+        key = f"{job['owner_id']}/{job['conversation_id']}"
+        row = tx.get('conversations', key)
+        if not row or row.get('deleted') or row.get('discarded') or not row.get('record_audio_closed'):
+            return False
+        tx.patch('conversations', key, {KEEPS_UPLOAD_WORDS: True})
+        job.update(available_at=now)
         tx.put('jobs', segment_id, job)
         return True
 
