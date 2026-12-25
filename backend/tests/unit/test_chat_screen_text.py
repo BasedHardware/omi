@@ -15,15 +15,16 @@ from fastapi.testclient import TestClient
 from database import chat as chat_db, voice_chat_wake
 from database.chat_context import ChatContextStore
 from database.chat_context_reads import get_recent_activity
-from models.chat import SendMessageRequest
+from models.chat import Message, SendMessageRequest
 from models.feedback import FeedbackContextPointer, FeedbackContextTurn, FeedbackTargetKind
 from routers import chat, chat_sessions, desktop_chat
 from utils import ai_profile_refresh, app_integrations, chat as chat_util, chat_turn, encryption, feedback_context
 from utils.chat_screen_text import drop_screen_text, drop_screen_text_from_messages
-from utils.llm import goals
+from utils.llm import goals, persona
 from utils.mcp_server.handlers.other import get_chat_messages
 from utils.messaging.context import digest_text
 from utils.messaging.history import search_history
+from utils.retrieval.agentic import _messages_to_anthropic
 
 # `readCurrentScreen` in v1.0.35-windows, byte for byte. Every tagged Windows version ships the same file.
 WINDOWS_FIRST_LINE = (
@@ -66,6 +67,7 @@ def test_only_the_screen_block_is_removed(screen, question):
         'What is a [Screen context] block?',
         '[Screen shared in chat — OCR of the screen]\nkept, the switch is on\n\nwhat is this?',
         sent(LOCAL, 'hi'),
+        sent('why does it send this?', block('pasted'), 'end'),
         "Why does it say [Screen context — OCR of what is on the user's screen right now, x] here?\nsecond\n\nthird",
     ],
 )
@@ -73,65 +75,41 @@ def test_other_text_is_untouched(text):
     assert drop_screen_text(text) == text
 
 
-TRICKY_SCREENS = [
-    'secret one\n\nsecret two\n\n\nsecret three',
-    'secret\nLocal context:\nsecret',
-    'secret\n\nLocal context:\nsecret\n\nsecret',
-    'secret\n\nThe Local context above is background reference\n\nsecret',
-]
-OWN_WORDS = [
-    'what is this?',
-    'Local context:\nmy notes\n\nand more',
-    'first\n\nLocal context:\nmy notes\n\nlast',
-    f'why do you say this?\n\n{LOCAL}\n\nend',
-    '',
-]
-
-
-@pytest.mark.parametrize('screen', SCREENS + TRICKY_SCREENS)
-@pytest.mark.parametrize('words', OWN_WORDS)
-def test_with_a_local_context_only_the_whole_screen_is_removed(screen, words):
+@pytest.mark.parametrize('screen', SCREENS)
+@pytest.mark.parametrize(
+    'words',
+    [
+        sent('MINE0', LOCAL, 'MINE1'),  # looks like a screen text with a blank line and the app's own local context
+        sent('Local context:\nmy notes', 'more'),
+        sent('first', 'Local context:\nmy notes', 'last'),
+        sent('why do you say this?', block('pasted'), 'end'),
+    ],
+)
+def test_no_word_of_the_person_is_lost(screen, words):
+    assert drop_screen_text(sent(block(screen), words)) == words
     assert drop_screen_text(sent(block(screen), LOCAL, words)) == sent(LOCAL, words)
 
 
-@pytest.mark.parametrize('screen', SCREENS)
-@pytest.mark.parametrize('words', OWN_WORDS[:3])
-def test_without_a_local_context_a_heading_in_the_own_words_is_not_trusted(screen, words):
-    assert drop_screen_text(sent(block(screen), words)) == words
-
-
-@pytest.mark.parametrize('screen', TRICKY_SCREENS)
-@pytest.mark.parametrize('words', OWN_WORDS[:3])
-def test_without_a_local_context_some_screen_text_may_stay_but_no_word_is_lost(screen, words):
-    left = drop_screen_text(sent(block(screen), words))
-    assert left.endswith(words) and WINDOWS_FIRST_LINE not in left
-
-
-def test_a_local_context_further_away_than_a_screen_is_long_is_not_the_apps_own():
-    words = sent('my words ' * 500, LOCAL, 'end')
-    assert drop_screen_text(sent(block('secret'), words)) == words
-
-
-def test_the_longest_screen_is_removed():
-    assert drop_screen_text(sent(block('s\n\n' + 'x' * 3997 + '…'), LOCAL, 'hi')) == sent(LOCAL, 'hi')
-
-
-def test_a_local_context_at_the_end_of_the_text_is_found():
-    assert drop_screen_text(sent(block('secret\n\nsecret'), LOCAL)) == LOCAL
+def test_a_blank_line_in_the_screen_text_leaves_the_rest_of_it():
+    assert drop_screen_text(sent(block('secret'), 'more screen', LOCAL, 'hi')) == sent('more screen', LOCAL, 'hi')
 
 
 def test_a_block_with_nothing_after_it_leaves_nothing():
     assert drop_screen_text(block('secret')) == ''
 
 
-def test_every_block_in_one_text_is_removed():
-    assert drop_screen_text(sent(block('secret one'), 'a', block(f'secret\n{block("two")}'), 'b')) == sent('a', 'b')
+def test_every_block_in_one_desktop_turn_is_removed():
+    messages = [{'content': sent(block('secret one'), 'a', block(f'secret\n{block("two")}'), 'b')}]
+    drop_screen_text_from_messages(messages)
+    assert messages == [{'content': sent('a', 'b')}]
 
 
 def test_a_hostile_text_takes_no_time():
     text = WINDOWS_FIRST_LINE * 60_000  # 16 MB without a line break
     started = time.perf_counter()
-    assert drop_screen_text(text) == text
+    messages = [{'content': text}]
+    drop_screen_text_from_messages(messages)
+    assert drop_screen_text(text) == messages[0]['content'] == text
     assert time.perf_counter() - started < 2
 
 
@@ -157,13 +135,14 @@ def test_a_malformed_history_is_left_to_the_route(messages):
     drop_screen_text_from_messages(messages)
 
 
-def test_a_sent_message_reaches_the_turn_and_the_saved_chat_without_the_screen(monkeypatch):
+@pytest.mark.parametrize('rest', [sent(LOCAL, 'hi'), sent('MINE0', LOCAL, 'MINE1')])
+def test_a_sent_message_reaches_the_turn_and_the_saved_chat_without_the_screen(monkeypatch, rest):
     turns = []
     monkeypatch.setattr(chat, 'run_chat_turn', lambda uid, surface, session, data, *a, **k: turns.append(data) or {})
     chat.send_message(
-        SendMessageRequest(text=sent(block('secret'), LOCAL, 'hi')), request=SimpleNamespace(headers={}), uid='u'
+        SendMessageRequest(text=sent(block('secret'), rest)), request=SimpleNamespace(headers={}), uid='u'
     )
-    assert turns[0].text == sent(LOCAL, 'hi')
+    assert turns[0].text == rest
 
 
 def test_blocks_saved_earlier_do_not_reach_the_model_again(monkeypatch):
@@ -439,6 +418,25 @@ def test_a_greeting_is_written_without_a_saved_block(saved, monkeypatch, session
     isolate_voice_and_greetings(monkeypatch, seen)
     chat_util.initial_message_util('u', chat_session_id=session)
     assert 'secret' not in seen[0] and QUESTION in seen[0] and UNTOUCHED in seen[0]
+
+
+def test_no_chat_model_gets_an_empty_message_for_a_block_alone(saved, monkeypatch):
+    calls = []
+    model = SimpleNamespace(invoke=lambda messages, *a: calls.append(messages) or SimpleNamespace(content='hi'))
+    replace(monkeypatch, persona, get_llm=lambda *a, **k: model, track_usage=MagicMock())
+    history = [Message(**row) for row in reversed(chat_db.get_messages('u', chat_session_id='s'))]
+    app = MagicMock(persona_prompt='persona')
+    kept = [QUESTION, 'the old answer', UNTOUCHED]
+
+    assert [m['content'] for m in _messages_to_anthropic(history)] == kept
+    persona.initial_persona_chat_message('u', app, history)
+    persona.answer_persona_question_stream('u', app, history, [])
+    assert [m.content for m in calls[0]][1:-1] == [m.content for m in calls[1]][1:] == kept
+
+    history[2].files_id = ['f']  # a file sent without words is still a turn
+    assert len(_messages_to_anthropic(history)) == 4
+    persona.answer_persona_question_stream('u', app, history, [])
+    assert len(calls[2]) == 5
 
 
 def test_the_owner_and_the_export_still_get_everything_that_is_stored(saved, monkeypatch):
